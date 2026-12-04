@@ -178,7 +178,7 @@ rules: [which tests to keep](tests/README.md#which-tests-to-keep) and
 
 A unit's accepted verdict from the verifier's CLI implies the modeled
 safety property for every function of that unit, by construction: one
-headline theorem, `SourceClaimJson.PassUnit.mode8Accepted_sound`, whose
+headline theorem, `SourceClaimJson.PassUnit.unitAccepted_sound`, whose
 premise is the exact CLI condition for an accepted verdict at either print
 site, and one exhaustive conversion of every plan to `CertifiedPlan`, which
 a new plan constructor fails to compile until its checker and theorem

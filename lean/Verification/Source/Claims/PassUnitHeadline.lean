@@ -11,7 +11,7 @@ import all Verification.Source.Claims.Json
 
 `member_safe`: a member `passGroup` accepts is safe. `passUnit_safe`
 (PassUnitInferred): from
-mode 8's exact acceptance condition of a unit, every member of its group is
+the single pass's exact acceptance condition of a unit, every member of its group is
 safe, under the graph-level hypotheses `RunSound` and `RunKeepsSummaries`
 (H3, `PassGroupChecks`, proved in PassUnitMemberRun;
 docs/SINGLE-PASS-THEOREM.md). -/

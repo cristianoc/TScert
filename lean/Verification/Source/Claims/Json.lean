@@ -165,7 +165,7 @@ structure FilePlans where
   refused at an open plan (`none`), with no forced proposals or stand-ins. -/
   proposalRefused : List String := []
   /-- Proposals dropped while settling during `PassProposals`, by function name,
-  applied before mode 8's inferred settling so a member already settled during
+  applied before the single pass's inferred settling so a member already settled during
   proposal does not re-drop the same facts. -/
   proposalDropped : Std.HashMap String SettledDrops := {}
 

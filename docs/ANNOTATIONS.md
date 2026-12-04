@@ -413,7 +413,7 @@ Annotations for bounded effect polymorphism, confined module state, and scoped
 callback preconditions ([An effect language for TScert](drafts/effect-languages.md)),
 declared in `tools/resolvable.d.ts` (`@cristianoc/tscert/effects`) and checked
 by the proved verifier (`SinglePass`, `EffectSpecCheck`, `LocalConfinement`,
-`PolyCalls`, `ScopedCallbacks`) under `mode8Accepted_sound`.
+`PolyCalls`, `ScopedCallbacks`) under `unitAccepted_sound`.
 
 - **`AtMost<P>`**: as an effect type parameter's constraint,
   `<E extends AtMost<P>>`, bounds the effect variable `E` by the effect

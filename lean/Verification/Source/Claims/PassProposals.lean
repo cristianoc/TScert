@@ -1380,7 +1380,7 @@ cannot carry a callable and cannot alias a parameter: proposes `freshRegion`,
 `freshObj`, `freshArrFields`, `preservesPublic`, and `preservesPublicHeap`
 directly from `LocalConfinement` and `EffectSpecCheck` without running
 `settleInferred` or `SinglePass.runWalk`. Soundness is still checked by
-`passGroupMode8`. -/
+`passGroupUnit`. -/
 private def proposeExplicitSpecFast (f : FilePlans) (i : Nat) : Option Established :=
   match f.plans[i]?, f.fr.units[i]? with
   | some (.ok (.graph _ _ r)), some (fn, tps, none) =>
@@ -1477,7 +1477,7 @@ private def staticallyEmptyStandIn (f : FilePlans) (i : Nat) : Bool :=
   | _, _ => false
 
 /-- Member `i`'s plans and given lines settled with its footprint open, as
-`passGroupMode8` settles them (`inferredSettle`'s runs and next states),
+`passGroupUnit` settles them (`inferredSettle`'s runs and next states),
 each run reporting its visits' records (`passMember`'s `grading`),
 then its interface from its steps there: from the last run's, where that
 run walked its graph with no bound. Also returns the proposals dropped
