@@ -22,7 +22,7 @@ Splitting these along their natural conceptual boundaries aligns the module grap
 - **Acyclic layering:** leaf utilities never import domain overlays; Lean modules separate stable `Defs`/checkers from untrusted `Propose` and modular `Soundness*` proofs behind thin umbrella modules.
 - **Measured gates on every PR:**
   - Front-end PRs: `tsc`, `dev/unchecked.mts`, `tests/docs.mts`, `tests/json-field-names.mts`, `tests/tool-failures.mts`, `tests/trusted-inputs.mts`, `tests/session-reuse.mts`, targeted shallow census (100%), and `run-census-head` PR Census (100.0%).
-  - Lean PRs: `LEAN_RECORD_READS=1 LAKE_READ_CUTOFF=1 lake build Verification verifier Verification.Tests.AxiomCheck Verification.Paper.TolerantFrames.Tests.AxiomCheck` (0 warnings, 0 `sorry`, 0 project axioms), `tests/axiom-check-imports.mts`, `tests/docs.mts`, and CI 13/13 green (including Pretext 410/410 under 60 s).
+  - Lean PRs: `LEAN_RECORD_READS=1 LAKE_READ_CUTOFF=1 lake build Verification verifier Verification.Tests.AxiomCheck Verification.FramingLogic.TolerantFrames.Tests.AxiomCheck` (0 warnings, 0 `sorry`, 0 project axioms), `tests/axiom-check-imports.mts`, `tests/docs.mts`, and CI 13/13 green (including Pretext 410/410 under 60 s).
 
 ## Phase A — TypeScript Front End (`tools/`)
 

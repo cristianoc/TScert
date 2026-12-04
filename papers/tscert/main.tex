@@ -304,7 +304,7 @@ Every claim in this paper carries one of three epistemic statuses:
 \begin{itemize}[leftmargin=1.4em,itemsep=1pt,topsep=3pt]
 \item \status{Proved in Lean} --- mechanized in \lean{Verification}
   with zero \code{sorry} and checked by \lean{Verification.Tests.AxiomCheck}
-  and \lean{Verification.Paper.TolerantFrames.Tests.AxiomCheck} to depend
+  and \lean{Verification.FramingLogic.TolerantFrames.Tests.AxiomCheck} to depend
   exclusively on Lean~4's three standard axioms
   (\lean{propext}, \lean{Classical.choice}, \lean{Quot.sound}).
 \item \statusc{Audited / TCB} --- part of the explicit trust surface
@@ -515,7 +515,7 @@ Subsystem & Files & LOC & Role in TScert\\
 \lean{Verification/Types/} & 35 & 23,819 & Positive recursive types, clause meets, recursive equations, subtyping certificates, type-graph maps\\
 \lean{Verification/Programs/} & 179 & 150,046 & Control-flow graph machine, expression rules, effect-polymorphic \lean{SinglePass} checker and soundness proofs\\
 \lean{Verification/Source/} & 98 & 60,688 & Fragment AST, CFG construction, synthesis, lowering, head inference, \lean{unitAccepted\_sound}\\
-\lean{Verification/Paper/} & 22 & 10,047 & Standalone paper formalizations for Tolerant Frames and the Effect Language\\
+\lean{Verification/FramingLogic/} & 22 & 10,047 & Standalone paper formalizations for Tolerant Frames and the Effect Language\\
 \lean{Verification/Tests/} & 11 & 1,999 & Axiom checks (\lean{AxiomCheck}) and operational execution-model tests\\
 Lean CLI entry points & 2 & 598 & \code{Main.lean} (\code{verifier}) and \code{ProposalsExperiment.lean}\\
 \midrule
@@ -1494,7 +1494,7 @@ inference proposals, and mutation-testing builds of individual checker
 rules), \code{compiler-api*.mts} (runtime compiler-API contract audits),
 \code{stage-store.mts} and \code{observed-stages.mts} (cache replay and
 sandbox confinement), and \lean{Verification.Tests.AxiomCheck} together
-with \lean{Verification.Paper.TolerantFrames.Tests.AxiomCheck}.
+with \lean{Verification.FramingLogic.TolerantFrames.Tests.AxiomCheck}.
 
 % ======================================================================
 \section{Related Work}\label{sec:related}

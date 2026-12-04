@@ -330,7 +330,7 @@ discharges ([review obligations](docs/SOURCE-CONTRACTS.md#review-obligations)):
   claims; `pipeline/examples/tsconfig.json` is the examples' regime.
 - Lean: no `sorry`, no project axioms (the
   [axiom check](lean/Verification/Tests/AxiomCheck.lean),
-  [the paper's](lean/Verification/Paper/TolerantFrames/Tests/AxiomCheck.lean),
+  [the paper's](lean/Verification/FramingLogic/TolerantFrames/Tests/AxiomCheck.lean),
   `tests/axiom-check-imports.mts`), and no warnings (`warningAsError`): fix
   a warning, never silence it. Build the changed module while iterating,
   from `lean/` so elan selects its toolchain; never run two builds on one
