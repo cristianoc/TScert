@@ -1,12 +1,12 @@
 /** Declaration elaboration and transitive type closure: lowers interfaces,
- * classes, type aliases, host families, library overlays, and instantiated
+ * classes, type aliases, host families, library specs, and instantiated
  * generic declarations into `TypeDefinition` equations. */
 import * as ts from "typescript/unstable/ast";
 import type { ClassDeclaration, Identifier, InterfaceDeclaration, Node, SourceFile, TypeAliasDeclaration, TypeNode } from "typescript/unstable/ast";
 import type { Span } from "./span.mts";
 import { nameOf, isTypeAlias } from "./syntax.mts";
 import { classInstance, computedAlias, computedForm, emptyObject, expandMapped, members, oneTerm, signatures, substitute, typeParts, typeTerm, validateAnnotation, type AliasHook, type AwaitedHook, type ComputedHook, type EnumeratedHook, type KeysHook, type ModifiersHook, type RecordHook, type TermScope } from "./type-term.mts";
-import { interfaceOverlay, mergeMessage, mergeRefusal, overlay, type OverlayEntry, type OverlayLibrary } from "./array-prototype.mts";
+import { arraySpec, interfaceSpec, mergeMessage, mergeRefusal, type SpecEntry, type SpecLibrary } from "./array-prototype.mts";
 import { literalTerm, nonThenable } from "./intrinsics.mts";
 import { footprintReading, type FamilyArm, type FamilyTable, type FlatMember, type TagValue } from "./host-families.mts";
 import { type BrandPredicate, compilerApiFamily, hostBrands, hostViews, nodeListMembers, readsAsOptionalUnknown, requestReading, tableReading } from "./compiler-api.mts";
@@ -32,7 +32,7 @@ export const compilerApiFile = (file: string): boolean => familyOfFile(file)?.ma
 export function libraryTerm(library: LibraryType, args: readonly TypeTerm[], span: Span,
     fail: (message: string) => never, record?: RecordHook, alias?: AliasHook): TypeTerm {
   if (library.k === "stated") {
-    if (args.length) return fail(`${library.identity.name} is read at the type the overlay of library types states, which takes no type arguments`);
+    if (args.length) return fail(`${library.identity.name} is read at the type the library-types spec states, which takes no type arguments`);
     return { k: "reference", args: [], span,
       reference: { name: library.identity.name, span, arguments: [], target: library.identity } };
   }
@@ -179,14 +179,14 @@ function regionPosition(r: Region): number | null {
   return unhandled;
 }
 
-/** A standard library interface through its overlay entries
- * (`interfaceOverlay`): each listed member, read from the one declaration
+/** A standard library interface through its library-spec entries
+ * (`interfaceSpec`): each listed member, read from the one declaration
  * among the merged parts whose text is the reviewed one, a method as a
  * host-relative member (or, where its effect names receiver slot 0, a
  * readonly field taking `selfRef`) and a property as declared. A member the
  * project's library does not declare is left out. */
 export function overlaidInterface(node: InterfaceDeclaration, parts: readonly InterfaceDeclaration[],
-    entries: readonly OverlayEntry[], scopeOf: (part: InterfaceDeclaration) => TermScope,
+    entries: readonly SpecEntry[], scopeOf: (part: InterfaceDeclaration) => TermScope,
     identityOf: (node: TypeDeclaration) => DeclarationIdentity,
     symbol: (written: Identifier | ts.PropertyAccessExpression) => number,
     library: (name: string, span: Span) => (args: TypeTerm[]) => TypeTerm,
@@ -564,10 +564,10 @@ export function elaborateDeclaration(node: TypeDeclaration, identity: Declaratio
     pushDefinition({ declaration: identity, parameters, bases: [], expression: null });
     return;
   }
-  // A standard library interface read through the overlay: only its listed
+  // A standard library interface read through the library spec: only its listed
   // members, and no base.
   const overlaid = ts.isInterfaceDeclaration(node) && parts.every(part => context.libraryFile(part.getSourceFile()))
-    ? interfaceOverlay.get(node.name.text) : undefined;
+    ? interfaceSpec.get(node.name.text) : undefined;
   if (overlaid && ts.isInterfaceDeclaration(node)) {
     pushDefinition({ declaration: identity, parameters, bases: [],
       expression: overlaidInterface(node, parts.filter(ts.isInterfaceDeclaration), overlaid, partScope,
