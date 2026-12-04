@@ -4,7 +4,7 @@ public import Verification.Source.GroupProjection
 public import Verification.Source.FlowJson
 -- FlowJson.lean supplies the execution graphs `--lower-control-flow` prints.
 public import Verification.Source.Claims.Json
--- Claims/ModuleInterfaces.lean computes and reads the module interfaces of mode 8.
+-- Claims/ModuleInterfaces.lean computes and reads the module interfaces of the single pass.
 public import Verification.Source.Claims.ModuleInterfaces
 public import Verification.Source.WorkerWire
 import all Verification.Source.Claims.FragmentFront

@@ -176,7 +176,7 @@ instantiations, and loop-head invariants; and a single forward pass
 (\lean{SinglePass}) validates every control-flow node and edge against
 proved rules---including bounded effect polymorphism, declared
 reachability, per-module confined state, and scoped callback contracts.
-The headline theorem, \lean{mode8Accepted\_sound}, proves with zero
+The headline theorem, \lean{unitAccepted\_sound}, proves with zero
 \code{sorry} and zero project axioms (over 313\,kLOC of Lean~4) that
 every verification unit (a module initializer or strongly connected
 component of mutually recursive functions) accepted by the verifier's
@@ -331,7 +331,7 @@ This paper introduces the TScert project and makes four contributions:
   and parameterized recursive equations, tolerant-frame effects with
   bounded effect polymorphism, declared reachability, and per-module
   confined state, safe-integer linear arithmetic, and the headline CLI
-  soundness theorem \lean{mode8Accepted\_sound}, enforced exhaustively by
+  soundness theorem \lean{unitAccepted\_sound}, enforced exhaustively by
   Lean's type checker over every verification unit form.
 \item \textbf{Explicit trust accounting and host-boundary engineering}
   (Section~\ref{sec:trust}): a six-layer trust surface, audited
@@ -345,7 +345,7 @@ This paper introduces the TScert project and makes four contributions:
   26,580~statements) beside four audited host-boundary wrappers
   (504~LOC); end-to-end static bounds verification of all 12~modules
   (410~units, 9,804~LOC) of Pretext~\cite{pretext} under the exact same
-  proved verifier and \lean{mode8Accepted\_sound} (zero extra axioms,
+  proved verifier and \lean{unitAccepted\_sound} (zero extra axioms,
   zero escape hatches, cold under the default 60\,s timeout) with two
   genuine upstream bounds bugs reproduced under Node; and a 3,870-case
   regression suite.
@@ -392,7 +392,7 @@ admitted only when claimed by a \code{tsconfig.json} with
   % Row 2: Lowering, Heads, Proved Single Pass
   \node[stage, below=10mm of s1] (s4) {\textbf{4. Calculus Lowering}\\{\scriptsize Calculus CFG \code{Request} (\code{Lowering})}};
   \node[stage, right=of s4] (s5) {\textbf{5. Loop-Head Proposals}\\{\scriptsize Linear Candidates (\code{HeadInference})}};
-  \node[proved, right=of s5] (s6) {\textbf{\color{leanc}6. Proved Single Pass}\\{\scriptsize \lean{SinglePass} + \lean{mode8Accepted\_sound}}};
+  \node[proved, right=of s5] (s6) {\textbf{\color{leanc}6. Proved Single Pass}\\{\scriptsize \lean{SinglePass} + \lean{unitAccepted\_sound}}};
 
   % Store bar centered under Row 2
   \node[store, below=8mm of s5] (cache) {\textbf{\color{regc}Content-Addressed Verification Cache} --- SHA-256 over binary, libs, \code{.mts}, runtime \& inputs (\lean{replayedUnit\_sound})};
@@ -416,7 +416,7 @@ admitted only when claimed by a \code{tsconfig.json} with
 \caption{TScert's six-stage verification pipeline. Stages~1--5 (warm
 cream) are untrusted elaboration and proposal synthesis; Stage~6 (pale
 mint) is the proved single forward pass whose acceptance implies
-unit safety (\lean{PassUnitSafe}) via \lean{mode8Accepted\_sound}
+unit safety (\lean{PassUnitSafe}) via \lean{unitAccepted\_sound}
 (Theorem~\ref{thm:headline}). Every stage and replay passes through the
 content-addressed verification cache.}\label{fig:pipeline}
 \end{figure}
@@ -492,7 +492,7 @@ unit verdict carries the same formal guarantee as re-running the
 checker: Lean proves (\lean{replayedUnit\_sound},
 Section~\ref{sec:theorem}) that, under SHA-256 collision resistance on
 canonical unit inputs, any cached acceptance entry establishes
-\lean{Mode8Accepted} and \lean{PassUnitSafe} for the exact requesting
+\lean{UnitAccepted} and \lean{PassUnitSafe} for the exact requesting
 unit.
 
 \subsection{Implementation Scale}
@@ -514,7 +514,7 @@ Subsystem & Files & LOC & Role in TScert\\
 \lean{Verification/Semantics/} & 90 & 65,827 & Operational calculus, kinded worlds, per-module ownership, heaps, safety, effects, normal/exceptional exits, framing\\
 \lean{Verification/Types/} & 35 & 23,819 & Positive recursive types, clause meets, recursive equations, subtyping certificates, type-graph maps\\
 \lean{Verification/Programs/} & 179 & 150,046 & Control-flow graph machine, expression rules, effect-polymorphic \lean{SinglePass} checker and soundness proofs\\
-\lean{Verification/Source/} & 98 & 60,688 & Fragment AST, CFG construction, synthesis, lowering, head inference, \lean{mode8Accepted\_sound}\\
+\lean{Verification/Source/} & 98 & 60,688 & Fragment AST, CFG construction, synthesis, lowering, head inference, \lean{unitAccepted\_sound}\\
 \lean{Verification/Paper/} & 22 & 10,047 & Standalone paper formalizations for Tolerant Frames and the Effect Language\\
 \lean{Verification/Tests/} & 11 & 1,999 & Axiom checks (\lean{AxiomCheck}) and operational execution-model tests\\
 Lean CLI entry points & 2 & 598 & \code{Main.lean} (\code{verifier}) and \code{ProposalsExperiment.lean}\\
@@ -1065,7 +1065,7 @@ invariant and the loop verifies in one pass.
 
 Acceptance along the verifier CLI's per-SCC checking path
 (\lean{UnitCheck.unitResult}) is captured directly by the inductive
-predicate \lean{Mode8Accepted}. Every elaborated verification unit
+predicate \lean{UnitAccepted}. Every elaborated verification unit
 (\lean{FunctionPlan}) passes through a single exhaustive certifying
 conversion (\lean{FunctionPlan.certify}) into \lean{CertifiedPlan}, so
 adding any new unit form fails Lean compilation until both its checker
@@ -1073,10 +1073,10 @@ and soundness proof are supplied.
 
 \begin{theorem}[CLI Unit Soundness and Replay]\label{thm:headline}\leavevmode
 \begin{enumerate}[leftmargin=1.5em,itemsep=2pt]
-\item \textbf{Per-SCC unit soundness} (\lean{SourceClaimJson.PassUnit.mode8Accepted\_sound}):
+\item \textbf{Per-SCC unit soundness} (\lean{SourceClaimJson.PassUnit.unitAccepted\_sound}):
   for any file $f$ and SCC unit index $i$,
   \[
-    \mathrm{Mode8Accepted}(f, i) \;\Longrightarrow\; \mathrm{PassUnitSafe}(f, i).
+    \mathrm{UnitAccepted}(f, i) \;\Longrightarrow\; \mathrm{PassUnitSafe}(f, i).
   \]
   Every member function and nested closure in the accepted SCC satisfies
   \lean{RequestSafe}: for every admissible type-parameter assignment,
@@ -1088,7 +1088,7 @@ and soundness proof are supplied.
 \item \textbf{Cache replay soundness} (\lean{replayedUnit\_sound}):
   under SHA-256 collision resistance on canonical serialized inputs
   (\lean{UnitInput.wire}), a replayed accepted \lean{UnitOutput}
-  establishes \lean{Mode8Accepted} and \lean{PassUnitSafe} for the exact
+  establishes \lean{UnitAccepted} and \lean{PassUnitSafe} for the exact
   requesting unit.
 \item \textbf{Cross-SCC DAG composition} (\lean{sccDag\_safe},
   \lean{sccDag\_units\_safe}):
@@ -1211,7 +1211,7 @@ explicitly separated metrics:
 \begin{itemize}[leftmargin=1.5em,itemsep=1pt]
 \item \textbf{Per-function modular coverage:} the fraction of named
   top-level function declarations whose own SCC unit is accepted by
-  \lean{mode8Accepted\_sound} against declared/certified module
+  \lean{unitAccepted\_sound} against declared/certified module
   interfaces.
 \item \textbf{Statement coverage:} the fraction of executable source
   statements (weight~1 per statement before lowering) owned by verified
@@ -1356,7 +1356,7 @@ grouped into four mechanisms:
 \end{itemize}
 All ten rules are proved sound directly inside \lean{Verification}
 against the full operational calculus and feed directly into
-\lean{mode8Accepted\_sound} with zero extra axioms and a single unified
+\lean{unitAccepted\_sound} with zero extra axioms and a single unified
 verification mode \status{Proved in Lean}.
 
 \needspace{16\baselineskip}
@@ -1413,12 +1413,12 @@ Pretext module & Units & Guards & Guard breakdown \& key obligations\\
 \code{src/graphemes.ts} & 5 & 5 & Packed grapheme-table decoding guards\\
 \code{src/checked.ts} & 4 & --- & Centralized checked throw helpers (4 raw \code{throw} statements)\\
 \midrule
-\textbf{Total (12 modules)} & \textbf{410} & \textbf{48} & \textbf{410/410 under \lean{mode8Accepted\_sound}; 0 raw \code{throw}s outside \code{checked.ts}; 0 workarounds}\\
+\textbf{Total (12 modules)} & \textbf{410} & \textbf{48} & \textbf{410/410 under \lean{unitAccepted\_sound}; 0 raw \code{throw}s outside \code{checked.ts}; 0 workarounds}\\
 \bottomrule
 \end{tabularx}
 \caption{End-to-end Pretext verification under TScert's single proved
 verifier (9,804~LOC including two generated data files; all 410~units
-accepted under \lean{mode8Accepted\_sound} cold within the default 60\,s
+accepted under \lean{unitAccepted\_sound} cold within the default 60\,s
 per-stage timeout, zero extra axioms) \statuso{measured} \status{Proved in Lean}.}\label{tab:pretext}
 \end{table}
 
@@ -1430,7 +1430,7 @@ Pretext library modules (\statuso{measured}, audited mechanically by
 \item \textbf{Complete proved-mode acceptance with unguarded array reads:}
   all 410 code units (functions and partitioned module-initialization
   units) verify cold within the default 60\,s per-stage timeout under
-  \lean{mode8Accepted\_sound} with \textbf{zero extra axioms},
+  \lean{unitAccepted\_sound} with \textbf{zero extra axioms},
   \textbf{zero escape hatches}, and every
   array read (\code{a[i]}) proved in bounds statically without
   per-access runtime bounds checks. Proving full arithmetic bounds
@@ -1588,7 +1588,7 @@ operational model, positive recursive type equations, tolerant frames
 with bounded effect polymorphism and per-module confinement,
 safe-integer linear bounds, and a strict separation between untrusted
 synthesis and a proved single forward pass, TScert's single proved
-verifier (\lean{mode8Accepted\_sound}, 313\,kLOC of Lean~4 with zero
+verifier (\lean{unitAccepted\_sound}, 313\,kLOC of Lean~4 with zero
 \code{sorry} and zero project axioms) achieves 100\% proved modular
 verification across its own 48.0\,kLOC verifiable front end (with only
 504~LOC confined to four audited host-boundary wrappers) and verifies

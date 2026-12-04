@@ -92,7 +92,7 @@ Pipeline cases:
 ## What acceptance means
 
 The headline theorem
-[`SourceClaimJson.PassUnit.mode8Accepted_sound`](lean/Verification/Source/Claims/PassUnitRun.lean)
+[`SourceClaimJson.PassUnit.unitAccepted_sound`](lean/Verification/Source/Claims/PassUnitRun.lean)
 proves that every function in an accepted unit is safe (`PassUnitSafe` →
 `SafeGraph` / `Safe`): for inputs and a heap satisfying their declared types
 and kinded-world invariants, the lowered calculus program never gets stuck and
@@ -118,8 +118,8 @@ Exact statement and complete TCB:
   `Safe`/`SafeGraph`, `Promise`/`PromiseWith`, and exact TCB module list).
 - **Headline soundness theorem:**
   [`PassUnitRun.lean`](lean/Verification/Source/Claims/PassUnitRun.lean)
-  (`mode8Accepted_sound`, `Mode8Accepted.{main,slice,freshModule}`,
-  `replayedSliceVerdict_sound`) and
+  (`unitAccepted_sound`, `UnitAccepted.unit`, `unitVerdict_sound`,
+  `replayedUnit_sound`) and
   [docs/SINGLE-PASS-THEOREM.md](docs/SINGLE-PASS-THEOREM.md).
 - **Type system & single pass:** [docs/POSITIVE-TYPES.md](docs/POSITIVE-TYPES.md),
   [docs/RECURSIVE-EQUATIONS.md](docs/RECURSIVE-EQUATIONS.md),
@@ -143,7 +143,7 @@ Excluded constructs are listed in
 
 At [v2.0.0](https://github.com/cristianoc/TScert/releases/tag/v2.0.0), TScert
 verifies two nontrivial TypeScript codebases under its single proved verifier
-(`mode8Accepted_sound`, zero axioms):
+(`unitAccepted_sound`, zero axioms):
 
 - **TScert's own front end (`tools/`, ~48,600 lines of TypeScript):** all
   48,094 lines of verifiable code across 57 modules (1,178 top-level functions;
@@ -157,7 +157,7 @@ verifies two nontrivial TypeScript codebases under its single proved verifier
   [WORK.md](WORK.md#status).
 - **[Pretext](https://github.com/chenglou/pretext) (~9,700 lines of
   TypeScript):** all 12 library modules (410 units) of this text-layout library
-  verify under TScert's proved verifier (`mode8Accepted_sound`, zero axioms)
+  verify under TScert's proved verifier (`unitAccepted_sound`, zero axioms)
   with every array read (`a[i]`) left bare—proved in bounds statically, without
   runtime bounds checks
   ([chenglou/pretext#538](https://github.com/chenglou/pretext/pull/538),
