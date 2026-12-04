@@ -229,7 +229,7 @@ export function resolutionAliasOf(lookup: (identifier: Identifier, what: string)
   }
 }
 
-/** Recognize an overlay type by its declarations’ origins and reviewed headings. */
+/** Recognize a library-spec type by its declarations’ origins and reviewed headings. */
 export function resolutionStatedType(libraryFile: (file: SourceFile) => boolean, nodes: readonly (Node | undefined)[]): TypeEntry | null {
   const parts = nodes.filter((n): n is TypeDeclaration => !!n && isTypeDeclaration(n));
   const [first] = parts;
@@ -250,12 +250,12 @@ export function resolutionStatedType(libraryFile: (file: SourceFile) => boolean,
   return typeEntry(name, headings);
 }
 
-/** Read a library type through its overlay, array contract or mapped template. */
-export function resolutionLibrary(checker: Checker, statedType: (nodes: readonly (Node | undefined)[]) => TypeEntry | null, defineOverlay: (definition: TypeDefinition) => void, libraryFile: (file: SourceFile) => boolean, clean: (node: Node, what: string) => void, idOf: (file: SourceFile) => string, exactOptional: ExactOptional, identifier: Identifier, what: string): LibraryType | null {
+/** Read a library type through its library spec, array contract or mapped template. */
+export function resolutionLibrary(checker: Checker, statedType: (nodes: readonly (Node | undefined)[]) => TypeEntry | null, defineSpec: (definition: TypeDefinition) => void, libraryFile: (file: SourceFile) => boolean, clean: (node: Node, what: string) => void, idOf: (file: SourceFile) => string, exactOptional: ExactOptional, identifier: Identifier, what: string): LibraryType | null {
   const nodes = (targetOf(checker, identifier)?.declarations ?? []).map(d => d.resolve());
   const stated = statedType(nodes);
   if (stated) {
-    defineOverlay(stated.definition);
+    defineSpec(stated.definition);
     return { k: "stated", identity: stated.definition.declaration };
   }
   // The host package's `NodeArray<T>` (COMPILER-API.md, "Node lists"): a
@@ -443,7 +443,7 @@ export function resolutionMarkOf(symbolIndex: Map<string, number>, symbols: Decl
   return index;
 }
 
-/** The overlay’s reviewed unique-symbol property (SOURCE-CONTRACTS.md, the overlay). */
+/** The library spec's reviewed unique-symbol property (SOURCE-CONTRACTS.md, "The library specifications"). */
 export function compatibilityWellKnownSymbol(checker: Checker, client: SourceFile, libraryFile: (file: SourceFile) => boolean, symbolOf: (written: Identifier | ts.PropertyAccessExpression) => number, name: string): number | null {
   const symbol = checker.resolveName("SymbolConstructor", SymbolFlags.Interface, client, false);
   const parts = (symbol?.declarations ?? []).map(d => d.resolve())
@@ -462,7 +462,7 @@ export function compatibilityWellKnownSymbol(checker: Checker, client: SourceFil
   return symbolOf(property.name);
 }
 
-/** Read only the appended reviewed interface from its probe snapshot (SOURCE-CONTRACTS.md, the overlay). */
+/** Read only the appended reviewed interface from its probe snapshot (SOURCE-CONTRACTS.md, "The library specifications"). */
 export function compatibilityReviewed(client: SourceFile, probeProgram: ProbeProgram, body: string, read: (declaration: InterfaceDeclaration) => void): void {
   let index = 0;
   while (client.text.includes(`__TScertReviewed${index}`)) index++;

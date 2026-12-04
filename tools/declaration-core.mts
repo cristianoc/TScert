@@ -72,7 +72,7 @@ export type LibraryType =
    * the members `hostNodeListMembers` states. */
   | { k: "array"; readonly: boolean; nodeList?: true }
   | { k: "mapped"; parameters: number; template: Mapped }
-  /** A type the overlay of library types states (`library-types.mts`): a
+  /** A type the library-types spec states (`library-types.mts`): a
    * reference to its definition, which takes no arguments. */
   | { k: "stated"; identity: DeclarationIdentity };
 

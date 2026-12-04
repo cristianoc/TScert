@@ -1,5 +1,5 @@
 /** Global value and `import.meta` selection against the reviewed standard
- * library and host global overlays. */
+ * library and host global specs. */
 import { SymbolFlags, TypeFlags, type Checker, type Signature, type Symbol as CompilerSymbol, type Type } from "typescript/unstable/sync";
 import * as ts from "typescript/unstable/ast";
 import type { Identifier, Node, SourceFile, TypeNode } from "typescript/unstable/ast";
@@ -23,16 +23,16 @@ export type SelectionContext = {
   clean: (node: Node, what: string) => void;
   valueScope: (node: Node, what: string) => TermScope;
   partners: Map<TypeDeclaration, readonly TypeDeclaration[]>;
-  /** The reviewed overlay a standard library global is read through. */
-  overlay: readonly GlobalEntry[];
-  /** Told each call the overlay reads as a test of the calculus. */
+  /** The audited library spec a standard library global is read through. */
+  spec: readonly GlobalEntry[];
+  /** Told each call the library spec reads as a test of the calculus. */
   test: (span: Span, test: NonNullable<GlobalEntry["test"]>) => void;
-  /** Told each call the overlay reads as a call of an intrinsic. */
+  /** Told each call the library spec reads as a call of an intrinsic. */
   intrinsic: (span: Span, name: string) => void;
-  /** Told each call the overlay reads as the global's construct. */
+  /** Told each call the library spec reads as the global's construct. */
   construct: (span: Span) => void;
   receiverApply: (span: Span) => void;
-  /** Told each tagged template whose tag the overlay reads as `String.raw`
+  /** Told each tagged template whose tag the library spec reads as `String.raw`
    * (`GlobalEntry.templateTag`), by the tagged template's span. */
   rawTemplate: (span: Span) => void;
   /** Given each declaration a read entry's statement names that no library
@@ -91,19 +91,19 @@ function boundedArguments(call: ts.CallExpression, stated: Stated, what: string)
  * - a call signature is read as a method's is, with no receiver;
  * - a reference read as a value, `xs.filter(Boolean)`, selects every call
  *   signature, since whoever receives the value may call it at any; a
- *   standard library global only where the overlay states each for a value.
+ *   standard library global only where the library spec states each for a value.
  *
  * Leaving the other members and signatures out gives a supertype of the
  * declared type, since methods are host-relative; nothing else about the
  * members read changes. A member inherited from a generic interface, and a
  * generic, optional or `this`-typed method or call signature, are refused.
  * A global the standard library declares is read only through the reviewed
- * overlay (`library-globals.mts`): each signature read must be listed, and a
+ * library spec (`library-globals.mts`): each signature read must be listed, and a
  * parameter at which the host would run the client's code is stated at what
  * it accepts without running any.
  *
  * A global the client only constructs, `new Array<T>()`, is instead its
- * construct signatures, as a class value is: each the overlay's statement of
+ * construct signatures, as a class value is: each the library spec's statement of
  * it, or, outside the standard library, as declared. A global read only
  * through tests, `Array.isArray(e)`, is no value at all (null).
  */
@@ -123,7 +123,7 @@ function typesOnly(node: Node): boolean {
 /** A global declared as a namespace alone (`declare namespace Reflect`),
  * whose functions are no annotated variable's members: each use calls one,
  * `Reflect.ownKeys(o)`, and each call's overload, matched by its exact text
- * to an entry of the reviewed overlay, is a call of the intrinsic the entry
+ * to an entry of the audited library spec, is a call of the intrinsic the entry
  * names, which states its step; any other use or overload is refused. The
  * namespace is read as no value. */
 function globalNamespace(checker: Checker, name: string, uses: readonly Identifier[],
@@ -150,10 +150,10 @@ function globalNamespace(checker: Checker, name: string, uses: readonly Identifi
       if (!resolved || !declared)
         throw declarationError(spanOf(call), `TypeScript resolves ${what} to no construct signature of a constant ${name} declares`);
       const text = resolved.getText(resolved.getSourceFile()).trim();
-      const entry = globalEntry(context.overlay, name, access.name.text, signature => signature === text,
+      const entry = globalEntry(context.spec, name, access.name.text, signature => signature === text,
         declarationOrigin(resolved.getSourceFile(), context.libraryFile));
       if (!entry || !entry.intrinsic)
-        throw declarationError(spanOf(call), `${what} is not in the reviewed overlay of library globals: ${reviewedText(text)}`);
+        throw declarationError(spanOf(call), `${what} is not in the audited library-globals spec: ${reviewedText(text)}`);
       const intrinsic = entry.intrinsic;
       for (const definition of entry.definitions ?? []) context.define(definition);
       context.intrinsic(spanOf(call), intrinsic);
@@ -169,7 +169,7 @@ function globalNamespace(checker: Checker, name: string, uses: readonly Identifi
       namespaces.some(n => n.body && ts.isModuleBlock(n.body) && n.body.statements.includes(resolved)) ? resolved : null;
     if (!overload) throw Error(`TypeScript resolves the call of ${what} to no function ${name} declares`);
     const text = overload.getText(overload.getSourceFile()).trim();
-    const entry = globalEntry(context.overlay, name, access.name.text, signature => signature === text,
+    const entry = globalEntry(context.spec, name, access.name.text, signature => signature === text,
       declarationOrigin(overload.getSourceFile(), context.libraryFile));
     if (entry?.receiverApply) {
       if (call.arguments.length !== 3)
@@ -177,7 +177,7 @@ function globalNamespace(checker: Checker, name: string, uses: readonly Identifi
       context.receiverApply(spanOf(call));
       continue;
     }
-    if (!entry?.intrinsic) throw Error(`${what} is not in the reviewed overlay of library globals: ${reviewedText(text)}`);
+    if (!entry?.intrinsic) throw Error(`${what} is not in the audited library-globals spec: ${reviewedText(text)}`);
     context.intrinsic(spanOf(call), entry.intrinsic);
   }
   const [declaration] = namespaces;
@@ -192,7 +192,7 @@ function globalNamespace(checker: Checker, name: string, uses: readonly Identifi
  * call signatures, each overload a call resolves to. Its implementation is
  * outside what is verified, wherever the declaration lies (the standard
  * library, an installed package, a declaration file of the project): each
- * overload a call resolves to is read through the reviewed overlay, an
+ * overload a call resolves to is read through the audited library spec, an
  * entry listing it with exactly the text reviewed, an augmentation's
  * included; any other is refused. The function is only called. */
 function globalFunction(checker: Checker, name: string, uses: readonly Identifier[],
@@ -216,9 +216,9 @@ function globalFunction(checker: Checker, name: string, uses: readonly Identifie
     // The declaration matched to an entry by its exact text.
     const declared = overload.getText(overload.getSourceFile());
     const text = reviewedText(declared);
-    const entry = globalEntry(context.overlay, name, undefined, signature => signature === declared,
+    const entry = globalEntry(context.spec, name, undefined, signature => signature === declared,
       declarationOrigin(overload.getSourceFile(), context.libraryFile));
-    if (!entry) throw Error(`${what} is not in the reviewed overlay of library globals: ${text}`);
+    if (!entry) throw Error(`${what} is not in the audited library-globals spec: ${text}`);
     for (const definition of entry.definitions ?? []) context.define(definition);
     if (overload.typeParameters?.length && !entry.stated) throw Error(`${what} is generic`);
     if (entry && (entry.test || entry.intrinsic || entry.construct || entry.value || entry.admit))
@@ -438,9 +438,9 @@ function globalSpanOf(node: Node): Span {
 function reviewedGlobalForms(context: SelectionContext, name: string, member: string | undefined,
     node: Node, what: string): ReviewedGlobalForms {
   const text = node.getText(node.getSourceFile()).trim();
-  const entry = globalEntry(context.overlay, name, member, signature => signature === text,
+  const entry = globalEntry(context.spec, name, member, signature => signature === text,
     declarationOrigin(node.getSourceFile(), context.libraryFile));
-  if (!entry) throw Error(`${what} is not in the reviewed overlay of library globals: ${text}`);
+  if (!entry) throw Error(`${what} is not in the audited library-globals spec: ${text}`);
   for (const definition of entry.definitions ?? []) context.define(definition);
   const written = entry.stated;
   const listed = entry.forms;
@@ -611,7 +611,7 @@ function selectGlobalFields(checker: Checker, name: string, first: Identifier,
       const chosen = new Map<ts.MethodSignatureDeclaration, ts.CallExpression[]>();
       for (const access of accesses) {
         const call = access.parent;
-        // `X.m\`…\`` where the overlay reads the member only as a template
+        // `X.m\`…\`` where the library spec reads the member only as a template
         // tag (`GlobalEntry.templateTag`): the tagged template is reported,
         // and the member joins no value for it.
         if (ts.isTaggedTemplateExpression(call) && call.tag === access) {
@@ -694,7 +694,7 @@ function selectGlobalFields(checker: Checker, name: string, first: Identifier,
           }
           continue;
         }
-        // Signatures the overlay states instead of the declared one: each
+        // Signatures the library spec states instead of the declared one: each
         // one's parameters bound the arguments, as for a construct. Several
         // are overloads of the one declaration, each the host's steps at the
         // arguments it states (`Array.from` of an array and of a string).
@@ -771,18 +771,18 @@ function selectGlobalCalls(checker: Checker, name: string, parts: readonly TypeD
     else chosen.set(signature, [call]);
   }
   // A value is every call signature: whoever receives it may call any. A
-  // standard library global is read as one only where the overlay states
+  // standard library global is read as one only where the library spec states
   // each for it (`value`).
   if (valueUses.length) {
     if (!declared.length) throw Error(`${name} is read as a value, which declares no call signature`);
     for (const signature of declared) {
       if (!reviewedGlobalEntry(context, name, undefined, signature, `${name} as a value`).entry.value)
-        throw Error(`${name} is read as a value only where the overlay states its call signatures for one`);
+        throw Error(`${name} is read as a value only where the library spec states its call signatures for one`);
       if (!chosen.has(signature)) chosen.set(signature, []);
     }
   }
   const what = `${name}(…)`;
-  // A call the overlay reads as the global's construct, `Error(m)`: each is
+  // A call the library spec reads as the global's construct, `Error(m)`: each is
   // reported, and its statement joins the construct signatures.
   const calledConstructs: GlobalConstructForm[] = [];
   const callForms: FunctionTerm[] = [];
@@ -800,7 +800,7 @@ function selectGlobalCalls(checker: Checker, name: string, parts: readonly TypeD
       calledConstructs.push({ binders: entryStated.binders, type });
       continue;
     }
-    // A call signature the overlay states instead of the declared one, as a
+    // A call signature the library spec states instead of the declared one, as a
     // member's: its parameters bound the arguments.
     if (entryStated) {
       if (entryStated.binders.length) throw Error(`${what} is stated with binders, which a call signature cannot hold`);
@@ -822,7 +822,7 @@ function selectGlobalConstructs(checker: Checker, name: string, parts: readonly 
     constructs: readonly ts.NewExpression[], calledConstructs: readonly GlobalConstructForm[],
     context: SelectionContext, scopeOf: (member: Node, what: string) => TermScope): GlobalConstructForm[] {
   // The construct signatures the client's `new` expressions resolve to, each
-  // read as the overlay states it (`stated`), or, outside the standard
+  // read as the library spec states it (`stated`), or, outside the standard
   // library, as declared. A stated signature's parameters bound the
   // arguments: the host is stated only at those.
   const declaredNew: ts.ConstructSignatureDeclaration[] = [];
@@ -936,7 +936,7 @@ export function selectGlobal(checker: Checker, uses: readonly Identifier[], cont
   for (const variable of variables) context.clean(variable, where(variable, name));
   // Every declaration of the variable comes from an origin its entries
   // admit: one from elsewhere states a value no entry reviews.
-  const admitted = globalOrigins(context.overlay, name);
+  const admitted = globalOrigins(context.spec, name);
   for (const variable of variables) {
     const origin = declarationOrigin(variable.getSourceFile(), context.libraryFile);
     if (!admitted.has(origin))
@@ -946,7 +946,7 @@ export function selectGlobal(checker: Checker, uses: readonly Identifier[], cont
   // its one declaration as reviewed, every use a `new` expression, read at
   // the stated forms.
   const declaredText = declaration.getText(declaration.getSourceFile()).trim();
-  const constructed = variables.length === 1 ? globalEntry(context.overlay, name, undefined,
+  const constructed = variables.length === 1 ? globalEntry(context.spec, name, undefined,
     signature => signature === declaredText, declarationOrigin(declaration.getSourceFile(), context.libraryFile)) : undefined;
   if (constructed?.constructs) return selectConstructedGlobal(checker, name, declaration, constructed, uses, context);
   // A constant of the standard library (`GlobalEntry.constant`): its one
@@ -977,7 +977,7 @@ export function selectGlobal(checker: Checker, uses: readonly Identifier[], cont
   // References reading the global as a value, `xs.filter(Boolean)`.
   const valueUses: Identifier[] = [];
   // `X.m(e) === X.prototype` or `!==`, either side, with `X` this global at
-  // both references: the comparison, where the overlay reads `X.m` only so
+  // both references: the comparison, where the library spec reads `X.m` only so
   // (`GlobalEntry.prototypeTest`), and the call `X.m(e)`.
   const useKeys = new Set<string>();
   for (const u of uses) useKeys.add(globalSpanOf(u).join(":"));
@@ -1031,7 +1031,7 @@ export function selectGlobal(checker: Checker, uses: readonly Identifier[], cont
       constructs.push(parent);
     else if (ts.isBinaryExpression(parent) && parent.right === use &&
         parent.operatorToken.kind === ts.SyntaxKind.InstanceOfKeyword) {
-      // `e instanceof X`, read only where the overlay states it as a test of
+      // `e instanceof X`, read only where the library spec states it as a test of
       // the calculus, against the variable's declaration as reviewed.
       const { entry } = reviewedGlobalEntry(context, name, undefined, declaration, `${name} as the right operand of instanceof`);
       // A test of the calculus, or an intrinsic stating the Boolean alone.
@@ -1055,7 +1055,7 @@ export function selectGlobal(checker: Checker, uses: readonly Identifier[], cont
   if (constructForms.length) {
     if (fields.length || callForms.length)
       throw Error(`${name} is both constructed and read through its members or calls`);
-    // Overloads the overlay states alike are one signature.
+    // Overloads the library spec states alike are one signature.
     const distinctMap = new Map<string, GlobalConstructForm>();
     for (const f of constructForms) {
       distinctMap.set(JSON.stringify([f.binders, termText(f.type)]) ?? "", f);
@@ -1097,7 +1097,7 @@ export function selectGlobal(checker: Checker, uses: readonly Identifier[], cont
  * denotes the object itself.
  */
 export function selectImportMeta(checker: Checker, uses: readonly ts.MetaProperty[],
-    context: Pick<SelectionContext, "identityOf" | "libraryFile" | "clean" | "overlay" | "intrinsic">): void {
+    context: Pick<SelectionContext, "identityOf" | "libraryFile" | "clean" | "spec" | "intrinsic">): void {
   const [first] = uses;
   if (!first) throw Error("import.meta without a reference");
   const spanOf = (node: Node): Span => [node.getStart(node.getSourceFile()), node.end];
@@ -1125,10 +1125,10 @@ export function selectImportMeta(checker: Checker, uses: readonly ts.MetaPropert
     if (!declaration || more.length || !(ts.isPropertySignatureDeclaration(declaration) || ts.isMethodSignatureDeclaration(declaration)))
       throw Error(`${what} is not one declared member`);
     const text = declaration.getText(declaration.getSourceFile()).trim();
-    const entry = globalEntry(context.overlay, importMetaName, key, signature => signature === text,
+    const entry = globalEntry(context.spec, importMetaName, key, signature => signature === text,
       declarationOrigin(declaration.getSourceFile(), context.libraryFile));
     const intrinsic = entry?.intrinsic;
-    if (!intrinsic) throw Error(`${what} is not in the reviewed overlay of library globals: ${text}`);
+    if (!intrinsic) throw Error(`${what} is not in the audited library-globals spec: ${text}`);
     context.clean(declaration, where(declaration, key));
     for (const access of accesses) {
       if (ts.isMethodSignatureDeclaration(declaration)) {

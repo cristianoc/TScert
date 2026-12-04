@@ -29,7 +29,7 @@ export interface ClosureContributions {
   values: ValueRoot[];
   applications: WrittenApplication[];
   selections: readonly TypeDefinition[];
-  overlayDefinitions: readonly TypeDefinition[];
+  specDefinitions: readonly TypeDefinition[];
   primitiveProtos: readonly TypeDefinition[];
   regexpDefinitions: readonly TypeDefinition[];
   collectionDefinitions: readonly TypeDefinition[];
@@ -66,7 +66,7 @@ export function closeDeclarations(starts: readonly DeclarationStart[], valueStar
   let arrayProto = contributions.arrayProto;
   if (!arrayProto.length &&
       namesArray({ values: contributions.values, applications: contributions.applications,
-        definitions: [...definitions, ...contributions.selections, ...contributions.overlayDefinitions,
+        definitions: [...definitions, ...contributions.selections, ...contributions.specDefinitions,
           ...contributions.primitiveProtos, ...contributions.regexpDefinitions, ...contributions.collectionDefinitions] })) {
     const at = contributions.arrayAt();
     const from = valueStarts.length;
@@ -106,10 +106,10 @@ export function collectInstances(instances: ReadonlyMap<string, DeclarationInsta
 
 /** Append contributions in discovery order and place the array prototype first. */
 export function appendDocumentDefinitions(definitions: TypeDefinition[], selections: readonly TypeDefinition[],
-    overlayDefinitions: readonly TypeDefinition[], primitiveProtos: readonly TypeDefinition[],
+    specDefinitions: readonly TypeDefinition[], primitiveProtos: readonly TypeDefinition[],
     regexpDefinitions: readonly TypeDefinition[], collectionDefinitions: readonly TypeDefinition[],
     stableListed: boolean, arrayProto: readonly TypeDefinition[]): void {
-  definitions.push(...selections, ...overlayDefinitions, ...primitiveProtos, ...regexpDefinitions, ...collectionDefinitions,
+  definitions.push(...selections, ...specDefinitions, ...primitiveProtos, ...regexpDefinitions, ...collectionDefinitions,
     ...(stableListed ? [stableDefinition] : []));
   // First, so its row follows the four fixed ones in every table.
   definitions.unshift(...arrayProto);

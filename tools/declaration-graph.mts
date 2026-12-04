@@ -13,22 +13,22 @@ import type { ClassDeclaration, ExportDeclaration, FunctionDeclaration, Identifi
 // computed-types.mts states a type TypeScript computes (`typeof`, `keyof`, `T[K]`, template literals) as the equivalent source term, or refuses it.
 // array-prototype.mts holds the reviewed contracts of the built-in prototypes, the only members of `Array.prototype` and the primitive prototypes this reader admits.
 // intrinsics.mts declares the intrinsics this reader lists among the client's values: the trusted steps async functions, loops, spreads and patterns lower to.
-// library-globals.mts is the reviewed overlay of the standard library's globals, the only global values this reader admits, at the signatures it states.
+// library-globals.mts is the audited library spec of the standard library's globals, the only global values this reader admits, at the signatures it states.
 import { auditedOpenReadKeys, receiverOpenReadKeys } from "./host-operations.mts";
 import type { Span } from "./span.mts";
 import { childOf, childrenOf, nameOf, isImport, isTypeAlias, namedAccess } from "./syntax.mts";
 import { wildcardReadings, classInstance, isAmbientClass, computedAlias, emptyObject, literalDefaultName, computedForm, deferredOf, expandMapped, mapped, mapTypeParts, typeParts, members, numericKey, oneTerm, overloadTerm, optionalTerm, reduceLiteralIntersection, restPositions, restTerm, signature, signatures, statedResult, substitute,
   typeTerm, validateAnnotation, visitType, WITHIN_PLACE, FRESH_PLACE, type AwaitedHook, type ComputedHook, type EnumeratedHook, type KeysHook, type Mapped, type MappedMember, type MappedTransform,
   type AliasHook, type ModifiersHook, type RecordHook, type TermScope } from "./type-term.mts";
-import { arrayPrototype, functionPrototype, functionPrototypeName, interfaceOverlay, mergeMessage, mergeRefusal, overlay, primitiveKinds, primitivePrototype,
-  primitivePrototypeName, collectionIteratorMark, nativeCollectionIterator, nativeCollectionIteratorDefinition, nativeCollectionView, nativeCollectionViewDefinition, type CollectionKind, type OverlayEntry, splitSeparators, type OverlayLibrary, type PrimitiveKind } from "./array-prototype.mts";
+import { arrayPrototype, arraySpec, functionPrototype, functionPrototypeName, interfaceSpec, mergeMessage, mergeRefusal, primitiveKinds, primitivePrototype,
+  primitivePrototypeName, collectionIteratorMark, nativeCollectionIterator, nativeCollectionIteratorDefinition, nativeCollectionView, nativeCollectionViewDefinition, type CollectionKind, type SpecEntry, splitSeparators, type SpecLibrary, type PrimitiveKind } from "./array-prototype.mts";
 import { intrinsics, intrinsicModule, resolutionIntrinsics, resolvableDeclaration, stableDefinition, iterateIteratorName, iterateName, unionIterationName, unionIterationParts, iterateRegExpStringName, iterateSegmentsName, iterateMapName, iterateSetName, iterateStringName,
   iterationIntrinsic, hasPropertyName, openReadIntrinsic, elementAtName, freezeName, byteAtName, byteLengthName, byteSetName, byteSubarrayName, byteFillName, byteCopyWithinName, byteCopyName, nonThenable, restFromIntrinsic, spreadName, enumIntrinsic, enumMembersTerm,
   literalTerm, assertionFailureName, type EnumMemberValue, type EnumReverse } from "./intrinsics.mts";
 import { compareTags, familyTable, footprintReading, type FamilyArm, type FamilyDescription, type FamilyGraph, type FamilyTable, type FlatMember, type GuardEntry, type TagValue } from "./host-families.mts";
 import { type BrandPredicate, compilerApiFamily, statedGuards, brandedTypes, hostBrands, hostEnums, hostNodeBuilders, hostNodeList, hostTypeRoots, nodeListMembers, hostViews, readsAsOptionalUnknown, requestReading, tableReading } from "./compiler-api.mts";
 import { activeFamilies, familyOfFile, familyOfGuard, guardOfExport, importedExport, installationPath, isHostFile, selectionGuard, tagEnumMatches, hostEnumObject } from "./family-activation.mts";
-import { errorInstance, reviewedErrorMembers, globalEntry, globalOrigins, globalsOverlay, importMetaName, type GlobalEntry, type Stated } from "./library-globals.mts";
+import { errorInstance, reviewedErrorMembers, globalEntry, globalOrigins, globalsSpec, importMetaName, type GlobalEntry, type Stated } from "./library-globals.mts";
 import { moduleEntries, moduleObjectDefault, moduleObjectExport, reviewedText, reviewedTexts, type ModuleEntry } from "./library-modules.mts";
 import { bufferDefinition, canvasGetters, canvasSetters, dataViewMethodNames, dataViewPropertyNames, domSetters, definitions as typeDefinitions, namedDefinitions, typeEntry, viewDefinitions, type TypeEntry } from "./library-types.mts";
 import { literalParts, regexpShape } from "./regexp-shape.mts";
@@ -385,8 +385,8 @@ export interface DeclarationInput {
 }
 
 export interface DeclarationPolicy {
-  /** The overlay `Array.prototype` is read through; tests vary it. */
-  arrayOverlay?: readonly OverlayEntry[];
+  /** The library spec `Array.prototype` is read through; tests vary it. */
+  arraySpec?: readonly SpecEntry[];
   /** The run's tag selection of a host family, by its marker
    * (HOST-FAMILIES.md, "Residuals"), when an imported module of the run is
    * lowered: the one read of the selection, made by family; otherwise it is
@@ -414,7 +414,7 @@ export interface RootRequests {
    * (`selectGlobal`). The first reference locates it. */
   globalValues?: readonly Span[];
   /** The client's references to `import.meta`, each a member read the
-   * overlay reads as a call of an intrinsic (`selectImportMeta`), reported
+   * library spec reads as a call of an intrinsic (`selectImportMeta`), reported
    * through `globalIntrinsic`. */
   importMeta?: readonly Span[];
   /** The names the client's ambient declarations bind, `declare function f`,
@@ -655,19 +655,19 @@ export interface OperationAnswers {
   /** A statement call of `node:assert/strict`'s `assert` or `ok` read as the
    * calculus's own test (`ModuleEntry.lowering`), by the call's span. */
   assertionCall?: (span: Span) => void;
-  /** Told each call of a global that the reviewed overlay reads as a test
+  /** Told each call of a global that the audited library spec reads as a test
    * of the calculus, such as `Array.isArray(e)`, by the call's span. */
   globalTest?: (span: Span, test: NonNullable<GlobalEntry["test"]>) => void;
-  /** Told each call of a global that the reviewed overlay reads as a call of
+  /** Told each call of a global that the audited library spec reads as a call of
    * an intrinsic, such as `Promise.resolve(v)`, by the call's span, with the
    * intrinsic's name; the intrinsics then join the values. */
   globalIntrinsic?: (span: Span, name: string) => void;
-  /** Told each call of a global that the reviewed overlay reads as its
+  /** Told each call of a global that the audited library spec reads as its
    * construct, such as `Error(m)`, by the call's span. */
   globalConstruct?: (span: Span) => void;
   /** Told each reviewed Reflect.apply call lowered as receiver application. */
   globalReceiverApply?: (span: Span) => void;
-  /** Told each tagged template whose tag the reviewed overlay reads as
+  /** Told each tagged template whose tag the audited library spec reads as
    * `String.raw`, by the tagged template's span: the parser writes it as
    * the template of its raw strings (`GlobalEntry.templateTag`). */
   globalRawTemplate?: (span: Span) => void;
@@ -692,7 +692,7 @@ export interface TypeAnswers {
   /** Told each of the client's global type names, at its first reference
    * (`globals`), that TypeScript binds to a library type read at its meaning
    * rather than joining the graph (`LibraryType`), and each imported one the
-   * overlay of library types states, at its import declaration: its local
+   * library-types spec states, at its import declaration: its local
    * name and its meaning. */
   library?: (span: Span, library: LibraryType, local: string) => void;
   /** The standard associated-result alias, resolved at a source name. */
@@ -872,7 +872,7 @@ interface GraphOutputs {
   externalTypes: { what: string; type: TypeTerm }[];
   symbols: DeclarationIdentity[];
   symbolIndex: Map<string, number>;
-  overlayDefinitions: TypeDefinition[];
+  specDefinitions: TypeDefinition[];
   collectionDefinitions: TypeDefinition[];
   viewsListed: Set<CollectionKind>;
   keysRead: Omit<RegExpKeys, "iterator"> | undefined;
@@ -967,7 +967,7 @@ function createGraphOutputs(): GraphOutputs {
     externalTypes: [],
     symbols: [],
     symbolIndex: new Map(),
-    overlayDefinitions: [],
+    specDefinitions: [],
     collectionDefinitions: [],
     viewsListed: new Set(),
     keysRead: undefined,
@@ -1833,11 +1833,11 @@ function graphAliasOf(g: GraphState, reference: ts.TypeReferenceNode): TypeAlias
     ? reference.typeName : graphAmbientQualifiedType(g, reference.typeName));
 }
 
-function graphDefineOverlay(g: GraphState, definition: TypeDefinition): void {
-  if (g.outputs.overlayDefinitions.some(d => d.declaration.module === definition.declaration.module &&
+function graphDefineSpec(g: GraphState, definition: TypeDefinition): void {
+  if (g.outputs.specDefinitions.some(d => d.declaration.module === definition.declaration.module &&
       d.declaration.name === definition.declaration.name)) return;
-  g.outputs.overlayDefinitions.push(definition);
-  for (const named of namedDefinitions(definition)) graphDefineOverlay(g, named);
+  g.outputs.specDefinitions.push(definition);
+  for (const named of namedDefinitions(definition)) graphDefineSpec(g, named);
 }
 
 function graphStatedType(g: GraphState, nodes: readonly (Node | undefined)[]): TypeEntry | null {
@@ -1849,7 +1849,7 @@ function graphIsStatedType(g: GraphState, identifier: Identifier): boolean {
 }
 
 function graphLibrary(g: GraphState, identifier: Identifier, what: string): LibraryType | null {
-  return resolutionLibrary(g.checker, ns => graphStatedType(g, ns), def => graphDefineOverlay(g, def), g.libraryFile,
+  return resolutionLibrary(g.checker, ns => graphStatedType(g, ns), def => graphDefineSpec(g, def), g.libraryFile,
     (n, w) => graphClean(g, n, w), g.idOf, g.exactOptional, identifier, what);
 }
 function graphEquation(g: GraphState, reading: DeclarationReading, node: TypeDeclaration): TypeTerm | null {
@@ -2374,7 +2374,7 @@ function graphValueRead(g: GraphState, reading: DeclarationReading, declared: re
 
 function graphModuleValue(g: GraphState, declared: readonly Node[], entries: readonly ModuleEntry[], what: string):
     Omit<ValueRoot, "binding"> {
-  for (const definition of entries.flatMap(e => e.definitions ?? [])) graphDefineOverlay(g, definition);
+  for (const definition of entries.flatMap(e => e.definitions ?? [])) graphDefineSpec(g, definition);
   const callable = declared.filter(n => !ts.isModuleDeclaration(n));
   if (entries.length && entries.every(e => e.constant)) {
     const [entry] = entries;
@@ -2422,7 +2422,7 @@ function graphModuleValue(g: GraphState, declared: readonly Node[], entries: rea
     throw Error(`${what}'s declared type has members besides its call signatures`);
   if (!overloads.length || (!viaInterface && overloads.length !== callable.length) ||
       overloads.some(o => !g.idOf(o.getSourceFile()).includes("@types/node/")))
-    throw Error(`${what} is not a function Node's declarations declare, as the reviewed overlay of library modules states it`);
+    throw Error(`${what} is not a function Node's declarations declare, as the audited library-modules spec states it`);
   const forms: { module: string; span: Span; term: FunctionTerm }[] = [];
   for (const entry of entries) {
     const texts = reviewedTexts(entry);
@@ -2488,7 +2488,7 @@ function graphComputedContext(g: GraphState, reading: DeclarationReading): Compu
         for (const d of parts) if (d && g.libraryFile(d.getSourceFile())) { libPart = true; break; }
       }
       if (libPart)
-        throw Error(`${what} is a method of a standard library interface, read through its overlay`);
+        throw Error(`${what} is a method of a standard library interface, read through its library spec`);
       graphClean(g, node, what);
       const span: Span = [node.getStart(source), node.end];
       const forms = signatures(g.valueScope(reading, node, what), node.parameters, node.type, node, span);
@@ -3419,7 +3419,7 @@ function graphLibraryReference(g: GraphState, reading: DeclarationReading, name:
     args: graphCompleteArguments(g, reading, node, args, null, name), span: [0, 0] };
 }
 
-function graphOverlayLibrary(g: GraphState): OverlayLibrary {
+function graphSpecLibrary(g: GraphState): SpecLibrary {
   return {
     symbol: w => graphSymbolOf(g, w),
     wellKnownSymbol: name => compatibilityWellKnownSymbol(g.checker, g.client, g.libraryFile, w => graphSymbolOf(g, w), name),
@@ -3446,7 +3446,7 @@ function graphCollectionIterator(g: GraphState, reading: DeclarationReading, ele
 
 function graphCollectionView(g: GraphState, reading: DeclarationReading, kind: CollectionKind, args: TypeTerm[]): TypeTerm {
   if (!g.outputs.viewsListed.has(kind)) {
-    const ov = graphOverlayLibrary(g);
+    const ov = graphSpecLibrary(g);
     const iterator = ov.wellKnownSymbol("iterator");
     const toStringTag = ov.wellKnownSymbol("toStringTag");
     if (iterator === null || toStringTag === null)
@@ -3460,7 +3460,7 @@ function graphCollectionView(g: GraphState, reading: DeclarationReading, kind: C
 function graphRegexpKeys(g: GraphState, reading: DeclarationReading): RegExpKeys {
   let keys = g.outputs.keysRead;
   if (!keys) {
-    const ov = graphOverlayLibrary(g);
+    const ov = graphSpecLibrary(g);
     const known = (name: string): number => {
       const symbol = ov.wellKnownSymbol(name);
       if (symbol === null) throw Error(`the standard library declares no Symbol.${name}, which a regex's methods are keyed by`);
@@ -3612,8 +3612,8 @@ function collectImportsAndRoots(g: GraphState): void {
       if (origin !== null && !direct && exported === null)
         throw Error(`${binding.name}, which ${binding.specifier} re-exports from node:${origin}, is read through a direct import of node:${origin} alone`);
       const unreviewed = (): Error => Error(direct
-        ? `${binding.name} of ${binding.specifier} is a value no entry of the overlay of library modules reviews`
-        : `${binding.name}, which ${binding.specifier} re-exports from node:${origin}, is a value no entry of the overlay of library modules reviews`);
+        ? `${binding.name} of ${binding.specifier} is a value no entry of the library-modules spec reviews`
+        : `${binding.name}, which ${binding.specifier} re-exports from node:${origin}, is a value no entry of the library-modules spec reviews`);
       const enums = graphEnumsOf(g, binding.at);
       if (enums && value && (direct || origin !== null)) throw unreviewed();
       if (enums) {
@@ -3857,7 +3857,7 @@ function collectImportsAndRoots(g: GraphState): void {
 function collectPrototypes(g: GraphState): void {
   const { checker, client, libraryFile } = g;
   const { policy, rootsRequested, operationsRequested } = g.services;
-  const ov = graphOverlayLibrary(g);
+  const ov = graphSpecLibrary(g);
   const primitives = new Map<PrimitiveKind, Span>();
   let stringSplit: Span | undefined;
   let functionToString: Span | undefined;
@@ -3888,7 +3888,7 @@ function collectPrototypes(g: GraphState): void {
   const arraysAt = rootsRequested.arrays ?? stringSplit;
   if (arraysAt) {
     try {
-      g.outputs.arrayProto = arrayPrototype(checker, client, ov, policy.arrayOverlay ?? overlay);
+      g.outputs.arrayProto = arrayPrototype(checker, client, ov, policy.arraySpec ?? arraySpec);
     } catch (error) {
       throw declarationError(arraysAt, messageOf(error), error);
     }
@@ -3953,7 +3953,7 @@ function graphListIntrinsics(g: GraphState, at: Span, names: string[]): void {
 function collectIterationsAndIntrinsics(g: GraphState): void {
   const { checker, client, libraryFile } = g;
   const { rootsRequested, operationsRequested, operationAnswers } = g.services;
-  const ov = graphOverlayLibrary(g);
+  const ov = graphSpecLibrary(g);
   const collections = new Map<string, string>([
     ["Set", iterateSetName], ["Map", iterateMapName],
     ["SetIterator", iterateIteratorName], ["MapIterator", iterateIteratorName],
@@ -4060,7 +4060,7 @@ function collectIterationsAndIntrinsics(g: GraphState): void {
       listedIterations.add(listed);
       try {
         if (listed.split("|").some(k => k === iterateSegmentsName || k === spreadName(iterateSegmentsName)))
-          graphDefineOverlay(g, typeDefinitions.segments);
+          graphDefineSpec(g, typeDefinitions.segments);
         const intrinsic = iterationIntrinsic(listed, (k, args) => graphCollectionView(g, emptyDeclarationReading, k, args),
           element => { graphNativeMatches(g); return nativeIterator(element); }, element => graphCollectionIterator(g, emptyDeclarationReading, element));
         g.outputs.values.push({ binding: { local: intrinsic.name, imported: intrinsic.name,
@@ -4120,7 +4120,7 @@ function collectByteAndContextOps(g: GraphState): void {
     graphStatedType(g, (t.getSymbol()?.declarations ?? []).map(d => d.resolve()))?.view === "bytes");
   const viewRead = (span: Span, name: string): void => {
     graphListIntrinsics(g, span, [name]);
-    for (const d of viewDefinitions) graphDefineOverlay(g, d);
+    for (const d of viewDefinitions) graphDefineSpec(g, d);
     operationAnswers.byteRead?.(span, name);
   };
   for (const span of operationsRequested.elementReads ?? []) {
@@ -4181,7 +4181,7 @@ function collectByteAndContextOps(g: GraphState): void {
   };
   const hostMember = (span: Span, intrinsic: string, definition: TypeDefinition = typeDefinitions.canvasContext): void => {
     graphListIntrinsics(g, span, [intrinsic]);
-    graphDefineOverlay(g, definition);
+    graphDefineSpec(g, definition);
     operationAnswers.hostMember?.(span, intrinsic);
   };
   for (const span of operationsRequested.memberWrites ?? []) {
@@ -4218,7 +4218,7 @@ function collectByteAndContextOps(g: GraphState): void {
       throw declarationError(span, "TypeScript subarray call missing");
     const object = checker.getTypeAtLocation(call.expression.expression);
     if (bytesOnly(object && isUnionType(object) ? object.getTypes() : object ? [object] : [])) {
-      graphDefineOverlay(g, bufferDefinition);
+      graphDefineSpec(g, bufferDefinition);
       viewRead(span, byteSubarrayName);
     }
   }
@@ -4230,7 +4230,7 @@ function collectByteAndContextOps(g: GraphState): void {
       throw declarationError(span, "TypeScript view method call missing");
     const object = checker.getTypeAtLocation(call.expression.expression);
     if (bytesOnly(object && isUnionType(object) ? object.getTypes() : object ? [object] : [])) {
-      graphDefineOverlay(g, bufferDefinition);
+      graphDefineSpec(g, bufferDefinition);
       const name = call.expression.name.text;
       const intrinsic = name === "fill" ? byteFillName : name === "copyWithin" ? byteCopyWithinName : byteCopyName;
       viewRead(span, intrinsic);
@@ -4477,7 +4477,7 @@ function collectGlobalValues(g: GraphState): void {
         clean: (n, w) => graphClean(g, n, w),
         valueScope: (node, what) => graphValueScope(g, emptyDeclarationReading, node, what),
         partners: g.cache.partners,
-        overlay: globalsOverlay,
+        spec: globalsSpec,
         test: (span, test) => operationAnswers.globalTest?.(span, test),
         intrinsic: (span, name) => {
           graphListIntrinsics(g, span, [name]);
@@ -4488,7 +4488,7 @@ function collectGlobalValues(g: GraphState): void {
         rawTemplate: span => operationAnswers.globalRawTemplate?.(span),
         library: (name, args) => graphLibraryReference(g, emptyDeclarationReading, name, args),
         view: (kind, args) => graphCollectionView(g, emptyDeclarationReading, kind, args),
-        define: def => graphDefineOverlay(g, def),
+        define: def => graphDefineSpec(g, def),
       });
       if (!selection) continue;
       const binding: ValueRoot["binding"] = { local: first.text, imported: first.text, specifier: globalSpecifier, span: at };
@@ -4526,7 +4526,7 @@ function collectGlobalValues(g: GraphState): void {
   if (firstMeta) {
     const at: Span = [firstMeta.getStart(client), firstMeta.end];
     try {
-      selectImportMeta(checker, metaUses, { identityOf: idOf, libraryFile, clean: (n, w) => graphClean(g, n, w), overlay: globalsOverlay,
+      selectImportMeta(checker, metaUses, { identityOf: idOf, libraryFile, clean: (n, w) => graphClean(g, n, w), spec: globalsSpec,
         intrinsic: (span, name) => {
           graphListIntrinsics(g, span, [name]);
           operationAnswers.globalIntrinsic?.(span, name);
@@ -4920,9 +4920,9 @@ function graphReadContextualTerm(
           }
         }
         if (mismatch)
-          throw Error(`the contextual type ${text()} is read at the type the overlay of library types states, which holds at ${stated.name}'s default arguments alone`);
+          throw Error(`the contextual type ${text()} is read at the type the library-types spec states, which holds at ${stated.name}'s default arguments alone`);
       }
-      graphDefineOverlay(g, stated.definition);
+      graphDefineSpec(g, stated.definition);
       const id = stated.definition.declaration;
       return { k: "reference", reference: { name: id.name, span, arguments: [], target: id }, args: [], span };
     }
@@ -5942,8 +5942,8 @@ function buildCollectionContext(g: GraphState, records: Set<string>): Declaratio
 function closeAndFinalizeGraph(g: GraphState, initialApplications: WrittenApplication[]): DeclarationDocument {
   const { checker, client, idOf } = g;
   const { policy, typeAnswers, observations } = g.services;
-  const { roots, values, valueStarts, selections, overlayDefinitions, primitiveProtos, regexpDefinitions, collectionDefinitions, symbols } = g.outputs;
-  const ov = graphOverlayLibrary(g);
+  const { roots, values, valueStarts, selections, specDefinitions, primitiveProtos, regexpDefinitions, collectionDefinitions, symbols } = g.outputs;
+  const ov = graphSpecLibrary(g);
   const records = new Set<string>();
   const starts: DeclarationStart[] = [];
   for (const { root, node } of roots) starts.push({ node, span: root.binding.span });
@@ -5958,14 +5958,14 @@ function closeAndFinalizeGraph(g: GraphState, initialApplications: WrittenApplic
   const collectionContext = buildCollectionContext(g, records);
   let applications = initialApplications;
   const collected = closeDeclarations(starts, valueStarts, g.work.instances, collectionContext, {
-    values, applications, selections, overlayDefinitions, primitiveProtos, regexpDefinitions, collectionDefinitions,
+    values, applications, selections, specDefinitions, primitiveProtos, regexpDefinitions, collectionDefinitions,
     arrayProto: g.outputs.arrayProto,
     arrayAt: () => values[0]?.binding.span ?? roots[0]?.root.binding.span ?? [0, 0],
-    arrayPrototype: () => arrayPrototype(checker, client, ov, policy.arrayOverlay ?? overlay),
+    arrayPrototype: () => arrayPrototype(checker, client, ov, policy.arraySpec ?? arraySpec),
   });
   const { definitions } = collected;
   g.outputs.arrayProto = collected.arrayProto;
-  appendDocumentDefinitions(definitions, selections, overlayDefinitions, primitiveProtos, regexpDefinitions,
+  appendDocumentDefinitions(definitions, selections, specDefinitions, primitiveProtos, regexpDefinitions,
     collectionDefinitions, g.work.stableListed, g.outputs.arrayProto);
   applications = [...applications, ...g.work.instantiatedApplications];
   let mergedInstantiatedCount = g.work.instantiatedApplications.length;
