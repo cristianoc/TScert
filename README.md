@@ -148,7 +148,7 @@ verifies two nontrivial TypeScript codebases under its single proved verifier
 - **TScert's own front end (`tools/`, ~48,600 lines of TypeScript):** all
   48,094 lines of verifiable code across 57 modules (1,178 top-level functions;
   26,583 of 26,583 verifiable statements) pass per-function verification against
-  their declared module interfaces (*shallow verification*,
+  their declared module interfaces (*modular verification*,
   [CENSUS.md](docs/CENSUS.md); census of `c9a8cfafc`, 2026-12-10). The
   remaining 504 lines (4 files; 19 of 1,197 top-level functions) are minimal,
   hand-audited host-boundary wrappers
