@@ -53,8 +53,10 @@ private theorem framedAt_confined {conf : LocalConfinement.Table} {l : Nat} {Ss 
       (∃ w, (l, w) ∈ conf.outsideNodes ∧ S = .outside w (conf.at l).holders) ∨
       (∃ sp, (l, sp) ∈ conf.modOutsideNodes ∧
         let ncList := if conf.modHolders.isSome && conf.modConfinedEntry.isEmpty then (conf.at l).noConfined else []
-        ((conf.at l).publicSlots ≠ [] ∨ conf.directPathsAt l ≠ [] ∨ ncList ≠ []) ∧
-        S = .modSpec sp (conf.at l).publicSlots (conf.at l).owned (conf.at l).ownedArr (conf.at l).freshFields (conf.directPathsAt l) ncList) := by
+        ((conf.at l).publicSlots ≠ [] ∨ conf.directPathsAt l ≠ [] ∨ ncList ≠ [] ∨ (conf.at l).publicCells ≠ []) ∧
+        S = .modSpec sp (conf.at l).publicSlots (conf.at l).owned (conf.at l).ownedArr (conf.at l).freshFields (conf.directPathsAt l) ncList (conf.at l).publicCells) ∨
+      (∃ fr, (l, fr) ∈ conf.callFrameNodes ∧
+        S = .modSpec (CallEffects.EffectSpec.ofFootprint fr) []) := by
   simp only [SinglePass.framedAt, Option.map_eq_some_iff] at h
   obtain ⟨⟨l', Ss'⟩, hfind, hSs⟩ := h
   simp only at hSs
@@ -71,8 +73,8 @@ private theorem framedAt_confined {conf : LocalConfinement.Table} {l : Nat} {Ss 
   · simp only [Option.some.injEq, Prod.mk.injEq] at hpair
     obtain ⟨rfl, rfl⟩ := hpair
     intro S hS
-    simp only [LocalConfinement.Table.specsAtFull, List.mem_append, List.mem_filterMap, List.mem_filter] at hS
-    rcases hS with (hs1 | hs2) | hs3
+    simp only [LocalConfinement.Table.specsAtFull, List.mem_append, List.mem_filterMap, List.mem_filter, List.mem_map] at hS
+    rcases hS with ((hs1 | hs2) | hs3) | hs4
     · split at hs1
       · rename_i hc
         simp only [Bool.and_eq_true, List.contains_iff_mem] at hc
@@ -91,16 +93,25 @@ private theorem framedAt_confined {conf : LocalConfinement.Table} {l : Nat} {Ss 
       subst hl1
       dsimp only at hopt
       by_cases hne_emp : ((conf.at l₁).publicSlots.isEmpty && (conf.directPathsAt l₁).isEmpty &&
-          (if conf.modHolders.isSome && conf.modConfinedEntry.isEmpty then (conf.at l₁).noConfined else []).isEmpty) = true
+          (if conf.modHolders.isSome && conf.modConfinedEntry.isEmpty then (conf.at l₁).noConfined else []).isEmpty &&
+          (conf.at l₁).publicCells.isEmpty) = true
       · simp only [hne_emp, ↓reduceIte] at hopt; cases hopt
       · simp only [Bool.eq_false_iff.mpr hne_emp, Bool.false_eq_true, ↓reduceIte, Option.some.injEq] at hopt
-        have hne : (conf.at l₁).publicSlots ≠ [] ∨ conf.directPathsAt l₁ ≠ [] ∨ (if conf.modHolders.isSome && conf.modConfinedEntry.isEmpty then (conf.at l₁).noConfined else []) ≠ [] := by
+        have hne : (conf.at l₁).publicSlots ≠ [] ∨ conf.directPathsAt l₁ ≠ [] ∨
+            (if conf.modHolders.isSome && conf.modConfinedEntry.isEmpty then (conf.at l₁).noConfined else []) ≠ [] ∨
+            (conf.at l₁).publicCells ≠ [] := by
           by_cases hp : (conf.at l₁).publicSlots = []
           · by_cases hd : conf.directPathsAt l₁ = []
-            · right; right; intro hn; exact hne_emp (by rw [hp, hd, hn]; rfl)
+            · by_cases hn : (if conf.modHolders.isSome && conf.modConfinedEntry.isEmpty then (conf.at l₁).noConfined else []) = []
+              · right; right; right; intro hpc; exact hne_emp (by rw [hp, hd, hn, hpc]; rfl)
+              · exact .inr (.inr (.inl hn))
             · exact .inr (.inl hd)
           · exact .inl hp
-        exact .inr (.inr ⟨sp, hm_mod, hne, hopt.symm⟩)
+        exact .inr (.inr (.inl ⟨sp, hm_mod, hne, hopt.symm⟩))
+    · obtain ⟨⟨l₁, fr⟩, ⟨hm_cf, hbeq⟩, rfl⟩ := hs4
+      have hl1 : l₁ = l₀ := by simpa using hbeq
+      subst hl1
+      exact .inr (.inr (.inr ⟨fr, hm_cf, rfl⟩))
 
 /-- `checkWalkConfinement` guarantees `checkStartConfinement`. -/
 private theorem start_ok_of_walkConfinement {G : NormalGraph ι} {I : InstanceImageCheck G}
@@ -117,8 +128,8 @@ private theorem confinedAt_of_start {inputsLen start : Nat} {conf : LocalConfine
     (hst : SinglePass.checkStartConfinement inputsLen start conf = true) :
     LocalConfinement.ConfinedAt conf widthFn start ρ m₀ h := by
   simp only [SinglePass.checkStartConfinement, Bool.and_eq_true, List.isEmpty_iff] at hst
-  obtain ⟨⟨⟨⟨⟨ho, ha⟩, hs⟩, _⟩, _⟩, _⟩ := hst
-  refine ⟨fun _ => False, fun _ hf => False.elim hf, ClosedOut.empty h, ?_, ?_, ?_, ?_⟩
+  obtain ⟨⟨⟨⟨⟨⟨ho, ha⟩, hs⟩, _⟩, _⟩, _⟩, _⟩ := hst
+  refine ⟨fun _ => False, fun _ hf => False.elim hf, ClosedOut.empty h, ?_, ?_, ?_, ?_, fun _ => LocalConfinement.allHeapNoPriv_empty h⟩
   · intro x hx; rw [ho] at hx; cases hx
   · intro x hx; rw [ha] at hx; cases hx
   · intro x hx; rw [hs] at hx; cases hx
@@ -132,7 +143,7 @@ private theorem oldPublicAt_of_start {k₀ inputsLen start : Nat} {conf : LocalC
     (hpub : ModuleOwnership.PublicEntryHolds conf.modHolders inputsLen ρ W₀ h₀) :
     LocalConfinement.OldPublicAt conf start ρ W₀ h₀ h₀ := by
   simp only [SinglePass.checkStartConfinement, Bool.and_eq_true] at hst
-  have hff : (conf.at start).freshFields = [] := List.isEmpty_iff.mp hst.1.2
+  have hff : (conf.at start).freshFields = [] := List.isEmpty_iff.mp hst.1.1.2
   have h2 := hst.2
   cases hm : conf.modHolders with
   | none =>
@@ -159,14 +170,42 @@ private theorem directPublicAt_of_start {k₀ inputsLen start : Nat} {conf : Loc
   | none =>
     rw [hm] at hst
     simp only [Bool.and_eq_true, List.isEmpty_iff] at hst
-    exact LocalConfinement.directPublicAt_empty hst.1
+    exact LocalConfinement.directPublicAt_empty hst.1.1
   | some mh =>
     rw [hm] at hst hpub
+    simp only [Bool.and_eq_true] at hst
     obtain ⟨hcl, hdir⟩ := ModuleOwnership.oldPublic_of_entryPublic hok hpub
     refine fun _ => ⟨hcl, fun x hx => ?_⟩
-    have h1 := List.all_eq_true.mp hst x hx
+    have h1 := List.all_eq_true.mp hst.1 x hx
     simp only [Bool.and_eq_true, decide_eq_true_eq, Bool.not_eq_true'] at h1
     exact hdir x h1.1 (fun hm' => by rw [List.contains_iff_mem.mpr hm'] at h1; cases h1.2)
+
+/-- `checkStartDirectPublic` discharges `PublicCellsAt` at `start` from `PublicEntryHolds`. -/
+private theorem publicCellsAt_of_start {k₀ inputsLen start : Nat} {conf : LocalConfinement.Table}
+    {ρ : Env} {W₀ : WorldT k₀} {h₀ : Heap}
+    (hst : SinglePass.checkStartDirectPublic inputsLen start conf = true)
+    (hok : HeapOk k₀ W₀ h₀)
+    (hpub : ModuleOwnership.PublicEntryHolds conf.modHolders inputsLen ρ W₀ h₀) :
+    LocalConfinement.PublicCellsAt conf start ρ W₀ h₀ := by
+  simp only [SinglePass.checkStartDirectPublic] at hst
+  cases hm : conf.modHolders with
+  | none =>
+    rw [hm] at hst
+    simp only [Bool.and_eq_true, List.isEmpty_iff] at hst
+    exact LocalConfinement.publicCellsAt_empty hst.2
+  | some mh =>
+    rw [hm] at hst hpub
+    simp only [Bool.and_eq_true] at hst
+    obtain ⟨hcl, hdir⟩ := ModuleOwnership.oldPublic_of_entryPublic hok hpub
+    intro x hx sp hlk
+    have h1 := List.all_eq_true.mp hst.2 x hx
+    simp only [Bool.and_eq_true, decide_eq_true_eq, Bool.not_eq_true'] at h1
+    have hdx := hdir x h1.1 (fun hm' => by rw [List.contains_iff_mem.mpr hm'] at h1; cases h1.2)
+    have hsp_old : ModuleOwnership.OldPublic W₀ h₀ sp := hdx.1 arraySpineKey sp (lookup_mem_pair hlk)
+    refine ⟨ModuleOwnership.oldPublic_not_isConfined (fun _ _ => rfl) hsp_old, fun ls loc hget hmem => ?_⟩
+    obtain ⟨sv, hsv, hse⟩ := Option.bind_eq_some_iff.mp hget
+    have hloc_old : ModuleOwnership.OldPublic W₀ h₀ loc := (hcl sp hsp_old sv hsv).2.2 ls loc hse hmem
+    exact ModuleOwnership.oldPublic_not_isConfined (fun _ _ => rfl) hloc_old
 
 /-- `checkStartNoConfined` discharges `NoConfinedAt` at `start` from `PublicEntryHolds`
 when `conf.modHolders.isSome = true`. -/
@@ -192,39 +231,67 @@ private theorem noConfinedAt_of_start {k₀ inputsLen start : Nat} {conf : Local
       have h1 := List.all_eq_true.mp (Bool.and_eq_true _ _ |>.mp hst2).2 x hx
       simp only [Bool.and_eq_true, decide_eq_true_eq, Bool.not_eq_true'] at h1
       exact hdir x h1.1 (fun hm' => by rw [List.contains_iff_mem.mpr hm'] at h1; cases h1.2)
-    | some np =>
-      rw [hnp] at hst2
-      have h1 := List.all_eq_true.mp (Bool.and_eq_true _ _ |>.mp hst2).2 x hx
-      simp only [Bool.and_eq_true, decide_eq_true_eq, Bool.not_eq_true'] at h1
-      exact hdir x h1.1 (fun hm' => by rw [List.contains_iff_mem.mpr hm'] at h1; cases h1.2)
+    | some p =>
+      rcases p with ⟨np, nr⟩
+      cases np with
+      | zero =>
+        rw [hnp] at hst2
+        have h1 := List.all_eq_true.mp hst2 x hx
+        simp only [Bool.and_eq_true, decide_eq_true_eq, Bool.not_eq_true'] at h1
+        exact hdir x h1.1 (fun hm' => by rw [List.contains_iff_mem.mpr hm'] at h1; cases h1.2)
+      | succ np' =>
+        rw [hnp] at hst2
+        have h1 := List.all_eq_true.mp (Bool.and_eq_true _ _ |>.mp hst2).2 x hx
+        simp only [Bool.and_eq_true, decide_eq_true_eq, Bool.not_eq_true'] at h1
+        exact hdir x h1.1 (fun hm' => by rw [List.contains_iff_mem.mpr hm'] at h1; cases h1.2)
 
 /-- `checkStartNoConfined` discharges `NoConfinedAt Cl₀` at `start` when
-`conf.preservesPublicParams = some np`, `Cl₀` covers parameter slots `< np`,
+`conf.preservesPublicParams = some (np, needRes)`, `Cl₀` covers parameter slots `< np`,
 and `PublicEntryHolds` holds when `conf.modHolders = some mh`. -/
-private theorem noConfinedAt_of_start_pub {k₀ inputsLen start np : Nat} {conf : LocalConfinement.Table}
+private theorem noConfinedAt_of_start_pub {k₀ inputsLen start np : Nat} {needRes : Bool}
+    {conf : LocalConfinement.Table}
     {ρ : Env} {W₀ : WorldT k₀} {h₀ : Heap} {Cl₀ : Nat → Prop}
-    (hnp : conf.preservesPublicParams = some np)
+    (hnp : conf.preservesPublicParams = some (np, needRes))
     (hst : SinglePass.checkStartNoConfined inputsLen start conf = true)
     (hok : HeapOk k₀ W₀ h₀)
     (hpub : ModuleOwnership.PublicEntryHolds conf.modHolders inputsLen ρ W₀ h₀)
     (hcl₀ : ModuleOwnership.ClosedPublic W₀ h₀ Cl₀)
     (hargs : ∀ i, i < np → ModuleOwnership.DirectIn Cl₀ (ρ i)) :
     LocalConfinement.NoConfinedAt Cl₀ conf start ρ W₀ h₀ := by
-  simp only [SinglePass.checkStartNoConfined, hnp, Bool.and_eq_true] at hst
-  cases hm : conf.modHolders with
-  | none =>
-    rw [hm] at hst
-    have hall := List.all_eq_true.mp hst.2.2
-    refine fun _ _ => ⟨Cl₀, fun _ h => h, hcl₀, fun x hx => hargs x (decide_eq_true_eq.mp (hall x hx))⟩
-  | some mh =>
-    rw [hm] at hst hpub
-    have hall := List.all_eq_true.mp hst.2.2
-    obtain ⟨Clp, hclp, hdirp⟩ := ModuleOwnership.ClosedPublic.of_entryPublic hok hpub
-    refine fun _ _ => ⟨fun l => Cl₀ l ∨ Clp l, fun _ h => Or.inl h,
-      ModuleOwnership.ClosedPublic.union hcl₀ hclp, fun x hx => ?_⟩
-    have h1 := hall x hx
-    simp only [Bool.and_eq_true, decide_eq_true_eq, Bool.not_eq_true'] at h1
-    exact (hdirp x h1.1 (fun hm' => by rw [List.contains_iff_mem.mpr hm'] at h1; cases h1.2)).mono (fun _ => Or.inr)
+  cases np with
+  | zero =>
+    simp only [SinglePass.checkStartNoConfined, hnp, Bool.and_eq_true] at hst
+    cases hm : conf.modHolders with
+    | none =>
+      rw [hm] at hst
+      refine fun _ _ => ⟨Cl₀, fun _ h => h, hcl₀, fun x hx => ?_⟩
+      rw [List.isEmpty_iff.mp hst.2] at hx
+      cases hx
+    | some mh =>
+      rw [hm] at hst hpub
+      have hall := List.all_eq_true.mp hst.2
+      obtain ⟨Clp, hclp, hdirp⟩ := ModuleOwnership.ClosedPublic.of_entryPublic hok hpub
+      refine fun _ _ => ⟨fun l => Cl₀ l ∨ Clp l, fun _ h => Or.inl h,
+        ModuleOwnership.ClosedPublic.union hcl₀ hclp, fun x hx => ?_⟩
+      have h1 := hall x hx
+      simp only [Bool.and_eq_true, decide_eq_true_eq, Bool.not_eq_true'] at h1
+      exact (hdirp x h1.1 (fun hm' => by rw [List.contains_iff_mem.mpr hm'] at h1; cases h1.2)).mono (fun _ => Or.inr)
+  | succ np' =>
+    simp only [SinglePass.checkStartNoConfined, hnp, Bool.and_eq_true] at hst
+    cases hm : conf.modHolders with
+    | none =>
+      rw [hm] at hst
+      have hall := List.all_eq_true.mp hst.2.2
+      refine fun _ _ => ⟨Cl₀, fun _ h => h, hcl₀, fun x hx => hargs x (decide_eq_true_eq.mp (hall x hx))⟩
+    | some mh =>
+      rw [hm] at hst hpub
+      have hall := List.all_eq_true.mp hst.2.2
+      obtain ⟨Clp, hclp, hdirp⟩ := ModuleOwnership.ClosedPublic.of_entryPublic hok hpub
+      refine fun _ _ => ⟨fun l => Cl₀ l ∨ Clp l, fun _ h => Or.inl h,
+        ModuleOwnership.ClosedPublic.union hcl₀ hclp, fun x hx => ?_⟩
+      have h1 := hall x hx
+      simp only [Bool.and_eq_true, decide_eq_true_eq, Bool.not_eq_true'] at h1
+      exact (hdirp x h1.1 (fun hm' => by rw [List.contains_iff_mem.mpr hm'] at h1; cases h1.2)).mono (fun _ => Or.inr)
 
 /-- `checkStartNoConfined` discharges `ModConfinedAt` at `start` from the entry
 slot confinement assumption. -/
@@ -235,7 +302,7 @@ private theorem modConfinedAt_of_start {k₀ inputsLen start : Nat} {conf : Loca
     LocalConfinement.ModConfinedAt conf start ρ W₀ := by
   simp only [SinglePass.checkStartNoConfined, Bool.and_eq_true, List.all_eq_true, List.contains_iff_mem] at hst
   intro x hx k loc hkl
-  exact hmc x (hst.1 x hx).2 k loc hkl
+  exact hmc x (hst.1.1.1 x hx).2 k loc hkl
 
 private theorem modConfinedAt_of_start_empty {k₀ inputsLen start : Nat} {conf : LocalConfinement.Table}
     {ρ : Env} {W₀ : WorldT k₀}
@@ -244,6 +311,39 @@ private theorem modConfinedAt_of_start_empty {k₀ inputsLen start : Nat} {conf 
     LocalConfinement.ModConfinedAt conf start ρ W₀ :=
   modConfinedAt_of_start hst fun i hi => by
     rw [List.isEmpty_iff.mp hemp] at hi; cases hi
+
+private theorem modCellsAt_of_start {k₀ inputsLen start : Nat} {conf : LocalConfinement.Table}
+    {ρ : Env} {W₀ : WorldT k₀}
+    (hst : SinglePass.checkStartNoConfined inputsLen start conf = true)
+    (hmc : ∀ i ∈ conf.modCellsEntry,
+      ∀ {k' : Nat} (hk' : k' ≤ k₀) (W' : WorldT k') (h' : Heap),
+        WExt (trunc k' hk' W₀) W' → HeapOk k' W' h' →
+        ∃ loc, (Footprints.fieldsOf (ρ i)).lookup (PropKey.str "value") = some loc ∧
+          ∀ u, h'[loc]? = some u → ModuleOwnership.PublicValue W' h' u) :
+    LocalConfinement.ModCellsAt conf start ρ W₀ := by
+  simp only [SinglePass.checkStartNoConfined, Bool.and_eq_true, List.all_eq_true, List.contains_iff_mem] at hst
+  intro x hx k' hk' W' h' hw' hok'
+  exact hmc x (hst.1.1.2 x hx).2 hk' W' h' hw' hok'
+
+private theorem modCellsAt_of_start_empty {k₀ inputsLen start : Nat} {conf : LocalConfinement.Table}
+    {ρ : Env} {W₀ : WorldT k₀}
+    (hst : SinglePass.checkStartNoConfined inputsLen start conf = true)
+    (hemp : conf.modConfinedEntry.isEmpty = true) :
+    LocalConfinement.ModCellsAt conf start ρ W₀ := by
+  have hce : conf.modCellsEntry.isEmpty = true := by
+    simp only [SinglePass.checkStartNoConfined, hemp, Bool.not_true, Bool.false_or, Bool.and_eq_true] at hst
+    exact hst.1.2
+  exact modCellsAt_of_start hst fun i hi => by
+    rw [List.isEmpty_iff.mp hce] at hi; cases hi
+
+private theorem modClosureAt_of_start {k₀ inputsLen start : Nat} {conf : LocalConfinement.Table}
+    {ρ : Env} {W₀ : WorldT k₀} {h₀ : Heap}
+    (hst : SinglePass.checkStartConfinement inputsLen start conf = true)
+    (hmcl : ∀ i ∈ conf.modClosureEntry, ModuleOwnership.ConfinedClosure h₀.length W₀ (ρ i)) :
+    LocalConfinement.ModClosureAt conf start ρ W₀ h₀ := by
+  simp only [SinglePass.checkStartConfinement, Bool.and_eq_true, List.all_eq_true, List.contains_iff_mem] at hst
+  intro x hx k h1 h2 u args h1le _ hst' hv loc hlt hnc
+  exact ((hmcl x (hst.1.2 x hx).2).2 k h1 h2 .undef args u h1le hst' hv).2 loc hlt hnc
 
 /-- `checkWalkConfinement` gives `claims[l]? = some cl` and `LocalConfinement.checkNode = true`
 for every visited label whose `P[l]?` and recorded `stepped` are known. -/
@@ -269,7 +369,8 @@ private theorem checkNode_of_walkConfinement {G : NormalGraph ι} {I : InstanceI
   | none => rw [hcl] at hall; cases hall
   | some cl =>
     rw [hcl] at hall
-    exact ⟨cl, rfl, hall⟩
+    dsimp only at hall
+    exact ⟨cl, rfl, (LocalConfinement.checkNodeFast_eq G I codes sums claims conf l node cl st.stepK st.stepDeriv none false st.stepEffect).symm.trans hall⟩
 
 end Helpers
 
@@ -294,7 +395,10 @@ def confinedPreA {k₀ : Nat} (G : NormalGraph ι) (w : Walk ι) (startNames : L
     LocalConfinement.DirectPublicAt conf l ρ W₀ ε.heap ∧
     (conf.modHolders.isSome = true → conf.modConfinedEntry.isEmpty = true → LocalConfinement.NoConfinedAt (fun _ => False) conf l ρ s.W s.h) ∧
     (requireNc = true → ∀ Cl₀, Cl₀_pred Cl₀ → LocalConfinement.NoConfinedAt Cl₀ conf l ρ s.W s.h) ∧
-    ((conf.modConfinedEntry.isEmpty = true ∨ requireNc = true) → LocalConfinement.ModConfinedAt conf l ρ s.W)
+    ((conf.modConfinedEntry.isEmpty = true ∨ requireNc = true) →
+      LocalConfinement.ModConfinedAt conf l ρ s.W ∧ LocalConfinement.ModCellsAt conf l ρ s.W) ∧
+    LocalConfinement.PublicCellsAt conf l ρ s.W s.h ∧
+    LocalConfinement.ModClosureAt conf l ρ s.W s.h
 
 /-- Node assertion adding regional field stability (`StableNow`) on top of
 `confinedPreA`. -/
@@ -352,13 +456,15 @@ theorem confinedPreU_adminClosed {k₀ : Nat} {G : NormalGraph ι} {w : Walk ι}
     {stated : Nat → Option HeapKnowledge.Knowledge} {conf : LocalConfinement.Table}
     {widthFn : Nat → Nat} {fields : List (Nat × String)} {h₀ : Heap} {Cl₀_pred : (Nat → Prop) → Prop} {requireNc : Bool} {m : Nat} :
     AdminClosed (confinedPreU G w startNames W₀ ε ctx stated conf widthFn fields h₀ Cl₀_pred requireNc) m := by
-  intro l ρ s s' ha hh ⟨⟨hmk, hlen, hwb, hroles, hcf, hold, hdir, hncMod, hncPub, hmc⟩, hst⟩
+  intro l ρ s s' ha hh ⟨⟨hmk, hlen, hwb, hroles, hcf, hold, hdir, hncMod, hncPub, hmc, hpc, hmcl⟩, hst⟩
   have hpu := passPreU_adminClosed (G := G) (w := w) (startNames := startNames) (ε := ε)
     (ctx := ctx) (stated := stated) (fields := fields) (h₀ := h₀) (m := m) l ρ s s' ha hh ⟨hmk, hst⟩
   exact ⟨⟨hpu.1, hh ▸ hlen, wBelow_transfer ha hwb, roles_transfer ha hlen hroles, hh ▸ hcf, hh ▸ hold, hdir,
     fun hms hme => LocalConfinement.noConfinedAt_transfer ha hh (hncMod hms hme),
     fun hreq Cl₀ hCl₀ => LocalConfinement.noConfinedAt_transfer ha hh (hncPub hreq Cl₀ hCl₀),
-    fun hor => LocalConfinement.modConfinedAt_transfer ha (hmc hor)⟩, hpu.2⟩
+    fun hor => ⟨LocalConfinement.modConfinedAt_transfer ha (hmc hor).1, LocalConfinement.modCellsAt_transfer ha (hmc hor).2⟩,
+    LocalConfinement.publicCellsAt_transfer ha hh hpc,
+    LocalConfinement.modClosureAt_transfer ha hh hmcl⟩, hpu.2⟩
 
 omit [DecidableEq ι] [Hashable ι] in
 theorem confinedPreA_adminClosed {k₀ : Nat} {G : NormalGraph ι} {w : Walk ι} {startNames : List Nat}
@@ -366,14 +472,16 @@ theorem confinedPreA_adminClosed {k₀ : Nat} {G : NormalGraph ι} {w : Walk ι}
     {stated : Nat → Option HeapKnowledge.Knowledge} {conf : LocalConfinement.Table}
     {widthFn : Nat → Nat} {Cl₀_pred : (Nat → Prop) → Prop} {requireNc : Bool} {m : Nat} :
     AdminClosed (confinedPreA G w startNames W₀ ε ctx stated conf widthFn Cl₀_pred requireNc) m := by
-  intro l ρ s s' ha hh ⟨hmk, hlen, hwb, hroles, hcf, hold, hdir, hncMod, hncPub, hmc⟩
+  intro l ρ s s' ha hh ⟨hmk, hlen, hwb, hroles, hcf, hold, hdir, hncMod, hncPub, hmc, hpc, hmcl⟩
   have hpu := passPreU_adminClosed (G := G) (w := w) (startNames := startNames) (ε := ε)
     (ctx := ctx) (stated := stated) (fields := []) (h₀ := s.h) (m := m) l ρ s s' ha hh
     ⟨hmk, fun _ hp => by simp at hp, fun _ hl => Footprints.HeapOk.isSpineCell_role s.ok hl⟩
   exact ⟨hpu.1, hh ▸ hlen, wBelow_transfer ha hwb, roles_transfer ha hlen hroles, hh ▸ hcf, hh ▸ hold, hdir,
     fun hms hme => LocalConfinement.noConfinedAt_transfer ha hh (hncMod hms hme),
     fun hreq Cl₀ hCl₀ => LocalConfinement.noConfinedAt_transfer ha hh (hncPub hreq Cl₀ hCl₀),
-    fun hor => LocalConfinement.modConfinedAt_transfer ha (hmc hor)⟩
+    fun hor => ⟨LocalConfinement.modConfinedAt_transfer ha (hmc hor).1, LocalConfinement.modCellsAt_transfer ha (hmc hor).2⟩,
+    LocalConfinement.publicCellsAt_transfer ha hh hpc,
+    LocalConfinement.modClosureAt_transfer ha hh hmcl⟩
 
 /-! ### World-indexed return postcondition (`SafePostExcV`) for checked graphs -/
 
@@ -567,7 +675,7 @@ private theorem nodesChecked_confined_core {k₀ : Nat} {G : NormalGraph ι} {im
     (hacc : ∀ l, w.visited l → ∃ r : NodeChecked G images codes pc P w startNames ctx l,
       ∃ ys,
         NodeYieldedR G w startNames ε ctx stated given edgesIn Tres m l r.node r.c r.entry r.st ys
-          (framedK (ε := ε) (HeapExpressionRules.stableContext G r.c.context) (framedFOf conf.framedFull) (framedSOf conf.framedFull) l r.st.stepK) ∧
+          (framedK (ε := ε) (HeapExpressionRules.framedReadContext G r.c.context) (framedFOf conf.framedFull) (framedSOf conf.framedFull) l r.st.stepK) ∧
         claims[l]? = some r.c ∧
         LocalConfinement.checkNode G images_c codes sums claims conf l r.node r.c r.st.stepK r.st.stepDeriv none false r.st.stepEffect = true) :
     NodesCheckedV P (confinedPreA G w startNames W₀ ε ctx stated conf
@@ -575,9 +683,10 @@ private theorem nodesChecked_confined_core {k₀ : Nat} {G : NormalGraph ι} {im
       (excOf G) Tres
       (fun _ V h' v => requireNc = true → ∀ Cl₀, Cl₀_pred Cl₀ →
         ∃ Cl' : Nat → Prop, (∀ loc, Cl₀ loc → Cl' loc) ∧
-          ModuleOwnership.ClosedPublic V h' Cl' ∧ ModuleOwnership.DirectIn Cl' v) m := by
+          ModuleOwnership.ClosedPublic V h' Cl' ∧
+          ((conf.preservesPublicParams.map (·.2)).getD false = true → ModuleOwnership.DirectIn Cl' v)) m := by
   let widthFn : Nat → Nat := fun lbl => ((claims[lbl]?).map (·.context.length)).getD 0
-  intro l ρ s ⟨⟨hp, hm⟩, hm₀, hwb, hroles, hcf, hold, hdir, hncMod, hncPub, hmc⟩
+  intro l ρ s ⟨⟨hp, hm⟩, hm₀, hwb, hroles, hcf, hold, hdir, hncMod, hncPub, hmc, hpc, hmcl⟩
   obtain ⟨na, ys, hY, hcl, hchk⟩ := hacc l hp.1.1.1
   have hS : StateHolds G na.entry (w.implies l) startNames ε ρ m s := na.hentry ▸ hp.1.1.2
   have he : EnvOk G na.c.context ρ s.n s.W := na.hctx ▸ hp.1.2
@@ -592,7 +701,8 @@ private theorem nodesChecked_confined_core {k₀ : Nat} {G : NormalGraph ι} {im
       (∀ (s' : IndexedHeap) v, Admissible s s' → isVal v = true →
         (∃ k, k < s.n ∧ Steps k s.h (instantiate 0 ρ na.node.expression) s'.h v) →
         (∃ U : WorldT (s'.n + 1), trunc s'.n (Nat.le_succ _) U = s'.W ∧ Extra (s'.n + 1) U v) →
-        (LocalConfinement.noConfinedPlainAlloc G images_c codes sums na.c na.node na.st.stepK na.st.stepDeriv (conf.at l) na.st.stepEffect = true →
+        ((LocalConfinement.noConfinedPlainAlloc G images_c codes sums na.c na.node na.st.stepK na.st.stepDeriv (conf.at l) na.st.stepEffect = true ∨
+            LocalConfinement.noConfinedBoundedWrite G images_c na.c na.node na.st.stepK na.st.stepDeriv (conf.at l) na.st.stepEffect = true) →
           ProgramTyping.PlainNew s.h.length s'.W) ∧
         (LocalConfinement.noConfinedCallPreserves G images_c codes sums na.c na.node na.st.stepK na.st.stepDeriv (conf.at l) = true →
           ∃ pad : List Tm, (∀ a ∈ pad, a = .undef) ∧
@@ -600,54 +710,101 @@ private theorem nodesChecked_confined_core {k₀ : Nat} {G : NormalGraph ι} {im
               (ExpressionEffects.receiverOf (instantiate 0 ρ na.node.expression))
               (ExpressionEffects.actualsOf (instantiate 0 ρ na.node.expression) ++ pad)
               s'.W s'.h v) ∧
+        (LocalConfinement.noConfinedCallPreservesHeap G images_c codes sums na.c na.node na.st.stepK na.st.stepDeriv = true →
+          ModuleOwnership.PreservesClosedPublicHeap s.W s.h s'.W s'.h) ∧
         (LocalConfinement.callReturnsPublic G images_c codes sums na.c na.node na.st.stepK na.st.stepDeriv = true →
-          ModuleOwnership.PublicValue s'.W s'.h v)) := by
-    by_cases hpa : LocalConfinement.noConfinedPlainAlloc G images_c codes sums na.c na.node na.st.stepK na.st.stepDeriv (conf.at l) na.st.stepEffect = true
-    · have hpa' := hpa
-      simp only [LocalConfinement.noConfinedPlainAlloc, Bool.and_eq_true] at hpa'
-      have hhead := hpa'.1.1
-      have hpin := hpa'.1.2
-      have ⟨hsafe, hye⟩ : Safe (excOf G) (fun j U u => meaning G na.c.type j U u ∧ ProgramTyping.PlainNew s.h.length U)
-          s.n s.W s.h (instantiate 0 ρ na.node.expression) ∧ ys = [] := by
-        cases hsd : na.st.stepDeriv with
-        | none =>
-          rw [hsd] at hpa'
+          ModuleOwnership.PublicValue s'.W s'.h v) ∧
+        ((LocalConfinement.publicCellsBoundedWrite G images_c na.c na.node na.st.stepK na.st.stepDeriv na.st.stepEffect = true ∨
+            LocalConfinement.plainNewPushCall G images_c codes sums na.c na.node na.st.stepK na.st.stepDeriv = true) →
+          ProgramTyping.PlainNew s.h.length s'.W)) := by
+    by_cases hpa : (LocalConfinement.noConfinedPlainAlloc G images_c codes sums na.c na.node na.st.stepK na.st.stepDeriv (conf.at l) na.st.stepEffect ||
+        LocalConfinement.noConfinedBoundedWrite G images_c na.c na.node na.st.stepK na.st.stepDeriv (conf.at l) na.st.stepEffect ||
+        LocalConfinement.publicCellsBoundedWrite G images_c na.c na.node na.st.stepK na.st.stepDeriv na.st.stepEffect) = true
+    · have ⟨hsafe, hye, hnotCall⟩ :
+          Safe (excOf G) (fun j U u => meaning G na.c.type j U u ∧ ProgramTyping.PlainNew s.h.length U)
+            s.n s.W s.h (instantiate 0 ρ na.node.expression) ∧ ys = [] ∧
+            (match na.node.expression with | .invoke .. | .construct .. => false | _ => true) = true := by
+        simp only [Bool.or_eq_true] at hpa
+        rcases hpa with (hpa | hbw) | hpcbw
+        · have hpa' := hpa
+          simp only [LocalConfinement.noConfinedPlainAlloc, Bool.and_eq_true] at hpa'
+          have hhead := hpa'.1.1
+          have hpin := hpa'.1.2
+          have hnc : (match na.node.expression with | .invoke .. | .construct .. => false | _ => true) = true := by
+            cases hex : na.node.expression <;> rw [hex] at hhead <;> simp [LocalConfinement.isPlainAllocHead] at hhead ⊢
+          cases hsd : na.st.stepDeriv with
+          | none =>
+            rw [hsd] at hpa'
+            cases hse : na.st.stepEffect with
+            | none => rw [hse] at hpa'; cases hpa'.2
+            | some eff =>
+              rw [hse] at hpa'
+              cases eff with
+              | boundedWrite a i v sub =>
+                refine ⟨IndexWrites.boundedWrite_sound_plain hpa'.2 he hkS s.adm s.ok hr,
+                  hY.yieldsEmpty ⟨
+                    (by cases hex : na.node.expression <;> rw [hex] at hhead <;> simp [LocalConfinement.isPlainAllocHead] at hhead ⊢),
+                    Or.inl (by rw [hsd]; rfl)⟩, hnc⟩
+              | _ => cases hpa'.2
+          | some d =>
+            simp only [hsd, Bool.and_eq_true] at hpa'
+            obtain ⟨⟨_, _⟩, ⟨⟨⟨hty_eq, htm_eq⟩, href_ctx⟩, hchk_tree⟩⟩ := hpa'
+            have hty : (ProgramCertificates.claim d).type = na.c.type := beq_iff_eq.mp hty_eq
+            have htm : (ProgramCertificates.claim d).term = na.node.expression := beq_iff_eq.mp htm_eq
+            have hye : ys = [] := hY.yieldsEmpty ⟨
+              (by cases hex : na.node.expression <;> rw [hex] at hhead <;> simp [LocalConfinement.isPlainAllocHead] at hhead ⊢),
+              Or.inl (by
+                rw [hsd]; simp only [Option.bind_some]
+                cases d with
+                | node jd rd psd =>
+                  cases rd <;> try rfl
+                  simp only [PromiseCalls.promiseOf]
+                  split
+                  · simp only [ProgramCertificates.claim] at htm
+                    cases hex : na.node.expression <;> rw [htm, hex] <;> simp
+                    rw [hex] at hhead; simp [LocalConfinement.isPlainAllocHead] at hhead
+                  · rfl)⟩
+            have htyd := ProgramCertificates.checkTreeUsing_sound d hchk_tree hcodes hsums
+            have hed : EnvOk G (ProgramCertificates.claim d).context ρ s.n s.W :=
+              PromiseCalls.envOk_intRefines href_ctx he hkS.2.2.2.2.2
+            have hsafe := ProgramTyping.HasTyUsing.sound_plainAlloc htyd
+              (htm ▸ LocalConfinement.plainAllocInNc_isPlainAllocTerm hpin) hed s.adm s.ok (htm ▸ hr)
+            rw [htm, hty] at hsafe
+            exact ⟨hsafe, hye, hnc⟩
+        · have hbw' := hbw
+          simp only [LocalConfinement.noConfinedBoundedWrite, Bool.and_eq_true, Option.isNone_iff_eq_none] at hbw'
+          obtain ⟨hderivNone, hbw'⟩ := hbw'
           cases hse : na.st.stepEffect with
-          | none => rw [hse] at hpa'; cases hpa'.2
+          | none => rw [hse] at hbw'; cases hbw'
           | some eff =>
-            rw [hse] at hpa'
+            rw [hse] at hbw'
             cases eff with
-            | boundedWrite a i v sub =>
-              refine ⟨IndexWrites.boundedWrite_sound_plain hpa'.2 he hkS s.adm s.ok hr,
-                hY.yieldsEmpty ⟨
-                  (by cases hex : na.node.expression <;> rw [hex] at hhead <;> simp [LocalConfinement.isPlainAllocHead] at hhead ⊢),
-                  Or.inl (by rw [hsd]; rfl)⟩⟩
-            | _ => cases hpa'.2
-        | some d =>
-          simp only [hsd, Bool.and_eq_true] at hpa'
-          obtain ⟨⟨_, _⟩, ⟨⟨⟨hty_eq, htm_eq⟩, href_ctx⟩, hchk_tree⟩⟩ := hpa'
-          have hty : (ProgramCertificates.claim d).type = na.c.type := beq_iff_eq.mp hty_eq
-          have htm : (ProgramCertificates.claim d).term = na.node.expression := beq_iff_eq.mp htm_eq
-          have hye : ys = [] := hY.yieldsEmpty ⟨
-            (by cases hex : na.node.expression <;> rw [hex] at hhead <;> simp [LocalConfinement.isPlainAllocHead] at hhead ⊢),
-            Or.inl (by
-              rw [hsd]; simp only [Option.bind_some]
-              cases d with
-              | node jd rd psd =>
-                cases rd <;> try rfl
-                simp only [PromiseCalls.promiseOf]
-                split
-                · simp only [ProgramCertificates.claim] at htm
-                  cases hex : na.node.expression <;> rw [htm, hex] <;> simp
-                  rw [hex] at hhead; simp [LocalConfinement.isPlainAllocHead] at hhead
-                · rfl)⟩
-          have htyd := ProgramCertificates.checkTreeUsing_sound d hchk_tree hcodes hsums
-          have hed : EnvOk G (ProgramCertificates.claim d).context ρ s.n s.W :=
-            PromiseCalls.envOk_intRefines href_ctx he hkS.2.2.2.2.2
-          have hsafe := ProgramTyping.HasTyUsing.sound_plainAlloc htyd
-            (htm ▸ LocalConfinement.plainAllocInNc_isPlainAllocTerm hpin) hed s.adm s.ok (htm ▸ hr)
-          rw [htm, hty] at hsafe
-          exact ⟨hsafe, hye⟩
+            | boundedWrite a' i' v' sub =>
+              simp only [Bool.and_eq_true] at hbw'
+              have hcb := hbw'.2
+              have hcb' := hcb
+              simp only [IndexWrites.boundedWriteCheck, Bool.and_eq_true, beq_iff_eq] at hcb'
+              have hex_eq := IndexWrites.boundedSlots_eq hcb'.1.1.1.1
+              have hye : ys = [] := hY.yieldsEmpty ⟨by rw [hex_eq], Or.inl (by simp [hderivNone])⟩
+              exact ⟨IndexWrites.boundedWrite_sound_plain hcb he hkS s.adm s.ok hr, hye, by rw [hex_eq]⟩
+            | _ => cases hbw'
+        · have hbw' := hpcbw
+          simp only [LocalConfinement.publicCellsBoundedWrite, Bool.and_eq_true, Option.isNone_iff_eq_none] at hbw'
+          obtain ⟨hderivNone, hbw'⟩ := hbw'
+          cases hse : na.st.stepEffect with
+          | none => rw [hse] at hbw'; cases hbw'
+          | some eff =>
+            rw [hse] at hbw'
+            cases eff with
+            | boundedWrite a' i' v' sub =>
+              simp only [Bool.and_eq_true] at hbw'
+              have hcb := hbw'.2
+              have hcb' := hcb
+              simp only [IndexWrites.boundedWriteCheck, Bool.and_eq_true, beq_iff_eq] at hcb'
+              have hex_eq := IndexWrites.boundedSlots_eq hcb'.1.1.1.1
+              have hye : ys = [] := hY.yieldsEmpty ⟨by rw [hex_eq], Or.inl (by simp [hderivNone])⟩
+              exact ⟨IndexWrites.boundedWrite_sound_plain hcb he hkS s.adm s.ok hr, hye, by rw [hex_eq]⟩
+            | _ => cases hbw'
       refine ⟨fun _ U _ => ProgramTyping.PlainNew s.h.length U, ?_, ?_⟩
       · have hs' : SafePost (excOf G)
             (fun j U u => (meaning G na.c.type j U u ∧ PromiseCalls.YieldsOk G ys ρ j U u) ∧ ProgramTyping.PlainNew s.h.length U)
@@ -660,19 +817,25 @@ private theorem nodesChecked_confined_core {k₀ : Nat} {G : NormalGraph ι} {im
         refine ⟨fun _ => fun loc hloc r hr' => hpn loc hloc r (by rw [← hU, roleAt_trunc] at hr'; exact hr'),
           (fun hcp => by
             simp only [LocalConfinement.noConfinedCallPreserves, Bool.and_eq_true] at hcp
-            cases hex : na.node.expression <;> rw [hex] at hhead hcp <;> simp [LocalConfinement.isPlainAllocHead] at hhead hcp),
-          fun hpr => by
+            cases hex : na.node.expression <;> rw [hex] at hnotCall hcp <;> simp at hnotCall hcp),
+          (fun hcph => by
+            simp only [LocalConfinement.noConfinedCallPreservesHeap, Bool.and_eq_true] at hcph
+            cases hex : na.node.expression <;> rw [hex] at hnotCall hcph <;> simp at hnotCall hcph),
+          (fun hpr => by
             simp only [LocalConfinement.callReturnsPublic, Bool.and_eq_true] at hpr
-            cases hex : na.node.expression <;> rw [hex] at hhead hpr <;> simp [LocalConfinement.isPlainAllocHead] at hhead hpr⟩
+            cases hex : na.node.expression <;> rw [hex] at hnotCall hpr <;> simp at hnotCall hpr),
+          fun _ => fun loc hloc r hr' => hpn loc hloc r (by rw [← hU, roleAt_trunc] at hr'; exact hr')⟩
     · by_cases hcpOrPr : (LocalConfinement.noConfinedCallPreserves G images_c codes sums na.c na.node na.st.stepK na.st.stepDeriv (conf.at l) ||
-          LocalConfinement.callReturnsPublic G images_c codes sums na.c na.node na.st.stepK na.st.stepDeriv) = true
+          LocalConfinement.noConfinedCallPreservesHeap G images_c codes sums na.c na.node na.st.stepK na.st.stepDeriv ||
+          LocalConfinement.callReturnsPublic G images_c codes sums na.c na.node na.st.stepK na.st.stepDeriv ||
+          LocalConfinement.plainNewPushCall G images_c codes sums na.c na.node na.st.stepK na.st.stepDeriv) = true
       · have hcomm : (match na.node.expression with | .invoke .. | .construct .. => true | _ => false) = true ∧
             ∃ d, na.st.stepDeriv = some d ∧ (ProgramCertificates.claim d).type == na.c.type ∧
               LocalConfinement.derivChecked G images_c codes sums na.c na.node na.st.stepK d = true ∧
               ExpressionEffects.selectedOperands d = true ∧ (PromiseCalls.promiseOf G d).isNone = true ∧
               ∃ eff, ExpressionEffects.selectedEffect d = some eff := by
           simp only [Bool.or_eq_true] at hcpOrPr
-          rcases hcpOrPr with hcp | hpr
+          rcases hcpOrPr with ((hcp | hcph) | hpr) | hpnp
           · simp only [LocalConfinement.noConfinedCallPreserves, Bool.and_eq_true] at hcp
             cases hsd : na.st.stepDeriv with
             | none => rw [hsd] at hcp; cases hcp.2
@@ -683,6 +846,16 @@ private theorem nodesChecked_confined_core {k₀ : Nat} {G : NormalGraph ι} {im
               | some eff =>
                 simp only [hse, Bool.and_eq_true] at hcp
                 exact ⟨hcp.1, d, rfl, hcp.2.1.1.1.1, hcp.2.1.1.1.2, hcp.2.1.1.2, hcp.2.1.2, eff, hse⟩
+          · simp only [LocalConfinement.noConfinedCallPreservesHeap, Bool.and_eq_true] at hcph
+            cases hsd : na.st.stepDeriv with
+            | none => rw [hsd] at hcph; cases hcph.2
+            | some d =>
+              simp only [hsd] at hcph
+              cases hse : ExpressionEffects.selectedEffect d with
+              | none => simp only [hse] at hcph; simp at hcph
+              | some eff =>
+                simp only [hse, Bool.and_eq_true] at hcph
+                exact ⟨hcph.1, d, rfl, hcph.2.1.1.1.1, hcph.2.1.1.1.2, hcph.2.1.1.2, hcph.2.1.2, eff, hse⟩
           · simp only [LocalConfinement.callReturnsPublic, Bool.and_eq_true] at hpr
             cases hsd : na.st.stepDeriv with
             | none => rw [hsd] at hpr; cases hpr.2
@@ -693,6 +866,16 @@ private theorem nodesChecked_confined_core {k₀ : Nat} {G : NormalGraph ι} {im
               | some eff =>
                 simp only [hse, Bool.and_eq_true] at hpr
                 exact ⟨hpr.1, d, rfl, hpr.2.1.1.1.1, hpr.2.1.1.1.2, hpr.2.1.1.2, hpr.2.1.2, eff, hse⟩
+          · simp only [LocalConfinement.plainNewPushCall, Bool.and_eq_true] at hpnp
+            cases hsd : na.st.stepDeriv with
+            | none => rw [hsd] at hpnp; cases hpnp.2
+            | some d =>
+              simp only [hsd] at hpnp
+              cases hse : ExpressionEffects.selectedEffect d with
+              | none => simp only [hse] at hpnp; simp at hpnp
+              | some eff =>
+                simp only [hse, Bool.and_eq_true] at hpnp
+                exact ⟨hpnp.1, d, rfl, hpnp.2.1.1.1.1, hpnp.2.1.1.1.2, hpnp.2.1.1.2, hpnp.2.1.2, eff, hse⟩
         obtain ⟨hcall_head, d, hsd, hty_eq, hdrv, hsel_op, hprom, eff, hse⟩ := hcomm
         have hty : (ProgramCertificates.claim d).type = na.c.type := beq_iff_eq.mp hty_eq
         simp only [LocalConfinement.derivChecked, Bool.and_eq_true, beq_iff_eq, Bool.or_eq_true] at hdrv
@@ -734,7 +917,7 @@ private theorem nodesChecked_confined_core {k₀ : Nat} {G : NormalGraph ι} {im
         · intro s' v _ hv ⟨k, _, hst⟩ ⟨U, hU, hQ⟩
           obtain ⟨hposU, hadmU, hokU, s₀, ⟨hs₀_h, hs₀_le, hs₀_wx⟩, hexitW⟩ := hQ s'.h hv ⟨k, hst⟩
           have hexit := hexitW s₀.pos s₀.adm s₀.ok hposU hadmU hokU
-          refine ⟨fun hpa2 => absurd hpa2 hpa, fun hcp => ?_, fun hpr => ?_⟩
+          refine ⟨fun hpa2 => absurd (by simp [hpa2]) hpa, fun hcp => ?_, fun hcph => ?_, fun hpr => ?_, fun hpc_or => ?_⟩
           · have hpcp_eff : eff.preservesClosedPublic = true := by
               simp only [LocalConfinement.noConfinedCallPreserves, hsd, hse, Bool.and_eq_true] at hcp
               exact hcp.2.2.1
@@ -748,16 +931,39 @@ private theorem nodesChecked_confined_core {k₀ : Nat} {G : NormalGraph ι} {im
                 hcl.2.1, hcl.2.2⟩
             obtain ⟨Cl', hsub, hcl', hdv⟩ := hpcpU Cl hcl₀ hrc hargs
             exact ⟨Cl', hsub, hU ▸ (ModuleOwnership.ClosedPublic.trunc (Nat.le_succ s'.n)).mpr hcl', hdv⟩
+          · have hpcph_eff : eff.preservesClosedPublicHeap = true := by
+              simp only [LocalConfinement.noConfinedCallPreservesHeap, hsd, hse, Bool.and_eq_true] at hcph
+              exact hcph.2.2
+            have hpcphU := hexit.2.2.2.2.1 rfl hpcph_eff
+            intro Cl hcl
+            have hcl₀ : ModuleOwnership.ClosedPublic s₀.W s₀.h Cl := by
+              rw [hs₀_h]
+              exact ⟨fun loc hloc =>
+                  let ⟨r, hr', ho⟩ := hcl.1 loc hloc
+                  ⟨r, WExt_roleAt hs₀_wx (by simp [roleAt_trunc, hr']), ho⟩,
+                hcl.2.1, hcl.2.2⟩
+            obtain ⟨Cl', hsub, hcl'⟩ := hpcphU Cl hcl₀
+            exact ⟨Cl', hsub, hU ▸ (ModuleOwnership.ClosedPublic.trunc (Nat.le_succ s'.n)).mpr hcl'⟩
           · have hpr_eff : eff.publicResult = true := by
               simp only [LocalConfinement.callReturnsPublic, hsd, hse, Bool.and_eq_true] at hpr
               exact hpr.2.2
-            obtain ⟨Cl', hcl', hdv⟩ := hexit.2.2.2 rfl hpr_eff
+            obtain ⟨Cl', hcl', hdv⟩ := hexit.2.2.2.1 rfl hpr_eff
             exact ⟨Cl', hU ▸ (ModuleOwnership.ClosedPublic.trunc (Nat.le_succ s'.n)).mpr hcl', hdv⟩
+          · rcases hpc_or with hpcbw | hpnp
+            · exact absurd (by simp [hpcbw]) hpa
+            · have hpnp_eff : eff.plainNewPush = true := by
+                simp only [LocalConfinement.plainNewPushCall, hsd, hse, Bool.and_eq_true] at hpnp
+                exact hpnp.2.2.1
+              have hpnpU := hexit.2.2.2.2.2 rfl hpnp_eff
+              intro loc hloc ro hro
+              exact hpnpU loc (by rw [hs₀_h]; exact hloc) ro (by rw [← hU, roleAt_trunc] at hro; exact hro)
       · refine ⟨fun _ _ _ => True,
           SafePostExc.conj_post hjY (HeapObservations.consequence (fun _ _ _ h => ⟨h, trivial⟩) (fun _ _ h => h) hjY.post),
-          fun _ _ _ _ _ _ => ⟨fun h => absurd h hpa,
+          fun _ _ _ _ _ _ => ⟨fun h => absurd (by simp [h]) hpa,
             fun h => absurd (by simp [h]) hcpOrPr,
-            fun h => absurd (by simp [h]) hcpOrPr⟩⟩
+            fun h => absurd (by simp [h]) hcpOrPr,
+            fun h => absurd (by simp [h]) hcpOrPr,
+            fun h => h.elim (fun h1 => absurd (by simp [h1]) hpa) (fun h2 => absurd (by simp [h2]) hcpOrPr)⟩⟩
   obtain ⟨hj, ho⟩ :
       SafePostExc (excOf G) (fun j U u => (meaning G na.c.type j U u ∧ PromiseCalls.YieldsOk G ys ρ j U u) ∧ Extra j U u)
         (fun h' v => cn.Holds s.h h' ∧ (HeapKnowledge.Holds na.st.stepOut ε (push v ρ) h' ∧
@@ -766,7 +972,8 @@ private theorem nodesChecked_confined_core {k₀ : Nat} {G : NormalGraph ι} {im
       NodeObligationsV (confinedPreA G w startNames W₀ ε ctx stated conf widthFn Cl₀_pred requireNc) (excOf G) Tres
         (fun _ V h' v => requireNc = true → ∀ Cl₀, Cl₀_pred Cl₀ →
           ∃ Cl' : Nat → Prop, (∀ loc, Cl₀ loc → Cl' loc) ∧
-            ModuleOwnership.ClosedPublic V h' Cl' ∧ ModuleOwnership.DirectIn Cl' v)
+            ModuleOwnership.ClosedPublic V h' Cl' ∧
+            ((conf.preservesPublicParams.map (·.2)).getD false = true → ModuleOwnership.DirectIn Cl' v))
         (excOf G) (fun j U u => (meaning G na.c.type j U u ∧ PromiseCalls.YieldsOk G ys ρ j U u) ∧ Extra j U u) cn ce
         (fun h' v => HeapKnowledge.Holds na.st.stepOut ε (push v ρ) h' ∧ ∃ k, k < s.n ∧ Steps k s.h (instantiate 0 ρ na.node.expression) h' v)
         (fun _ => True) ρ m s na.node.continuation na.node.handler := by
@@ -782,36 +989,47 @@ private theorem nodesChecked_confined_core {k₀ : Nat} {G : NormalGraph ι} {im
         hY_v.transfer s'.n (Nat.le_succ _) s'.W (by rw [hU]; exact WExt_refl _)
       have hF := hn k s'.h v s' hsteps hv hact rfl hout
       have he' : EnvOk G (na.c.type :: na.c.context) (push v ρ) s'.n s'.W := (envOk_admissible hadm he).push hT'
-      obtain ⟨hplain_s, hcall_s, hpubRet_s⟩ := hExtra s' v hadm hv ⟨k, hkn, hsteps⟩ ⟨U, hU, hEx⟩
+      obtain ⟨hplain_s, hcall_s, hcallHeap_s, hpubRet_s, hplain_pc_s⟩ := hExtra s' v hadm hv ⟨k, hkn, hsteps⟩ ⟨U, hU, hEx⟩
       have hρ' : ∀ i, RefsOk s'.W (ρ i) := RootsOk.admissible hadm hρ
       have htb : Confinement.TmRefsBelow ε.heap.length na.node.expression :=
         htbP na.node (List.mem_of_getElem? na.hP)
       obtain ⟨hfr, hout_cf, hexits_cf⟩ := LocalConfinement.checkNode_sound_normal hchk hcodes hsums hwl he he'
         hρ hρ' hkS hm₀ htb hcf hv hr hsteps hkn
       obtain ⟨_, hexits_old⟩ := LocalConfinement.checkNode_sound_oldPublic hchk hcodes hsums he he'
-        hρ hρ' hkS hm₀ hroles hcf hold hv hr hsteps hkn
+        hρ hρ' hkS hm₀ hroles hcf hold hmcl hv hr hsteps hkn
       obtain ⟨_, hexits_dir⟩ := LocalConfinement.checkNode_sound_directPublic hchk hcodes hsums hok₀ hwb.1 hwb.2 he he'
-        hρ hρ' hkS hm₀ hroles hcf hold hdir hv hr hsteps hkn
+        hρ hρ' hkS hm₀ hroles hcf hold hdir hmcl hv hr hsteps hkn
       have hmod_cf := LocalConfinement.checkNode_sound_mod_nc hchk hcodes hsums hok₀ hwb.1 hwb.2 he
-        hρ hkS hroles hcf hold hdir hncMod hv hr hsteps hkn
+        hρ hkS hroles hcf hold hdir hncMod hpc hmcl hv hr hsteps hkn
+      have hcall_fr := LocalConfinement.checkNode_sound_callFrame hchk hcodes hsums he hρ hkS hv hr hsteps hkn
+      have hexits_pc := LocalConfinement.checkNode_sound_publicCells hchk hcodes hsums hadm he he'
+        hρ hkS hpc hmcl hv hr hsteps hkn hplain_pc_s hpubRet_s
       have hexits_mc : ∀ (hor : conf.modConfinedEntry.isEmpty = true ∨ requireNc = true),
           ∀ t pushed, (t, pushed) ∈ LocalConfinement.normalExits na.node →
-            LocalConfinement.ModConfinedAt conf t.label (PointClaims.mapEnv t.mapping (if pushed then push v ρ else ρ)) s'.W :=
-        fun hor => LocalConfinement.checkNode_sound_modConfined hchk hadm he (hmc hor) hsteps
+            LocalConfinement.ModConfinedAt conf t.label (PointClaims.mapEnv t.mapping (if pushed then push v ρ else ρ)) s'.W ∧
+            LocalConfinement.ModCellsAt conf t.label (PointClaims.mapEnv t.mapping (if pushed then push v ρ else ρ)) s'.W :=
+        fun hor t pushed hm =>
+          ⟨LocalConfinement.checkNode_sound_modConfined hchk hadm he (hmc hor).1 hsteps t pushed hm,
+           LocalConfinement.checkNode_sound_modCells hchk hadm he (hmc hor).2 hsteps t pushed hm⟩
       have hexits_nc_mod : ∀ (hms : conf.modHolders.isSome = true) (hme : conf.modConfinedEntry.isEmpty = true),
           ∀ t pushed, (t, pushed) ∈ LocalConfinement.normalExits na.node →
             LocalConfinement.NoConfinedAt (fun _ => False) conf t.label (PointClaims.mapEnv t.mapping (if pushed then push v ρ else ρ)) s'.W s'.h :=
         fun hms hme => (LocalConfinement.checkNode_sound_noConfined hchk hcodes hsums hadm he he'
-          hkS (hncMod hms hme) (hmc (.inl hme)) hv hr hsteps hkn hplain_s hcall_s hpubRet_s).1
+          hkS (hncMod hms hme) (hmc (.inl hme)).1 (hmc (.inl hme)).2 hmcl hv hr hsteps hkn hplain_s hcall_s hcallHeap_s hpubRet_s (fun _ _ h => h)).1
       have hexits_nc_pub : ∀ (hreq : requireNc = true) (Cl₀ : Nat → Prop), Cl₀_pred Cl₀ →
           (∀ t pushed, (t, pushed) ∈ LocalConfinement.normalExits na.node →
             LocalConfinement.NoConfinedAt Cl₀ conf t.label (PointClaims.mapEnv t.mapping (if pushed then push v ρ else ρ)) s'.W s'.h) ∧
           (conf.preservesPublicParams.isSome = true → na.node.continuation = .ret →
             ∃ Cl' : Nat → Prop, (∀ loc, Cl₀ loc → Cl' loc) ∧
-              ModuleOwnership.ClosedPublic s'.W s'.h Cl' ∧ ModuleOwnership.DirectIn Cl' v) :=
+              ModuleOwnership.ClosedPublic s'.W s'.h Cl' ∧
+              ((conf.preservesPublicParams.map (·.2)).getD false = true → ModuleOwnership.DirectIn Cl' v)) :=
         fun hreq Cl₀ hCl₀ => LocalConfinement.checkNode_sound_noConfined hchk hcodes hsums hadm he he'
-          hkS (hncPub hreq Cl₀ hCl₀) (hmc (.inr hreq)) hv hr hsteps hkn hplain_s hcall_s hpubRet_s
-      have hK : framedK (ε := ε) (HeapExpressionRules.stableContext G na.c.context)
+          hkS (hncPub hreq Cl₀ hCl₀) (hmc (.inr hreq)).1 (hmc (.inr hreq)).2 hmcl hv hr hsteps hkn hplain_s hcall_s hcallHeap_s hpubRet_s
+          (fun hnone _ _ => by
+            have hs := hreq_ok hreq
+            rw [Option.isNone_iff_eq_none.mp hnone] at hs; cases hs)
+      have hexits_mcl := LocalConfinement.checkNode_sound_modClosure hchk hadm he hmcl hsteps
+      have hK : framedK (ε := ε) (HeapExpressionRules.framedReadContext G na.c.context)
           (framedFOf conf.framedFull) (framedSOf conf.framedFull) l na.st.stepK (push v ρ) s'.h := by
         intro hFl
         unfold framedFOf at hFl
@@ -821,11 +1039,12 @@ private theorem nodesChecked_confined_core {k₀ : Nat} {G : NormalGraph ι} {im
           have hsupp : ∀ S ∈ framedSOf conf.framedFull l, S.SupportedIn na.st.stepK ρ s.h s'.h := by
             intro S hSmem
             simp only [framedSOf, hfa, Option.getD_some] at hSmem
-            rcases framedAt_confined hfa S hSmem with ⟨hmem_fr, rfl⟩ | ⟨w, hmem_out, rfl⟩ | ⟨sp, hmem_mod, hne, rfl⟩
+            rcases framedAt_confined hfa S hSmem with ⟨hmem_fr, rfl⟩ | ⟨w, hmem_out, rfl⟩ | ⟨sp, hmem_mod, hne, rfl⟩ | ⟨fr, hmem_cf, rfl⟩
             · exact hfr hmem_fr
             · exact hout_cf w hmem_out na.st.stepK
             · exact hmod_cf sp hmem_mod hne
-          exact framedKept_holds (HeapExpressionRules.stableContext_holds he hadm) hkS hsupp
+            · exact hcall_fr fr hmem_cf
+          exact framedKept_holds (HeapExpressionRules.framedReadContext_holds he hρ hadm) hkS hsupp
       have hshape := nodeShape_of na.hshape (he'.2 0 _ rfl)
       have hm' : m ≤ s'.h.length := Nat.le_trans hm hadm.length_le
       have hm₀' : ε.heap.length ≤ s'.h.length := Nat.le_trans hm₀ hadm.length_le
@@ -842,7 +1061,7 @@ private theorem nodesChecked_confined_core {k₀ : Nat} {G : NormalGraph ι} {im
                 PromiseCalls.YieldsOk G ys ρ s''.n s''.W (ρ' 0) ∧
                 HeapKnowledge.Holds na.st.stepOut ε ρ' s''.h ∧
                 ∃ k, k < s.n ∧ Steps k s.h (instantiate 0 ρ na.node.expression) s''.h (ρ' 0)) ∧
-              framedK (ε := ε) (HeapExpressionRules.stableContext G na.c.context) (framedFOf conf.framedFull) (framedSOf conf.framedFull) l na.st.stepK ρ' s''.h)
+              framedK (ε := ε) (HeapExpressionRules.framedReadContext G na.c.context) (framedFOf conf.framedFull) (framedSOf conf.framedFull) l na.st.stepK ρ' s''.h)
             (fun t p o q hmem => by
               intro s'' v'' hv'' ⟨hρeq, hseq, hF'', hK''⟩ he'' hobs
               have hv_eq : v'' = v := by
@@ -862,9 +1081,12 @@ private theorem nodesChecked_confined_core {k₀ : Nat} {G : NormalGraph ι} {im
                   LocalConfinement.NoConfinedAt Cl₀ conf t.label (PointClaims.mapEnv t.mapping (if p then push v'' ρ else ρ)) s''.W s''.h :=
                 fun hreq Cl₀ hCl₀ => (hexits_nc_pub hreq Cl₀ hCl₀).1 t p (mem_normalExits_of_exit hmem)
               have hmc' : (conf.modConfinedEntry.isEmpty = true ∨ requireNc = true) →
-                  LocalConfinement.ModConfinedAt conf t.label (PointClaims.mapEnv t.mapping (if p then push v'' ρ else ρ)) s''.W :=
+                  LocalConfinement.ModConfinedAt conf t.label (PointClaims.mapEnv t.mapping (if p then push v'' ρ else ρ)) s''.W ∧
+                  LocalConfinement.ModCellsAt conf t.label (PointClaims.mapEnv t.mapping (if p then push v'' ρ else ρ)) s''.W :=
                 fun hor => hexits_mc hor t p (mem_normalExits_of_exit hmem)
-              exact ⟨⟨hpa, hm'⟩, hm₀', hwb', hroles', hcf', hold', hdir', hncMod', hncPub', hmc'⟩)
+              have hpc' := hexits_pc t p (mem_normalExits_of_exit hmem)
+              have hmcl' := hexits_mcl t p (mem_normalExits_of_exit hmem)
+              exact ⟨⟨hpa, hm'⟩, hm₀', hwb', hroles', hcf', hold', hdir', hncMod', hncPub', hmc', hpc', hmcl'⟩)
             (fun h => absurd h hk)
             (fun _ => trivial) s' v hv ⟨rfl, rfl, ⟨hF, hy, hout, ⟨k, hkn, hsteps⟩⟩, hK⟩ he' hshape
         cases hkc : na.node.continuation with
@@ -897,11 +1119,16 @@ private theorem nodesChecked_confined_core {k₀ : Nat} {G : NormalGraph ι} {im
           fun _ _ _ => LocalConfinement.checkNode_sound_noConfined_handler hchk hh (W := s'.W) (h := s'.h)
             (ρ := PointClaims.mapEnv t.mapping (push e ρ))
         have hmc' : (conf.modConfinedEntry.isEmpty = true ∨ requireNc = true) →
-            LocalConfinement.ModConfinedAt conf t.label (PointClaims.mapEnv t.mapping (push e ρ)) s'.W :=
-          fun _ => LocalConfinement.checkNode_sound_modConfined_handler hchk hh (W := s'.W)
-            (ρ := PointClaims.mapEnv t.mapping (push e ρ))
+            LocalConfinement.ModConfinedAt conf t.label (PointClaims.mapEnv t.mapping (push e ρ)) s'.W ∧
+            LocalConfinement.ModCellsAt conf t.label (PointClaims.mapEnv t.mapping (push e ρ)) s'.W :=
+          fun _ => ⟨LocalConfinement.checkNode_sound_modConfined_handler hchk hh (W := s'.W) (ρ := PointClaims.mapEnv t.mapping (push e ρ)),
+            LocalConfinement.checkNode_sound_modCells_handler hchk hh (W := s'.W) (ρ := PointClaims.mapEnv t.mapping (push e ρ))⟩
+        have hpc' := LocalConfinement.checkNode_sound_publicCells_handler hchk hh (W := s'.W) (h := s'.h)
+          (ρ := PointClaims.mapEnv t.mapping (push e ρ))
+        have hmcl' := LocalConfinement.checkNode_sound_modClosure_handler hchk hh (W := s'.W) (h := s'.h)
+          (ρ := PointClaims.mapEnv t.mapping (push e ρ))
         exact ⟨⟨hpa, Nat.le_trans hm hadm.length_le⟩, Nat.le_trans hm₀ hadm.length_le,
-          wBelow_transfer hadm hwb, roles_transfer hadm hm₀ hroles, hcf', hold', hdir', hncMod', hncPub', hmc'⟩
+          wBelow_transfer hadm hwb, roles_transfer hadm hm₀ hroles, hcf', hold', hdir', hncMod', hncPub', hmc', hpc', hmcl'⟩
   exact ⟨_, _, cn, ce, _, _, hj, ho⟩
 
 /-- **Every checked node delivers `confinedPreA`**, using `LocalConfinement.checkNode_sound_normal`,
@@ -925,7 +1152,7 @@ theorem nodesChecked_confined {k₀ : Nat} {G : NormalGraph ι} {images images_c
     (hacc : ∀ l, w.visited l → ∃ r : NodeChecked G images codes pc P w startNames ctx l,
       ∃ ys,
         NodeYieldedR G w startNames ε ctx stated given edgesIn Tres m l r.node r.c r.entry r.st ys
-          (framedK (ε := ε) (HeapExpressionRules.stableContext G r.c.context) (framedFOf conf.framedFull) (framedSOf conf.framedFull) l r.st.stepK) ∧
+          (framedK (ε := ε) (HeapExpressionRules.framedReadContext G r.c.context) (framedFOf conf.framedFull) (framedSOf conf.framedFull) l r.st.stepK) ∧
         claims[l]? = some r.c ∧
         LocalConfinement.checkNode G images_c codes sums claims conf l r.node r.c r.st.stepK r.st.stepDeriv none false r.st.stepEffect = true) :
     NodesChecked P (confinedPreA G w startNames W₀ ε ctx stated conf
@@ -961,7 +1188,7 @@ private theorem returnsEnsured_confined [Instantiates ι] {k₀ : Nat} {G : Norm
         (fun lbl => ((claims[lbl]?).map (·.context.length)).getD 0))
       (fun _ _ _ => True) (fun h' v => GraphCode.EnsuresAt ens ε h' (push v ε.env)) (fun _ => True) m := by
   let widthFn : Nat → Nat := fun lbl => ((claims[lbl]?).map (·.context.length)).getD 0
-  intro l ρ s ⟨⟨hp, _⟩, hm₀, hwb, hroles, hcf, hold, hdir, hncMod, _⟩ _
+  intro l ρ s ⟨⟨hp, _⟩, hm₀, hwb, hroles, hcf, hold, hdir, hncMod, _, _, hpc, hmcl⟩ _
   obtain ⟨na, hcl, hchk, hrc⟩ := hacc l hp.1.1.1
   have hS : StateHolds G na.entry (w.implies l) startNames ε ρ m s := na.hentry ▸ hp.1.1.2
   have he : EnvOk G na.c.context ρ s.n s.W := na.hctx ▸ hp.1.2
@@ -983,8 +1210,9 @@ private theorem returnsEnsured_confined [Instantiates ι] {k₀ : Nat} {G : Norm
   obtain ⟨hfr, hout_cf, _⟩ := LocalConfinement.checkNode_sound_normal hchk hcodes hsums hwl he he_push
     hρ hρ' hkS hm₀ htb hcf hv hr hsteps hk
   have hmod_cf := LocalConfinement.checkNode_sound_mod_nc hchk hcodes hsums hok₀ hwb.1 hwb.2 he
-    hρ hkS hroles hcf hold hdir hncMod hv hr hsteps hk
-  have hK : framedK (ε := ε) (HeapExpressionRules.stableContext G na.c.context)
+    hρ hkS hroles hcf hold hdir hncMod hpc hmcl hv hr hsteps hk
+  have hcall_fr := LocalConfinement.checkNode_sound_callFrame hchk hcodes hsums he hρ hkS hv hr hsteps hk
+  have hK : framedK (ε := ε) (HeapExpressionRules.framedReadContext G na.c.context)
       (framedFOf conf.framedFull) (framedSOf conf.framedFull) l na.st.stepK (push t' ρ) s'.h := by
     intro hFl
     unfold framedFOf at hFl
@@ -994,13 +1222,14 @@ private theorem returnsEnsured_confined [Instantiates ι] {k₀ : Nat} {G : Norm
       have hsupp : ∀ S ∈ framedSOf conf.framedFull l, S.SupportedIn na.st.stepK ρ s.h s'.h := by
         intro S hSmem
         simp only [framedSOf, hfa, Option.getD_some] at hSmem
-        rcases framedAt_confined hfa S hSmem with ⟨hmem_fr, rfl⟩ | ⟨w, hmem_out, rfl⟩ | ⟨sp, hmem_mod, hne, rfl⟩
+        rcases framedAt_confined hfa S hSmem with ⟨hmem_fr, rfl⟩ | ⟨w, hmem_out, rfl⟩ | ⟨sp, hmem_mod, hne, rfl⟩ | ⟨fr, hmem_cf, rfl⟩
         · exact hfr hmem_fr
         · exact hout_cf w hmem_out na.st.stepK
         · exact hmod_cf sp hmem_mod hne
-      exact framedKept_holds (HeapExpressionRules.stableContext_holds he ha.1) hkS hsupp
+        · exact hcall_fr fr hmem_cf
+      exact framedKept_holds (HeapExpressionRules.framedReadContext_holds he hρ ha.1) hkS hsupp
   have hF_kept : StateHolds G ⟨na.st.result :: na.entry.names,
-      (SinglePass.keptStep (HeapExpressionRules.stableContext G na.c.context)
+      (SinglePass.keptStep (HeapExpressionRules.framedReadContext G na.c.context)
         (SinglePass.framedAt conf.framedFull l) na.entry na.st).store, na.entry.fresh⟩
       (w.implies l) startNames ε (push t' ρ) m s' :=
     stateHolds_keep hF (keptHolds_of_framedK hK)
@@ -1050,7 +1279,7 @@ theorem run_sound_checked_confined (hrun : RunTraversedC ι) (hyield : NodesYiel
       GraphCode.ArgumentPathTracking.checkEntryFields G c.inputs regions = true) :
     Target.GraphGuarantee G admits c.P c.start c.goal c.inputs c.entrySeparation c.entryIndices c.assertions
       c.bound c.ensures (Target.regionOf c.regional) (Target.specOf c.effectSpec) conf.modHolders
-      conf.preservesPublicParams conf.modConfinedEntry := by
+      conf.preservesPublicParams conf.modConfinedEntry conf.modCellsEntry conf.modClosureEntry := by
   have hp : RunPremises G I c after admits := ⟨hacc, hscope, hcodes, hsums, hfields⟩
   obtain ⟨r, hchk⟩ := hrun G I c after hacc hsums
   obtain ⟨dead, hd, hgiven, hmerging, σ, reach, hw, hweq, hst_eq⟩ := hchk
@@ -1118,17 +1347,20 @@ theorem run_sound_checked_confined (hrun : RunTraversedC ι) (hyield : NodesYiel
       EnvOk (reassign G η) c.inputs ρ s.n s.W → HeapSeparation.Holds c.entrySeparation ρ →
       HeapKnowledge.IndexHolds ⟨ρ, s.h⟩ c.entryIndices ρ s.h →
       ModuleOwnership.PublicEntryHolds conf.modHolders c.inputs.length ρ s.W s.h →
+      (∀ i ∈ conf.modClosureEntry, ModuleOwnership.ConfinedClosure s.h.length s.W (ρ i)) →
       m ≤ s.h.length →
       confinedPreU (reassign G η) r.w (List.range c.inputs.length) s.W ⟨ρ, s.h⟩ r.ctx r.stated conf widthFn
         (regionFields (Target.regionOf c.regional)) s.h (fun _ => False) false c.start ρ m s := by
-    intro η hη ρ m s hv hs hi hpub hm
+    intro η hη ρ m s hv hs hi hpub hmcl hm
     refine ⟨⟨⟨r.start.entered η ρ m s hv hs hi, hm⟩, Nat.le_refl _,
       ⟨Nat.le_refl _, by rw [trunc_id]; exact WExt_refl _⟩, fun _ _ => rfl,
       confinedAt_of_start hstart_ok, oldPublicAt_of_start hstart_ok s.ok hpub,
       directPublicAt_of_start hdir_ok s.ok hpub,
       fun hms _ => noConfinedAt_of_start hnc_ok s.ok hpub hms,
       (fun h => by cases h),
-      fun hor => hor.elim (modConfinedAt_of_start_empty hnc_ok) (fun h => by cases h)⟩, ?_⟩
+      fun hor => hor.elim (fun he => ⟨modConfinedAt_of_start_empty hnc_ok he, modCellsAt_of_start_empty hnc_ok he⟩) (fun h => by cases h),
+      publicCellsAt_of_start hdir_ok s.ok hpub,
+      modClosureAt_of_start hstart_ok hmcl⟩, ?_⟩
     cases hr : Target.regionOf c.regional with
     | none => exact ⟨fun p hp' => by simp [regionFields] at hp', fun l hl => Footprints.HeapOk.isSpineCell_role s.ok hl⟩
     | some reg =>
@@ -1137,7 +1369,7 @@ theorem run_sound_checked_confined (hrun : RunTraversedC ι) (hyield : NodesYiel
   have hlabelled := assertionsLabelled_of_checked labelsChecked G I c after admits hp r
   exact
     { source := accepts_source hacc
-      safe := fun η hη n W h ρ he hpub hPn hρ => by
+      safe := fun η hη n W h ρ he hpub hmcl hPn hρ => by
         obtain ⟨hv, hs, hi, ha, ho⟩ := he
         cases n with
         | zero => exact hρ
@@ -1147,8 +1379,8 @@ theorem run_sound_checked_confined (hrun : RunTraversedC ι) (hyield : NodesYiel
             fun node hm => Confinement.refsOk_tmRefsBelow ho (hPn node hm)
           exact graph_safe_at (nodesChecked_confined_U (hwalk_of η hη W ⟨ρ, h⟩ 0 ho htbP)
               (regionFields (Target.regionOf c.regional)) h)
-            confinedPreU_adminClosed (hstartU η hη (s := s) hv hs hi hpub (by simp)) hPn hρ
-      bounded := fun Φ Ψ fr hb E K hP η hη n W h L d _ he hpub hgo _ _ => by
+            confinedPreU_adminClosed (hstartU η hη (s := s) hv hs hi hpub hmcl (by simp)) hPn hρ
+      bounded := fun Φ Ψ fr hb E K hP η hη n W h L d _ he hpub hmcl hgo _ _ => by
         obtain ⟨hv, hs, hi, ha, ho⟩ := he
         have htbP : ∀ node ∈ c.P, Confinement.TmRefsBelow h.length node.expression :=
           fun node hm => Confinement.refsOk_tmRefsBelow ho ((GraphCode.goto_refs hgo).1 node.expression (mem_program_expr (hP.symm ▸ hm)))
@@ -1157,9 +1389,9 @@ theorem run_sound_checked_confined (hrun : RunTraversedC ι) (hyield : NodesYiel
             (regionFields (Target.regionOf c.regional)) h)
           confinedPreU_adminClosed (nodesKeep_anti (fun _ _ _ hu => hu.1.1.1.1) (hP ▸ hkeep)) (fun _ _ _ h => h)
           n W h _ _ .goto ha ho (GraphCode.goto_refs hgo).1 (GraphCode.goto_refs hgo).2
-          (fun hq ha' ho' => hstartU η hη (s := ⟨n, W, h, hq, ha', ho'⟩) hv hs hi hpub (by simp))
+          (fun hq ha' ho' => hstartU η hη (s := ⟨n, W, h, hq, ha', ho'⟩) hv hs hi hpub hmcl (by simp))
           (.inr (Footprints.Closed.Holds.refl Φ h))
-      ensured := fun hne E K hP η hη n W h L d _ he hpub hgo => by
+      ensured := fun hne E K hP η hη n W h L d _ he hpub hmcl hgo => by
         obtain ⟨hv, hs, hi, ha, ho⟩ := he
         have htbP : ∀ node ∈ c.P, Confinement.TmRefsBelow h.length node.expression :=
           fun node hm => Confinement.refsOk_tmRefsBelow ho ((GraphCode.goto_refs hgo).1 node.expression (mem_program_expr (hP.symm ▸ hm)))
@@ -1177,9 +1409,9 @@ theorem run_sound_checked_confined (hrun : RunTraversedC ι) (hyield : NodesYiel
             (regionFields (Target.regionOf c.regional)) h)
           confinedPreU_adminClosed (nodesKeep_anti (fun _ _ _ hu => hu.1) (hP ▸ hret)) (fun _ _ _ h => h)
           n W h _ _ .goto ha ho (GraphCode.goto_refs hgo).1 (GraphCode.goto_refs hgo).2
-          (fun hq ha' ho' => hstartU η hη (s := ⟨n, W, h, hq, ha', ho'⟩) hv hs hi hpub (by simp))
+          (fun hq ha' ho' => hstartU η hη (s := ⟨n, W, h, hq, ha', ho'⟩) hv hs hi hpub hmcl (by simp))
           (by simp [StateKeeps])).post
-      regionally := fun Φ regions exc hr E K hP η hη n W h L d _ he hpub hgo => by
+      regionally := fun Φ regions exc hr E K hP η hη n W h L d _ he hpub hmcl hgo => by
         obtain ⟨hv, hs, hi, ha, ho⟩ := he
         have htbP : ∀ node ∈ c.P, Confinement.TmRefsBelow h.length node.expression :=
           fun node hm => Confinement.refsOk_tmRefsBelow ho ((GraphCode.goto_refs hgo).1 node.expression (mem_program_expr (hP.symm ▸ hm)))
@@ -1192,9 +1424,9 @@ theorem run_sound_checked_confined (hrun : RunTraversedC ι) (hyield : NodesYiel
             (regionFields (Target.regionOf c.regional)) h)
           confinedPreU_adminClosed (nodesKeep_anti (fun _ _ _ hu => ⟨hu.1.1.1.1, hf ▸ hu.2⟩) (hP ▸ (hX ⟨envOf L d, h⟩ h hcat).2))
           (fun _ _ _ h => h) n W h _ _ .goto ha ho (GraphCode.goto_refs hgo).1 (GraphCode.goto_refs hgo).2
-          (fun hq ha' ho' => hstartU η hη (s := ⟨n, W, h, hq, ha', ho'⟩) hv hs hi hpub (by simp))
+          (fun hq ha' ho' => hstartU η hη (s := ⟨n, W, h, hq, ha', ho'⟩) hv hs hi hpub hmcl (by simp))
           (hX ⟨envOf L d, h⟩ h hcat).1
-      specd := specd_of_walk (publicEntry := conf.modHolders) (by simp [hconf]) hp hfc ⟨dead, hd, hgiven, hmerging, σ, reach, hw, hweq, hst_eq⟩ hpoly
+      specd := specd_of_walk (publicEntry := conf.modHolders) (modClosureEntry := conf.modClosureEntry) (by simp [hconf]) hp hfc ⟨dead, hd, hgiven, hmerging, σ, reach, hw, hweq, hst_eq⟩ hpoly
         (pre := fun η _ W₀ ε _ => confinedPreU (reassign G η) r.w (List.range c.inputs.length) W₀ ε r.ctx r.stated conf widthFn
           (regionFields (Target.regionOf c.regional)) ε.heap)
         (fun η hη _ W₀ ε hok₀ htb => nodesChecked_confined_U (hwalk_of η hη W₀ ε ε.heap.length hok₀ htb)
@@ -1281,7 +1513,7 @@ theorem run_sound_checked_confined (hrun : RunTraversedC ι) (hyield : NodesYiel
             simp [widthFn, hcl]
           have htb_l : Confinement.TmRefsBelow ε.heap.length na.node.expression :=
             htb na.node (List.mem_of_getElem? na.hP)
-          obtain ⟨_, hm₀, hwb, hroles, hcf, hold, hdir, hncMod, _, _⟩ := hu.1
+          obtain ⟨_, hm₀, hwb, hroles, hcf, hold, hdir, hncMod, _, _, hpc, hmcl⟩ := hu.1
           have hrm : Footprints.Region.mem ρ s.h (Footprints.Region.spine x []) loc = true := by
             simp [Footprints.Region.mem, HeapKnowledge.readPath, hlk]
           rcases hx with hx_fr | hx_nc
@@ -1304,8 +1536,8 @@ theorem run_sound_checked_confined (hrun : RunTraversedC ι) (hyield : NodesYiel
               have hne : (conf.at l').noConfined ≠ [] := by intro h; rw [h] at hx_nc; cases hx_nc
               have hmod := LocalConfinement.checkNode_sound_mod_nc (s' := s') hchk' (codesSound_reassign hcodes η)
                 (Parametricity.summariesSound_reassign G η (after.images I) hsums_c) hok₀ hwb.1 hwb.2 he
-                hρ hkS hroles hcf hold hdir hncMod hv href hsteps hkn sp hmem_mod
-                (.inr (.inr (by simp [hmh, hme, hne])))
+                hρ hkS hroles hcf hold hdir hncMod hpc hmcl hv href hsteps hkn sp hmem_mod
+                (.inr (.inr (.inl (by simp [hmh, hme, hne]))))
               have hq_empty : Footprints.SepQuery.empty.Sound ρ s.h := fun _ _ _ _ h => by
                 simp [Footprints.SepQuery.empty] at h
               have hdisj_spine : ∀ R : CallEffects.EffectRegion,
@@ -1315,7 +1547,7 @@ theorem run_sound_checked_confined (hrun : RunTraversedC ι) (hyield : NodesYiel
                   [(Footprints.Region.spine x [], Footprints.Change.keep)]
                   (fun y => (conf.at l').publicSlots.contains y)
                   (conf.at l').owned (conf.at l').ownedArr (conf.at l').freshFields
-                  .empty (conf.directPathsAt l') (conf.at l').noConfined = true := by
+                  .empty (conf.directPathsAt l') (conf.at l').noConfined (conf.at l').publicCells = true := by
                 simp only [SinglePass.specSpinesKeepNonConfined, Bool.and_eq_true, beq_iff_eq, List.all_eq_true] at hsk
                 obtain ⟨hdflt, hentries⟩ := hsk
                 simp only [Confinement.specKeepsFootprint, Confinement.specKeepsFootprintWithPairs,
@@ -1329,21 +1561,21 @@ theorem run_sound_checked_confined (hrun : RunTraversedC ι) (hyield : NodesYiel
                 simp only [Bool.or_eq_true, beq_iff_eq] at h1
                 rcases h1 with (rfl | rfl) | hdisj
                 · simp [Footprints.Change.le]
-                · simp [Confinement.regionRootOf]
-                  exact .inr (.inr hx_nc)
+                · simp [Confinement.regionRootOf, hx_nc]
                 · rw [hdisj_spine]
                   simp [hdisj]
               have hsupp : Footprints.Supported [(Footprints.Region.spine x [], Footprints.Change.keep)] ρ s.h s'.h := by
                 have hmod' : (Confinement.FrameSpec.modSpec sp (conf.at l').publicSlots (conf.at l').owned
-                    (conf.at l').ownedArr (conf.at l').freshFields (conf.directPathsAt l') (conf.at l').noConfined).SupportedIn
+                    (conf.at l').ownedArr (conf.at l').freshFields (conf.directPathsAt l') (conf.at l').noConfined
+                    (conf.at l').publicCells).SupportedIn
                     (r.node l' hl).st.stepK ρ s.h s'.h := by
                   simpa [hmh, hme] using hmod
                 exact hmod' .empty hq_empty _ hkeeps
               obtain ⟨v', hv', hch⟩ := hsupp _ (List.Mem.head _) loc u hrm hget
               exact hch ▸ hv'
             · rw [ite_eq_right hcond] at hx_nc; cases hx_nc)
-        (fun η hη ρ s hv hs hi hpub => hstartU η hη hv hs hi hpub (Nat.le_refl _))
-      asserted := fun η hη n W h ρ he hpub hPn hρ l k hl j h' ρ' hj hrun => by
+        (fun η hη ρ s hv hs hi hpub hmcl => hstartU η hη hv hs hi hpub hmcl (Nat.le_refl _))
+      asserted := fun η hη n W h ρ he hpub hmcl hPn hρ l k hl j h' ρ' hj hrun => by
         obtain ⟨hv, hs, hi, ha, ho⟩ := he
         cases n with
         | zero => omega
@@ -1353,9 +1585,9 @@ theorem run_sound_checked_confined (hrun : RunTraversedC ι) (hyield : NodesYiel
             fun node hm => Confinement.refsOk_tmRefsBelow ho (hPn node hm)
           obtain ⟨s', he', hp'⟩ := reached_pre (nodesChecked_confined_U (hwalk_of η hη W ⟨ρ, h⟩ 0 ho htbP)
               (regionFields (Target.regionOf c.regional)) h)
-            confinedPreU_adminClosed (hstartU η hη (s := s) hv hs hi hpub (by simp)) hPn hρ (transitions_of_reachesIn hrun) hj
+            confinedPreU_adminClosed (hstartU η hη (s := s) hv hs hi hpub hmcl (by simp)) hPn hρ (transitions_of_reachesIn hrun) hj
           exact he' ▸ hp'.1.1.1.2 k (hlabelled l k hl hp'.1.1.1.1.1.1)
-      preservesPub := fun np hnp E K hP η hη n W h L d comp he hpub hmc hgo => by
+      preservesPub := fun np needRes hnp E K hP η hη n W h L d comp he hpub hmc hmcCells hmcl hgo => by
         obtain ⟨hv, hs, hi, ha, ho⟩ := he
         have htbP : ∀ node ∈ c.P, Confinement.TmRefsBelow h.length node.expression :=
           fun node hm => Confinement.refsOk_tmRefsBelow ho ((GraphCode.goto_refs hgo).1 node.expression (mem_program_expr (hP.symm ▸ hm)))
@@ -1384,8 +1616,11 @@ theorem run_sound_checked_confined (hrun : RunTraversedC ι) (hyield : NodesYiel
               directPublicAt_of_start hdir_ok ho' hpub,
               fun hms _ => noConfinedAt_of_start hnc_ok ho' hpub hms,
               fun _ Cl₀ ⟨hcl₀, hargs⟩ => noConfinedAt_of_start_pub hnp hnc_ok ho' hpub hcl₀ hargs,
-              fun _ => modConfinedAt_of_start hnc_ok hmc⟩)
-        exact SafePostExcV.weaken (fun _ _ _ _ hq Cl₀ hcl₀ hargs => hq rfl Cl₀ ⟨hcl₀, hargs⟩) (fun _ _ _ _ h => h) hsaf }
+              fun _ => ⟨modConfinedAt_of_start hnc_ok hmc, modCellsAt_of_start hnc_ok hmcCells⟩,
+              publicCellsAt_of_start hdir_ok ho' hpub,
+              modClosureAt_of_start hstart_ok hmcl⟩)
+        exact SafePostExcV.weaken (fun _ _ _ _ hq Cl₀ hcl₀ hargs => by
+          simpa [hnp] using hq rfl Cl₀ ⟨hcl₀, hargs⟩) (fun _ _ _ _ h => h) hsaf }
 
 /-- **THE GRAPH THEOREM of the single pass**: dispatches `Target.RunCall.Accepts`
 between the checked local-confinement walk (`run_sound_checked_confined`) and
@@ -1395,14 +1630,14 @@ theorem run_sound_pass (hrec : RecordsSound ι) (hchk : RecordsChecked ι) (hyie
   intro G I c after admits ⟨hacc, hmode, hpoly⟩ hscope hcodes hfc hsums hfields
   cases hconf : c.confinement with
   | some conf =>
-    simp only [Target.publicEntryOf, Target.preservesPublicOf, Target.modConfinedOf]
+    simp only [Target.publicEntryOf, Target.preservesPublicOf, Target.modConfinedOf, Target.modCellsOf, Target.modClosureOf]
     exact run_sound_checked_confined (run_traversedC hrec hchk) hyield hnear hreg hacc hconf hpoly hscope hcodes hfc hsums hfields
   | none =>
     have hnf : c.framed = [] := by
       rcases hmode with hcf | hnf
       · rw [hconf] at hcf; cases hcf
       · exact hnf
-    simp only [Target.publicEntryOf, Target.preservesPublicOf, Target.modConfinedOf]
+    simp only [Target.publicEntryOf, Target.preservesPublicOf, Target.modConfinedOf, Target.modCellsOf, Target.modClosureOf]
     exact run_sound_checked_unframed (run_traversedC hrec hchk) hyield hnear hreg hacc hnf hconf hpoly hscope hcodes hfc hsums hfields
 
 end ConfinedSound

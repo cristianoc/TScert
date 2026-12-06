@@ -157,18 +157,24 @@ theorem UnitInput.wire_injective {u v : UnitInput} (h : u.wire = v.wire) : u = v
 def encodeQualifiedEffect (q : QualifiedEffect) : Json :=
   Json.mkObj ([
     ("exits", toJson q.1.exits),
-    ("resultExits", toJson (EffectJson.classExits q.2 false))
+    ("resultExits", toJson (EffectJson.classExits q.2.1 false))
   ] ++ (match q.1.spec with | some sp => [("spec", EffectCodec.effectSpecJ sp)] | none => [])
     ++ (match q.1.poly with | some pe => [("poly", EffectCodec.polyEffectJ pe)] | none => [])
-    ++ (if q.1.preservesPublic then [("preservesPublic", toJson true)] else []))
+    ++ (if q.1.preservesPublic then [("preservesPublic", toJson true)] else [])
+    ++ (if q.1.preservesPublicHeap then [("preservesPublicHeap", toJson true)] else [])
+    ++ (if q.2.2 then [("resultPreservesPublicHeap", toJson true)] else []))
 
 def decodeQualifiedEffect (j : Json) : Except String QualifiedEffect := do
   let hasSpec := (j.getObjVal? "spec").isOk
   let hasPoly := (j.getObjVal? "poly").isOk
   let hasPreservesPublic := (j.getObjVal? "preservesPublic").isOk
+  let hasPreservesPublicHeap := (j.getObjVal? "preservesPublicHeap").isOk
+  let hasResultPreservesPublicHeap := (j.getObjVal? "resultPreservesPublicHeap").isOk
   fieldsExactly j (["exits", "resultExits"] ++
     (if hasSpec then ["spec"] else []) ++ (if hasPoly then ["poly"] else []) ++
-    (if hasPreservesPublic then ["preservesPublic"] else []))
+    (if hasPreservesPublic then ["preservesPublic"] else []) ++
+    (if hasPreservesPublicHeap then ["preservesPublicHeap"] else []) ++
+    (if hasResultPreservesPublicHeap then ["resultPreservesPublicHeap"] else []))
   let s ← EffectJson.StatedEffect.ofExits (← fromJson? (← jField j "exits"))
   let spec ← if hasSpec then some <$> EffectCodec.decodeSpec (← jField j "spec") else pure none
   let poly ← if hasPoly then some <$> EffectCodec.decodePoly (← jField j "poly") else pure none
@@ -177,10 +183,20 @@ def decodeQualifiedEffect (j : Json) : Except String QualifiedEffect := do
       if !b then throw "preservesPublic: must be true when present"
       pure b
     else pure false
-  let s := { s with spec, poly, preservesPublic }
-  let (ret, rt, ra, rf, rfr, rfo) ← EffectJson.classOfExits (← fromJson? (← jField j "resultExits"))
-  if rt || ra.isSome || rf || rfr || rfo then throw "a returned function's exits bound no throw"
-  return (s, ret)
+  let preservesPublicHeap ← if hasPreservesPublicHeap then do
+      let b ← (fromJson? (← jField j "preservesPublicHeap") : Except String Bool)
+      if !b then throw "preservesPublicHeap: must be true when present"
+      pure b
+    else pure false
+  let resultPreservesPublicHeap ← if hasResultPreservesPublicHeap then do
+      let b ← (fromJson? (← jField j "resultPreservesPublicHeap") : Except String Bool)
+      if !b then throw "resultPreservesPublicHeap: must be true when present"
+      pure b
+    else pure false
+  let s := { s with spec, poly, preservesPublic, preservesPublicHeap }
+  let (ret, rt, ra, rf, rfr, rfo, rfaf) ← EffectJson.classOfExits (← fromJson? (← jField j "resultExits"))
+  if rt || ra.isSome || rf || rfr || rfo || rfaf then throw "a returned function's exits bound no throw"
+  return (s, ret, resultPreservesPublicHeap)
 
 def decodeBindingKind (j : Json) : Except String BindingKind := do
   match ← j.getStr? with
@@ -455,7 +471,7 @@ private def applyCalleeAssumptionToStub (fn : Json) : Option CalleeAssumption �
     | .obj m =>
       let s := eff.1
       let statedJson : Json :=
-        if s.regions.isEmpty && s.closed == .top && !s.fresh && !s.freshRegion && !s.freshObj && s.spec.isNone then Json.null
+        if s.regions.isEmpty && s.closed == .top && !s.fresh && !s.freshRegion && !s.freshObj && !s.freshArrFields && s.spec.isNone then Json.null
         else toJson ({ s with retAlias := if s.regions.isEmpty then none else s.retAlias } : EffectJson.StatedEffect).exits
       let guardJson : Json := match promise with
         | none => Json.null
@@ -565,8 +581,8 @@ theorem unitPlan_overStore {u : UnitInput} {imports : GroupImports} {est : Estab
   exact PassUnit.refuseCalleeRows_overStore (PassUnit.groupImportsPlan_overStore h1)
 
 private def standInOfEffect (name : String) (eff : QualifiedEffect) : Option StandIn :=
-  if eff.1.regions.isEmpty && (eff.1.spec.isNone || eff.1.poly.isSome || eff.1.freshRegion || eff.1.freshObj || eff.1.preservesPublic) then
-    some (StandIn.ofFormat name eff.1.closed eff.1.onThrow eff.2 eff.1.retAlias eff.1.fresh eff.1.freshRegion eff.1.freshObj eff.1.poly eff.1.preservesPublic)
+  if (eff.1.regions.isEmpty && eff.1.spec.isNone) || eff.1.closed != .top || eff.1.poly.isSome || eff.1.freshRegion || eff.1.freshObj || eff.1.freshArrFields || eff.1.preservesPublic || eff.1.preservesPublicHeap || eff.2.2 then
+    some (StandIn.ofFormat name eff.1.closed eff.1.onThrow eff.2.1 eff.1.retAlias eff.1.fresh eff.1.freshRegion eff.1.freshObj eff.1.poly eff.1.preservesPublic eff.1.preservesPublicHeap eff.2.2 eff.1.freshArrFields)
   else none
 
 /-- Partitioned callee inputs computed from `u.callees` and `fr`. -/
@@ -1115,10 +1131,13 @@ private structure PreparedModule where
   declSites : DeclarationSites
   all : List (Fragment.Fn × List Fragment.TypeParam)
   initStmts : List Fragment.Stmt
+  omitted : List String
+  exported : List String
   genericClasses : List String
   initPartition : InitPartition
   moduleOwned : List String
   moduleConfined : List ModuleConfinement.ConfinedBinding
+  confinedFactories : List String
   fnRefs : List (Nat × UnitRef × Fragment.Fn)
   unitIds : List (UnitRef × String)
   initArr : Array Json
@@ -1143,7 +1162,12 @@ private def prepareModule (rawAst : Json) : Except String PreparedModule := do
   let classes := SourceElaboration.sourceClasses initStmts
   let genericClasses := SourceClaimJson.genericClassNames (ast.getObjValD "init")
   let initPartition := partitionInit all initStmts classes genericClasses
-  let moduleConfined := ModuleConfinement.classifyModule initStmts (all.map (·.1)) omitted exported false
+  let importedFactories := ModuleConfinement.importedConfinedFactories ast
+  let allFns := all.map (·.1)
+  let moduleConfined := ModuleConfinement.classifyModule initStmts allFns omitted exported false importedFactories
+  let sh := ModuleConfinement.topLevelDeclaredNames initStmts allFns
+  let confinedFactories := allFns.filterMap fun fn =>
+    if ModuleConfinement.isConfinedFactoryFn sh fn then some fn.name else none
   let mut fnCounts : Std.HashMap String Nat := {}
   let mut fnRefs : List (Nat × UnitRef × Fragment.Fn) := []
   let mut unitIds : List (UnitRef × String) := []
@@ -1166,8 +1190,8 @@ private def prepareModule (rawAst : Json) : Except String PreparedModule := do
       | .ok () => none
       | .error reason => some reason
   return {
-    ast, declIndex, declSites, all, initStmts, genericClasses, initPartition, moduleOwned, moduleConfined,
-    fnRefs, unitIds, initArr, hasArrayProto, hasApplications := !apps.isEmpty, initOrder
+    ast, declIndex, declSites, all, initStmts, omitted, exported, genericClasses, initPartition, moduleOwned, moduleConfined,
+    confinedFactories, fnRefs, unitIds, initArr, hasArrayProto, hasApplications := !apps.isEmpty, initOrder
   }
 
 /-- Extract a module's declaration graph metadata from a `PreparedModule`. -/
@@ -1253,14 +1277,13 @@ private def inspectPreparedModule (pm : PreparedModule) (location : String) (has
     let statedJson : Json := if !hasStated then Json.null else
       let polyOpt : Option CallEffects.PolyEffect := fn.basePolyEffect
       let eff : QualifiedEffect := match fn.stated with
-        | some s => ({ s with poly := polyOpt }, .top)
+        | some s => ({ s with poly := polyOpt }, .top, false)
         | none => QualifiedEffect.ofClosed .top false .top (poly := polyOpt)
       -- Parallel-eligible iff PassProposals skips tightening (`PassProposals.proposeOne`):
-      -- explicit `stated` at `keepAll` or with spine regions, and a return type
+      -- explicit `stated` at `keepAll` with a primitive result, and a return type
       -- that cannot expand to a callable (`isNonCallableReturn`).
       let statedTight := fn.stated.any fun s =>
-        (s.closed == ⟨.keep, .keep, .keep⟩ && !s.fresh && isPrimitiveReturn fn.ret) ||
-        (!s.regions.isEmpty && s.spec.isNone)
+        s.closed == ⟨.keep, .keep, .keep⟩ && !s.fresh && isPrimitiveReturn fn.ret
       let parallelEligible := tps.isEmpty && !fn.async && !fn.params.any (·.rest) &&
         fn.effectParams.isEmpty && statedTight && isNonCallableReturn fn.ret
       Json.mkObj [
@@ -1356,6 +1379,7 @@ private def inspectPreparedModule (pm : PreparedModule) (location : String) (has
     ("initBindings", Json.arr initBindings.toArray),
     ("ownedCells", toJson ownedCells),
     ("confinedBindings", toJson confinedBindings),
+    ("confinedFactories", toJson (if hasAbsent then ([] : List String) else pm.confinedFactories)),
     ("stableFunctions", toJson stableFunctions),
     ("classes", toJson classes),
     ("hasApplications", toJson pm.hasApplications)
@@ -1440,7 +1464,7 @@ private def projectUnitRaw (pm : PreparedModule) (req : Json) (extraOptional : L
   checkAllowedFields req [
     "location", "members", "callees", "bindings",
     "unbound", "fuel", "budget", "force", "counting", "familySelection"
-  ] ("ast" :: "moduleId" :: "includeInit" :: "needDeclMap" :: "hasAbsent" :: extraOptional)
+  ] ("ast" :: "moduleId" :: "includeInit" :: "needDeclMap" :: "hasAbsent" :: "importedFactories" :: extraOptional)
   let _ ← req.getObjValAs? String "location"
   let members : List UnitRef ← fromJson? (← jField req "members")
   let rawCallees : List (String × Json) ← fromJson? (← jField req "callees")
@@ -1459,12 +1483,19 @@ private def projectUnitRaw (pm : PreparedModule) (req : Json) (extraOptional : L
   let hasAbsent : Bool ← match req.getObjVal? "hasAbsent" with
     | .ok v => fromJson? v
     | .error _ => pure false
+  let importedFactories : List String ← match req.getObjVal? "importedFactories" with
+    | .ok v => fromJson? v
+    | .error _ => pure []
   let ast := pm.ast
   let declIndex := pm.declIndex
   let declSites := pm.declSites
   let initStmts := pm.initStmts
   let moduleOwned := pm.moduleOwned
-  let moduleConfined := if hasAbsent then [] else pm.moduleConfined
+  let moduleConfined :=
+    if hasAbsent then []
+    else if importedFactories.isEmpty then pm.moduleConfined
+    else ModuleConfinement.classifyModule initStmts (pm.all.map (·.1)) pm.omitted pm.exported false
+      (ModuleConfinement.importedConfinedFactories ast ++ importedFactories).eraseDups
   let fnRefs := pm.fnRefs
   let unitIds := pm.unitIds
   -- Include all overloads sharing any member function's name so

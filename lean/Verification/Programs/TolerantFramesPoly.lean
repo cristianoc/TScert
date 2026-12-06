@@ -307,7 +307,8 @@ private theorem checkNode_of_walkConfinement_extra {G : NormalGraph ι} {I : Ins
   | none => rw [hcl] at hall; cases hall
   | some cl =>
     rw [hcl] at hall
-    exact ⟨h.1.1, cl, rfl, hall⟩
+    dsimp only at hall
+    exact ⟨h.1.1, cl, rfl, (LocalConfinement.checkNodeFast_eq G I codes sums claims conf l node cl st.stepK st.stepDeriv (extraSpec l) extraConf st.stepEffect).symm.trans hall⟩
 
 /-- Unpack `checkWalkPoly` at a visited node. -/
 private theorem checkNode_of_walkPoly {G : NormalGraph ι} {I : InstanceImageCheck G}
@@ -339,7 +340,7 @@ private theorem checkNode_of_walkPoly {G : NormalGraph ι} {I : InstanceImageChe
   | some cl =>
     rw [hcl] at hall
     simp only [Bool.and_eq_true] at hall
-    exact ⟨h.1.1, h.1.2, cl, rfl, hall.1, hall.2⟩
+    exact ⟨h.1.1.1, h.1.1.2, cl, rfl, hall.1, hall.2⟩
 
 private theorem start_ok_of_walkConfinement_extra {G : NormalGraph ι} {I : InstanceImageCheck G}
     {codes : CodeEntry ι → Bool} {sums : List (ReadSummary ι)} {P : Program} {claims : List (PointClaim ι)}
@@ -358,17 +359,22 @@ private theorem start_ok_of_walkPoly {G : NormalGraph ι} {I : InstanceImageChec
     {goalSlot : Option Nat}
     (h : SinglePass.checkWalkPoly G I codes sums P claims start inputs polyCodes g conf w entryIndices ens goalSlot = true) :
     PolyCalls.checkGoalStart g start = true ∧
-    ScopedCallbacks.checkScopedStart G g start ((claims[start]?).map (·.context) |>.getD []) entryIndices ens goalSlot = true := by
+    ScopedCallbacks.checkScopedStart G g start ((claims[start]?).map (·.context) |>.getD []) entryIndices ens goalSlot = true ∧
+    ∀ l, (conf.at l).modClosure = [] := by
   simp only [SinglePass.checkWalkPoly, Bool.and_eq_true] at h
-  exact h.1
+  refine ⟨h.1.1.1, h.1.1.2, fun l => ?_⟩
+  by_cases hlt : l < conf.nodes.size
+  · simp only [LocalConfinement.Table.at, Array.getD, hlt, ↓reduceDIte]
+    exact List.isEmpty_iff.mp (Array.all_eq_true.mp h.1.2 l hlt)
+  · simp [LocalConfinement.Table.at, Array.getD, hlt]
 
 private theorem confinedWith_of_start {inputsLen start : Nat} {conf : LocalConfinement.Table}
     {widthFn : Nat → Nat} {ρ : Env} {m₀ : Nat} {h : Heap}
     (hst : SinglePass.checkStartConfinement inputsLen start conf = true) :
     LocalConfinement.ConfinedWith conf widthFn start ρ m₀ h (fun _ => False) := by
   simp only [SinglePass.checkStartConfinement, Bool.and_eq_true, List.isEmpty_iff] at hst
-  obtain ⟨⟨⟨⟨⟨ho, ha⟩, hs⟩, _⟩, _⟩, _⟩ := hst
-  refine ⟨fun _ hf => False.elim hf, ClosedOut.empty h, ?_, ?_, ?_, ?_⟩
+  obtain ⟨⟨⟨⟨⟨⟨ho, ha⟩, hs⟩, _⟩, _⟩, _⟩, _⟩ := hst
+  refine ⟨fun _ hf => False.elim hf, ClosedOut.empty h, ?_, ?_, ?_, ?_, fun _ => LocalConfinement.allHeapNoPriv_empty h⟩
   · intro x hx; rw [ho] at hx; cases hx
   · intro x hx; rw [ha] at hx; cases hx
   · intro x hx; rw [hs] at hx; cases hx
@@ -381,7 +387,7 @@ private theorem oldPublicAt_of_start_poly {k₀ inputsLen start : Nat} {conf : L
     (hpub : ModuleOwnership.PublicEntryHolds conf.modHolders inputsLen ρ W₀ h₀) :
     LocalConfinement.OldPublicAt conf start ρ W₀ h₀ h₀ := by
   simp only [SinglePass.checkStartConfinement, Bool.and_eq_true] at hst
-  have hff : (conf.at start).freshFields = [] := List.isEmpty_iff.mp hst.1.2
+  have hff : (conf.at start).freshFields = [] := List.isEmpty_iff.mp hst.1.1.2
   have h2 := hst.2
   cases hm : conf.modHolders with
   | none =>
@@ -407,13 +413,14 @@ private theorem directPublicAt_of_start_poly {k₀ inputsLen start : Nat} {conf 
   | none =>
     rw [hm] at hst
     simp only [Bool.and_eq_true, List.isEmpty_iff] at hst
-    exact LocalConfinement.directPublicAt_empty hst.1
+    exact LocalConfinement.directPublicAt_empty hst.1.1
   | some mh =>
     rw [hm] at hst hpub
+    simp only [Bool.and_eq_true] at hst
     obtain ⟨hcl, hdir⟩ := ModuleOwnership.oldPublic_of_entryPublic hok hpub
     intro _
     refine ⟨hcl, fun x hx => ?_⟩
-    have h1 := List.all_eq_true.mp hst x hx
+    have h1 := List.all_eq_true.mp hst.1 x hx
     simp only [Bool.and_eq_true, decide_eq_true_eq, Bool.not_eq_true'] at h1
     exact hdir x h1.1 (fun hm' => by rw [List.contains_iff_mem.mpr hm'] at h1; cases h1.2)
 
@@ -428,7 +435,7 @@ private theorem outside_supportedIn_of_privOwned {conf : LocalConfinement.Table}
     ∀ k, (Confinement.FrameSpec.outside (widthFn l) (conf.at l).holders).SupportedIn k ρ h h' := by
   intro _ T hT e he loc v hmem hv
   have hnot_priv : ¬ Priv loc :=
-    Confinement.outsideRegion_not_priv hcf.2.1 hcf.2.2.2.2.2 (List.all_eq_true.mp hT e he) hmem
+    Confinement.outsideRegion_not_priv hcf.2.1 hcf.2.2.2.2.2.1 (List.all_eq_true.mp hT e he) hmem
   simp only [PolyCalls.specOnlyPrivOwned, Bool.and_eq_true, beq_iff_eq, List.all_eq_true,
     Bool.or_eq_true] at hpo
   obtain ⟨hdflt, hall⟩ := hpo
@@ -2222,6 +2229,8 @@ private theorem cbCall_stepOut_safePost {G : NormalGraph ι} {c : PointClaim ι}
         exact ⟨⟨TolerantFrames.action_top hadm', fun _ h => nomatch h⟩,
           (fun _ _ h => nomatch h),
           (fun _ hp => by cases hp),
+          (fun _ hp => by cases hp),
+          (fun _ hp => by cases hp),
           fun _ hp => by cases hp⟩
       exact PromiseCalls.withEnsures_holds
         (fun i hi => (meaning_value (he_j.2 i _ (List.getElem?_eq_getElem hi))).1)
@@ -3795,7 +3804,7 @@ private theorem checkCallInst_sound {k₀ : Nat} {G : NormalGraph ι} {images : 
                   have hcf_of := hcf.2.2.1
                   have hcf_oa := hcf.2.2.2.1
                   have hcf_hl : HoldersCoverB c.context.length ρ (conf.at ci.node).holders Priv :=
-                    hwl ▸ hcf.2.2.2.2.2
+                    hwl ▸ hcf.2.2.2.2.2.1
                   -- Build `cbSigs_inner`
                   let cbSigs_inner : Nat → Fam × ArgFam × Fam := fun pidx =>
                     match extractCbArrowUnique G (paramTys.getD pidx []) with
@@ -6785,7 +6794,7 @@ private theorem boundsSame_of_noPriv_agree {k₀ : Nat} {W₀ : WorldT k₀} {L 
         | reach z acc =>
           simp only [Bool.and_eq_true, decide_eq_true_eq, Bool.not_eq_true'] at hreach
           have hnp_z : Confinement.NoPriv Priv (ρ z) :=
-            hcf.2.2.2.2.2 z (by rw [hwl]; exact hreach.1) (fun hmem_h => by
+            hcf.2.2.2.2.2.1 z (by rw [hwl]; exact hreach.1) (fun hmem_h => by
               rw [List.contains_iff_mem.mpr hmem_h] at hreach; cases hreach.2)
           exact reachMem_eq_of_noPriv_agree s.ok hcf.2.1 hagree (hρ z) hnp_z loc
         | _ => cases hreach
@@ -8593,10 +8602,11 @@ private theorem nodesChecked_poly {k₀ : Nat} {G : NormalGraph ι} {images : In
     (hpubEntry : ∀ sp, g.selfPoly = some sp →
       ModuleOwnership.PublicEntryHolds conf.modHolders inputs.length (envOf L d) W₀ ε.heap)
     (htbP : ∀ node ∈ P, Confinement.TmRefsBelow ε.heap.length node.expression)
+    (hmcl_empty : ∀ l, (conf.at l).modClosure = [])
     (hacc : ∀ l, w.visited l → ∃ r : NodeChecked G images codes pc P w startNames ctx l true,
       ∃ ys,
         NodeYieldedR G w startNames ε ctx stated given edgesIn Tres m l r.node r.c r.entry r.st ys
-          (framedK (ε := ε) (HeapExpressionRules.stableContext G r.c.context) (framedFOf (SinglePass.combinedFramed conf (some g)))
+          (framedK (ε := ε) (HeapExpressionRules.framedReadContext G r.c.context) (framedFOf (SinglePass.combinedFramed conf (some g)))
             (framedSOf (SinglePass.combinedFramed conf (some g))) l r.st.stepK) ∧
         claims[l]? = some r.c ∧
         LocalConfinement.checkNode G images codes sums claims conf l r.node r.c r.st.stepK r.st.stepDeriv
@@ -8909,23 +8919,27 @@ private theorem nodesChecked_poly {k₀ : Nat} {G : NormalGraph ι} {images : In
                 · simp only [Footprints.Change.Holds] at hch'; rw [hu', hch', hu]
                 · exact absurd hm0 (Nat.not_lt.mpr (LocalConfinement.localRegion_mem_ge
                     (fun l' hp => (hcf_m.1 l' hp).1) hcf_m.2.2.1 hcf_m.2.2.2.1 hold_m.2 hlr hrm'))
-      have hmodCall_gen : ∀ sp_m, LocalConfinement.modCallSpec G images codes sums na.c na.node na.st.stepK na.st.stepDeriv = some sp_m →
+      have hmodCall_gen : ∀ sp_m, LocalConfinement.modCallSpecWith G images codes sums na.c na.node na.st.stepK na.st.stepDeriv (conf.at l) = some sp_m →
           LocalConfinement.specKeepsOldPublic (conf.at l).owned (conf.at l).ownedArr (conf.at l).freshFields sp_m = true →
           sp_m.Holds (CallEffects.WorldPreds.ofWorld s.W) ρ s.h s'.h := by
         intro sp_m hmsp hksp
+        have hmc_f : LocalConfinement.isModClosureCallTerm na.c.context.length (conf.at l).modClosure na.node.expression = false := by
+          unfold LocalConfinement.isModClosureCallTerm; rw [hmcl_empty l]; split <;> simp
+        have hmsp0 : LocalConfinement.modCallSpec G images codes sums na.c na.node na.st.stepK na.st.stepDeriv = some sp_m := by
+          simpa [LocalConfinement.modCallSpecWith, hmc_f] using hmsp
         cases hm_b : ScopedCallbacks.tmMentionsAny S 0 na.node.expression with
         | true =>
           dsimp only [S] at hm_b; rw [hm_b] at hconfDisj
           simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte, Bool.and_eq_true,
             Bool.not_eq_true'] at hconfDisj
           have h1 := hconfDisj.2
-          rw [hmsp] at h1; simp only [Option.all_some, Bool.not_eq_true'] at h1
+          rw [hmsp0] at h1; simp only [Option.all_some, Bool.not_eq_true'] at h1
           rw [h1] at hksp; cases hksp
         | false =>
           have hinst_eq := instantiate_maskScoped_of_not_mentions (ρ := ρ) hm_b
-          have hsp_m := (LocalConfinement.modCallSpec_sound hmsp hcodes hsums he hkS
+          have hsp_m := (LocalConfinement.modCallSpec_sound hmsp0 hcodes hsums he hkS
             hv (hinst_eq.symm ▸ hr) (hinst_eq.symm ▸ hsteps) hkn).2
-          have hns_sp := modCallSpec_mentionsNone_of_tm hmsp hm_b
+          have hns_sp := modCallSpec_mentionsNone_of_tm hmsp0 hm_b
           exact (specMentionsNone_holds_maskScoped hns_sp _ _ _).mp hsp_m
       have hFreshArr_gen : LocalConfinement.freshArrCallNormal G images codes sums na.c na.node na.st.stepK na.st.stepDeriv (conf.at l) = true →
           (∀ loc, loc < s.h.length → ¬ Priv loc → s'.h[loc]? = s.h[loc]?) ∧
@@ -9111,7 +9125,7 @@ private theorem nodesChecked_poly {k₀ : Nat} {G : NormalGraph ι} {images : In
           (hρm_i.symm ▸ hdir_p i hidir) hv (hex ▸ hinst_eq.symm ▸ hsteps)
       have hexits_dir := LocalConfinement.checkNode_sound_directPublic_exits_gen hchk_conf
         hρ_val_lt hinert_v hold hdir hv hsteps hretAliasPub_gen hreadStable_gen
-      have hK : framedK (ε := ε) (HeapExpressionRules.stableContext G na.c.context) (framedFOf fr) (framedSOf fr) l na.st.stepK (push v_m ρm) s'.h := by
+      have hK : framedK (ε := ε) (HeapExpressionRules.framedReadContext G na.c.context) (framedFOf fr) (framedSOf fr) l na.st.stepK (push v_m ρm) s'.h := by
         intro hFl
         unfold framedFOf at hFl
         cases hfa : SinglePass.framedAt fr l with
@@ -9134,7 +9148,7 @@ private theorem nodesChecked_poly {k₀ : Nat} {G : NormalGraph ι} {images : In
               | false =>
                 have hinst_eq := instantiate_maskScoped_of_not_mentions (ρ := ρ) hm_b
                 have hmod_m := LocalConfinement.checkNode_sound_directPublic_mod hchk_conf hcodes hsums hok₀ hle_n hwext he
-                  hρ_m hkS hroles ⟨Priv, hcf_m⟩ hold_m hdir_m
+                  hρ_m hkS hroles ⟨Priv, hcf_m⟩ hold_m hdir_m (LocalConfinement.modClosureAt_empty (hmcl_empty l))
                   hv_m (hinst_eq.symm ▸ hr) (by
                     cases hres_b : resScoped with
                     | false => simp only [v_m, hres_b, Bool.false_eq_true, ↓reduceIte]; exact hinst_eq.symm ▸ hsteps
@@ -9165,6 +9179,9 @@ private theorem nodesChecked_poly {k₀ : Nat} {G : NormalGraph ι} {images : In
                         have hmod_c := hmod_ok.2 (l, sp0) hmem_mod
                         simp only [bne_self_eq_false, Bool.false_or, beq_iff_eq] at hmod_c
                         cases hmk_e : na.node.expression <;> simp [PolyCalls.isScopedMake, hmk_e] at hmk_se
+                        have hmc_f : LocalConfinement.isModClosureCallTerm na.c.context.length (conf.at l).modClosure na.node.expression = false := by
+                          unfold LocalConfinement.isModClosureCallTerm; rw [hmcl_empty l]; split <;> simp
+                        simp only [LocalConfinement.modCallSpecWith, hmc_f, Bool.false_eq_true, ↓reduceIte] at hmod_c
                         unfold LocalConfinement.modCallSpec at hmod_c
                         cases hsd : na.st.stepDeriv with
                         | none => rw [hsd] at hmod_c; cases hmod_c
@@ -9224,7 +9241,7 @@ private theorem nodesChecked_poly {k₀ : Nat} {G : NormalGraph ι} {images : In
               have hsp_bm : cb0.boundAtNode.Holds (CallEffects.WorldPreds.ofWorld W₀) ρm s.h s'.h :=
                 (specMentionsNone_holds_maskScoped hcb_ns_sp _ _ _).mpr hsp_b
               exact modSpec_supportedIn_of_holds hwf_b hsp_bm (fun _ _ => rfl) (worldPreds_fieldOk_of_roles_eq hok₀ hroles) hpub_b hkS hρ_m hcf_m hold_m
-          exact framedKept_holds (HeapExpressionRules.stableContext_holds he hadm) hkS hsupp
+          exact framedKept_holds (HeapExpressionRules.framedReadContext_holds he hρ_m hadm) hkS hsupp
       have hm' : m ≤ s'.h.length := Nat.le_trans hm hadm.length_le
       have hm₀' : ε.heap.length ≤ s'.h.length := Nat.le_trans hm₀ hadm.length_le
       have hroles' := roles_transfer_poly hadm hm₀ hroles
@@ -10366,6 +10383,7 @@ private theorem returnsEnsured_poly [Instantiates ι] {k₀ : Nat} {G : NormalGr
     (hpubEntry : ∀ sp, g.selfPoly = some sp →
       ModuleOwnership.PublicEntryHolds conf.modHolders inputs.length (envOf L d) W₀ ε.heap)
     (htbP : ∀ node ∈ P, Confinement.TmRefsBelow ε.heap.length node.expression)
+    (hmcl_empty : ∀ l, (conf.at l).modClosure = [])
     (hacc : ∀ l, w.visited l → ∃ r : NodeChecked G images codes pc P w startNames ctx l true,
       claims[l]? = some r.c ∧
       LocalConfinement.checkNode G images codes sums claims conf l r.node r.c r.st.stepK r.st.stepDeriv
@@ -10818,7 +10836,7 @@ private theorem returnsEnsured_poly [Instantiates ι] {k₀ : Nat} {G : NormalGr
       hρ hρ' hm₀ htb hcf hv hsteps hCallKeep_gen
       (fun _ sp_ex hsp => by obtain ⟨modLoc, _, hholds⟩ := hsp_ex sp_ex hsp; exact ⟨modLoc, hholds⟩)
       hFreshArr_gen
-  have hK : framedK (ε := ε) (HeapExpressionRules.stableContext G na.c.context) (framedFOf fr) (framedSOf fr) l na.st.stepK (push t' ρm) s'.h := by
+  have hK : framedK (ε := ε) (HeapExpressionRules.framedReadContext G na.c.context) (framedFOf fr) (framedSOf fr) l na.st.stepK (push t' ρm) s'.h := by
     intro hFl
     unfold framedFOf at hFl
     cases hfa : SinglePass.framedAt fr l with
@@ -10841,7 +10859,7 @@ private theorem returnsEnsured_poly [Instantiates ι] {k₀ : Nat} {G : NormalGr
           | false =>
             have hinst_eq := instantiate_maskScoped_of_not_mentions (ρ := ρ) hm_b
             have hmod_m := LocalConfinement.checkNode_sound_directPublic_mod hchk_conf hcodes hsums hok₀ hle_n hwext he
-              hρ_m hkS hroles ⟨Priv, hcf_m⟩ hold_m hdir_m
+              hρ_m hkS hroles ⟨Priv, hcf_m⟩ hold_m hdir_m (LocalConfinement.modClosureAt_empty (hmcl_empty l))
               hv (hinst_eq.symm ▸ hr) (hinst_eq.symm ▸ hsteps) hk
             exact hmod_m sp0 hmem_mod hne
         · obtain ⟨hwf_c, hci_w, hpub_c, modLoc, hmod_c, hwp_c, hsp_c⟩ := hci_sp ci0 hci_find
@@ -10878,9 +10896,9 @@ private theorem returnsEnsured_poly [Instantiates ι] {k₀ : Nat} {G : NormalGr
               | _ => rw [hx] at hself_ok; cases hself_ok
           have hsp_bm := (specMentionsNone_holds_maskScoped hcb_ns_sp _ _ _).mpr hsp_b
           exact modSpec_supportedIn_of_holds hwf_b hsp_bm (fun _ _ => rfl) (worldPreds_fieldOk_of_roles_eq hok₀ hroles) hpub_b hkS hρ_m hcf_m hold_m
-      exact framedKept_holds (HeapExpressionRules.stableContext_holds he hadm) hkS hsupp
+      exact framedKept_holds (HeapExpressionRules.framedReadContext_holds he hρ_m hadm) hkS hsupp
   have hF_kept : StateHolds G ⟨na.st.result :: na.entry.names,
-      (SinglePass.keptStep (HeapExpressionRules.stableContext G na.c.context)
+      (SinglePass.keptStep (HeapExpressionRules.framedReadContext G na.c.context)
         (SinglePass.framedAt fr l) na.entry na.st).store, na.entry.fresh⟩
       (w.implies l) startNames ε (push t' ρm) m s' :=
     stateHolds_keep hF (keptHolds_of_framedK hK)
@@ -10907,7 +10925,7 @@ private theorem checkNode_of_walkEffectSpec_extra {G : NormalGraph ι} {I : Inst
     EffectSpecCheck.checkStartEntry es.table start es.confined = true ∧
     ∃ cl, claims[l]? = some cl ∧
       EffectSpecCheck.checkNode G I codes sums es.spec es.onThrow es.freshRegion es.table l
-        node cl st.stepK st.stepDeriv (fun _ => false) (extraSpec l) (freshObj := es.freshObj) = true := by
+        node cl st.stepK st.stepDeriv (fun _ => false) (extraSpec l) (freshObj := es.freshObj) (freshArrFields := es.freshArrFields) = true := by
   simp only [SinglePass.checkWalkEffectSpec, Bool.and_eq_true] at h
   obtain ⟨⟨hwf, hstart⟩, hall⟩ := h
   have hlt : l < P.length := by
@@ -10946,7 +10964,7 @@ private theorem effectSpecKept_poly {k₀ : Nat} {G : NormalGraph ι} {images im
       PolyCalls.checkGoalNode G images codes sums inputs polyCodes g conf l r.node r.c r.st.stepK r.st.stepDeriv = true ∧
       ScopedCallbacks.checkGoalScopedNode G images codes sums claims polyCodes g conf l r.node r.c r.st.stepK r.st.stepDeriv r.st.stepEffect = true ∧
       EffectSpecCheck.checkNode G images_es codes sums es.spec es.onThrow es.freshRegion es.table l
-        r.node r.c r.st.stepK r.st.stepDeriv (fun _ => false) (g.extraCallSpecAt l) (freshObj := es.freshObj) = true) :
+        r.node r.c r.st.stepK r.st.stepDeriv (fun _ => false) (g.extraCallSpecAt l) (freshObj := es.freshObj) (freshArrFields := es.freshArrFields) = true) :
     NodesKeep P
       (fun l ρ m s =>
         polyPreA G w startNames W₀ inputs [] .nul ε ctx stated g conf
@@ -10955,7 +10973,8 @@ private theorem effectSpecKept_poly {k₀ : Nat} {G : NormalGraph ι} {images im
       (fun l ρ h => EffectSpecCheck.SpecAt es.spec W₀ es.table ε.env ε.heap l ρ h)
       (fun h' v => es.spec.Holds (CallEffects.WorldPreds.ofWorld W₀) ε.env ε.heap h' ∧
         (es.freshRegion = true → Footprints.FreshRegionAt ε.heap.length h' v) ∧
-        (es.freshObj = true → Footprints.FreshObjectAt ε.heap.length v))
+        (es.freshObj = true → Footprints.FreshObjectAt ε.heap.length v) ∧
+        (es.freshArrFields = true → Footprints.FreshArrFieldsAt ε.heap.length h' v))
       (fun h' => es.onThrow = true → es.spec.Holds (CallEffects.WorldPreds.ofWorld W₀) ε.env ε.heap h')
       ε.heap.length := by
   let widthFn : Nat → Nat := fun lbl => ((claims[lbl]?).map (·.context.length)).getD 0
@@ -11450,7 +11469,7 @@ theorem run_sound_checked_poly (hrun : RunTraversedC ι) (hyield : NodesYield ι
   simp only [hpoly, Option.isSome_some, ↓reduceIte] at hfr_eq hwc
   have hpt : c.poly.isSome = true := by simp [hpoly]
   have hstart_conf := start_ok_of_walkConfinement_extra hwc
-  obtain ⟨hstart_poly, hstart_sc⟩ := start_ok_of_walkPoly hwp
+  obtain ⟨hstart_poly, hstart_sc, hmcl_empty⟩ := start_ok_of_walkPoly hwp
   have hbyLabel_mem : ∀ {α : Type} (n : Nat) (xs : List (Nat × α)) (t : Nat) (v : α),
       (CertificateProducer.byLabel n xs)[t]?.getD none = some v → (t, v) ∈ xs := by
     intro α n xs t v hv
@@ -11556,7 +11575,7 @@ theorem run_sound_checked_poly (hrun : RunTraversedC ι) (hyield : NodesYield ι
     obtain ⟨pc', hpc, hpc_ok⟩ := hpc_of_scope η hη
     refine nodesChecked_poly (pc := pc') sctx hpc_ok hassert_sc (r.traversed.reassign η) (headsEntered_of_recorded r.heads) hnear
       (codesSound_reassign hcodes η) (polyCodesSound_at hpolyCodes η)
-      (Parametricity.summariesSound_reassign G η I hsums) hok₀ hρ₀ hpubE htbP fun l hl => ?_
+      (Parametricity.summariesSound_reassign G η I hsums) hok₀ hρ₀ hpubE htbP hmcl_empty fun l hl => ?_
     obtain ⟨ys, hY⟩ := hyield G I c after admits hp r
       ⟨dead, hd, hgiven, hmerging, σ, reach, hw, hweq, hst_eq⟩ η hη ε m l hl
     obtain ⟨hcl, hchk_c, hchk_g, hchk_s⟩ := hnode_checks l hl
@@ -11584,7 +11603,7 @@ theorem run_sound_checked_poly (hrun : RunTraversedC ι) (hyield : NodesYield ι
     intro η hη hne k₀ W₀ L d ε m sctx hok₀ hρ₀ hpubE htbP
     obtain ⟨pc', hpc, hpc_ok⟩ := hpc_of_scope η hη
     refine returnsEnsured_poly (pc := pc') (goal := c.goal) sctx hpc_ok (codesSound_reassign hcodes η)
-      (polyCodesSound_at hpolyCodes η) (Parametricity.summariesSound_reassign G η I hsums) hok₀ hρ₀ hpubE htbP fun l hl => ?_
+      (polyCodesSound_at hpolyCodes η) (Parametricity.summariesSound_reassign G η I hsums) hok₀ hρ₀ hpubE htbP hmcl_empty fun l hl => ?_
     obtain ⟨hcl, hchk_c, hchk_g, hchk_s⟩ := hnode_checks l hl
     have hrc0 := ((hd l hl).1.ret hne).reassign hpc
     rw [hfr_eq] at hrc0
@@ -11633,7 +11652,7 @@ theorem run_sound_checked_poly (hrun : RunTraversedC ι) (hyield : NodesYield ι
         (fun hsp => by rw [hsp_case] at hsp; cases hsp)⟩
     exact
       { source := accepts_source hacc
-        safe := fun η hη n W h ρ he hpub hPn hρ => by
+        safe := fun η hη n W h ρ he hpub _ hPn hρ => by
           obtain ⟨hv, hs, hi, ha, ho⟩ := he
           cases n with
           | zero => exact hρ
@@ -11644,7 +11663,7 @@ theorem run_sound_checked_poly (hrun : RunTraversedC ι) (hyield : NodesYield ι
             exact graph_safe_at (hwalk_of η hη W [] .nul ⟨ρ, h⟩ 0 (sctx0 W h) ho (hρ_nil W) (fun _ hs => by rw [hsp_case] at hs; cases hs) htbP)
               polyPreA_adminClosed (hstartA η hη (s := s) hv hs hi hpub (by simp)) hPn hρ
         bounded := fun _ _ _ hb => by cases hb
-        ensured := fun hne E K hP η hη n W h L d _ he hpub hgo => by
+        ensured := fun hne E K hP η hη n W h L d _ he hpub _ hgo => by
           obtain ⟨hv, hs, hi, ha, ho⟩ := he
           have htbP : ∀ node ∈ c.P, Confinement.TmRefsBelow h.length node.expression :=
             fun node hm => Confinement.refsOk_tmRefsBelow ho ((GraphCode.goto_refs hgo).1 node.expression (mem_program_expr_poly (hP.symm ▸ hm)))
@@ -11655,7 +11674,7 @@ theorem run_sound_checked_poly (hrun : RunTraversedC ι) (hyield : NodesYield ι
             (fun hq ha' ho' => hstartA η hη (s := ⟨n, W, h, hq, ha', ho'⟩) hv hs hi hpub (by simp))
             (by simp [StateKeeps])).post
         regionally := fun _ _ _ hr => by cases hr
-        specd := fun sp onThrow freshRegion freshObj ce hsp E K hP η hη n W h L d _ he hpub hce hgo => by
+        specd := fun sp onThrow freshRegion freshObj freshArrFields ce hsp E K hP η hη n W h L d _ he hpub hce _ hgo => by
           cases hes : c.effectSpec with
           | none => simp [Target.specOf, hes] at hsp
           | some es =>
@@ -11691,7 +11710,7 @@ theorem run_sound_checked_poly (hrun : RunTraversedC ι) (hyield : NodesYield ι
                     (r.node l hl).node (r.node l hl).c (r.node l hl).st.stepK (r.node l hl).st.stepDeriv (r.node l hl).st.stepEffect).trans hchk_s
                 · exact (EffectSpecCheck.checkNode_reassign G η (after.images I) c.codes after.summaries.toList
                     es.spec es.onThrow es.freshRegion es.table l (r.node l hl).node (r.node l hl).c
-                    (r.node l hl).st.stepK (r.node l hl).st.stepDeriv (fun _ => false) (g.extraCallSpecAt l) (freshObj := es.freshObj)).trans hchk_es)
+                    (r.node l hl).st.stepK (r.node l hl).st.stepDeriv (fun _ => false) (g.extraCallSpecAt l) (freshObj := es.freshObj) (freshArrFields := es.freshArrFields)).trans hchk_es)
             have hq_true : polyQres (G := reassign G η) (sctx0 (η := η) W h) = fun _ => True := by
               funext _; simp [polyQres, hsp_case]
             have hwalk_tr : NodesChecked c.P
@@ -11708,7 +11727,7 @@ theorem run_sound_checked_poly (hrun : RunTraversedC ι) (hyield : NodesYield ι
               (fun hq ha' ho' => ⟨hstartA η hη (s := ⟨n, W, h, hq, ha', ho'⟩) hv hs hi hpub (Nat.le_refl _),
                 fun _ _ hr => hr⟩)
               (EffectSpecCheck.specAt_start hst_es hce)
-        asserted := fun η hη n W h ρ he hpub hPn hρ l k hl j h' ρ' hj hrun => by
+        asserted := fun η hη n W h ρ he hpub _ hPn hρ l k hl j h' ρ' hj hrun => by
           obtain ⟨hv, hs, hi, ha, ho⟩ := he
           cases n with
           | zero => omega
@@ -11733,7 +11752,7 @@ theorem run_sound_checked_poly (hrun : RunTraversedC ι) (hyield : NodesYield ι
               have hA := hp'.1.1.2
               rw [hSl, maskScoped_nil] at hA
               exact he' ▸ hA k (hlabelled l k hl hp'.1.1.1.1.1)
-        preservesPub := fun _ h => by cases h }
+        preservesPub := fun _ _ h => by cases h }
   | some sp =>
     have hsp_start : sp.pe.own.wf = true ∧ PolyCalls.specReadsNoHeap sp.pe.own = true ∧
         sp.pe.bounds.all (·.wf) = true ∧

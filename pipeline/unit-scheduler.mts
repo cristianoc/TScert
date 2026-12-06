@@ -246,6 +246,7 @@ export type InspectedModule = {
   initBindings: InspectedInitBinding[];
   ownedCells: string[];
   confinedBindings: { name: string; kind: string }[];
+  confinedFactories: string[];
   stableFunctions: string[];
   classes: string[];
   hasApplications: boolean;
@@ -450,6 +451,7 @@ function decodeInspectedModule(parsed: Canonical): InspectedModule {
         kind: asString(b["kind"], `confinedBindings[${i}].kind`),
       };
     }),
+    confinedFactories: asStringArray(obj["confinedFactories"] ?? [], "inspect-module.confinedFactories"),
     stableFunctions: asStringArray(obj["stableFunctions"], "inspect-module.stableFunctions"),
     classes: asStringArray(obj["classes"], "inspect-module.classes"),
     hasApplications: obj["hasApplications"] === true,
@@ -992,6 +994,7 @@ type ModuleEntry = {
   /** Temporary parsed AST retained only until `unbound-imports` completes, then cleared. */
   astForUnbound: JsonRecord | null;
   absentNames: Set<string>;
+  importedFactories: string[];
   inspected: InspectedModule | null;
   applicationsFailed: boolean;
 };
@@ -1248,6 +1251,7 @@ export function scheduleUnits(options: UnitScheduleOptions): UnitScheduleResult 
       astBuf: mainAstBuf,
       astForUnbound: null,
       absentNames: new Set(),
+      importedFactories: [],
       inspected: null,
       applicationsFailed: false,
     };
@@ -1283,6 +1287,7 @@ export function scheduleUnits(options: UnitScheduleOptions): UnitScheduleResult 
         astBuf: modAstBuf,
         astForUnbound: rawModules.length > 0 ? doc : null,
         absentNames,
+        importedFactories: [],
         inspected: null,
         applicationsFailed: false,
       });
@@ -1732,6 +1737,23 @@ export function scheduleUnits(options: UnitScheduleOptions): UnitScheduleResult 
   rawModulesForUnbound = null;
   for (const entry of modulesByLocation.values()) entry.astForUnbound = null;
 
+  // Resolve imported confined closure factories across inspected modules (whose
+  // `modules` arrays were cleared for per-module worker caching).
+  for (const entry of modulesByLocation.values()) {
+    if (entry.inspected === null || entry.absentNames.size > 0) continue;
+    const factories = new Set<string>();
+    for (const u of entry.inspected.units) {
+      for (const imp of u.imports) {
+        const target = modulesByLocation.get(imp.module);
+        if (target?.inspected !== null && target?.inspected !== undefined &&
+            target.absentNames.size === 0 && target.inspected.confinedFactories.includes(imp.name)) {
+          factories.add(imp.local);
+        }
+      }
+    }
+    if (factories.size > 0) entry.importedFactories = [...factories].sort();
+  }
+
   // 5. Global ready queue + content-addressed `"unit"` store + persistent pool.
   const mainTotalUnits = reachableNodes.filter((n) => n.isMain).length;
   let mainCompletedUnits = 0;
@@ -2149,6 +2171,7 @@ export function scheduleUnits(options: UnitScheduleOptions): UnitScheduleResult 
     ];
     if (includeInit) baseReqParts.push(["includeInit", jsonBuf(true)]);
     if (modEntry.absentNames.size > 0) baseReqParts.push(["hasAbsent", jsonBuf(true)]);
+    if (modEntry.importedFactories.length > 0) baseReqParts.push(["importedFactories", jsonBuf(modEntry.importedFactories)]);
     inFlightProjects++;
     pool.submitWithModule(
       modEntry.moduleId,
@@ -2483,6 +2506,7 @@ export function scheduleUnits(options: UnitScheduleOptions): UnitScheduleResult 
       ];
       if (includeInit) baseReqParts.push(["includeInit", jsonBuf(true)]);
       if (modEntry.absentNames.size > 0) baseReqParts.push(["hasAbsent", jsonBuf(true)]);
+      if (modEntry.importedFactories.length > 0) baseReqParts.push(["importedFactories", jsonBuf(modEntry.importedFactories)]);
       const reply = pool.callSyncWithModule(
         modEntry.moduleId,
         (includeAst) => buildJsonLine(includeAst ? [...baseReqParts, ["ast", modEntry.astBuf]] : baseReqParts),

@@ -167,6 +167,10 @@ structure Function (ι : Type) where
   declaration returns (`resultWithFootprint`), which its unit's returns
   certify. -/
   resultFootprint : Footprints.Closed := .top
+  /-- Whether the pass proposes unconditional heap-only closed public partition
+  preservation (`Effect.preservesPublicHeap`) for the function this declaration
+  returns (`resultWithFootprint`), certified by the returned closure's code run. -/
+  resultPreservesPublicHeap : Bool := false
   /-- Call position `p` (`0` for `this`, `i + 1` for the `i`-th parameter)
   proposed by the pass to be returned unchanged at every reachable return
   (`IndexFact.same 0 (p + 1)`), which its unit's returns certify. -/
@@ -182,12 +186,19 @@ structure Function (ι : Type) where
   (`ExitSchema.freshObjectResult`), which its unit certifies via
   `EffectSpecCheck`. -/
   freshObj : Bool := false
+  /-- Whether the pass proposes that every normal return yields a fresh object
+  whose own fields are fresh arrays or inert (`ExitSchema.freshArrFieldsResult`),
+  certified via `EffectSpecCheck`. -/
+  freshArrFields : Bool := false
   /-- Bounded effect-polymorphic contract (`PolyEffect`) proposed or imported for
   this function (`Effect.poly`). -/
   poly : Option CallEffects.PolyEffect := none
   /-- Whether the pass proposes that every call preserves closed public heap
   partitions (`Effect.preservesPublic`), certified via `LocalConfinement`. -/
   preservesPublic : Bool := false
+  /-- Whether the pass proposes unconditional heap-only closed public partition
+  preservation (`Effect.preservesPublicHeap`), certified via `LocalConfinement`. -/
+  preservesPublicHeap : Bool := false
   /-- At a flow node's entry, the execution points of the nodes reachable
   from it, computed where first read; `none` where the lowering states none. -/
   reachable : Option (Thunk (List String)) := none

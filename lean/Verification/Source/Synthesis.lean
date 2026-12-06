@@ -6127,11 +6127,12 @@ partial def walkLambda (env : Env) (e : Expr) (sig : Option (CallEffects.Arrow (
   -- A closure without its own `@requires` inherits the precondition of its
   -- contextual signature (for example a callback parameter's function type).
   let effPre := if requires.isEmpty then (ctxSig.map (·.effect.pre)).getD [] else requires
+  let effPph := !async && !rest && (ctxSig.map (·.effect.preservesPublicHeap)).getD false
   -- A written effect (`Modifies<…>`) bounds the closure: when the body's
   -- inferred effect is tighter within it (and the annotation names no spine
   -- regions or return-alias), propose the tighter effect; otherwise keep the
   -- stated effect for the single pass to check.
-  let inferred := { kept with pre := effPre }
+  let inferred := { kept with pre := effPre, preservesPublicHeap := effPph }
   let tighten (s : EffectJson.StatedEffect) (cand : CallEffects.Effect) (base : CallEffects.Effect) : CallEffects.Effect :=
     if s.regions.isEmpty && s.retAlias.isNone && cand.covers base then cand else base
   let kept := match stated with | some s => tighten s inferred (s.effect effPre) | none => inferred
@@ -6182,7 +6183,7 @@ partial def walkLambda (env : Env) (e : Expr) (sig : Option (CallEffects.Arrow (
         -- the parameter's exceptional exit is (`ClassSummary.project`).
         else
           let bounded := Footprints.Footprint.boundBelow [] a.effect.schema.exceptional.frame != .top
-          let cand := { proposal bounded with pre := effPre }
+          let cand := { proposal bounded with pre := effPre, preservesPublicHeap := effPph }
           pure { a with result := R, effect := match stated with
             | some s =>
               let base := if bounded then s.effect effPre else (s.effect effPre).throwUnbounded
@@ -7424,7 +7425,10 @@ def retypeUnitWith (T : EquationStore.State) (f : Fragment.Fn) (fc : SourceClaim
       Std.HashMap (Span × Span) (SourceClaims.Candidate Tree) × (List ContractRead × List String)) := do
   -- A generic closure at the scheme its claim names.
   let schemes := fc.exprs.filterMap fun (sp, c) => c.toOption.map (sp, ·)
-  let (w, T') ← walkUnit T f module generics force scope (schemes := schemes) (initBinders := initBinders) (moduleCells := moduleCells)
+  let fRet := match resultWithFootprint T f.ret fc.resultFootprint fc.resultPreservesPublicHeap with
+    | .ok ret => { f with ret }
+    | .error _ => f
+  let (w, T') ← walkUnit T fRet module generics force scope (schemes := schemes) (initBinders := initBinders) (moduleCells := moduleCells)
   return retypeFromWalk T' w fc parts
 
 end Verification.SourceElaboration.Synthesis

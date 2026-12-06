@@ -145,27 +145,29 @@ def fragmentClaims (ast : Json) (fileKey : String) (standIns : StandIns := {}) (
   let primitives : List (PositiveGraphs.GraphRow Nat) := [.clauses [.nul], .clauses [.boolLit true],
     .clauses [.boolLit false], .clauses [.undef]]
   let functions := all.map fun (f, _) =>
-    let (footprint, onThrow, resultFootprint, returnAlias, fresh, freshRegion, freshObj, poly, preservesPublic) := match standIns.functions.find? (·.name == f.name), f.stated with
-      | some s, _ => (s.footprint, s.onThrow, s.resultFootprint, s.returnAlias, s.fresh, s.freshRegion, s.freshObj, s.poly, s.preservesPublic)
+    let (footprint, onThrow, resultFootprint, resultPreservesPublicHeap, returnAlias, fresh, freshRegion, freshObj, freshArrFields, poly, preservesPublic, preservesPublicHeap) := match standIns.functions.find? (·.name == f.name), f.stated with
+      | some s, _ => (s.footprint, s.onThrow, s.resultFootprint, s.resultPreservesPublicHeap, s.returnAlias, s.fresh, s.freshRegion, s.freshObj, s.freshArrFields, s.poly, s.preservesPublic, s.preservesPublicHeap)
       -- A statement with spine regions or closed `EffectSpec` proposes `top`,
       -- its own check certifying the statement.
-      | none, some s => if s.regions.isEmpty && s.spec.isNone && f.effectParams.isEmpty then (s.closed, s.onThrow, Footprints.Closed.top, none, false, false, false, none, false)
-          else (.top, false, .top, none, false, false, false, none, false)
+      | none, some s => if s.regions.isEmpty && s.spec.isNone && f.effectParams.isEmpty then (s.closed, s.onThrow, Footprints.Closed.top, false, none, false, false, false, false, none, false, false)
+          else (.top, false, .top, false, none, false, false, false, false, none, false, false)
       -- Forced (`callees`): a function without a written footprint at
       -- keep/keep; (`throws`) bounding its throws too.
       | none, none =>
-        if force.contains "throws" then (⟨.keep, .keep, .keep⟩, true, .top, none, false, false, false, none, false)
-        else if force.contains "callees" then (⟨.keep, .keep, .keep⟩, false, .top, none, false, false, false, none, false)
-        else (.top, false, .top, none, false, false, false, none, false)
+        if force.contains "throws" then (⟨.keep, .keep, .keep⟩, true, .top, false, none, false, false, false, false, none, false, false)
+        else if force.contains "callees" then (⟨.keep, .keep, .keep⟩, false, .top, false, none, false, false, false, false, none, false, false)
+        else (.top, false, .top, false, none, false, false, false, false, none, false, false)
     Json.mkObj ([("name", toJson f.name), ("namePos", toJson f.namePos),
       ("params", Json.arr (f.params.map fun p => Json.mkObj [("name", toJson p.name),
         ("type", annotated "a parameter's type"), ("current", Json.null)]).toArray),
       ("result", annotated "a result type"), ("entries", Json.arr #[]), ("expressions", Json.arr #[]),
       ("contracts", Json.arr #[]),
-      ("exits", toJson (EffectJson.classExits footprint onThrow returnAlias fresh freshRegion freshObj)),
+      ("exits", toJson (EffectJson.classExits footprint onThrow returnAlias fresh freshRegion freshObj freshArrFields)),
       ("resultExits", toJson (EffectJson.classExits resultFootprint false))] ++
       (match poly with | some pe => [("poly", EffectCodec.polyEffectJ pe)] | none => []) ++
-      (if preservesPublic then [("preservesPublic", toJson true)] else []))
+      (if preservesPublic then [("preservesPublic", toJson true)] else []) ++
+      (if preservesPublicHeap then [("preservesPublicHeap", toJson true)] else []) ++
+      (if resultPreservesPublicHeap then [("resultPreservesPublicHeap", toJson true)] else []))
   let empty := Json.mkObj [("entries", Json.arr #[]), ("expressions", Json.arr #[]), ("contracts", Json.arr #[])]
   EffectCodec.document (Json.mkObj ([("file", toJson fileKey), ("sourceSha256", ast.getObjValD "sourceSha256"),
     ("types", toJson (primitives.map toJson)), ("functions", Json.arr functions.toArray),
@@ -477,7 +479,7 @@ def retypeFromFragment (force : List String := []) : Retype Synthesis.Walk := fu
       return (p.name, ← tryCatch (.ok <$> lower (Fragment.translate p.ty)) fun e =>
         pure (.error s!"not handled: the parameter '{p.name}''s annotation: {e}"))
     let ret ← tryCatch (do
-        let ret ← match resultWithFootprint (← table) f.ret fc.resultFootprint with
+        let ret ← match resultWithFootprint (← table) f.ret fc.resultFootprint fc.resultPreservesPublicHeap with
           | .ok r => pure r
           | .error e => throw e
         .ok <$> lower (Fragment.translate ret)) fun e =>
@@ -500,8 +502,11 @@ def instancesFromWalk (force : List String := []) : Instances Synthesis.Walk := 
   if used.isEmpty && !hasSchemeRow then return (T, c, none)
   let (schemes, generics) := fr.genericValues
   let init := f.name.isEmpty
+  let fRet := match resultWithFootprint T f.ret c.resultFootprint c.resultPreservesPublicHeap with
+    | .ok ret => { f with ret }
+    | .error _ => f
   let (w, T) ← SinglePass.timedKind "lower: of elaborateSome, the walk" fun _ =>
-    SinglePass.work "walk: instances" (fr.fnItem f) fun _ => Synthesis.walkUnit T f (module.map (fun v => (v.1, moduleValueType v)) ++ schemes) generics force scope
+    SinglePass.work "walk: instances" (fr.fnItem f) fun _ => Synthesis.walkUnit T fRet (module.map (fun v => (v.1, moduleValueType v)) ++ schemes) generics force scope
       (moduleCells := moduleCellNames module)
       (schemes := c.expressions.filterMap fun e => match e.type with
         | .labels A => some (e.pos, A)
@@ -570,7 +575,7 @@ their claims' and their slots', as `fragmentClaims` and `fileFront` state a
 stand-in's. -/
 def Front.withStandIns (fr : Front) (sis : List StandIn) : Front :=
   let d := { fr.d with functions := fr.d.functions.map fun c => match sis.find? (·.name == c.name) with
-    | some s => { c with footprint := s.footprint, onThrow := s.onThrow, resultFootprint := s.resultFootprint, returnAlias := s.returnAlias, fresh := s.fresh, freshRegion := s.freshRegion, freshObj := s.freshObj, poly := s.poly, preservesPublic := s.preservesPublic }
+    | some s => { c with footprint := s.footprint, onThrow := s.onThrow, resultFootprint := s.resultFootprint, resultPreservesPublicHeap := s.resultPreservesPublicHeap, returnAlias := s.returnAlias, fresh := s.fresh, freshRegion := s.freshRegion, freshObj := s.freshObj, freshArrFields := s.freshArrFields, poly := s.poly, preservesPublic := s.preservesPublic, preservesPublicHeap := s.preservesPublicHeap }
     | none => c }
   let ordinary := fr.units.filterMap fun (f, tps, c) => if tps.isEmpty && c.isNone then some f else none
   let slots := ordinarySlots d ordinary (sis.map (·.name))
@@ -585,12 +590,14 @@ def withStandIns (claims : Json) (sis : List StandIn) : Json :=
   claims.setObjVal! "functions" (Json.arr ((claims.getObjValAs? (Array Json) "functions").toOption.getD #[] |>.map fun j =>
     match sis.find? (some ·.name == (j.getObjValAs? String "name").toOption) with
     | some s =>
-      let j1 := (j.setObjVal! "exits" (toJson (EffectJson.classExits s.footprint s.onThrow s.returnAlias s.fresh s.freshRegion s.freshObj))).setObjVal!
+      let j1 := (j.setObjVal! "exits" (toJson (EffectJson.classExits s.footprint s.onThrow s.returnAlias s.fresh s.freshRegion s.freshObj s.freshArrFields))).setObjVal!
         "resultExits" (toJson (EffectJson.classExits s.resultFootprint false))
       let j2 := match s.poly with
         | some pe => j1.setObjVal! "poly" (EffectCodec.polyEffectJ pe)
         | none => j1
-      if s.preservesPublic then j2.setObjVal! "preservesPublic" (toJson true) else j2
+      let j3 := if s.preservesPublic then j2.setObjVal! "preservesPublic" (toJson true) else j2
+      let j4 := if s.preservesPublicHeap then j3.setObjVal! "preservesPublicHeap" (toJson true) else j3
+      if s.resultPreservesPublicHeap then j4.setObjVal! "resultPreservesPublicHeap" (toJson true) else j4
     | none => j))
 
 /-- The front with each import that never returns read at the footprint
@@ -637,7 +644,7 @@ def Front.statesMore (fr : Front) (n : String) : Bool :=
 the ordinary effect. -/
 def Front.proposes (fr : Front) (n : String) : Bool :=
   fr.d.functions.any (fun c => c.name == n &&
-    (c.footprint, c.onThrow, c.resultFootprint, c.returnAlias, c.fresh, c.freshRegion, c.freshObj, c.poly, c.preservesPublic) != (.top, false, .top, none, false, false, false, none, false)) ||
+    (c.footprint, c.onThrow, c.resultFootprint, c.resultPreservesPublicHeap, c.returnAlias, c.fresh, c.freshRegion, c.freshObj, c.freshArrFields, c.poly, c.preservesPublic, c.preservesPublicHeap) != (.top, false, .top, false, none, false, false, false, false, none, false, false)) ||
     fr.statesMore n
 
 
@@ -697,8 +704,8 @@ def plansOnFront (ast claims : Json) (fr : Front) (frInit : Thunk Front)
       match sis.find? (·.name == nm) with
       | some s =>
         if fr.d.functions.any fun c => c.name == nm &&
-            (c.footprint, c.onThrow, c.resultFootprint, c.returnAlias, c.fresh, c.freshRegion, c.freshObj, c.poly, c.preservesPublic) !=
-            (s.footprint, s.onThrow, s.resultFootprint, s.returnAlias, s.fresh, s.freshRegion, s.freshObj, s.poly, s.preservesPublic)
+            (c.footprint, c.onThrow, c.resultFootprint, c.resultPreservesPublicHeap, c.returnAlias, c.fresh, c.freshRegion, c.freshObj, c.freshArrFields, c.poly, c.preservesPublic, c.preservesPublicHeap) !=
+            (s.footprint, s.onThrow, s.resultFootprint, s.resultPreservesPublicHeap, s.returnAlias, s.fresh, s.freshRegion, s.freshObj, s.freshArrFields, s.poly, s.preservesPublic, s.preservesPublicHeap)
         then some s else none
       | none => none
     if effective.isEmpty then return frInit.get.withStandIns sis
@@ -739,14 +746,14 @@ def plansOnFront (ast claims : Json) (fr : Front) (frInit : Thunk Front)
       let ((out, dropped), rounds) : (List (String × Option StandIn) × Std.HashMap String SettledDrops) × PassProposals.RoundState _ :=
         (PassProposals.proposals fr order standIns force prior planOf answers).run state
       let computed := out.filterMap (·.2) |>.filter fun s =>
-        s.footprint != .top || s.resultFootprint != .top || s.returnAlias.isSome || s.fresh || s.freshRegion || s.freshObj || s.poly.isSome || s.preservesPublic
+        s.footprint != .top || s.resultFootprint != .top || s.resultPreservesPublicHeap || s.returnAlias.isSome || s.fresh || s.freshRegion || s.freshObj || s.freshArrFields || s.poly.isSome || s.preservesPublic || s.preservesPublicHeap
       let refused := if !force.isEmpty || !standIns.functions.isEmpty then [] else
         out.filterMap fun (n, o) => if o.isNone && !answers.any (·.1 == n) then some n else none
       (computed, refused, dropped, rounds)
   let (computed, refused, dropped, rounds) : List StandIn × List String × Std.HashMap String SettledDrops × PassProposals.RoundState _ :=
     if force.contains "callees" || force.contains "throws" then ([], [], {}, cached) else
     let (first, refused, dropped, rounds) := fold [] known cached
-    if proposalInputs.any (·.inheritedReturn) || first.any (fun s => s.resultFootprint != .top && initReads.contains s.name) then
+    if proposalInputs.any (·.inheritedReturn) || first.any (fun s => (s.resultFootprint != .top || s.resultPreservesPublicHeap) && initReads.contains s.name) then
         SinglePass.work "propose: returned-callable round" (fileItem ast) fun _ => fold first ((proposalInputs.map (·.below)).getD []) rounds
     else (first, refused, dropped, rounds)
   let claims := if computed.isEmpty then claims else withStandIns claims computed
@@ -796,7 +803,7 @@ def fragmentPlansAndFront (ast : Json) (fileKey : String) (budget : PositiveCert
   let ast := ast.setObjVal! "modules" (Json.arr #[])
   -- A stand-in's footprint first; then the footprint the module's units
   -- establish.
-  let given := standIns.imports.map fun s => (s.name, QualifiedEffect.ofClosed s.footprint s.onThrow s.resultFootprint s.returnAlias s.fresh none s.freshRegion s.freshObj s.poly s.preservesPublic)
+  let given := standIns.imports.map fun s => (s.name, QualifiedEffect.ofClosed s.footprint s.onThrow s.resultFootprint s.returnAlias s.fresh none s.freshRegion s.freshObj s.poly s.preservesPublic s.preservesPublicHeap s.resultPreservesPublicHeap s.freshArrFields)
   let qualified := given ++ imported.filter fun q => !given.any (·.1 == q.1)
   let depends := depends.filter fun d => !given.any (·.1 == d.1)
   if let some supplied := front then
@@ -1016,7 +1023,7 @@ def establishChecked (m : ModuleNeed) (fm : FilePlans) : List Nat :=
     fm.fr.group l == [l] && match fm.fr.units[l]?, fm.plans[l]? with
       | some (f, _, none), some (.ok (.graph _ _ r)) =>
         fm.proposalRefused.contains f.name && f.stated.isNone && !(fm.fr.mentions l).contains f.name &&
-          r.footprint == .top && !r.onThrow && !r.fresh && !r.freshRegion && !r.freshObj && !r.preservesPublic && r.regional.isNone && r.effectSpec.isNone && r.poly.isNone
+          r.footprint == .top && !r.onThrow && !r.fresh && !r.freshRegion && !r.freshObj && !r.freshArrFields && !r.preservesPublic && !r.preservesPublicHeap && r.regional.isNone && r.effectSpec.isNone && r.poly.isNone
       | _, _ => false
   fm.fr.leaders.filter fun l => reach.contains l && !openRefused l
 
@@ -1195,8 +1202,9 @@ def FilePlans.layoutOwnIn (f : FilePlans) (scope : Option (List Nat)) (i : Nat) 
         let regs := eff.schema.normal.frame.filterMap EffectJson.spineRegionOf
         let normalFrame := Φ.fp ++ regs.map Footprints.ArgumentSpineRegion.entry
         q.poly.isNone && eff.spec.isNone && eff.poly.isNone && !eff.schema.normal.freshResult &&
-        !eff.schema.normal.freshRegionResult && !eff.schema.normal.freshObjectResult &&
+        !eff.schema.normal.freshRegionResult && !eff.schema.normal.freshObjectResult && !eff.schema.normal.freshArrFieldsResult &&
         (!eff.preservesPublic || (q.preservesPublic && q.siblings.length == captures.length)) &&
+        (!eff.preservesPublicHeap || q.preservesPublicHeap) &&
         (if receiverless then regs.mapM Footprints.ArgumentSpineRegion.pastReceiver == some qregs else regs == qregs) &&
         eff.schema.normal.frame == normalFrame &&
         (eff.schema.exceptional.frame == Parity.topEffect ||
@@ -1207,10 +1215,12 @@ def FilePlans.layoutOwnIn (f : FilePlans) (scope : Option (List Nat)) (i : Nat) 
         q.poly.isNone && eff.poly.isNone && !eff.schema.normal.freshResult &&
         (!eff.schema.normal.freshRegionResult || q.freshRegion) &&
         (!eff.schema.normal.freshObjectResult || q.freshObj) &&
+        (!eff.schema.normal.freshArrFieldsResult || q.freshArrFields) &&
         (!eff.preservesPublic || (q.preservesPublic && q.siblings.length == captures.length)) &&
+        (!eff.preservesPublicHeap || q.preservesPublicHeap) &&
         (if receiverless then EffectJson.effectSpecPastReceiver esp == some qsp else esp == qsp) &&
-        (ProgramTyping.exitBounds eff).normal == .top &&
-        (ProgramTyping.exitBounds eff).exceptional == .top
+        ((ProgramTyping.exitBounds eff).normal == .top || (ProgramTyping.exitBounds eff).normal == q.footprint) &&
+        ((ProgramTyping.exitBounds eff).exceptional == .top || (q.onThrow && (ProgramTyping.exitBounds eff).exceptional == q.footprint))
       | _, _ => false
     let closedOk := fun (q : SourceRequest _ _) =>
       decide (ProgramTyping.RunBound.ofRequest q.footprint q.onThrow q.fresh =
@@ -1218,14 +1228,16 @@ def FilePlans.layoutOwnIn (f : FilePlans) (scope : Option (List Nat)) (i : Nat) 
       q.poly.isNone && eff.spec.isNone && eff.poly.isNone &&
       (!eff.schema.normal.freshRegionResult || q.freshRegion) &&
       (!eff.schema.normal.freshObjectResult || q.freshObj) &&
-      (!eff.preservesPublic || (q.preservesPublic && q.siblings.length == captures.length))
+      (!eff.schema.normal.freshArrFieldsResult || q.freshArrFields) &&
+      (!eff.preservesPublic || (q.preservesPublic && q.siblings.length == captures.length)) &&
+      (!eff.preservesPublicHeap || q.preservesPublicHeap)
     let polyOk := fun (q : SourceRequest _ _) => match q.poly, eff.poly with
       | some qpe, some epe =>
         qpe == epe &&
         q.receiver == !receiverless &&
         q.siblings.length == captures.length &&
         eff.spec.isNone && !eff.schema.normal.freshResult &&
-        !eff.schema.normal.freshRegionResult && !eff.schema.normal.freshObjectResult && !eff.preservesPublic &&
+        !eff.schema.normal.freshRegionResult && !eff.schema.normal.freshObjectResult && !eff.schema.normal.freshArrFieldsResult && !eff.preservesPublic && !eff.preservesPublicHeap &&
         (ProgramTyping.exitBounds eff).normal == .top &&
         (ProgramTyping.exitBounds eff).exceptional == .top &&
         (!receiverless ||
@@ -1528,8 +1540,8 @@ def FilePlans.groupProposals (f : FilePlans) (i : Nat) : List (String × Option 
   (f.fr.group i).filterMap fun j => match f.fr.units[j]? with
     | some (g, _, none) => if g.async then none else
       some (g.name, (f.fr.d.functions.find? (·.name == g.name)).bind fun c =>
-        if c.footprint == .top && !c.onThrow && c.resultFootprint == .top && c.returnAlias.isNone && !c.fresh && !c.freshRegion && !c.freshObj && c.poly.isNone && !c.preservesPublic then none
-        else some (StandIn.ofFormat g.name c.footprint c.onThrow c.resultFootprint c.returnAlias c.fresh c.freshRegion c.freshObj c.poly c.preservesPublic))
+        if c.footprint == .top && !c.onThrow && c.resultFootprint == .top && !c.resultPreservesPublicHeap && c.returnAlias.isNone && !c.fresh && !c.freshRegion && !c.freshObj && !c.freshArrFields && c.poly.isNone && !c.preservesPublic && !c.preservesPublicHeap then none
+        else some (StandIn.ofFormat g.name c.footprint c.onThrow c.resultFootprint c.returnAlias c.fresh c.freshRegion c.freshObj c.poly c.preservesPublic c.preservesPublicHeap c.resultPreservesPublicHeap c.freshArrFields))
     | _ => none
 
 /-- The module scope and unbound import reads depend only on the fragment.

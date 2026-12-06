@@ -2662,6 +2662,24 @@ theorem arrayPathOf_sound [DecidableEq ι] {G : NormalGraph ι} {Γ : List (Ty �
     subst hls
     exact hu
 
+/-- **The read context a framed step uses**: `stableContext` together with
+`arrayPathOf` so parallel-cell and spine facts distinguish JavaScript array
+spines (`arraySpineKey`, `.extend`) from typed-array view spines. -/
+@[nospecialize] def framedReadContext [DecidableEq ι] (G : NormalGraph ι) (Γ : List (Ty ι)) :
+    Footprints.ReadContext :=
+  { stableContext G Γ with arrayPath := arrayPathOf G Γ }
+
+theorem framedReadContext_holds [DecidableEq ι] {G : NormalGraph ι} {Γ : List (Ty ι)} {ρ : Env}
+    {s s' : TolerantFrames.IndexedHeap} (he : EnvOk G Γ ρ s.n s.W) (hρ : RootsOk s.W ρ)
+    (ha : TolerantFrames.Admissible s s') :
+    (framedReadContext G Γ).Holds ρ s.h s'.h := by
+  refine ⟨(stableContext_holds he ha).1, ?_, fun _ _ _ _ _ _ _ _ _ h => by cases h⟩
+  cases s with
+  | mk n W h pos _ ok =>
+    cases n with
+    | zero => exact absurd pos (Nat.lt_irrefl 0)
+    | succ k => exact arrayPathOf_sound he ok hρ
+
 /-- Whether reading path `p` (depth ≤ 2) from slot `x` in `Γ` yields an object
 whose key `k` is stated stable (`stableFieldPresent`). -/
 @[nospecialize] def stableAtOf [DecidableEq ι] (G : NormalGraph ι) (Γ : List (Ty ι))

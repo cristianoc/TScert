@@ -322,10 +322,10 @@ def summariesChecked {σ ι : Type} [Labels ι] [StoreView σ ι] (r : SourceReq
 /-- The closed `EffectSpec`, fresh-region obligation, fresh-object obligation, and
 confined entry seed a source request checks through `EffectSpecCheck`, if any. -/
 def specGoalOf {σ ι : Type} [Labels ι] [StoreView σ ι] (r : SourceRequest σ ι) :
-    Option (CallEffects.EffectSpec × Bool × Bool × Bool × EffectSpecCheck.ConfinedEntry) :=
+    Option (CallEffects.EffectSpec × Bool × Bool × Bool × Bool × EffectSpecCheck.ConfinedEntry) :=
   match r.effectSpec with
-  | some (sp, ot) => some (sp, ot, r.freshRegion, r.freshObj, r.confinedEntry)
-  | none => if r.freshRegion || r.freshObj then some ({ entries := [], dflt := .any }, false, r.freshRegion, r.freshObj, r.confinedEntry) else none
+  | some (sp, ot) => some (sp, ot, r.freshRegion, r.freshObj, r.freshArrFields, r.confinedEntry)
+  | none => if r.freshRegion || r.freshObj || r.freshArrFields then some ({ entries := [], dflt := .any }, false, r.freshRegion, r.freshObj, r.freshArrFields, r.confinedEntry) else none
 
 /-- Build the untrusted `EffectSpecCheck.Goal` (with proposed table) for a
 source request's `specGoalOf`. -/
@@ -337,8 +337,8 @@ def buildSpecGoal {σ ι : Type} [Labels ι] [StoreView σ ι]
     (confOwnedArr : Nat → List Nat := fun _ => [])
     (skipNodes : Nat → Bool := fun _ => false)
     (polyMode : Bool := false) : Option EffectSpecCheck.Goal :=
-  (specGoalOf r).map fun (sp, ot, fr, fo, ce) =>
-    { spec := sp, onThrow := ot, freshRegion := fr, freshObj := fo, confined := ce,
+  (specGoalOf r).map fun (sp, ot, fr, fo, faf, ce) =>
+    { spec := sp, onThrow := ot, freshRegion := fr, freshObj := fo, freshArrFields := faf, confined := ce,
       table := EffectSpecCheck.proposeTable G r.program r.claims r.start sp ce skipNodes
         (if polyMode then none else r.publicEntry)
         (if polyMode then 0 else r.inputs.length)
@@ -371,7 +371,7 @@ def closedSpecFallbackGoal {σ ι : Type} [Labels ι] [StoreView σ ι]
     (useThrowOnly : Bool := false)
     (confOwnedArr : Nat → List Nat := fun _ => []) : EffectSpecCheck.Goal :=
   let sp := CallEffects.EffectSpec.ofFootprint r.footprint.fp
-  { spec := sp, onThrow := r.onThrow, freshRegion := r.freshRegion, freshObj := r.freshObj,
+  { spec := sp, onThrow := r.onThrow, freshRegion := r.freshRegion, freshObj := r.freshObj, freshArrFields := r.freshArrFields,
     table := EffectSpecCheck.proposeTable G r.program r.claims r.start sp {} (fun _ => false) r.publicEntry r.inputs.length
       confOwned freshCodes (useThrowOnly && !r.onThrow) r.inputs confOwnedArr }
 
@@ -512,17 +512,16 @@ def tryRegionalSpec {σ ι α : Type} [Labels ι] [StoreView σ ι]
     (confOwnedArr : Nat → List Nat := fun _ => []) :
     MainRun ι α :=
   match o, r.regional with
-  | .accepted, _ => base
-  | _, some (Φ, regions) =>
-    if fb && !r.fresh && !r.freshRegion && !r.freshObj && r.effectSpec.isNone && r.footprint == .top && !r.onThrow then
+  | .refused w _ _, some (Φ, regions) =>
+    if w.startsWith "spine regions at node " && fb && !r.fresh && !r.freshRegion && !r.freshObj && !r.freshArrFields && r.effectSpec.isNone && r.footprint == .top && !r.onThrow then
       match run (regionalSpecFallbackGoal G r Φ regions confOwned freshCodes useThrowOnly confOwnedArr) with
       | (.accepted, c, a, t) =>
         { route := .direct, outcome := .accepted, counts := c, after := a, trace := t, fallbackAfter := none }
-      | (.refused w (some lacks) pre, c, a, t) =>
-        { route := .direct, outcome := .refused w (some lacks) pre, counts := c, after := a, trace := t, fallbackAfter := none }
+      | (.refused w' (some lacks) pre, c, a, t) =>
+        { route := .direct, outcome := .refused w' (some lacks) pre, counts := c, after := a, trace := t, fallbackAfter := none }
       | _ => base
     else base
-  | _, none => base
+  | _, _ => base
 
 /-- When a closed-footprint request's regional fallback refused, try certifying
 it via `EffectSpecCheck` with `closedSpecFallbackGoal`, keeping the regional
@@ -735,6 +734,22 @@ argument, returning `(l_mk, l_call, argIndex, captureSlotsAtCall)`. -/
     | none => none
   | _ => none
 
+/-- Confinement table for a nested closure code request: `some none` when the
+code does not claim `preservesPublicHeap`, `some (some cf)` when a valid
+`preservesPublicParams := some (0, false)` table is proposed, and `none` when
+no valid table exists. -/
+def codeConfinement {σ ι : Type} [LabelStore.Labels ι]
+    (G : NormalGraph ι) (rq : RequestJson.Request σ ι) (eff : CallEffects.Effect) :
+    Option (Option LocalConfinement.Table) :=
+  if !eff.preservesPublicHeap then some none
+  else
+    let cf := LocalConfinement.propose G rq.program rq.claims rq.start none
+      (enableNoConfined := true) (preservesPublicParams := some (0, false)) (skipAllocs := true)
+    if cf.modHolders.isNone && cf.preservesPublicParams == some (0, false) &&
+       cf.modConfinedEntry.isEmpty && cf.modCellsEntry.isEmpty && cf.modClosureEntry.isEmpty then
+      some (some cf)
+    else none
+
 /-- Extra entry facts for a closure code request from a supplied layer
 (`PassLayer.closureFacts`), reducing definitionally to `base` when `layer` is
 `none` (so the ordinary verifier and `mode8Accepted_sound` are unchanged). -/
@@ -790,34 +805,87 @@ The module's initialization (`Front.isInitialization`) allocates the
 module's cells and constants, and its inputs, the module's functions,
 close over them: its calls may read and write every one, so it frames
 none. -/
-def modConfinedFor (preservesPublicParams : Option Nat) (modConfinedEntry : List Nat) : List Nat :=
+def preservesPublicTarget {σ ι : Type} [Labels ι] [StoreView σ ι] (r : SourceRequest σ ι) : Option (Nat × Bool) :=
+  if r.preservesPublicHeap then some (0, r.preservesPublic)
+  else if r.preservesPublic then some (r.inputs.length - r.siblings.length, true)
+  else none
+
+def modConfinedFor (preservesPublicParams : Option (Nat × Bool)) (modConfinedEntry : List Nat) : List Nat :=
   if preservesPublicParams.isSome then modConfinedEntry else []
+
+/-- The module-confined entry slots a table tracks under `preservesPublicParams`
+(`modConfinedFor`), or none where the preservation check passes without them
+(`LocalConfinement.proposePreservesPublicOk` at no module-confined slot): a
+table tracking none frames calls by its closed-public slots
+(`Table.specsAtFull`). `skipParams` slots below it are no closed-public seed
+of a heap-only preservation. An untrusted choice: the table is checked. -/
+def preferredModConfined {ι : Type} [DecidableEq ι] (G : NormalGraph ι)
+    (P : ControlFlow.Program) (claims : List (CertificateProducer.PointClaim ι)) (start : Nat)
+    (publicEntry : Option (List Nat)) (preservesPublicParams : Option (Nat × Bool))
+    (modConfinedEntry : List Nat) (skipParams : Nat) : List Nat :=
+  let mcFull := modConfinedFor preservesPublicParams modConfinedEntry
+  match preservesPublicParams with
+  | some (np, nr) =>
+    if !mcFull.isEmpty && LocalConfinement.proposePreservesPublicOk G P claims start np publicEntry [] nr skipParams
+    then [] else mcFull
+  | none => mcFull
+
+theorem preferredModConfined_sub {ι : Type} [DecidableEq ι] {G : NormalGraph ι}
+    {P : ControlFlow.Program} {claims : List (CertificateProducer.PointClaim ι)} {start : Nat}
+    {publicEntry : Option (List Nat)} {preservesPublicParams : Option (Nat × Bool)}
+    {modConfinedEntry : List Nat} {skipParams i : Nat}
+    (h : i ∈ preferredModConfined G P claims start publicEntry preservesPublicParams modConfinedEntry skipParams) :
+    i ∈ modConfinedFor preservesPublicParams modConfinedEntry := by
+  unfold preferredModConfined at h
+  rcases preservesPublicParams with _ | ⟨np, nr⟩
+  · exact h
+  · dsimp only at h
+    split at h
+    · simp at h
+    · exact h
+
+private def modCellsFor (mc : List Nat) (preservesPublicParams : Option (Nat × Bool))
+    (modCellsEntry : List Nat) : List Nat :=
+  if mc.isEmpty then [] else modConfinedFor preservesPublicParams modCellsEntry
+
+private theorem modCellsFor_sub {mc : List Nat} {p : Option (Nat × Bool)} {mcells : List Nat}
+    {i : Nat} (h : i ∈ modCellsFor mc p mcells) : i ∈ modConfinedFor p mcells := by
+  unfold modCellsFor at h
+  split at h
+  · cases h
+  · exact h
 
 def proposeConfinement {ι : Type} [DecidableEq ι] (inputsHoldAllocations : Bool) (G : NormalGraph ι)
     (P : ControlFlow.Program) (claims : List (CertificateProducer.PointClaim ι)) (start : Nat)
     (framed : List (Nat × List Confinement.FrameSpec))
     (publicEntry : Option (List Nat) := none)
     (needPublic : Bool := false)
-    (preservesPublicParams : Option Nat := none)
-    (modConfinedEntry : List Nat := []) : Option LocalConfinement.Table :=
+    (preservesPublicParams : Option (Nat × Bool) := none)
+    (modConfinedEntry : List Nat := []) (skipParams : Nat := 0)
+    (modCellsEntry : List Nat := []) (modClosureEntry : List Nat := []) : Option LocalConfinement.Table :=
   if framed.isEmpty && !inputsHoldAllocations then
     let fp := needPublic && publicEntry.isSome
-    let mc := modConfinedFor preservesPublicParams modConfinedEntry
+    let mc := preferredModConfined G P claims start publicEntry preservesPublicParams modConfinedEntry skipParams
+    let mcells := modCellsFor mc preservesPublicParams modCellsEntry
+    let mclos := modClosureEntry
     let conf := LocalConfinement.propose G P claims start publicEntry (forcePublic := fp)
       (enableDirectPublic := true) (enableNoConfined := true)
       (preservesPublicParams := preservesPublicParams) (modConfinedEntry := mc) (escapedBase := true)
+      (skipParams := skipParams) (modCellsEntry := mcells) (modClosureEntry := mclos)
     if !fp && preservesPublicParams.isNone && conf.framedNodes.isEmpty && conf.outsideNodes.isEmpty && conf.modOutsideNodes.isEmpty then none
     else if (conf.modHolders.isNone || conf.modHolders == publicEntry) &&
         conf.preservesPublicParams == preservesPublicParams &&
-        conf.modConfinedEntry.all (mc.contains ·) then some conf
+        conf.modConfinedEntry.all (mc.contains ·) &&
+        conf.modCellsEntry.all (mcells.contains ·) &&
+        conf.modClosureEntry.all (mclos.contains ·) then some conf
     else none
   else none
 
 theorem proposeConfinement_modHolders {ι : Type} [DecidableEq ι] {inputsHoldAllocations : Bool}
     {G : NormalGraph ι} {P : ControlFlow.Program} {claims : List (CertificateProducer.PointClaim ι)}
     {start : Nat} {framed : List (Nat × List Confinement.FrameSpec)} {publicEntry : Option (List Nat)}
-    {needPublic : Bool} {preservesPublicParams : Option Nat} {modConfinedEntry : List Nat} {conf : LocalConfinement.Table}
-    (h : proposeConfinement inputsHoldAllocations G P claims start framed publicEntry needPublic preservesPublicParams modConfinedEntry = some conf) :
+    {needPublic : Bool} {preservesPublicParams : Option (Nat × Bool)} {modConfinedEntry : List Nat} {skipParams : Nat} {modCellsEntry modClosureEntry : List Nat} {conf : LocalConfinement.Table}
+    (h : proposeConfinement inputsHoldAllocations G P claims start framed publicEntry needPublic preservesPublicParams modConfinedEntry skipParams modCellsEntry modClosureEntry = some conf) :
     conf.modHolders = none ∨ conf.modHolders = publicEntry := by
   unfold proposeConfinement at h
   split at h
@@ -828,15 +896,15 @@ theorem proposeConfinement_modHolders {ι : Type} [DecidableEq ι] {inputsHoldAl
       · rename_i hok
         cases h
         simp only [Bool.and_eq_true, Bool.or_eq_true, Option.isNone_iff_eq_none, beq_iff_eq] at hok
-        exact hok.1.1
+        exact hok.1.1.1.1
       · cases h
   · cases h
 
 theorem proposeConfinement_preservesPublicParams {ι : Type} [DecidableEq ι] {inputsHoldAllocations : Bool}
     {G : NormalGraph ι} {P : ControlFlow.Program} {claims : List (CertificateProducer.PointClaim ι)}
     {start : Nat} {framed : List (Nat × List Confinement.FrameSpec)} {publicEntry : Option (List Nat)}
-    {needPublic : Bool} {preservesPublicParams : Option Nat} {modConfinedEntry : List Nat} {conf : LocalConfinement.Table}
-    (h : proposeConfinement inputsHoldAllocations G P claims start framed publicEntry needPublic preservesPublicParams modConfinedEntry = some conf) :
+    {needPublic : Bool} {preservesPublicParams : Option (Nat × Bool)} {modConfinedEntry : List Nat} {skipParams : Nat} {modCellsEntry modClosureEntry : List Nat} {conf : LocalConfinement.Table}
+    (h : proposeConfinement inputsHoldAllocations G P claims start framed publicEntry needPublic preservesPublicParams modConfinedEntry skipParams modCellsEntry modClosureEntry = some conf) :
     conf.preservesPublicParams = preservesPublicParams := by
   unfold proposeConfinement at h
   split at h
@@ -847,15 +915,15 @@ theorem proposeConfinement_preservesPublicParams {ι : Type} [DecidableEq ι] {i
       · rename_i hok
         cases h
         simp only [Bool.and_eq_true, beq_iff_eq] at hok
-        exact hok.1.2
+        exact hok.1.1.1.2
       · cases h
   · cases h
 
 theorem proposeConfinement_modConfinedEntry {ι : Type} [DecidableEq ι] {inputsHoldAllocations : Bool}
     {G : NormalGraph ι} {P : ControlFlow.Program} {claims : List (CertificateProducer.PointClaim ι)}
     {start : Nat} {framed : List (Nat × List Confinement.FrameSpec)} {publicEntry : Option (List Nat)}
-    {needPublic : Bool} {preservesPublicParams : Option Nat} {modConfinedEntry : List Nat} {conf : LocalConfinement.Table}
-    (h : proposeConfinement inputsHoldAllocations G P claims start framed publicEntry needPublic preservesPublicParams modConfinedEntry = some conf) :
+    {needPublic : Bool} {preservesPublicParams : Option (Nat × Bool)} {modConfinedEntry : List Nat} {skipParams : Nat} {modCellsEntry modClosureEntry : List Nat} {conf : LocalConfinement.Table}
+    (h : proposeConfinement inputsHoldAllocations G P claims start framed publicEntry needPublic preservesPublicParams modConfinedEntry skipParams modCellsEntry modClosureEntry = some conf) :
     ∀ i ∈ conf.modConfinedEntry, i ∈ (if preservesPublicParams.isSome then modConfinedEntry else []) := by
   unfold proposeConfinement at h
   split at h
@@ -865,7 +933,46 @@ theorem proposeConfinement_modConfinedEntry {ι : Type} [DecidableEq ι] {inputs
     · split at h
       · rename_i hok
         cases h
-        simp only [Bool.and_eq_true, List.all_eq_true, List.contains_iff_mem, modConfinedFor] at hok
+        simp only [Bool.and_eq_true, List.all_eq_true, List.contains_iff_mem] at hok
+        exact fun i hi => by simpa [modConfinedFor] using preferredModConfined_sub (hok.1.1.2 i hi)
+      · cases h
+  · cases h
+
+theorem proposeConfinement_modCellsEntry {ι : Type} [DecidableEq ι] {inputsHoldAllocations : Bool}
+    {G : NormalGraph ι} {P : ControlFlow.Program} {claims : List (CertificateProducer.PointClaim ι)}
+    {start : Nat} {framed : List (Nat × List Confinement.FrameSpec)} {publicEntry : Option (List Nat)}
+    {needPublic : Bool} {preservesPublicParams : Option (Nat × Bool)} {modConfinedEntry : List Nat} {skipParams : Nat} {modCellsEntry modClosureEntry : List Nat} {conf : LocalConfinement.Table}
+    (h : proposeConfinement inputsHoldAllocations G P claims start framed publicEntry needPublic preservesPublicParams modConfinedEntry skipParams modCellsEntry modClosureEntry = some conf) :
+    ∀ i ∈ conf.modCellsEntry, i ∈ (if preservesPublicParams.isSome then modCellsEntry else []) := by
+  unfold proposeConfinement at h
+  split at h
+  · dsimp only at h
+    split at h
+    · cases h
+    · split at h
+      · rename_i hok
+        cases h
+        simp only [Bool.and_eq_true, List.all_eq_true, List.contains_iff_mem] at hok
+        intro i hi
+        simpa [modConfinedFor] using modCellsFor_sub (hok.1.2 i hi)
+      · cases h
+  · cases h
+
+theorem proposeConfinement_modClosureEntry {ι : Type} [DecidableEq ι] {inputsHoldAllocations : Bool}
+    {G : NormalGraph ι} {P : ControlFlow.Program} {claims : List (CertificateProducer.PointClaim ι)}
+    {start : Nat} {framed : List (Nat × List Confinement.FrameSpec)} {publicEntry : Option (List Nat)}
+    {needPublic : Bool} {preservesPublicParams : Option (Nat × Bool)} {modConfinedEntry : List Nat} {skipParams : Nat} {modCellsEntry modClosureEntry : List Nat} {conf : LocalConfinement.Table}
+    (h : proposeConfinement inputsHoldAllocations G P claims start framed publicEntry needPublic preservesPublicParams modConfinedEntry skipParams modCellsEntry modClosureEntry = some conf) :
+    ∀ i ∈ conf.modClosureEntry, i ∈ modClosureEntry := by
+  unfold proposeConfinement at h
+  split at h
+  · dsimp only at h
+    split at h
+    · cases h
+    · split at h
+      · rename_i hok
+        cases h
+        simp only [Bool.and_eq_true, List.all_eq_true, List.contains_iff_mem] at hok
         exact hok.2
       · cases h
   · cases h
@@ -1114,7 +1221,7 @@ def checkPolyCodeOne {σ ι : Type} [LabelStore.Labels ι] [LabelStore.StoreView
       let table := EffectSpecCheck.proposeTable G rq.program rq.claims rq.start codeSpec
       let specG : EffectSpecCheck.Goal := { spec := codeSpec, onThrow := false, freshRegion := false, table := table }
       let conf := LocalConfinement.propose G rq.program rq.claims rq.start none
-      let (fr', conf') := if conf.modHolders.isNone then (conf.framedFull, some conf) else ([], none)
+      let (fr', conf') := if conf.modHolders.isNone && conf.modClosureEntry.isEmpty then (conf.framedFull, some conf) else ([], none)
       let (o, _, a, _) := SinglePass.run G I codePool fuel rq.program rq.claims rq.start rq.inputs
         e.goal hints.requirements hints.cuts hints.candidates codeEntryIdx [] knownEv
         codes r.aliases .ordinary sumsAnswers #[] 1000000000 none #[] #[] [] #[] {} none false false none false
@@ -1186,7 +1293,7 @@ def checkFreshCodeOne {σ ι : Type} [LabelStore.Labels ι] [LabelStore.StoreVie
     let table := EffectSpecCheck.proposeTable G rq.program rq.claims rq.start codeSpec
     let specG : EffectSpecCheck.Goal := { spec := codeSpec, onThrow := false, freshRegion := false, table := table }
     let conf := LocalConfinement.propose G rq.program rq.claims rq.start none
-    let (fr', conf') := if conf.modHolders.isNone then (conf.framedFull, some conf) else ([], none)
+    let (fr', conf') := if conf.modHolders.isNone && conf.modClosureEntry.isEmpty then (conf.framedFull, some conf) else ([], none)
     let (o, _, a, _) := SinglePass.run G I codePool fuel rq.program rq.claims rq.start rq.inputs
       e.goal hints.requirements hints.cuts hints.candidates rq.entryIndices [] knownEv
       codes r.aliases .ordinary sumsAnswers #[] 1000000000 none #[] #[] [] #[] {} none false false none false
@@ -1217,7 +1324,7 @@ def computeFreshCodes {σ ι : Type} [LabelStore.Labels ι] [LabelStore.StoreVie
     (knownEv : List (ProgramCertificates.Evidence ι))
     (codes : CodeEntry ι → Bool) (sumsAnswers : CertificateProducer.Answered G) :
     List (CodeEntry ι) × CertificateProducer.Answered G :=
-  if !r.codes.isEmpty && (r.effectSpec.isSome || r.freshRegion || r.freshObj || r.regional.isSome || r.footprint != .top) then
+  if !r.codes.isEmpty && (r.effectSpec.isSome || r.freshRegion || r.freshObj || r.freshArrFields || r.regional.isSome || r.footprint != .top) then
     checkFreshCodes (checkFreshCodeOne G I r vocabBase fuel knownEv codes) r.codes.zipIdx sumsAnswers
   else ([], sumsAnswers)
 
@@ -1245,9 +1352,9 @@ def passPolyMember {σ ι : Type} [LabelStore.Labels ι] [LabelStore.StoreView �
     (givenFresh : Array (List Nat)) (counting grading : Bool)
     (layer : Option SinglePass.PassLayer := none) :
     MemberRun ι (CertificateProducer.Answered G) :=
-  if !(r.footprint == .top && !r.onThrow && !r.fresh && r.regional.isNone && !r.preservesPublic) then
+  if !(r.footprint == .top && !r.onThrow && !r.fresh && r.regional.isNone && !r.preservesPublic && !r.preservesPublicHeap) then
     { name, codes := codeRuns, outcome := .refused "effect polymorphism" }
-  else if r.poly.isSome && (r.effectSpec.isSome || r.freshRegion || r.freshObj) then
+  else if r.poly.isSome && (r.effectSpec.isSome || r.freshRegion || r.freshObj || r.freshArrFields) then
     { name, codes := codeRuns, outcome := .refused "effect polymorphism" }
   else
     let recv := !r.receiver
@@ -1321,7 +1428,7 @@ def passPolyMember {σ ι : Type} [LabelStore.Labels ι] [LabelStore.StoreView �
       { gPoly0 with
         scopedMkNodes := scopedMkNodes
         scopedSlots := ScopedCallbacks.proposeScopedTable r.program r.claims r.start baseScopedSlots (scopedMkNodes.map Prod.fst) }
-    let confOk := confPoly.modHolders.isNone || confPoly.modHolders == r.publicEntry
+    let confOk := (confPoly.modHolders.isNone || confPoly.modHolders == r.publicEntry) && confPoly.modClosureEntry.isEmpty
     let matchOk := match r.poly, gPoly.selfPoly with
       | none, none => true
       | some pe, some sp =>
@@ -1460,7 +1567,7 @@ def FilePlans.passMemberGraph (f : FilePlans) (fuel : Nat) (i : Nat) (compare : 
   if let some q := r.qualification then
     if !(r.footprint == .top && !r.onThrow && !r.fresh) then return .before name (.refused "the declared effect")
     if r.regional.isSome then return .before name (.refused "spine regions of a qualified body")
-    if r.effectSpec.isSome || r.freshRegion || r.freshObj || r.preservesPublic then return .before name (.refused "effect spec of a qualified body")
+    if r.effectSpec.isSome || r.freshRegion || r.freshObj || r.freshArrFields || r.preservesPublic || r.preservesPublicHeap then return .before name (.refused "effect spec of a qualified body")
     if r.poly.isSome then return .before name (.refused "effect polymorphism of a qualified body")
     if !r.codes.isEmpty then return .before name (.notHandled "codes of a qualified body")
     let G' := RequestJson.graph r.toRequest
@@ -1504,7 +1611,10 @@ def FilePlans.passMemberGraph (f : FilePlans) (fuel : Nat) (i : Nat) (compare : 
     -- normally where its body throws.
     else if !RequestJson.asyncAdmits q.async eff then
       refuse (.refused s!"code {ci}: an async definition's footprint")
-    else
+    else match codeConfinement G rq eff with
+    | none => refuse (.refused s!"code {ci}: local confinement")
+    | some codeConf =>
+    let codeFramed := (codeConf.map (·.framedFull)).getD []
     let codeBound := ProgramTyping.codeBound q.entry
     let codePool := CertificateProducer.vocabularyFrom vocabBase rq.claims rq.inputs
     let codeGiven : GivenHeads _ := codeGivenAt (f.fr.unitId i) given rq.program.length ci
@@ -1516,7 +1626,7 @@ def FilePlans.passMemberGraph (f : FilePlans) (fuel : Nat) (i : Nat) (compare : 
       hints.cuts hints.candidates
       (codeEntryWithLayer layer G I pool fuel name r (e ++ rendered) table sumsAnswers givenImplies givenArgs givenInputs q.entry rq.entryIndices)
       [] (e ++ rendered) (GraphCode.admits table) r.aliases
-      .ordinary sumsAnswers #[] 1000000000 codeBound codeImplies codeArgs
+      .ordinary sumsAnswers #[] 1000000000 codeBound codeImplies codeArgs (framed := codeFramed) (confinement := codeConf)
     -- A code run makes no observation (it is given none): any outcome
     -- but acceptance is the code's located refusal.
     match o.asRefusal with
@@ -1601,7 +1711,7 @@ def FilePlans.passMemberGraph (f : FilePlans) (fuel : Nat) (i : Nat) (compare : 
     if r.async || r.fresh || !GraphCode.ArgumentPathTracking.checkEntryFields (RequestJson.graph r.toRequest) r.inputs regions then
       return { name, codes := codeRuns, outcome := .refused "spine regions" }
   let freshPair := computeFreshCodes G I r vocabBase fuel (e ++ rendered) codes sumsAnswers
-  let confProp := proposeConfinement (f.fr.isInitialization i) G r.program r.claims r.start framed r.publicEntry (r.effectSpec.isSome && r.publicEntry.isSome) (if r.preservesPublic then some (r.inputs.length - r.siblings.length) else none) r.confinedEntry.modOwned
+  let confProp := proposeConfinement (f.fr.isInitialization i) G r.program r.claims r.start framed r.publicEntry (r.effectSpec.isSome && r.publicEntry.isSome) (preservesPublicTarget r) r.confinedEntry.modOwned (r.inputs.length - r.siblings.length) r.confinedEntry.modCells r.confinedEntry.modClosure
   let confOwned := confOwnedOf confProp
   let confOwnedArr := confOwnedArrOf confProp
   let walk := fun (k : WalkKind) (bound : Option RunBound) (regional : Option SinglePass.Regional)
@@ -1632,7 +1742,7 @@ def FilePlans.passMemberGraph (f : FilePlans) (fuel : Nat) (i : Nat) (compare : 
             cands r.entryIndices [] (e ++ rendered) codes r.aliases (SinglePass.PassChecker.ofLayer layer name r.inputs.length (layerSites r.program r.claims r.sourceMap)) freshPair.2 reference debugNode bound
             givenImplies givenArgs r.ensures givenInputs r.entrySeparation ob false false regional false fr none givenFresh specG none [] freshPair.1).1
         framedProbeReport runAt framedAt r.candidates L observed)
-      confProp r.preservesPublic
+      confProp (r.preservesPublic || r.preservesPublicHeap)
   let (o, counts, after, trace) := CertificateProducer.timed SinglePass.passNanos fun _ => walk .footprint bound regional (buildSpecGoal G r confOwned freshPair.1 true confOwnedArr)
   -- A footprint the walk refuses node by node, checked regionally with no
   -- regions where the result is not fresh; then the unit's own regions,
@@ -1829,7 +1939,10 @@ def FilePlans.prepareMember (f : FilePlans) (fuel : Nat) (i : Nat)
         if !conditions then refuse (.refused s!"code {ci}: its signature")
         else if !RequestJson.asyncAdmits q.async eff then
           refuse (.refused s!"code {ci}: an async definition's footprint")
-        else
+        else match codeConfinement G rq eff with
+        | none => refuse (.refused s!"code {ci}: local confinement")
+        | some codeConf =>
+        let codeFramed := (codeConf.map (·.framedFull)).getD []
         let codeBound := ProgramTyping.codeBound q.entry
         let codePool := CertificateProducer.vocabularyFrom vocabBase rq.claims rq.inputs
         let codeGiven : GivenHeads _ := codeGivenAt (f.fr.unitId i) given rq.program.length ci
@@ -1837,14 +1950,14 @@ def FilePlans.prepareMember (f : FilePlans) (fuel : Nat) (i : Nat)
             (runDigests r line s!"code {ci}" (boundText codeBound none)) (fun x => x.2.1.visited) fun _ =>
           SinglePass.run G I codePool fuel rq.program rq.claims rq.start rq.inputs q.entry.goal hints.requirements
           hints.cuts hints.candidates rq.entryIndices [] (e ++ rendered) (GraphCode.admits table) r.aliases
-          .ordinary sumsAnswers #[] 1000000000 codeBound codeGiven.implies codeGiven.args
+          .ordinary sumsAnswers #[] 1000000000 codeBound codeGiven.implies codeGiven.args (framed := codeFramed) (confinement := codeConf)
         match o.asRefusal with
         | .accepted => { index := ci, outcome := .accepted, answers := a, line := "" }
         | .notHandled w => { index := ci, outcome := .notHandled s!"{w} (in code {ci})", answers := a, line := "" }
         | .refused w lacks pre => { index := ci, outcome := .refused s!"code {ci}: {w}" lacks pre, answers := a, line := "" }
         | o => { index := ci, outcome := .refused s!"code {ci}: {o}", answers := a, line := "" }
       let (codeRuns, table, sumsAnswers) := codesInOrder (·.1.entry) codeStep [] next r.codes.zipIdx
-      let confinement := proposeConfinement (f.fr.isInitialization i) G r.program r.claims r.start [] r.publicEntry (r.effectSpec.isSome && r.publicEntry.isSome) (if r.preservesPublic then some (r.inputs.length - r.siblings.length) else none) r.confinedEntry.modOwned
+      let confinement := proposeConfinement (f.fr.isInitialization i) G r.program r.claims r.start [] r.publicEntry (r.effectSpec.isSome && r.publicEntry.isSome) (preservesPublicTarget r) r.confinedEntry.modOwned (r.inputs.length - r.siblings.length) r.confinedEntry.modCells r.confinedEntry.modClosure
       let (freshCodes, freshAnswers) := computeFreshCodes G I r vocabBase fuel (e ++ rendered) (GraphCode.admits table) sumsAnswers
       some ⟨e, rendered, pool, givenFresh, codeRuns, table, sumsAnswers, confinement, freshCodes, freshAnswers⟩
   | _ => none
@@ -1910,7 +2023,7 @@ def FilePlans.passMemberGraphPrepared (f : FilePlans) (fuel : Nat) (i : Nat)
                   r.entryIndices [] (prep.e ++ prep.rendered) codes r.aliases .ordinary prep.freshAnswers #[] 1000000000 bound
                   main.implies main.args r.ensures main.inputs r.entrySeparation none false false regional grading
                   fr conf prep.givenFresh specG none [] prep.freshCodes)
-              [] [] prep.confinement r.preservesPublic
+              [] [] prep.confinement (r.preservesPublic || r.preservesPublicHeap)
           let (o, counts, after, trace) := CertificateProducer.timed SinglePass.passNanos fun _ => walk .footprint bound regional (buildSpecGoal G r (confOwnedOf prep.confinement) prep.freshCodes true (confOwnedArrOf prep.confinement))
           let mainRun : MainRun _ _ := match o with
             | .outsideBound l => if !r.fresh then
@@ -1971,7 +2084,7 @@ def FilePlans.passMemberGraphPrepared (f : FilePlans) (fuel : Nat) (i : Nat)
                 r.entryIndices [] (prep.e ++ prep.rendered) codes r.aliases .ordinary prep.freshAnswers #[] 1000000000 bound
                 main.implies main.args r.ensures main.inputs r.entrySeparation none false false regional grading
                 fr conf prep.givenFresh specG none [] prep.freshCodes)
-            [] [] prep.confinement r.preservesPublic
+            [] [] prep.confinement (r.preservesPublic || r.preservesPublicHeap)
         let (o, counts, after, trace) := CertificateProducer.timed SinglePass.passNanos fun _ => walk .footprint bound regional (buildSpecGoal G r (confOwnedOf prep.confinement) prep.freshCodes true (confOwnedArrOf prep.confinement))
         let mainRun : MainRun _ _ := match o with
           | .outsideBound l => if !r.fresh then
@@ -2204,7 +2317,11 @@ theorem passMemberGraphPrepared_eq {f g : FilePlans} {fuel i : Nat}
       · rfl
       · split
         · rfl
-        · cases (SinglePass.run (StoreView.graph Fg.store) (StoreView.images Fg.store) _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _).1.asRefusal <;> rfl
+        · cases codeConfinement (StoreView.graph Fg.store) (q.asRequest r₁.toRequest) q.entry.row.effect with
+          | none => rfl
+          | some codeConf =>
+            dsimp only
+            cases (SinglePass.run (StoreView.graph Fg.store) (StoreView.images Fg.store) _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ (framed := (codeConf.map (·.framedFull)).getD []) (confinement := codeConf)).1.asRefusal <;> rfl
     have hcodes_eq : codes = GraphCode.admits prep.table := by
       unfold codes; rw [hcio]
     -- Unpack `passMemberGraphPrepared` cleanly (no `do` hoisting).

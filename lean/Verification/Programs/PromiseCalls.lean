@@ -3422,11 +3422,193 @@ missing the check fails. -/
   let c : Footprints.ReadContext := { (Footprints.ReadContext.ofFirst stable) with arrayPath }
   a.fact.keepsUnder k c (callerFrame eff t) [] || a.fact.keeps (callQuery G Γ k) c (callerFrame eff t)
 
-/-- The call's closed `EffectSpec` renamed to the caller's slots (`actualSlot`),
-gated on prefix-closedness (`EffectSpec.wf`). -/
+/-- Whether a term is an inert primitive literal (no own fields and no descriptor spine). -/
+def isInertLitTm : Tm → Bool
+  | .undef | .nul | .tru | .fls | .num _ | .str _ | .bigint _ | .sym _ => true
+  | _ => false
+
+/-- Whether call position `p` of `t` is statically inert (an inert literal or an
+omitted argument, which `CallEffects.callEnv` binds to `.undef`). -/
+def actualIsInert (t : Tm) (p : Nat) : Bool :=
+  match t with
+  | .invoke _ r args =>
+    if p = 0 then isInertLitTm r
+    else match args[p - 1]? with
+      | none => true
+      | some a => isInertLitTm a
+  | .construct _ args =>
+    if p = 0 then true
+    else match args[p - 1]? with
+      | none => true
+      | some a => isInertLitTm a
+  | _ => false
+
+private theorem actualIsInert_sound {t : Tm} {p : Nat} (h : actualIsInert t p = true) (ρ : Env) :
+    let v := CallEffects.callEnv (ExpressionEffects.receiverOf (instantiate 0 ρ t))
+      (ExpressionEffects.actualsOf (instantiate 0 ρ t)) p
+    Footprints.fieldsOf v = [] ∧ HeapKnowledge.descriptorSpine v = none := by
+  cases t <;> simp only [actualIsInert, reduceCtorEq] at h
+  · rename_i f r args
+    simp only [CallEffects.callEnv, ExpressionEffects.receiverOf, ExpressionEffects.actualsOf, instantiate]
+    by_cases hp : p = 0
+    · subst hp; simp only [ite_true] at h ⊢
+      cases r <;> simp only [isInertLitTm, reduceCtorEq] at h <;> simp [instantiate, Footprints.fieldsOf, HeapKnowledge.descriptorSpine]
+    · simp only [hp, ite_false] at h ⊢
+      rw [List.getD_eq_getElem?_getD, instantiateArgs_eq_map, List.getElem?_map]
+      cases ha : args[p - 1]? with
+      | none => simp [Footprints.fieldsOf, HeapKnowledge.descriptorSpine]
+      | some a =>
+        rw [ha] at h; simp only [Option.map_some, Option.getD_some]
+        cases a <;> simp only [isInertLitTm, reduceCtorEq] at h <;> simp [instantiate, Footprints.fieldsOf, HeapKnowledge.descriptorSpine]
+  · rename_i f args
+    simp only [CallEffects.callEnv, ExpressionEffects.receiverOf, ExpressionEffects.actualsOf, instantiate]
+    by_cases hp : p = 0
+    · subst hp; simp [Footprints.fieldsOf, HeapKnowledge.descriptorSpine]
+    · simp only [hp, ite_false] at h ⊢
+      rw [List.getD_eq_getElem?_getD, instantiateArgs_eq_map, List.getElem?_map]
+      cases ha : args[p - 1]? with
+      | none => simp [Footprints.fieldsOf, HeapKnowledge.descriptorSpine]
+      | some a =>
+        rw [ha] at h; simp only [Option.map_some, Option.getD_some]
+        cases a <;> simp only [isInertLitTm, reduceCtorEq] at h <;> simp [instantiate, Footprints.fieldsOf, HeapKnowledge.descriptorSpine]
+
+def effectRegionRootPos : CallEffects.EffectRegion → Option Nat
+  | .base (.field x _) | .base (.fields x) | .base (.cells x)
+  | .base (.path x _ _) | .base (.pathFields x _) | .base (.pathCells x _)
+  | .base (.spine x _) | .base (.elemSpines x _) | .base (.viewBuffer x _) => some x
+  | .reach x _ => some x
+  | .base (.cls _) | .base .all | .base .allFields | .modState | .fields => none
+
+/-- Drop `EffectSpec` entries rooted at inert or omitted call positions of `t`
+before renaming, so omitting a defaulted parameter or passing `null` does not
+widen `dflt` to `.any`. -/
+def dropInertSpecEntries (t : Tm) (sp : CallEffects.EffectSpec) : CallEffects.EffectSpec :=
+  ⟨sp.entries.filter fun (R, _) => !((effectRegionRootPos R).any (actualIsInert t)), sp.dflt⟩
+
+private theorem inert_readPath_cons {h : Heap} {v : Tm} {f : String} {qs : List String}
+    (hf : Footprints.fieldsOf v = []) : HeapKnowledge.readPath h v (f :: qs) = none := by
+  cases v with
+  | objAt fs cd oid =>
+    simp only [Footprints.fieldsOf] at hf; subst hf; rfl
+  | _ => rfl
+
+private theorem inert_spineCells_nil {h : Heap} {v : Tm}
+    (hf : Footprints.fieldsOf v = []) (hd : HeapKnowledge.descriptorSpine v = none) :
+    Footprints.spineCells h v = [] := by
+  simp [Footprints.spineCells, hf, hd, Footprints.entriesAt]
+
+private theorem inert_effectRegion_mem_false {wp : CallEffects.WorldPreds} {σ : Env} {h : Heap}
+    {R : CallEffects.EffectRegion} {p l : Nat}
+    (hr : effectRegionRootPos R = some p)
+    (hin : Footprints.fieldsOf (σ p) = [] ∧ HeapKnowledge.descriptorSpine (σ p) = none) :
+    R.mem wp σ h l = false := by
+  obtain ⟨hf, hd⟩ := hin
+  cases R with
+  | modState | fields => simp [effectRegionRootPos] at hr
+  | reach x acc =>
+    simp only [effectRegionRootPos, Option.some.injEq] at hr; subst hr
+    have hsc : Footprints.spineCells h (σ x) = [] := inert_spineCells_nil hf hd
+    have hstep : ∀ step, CallEffects.stepVal h step (σ x) = [] := by
+      intro step; unfold CallEffects.stepVal
+      split
+      · simp [hsc]
+      · simp [hf]
+    have hfold_nil : ∀ ps : List String,
+        ps.foldl (fun (vs : List Val) step => vs.flatMap (CallEffects.stepVal h step)) [] = [] := by
+      intro ps; induction ps with | nil => rfl | cons s rest ih => simpa using ih
+    simp only [CallEffects.EffectRegion.mem, CallEffects.reachMem]
+    refine List.any_eq_false.mpr fun e _ => ?_
+    cases hp : e.path with
+    | nil =>
+      simp only [CallEffects.reachVals, List.foldl_nil, List.any_cons, List.any_nil, Bool.or_false]
+      simp [CallEffects.accEntryLocs, hf, hd, hsc]
+    | cons s rest =>
+      simp only [CallEffects.reachVals, List.foldl_cons, List.flatMap_cons, List.flatMap_nil,
+        List.append_nil, hstep s, hfold_nil rest, List.any_nil, Bool.false_eq_true, not_false_eq_true]
+  | base r =>
+    cases r with
+    | cls _ | all | allFields => simp [effectRegionRootPos] at hr
+    | field x k =>
+      simp only [effectRegionRootPos, Option.some.injEq] at hr; subst hr
+      simp [CallEffects.EffectRegion.mem, Footprints.Region.mem, hf]
+    | fields x =>
+      simp only [effectRegionRootPos, Option.some.injEq] at hr; subst hr
+      simp [CallEffects.EffectRegion.mem, Footprints.Region.mem, Footprints.fieldLocs, hf]
+    | cells x =>
+      simp only [effectRegionRootPos, Option.some.injEq] at hr; subst hr
+      simp [CallEffects.EffectRegion.mem, Footprints.Region.mem, inert_spineCells_nil hf hd]
+    | path x q k =>
+      simp only [effectRegionRootPos, Option.some.injEq] at hr; subst hr
+      cases q with
+      | nil => simp [CallEffects.EffectRegion.mem, Footprints.Region.mem, HeapKnowledge.readPath, hf]
+      | cons f qs => simp [CallEffects.EffectRegion.mem, Footprints.Region.mem, inert_readPath_cons hf]
+    | pathFields x q =>
+      simp only [effectRegionRootPos, Option.some.injEq] at hr; subst hr
+      cases q with
+      | nil => simp [CallEffects.EffectRegion.mem, Footprints.Region.mem, HeapKnowledge.readPath, Footprints.fieldLocs, hf]
+      | cons f qs => simp [CallEffects.EffectRegion.mem, Footprints.Region.mem, inert_readPath_cons hf]
+    | pathCells x q =>
+      simp only [effectRegionRootPos, Option.some.injEq] at hr; subst hr
+      cases q with
+      | nil => simp [CallEffects.EffectRegion.mem, Footprints.Region.mem, HeapKnowledge.readPath, inert_spineCells_nil hf hd]
+      | cons f qs => simp [CallEffects.EffectRegion.mem, Footprints.Region.mem, inert_readPath_cons hf]
+    | spine x q =>
+      simp only [effectRegionRootPos, Option.some.injEq] at hr; subst hr
+      cases q with
+      | nil =>
+        simp only [CallEffects.EffectRegion.mem, Footprints.Region.mem, HeapKnowledge.readPath]
+        cases hrx : σ x with
+        | objAt fs cd oid =>
+          rw [hrx] at hf hd
+          simp only [Footprints.fieldsOf] at hf; subst hf
+          cases cd <;> simp [HeapKnowledge.descriptorSpine] at hd
+          all_goals simp [HeapKnowledge.elementsOf]
+        | _ => simp [HeapKnowledge.elementsOf]
+      | cons f qs => simp [CallEffects.EffectRegion.mem, Footprints.Region.mem, inert_readPath_cons hf]
+    | elemSpines x q =>
+      simp only [effectRegionRootPos, Option.some.injEq] at hr; subst hr
+      cases q with
+      | nil => simp [CallEffects.EffectRegion.mem, Footprints.Region.mem, HeapKnowledge.readPath, inert_spineCells_nil hf hd]
+      | cons f qs => simp [CallEffects.EffectRegion.mem, Footprints.Region.mem, inert_readPath_cons hf]
+    | viewBuffer x q =>
+      simp only [effectRegionRootPos, Option.some.injEq] at hr; subst hr
+      cases q with
+      | nil => simp [CallEffects.EffectRegion.mem, Footprints.Region.mem, HeapKnowledge.readPath, HeapKnowledge.viewBufferOf, hd]
+      | cons f qs => simp [CallEffects.EffectRegion.mem, Footprints.Region.mem, inert_readPath_cons hf]
+
+private theorem dropInertSpecEntries_holds {wp : CallEffects.WorldPreds} {t : Tm}
+    {sp0 : CallEffects.EffectSpec} {ρ : Env} {h h' : Heap}
+    (hh : sp0.Holds wp (CallEffects.callEnv (ExpressionEffects.receiverOf (instantiate 0 ρ t))
+      (ExpressionEffects.actualsOf (instantiate 0 ρ t))) h h') :
+    (dropInertSpecEntries t sp0).Holds wp (CallEffects.callEnv (ExpressionEffects.receiverOf (instantiate 0 ρ t))
+      (ExpressionEffects.actualsOf (instantiate 0 ρ t))) h h' := by
+  let σ := CallEffects.callEnv (ExpressionEffects.receiverOf (instantiate 0 ρ t))
+    (ExpressionEffects.actualsOf (instantiate 0 ρ t))
+  have hcov : ∀ l, (dropInertSpecEntries t sp0).cov wp σ h l = sp0.cov wp σ h l := by
+    intro l
+    simp only [CallEffects.EffectSpec.cov, dropInertSpecEntries, List.filter_filter]
+    congr 1
+    refine List.filter_congr fun e _ => ?_
+    cases hkeep : !((effectRegionRootPos e.1).any (actualIsInert t)) with
+    | true => simp
+    | false =>
+      simp only [Bool.not_eq_false', Option.any_eq_true] at hkeep
+      obtain ⟨p, hr, hin⟩ := hkeep
+      simp only [Bool.and_false]
+      exact (inert_effectRegion_mem_false hr (actualIsInert_sound hin ρ)).symm
+  refine ⟨hh.1, fun l v hv => ?_⟩
+  have hbnd : (dropInertSpecEntries t sp0).bnd wp σ h l = sp0.bnd wp σ h l := by
+    unfold CallEffects.EffectSpec.bnd
+    rw [hcov l]; rfl
+  rw [hbnd]
+  exact hh.2 l v hv
+
+/-- The call's closed `EffectSpec` renamed to the caller's slots (`actualSlot`)
+after dropping entries rooted at inert or omitted call positions, gated on
+prefix-closedness (`EffectSpec.wf`). -/
 def callerSpec (eff : Effect) (t : Tm) : Option CallEffects.EffectSpec :=
   eff.spec.bind fun sp0 =>
-    let sp := sp0.renameM (actualSlot t)
+    let sp := (dropInertSpecEntries t sp0).renameM (actualSlot t)
     if sp.wf then some sp else none
 
 theorem callerSpec_wf {eff : Effect} {t : Tm} {sp : CallEffects.EffectSpec}
@@ -3452,7 +3634,7 @@ theorem callerSpec_holds {eff : Effect} {wp : CallEffects.WorldPreds} {t : Tm} {
     split at hs
     · cases hs
       exact CallEffects.EffectSpec.holds_renameM (fun _ _ hij => (actualSlot_sound hij ρ).symm)
-        (CallEffects.Effect.callPost_spec hsp0 hq)
+        (dropInertSpecEntries_holds (CallEffects.Effect.callPost_spec hsp0 hq))
     · cases hs
 
 /-- Witness that every slot selected by `publicSlot` is `DirectNoConfined` in a

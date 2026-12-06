@@ -333,11 +333,11 @@ export function iterationIntrinsic(name: string, view: (kind: "Set" | "Map", arg
   const changesValues = footprintEffect({ value: "any", spine: "keep" });
   const freshIterator = !spread && kinds.every(k => freshIteratorKinds.has(k));
   const fieldsStep = !spread && !freshIterator && kinds.every(k => freshIteratorKinds.has(k) || k === iterateIteratorName);
-  const createEffect = freshIterator ? footprintEffect(emptyFootprint, { freshObject: true, preservesPublic: true }) : emptyEffect;
+  const createEffect = freshIterator ? footprintEffect(emptyFootprint, { freshObject: true, preservesPublic: true, preservesPublicHeap: true }) : emptyEffect;
   const stepEffect = freshIterator
-    ? footprintEffect(emptyFootprint, { receiverFields: true, preservesPublic: true })
+    ? footprintEffect(emptyFootprint, { receiverFields: true, preservesPublic: true, preservesPublicHeap: true })
     : fieldsStep
-      ? footprintEffect({ value: "any", spine: "keep" }, { spec: { entries: [{ region: "fields", change: "any" }], else: "keep" } })
+      ? footprintEffect({ value: "any", spine: "keep" }, { spec: { entries: [{ region: "fields", change: "any" }], else: "keep" }, preservesPublicHeap: true })
       : changesValues;
   const type: Signature = spread
     ? { ...fn([param], { k: "array", presence: "dense", readonly: false, element, span }), effect: changesValues }
@@ -667,7 +667,7 @@ export function intrinsics(promise: (argument: TypeTerm) => TypeTerm, needed: Re
     // with `receiverFields` (SOURCE-CONTRACTS.md, "Native footprints").
     [iterateName]: () => ({ typeParams: [{ name: "T", bound: null, resolution: null }],
       type: { ...fn([{ k: "array", presence: "readable", readonly: true, element: binder, span }],
-        { ...step, effect: footprintEffect(emptyFootprint, { receiverFields: true, preservesPublic: true }) }), effect: footprintEffect(emptyFootprint, { freshObject: true, preservesPublic: true }) } }),
+        { ...step, effect: footprintEffect(emptyFootprint, { receiverFields: true, preservesPublic: true, preservesPublicHeap: true }) }), effect: footprintEffect(emptyFootprint, { freshObject: true, preservesPublic: true, preservesPublicHeap: true }) } }),
     [promiseAllName]: () => ({ typeParams: [{ name: "T", bound: null, resolution: null }],
       type: fn([{ k: "array", presence: "readable", readonly: true, element: promise(binder), span }],
         promise({ k: "array", presence: "dense", readonly: false, element: binder, span })) }),
@@ -900,9 +900,9 @@ export function intrinsics(promise: (argument: TypeTerm) => TypeTerm, needed: Re
       const byteWriteFrame = viewBufferWriteFrame(1);
       return { typeParams: [], type: { k: "intersection", span, parts: [
         { ...fn([views, atom("number"), atom("number")], atom("number")),
-          effect: frameEffect(byteWriteFrame, { elementWrite: "assign", preservesPublic: true }) },
+          effect: frameEffect(byteWriteFrame, { elementWrite: "assign", preservesPublic: true, preservesPublicHeap: true }) },
         ...viewKinds.map(({ type, range, write }): TypeTerm => ({ ...fn([type, atom("number"), atom("number")], atom("number")),
-          effect: frameEffect(byteWriteFrame, { elementWrite: write, preservesPublic: true, pre: [...index,
+          effect: frameEffect(byteWriteFrame, { elementWrite: write, preservesPublic: true, preservesPublicHeap: true, pre: [...index,
             ...(range === null ? [] : [le([[value(3), -1]], -range[0]), le([[value(3), 1]], range[1])])] }) })),
       ] } };
     },
@@ -919,6 +919,8 @@ export function intrinsics(promise: (argument: TypeTerm) => TypeTerm, needed: Re
       const value = (slot: number): LinearTerm => ({ kind: "value", slot, path: [] });
       const le = (form: [LinearTerm, number][], bound: number): IndexFact => ({ linear: { fact: { le: { form, bound } } } });
       const boundedEffect = footprintEffect(emptyFootprint, {
+        preservesPublic: true,
+        preservesPublicHeap: true,
         pre: [
           { int: { slot: 2 } },
           { int: { slot: 3 } },
@@ -931,9 +933,10 @@ export function intrinsics(promise: (argument: TypeTerm) => TypeTerm, needed: Re
           le([[{ kind: "view", slot: 0, path: [] }, -1], [value(4), 1], [value(3), -1]], 0),
         ],
       });
+      const subarrayEmptyEffect = footprintEffect(emptyFootprint, { preservesPublic: true, preservesPublicHeap: true });
       const allViews: TypeTerm[] = [buffer, ...viewKinds.map(v => v.type), views];
       return { typeParams: [], type: { k: "intersection", span, parts: [
-        ...allViews.map((type): TypeTerm => ({ ...fn([type, optionalNumber, optionalNumber], type), effect: emptyEffect })),
+        ...allViews.map((type): TypeTerm => ({ ...fn([type, optionalNumber, optionalNumber], type), effect: subarrayEmptyEffect })),
         ...allViews.map((type): TypeTerm => ({ ...fn([type, atom("number"), atom("number")], type), effect: boundedEffect })),
       ] } };
     },
@@ -943,21 +946,21 @@ export function intrinsics(promise: (argument: TypeTerm) => TypeTerm, needed: Re
     // `fill` and `copyWithin` return the receiver (`returnsReceiver: true`).
     [byteFillName]: () => {
       const optionalNumber = either(atom("number"), atom("undefined"));
-      const eff = frameEffect(viewBufferWriteFrame(0), { elementWrite: "spines", returnsReceiver: true, preservesPublic: true });
+      const eff = frameEffect(viewBufferWriteFrame(0), { elementWrite: "spines", returnsReceiver: true, preservesPublic: true, preservesPublicHeap: true });
       const allViews: TypeTerm[] = [buffer, ...viewKinds.map(v => v.type), views];
       return { typeParams: [], type: { k: "intersection", span, parts: allViews.map((type): TypeTerm =>
         ({ k: "function", effect: eff, receiver: type, params: [atom("number"), optionalNumber, optionalNumber], rest: null, result: type, span })) } };
     },
     [byteCopyWithinName]: () => {
       const optionalNumber = either(atom("number"), atom("undefined"));
-      const eff = frameEffect(viewBufferWriteFrame(0), { elementWrite: "spines", returnsReceiver: true, preservesPublic: true });
+      const eff = frameEffect(viewBufferWriteFrame(0), { elementWrite: "spines", returnsReceiver: true, preservesPublic: true, preservesPublicHeap: true });
       const allViews: TypeTerm[] = [buffer, ...viewKinds.map(v => v.type), views];
       return { typeParams: [], type: { k: "intersection", span, parts: allViews.map((type): TypeTerm =>
         ({ k: "function", effect: eff, receiver: type, params: [atom("number"), atom("number"), optionalNumber], rest: null, result: type, span })) } };
     },
     [byteCopyName]: () => {
       const optionalNumber = either(atom("number"), atom("undefined"));
-      const eff = frameEffect(viewBufferWriteFrame(0), { elementWrite: "spines", preservesPublic: true });
+      const eff = frameEffect(viewBufferWriteFrame(0), { elementWrite: "spines", preservesPublic: true, preservesPublicHeap: true });
       return { typeParams: [], type: { k: "function", effect: eff, receiver: views,
         params: [views, optionalNumber], rest: null, result: atom("undefined"), span } };
     },

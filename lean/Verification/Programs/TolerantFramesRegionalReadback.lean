@@ -85,7 +85,7 @@ theorem regionalAt_nonhead_target {env : WalkEnv ι G I} {l t : Nat} {en : Enter
     regionalTableState done t ∈ done.regionIn[t]! := by
   unfold regionalAt at h
   extract_lets node c width st here sums ordinaryEv kHere cEv t0 F C Fs origins pushes outR outF outC outFs established targets n at h
-  repeat' (first | split at h | extract_lets at h)
+  repeat' (first | exact Except.noConfusion h | (extract_lets _ at h; exact Except.noConfusion h) | split at h | extract_lets at h)
   all_goals first | cases h | skip
   all_goals
     have hf := regionalFold_entries (fun t => env.isHead[t]!)
@@ -112,15 +112,11 @@ theorem regionalAt_nonhead_target {env : WalkEnv ι G I} {l t : Nat} {en : Enter
       ([(l, { here with cells := C, fields := Fs })], incoming) y hy
       (by simpa only [hyt] using hh) (by simpa only [hyt] using hb)
     simp_all only
-    rename_i hderiv x' at_ rin table ft hcheck
-    have hread : regionalTableState
-        { regionIn := rin, state := { here with cells := C, fields := Fs }, table, ft, cEv } t = established y.1 y.2 := by
-      simp only [regionalTableState, ArgumentPathTracking.atLabel, factsAt, fieldsAt]
-      dsimp only [table, ft]
-      rw [hf]
-      exact he
-    rw [hread]
-    exact hi
+    rename_i table ft _
+    simp only [regionalTableState, ArgumentPathTracking.atLabel, factsAt, fieldsAt]
+    dsimp only [table, ft]
+    rw [hf]
+    exact he.symm ▸ hi
 
 /-- Every head target reads exactly the supplied head state, including a self-edge. -/
 theorem regionalAt_head_target {env : WalkEnv ι G I} {l t : Nat} {en : Entered ι} {sd : StepDone ι G}
@@ -130,7 +126,7 @@ theorem regionalAt_head_target {env : WalkEnv ι G I} {l t : Nat} {en : Entered 
     regionalTableState done t = ((rg.heads[t]?).join).getD {} := by
   unfold regionalAt at h
   extract_lets node c width st here sums ordinaryEv kHere cEv t0 F C Fs origins pushes outR outF outC outFs established targets n at h
-  repeat' (first | split at h | extract_lets at h)
+  repeat' (first | exact Except.noConfusion h | (extract_lets _ at h; exact Except.noConfusion h) | split at h | extract_lets at h)
   all_goals first | cases h | skip
   all_goals
     have hf := regionalFold_entries (fun t => env.isHead[t]!)
@@ -179,7 +175,7 @@ theorem regionalAt_own_head {env : WalkEnv ι G I} {l : Nat} {en : Entered ι} {
   rw [hFs] at hfields
   unfold regionalAt at h
   extract_lets node c width st here sums ordinaryEv kHere cEv t0 F C Fs origins pushes outR outF outC outFs established targets n at h
-  repeat' (first | split at h | extract_lets at h)
+  repeat' (first | exact Except.noConfusion h | (extract_lets _ at h; exact Except.noConfusion h) | split at h | extract_lets at h)
   all_goals first | cases h | skip
   all_goals
     have hhere : here = ((rg.heads[l]?).join).getD {} := by

@@ -764,9 +764,10 @@ signatures stating that footprint. Its signatures state no footprint, promise
 or throw bound of their own, and take fixed actuals; `top` leaves the
 annotation as written. The declaration's unit is checked at the result this
 gives, so its returns establish the footprint. -/
-def resultWithFootprint (T : EquationStore.State) (ret : Json) (footprint : Footprints.Closed) :
+def resultWithFootprint (T : EquationStore.State) (ret : Json) (footprint : Footprints.Closed)
+    (resultPreservesPublicHeap : Bool := false) :
     Except String Json := do
-  if footprint = .top then return ret
+  if footprint = .top && !resultPreservesPublicHeap then return ret
   let refusal := "a returned function's footprint needs a result annotation of one function type \
     whose signatures state no effect and take fixed actuals"
   let .ok false := (ret.getObjValD "top").getBool? | throw refusal
@@ -779,9 +780,11 @@ def resultWithFootprint (T : EquationStore.State) (ret : Json) (footprint : Foot
   | [.arrs (s :: ss) []] =>
     let signature (a : Arrow (List Tree)) : Except String Json := do
       if !a.effect.admitsAll || !(a.effect.schema.exceptional.frame.classBound == .top && a.effect.schema.exceptional.ensures.isEmpty) || a.effect.promise.isSome then throw refusal
+      let eff : CallEffects.Effect := { (a.effect.withClasses footprint).throwUnbounded with
+        preservesPublicHeap := resultPreservesPublicHeap }
       return Json.mkObj [("a", toJson "function"), ("this", claim a.receiver),
         ("params", toJson (a.arguments.map claim)), ("result", claim a.result), ("construct", toJson "unknown"),
-        ("array", toJson "unknown"), ("effect", ← EffectJson.effectJson (a.effect.withClasses footprint).throwUnbounded)]
+        ("array", toJson "unknown"), ("effect", ← EffectJson.effectJson eff)]
     let plain ← signature s
     let others ← ss.mapM signature
     let atom := if others.isEmpty then plain else plain.setObjVal! "and" (toJson others)
@@ -811,7 +814,8 @@ def moduleArrow (g : Fragment.Fn) (footprint : Footprints.Closed := .top) (onThr
     (fresh : Bool := false) (regions : List Footprints.ArgumentSpineRegion := [])
     (retAlias : Option Nat := none) (spec : Option CallEffects.EffectSpec := none)
     (freshRegion : Bool := false) (freshObj : Bool := false)
-    (poly : Option CallEffects.PolyEffect := none) (preservesPublic : Bool := false) : Except String Json := do
+    (poly : Option CallEffects.PolyEffect := none) (preservesPublic : Bool := false)
+    (preservesPublicHeap : Bool := false) (freshArrFields : Bool := false) : Except String Json := do
   let top := Json.mkObj [("top", toJson true), ("atoms", toJson ([] : List Json))]
   let (receiver, params) := match g.params with
     | p :: ps => if p.name == "this" then (p.ty, ps) else (top, g.params)
@@ -845,14 +849,16 @@ def moduleArrow (g : Fragment.Fn) (footprint : Footprints.Closed := .top) (onThr
   let baseEff := CallEffects.Effect.ofStated footprint none onThrow fresh g.requires ensures regions spec
   let extraEns : List Parity.FormulaSchema :=
     (if freshRegion then [.operation (.freshRegion 0)] else []) ++
-    (if freshObj then [.operation (.freshObject 0)] else [])
-  let eff := if extraEns.isEmpty then { baseEff with poly, preservesPublic } else
+    (if freshObj then [.operation (.freshObject 0)] else []) ++
+    (if freshArrFields then [.operation (.freshArrFields 0)] else [])
+  let publicResult := preservesPublic && preservesPublicHeap && poly.isNone
+  let eff := if extraEns.isEmpty then { baseEff with poly, preservesPublic, publicResult, preservesPublicHeap } else
       { baseEff with exits := { baseEff.exits with
           normal := { baseEff.exits.normal with
-            ensures := baseEff.exits.normal.ensures ++ extraEns } }, poly, preservesPublic }
+            ensures := baseEff.exits.normal.ensures ++ extraEns } }, poly, preservesPublic, publicResult, preservesPublicHeap }
   let plain : List (String × Json) ←
-    if footprint = .top ∧ onThrow = false ∧ fresh = false ∧ freshRegion = false ∧ freshObj = false ∧ spec = none ∧
-        poly = none ∧ preservesPublic = false ∧ g.requires.isEmpty ∧ ensures.isEmpty ∧ regions = [] then pure [] else
+    if footprint = .top ∧ onThrow = false ∧ fresh = false ∧ freshRegion = false ∧ freshObj = false ∧ freshArrFields = false ∧ spec = none ∧
+        poly = none ∧ preservesPublic = false ∧ preservesPublicHeap = false ∧ g.requires.isEmpty ∧ ensures.isEmpty ∧ regions = [] then pure [] else
       pure [("effect", ← EffectJson.effectJson eff)]
   let extra := promised.map (fun (result, effect) => Json.mkObj (signature rest result effect)) ++
     if params.any (·.rest) then []

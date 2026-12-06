@@ -247,7 +247,8 @@ def Effect.withoutActuals (e : Effect) : Effect :=
     exits := e.exits.forgetActuals
     spec := none
     preservesPublic := false
-    publicResult := false }
+    publicResult := false
+    preservesPublicHeap := false }
 
 theorem Effect.withoutActuals_preservesClosedPublic (e : Effect) :
     e.withoutActuals.preservesClosedPublic = false := by
@@ -267,6 +268,10 @@ theorem Effect.withoutActuals_exitPost {e : Effect} {c : Completion} {r : Tm} {a
   ⟨Exits.forgetActuals_sound hp.1,
     (fun _ _ hsp => by simp [Effect.withoutActuals] at hsp),
     (fun _ h => by rw [Effect.withoutActuals_preservesClosedPublic] at h; cases h),
-    fun _ h => by simp [Effect.withoutActuals] at h⟩
+    (fun _ h => by simp [Effect.withoutActuals] at h),
+    (fun _ h => by simp [Effect.withoutActuals, Effect.preservesClosedPublicHeap] at h),
+    fun _ h => by
+      have hf := Effect.plainNewPush_false_of_preservesClosedPublic (Effect.withoutActuals_preservesClosedPublic e)
+      rw [hf] at h; cases h⟩
 
 end Verification.CallEffects

@@ -371,9 +371,9 @@ export const segmenterMarker = "intl:segmenter";
  * has none, converts a string by ToString, its own value, and allocates a
  * `Segments` over the segmenter and the string, running no code and writing
  * no location it did not allocate. `resolvedOptions` is not stated. */
-const freshPublicObjectEffect = footprintEffect(emptyFootprint, { freshObject: true, preservesPublic: true });
-const freshPublicElementEffect = footprintEffect(emptyFootprint, { freshObject: true, preservesPublic: true, publicResult: true });
-const emptyPublicEffect = footprintEffect(emptyFootprint, { preservesPublic: true });
+const freshPublicObjectEffect = footprintEffect(emptyFootprint, { freshObject: true, preservesPublic: true, preservesPublicHeap: true });
+const freshPublicElementEffect = footprintEffect(emptyFootprint, { freshObject: true, preservesPublic: true, publicResult: true, preservesPublicHeap: true });
+const emptyPublicEffect = footprintEffect(emptyFootprint, { preservesPublic: true, preservesPublicHeap: true });
 const segmenterIdentity = identity("Segmenter");
 export const segmenter: TypeTerm = named(segmenterIdentity);
 export const segmenterDefinition: TypeDefinition = definitionOf(segmenterIdentity,

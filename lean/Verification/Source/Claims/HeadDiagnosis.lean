@@ -95,7 +95,10 @@ def FilePlans.lackingAt (f : FilePlans) (fuel : Nat) (i : Nat) («given» : Opti
       let conditions := ProgramTyping.codeConditions q.entry
       if !conditions then refuse (.refused "its signature")
       else if !RequestJson.asyncAdmits q.async eff then refuse (.refused "an async footprint")
-      else
+      else match codeConfinement G rq eff with
+      | none => refuse (.refused "local confinement")
+      | some codeConf =>
+      let codeFramed := (codeConf.map (·.framedFull)).getD []
       let codeBound := ProgramTyping.codeBound q.entry
       let codePool := CertificateProducer.vocabularyFrom vocabBase rq.claims rq.inputs
       let codeGiven : GivenHeads _ := codeGivenAt (f.fr.unitId i) given rq.program.length ci
@@ -103,7 +106,7 @@ def FilePlans.lackingAt (f : FilePlans) (fuel : Nat) (i : Nat) («given» : Opti
           (runDigests r line s!"code {ci}" (boundText codeBound none)) (fun x => x.2.1.visited) fun _ =>
         SinglePass.run G I codePool fuel rq.program rq.claims rq.start rq.inputs q.entry.goal hints.requirements
         hints.cuts hints.candidates rq.entryIndices [] (e ++ rendered) (GraphCode.admits table) r.aliases
-        .ordinary sumsAnswers #[] 1000000000 codeBound codeGiven.implies codeGiven.args
+        .ordinary sumsAnswers #[] 1000000000 codeBound codeGiven.implies codeGiven.args (framed := codeFramed) (confinement := codeConf)
       ({ index := ci, outcome := o.asRefusal, answers := a, line := "" } : CodeRun _ _)
     let (codeRuns, table, sumsAnswers) := codesInOrder (·.1.entry) codeStep [] next r.codes.zipIdx
     if anyCodeFailed codeRuns then [] else
@@ -115,7 +118,7 @@ def FilePlans.lackingAt (f : FilePlans) (fuel : Nat) (i : Nat) («given» : Opti
         (SinglePass.combinedFramed confPoly (some gPoly)) true
     else
       lackingMain f fuel i given droppable layer name r pool (e ++ rendered) table sumsAnswers
-        (((proposeConfinement (f.fr.isInitialization i) G r.program r.claims r.start [] r.publicEntry (r.effectSpec.isSome && r.publicEntry.isSome) (if r.preservesPublic then some (r.inputs.length - r.siblings.length) else none) r.confinedEntry.modOwned).map (·.framedFull)).getD [])
+        (((proposeConfinement (f.fr.isInitialization i) G r.program r.claims r.start [] r.publicEntry (r.effectSpec.isSome && r.publicEntry.isSome) (preservesPublicTarget r) r.confinedEntry.modOwned (r.inputs.length - r.siblings.length) r.confinedEntry.modCells r.confinedEntry.modClosure).map (·.framedFull)).getD [])
   | _ => []
 
 /-- `lackingAt` at `layer := none` reusing a precomputed `MemberPrep`. -/
@@ -251,7 +254,7 @@ theorem lackingAtPrepared_eq {f g : FilePlans} {fuel i : Nat}
           (en.1 ++ (ExpressionClaims.renderKnownUsing (StoreView.graph Fg.store) (StoreView.images Fg.store)
             r₁.searchLabels (StoreView.valid r₁.types) r₁.nodePlans en.2).1)
           table sumsAnswers
-          (((proposeConfinement (frg.isInitialization i) (StoreView.graph Fg.store) r₁.program r₁.claims r₁.start [] r₁.publicEntry (r₁.effectSpec.isSome && r₁.publicEntry.isSome) (if r₁.preservesPublic then some (r₁.inputs.length - r₁.siblings.length) else none) r₁.confinedEntry.modOwned).map (·.framedFull)).getD []))
+          (((proposeConfinement (frg.isInitialization i) (StoreView.graph Fg.store) r₁.program r₁.claims r₁.start [] r₁.publicEntry (r₁.effectSpec.isSome && r₁.publicEntry.isSome) (preservesPublicTarget r₁) r₁.confinedEntry.modOwned (r₁.inputs.length - r₁.siblings.length) r₁.confinedEntry.modCells r₁.confinedEntry.modClosure).map (·.framedFull)).getD []))
     dsimp only
     rw [← hpcr, ← hpt, ← hps]
     apply codesInOrder_outcome_eq
@@ -262,8 +265,12 @@ theorem lackingAtPrepared_eq {f g : FilePlans} {fuel i : Nat}
     · exact ⟨rfl, fun h => by cases h⟩
     · split
       · exact ⟨rfl, fun h => by cases h⟩
-      · rw [codeGivenAt_eq hcodes]
-        cases ho : (SinglePass.run (StoreView.graph Fg.store) (StoreView.images Fg.store) _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _).1.asRefusal <;>
-          simp [outcomeIsAccepted]
+      · cases codeConfinement (StoreView.graph Fg.store) (q.asRequest r₁.toRequest) q.entry.row.effect with
+        | none => exact ⟨rfl, fun h => by cases h⟩
+        | some codeConf =>
+          dsimp only
+          rw [codeGivenAt_eq hcodes]
+          cases ho : (SinglePass.run (StoreView.graph Fg.store) (StoreView.images Fg.store) _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ (framed := (codeConf.map (·.framedFull)).getD []) (confinement := codeConf)).1.asRefusal <;>
+            simp [outcomeIsAccepted]
 
 end Verification.SourceClaimJson

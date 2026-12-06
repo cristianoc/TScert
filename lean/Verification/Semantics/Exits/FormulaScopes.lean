@@ -162,6 +162,9 @@ theorem OperationPostF.holds_scoped_congr {sc : Scope} {s s' : TwoState} (hs : s
   | freshRegion x =>
     simp only [OperationPostF.scoped, decide_eq_true_eq] at hq
     simp only [OperationPostF.Holds, ha x hq]
+  | freshArrFields x =>
+    simp only [OperationPostF.scoped, decide_eq_true_eq] at hq
+    simp only [OperationPostF.Holds, ha x hq]
   | freshBuffer x =>
     simp only [OperationPostF.scoped, decide_eq_true_eq] at hq
     simp only [OperationPostF.Holds, ha x hq]

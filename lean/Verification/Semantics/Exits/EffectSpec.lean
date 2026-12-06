@@ -93,6 +93,16 @@ def _root_.Verification.ModuleOwnership.PreservesClosedPublic {j m : Nat} (U : W
       Verification.ModuleOwnership.ClosedPublic V h' Cl' ∧
       Verification.ModuleOwnership.DirectIn Cl' ret
 
+/-- Unconditional preservation of closed public reachability across a call:
+for every closed public set `Cl` covering the entry state `(U, h)` (regardless
+of whether receiver or actuals lie in `Cl`), there is an extending closed
+public set `Cl'` (`∀ l, Cl l → Cl' l`) covering the exit state `(V, h')`. -/
+def _root_.Verification.ModuleOwnership.PreservesClosedPublicHeap {j m : Nat}
+    (U : WorldT j) (h : Heap) (V : WorldT m) (h' : Heap) : Prop :=
+  ∀ Cl : Nat → Prop, Verification.ModuleOwnership.ClosedPublic U h Cl →
+    ∃ Cl' : Nat → Prop, (∀ l, Cl l → Cl' l) ∧
+      Verification.ModuleOwnership.ClosedPublic V h' Cl'
+
 @[simp] theorem _root_.Verification.isFieldLoc_trunc {k j} (h : j ≤ k) (W : WorldT k) (l : Nat) :
     isFieldLoc (trunc j h W) l = isFieldLoc W l := by
   simp [isFieldLoc]

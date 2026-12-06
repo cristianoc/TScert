@@ -2467,7 +2467,7 @@ theorem regionDisjointAt_sound {n k₀ : Nat} {W : WorldT n} {W₀ : WorldT k₀
       (conf.at node).freshFields (conf.at node).holders (conf.at node).publicSlots R₁ R₂ = true)
     {l : Nat} (hlt : l < h.length) (hm₁ : R₁.mem (CallEffects.WorldPreds.ofWorld W) ρ h l = true) :
     R₂.mem (CallEffects.WorldPreds.ofWorld W) ρ h l = false := by
-  obtain ⟨Priv, hbd, hcl, hof, hoa, -, hhl⟩ := hconf
+  obtain ⟨Priv, hbd, hcl, hof, hoa, -, hhl, -⟩ := hconf
   have hpub_mem : ∀ R l', (match effectRegionRoot R with | some x => (conf.at node).publicSlots.contains x | none => false) = true →
       R.mem (CallEffects.WorldPreds.ofWorld W) ρ h l' = true → ModuleOwnership.OldPublic W₀ h₀ l' := by
     intro R l' hp hRm
@@ -5430,7 +5430,7 @@ def proposeClosureTable {ι : Type} (P : Program) (claims : List (PointClaim ι)
 def proposeEntryLinks {ι : Type} [DecidableEq ι] (G : NormalGraph ι)
     (P : Program) (claims : List (PointClaim ι))
     (start : Nat) (ce : EffectSpecCheck.ConfinedEntry := {})
-    (conf : LocalConfinement.Table := ⟨#[], [], [], [], none, [], [], none, [], []⟩) : EntryLinkTable := Id.run do
+    (conf : LocalConfinement.Table := ⟨#[], [], [], [], none, [], [], none, [], [], [], [], [], false⟩) : EntryLinkTable := Id.run do
   let n := P.length
   let nodes := P.toArray
   let cls := claims.toArray
@@ -5758,7 +5758,7 @@ every non-callback node of `(P, claims)`. -/
 def proposeOwnSpec {ι : Type} [DecidableEq ι] (G : NormalGraph ι) (P : Program)
     (claims : List (PointClaim ι)) (start : Nat) (pe : CallEffects.PolyEffect)
     (receiverless : Bool) (ce : EffectSpecCheck.ConfinedEntry := {})
-    (conf : LocalConfinement.Table := ⟨#[], [], [], [], none, [], [], none, [], []⟩)
+    (conf : LocalConfinement.Table := ⟨#[], [], [], [], none, [], [], none, [], [], [], [], [], false⟩)
     (extraSpecs : List (Nat × List CallEffects.EffectSpec) := []) : CallEffects.EffectSpec := Id.run do
   let links := proposeEntryLinks G P claims start ce conf
   let cbEntrySlots : List Nat := pe.callbacks.map fun c =>
@@ -5850,7 +5850,7 @@ def proposeOwnConfined {ι : Type} [DecidableEq ι] (G : NormalGraph ι) (P : Pr
     (claims : List (PointClaim ι)) (start : Nat) (pe : CallEffects.PolyEffect)
     (receiverless : Bool) (nParams : Nat) (nEntry : Nat)
     (ce : EffectSpecCheck.ConfinedEntry := {})
-    (conf : LocalConfinement.Table := ⟨#[], [], [], [], none, [], [], none, [], []⟩)
+    (conf : LocalConfinement.Table := ⟨#[], [], [], [], none, [], [], none, [], [], [], [], [], false⟩)
     (extraSpecs : List (Nat × List CallEffects.EffectSpec) := []) : Bool := Id.run do
   if !pe.own.hasModState && pe.own.dflt == .keep then
     return true

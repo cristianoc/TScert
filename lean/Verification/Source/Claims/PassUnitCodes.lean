@@ -36,7 +36,13 @@ def CodeRunAccepted (G : NormalGraph ι) (I : InstanceImageCheck G) (r : SourceR
     c.inputs = codeFrame q.entry.arity q.entry.row q.entry.captures q.entry.spine ∧ c.goal = q.entry.goal ∧ c.assertions = (codeHintsAt r ci).requirements ∧
     c.entryIndices = GraphCode.codeEntryIndices q.entry ∧ c.codes = GraphCode.admits table ∧
     c.passChecker = .ordinary ∧ c.answers = a ∧ c.bound = codeBound q.entry ∧ c.ensures = [] ∧
-    c.entrySeparation = {} ∧ c.regional = none ∧ c.effectSpec = none ∧ c.confinement = none ∧
+    c.entrySeparation = {} ∧ c.regional = none ∧ c.effectSpec = none ∧
+    Verification.TolerantFrames.Target.publicEntryOf c.confinement = none ∧
+    Verification.TolerantFrames.Target.modClosureOf c.confinement = [] ∧
+    (q.entry.row.effect.preservesPublicHeap = true →
+      Verification.TolerantFrames.Target.preservesPublicOf c.confinement = some (0, false) ∧
+      Verification.TolerantFrames.Target.modConfinedOf c.confinement = [] ∧
+      Verification.TolerantFrames.Target.modCellsOf c.confinement = []) ∧
     c.freshCodes = [] ∧ c.Accepts a'
 
 /-- The code requests `rest` (with their positions) accepted in order, each
@@ -70,8 +76,9 @@ inductive PolyCodeRunAccepted (G : NormalGraph ι) (I : InstanceImageCheck G)
       c.bound = none →
       c.ensures = [] →
       c.regional = none →
-      specOf c.effectSpec = some (codeSpec, false, false, false, {}) →
+      specOf c.effectSpec = some (codeSpec, false, false, false, false, {}) →
       Verification.TolerantFrames.Target.publicEntryOf c.confinement = none →
+      Verification.TolerantFrames.Target.modClosureOf c.confinement = [] →
       c.freshCodes = [] →
       c.Accepts a' →
       PolyCodeRunAccepted G I codes pce a a'
@@ -137,8 +144,9 @@ def FreshCodeRunAccepted (G : NormalGraph ι) (I : InstanceImageCheck G)
     c.bound = none ∧
     c.ensures = [] ∧
     c.regional = none ∧
-    specOf c.effectSpec = some (EffectSpecCheck.captureFieldsSpec ce, false, false, false, {}) ∧
+    specOf c.effectSpec = some (EffectSpecCheck.captureFieldsSpec ce, false, false, false, false, {}) ∧
     Verification.TolerantFrames.Target.publicEntryOf c.confinement = none ∧
+    Verification.TolerantFrames.Target.modClosureOf c.confinement = [] ∧
     c.freshCodes = [] ∧
     c.Accepts a'
 
@@ -191,13 +199,15 @@ heap's growth. Shared by code requests (`codeSpec_of_clauses`), module rows
 theorem codeRun_of_clauses {G : NormalGraph ι} {c : CodeEntry ι}
     {inputs : List (Ty ι)} {sep : HeapSeparation.Separation}
     {indices : List HeapKnowledge.IndexAtom} {goal : ControlFlow.Goal ι}
-    {comp : ComponentTag}
+    {comp : ComponentTag} {mcl : List Nat}
     (hsafeG : ∀ η n W h ρ, EntryHolds (reassign G η) inputs sep indices ρ n W h →
+      (∀ i ∈ mcl, ModuleOwnership.ConfinedClosure h.length W (ρ i)) →
       (∀ node ∈ GraphCode.program c.exprs c.conts, RefsOk W node.expression) → (∀ i, RefsOk W (ρ i)) →
       SafeGraph (excOf (reassign G η)) (GraphCode.program c.exprs c.conts)
         (GoalHolds (reassign G η) goal (goal.argument ρ)) n W h (.at c.start ρ))
     (hboundG : ∀ Φ Ψ fresh, codeRunBound c = some (⟨Φ, Ψ⟩, fresh) → ∀ η n W h L d,
       EntryHolds (reassign G η) inputs sep indices (envOf L d) n W h →
+      (∀ i ∈ mcl, ModuleOwnership.ConfinedClosure h.length W (envOf L d i)) →
       RefsOk W (.goto c.exprs c.conts c.start L d comp) →
       (∀ v ∈ L, isVal v = true) → isVal d = true →
       HeapObservations.SafePostExc (excOf (reassign G η))
@@ -206,6 +216,7 @@ theorem codeRun_of_clauses {G : NormalGraph ι} {c : CodeEntry ι}
         (fun h' => Ψ ≠ .top → Ψ.Holds h h') n W h (.goto c.exprs c.conts c.start L d comp)) :
     ∀ η n W heap L d,
       EntryHolds (reassign G η) inputs sep indices (envOf L d) n W heap →
+      (∀ i ∈ mcl, ModuleOwnership.ConfinedClosure heap.length W (envOf L d i)) →
       RefsOk W (.goto c.exprs c.conts c.start L d comp) →
       (∀ v ∈ L, isVal v = true) → isVal d = true →
       HeapObservations.SafePostExc (excOf (reassign G η))
@@ -214,8 +225,8 @@ theorem codeRun_of_clauses {G : NormalGraph ι} {c : CodeEntry ι}
           (c.row.effect.schema.normal.freshResult = true → Footprints.FreshAt heap.length v))
         (fun h' => (exitBounds c.row.effect).exceptional.Holds heap h') n W heap
         (.goto c.exprs c.conts c.start L d comp) := by
-  intro η n W heap L d hentry href hvalues hd
-  have hgraph := hsafeG η n W heap (envOf L d) hentry (GraphCode.program_refs (GraphCode.goto_refs href).1)
+  intro η n W heap L d hentry hmcl href hvalues hd
+  have hgraph := hsafeG η n W heap (envOf L d) hentry hmcl (GraphCode.program_refs (GraphCode.goto_refs href).1)
     (GraphCode.goto_refs href).2
   have hsafe : Safe (excOf (reassign G η)) (GoalHolds (reassign G η) goal (goal.argument (envOf L d)))
       n W heap (.goto c.exprs c.conts c.start L d comp) :=
@@ -245,7 +256,7 @@ theorem codeRun_of_clauses {G : NormalGraph ι} {c : CodeEntry ι}
           cases hfr : c.row.effect.schema.normal.freshResult <;> cases hal : c.exprs.all Purity.pureTerm <;> simp_all
         simp only [codeRunBound, runBounds, h1, h2, Bool.false_or]
         rfl
-      have hb := hboundG _ _ _ hbound η n W heap L d hentry href hvalues hd
+      have hb := hboundG _ _ _ hbound η n W heap L d hentry hmcl href hvalues hd
       refine HeapObservations.SafePostExc.weaken (fun h' v hq => hq.1) (fun h' hq => ?_)
         (SafePostExc.grow (b := heap.length) (Nat.le_refl _) hb)
       -- A throw within the exceptional bound, or, where that is `⊤`, by
@@ -275,7 +286,14 @@ theorem codeSpec_of_clauses {G : NormalGraph ι} {c : CodeEntry ι}
       HeapObservations.SafePostExc (excOf (reassign G η))
         (GoalHolds (reassign G η) c.goal (c.goal.argument (envOf L d)))
         (fun h' v => Φ.Holds h h' ∧ (fresh = true → Footprints.FreshAt h.length v))
-        (fun h' => Ψ ≠ .top → Ψ.Holds h h') n W h (.goto c.exprs c.conts c.start L d comp)) :
+        (fun h' => Ψ ≠ .top → Ψ.Holds h h') n W h (.goto c.exprs c.conts c.start L d comp))
+    (hpubHG : c.row.effect.preservesPublicHeap = true → ∀ η n W h L d comp,
+      EntryHolds (reassign G η) (codeFrame c.arity c.row c.captures c.spine) {} (GraphCode.codeEntryIndices c)
+        (envOf L d) n W h → RefsOk W (.goto c.exprs c.conts c.start L d comp) →
+      HeapObservations.SafePostExcV (excOf (reassign G η))
+        (GoalHolds (reassign G η) c.goal (c.goal.argument (envOf L d)))
+        (fun _ V h' _ => ModuleOwnership.PreservesClosedPublicHeap W h V h')
+        (fun _ _ _ _ => True) n W h (.goto c.exprs c.conts c.start L d comp)) :
     ∀ η, c.Spec (reassign G η) := by
   intro η
   obtain ⟨harity, hbelow, _hreq, hpoly, hx, hfr⟩ := codeConditions_spec hcond
@@ -285,16 +303,21 @@ theorem codeSpec_of_clauses {G : NormalGraph ι} {c : CodeEntry ι}
     unfold codeObligations at ho'
     split at ho' <;> cases ho'
     rfl
-  refine ⟨harity, hbelow, hpoly, fun hs => ⟨allocStable_of_established hx (hfr hs), framesAtLocation_spec_none (hfr hs), framesAtLocation_preservesClosedPublic_false hx (hfr hs)⟩, ?_⟩
+  refine ⟨harity, hbelow, hpoly, fun hs => ⟨allocStable_of_established hx (hfr hs), framesAtLocation_spec_none (hfr hs), framesAtLocation_preservesClosedPublic_false hx (hfr hs), framesAtLocation_preservesClosedPublicHeap_false (hfr hs)⟩, ?_⟩
   intro n W heap L comp he hw hh href hvalues hpre r args _hframe
+  have hentry : EntryHolds (reassign G η) (codeFrame c.arity c.row c.captures c.spine) {} (GraphCode.codeEntryIndices c)
+      (envOf L .nul) n W heap :=
+    ⟨he, HeapSeparation.empty_holds _, GraphCode.codeEntryIndices_holds hpre, hw, hh⟩
   have hrun := codeRun_of_clauses (c := c) (inputs := codeFrame c.arity c.row c.captures c.spine)
-    (sep := {}) (indices := GraphCode.codeEntryIndices c) (goal := c.goal) (comp := comp) hsafeG
-    (fun Φ Ψ fresh hb η n W h L d => hboundG Φ Ψ fresh (by rw [codeBound_eq hcond]; exact hb) η n W h L d comp)
-    η n W heap L .nul ⟨he, HeapSeparation.empty_holds _, GraphCode.codeEntryIndices_holds hpre, hw, hh⟩
-    href hvalues rfl
+    (sep := {}) (indices := GraphCode.codeEntryIndices c) (goal := c.goal) (comp := comp) (mcl := [])
+    (fun η n W h ρ he _ hP hρ => hsafeG η n W h ρ he hP hρ)
+    (fun Φ Ψ fresh hb η n W h L d he _ => hboundG Φ Ψ fresh (by rw [codeBound_eq hcond]; exact hb) η n W h L d comp he)
+    η n W heap L .nul hentry (fun _ hi => by cases hi) href hvalues rfl
   rw [code_goal] at hrun
   rw [← hof] at hrun
-  exact codeObligations_sound ho hw hh hrun
+  exact codeObligations_sound ho hw hh hrun fun hpph => by
+    have hp := hpubHG hpph η n W heap L .nul comp hentry href
+    rwa [code_goal] at hp
 
 /-- **A code whose run guarantees its graph meets its signature** (proved):
 a code meeting its conditions, whose graph is guaranteed at every assignment
@@ -304,14 +327,23 @@ graph code at its signature at every assignment. The pass's counterpart of
 conditions, in place of the certificate check. -/
 theorem codeSpec_of_guarantee {G : NormalGraph ι} {c : CodeEntry ι}
     {assertions : List (Nat × HeapKnowledge.Knowledge)}
+    {pp : Option (Nat × Bool)} {mc mcells : List Nat}
     (hcond : codeConditions c = true)
+    (hpp : c.row.effect.preservesPublicHeap = true → pp = some (0, false) ∧ mc = [] ∧ mcells = [])
     (hg : GraphGuarantee G (fun _ => True) (GraphCode.program c.exprs c.conts) c.start c.goal
       (codeFrame c.arity c.row c.captures c.spine) {} (GraphCode.codeEntryIndices c) assertions
-      (codeBound c) [] none none none) :
+      (codeBound c) [] none none none pp mc mcells []) :
     ∀ η, c.Spec (reassign G η) :=
   codeSpec_of_clauses hcond
-    (fun η n W h ρ he hP hρ => hg.safe η trivial n W h ρ he trivial hP hρ)
-    (fun _ _ _ hb η n W h L d comp he hgo hvals hd => hg.bounded _ _ _ hb c.exprs c.conts rfl η trivial n W h L d comp he trivial hgo hvals hd)
+    (fun η n W h ρ he hP hρ => hg.safe η trivial n W h ρ he trivial (fun _ hi => by cases hi) hP hρ)
+    (fun _ _ _ hb η n W h L d comp he hgo hvals hd => hg.bounded _ _ _ hb c.exprs c.conts rfl η trivial n W h L d comp he trivial (fun _ hi => by cases hi) hgo hvals hd)
+    (fun hpph η n W h L d comp he hgo => by
+      obtain ⟨rfl, rfl, rfl⟩ := hpp hpph
+      have hrun := hg.preservesPub 0 false rfl c.exprs c.conts rfl η trivial n W h L d comp he trivial
+        (fun _ hi => by cases hi) (fun _ hi => by cases hi) (fun _ hi => by cases hi) hgo
+      exact HeapObservations.SafePostExcV.weaken
+        (fun _ _ _ _ hq Cl₀ hcl₀ => let ⟨Cl', hs, hc, _⟩ := hq Cl₀ hcl₀ (fun _ hi => by omega); ⟨Cl', hs, hc⟩)
+        (fun _ _ _ _ _ => trivial) hrun)
 
 end
 
@@ -344,7 +376,7 @@ theorem codesAccepted_keeps {G : NormalGraph ι} {I : InstanceImageCheck G} {r :
   | _, [], a, a', h => by
     simp only [CodesAccepted] at h; subst h; exact fun _ hs => hs
   | table, (q, ci) :: rest, a, a', h => by
-    obtain ⟨a₁, ⟨_, _, c, -, -, -, -, -, -, -, -, -, hans, -, -, -, -, -, -, -, ⟨counts, trace, hres⟩, -⟩, hrest⟩ := h
+    obtain ⟨a₁, ⟨_, _, c, -, -, -, -, -, -, -, -, -, hans, -, -, -, -, -, -, -, -, -, ⟨counts, trace, hres⟩, -⟩, hrest⟩ := h
     intro s hs
     have h1 := hkeep G I c s (hans ▸ hs)
     rw [hres] at h1
@@ -366,7 +398,7 @@ theorem codesAccepted_sound {G : NormalGraph ι} {I : InstanceImageCheck G} {r :
       ProgramCertificates.CodesSound G (GraphCode.admits (table ++ rest.map (·.1.entry)))
   | table, [], a, a', _, _, ht => by simpa using ht
   | table, (q, ci) :: rest, a, a', h, hsub, ht => by
-    obtain ⟨a₁, ⟨hcond, -, c, hP, -, hst, hin, hgoal, has, hidx, hcodes, hchk, hans, hbd, hens, hsep, hreg, hsp, hcf, hfc_nil, hacc⟩,
+    obtain ⟨a₁, ⟨hcond, -, c, hP, -, hst, hin, hgoal, has, hidx, hcodes, hchk, hans, hbd, hens, hsep, hreg, hsp, hpubNone, hmclosNone, hpubH, hfc_nil, hacc⟩,
       hrest⟩ := h
     have hsums : ProgramCertificates.SummariesSound G I a₁.summaries.toList :=
       summariesSound_sub (fun s hs => hsub s (codesAccepted_keeps hkeep hrest s hs)) hfinal
@@ -374,8 +406,8 @@ theorem codesAccepted_sound {G : NormalGraph ι} {I : InstanceImageCheck G} {r :
     have hfc_s : EffectSpecCheck.FreshCodesSound G c.freshCodes := by rw [hfc_nil]; intro _ hx; cases hx
     have hg := hrun G I c a₁ _ hacc hscope (hcodes ▸ ht) hfc_s hsums
       (fun _ _ _ h => by rw [hreg] at h; cases h)
-    rw [hP, hgoal, hst, hin, hsep, hidx, hbd, hens, hreg, hsp, hcf] at hg
-    have hspec := codeSpec_of_guarantee hcond hg
+    rw [hP, hgoal, hst, hin, hsep, hidx, hbd, hens, hreg, hsp, hpubNone, hmclosNone] at hg
+    have hspec := codeSpec_of_guarantee hcond hpubH hg
     have := codesAccepted_sound hrun hkeep hfinal hrest hsub (codesSound_snoc ht hspec)
     simpa [List.append_assoc] using this
 
@@ -389,12 +421,12 @@ theorem codesAccepted_guarantees {G : NormalGraph ι} {I : InstanceImageCheck G}
     ∀ {table rest a a'}, CodesAccepted G I r table rest a a' →
       (∀ s ∈ a'.summaries.toList, s ∈ final) →
       ProgramCertificates.CodesSound G (GraphCode.admits table) →
-      ∀ p ∈ rest, GraphGuarantee G (fun _ => True) (GraphCode.program p.1.entry.exprs p.1.entry.conts)
+      ∀ p ∈ rest, ∃ pp mc mcells, GraphGuarantee G (fun _ => True) (GraphCode.program p.1.entry.exprs p.1.entry.conts)
         p.1.entry.start p.1.entry.goal (codeFrame p.1.entry.arity p.1.entry.row p.1.entry.captures p.1.entry.spine)
-        {} (GraphCode.codeEntryIndices p.1.entry) (codeHintsAt r p.2).requirements (codeBound p.1.entry) [] none none none
+        {} (GraphCode.codeEntryIndices p.1.entry) (codeHintsAt r p.2).requirements (codeBound p.1.entry) [] none none none pp mc mcells []
   | _, [], _, _, _, _, _ => fun _ hp => nomatch hp
   | table, (q, ci) :: rest, a, a', h, hsub, ht => by
-    obtain ⟨a₁, ⟨hcond, -, c, hP, -, hst, hin, hgoal, has, hidx, hcodes, hchk, hans, hbd, hens, hsep, hreg, hsp, hcf, hfc_nil, hacc⟩,
+    obtain ⟨a₁, ⟨hcond, -, c, hP, -, hst, hin, hgoal, has, hidx, hcodes, hchk, hans, hbd, hens, hsep, hreg, hsp, hpubNone, hmclosNone, hpubH, hfc_nil, hacc⟩,
       hrest⟩ := h
     have hsums : ProgramCertificates.SummariesSound G I a₁.summaries.toList :=
       summariesSound_sub (fun s hs => hsub s (codesAccepted_keeps hkeep hrest s hs)) hfinal
@@ -402,11 +434,11 @@ theorem codesAccepted_guarantees {G : NormalGraph ι} {I : InstanceImageCheck G}
     have hfc_s : EffectSpecCheck.FreshCodesSound G c.freshCodes := by rw [hfc_nil]; intro _ hx; cases hx
     have hg := hrun G I c a₁ _ hacc hscope (hcodes ▸ ht) hfc_s hsums
       (fun _ _ _ h => by rw [hreg] at h; cases h)
-    rw [hP, hgoal, hst, hin, hsep, hidx, hbd, hens, hreg, hsp, has, hcf] at hg
+    rw [hP, hgoal, hst, hin, hsep, hidx, hbd, hens, hreg, hsp, has, hpubNone, hmclosNone] at hg
     intro p hp
     rcases List.mem_cons.mp hp with rfl | hp
-    · exact hg
-    · exact codesAccepted_guarantees hrun hkeep hfinal hrest hsub (codesSound_snoc ht (codeSpec_of_guarantee hcond hg)) p hp
+    · exact ⟨_, _, _, hg⟩
+    · exact codesAccepted_guarantees hrun hkeep hfinal hrest hsub (codesSound_snoc ht (codeSpec_of_guarantee hcond hpubH hg)) p hp
 
 /-- The polymorphic inline code runs keep the read summaries they start from. -/
 theorem polyCodesAccepted_keeps {G : NormalGraph ι} {I : InstanceImageCheck G}
@@ -418,7 +450,7 @@ theorem polyCodesAccepted_keeps {G : NormalGraph ι} {I : InstanceImageCheck G}
     intro s hs
     have h1 : s ∈ a₁.summaries.toList := by
       cases hrun with
-      | closed _ c _ _ _ _ _ _ _ _ _ _ _ _ _ hans _ _ _ _ _ _ hacc =>
+      | closed _ c _ _ _ _ _ _ _ _ _ _ _ _ _ hans _ _ _ _ _ _ _ hacc =>
         obtain ⟨⟨_, _, hres⟩, _, _⟩ := hacc
         have h := hkeep G I c s (hans ▸ hs)
         rwa [hres] at h
@@ -482,13 +514,13 @@ theorem polyCodesAccepted_sound {G : NormalGraph ι} {I : InstanceImageCheck G}
     rcases List.mem_cons.mp hp with heq | hp
     · subst p
       cases hone with
-      | closed codeSpec c hsp harity hpre hprom hkind hP hst hin hgoal hidx hsep hcd hchk _ hbd hens hreg hspec hpub hfc_nil hacc =>
+      | closed codeSpec c hsp harity hpre hprom hkind hP hst hin hgoal hidx hsep hcd hchk _ hbd hens hreg hspec hpub hmclos hfc_nil hacc =>
         refine ⟨hsp, ?_⟩
         rw [hkind]
         have hfc_s : EffectSpecCheck.FreshCodesSound G c.freshCodes := by rw [hfc_nil]; intro _ hx; cases hx
         have hg := hrun G I c a₁ (fun _ => True) hacc (hchk ▸ .ordinary) (hcd ▸ ht) hfc_s hsums
           (fun _ _ _ h => by rw [hreg] at h; cases h)
-        rw [hP, hst, hin, hgoal, hsep, hidx, hbd, hens, hreg, hspec, hpub] at hg
+        rw [hP, hst, hin, hgoal, hsep, hidx, hbd, hens, hreg, hspec, hpub, hmclos] at hg
         intro η m V h r_cb args_cb caps self comp hadm hok hr_v ha_v hc_v hs_v hsc_self hge_ref hr_t ha_t hclen hc_t hentryF
         have hcaps_ok : EnvOk (reassign G η) pce.entry.captures (envOf (caps ++ [self]) .nul) m V :=
           caps_envOk hclen hsc_self hc_t
@@ -509,9 +541,9 @@ theorem polyCodesAccepted_sound {G : NormalGraph ι} {I : InstanceImageCheck G}
             {} (GraphCode.codeEntryIndices pce.entry ++ pce.entryFacts)
             (envOf (r_cb :: CallArguments.parameters pce.entry.arity args_cb ++ (caps ++ [self])) .nul) m V h :=
           ⟨henv, HeapSeparation.empty_holds _, hidx_both, hadm, hok⟩
-        have hsp_run := hg.specd codeSpec false false false {} rfl pce.entry.exprs pce.entry.conts rfl η trivial
+        have hsp_run := hg.specd codeSpec false false false false {} rfl pce.entry.exprs pce.entry.conts rfl η trivial
           m V h (r_cb :: CallArguments.parameters pce.entry.arity args_cb ++ (caps ++ [self])) .nul comp
-          hentry trivial (EffectSpecCheck.ConfinedEntry.holdsAlways_empty h V _) hge_ref
+          hentry trivial (EffectSpecCheck.ConfinedEntry.holdsAlways_empty h V _) (fun _ hi => by cases hi) hge_ref
         rw [code_goal, CallEffects.Effect.result_none hprom] at hsp_run
         exact HeapObservations.SafePostExcV.consequence_below'
           (fun _ _ _ _ hu => hu) (fun _ _ _ _ hu => hu)
@@ -712,7 +744,7 @@ theorem freshCodesAccepted_keeps {G : NormalGraph ι} {I : InstanceImageCheck G}
   | [], a, a', h => by simp only [FreshCodesAccepted] at h; subst h; exact fun _ hs => hs
   | ce :: rest, a, a', ⟨a₁, hrun, hrest⟩ => by
     intro s hs
-    obtain ⟨c, -, -, -, -, -, -, -, -, -, -, -, hans, -, -, -, -, -, -, hacc⟩ := hrun
+    obtain ⟨c, -, -, -, -, -, -, -, -, -, -, -, hans, -, -, -, -, -, -, -, hacc⟩ := hrun
     obtain ⟨⟨counts, trace, hres⟩, -⟩ := hacc
     have h1 := hkeep G I c s (hans ▸ hs)
     rw [hres] at h1
@@ -736,11 +768,11 @@ theorem freshCodesAccepted_sound {G : NormalGraph ι} {I : InstanceImageCheck G}
     intro p hp
     rcases List.mem_cons.mp hp with heq | hp
     · subst p
-      obtain ⟨c, hsp, harity, hpre, hP, hst, hin, hgoal, hidx, hsep, hcd, hchk, _, hbd, hens, hreg, hspec, hpub, hfc_nil, hacc⟩ := hone
+      obtain ⟨c, hsp, harity, hpre, hP, hst, hin, hgoal, hidx, hsep, hcd, hchk, _, hbd, hens, hreg, hspec, hpub, hmclos, hfc_nil, hacc⟩ := hone
       have hfc_s : EffectSpecCheck.FreshCodesSound G c.freshCodes := by rw [hfc_nil]; intro _ hx; cases hx
       have hg := hrun G I c a₁ (fun _ => True) hacc (hchk ▸ .ordinary) (hcd ▸ ht) hfc_s hsums
         (fun _ _ _ h => by rw [hreg] at h; cases h)
-      rw [hP, hst, hin, hgoal, hsep, hidx, hbd, hens, hreg, hspec, hpub] at hg
+      rw [hP, hst, hin, hgoal, hsep, hidx, hbd, hens, hreg, hspec, hpub, hmclos] at hg
       refine ⟨hsp, harity, hpre, ?_⟩
       intro η m V h r_cb args_cb caps self comp hadm hok hr_v ha_v hc_v hs_v hsc_self hge_ref hr_t ha_t hclen hc_t
       have hcaps_ok : EnvOk (reassign G η) ce.captures (envOf (caps ++ [self]) .nul) m V :=
@@ -753,10 +785,10 @@ theorem freshCodesAccepted_sound {G : NormalGraph ι} {I : InstanceImageCheck G}
           {} (GraphCode.codeEntryIndices ce)
           (envOf (r_cb :: CallArguments.parameters ce.arity args_cb ++ (caps ++ [self])) .nul) m V h :=
         ⟨henv, HeapSeparation.empty_holds _, codeEntryIndices_empty_holds hsp hpre, hadm, hok⟩
-      have hsp_run := hg.specd (EffectSpecCheck.captureFieldsSpec ce) false false false {} rfl
+      have hsp_run := hg.specd (EffectSpecCheck.captureFieldsSpec ce) false false false false {} rfl
         ce.exprs ce.conts rfl η trivial m V h
         (r_cb :: CallArguments.parameters ce.arity args_cb ++ (caps ++ [self])) .nul comp
-        hentry trivial (EffectSpecCheck.ConfinedEntry.holdsAlways_empty h V _) hge_ref
+        hentry trivial (EffectSpecCheck.ConfinedEntry.holdsAlways_empty h V _) (fun _ hi => by cases hi) hge_ref
       exact HeapObservations.SafePostExcV.consequence_below'
         (fun _ _ _ _ _ => trivial) (fun _ _ _ _ _ => trivial)
         (fun _ _ _ _ _ hq => hq.1) (fun _ _ _ _ _ _ => trivial)

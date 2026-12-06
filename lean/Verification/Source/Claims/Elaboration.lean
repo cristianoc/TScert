@@ -40,14 +40,16 @@ def importedSignatures (T : EquationStore.State) (U : List Tree) :
 the function's stated/closed exits (closed footprint, throw flag, fresh flag
 and any stated argument regions) together with its returned function's closed
 footprint. -/
-abbrev QualifiedEffect := EffectJson.StatedEffect × Footprints.Closed
+abbrev QualifiedEffect := EffectJson.StatedEffect × Footprints.Closed × Bool
 
 def QualifiedEffect.ofClosed (fp : Footprints.Closed) (onThrow : Bool)
     (ret : Footprints.Closed := .top) (retAlias : Option Nat := none) (fresh : Bool := false)
     (spec : Option CallEffects.EffectSpec := none) (freshRegion : Bool := false)
     (freshObj : Bool := false)
-    (poly : Option CallEffects.PolyEffect := none) (preservesPublic : Bool := false) : QualifiedEffect :=
-  (⟨fp, onThrow, fresh, [], retAlias, spec, freshRegion, freshObj, poly, preservesPublic⟩, ret)
+    (poly : Option CallEffects.PolyEffect := none) (preservesPublic : Bool := false)
+    (preservesPublicHeap : Bool := false) (resultPreservesPublicHeap : Bool := false)
+    (freshArrFields : Bool := false) : QualifiedEffect :=
+  (⟨fp, onThrow, fresh, [], retAlias, spec, freshRegion, freshObj, freshArrFields, poly, preservesPublic, preservesPublicHeap⟩, ret, resultPreservesPublicHeap)
 
 /-- The entry effect a module function publishes, matching `ordinarySlots`. -/
 def publishedEffect (f : Fragment.Fn) (c : Function Tree) : QualifiedEffect :=
@@ -55,14 +57,14 @@ def publishedEffect (f : Fragment.Fn) (c : Function Tree) : QualifiedEffect :=
     c.poly <|> f.basePolyEffect
   let stated : EffectJson.StatedEffect := match f.stated with
     | some s =>
-      if polyOpt.isSome then ⟨.top, false, false, [], c.returnAlias, none, false, false, polyOpt, false⟩
-      else if s.spec.isSome then ⟨s.closed, s.onThrow, false, [], c.returnAlias, s.spec, s.freshRegion || c.freshRegion, s.freshObj || c.freshObj, none, s.preservesPublic || c.preservesPublic⟩
-      else if !s.regions.isEmpty then ⟨s.closed, s.onThrow, false, s.regions, c.returnAlias, none, false, false, none, s.preservesPublic || c.preservesPublic⟩
-      else ⟨c.footprint, c.onThrow, s.fresh || c.fresh, [], c.returnAlias, none, s.freshRegion || c.freshRegion, s.freshObj || c.freshObj, none, s.preservesPublic || c.preservesPublic⟩
+      if polyOpt.isSome then ⟨.top, false, false, [], c.returnAlias, none, false, false, false, polyOpt, false, false⟩
+      else if s.spec.isSome then ⟨c.footprint, c.onThrow, false, [], c.returnAlias, s.spec, s.freshRegion || c.freshRegion, s.freshObj || c.freshObj, s.freshArrFields || c.freshArrFields, none, s.preservesPublic || c.preservesPublic, s.preservesPublicHeap || c.preservesPublicHeap⟩
+      else if !s.regions.isEmpty then ⟨s.closed, s.onThrow, false, s.regions, c.returnAlias, none, false, false, false, none, s.preservesPublic || c.preservesPublic, s.preservesPublicHeap || c.preservesPublicHeap⟩
+      else ⟨c.footprint, c.onThrow, s.fresh || c.fresh, [], c.returnAlias, none, s.freshRegion || c.freshRegion, s.freshObj || c.freshObj, s.freshArrFields || c.freshArrFields, none, s.preservesPublic || c.preservesPublic, s.preservesPublicHeap || c.preservesPublicHeap⟩
     | none =>
-      if polyOpt.isSome then ⟨.top, false, false, [], c.returnAlias, none, false, false, polyOpt, false⟩
-      else ⟨c.footprint, c.onThrow, c.fresh, [], c.returnAlias, none, c.freshRegion, c.freshObj, none, c.preservesPublic⟩
-  (stated, c.resultFootprint)
+      if polyOpt.isSome then ⟨.top, false, false, [], c.returnAlias, none, false, false, false, polyOpt, false, false⟩
+      else ⟨c.footprint, c.onThrow, c.fresh, [], c.returnAlias, none, c.freshRegion, c.freshObj, c.freshArrFields, none, c.preservesPublic, c.preservesPublicHeap⟩
+  (stated, c.resultFootprint, c.resultPreservesPublicHeap)
 
 /-- An import a certified unit stands for, read as the unit's module reads
 the unit (`moduleArrow`): its declared signature, `U`'s one call signature,
@@ -71,7 +73,7 @@ stated argument regions), its returned function's signature with the
 footprint the unit proposes for it, and its extension discarding further
 actuals, which the unit's code does. -/
 def importedArrow (T : EquationStore.State) (U : List Tree) (q : QualifiedEffect) : Except String Json := do
-  let (s, result) := q
+  let (s, result, retPph) := q
   let (a, guard) ← importedSignatures T U
   if a.effect.promise.isSome then throw "a certified import's plain signature states no promise"
   -- (a receiver the declaration states is its `this` parameter, as the
@@ -79,9 +81,9 @@ def importedArrow (T : EquationStore.State) (U : List Tree) (q : QualifiedEffect
   let receiver : List Fragment.Param := if PositiveRules.expand (SourceTypes.graph T) a.receiver == [.top] then []
     else [⟨"this", graphClaim a.receiver, false⟩]
   let params : List Fragment.Param := receiver ++ a.arguments.zipIdx.map fun (A, i) => ⟨s!"p{i}", graphClaim A, false⟩
-  let ret ← resultWithFootprint T (graphClaim a.result) result
+  let ret ← resultWithFootprint T (graphClaim a.result) result retPph
   moduleArrow ⟨"", (0, 0), params, ret, [], false, guard, false, none, a.effect.pre, a.effect.schema.normal.facts, [], [], []⟩
-    s.closed s.onThrow s.fresh s.regions s.retAlias s.spec s.freshRegion s.freshObj s.poly s.preservesPublic
+    s.closed s.onThrow s.fresh s.regions s.retAlias s.spec s.freshRegion s.freshObj s.poly s.preservesPublic s.preservesPublicHeap s.freshArrFields
 
 /-- Whether a declaration's module is one with a body, whose functions a
 module check certifies: a source file, not a declaration file. -/
@@ -386,7 +388,9 @@ def ordinarySlots (d : Document EquationStore.State Tree) (ordinary : List Fragm
     m.insert g.name (g :: m.getD g.name [])) {}
   let claimOf (g : Fragment.Fn) := claims.get? (g.name, g.namePos)
   let returning (g : Fragment.Fn) : Except String Fragment.Fn := do
-    return { g with ret := ← resultWithFootprint d.types g.ret (((claimOf g).map (·.resultFootprint)).getD .top) }
+    let ret ← resultWithFootprint d.types g.ret (((claimOf g).map (·.resultFootprint)).getD .top)
+      (((claimOf g).map (·.resultPreservesPublicHeap)).getD false)
+    return { g with ret }
   -- A statement with spine regions is certified by its unit's regional
   -- check (`regionalResult`): the slot states it.
   let slotOf (u : Fragment.Fn) : Except String Json := do
@@ -401,23 +405,30 @@ def ordinarySlots (d : Document EquationStore.State Tree) (ordinary : List Fragm
     match u.stated with
     | some s =>
       let preservesPublic := s.preservesPublic || (c.map (·.preservesPublic)).getD false
+      let preservesPublicHeap := s.preservesPublicHeap || (c.map (·.preservesPublicHeap)).getD false
       if s.spec.isSome then
+        let fp := (c.map (·.footprint)).getD s.closed
+        let ot := (c.map (·.onThrow)).getD s.onThrow
         let freshRegion := s.freshRegion || (c.map (·.freshRegion)).getD false
         let freshObj := s.freshObj || (c.map (·.freshObj)).getD false
-        moduleArrow r s.closed s.onThrow false [] retAlias s.spec freshRegion freshObj none preservesPublic
+        let freshArrFields := s.freshArrFields || (c.map (·.freshArrFields)).getD false
+        moduleArrow r fp ot false [] retAlias s.spec freshRegion freshObj none preservesPublic preservesPublicHeap freshArrFields
       else if !s.regions.isEmpty then
-        moduleArrow r s.closed s.onThrow false s.regions retAlias none false false none preservesPublic
+        moduleArrow r s.closed s.onThrow false s.regions retAlias none false false none preservesPublic preservesPublicHeap false
       else
         let fresh := s.fresh || (c.map (·.fresh)).getD false
         let freshRegion := s.freshRegion || (c.map (·.freshRegion)).getD false
         let freshObj := s.freshObj || (c.map (·.freshObj)).getD false
-        moduleArrow r ((c.map (·.footprint)).getD .top) ((c.map (·.onThrow)).getD false) fresh [] retAlias none freshRegion freshObj none preservesPublic
+        let freshArrFields := s.freshArrFields || (c.map (·.freshArrFields)).getD false
+        moduleArrow r ((c.map (·.footprint)).getD .top) ((c.map (·.onThrow)).getD false) fresh [] retAlias none freshRegion freshObj none preservesPublic preservesPublicHeap freshArrFields
     | none =>
       let fresh := (c.map (·.fresh)).getD false
       let freshRegion := (c.map (·.freshRegion)).getD false
       let freshObj := (c.map (·.freshObj)).getD false
+      let freshArrFields := (c.map (·.freshArrFields)).getD false
       let preservesPublic := (c.map (·.preservesPublic)).getD false
-      moduleArrow r ((c.map (·.footprint)).getD .top) ((c.map (·.onThrow)).getD false) fresh [] retAlias none freshRegion freshObj none preservesPublic
+      let preservesPublicHeap := (c.map (·.preservesPublicHeap)).getD false
+      moduleArrow r ((c.map (·.footprint)).getD .top) ((c.map (·.onThrow)).getD false) fresh [] retAlias none freshRegion freshObj none preservesPublic preservesPublicHeap freshArrFields
   names.filterMap fun name => do
     let units := overloads.getD name []
     let g ← units.head?
@@ -564,7 +575,7 @@ def fileFrontFrom (ast : Json) (prepared : Thunk (Except String Prepared))
         throw "the module initialization's binders are not its generic classes'"
       -- Nothing calls the initialization unit with a receiver.
       pure [(⟨"", span, [], undefinedType, init, false, none, false, none, [], [], [], [], []⟩, binders,
-        ⟨"", span, [], .labels [Labels.undef], c.entries, c.expressions, c.contracts, .top, false, .top, none, false, false, false, none, false, c.arrows⟩)]
+        ⟨"", span, [], .labels [Labels.undef], c.entries, c.expressions, c.contracts, .top, false, .top, false, none, false, false, false, false, none, false, false, c.arrows⟩)]
   -- Initialization order is the initialization unit's own obligation.
   let initOrder := if initUnit.isEmpty then none else match checkInitializationOrder d.types all init with
     | .ok () => none
@@ -577,7 +588,7 @@ def fileFrontFrom (ast : Json) (prepared : Thunk (Except String Prepared))
   return Front.indexed ⟨ast, d, functionJsons, init, generics, unitBinders, initBinders, classNames, freshConstructors,
     moduleFunctions, moduleConstants, classSelves, units, qualified.map (·.1), initOrder,
     SourceElaboration.ownedModuleCells init (all.map (·.1.body)) omitted,
-    ModuleConfinement.classifyModule init (all.map (·.1)) omitted exported,
+    ModuleConfinement.classifyModule init (all.map (·.1)) omitted exported false (ModuleConfinement.importedConfinedFactories ast),
     #[], #[], imported, values, fun _ => none, [], .initialization⟩
 
 def fileFront (ast claims : Json) (fileKey : String)
