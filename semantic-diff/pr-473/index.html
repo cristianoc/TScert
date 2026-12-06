@@ -92,8 +92,8 @@ var { font-style:italic } .m-op { color:#2c4f7c; font-style:normal } .m-con { co
 .verdict { font-weight:600 } .verdict.ok { color:var(--ok) } .verdict.principled { color:var(--principled) } .verdict.gap { color:var(--gap) }
 ul.effect .pipeline { color:var(--muted) } ul.effect .now.unsound { color:#b3261e; font-weight:600 }
 a { color:var(--accent) } :focus-visible { outline:2px solid var(--accent); outline-offset:2px }
-@media (max-width:520px) { dl.facts { grid-template-columns:minmax(0,1fr) } .card > header { flex-direction:column } }</style></head><body><main><header><h1>Commit Records</h1><p class="lede">1 commit, rendered from their records.</p></header>
-<section><h2>Branches</h2><ul class="summary"><li><a href="#g-pr-473"><code>14c273b6d8de4b816a6e18c377eb182210fad091..pr-473</code></a><ul><li>1 commit, units 5 verified</li><li>changes: 1 Semantics, 2 Check, 3 Proposal, 1 Docs</li><li>parts: <span class="chip strong">lean-semantics</span> <span class="chip">lean-rules</span> <span class="chip">lean-proofs</span> <span class="chip strong">wire</span> <span class="chip strong">trust</span> <span class="chip">docs</span> <span class="chip">tests</span> <span class="chip">tools</span></li><li>new trust: <span class="trust">native contracts stating `preservesPublic`, `publicResult` or `freshObject`, each listed in SOURCE-CONTRACTS.md</span></li><li>wire: call effects carry <code>preservesPublic</code> and <code>publicResult</code></li></ul></li></ul></section>
+@media (max-width:520px) { dl.facts { grid-template-columns:minmax(0,1fr) } .card > header { flex-direction:column } }</style></head><body><main><header><h1>Commit Records</h1><p class="lede">2 commits, rendered from their records.</p></header>
+<section><h2>Branches</h2><ul class="summary"><li><a href="#g-pr-473"><code>14c273b6d8de4b816a6e18c377eb182210fad091..pr-473</code></a><ul><li>2 commits, units 12 verified</li><li>changes: 2 Semantics, 3 Check, 4 Proposal, 2 Docs</li><li>parts: <span class="chip strong">lean-semantics</span> <span class="chip">lean-rules</span> <span class="chip">lean-proofs</span> <span class="chip strong">wire</span> <span class="chip strong">trust</span> <span class="chip">docs</span> <span class="chip">tests</span> <span class="chip">tools</span></li><li>new trust: <span class="trust">native contracts stating `preservesPublic`, `publicResult` or `freshObject`, each listed in SOURCE-CONTRACTS.md</span></li><li>new trust: <span class="trust">native contracts stating `preservesPublicHeap` (including `%ByteSubarray%` and `%RegExp:Σ%`), each listed in SOURCE-CONTRACTS.md</span></li><li>wire: call effects carry <code>preservesPublic</code> and <code>publicResult</code></li><li>wire: call effects carry <code>preservesPublicHeap</code> and <code>freshArrFields</code></li></ul></li></ul></section>
 <h2 id="g-pr-473"><code>14c273b6d8de4b816a6e18c377eb182210fad091..pr-473</code></h2><article class="card" id="c-2cc228cc1"><header><div><div class="sha">2cc228cc1 · Cristiano Calcagno · Dec 05, 06:30</div><h3>Prove fresh, public and module-confined framing for Pretext; fix PR #469 CI</h3></div><span class="pill ok">verified</span></header>
 <div class="units"><span>prepare.ts#alignSingleExtras</span><span>rich-inline.ts#adjustRichAdvances</span><span>rich-inline.ts#materializeRichInlineLineRange</span><span>gecko-line-breaks.ts#getGeckoLineBreaks</span><span>analysis.ts#analyzeCore</span></div>
 <h4 class="change">Why</h4><div class="prose"><p>Under the proved verifier, Pretext functions lost caller facts across calls that the paper's prototype keeps by its axiom <code>paperKeptFactsSurvive</code>. Three examples: - prepare.ts alignSingleExtras and rich-inline.ts adjustRichAdvances: &quot;footprint at node 12 / 7&quot;. - rich-inline.ts materializeRichInlineLineRange: the lengths of <code>sourceStarts</code> and <code>unitsTable</code> were dropped across <code>getGraphemeStart</code>. - gecko-line-breaks.ts getGeckoLineBreaks: <code>splitAndInitTextRun</code> refused <code>path(g, [&quot;isClusterStart&quot;], &quot;[]&quot;)</code> on a fresh typed-array view. Each needs one of three facts: a fresh array or view is never module-confined; a callee that keeps the heap's public part closed keeps a caller's public values public; a write to a confined array leaves every non-confined spine unchanged. The verifier had no certified form of any of them. Separately, PR #469's CI failed four checks: the builtin-model-push gap regexes, the importer-edit store control (an added export changed every importer unit's input), installed-cli / nullish-alias, and blocker-next-presence-snapshot.</p></div>
@@ -377,5 +377,188 @@ a { color:var(--accent) } :focus-visible { outline:2px solid var(--accent); outl
  tools/regexp.mts                                   |   21 +-
  tools/type-graph.mts                               |  146 +-
  tools/type-term.mts                                |  199 +-</pre></details>
+</article>
+<article class="card" id="c-1b7dc39d3"><header><div><div class="sha">1b7dc39d3 · Cristiano Calcagno · Dec 06, 02:24</div><h3>Certify public-heap preservation, fresh array fields, and inert-arg specs</h3></div><span class="pill ok">verified</span></header>
+<div class="units"><span>measurement.ts#getSegmentFit</span><span>prepare.ts#measureAnalysisInto</span><span>prepare.ts#measureAnalysis</span><span>layout.ts#prepareInternal</span><span>layout.ts#prepare</span><span>layout.ts#prepareWithSegments</span><span>rich-inline.ts#createLine</span></div>
+<h4 class="change">Why</h4><div class="prose"><p>After commit 2cc228cc1, 14 of 410 Pretext units still failed under the proved verifier: - measurement.ts#getSegmentFit and prepare.ts#measureAnalysisInto lost caller no-confined knowledge across calls (<code>measureFitAdvances</code>, <code>getFontMeasurement</code>) that keep the closed public heap without promising a public return value. - prepare.ts#measureAnalysisInto lost <code>freshArrFields</code> across <code>widths[base + i] = ...</code> (<code>elemWrite</code> with array-spine <code>grow</code>), and prepare.ts#measureAnalysis lost <code>purePrefix</code> across <code>extendZeros</code> and path-carrying <code>outLinks</code> at <code>callFitsSpec</code>. - layout.ts (<code>prepareInternal</code>, <code>prepare</code>, <code>prepareWithSegments</code>) lost <code>segments.length === 0</code> across <code>analyzeText</code> when the optional 6th parameter <code>paragraph</code> was omitted (<code>null</code> / <code>undefined</code>), causing <code>EffectSpec.renameM</code> to widen the default change to <code>any</code>. - rich-inline.ts#createLine exceeded 60 s under proved <code>SinglePass</code>. This commit resolves 12 of those 14 units, bringing Pretext to 408/410 (11/12 files at 100%, including measurement.ts 71/71, prepare.ts 47/47, and layout.ts 19/19).</p></div>
+<h4 class="change"><span class="act added">added</span>Semantics <span class="target">call effects: <code>preservesPublicHeap</code>, <code>freshArrFields</code></span></h4><div class="rules"><div class="formulas"><div class="row"><span><span class="m-text">A call effect may state <code class="m-code">preservesPublicHeap</code> independently of</span></span></div><div class="row"><span><code class="m-code">preservesPublic</code><span class="m-rel">:</span> <span class="m-text">whatever the receiver and arguments, the call</span></span></div><div class="row"><span><span class="m-text">keeps every closed public heap partition closed</span> (<code class="m-code"><span class="tk-t">PreservesClosedPublicHeap</span></code>),</span></div><div class="row"><span><span class="m-text">and a returned closure may state it via</span> <code class="m-code">resultPreservesPublicHeap</code>.</span></div><div class="row"><span><span class="m-text">An effect may also state</span> <code class="m-code">freshArrFields</code> (<code class="m-code"><span class="tk-t">FreshArrFieldsAt</span></code>)<span class="m-rel">:</span> <span class="m-con">every</span></span></div><div class="row"><span><span class="m-text">own-field array reachable from the returned object is freshly allocated</span>.</span></div><div class="row"><span><code class="m-code"><span class="tk-t">PromiseCalls</span>.callerSpec</code> <span class="m-text">drops <code class="m-code"><span class="tk-t">EffectSpec</span></code> entries whose root slot is</span></span></div><div class="row"><span><span class="m-text">an inert literal or omitted optional argument</span> (<code class="m-code">actualIsInert_sound</code>,</span></div><div class="row"><span><code class="m-code">dropInertSpecEntries_holds</code>) <span class="m-text">before rebasing, avoiding conservative</span></span></div><div class="row"><span><span class="m-text">default widening</span>.</span></div></div></div>
+<h4 class="change"><span class="act added">added</span>Check <span class="target">effect spec check: own-field preservation and path rebasing</span></h4><div class="prose"><p><code>EffectSpecCheck.stepCheck</code> preserves <code>freshArrFields</code> across in-spec <code>.elemWrite</code> steps (<code>freshArrFieldsAt_of_within_noFields</code>), preserves <code>purePrefix</code> over own fields and cells across calls whose spec keeps own fields (<code>specStepKeepsOwnFields</code>), and rebases path-carrying links (<code>specStablePath</code>, <code>rebaseSpecPath</code>, <code>bnd_rebaseSpecPath_le</code>). <code>SinglePass.regionalAt</code> distinguishes loop-head edge refusals (<code>spine regions edge at node</code>) from step refusals so <code>tryRegionalSpec</code> falls back to <code>EffectSpecCheck</code> only on step refusals.</p></div>
+<h4 class="change"><span class="act modified">modified</span>Proposal <span class="target">public-entry seeding and heap-only preservation</span></h4><div class="versions"><figure><figcaption>Before</figcaption><div class="prose"><p><code>PassProposals</code> proposed <code>preservesPublic</code> only with <code>publicEntry</code> when <code>effectSpec.isNone</code> and skipped <code>preservesPublicHeap</code> for inert-returning unannotated functions.</p></div></figure><figure><figcaption>After</figcaption><div class="prose"><p><code>PassProposals</code> seeds <code>pubForNc</code> from <code>r.publicEntry &lt;|&gt; some r.confinedEntry.allSlots</code>, checks <code>preservesPublicHeap</code> for inert-returning functions outside <code>keepAll</code>, and <code>SourceRequests</code> enables <code>publicEntry</code> whenever <code>r.preservesPublic</code> holds.</p></div></figure></div>
+<h4 class="change"><span class="act added">added</span>Docs <span class="target">SOURCE-CONTRACTS.md, ANNOTATIONS.md</span></h4><div class="prose"><p>Documented <code>preservesPublicHeap</code> (including <code>%ByteSubarray%</code> and <code>%RegExp:Σ%</code>) in SOURCE-CONTRACTS.md and updated ANNOTATIONS.md for <code>Effects&lt;P, T&gt;</code> typed-array and default-parameter handling.</p></div>
+<h4 class="change">Effect</h4><ul class="effect"><li><details><summary><code>effects-typed-array</code> <span class="kind positive">positive</span> <span class="was">verified</span> <span class="arrow">→</span> <span class="now">verified</span> <span class="why">typed-array writes under Effects</span></summary><pre class="code"><span class="tk-c">// Positive: buffer-scoped `TypedArray` writes under closed `Effects&lt;P, T&gt;`</span>
+<span class="tk-c">// (fresh local `Int32Array`/`Uint8Array`, module-confined lazy `Int32Array`,</span>
+<span class="tk-c">// parameter `&quot;a[*]&quot;` and `@stable` field `&quot;g.isClusterStart[#]&quot;`, plus a</span>
+<span class="tk-c">// closure-classified module RegExp factory).</span>
+
+<span class="tk-k">type</span> <span class="tk-t">ClusterGrid</span> = {
+  <span class="tk-c">/** @stable */</span> <span class="tk-k">readonly</span> isClusterStart: <span class="tk-t">Uint8Array</span>;
+};
+
+<span class="tk-k">let</span> sharedBuf: <span class="tk-t">Int32Array</span> | <span class="tk-k">null</span> = <span class="tk-k">null</span>;
+
+<span class="tk-k">function</span> lazyRegExp(source: string, flags: string): () =&gt; <span class="tk-t">RegExp</span> {
+  <span class="tk-k">let</span> built: <span class="tk-t">RegExp</span> | <span class="tk-k">null</span> = <span class="tk-k">null</span>;
+  <span class="tk-k">return</span> () =&gt; (built ??= <span class="tk-k">new</span> <span class="tk-t">RegExp</span>(source, flags));
+}
+
+<span class="tk-k">const</span> wordRe = lazyRegExp(<span class="tk-s">&quot;^[a-z]$&quot;</span>, <span class="tk-s">&quot;&quot;</span>);
+
+<span class="tk-c">/**
+ * @requires safeInteger(n) &amp;&amp; 0 &lt; n
+ */</span>
+<span class="tk-k">export</span> <span class="tk-k">function</span> fillFreshLocalViews(n: number): <span class="tk-t">Effects</span>&lt;{}, number&gt; {
+  <span class="tk-k">const</span> ints = <span class="tk-k">new</span> <span class="tk-t">Int32Array</span>(n);
+  <span class="tk-k">const</span> bytes = <span class="tk-k">new</span> <span class="tk-t">Uint8Array</span>(n);
+  ints[<span class="tk-n">0</span>] = <span class="tk-n">7</span>;
+  bytes[<span class="tk-n">0</span>] = <span class="tk-n">1</span>;
+  <span class="tk-k">return</span> ints[<span class="tk-n">0</span>]! + bytes[<span class="tk-n">0</span>]!;
+}
+
+<span class="tk-c">/**
+ * @requires safeInteger(n) &amp;&amp; 0 &lt; n
+ */</span>
+<span class="tk-k">export</span> <span class="tk-k">function</span> writeConfinedLazyView(n: number): <span class="tk-t">Effects</span>&lt;{ <span class="tk-s">&quot;@state&quot;</span>: <span class="tk-s">&quot;any&quot;</span> }, number&gt; {
+  <span class="tk-k">if</span> (sharedBuf === <span class="tk-k">null</span> || sharedBuf.length &lt; n) sharedBuf = <span class="tk-k">new</span> <span class="tk-t">Int32Array</span>(n);
+  sharedBuf[<span class="tk-n">0</span>] = <span class="tk-n">42</span>;
+  <span class="tk-k">return</span> sharedBuf[<span class="tk-n">0</span>]!;
+}
+
+<span class="tk-k">export</span> <span class="tk-k">function</span> testLazyWordRe(ch: string): <span class="tk-t">Effects</span>&lt;{ <span class="tk-s">&quot;@state&quot;</span>: <span class="tk-s">&quot;any&quot;</span> }, boolean&gt; {
+  <span class="tk-k">return</span> wordRe().test(ch);
+}
+
+<span class="tk-c">/**
+ * @requires 0 &lt; a.length
+ */</span>
+<span class="tk-k">export</span> <span class="tk-k">function</span> markViewParam(a: <span class="tk-t">Int32Array</span>): <span class="tk-t">Effects</span>&lt;{ <span class="tk-s">&quot;a[*]&quot;</span>: <span class="tk-s">&quot;grow&quot;</span> }, <span class="tk-k">void</span>&gt; {
+  a[<span class="tk-n">0</span>] = <span class="tk-n">99</span>;
+}
+
+<span class="tk-c">/**
+ * @requires 0 &lt; g.isClusterStart.length
+ */</span>
+<span class="tk-k">export</span> <span class="tk-k">function</span> markClusterField(
+  g: <span class="tk-t">ClusterGrid</span>,
+): <span class="tk-t">Effects</span>&lt;{ <span class="tk-s">&quot;g.isClusterStart[*]&quot;</span>: <span class="tk-s">&quot;grow&quot;</span>; <span class="tk-s">&quot;g.isClusterStart[#]&quot;</span>: <span class="tk-s">&quot;any&quot;</span> }, <span class="tk-k">void</span>&gt; {
+  g.isClusterStart[<span class="tk-n">0</span>] = <span class="tk-n">1</span>;
+}
+
+<span class="tk-c">/**
+ * @requires 0 &lt; a.length &amp;&amp; 0 &lt; strs.length
+ */</span>
+<span class="tk-k">export</span> <span class="tk-k">function</span> callerFreshLocalPreserved(a: <span class="tk-t">Int32Array</span>, strs: string[]): number {
+  <span class="tk-k">const</span> local: number[] = [<span class="tk-n">0</span>];
+  markViewParam(a);
+  <span class="tk-k">return</span> strs[local.length - <span class="tk-n">1</span>]!.length;
+}</pre></details></li><li><details><summary><code>invalid-effects-typed-array-subarray-empty</code> <span class="kind negative">negative</span> <span class="was">refused</span> <span class="arrow">→</span> <span class="now">refused</span> <span class="why">subarray aliasing refused under empty Effects</span></summary><pre class="code"><span class="tk-c">// Negative: writing through `a.subarray(0, 1)` mutates the caller's backing</span>
+<span class="tk-c">// `ArrayBuffer` and violates `Effects&lt;{}, void&gt;`.</span>
+
+<span class="tk-c">/**
+ * @requires 0 &lt; a.length
+ */</span>
+<span class="tk-k">export</span> <span class="tk-k">function</span> mutateSubarray(a: <span class="tk-t">Int32Array</span>): <span class="tk-t">Effects</span>&lt;{}, <span class="tk-k">void</span>&gt; {
+  <span class="tk-k">const</span> s = a.subarray(<span class="tk-n">0</span>, <span class="tk-n">1</span>);
+  s[<span class="tk-n">0</span>] = <span class="tk-n">1</span>;
+}</pre></details></li><li><details><summary><code>invalid-effects-typed-array-subarray-alias</code> <span class="kind negative">negative</span> <span class="was">refused</span> <span class="arrow">→</span> <span class="now">refused</span> <span class="why">subarray aliasing refused under disjoint buffer Effects</span></summary><pre class="code"><span class="tk-c">// Negative: `b = a.subarray(0, 4)` shares `a`'s backing `ArrayBuffer`.</span>
+<span class="tk-c">// Calling `mutateView(a)` with `Effects&lt;{ &quot;a[*]&quot;: &quot;grow&quot; }, void&gt;` overwrites</span>
+<span class="tk-c">// `b[0]` with 99, so indexing `strs[b[0]]` is out of bounds and throws at runtime.</span>
+
+<span class="tk-k">function</span> mutateView(a: <span class="tk-t">Int32Array</span>): <span class="tk-t">Effects</span>&lt;{ <span class="tk-s">&quot;a[*]&quot;</span>: <span class="tk-s">&quot;grow&quot;</span> }, <span class="tk-k">void</span>&gt; {
+  <span class="tk-k">if</span> (a.length &gt; <span class="tk-n">0</span>) a[<span class="tk-n">0</span>] = <span class="tk-n">99</span>;
+}
+
+<span class="tk-c">/**
+ * @requires 4 &lt;= a.length &amp;&amp; 1 &lt;= strs.length
+ */</span>
+<span class="tk-k">export</span> <span class="tk-k">function</span> subarrayAliasUnsafe(a: <span class="tk-t">Int32Array</span>, strs: string[]): number {
+  <span class="tk-k">const</span> b = a.subarray(<span class="tk-n">0</span>, <span class="tk-n">4</span>);
+  b[<span class="tk-n">0</span>] = <span class="tk-n">0</span>;
+  mutateView(a);
+  <span class="tk-k">const</span> idx = b[<span class="tk-n">0</span>]!;
+  <span class="tk-k">return</span> strs[idx]!.length;
+}</pre></details></li></ul>
+<h4 class="change">Soundness</h4><div class="prose"><p>Zero <code>sorry</code>, zero project axioms, zero warnings (both axiom checks). <code>mode8Accepted_sound</code> and its premise are unchanged; every new effect flag (<code>preservesPublicHeap</code>, <code>freshArrFields</code>) and inert-argument drop is proved sound in Lean before any caller consumes it.</p></div>
+<h4 class="change">Gap</h4><div class="prose"><p>Two units in <code>rich-inline.ts</code> remain (37/39): <code>prepareRichInline@12753</code> (needs <code>clearMeasurementCaches</code> -&gt; <code>getPreparationLanguage</code> to certify <code>preservesPublicHeap</code> so <code>itemSegments</code> stays in <code>noConfined</code>) and <code>measureAtomicItem@75253</code> (needs <code>ownData.segmentFlags</code> length retained across <code>stepPreparedLineGeometryFromStart</code>).</p></div>
+<h4 class="change">Validation</h4><div class="prose"><p>Pretext, solo under ambient <code>Effects</code> (<code>tools/resolvable.d.ts</code>) at the default 60 s step limit (copy outside repo; <code>dev/paper-rules/pretext/</code> untouched): checked 4/4 (1 s), graphemes 5/5 (7 s), line-text 6/6 (10 s), han-kerning 26/26 (9 s), analysis 43/43 (22 s), line-breaks 98/98 (5 s), gecko-line-breaks 34/34 (6 s), measurement 71/71 (13 s), prepare 47/47 (105 s), line-break 18/18 (101 s), layout 19/19 (28 s), rich-inline 37/39 (96 s) — 408/410 units (99.5%, 11/12 files at 100%).</p></div>
+<dl class="facts"><dt>Parts</dt><dd><span class="chip strong">lean-semantics</span> <span class="chip">lean-rules</span> <span class="chip">lean-proofs</span> <span class="chip strong">wire</span> <span class="chip strong">trust</span> <span class="chip">docs</span> <span class="chip">tests</span> <span class="chip">tools</span></dd><dt>Lean</dt><dd>EffectSpecCheck.freshArrFieldsAt_of_within_noFields · EffectSpecCheck.rebaseSpecPath · EffectSpecCheck.bnd_rebaseSpecPath_le · PromiseCalls.dropInertSpecEntries_holds · LocalConfinement.noConfinedPostNOpt · SinglePass.regionalAt · PassProposals.interface · SourceClaimJson.tryRegionalSpec</dd><dt>Wire</dt><dd>call effects carry <code>preservesPublicHeap</code> and <code>freshArrFields</code></dd><dt>Trust</dt><dd><span class="trust">native contracts stating `preservesPublicHeap` (including `%ByteSubarray%` and `%RegExp:Σ%`), each listed in SOURCE-CONTRACTS.md</span></dd><dt>Tests</dt><dd><span class="test plain">./test-all.sh (27 suites, 182 controls); node pipeline/run-cases.mts effects-typed-array (3/3); dev/paper-rules.mts</span> <span class="test neg">-check (both sets); make census SHALLOW=1 on touched tools/ functions (16/16 verified, 100.0%)</span></dd></dl>
+<details><summary>79 files changed, 7670 insertions(+), 2107 deletions(-)</summary><pre class="code"> docs/ANNOTATIONS.md                                |   13 +-
+ docs/SOURCE-CONTRACTS.md                           |   47 +-
+ .../Paper/TolerantFrames/ParityDerivations.lean    |    2 +
+ lean/Verification/Programs/CodeConditions.lean     |  208 +-
+ lean/Verification/Programs/EffectSpecCheck.lean    | 2029 ++++++++---
+ .../Verification/Programs/HeapExpressionRules.lean |   18 +
+ lean/Verification/Programs/LocalConfinement.lean   | 3505 +++++++++++++++++---
+ lean/Verification/Programs/ModuleConfinement.lean  |   38 +-
+ lean/Verification/Programs/Parametricity.lean      |    6 +
+ lean/Verification/Programs/PolyCalls.lean          |    8 +-
+ lean/Verification/Programs/PromiseCalls.lean       |  190 +-
+ lean/Verification/Programs/ScopedCallbacks.lean    |    4 +-
+ lean/Verification/Programs/SinglePass.lean         |   57 +-
+ .../Programs/TolerantFramesComposeYields.lean      |   30 +-
+ .../Programs/TolerantFramesConfined.lean           |  543 ++-
+ .../Programs/TolerantFramesDriverSettle.lean       |    2 +-
+ .../Programs/TolerantFramesExitsYield.lean         |    7 +-
+ .../Programs/TolerantFramesGuaranteeTarget.lean    |   52 +-
+ .../Programs/TolerantFramesNodeReturns.lean        |    6 +-
+ .../Programs/TolerantFramesNodeYieldChecks.lean    |    4 +-
+ lean/Verification/Programs/TolerantFramesPoly.lean |   91 +-
+ .../Programs/TolerantFramesRegionalReadback.lean   |   20 +-
+ .../Programs/TolerantFramesRunSound.lean           |   22 +-
+ lean/Verification/Programs/TolerantFramesSpec.lean |   23 +-
+ lean/Verification/Programs/TypingBasics.lean       |    2 +-
+ lean/Verification/Programs/VariadicTyping.lean     |   11 +-
+ .../Semantics/Exits/AssertionScopes.lean           |    2 +-
+ lean/Verification/Semantics/Exits/CallEffects.lean |   42 +-
+ .../Semantics/Exits/ContractExits.lean             |   57 +-
+ .../Semantics/Exits/EffectSignatures.lean          |    3 +-
+ lean/Verification/Semantics/Exits/EffectSpec.lean  |   10 +
+ .../Verification/Semantics/Exits/ExitRenaming.lean |    5 +
+ lean/Verification/Semantics/Exits/ExitSchemas.lean |    1 +
+ .../Semantics/Exits/ExitSummaries.lean             |   12 +-
+ .../Semantics/Exits/ForgetActuals.lean             |    9 +-
+ .../Semantics/Exits/FormulaScopes.lean             |    3 +
+ .../Semantics/Exits/TwoStateFormulas.lean          |    4 +
+ .../Semantics/Footprints/ClosedFootprints.lean     |    9 +
+ lean/Verification/Semantics/Reach/Confinement.lean |   91 +-
+ .../Semantics/Reach/ModuleOwnership.lean           |    4 +-
+ lean/Verification/Source/Claims/Elaboration.lean   |   51 +-
+ lean/Verification/Source/Claims/FragmentFront.lean |   68 +-
+ lean/Verification/Source/Claims/HeadDiagnosis.lean |   21 +-
+ lean/Verification/Source/Claims/Json.lean          |  203 +-
+ .../Source/Claims/ModuleInterfaces.lean            |   30 +-
+ lean/Verification/Source/Claims/PassProposals.lean |  299 +-
+ lean/Verification/Source/Claims/PassUnit.lean      |   38 +-
+ lean/Verification/Source/Claims/PassUnitCodes.lean |  106 +-
+ .../Source/Claims/PassUnitHeadline.lean            |  319 +-
+ lean/Verification/Source/Claims/PassUnitInit.lean  |    3 +-
+ .../Verification/Source/Claims/PassUnitMember.lean |   22 +-
+ .../Source/Claims/PassUnitMemberRun.lean           |  183 +-
+ .../Source/Claims/PassUnitObligations.lean         |    2 +-
+ .../Source/Claims/PassUnitRealize.lean             |  599 +++-
+ lean/Verification/Source/Claims/PassUnitSafe.lean  |   27 +-
+ lean/Verification/Source/Claims/Wire.lean          |   30 +-
+ lean/Verification/Source/EffectCodec.lean          |   58 +-
+ lean/Verification/Source/EffectJson.lean           |   43 +-
+ lean/Verification/Source/Fragment.lean             |    2 +-
+ lean/Verification/Source/GroupProjection.lean      |   27 +-
+ lean/Verification/Source/Lowering.lean             |    6 +-
+ lean/Verification/Source/Lowering/Types.lean       |   24 +-
+ lean/Verification/Source/SourceClaims.lean         |   11 +
+ lean/Verification/Source/SourceRequests.lean       |   11 +-
+ lean/Verification/Source/Synthesis.lean            |   10 +-
+ lean/Verification/Source/UnitCheck.lean            |   69 +-
+ pipeline/cases.mts                                 |    5 +
+ pipeline/examples/effects-typed-array.ts           |   66 +
+ .../invalid-effects-typed-array-subarray-alias.ts  |   18 +
+ .../invalid-effects-typed-array-subarray-empty.ts  |   10 +
+ pipeline/unit-scheduler.mts                        |   24 +
+ tools/array-prototype.mts                          |   20 +-
+ tools/declaration-graph.mts                        |    4 +-
+ tools/declaration-types.mts                        |   34 +-
+ tools/intrinsics.mts                               |   23 +-
+ tools/library-globals.mts                          |   11 +-
+ tools/library-types.mts                            |    6 +-
+ tools/regexp.mts                                   |   21 +-
+ tools/type-graph.mts                               |   83 +-</pre></details>
 </article>
 </main></body></html>
