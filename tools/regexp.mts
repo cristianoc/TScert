@@ -143,14 +143,15 @@ function members(shape: RegExpShape | null, keys: RegExpKeys, callback: boolean 
   // writes the fresh regex's `lastIndex`, a location holding a number.
   const keepsSpines: Effect = footprintEffect({ value: "any", spine: "keep" });
   const matcherMark: TypeTerm = record([readonlyField({ symbol: keys.matcher }, atom("undefined"))]);
-  const changesLastIndex: Effect = frameEffect([{ region: { field: { x: 0, key: "lastIndex" } }, change: "scalar" }]);
-  const changesLastIndexPub: Effect = frameEffect([{ region: { field: { x: 0, key: "lastIndex" } }, change: "scalar" }], { publicResult: true });
-  const emptyPublicRes: Effect = footprintEffect({ value: "keep", spine: "keep" }, { publicResult: true });
+  const changesLastIndex: Effect = frameEffect([{ region: { field: { x: 0, key: "lastIndex" } }, change: "scalar" }], { preservesPublicHeap: true });
+  const changesLastIndexPub: Effect = frameEffect([{ region: { field: { x: 0, key: "lastIndex" } }, change: "scalar" }], { publicResult: true, preservesPublicHeap: true });
+  const emptyPublicHeap: Effect = footprintEffect({ value: "keep", spine: "keep" }, { preservesPublicHeap: true });
+  const emptyPublicRes: Effect = footprintEffect({ value: "keep", spine: "keep" }, { publicResult: true, preservesPublicHeap: true });
   const restoringPub: Effect = shape !== null ? emptyPublicRes : ordinaryEffect;
   const stateful = shape === null || shape.global || shape.sticky;
   const execEffect: Effect = stateful ? changesLastIndexPub : emptyPublicRes;
-  const execTestEffect: Effect = stateful ? changesLastIndex : emptyEffect;
-  const dispatchEffect: Effect = stateful ? changesLastIndex : emptyEffect;
+  const execTestEffect: Effect = stateful ? changesLastIndex : emptyPublicHeap;
+  const dispatchEffect: Effect = stateful ? changesLastIndex : emptyPublicHeap;
   const matchDispatchEffect: Effect = stateful ? changesLastIndexPub : emptyPublicRes;
   const scopedMethod = (name: string, params: TypeTerm[], result: TypeTerm, effect: Effect): Field =>
     ({ name, optional: false, readonly: true, span,
@@ -253,11 +254,11 @@ export function dispatchIntrinsic(method: DispatchMethod, keys: RegExpKeys):
     params: [atom("string"), record([methodField({ symbol: key }, memberParams, memberResult, memberEffect), ...mark]),
       ...rest], rest: null, result, span });
   const parts: TypeTerm[] = [];
-  const recvLastIndex: Effect = frameEffect([{ region: { field: { x: 0, key: "lastIndex" } }, change: "scalar" }]);
-  const argLastIndex: Effect = frameEffect([{ region: { field: { x: 2, key: "lastIndex" } }, change: "scalar" }]);
-  const recvLastIndexPub: Effect = frameEffect([{ region: { field: { x: 0, key: "lastIndex" } }, change: "scalar" }], { publicResult: true });
-  const argLastIndexPub: Effect = frameEffect([{ region: { field: { x: 2, key: "lastIndex" } }, change: "scalar" }], { publicResult: true });
-  const emptyPublicRes: Effect = footprintEffect({ value: "keep", spine: "keep" }, { publicResult: true });
+  const recvLastIndex: Effect = frameEffect([{ region: { field: { x: 0, key: "lastIndex" } }, change: "scalar" }], { preservesPublicHeap: true });
+  const argLastIndex: Effect = frameEffect([{ region: { field: { x: 2, key: "lastIndex" } }, change: "scalar" }], { preservesPublicHeap: true });
+  const recvLastIndexPub: Effect = frameEffect([{ region: { field: { x: 0, key: "lastIndex" } }, change: "scalar" }], { publicResult: true, preservesPublicHeap: true });
+  const argLastIndexPub: Effect = frameEffect([{ region: { field: { x: 2, key: "lastIndex" } }, change: "scalar" }], { publicResult: true, preservesPublicHeap: true });
+  const emptyPublicRes: Effect = footprintEffect({ value: "keep", spine: "keep" }, { publicResult: true, preservesPublicHeap: true });
   for (const f of closedFootprints) {
     if (f.value === "keep" && f.spine === "keep" && (f.view ?? "keep") === "keep") {
       parts.push(signature(emptyPublicRes));

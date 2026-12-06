@@ -30,12 +30,14 @@ def encodeInterfaces (modules : List Fragment.ModuleAst) (est : Established) (ta
       let p ← jField f "namePos"
       let value := match est.lookup (m.location, n) with
         | none => Json.null
-        | some ((s, ret), u) => Json.mkObj ([("exits", toJson s.exits),
+        | some ((s, ret, retPph), u) => Json.mkObj ([("exits", toJson s.exits),
             ("resultExits", toJson (EffectJson.classExits ret false)), ("unit", toJson u),
             ("interface", toJson ((table.bind (·.interfaces.lookup n)).getD []))] ++
             (match s.spec with | some sp => [("spec", EffectCodec.effectSpecJ sp)] | none => []) ++
             (match s.poly with | some pe => [("poly", EffectCodec.polyEffectJ pe)] | none => []) ++
-            (if s.preservesPublic then [("preservesPublic", toJson true)] else []))
+            (if s.preservesPublic then [("preservesPublic", toJson true)] else []) ++
+            (if s.preservesPublicHeap then [("preservesPublicHeap", toJson true)] else []) ++
+            (if retPph then [("resultPreservesPublicHeap", toJson true)] else []))
       return Json.mkObj [("name", toJson n), ("namePos", p), ("established", value)]
     return Json.mkObj [("module", interfaceModuleJson m), ("entries", toJson entries),
       ("rows", (table.map RowTable.rowsWire).getD Json.null)]
@@ -71,9 +73,13 @@ def decodeInterfaces (sc : ImportScope) (j : Json) : Except String (Established 
       let hasSpec := (e.getObjVal? "spec").isOk
       let hasPoly := (e.getObjVal? "poly").isOk
       let hasPreservesPublic := (e.getObjVal? "preservesPublic").isOk
+      let hasPreservesPublicHeap := (e.getObjVal? "preservesPublicHeap").isOk
+      let hasResultPreservesPublicHeap := (e.getObjVal? "resultPreservesPublicHeap").isOk
       fieldsExactly e (["exits", "resultExits", "unit", "interface"] ++
         (if hasSpec then ["spec"] else []) ++ (if hasPoly then ["poly"] else []) ++
-        (if hasPreservesPublic then ["preservesPublic"] else []))
+        (if hasPreservesPublic then ["preservesPublic"] else []) ++
+        (if hasPreservesPublicHeap then ["preservesPublicHeap"] else []) ++
+        (if hasResultPreservesPublicHeap then ["resultPreservesPublicHeap"] else []))
       let at_ := fun (field : String) (msg : String) => s!"the interface entry {n} of {m.location}: {field}: {msg}"
       let s ← (do EffectJson.StatedEffect.ofExits (← fromJson? (← jField e "exits"))).mapError (at_ "exits")
       let spec ← if hasSpec then
@@ -87,13 +93,23 @@ def decodeInterfaces (sc : ImportScope) (j : Json) : Except String (Established 
           if !b then throw (at_ "preservesPublic" "must be true when present")
           pure b
         else pure false
-      let s := { s with spec, poly, preservesPublic }
-      let (ret, rt, ra, rf, rfr, rfo) ← (do EffectJson.classOfExits (← fromJson? (← jField e "resultExits"))).mapError (at_ "resultExits")
-      if rt || ra.isSome || rf || rfr || rfo then throw (at_ "resultExits" "a returned function's established exits bound no throw")
+      let preservesPublicHeap ← if hasPreservesPublicHeap then do
+          let b ← (fromJson? (← jField e "preservesPublicHeap") : Except String Bool).mapError (at_ "preservesPublicHeap")
+          if !b then throw (at_ "preservesPublicHeap" "must be true when present")
+          pure b
+        else pure false
+      let resultPreservesPublicHeap ← if hasResultPreservesPublicHeap then do
+          let b ← (fromJson? (← jField e "resultPreservesPublicHeap") : Except String Bool).mapError (at_ "resultPreservesPublicHeap")
+          if !b then throw (at_ "resultPreservesPublicHeap" "must be true when present")
+          pure b
+        else pure false
+      let s := { s with spec, poly, preservesPublic, preservesPublicHeap }
+      let (ret, rt, ra, rf, rfr, rfo, rfaf) ← (do EffectJson.classOfExits (← fromJson? (← jField e "resultExits"))).mapError (at_ "resultExits")
+      if rt || ra.isSome || rf || rfr || rfo || rfaf then throw (at_ "resultExits" "a returned function's established exits bound no throw")
       let u ← e.getObjValAs? String "unit"
       if !u.startsWith s!"module:{m.location}#" then throw "interface group identity mismatch"
       ifaces := ifaces ++ [(n, ← fromJson? (← jField e "interface"))]
-      out := out ++ [((m.location, n), (s, ret), u)]
+      out := out ++ [((m.location, n), (s, ret, resultPreservesPublicHeap), u)]
     match ← jField row "rows" with
     | .null => if !ifaces.isEmpty then throw "established entries without interface rows"
     | r =>

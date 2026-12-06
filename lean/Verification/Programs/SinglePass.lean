@@ -2156,10 +2156,11 @@ signature's exit summary on both exits. -/
 def stepCertificate (G : NormalGraph ι) (images : InstanceImageCheck G) (codes : CodeEntry ι → Bool)
     (sums : List (ReadSummary ι)) (F : List Nat) (c : PointClaim ι) (node : Node)
     (stepK : Knowledge) (deriv : ProgramCertificates.Evidence ι) : StepCertificate :=
-  let writes := (ExpressionEffects.writeGrades G c.context node.expression ++
-    ExpressionEffects.initWriteGrades G c.context stepK node.expression ++
-    ExpressionEffects.denseWriteGrades G c.context stepK node.expression).map
-      fun g => ({ frame := g.fp, ensures := [] } : CallEffects.ExitSpec)
+  let writes : Thunk (List CallEffects.ExitSpec) := Thunk.mk fun _ =>
+    (ExpressionEffects.writeGrades G c.context node.expression ++
+      ExpressionEffects.initWriteGrades G c.context stepK node.expression ++
+      ExpressionEffects.denseWriteGrades G c.context stepK node.expression).map
+        fun g => ({ frame := g.fp, ensures := [] } : CallEffects.ExitSpec)
   let selected := selectedSummaries deriv
   let inspection := ExpressionEffects.check G c.context node.expression
   let emptyContext : Thunk Bool := Thunk.mk fun _ => emptyContextAt G c.context stepK.indices
@@ -2167,9 +2168,9 @@ def stepCertificate (G : NormalGraph ι) (images : InstanceImageCheck G) (codes 
     if selected.isEmpty then [] else if stepDerivChecked G images codes sums c node stepK deriv then selected else []
   let keepsAll : CallEffects.ExitSpec := { frame := [], ensures := [] }
   { normal := if inspection || ExpressionEffects.emptyType G c.type || emptyContext.get then [keepsAll]
-      else writes ++ checked.get.map (·.normal)
+      else writes.get ++ checked.get.map (·.normal)
     exceptional := if inspection || emptyContext.get then [keepsAll]
-      else writes ++ checked.get.map (·.exceptional)
+      else writes.get ++ checked.get.map (·.exceptional)
     fresh := GraphCode.freshPositions F (ProgramCertificates.claim deriv).term
     scope := ProgramCertificates.checkScope c.context.length node.expression }
 
@@ -4278,7 +4279,7 @@ def returnRun (G : NormalGraph ι) (images : InstanceImageCheck G) (env : WalkEn
     Option (Option String × Answered G × Option Nat) :=
   match (env.nodes[l]!).continuation with
   | .ret =>
-    let stK := keptStep (HeapExpressionRules.stableContext G (env.claimed[l]!).context) (framedAt env.framed l) entry st
+    let stK := keptStep (HeapExpressionRules.framedReadContext G (env.claimed[l]!).context) (framedAt env.framed l) entry st
     let (refusal, a, queried) := returnCheck G images env.goal env.ensures env.claimed[l]! l entry stK.store st.result
       env.start env.startNames env.argName yields env.debugNode answers
     some (refusal, keepSummaries answers a, queried)
@@ -4409,7 +4410,7 @@ def visitStep (G : NormalGraph ι) (images : InstanceImageCheck G) (env : WalkEn
             match refusal with
             | some why => .error (WalkStop.mk (.refused why none (if env.ensures.isEmpty then none else
                 some (Thunk.mk fun _ => some (.postcondition (returnFactsAt G env.ensures env.claimed[l]! entry
-                  (keptStep (HeapExpressionRules.stableContext G (env.claimed[l]!).context) (framedAt env.framed l) entry st).store st.result env.startNames)))))
+                  (keptStep (HeapExpressionRules.framedReadContext G (env.claimed[l]!).context) (framedAt env.framed l) entry st).store st.result env.startNames)))))
                 counts a2 trace)
             | none =>
               .ok { stepAnswers := σ.answers, steppedAnswers := a, yieldAnswers := a1, answers := a2, counts, trace,
@@ -4574,7 +4575,14 @@ def regionalAt (G : NormalGraph ι) (images : InstanceImageCheck G) (env : WalkE
     let ft : GraphCode.ArgumentRegionFresh.FreshTables := ⟨sparse n [] (at_.map fun (x, r) => (x, r.values)),
       sparse n [] (at_.map fun (x, r) => (x, r.cells)), sparse n [] (at_.map fun (x, r) => (x, r.fields)), rg.names⟩
     if !(timedKind "regional node" fun _ => GraphCode.ArgumentRegionGraph.checkNode G images sums rg.Φ rg.regions table ft rg.exc l node cEv) then
-      .error s!"spine regions at node {l}"
+      let headOk := targets.all fun (t, h) =>
+        if env.isHead[t.label]! then
+          let e := established t h
+          let hd := ((rg.heads[t.label]?).join).getD {}
+          hd.facts.all e.facts.contains && hd.values.all e.values.contains &&
+          hd.cells.all e.cells.contains && hd.fields.all e.fields.contains
+        else true
+      .error (if headOk then s!"spine regions at node {l}" else s!"spine regions edge at node {l}")
     else .ok { regionIn, state := { here with cells := C, fields := Fs }, table, ft, cEv }
 
 /-- Whether each slot `diff` names has, in the edge's context `Γ`, a type
@@ -5001,7 +5009,7 @@ def pushRecord (visits : Array VisitRecord) : Option VisitRecord → Array Visit
 holds the facts its return keeps. -/
 def keptDone {G : NormalGraph ι} {images : InstanceImageCheck G} (env : WalkEnv ι G images) (l : Nat) (en : Entered ι)
     (sd : StepDone ι G) : StepDone ι G :=
-  { sd with st := keptStep (HeapExpressionRules.stableContext G (env.claimed[l]!).context) (framedAt env.framed l) en.entry sd.st }
+  { sd with st := keptStep (HeapExpressionRules.framedReadContext G (env.claimed[l]!).context) (framedAt env.framed l) en.entry sd.st }
 
 omit [Instantiates ι] in
 /-- The step the exits read differs from the step in its store alone. -/
@@ -5202,6 +5210,7 @@ non-holder entry slots `< inputsLen` when `modHolders = some mh`. -/
 def checkStartConfinement (inputsLen : Nat) (start : Nat) (conf : LocalConfinement.Table) : Bool :=
   let st := conf.at start
   st.owned.isEmpty && st.ownedArr.isEmpty && st.ownedSpines.isEmpty && st.holders.isEmpty && st.freshFields.isEmpty &&
+  st.modClosure.all (fun i => i < inputsLen && conf.modClosureEntry.contains i) &&
   match conf.modHolders with
   | none => st.publicSlots.isEmpty && conf.modOutsideNodes.isEmpty
   | some mh => st.publicSlots.all fun i => i < inputsLen && !mh.contains i
@@ -5224,7 +5233,7 @@ def checkWalkConfinement (G : NormalGraph ι) (images : InstanceImageCheck G)
         if lw.visited then
           match P[l]?, claims[l]?, lw.stepped with
           | some node, some c, some st =>
-              LocalConfinement.checkNode G images codes sums claims conf l node c st.stepK st.stepDeriv (extraCallSpec l) extraConf st.stepEffect
+              LocalConfinement.checkNodeFast G images codes sums claims conf l node c st.stepK st.stepDeriv (extraCallSpec l) extraConf st.stepEffect
           | _, _, _ => false
         else true
     | none => true
@@ -5235,19 +5244,26 @@ def checkWalkConfinement (G : NormalGraph ι) (images : InstanceImageCheck G)
 def checkStartDirectPublic (inputsLen start : Nat) (conf : LocalConfinement.Table) : Bool :=
   let st := conf.at start
   match conf.modHolders with
-  | none => st.directPublic.isEmpty && conf.modOutsidePaths.isEmpty
-  | some mh => st.directPublic.all fun i => i < inputsLen && !mh.contains i
+  | none => st.directPublic.isEmpty && conf.modOutsidePaths.isEmpty && st.publicCells.isEmpty
+  | some mh => (st.directPublic.all fun i => i < inputsLen && !mh.contains i) &&
+      (st.publicCells.all fun i => i < inputsLen && !mh.contains i)
 
 /-- Check the start node's `noConfined` list: when `modHolders = some mh`, every
 start slot is a non-holder entry slot `< inputsLen` (discharged by `EntryPublic`,
-and united with `Cl₀` under `preservesPublicParams = some np`); when
+and united with `Cl₀` under `preservesPublicParams = some (np, _)`); when
 `modHolders = none`, every start slot is `< np ≤ inputsLen` when
-`preservesPublicParams = some np`, and empty otherwise. -/
+`preservesPublicParams = some (np, _)`, and empty otherwise. -/
 def checkStartNoConfined (inputsLen start : Nat) (conf : LocalConfinement.Table) : Bool :=
   let st := conf.at start
-  st.modConfined.all (fun i => i < inputsLen && conf.modConfinedEntry.contains i) &&
+  (st.modConfined.all (fun i => i < inputsLen && conf.modConfinedEntry.contains i) &&
+   st.modCells.all (fun i => i < inputsLen && conf.modCellsEntry.contains i) &&
+   (!conf.modConfinedEntry.isEmpty || conf.modCellsEntry.isEmpty)) &&
   match conf.preservesPublicParams with
-  | some np =>
+  | some (0, _) =>
+      match conf.modHolders with
+      | none => st.noConfined.isEmpty
+      | some mh => st.noConfined.all (fun i => i < inputsLen && !mh.contains i)
+  | some (np, _) =>
       decide (np ≤ inputsLen) &&
       match conf.modHolders with
       | none => st.noConfined.all (fun i => i < np)
@@ -5284,6 +5300,7 @@ def checkWalkPoly (G : NormalGraph ι) (images : InstanceImageCheck G)
     (goalSlot : Option Nat := none) : Bool :=
   PolyCalls.checkGoalStart g start &&
   ScopedCallbacks.checkScopedStart G g start ((claims[start]?).map (·.context) |>.getD []) entryIndices ens goalSlot &&
+  conf.nodes.all (·.modClosure.isEmpty) &&
   (List.range P.length).all fun l =>
     match w.labels[l]? with
     | some lw =>
@@ -5372,7 +5389,7 @@ def checkWalkEffectSpec (G : NormalGraph ι) (images : InstanceImageCheck G)
           match P[l]?, claims[l]?, lw.stepped with
           | some node, some c, some st =>
               EffectSpecCheck.checkNode G images codes sums g.spec g.onThrow g.freshRegion g.table l node c st.stepK st.stepDeriv
-                (fun _ => false) (extraSpec l) pub inWidth ce (confOwned l) freshCodes useThrowOnly inTys (confOwnedArr l) g.freshObj
+                (fun _ => false) (extraSpec l) pub inWidth ce (confOwned l) freshCodes useThrowOnly inTys (confOwnedArr l) g.freshObj g.freshArrFields
           | _, _, _ => false
         else true
     | none => true
@@ -5399,10 +5416,10 @@ def effectSpecRefusalMsg (G : NormalGraph ι) (images : InstanceImageCheck G)
         | some node, some cl, some st =>
           if EffectSpecCheck.checkNode G images codes sums
               g.spec g.onThrow g.freshRegion g.table l node cl st.stepK st.stepDeriv
-              (fun _ => false) (extraSpec l) pub inWidth ce (confOwned l) freshCodes useThrowOnly inTys (confOwnedArr l) g.freshObj then none
+              (fun _ => false) (extraSpec l) pub inWidth ce (confOwned l) freshCodes useThrowOnly inTys (confOwnedArr l) g.freshObj g.freshArrFields then none
           else some (EffectSpecCheck.diagnoseNode G images codes sums
               g.spec g.onThrow g.freshRegion g.table l node cl st.stepK st.stepDeriv
-              (fun _ => false) (extraSpec l) pub inWidth ce (confOwned l) freshCodes useThrowOnly inTys (confOwnedArr l) g.freshObj)
+              (fun _ => false) (extraSpec l) pub inWidth ce (confOwned l) freshCodes useThrowOnly inTys (confOwnedArr l) g.freshObj g.freshArrFields)
         | _, _, _ => some s!"effect spec at node {l}: unstepped"
       else none
     | none => none

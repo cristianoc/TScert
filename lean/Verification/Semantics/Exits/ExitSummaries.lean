@@ -222,6 +222,11 @@ the result's spine and every present element cell were allocated during the
 call (`freshRegion 0`). -/
 def ExitSchema.freshRegionResult (q : ExitSchema) : Bool := decide (FormulaF.operation (.freshRegion 0) ∈ q.ensures)
 
+/-- **Whether an exit states fresh array fields**: its postcondition that the
+result is a fresh object every own field of which holds a fresh array region or
+an inert value (`freshArrFields 0`). -/
+def ExitSchema.freshArrFieldsResult (q : ExitSchema) : Bool := decide (FormulaF.operation (.freshArrFields 0) ∈ q.ensures)
+
 /-- **Whether an exit states a fresh backing buffer**: its postcondition that
 the result typed-array view's backing buffer was allocated during the call
 (`freshBuffer 0`). -/
@@ -290,7 +295,7 @@ def Exits.ofClosed (c : Footprints.Closed) (bounded : Bool) : Exits ExitSchema :
 /-- **An effect of a closed frame** (`Exits.ofClosed`), with no promise and
 no precondition. -/
 def Effect.ofClosed (c : Footprints.Closed) (bounded : Bool) : Effect :=
-  ⟨Exits.ofClosed c bounded, none, none, [], none, none, false, false⟩
+  ⟨Exits.ofClosed c bounded, none, none, [], none, none, false, false, false⟩
 
 theorem Effect.ofClosed_frame (c : Footprints.Closed) (bounded : Bool) : (Effect.ofClosed c bounded).frame = c.fp := rfl
 
@@ -313,8 +318,9 @@ precondition `pre`, and optional closed `EffectSpec`. -/
 def Effect.ofStated (c : Footprints.Closed) (promise : Option TypePromise) (bounded fresh : Bool)
     (pre «ensures» : List HeapKnowledge.IndexFact) (regions : List Footprints.ArgumentSpineRegion)
     (spec : Option EffectSpec := none) (poly : Option PolyEffect := none)
-    (preservesPublic : Bool := false) (publicResult : Bool := false) : Effect :=
-  ⟨Exits.ofStated c bounded fresh ensures regions, promise, none, pre, spec, poly, preservesPublic, publicResult⟩
+    (preservesPublic : Bool := false) (publicResult : Bool := false)
+    (preservesPublicHeap : Bool := false) : Effect :=
+  ⟨Exits.ofStated c bounded fresh ensures regions, promise, none, pre, spec, poly, preservesPublic, publicResult, preservesPublicHeap⟩
 
 /-- **A frame with its class entries those of `c`**: `c`'s class entries,
 and the frame's entries over other regions. -/

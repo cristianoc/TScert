@@ -115,20 +115,24 @@ structure StatedEffect where
   spec : Option CallEffects.EffectSpec := none
   freshRegion : Bool := false
   freshObj : Bool := false
+  freshArrFields : Bool := false
   poly : Option CallEffects.PolyEffect := none
   preservesPublic : Bool := false
+  preservesPublicHeap : Bool := false
   deriving Repr, DecidableEq
 
 /-- **The exits a statement states** (`Exits.ofStated`), with any return-alias
 postcondition (`IndexFact.same 0 (p + 1)`), optional fresh array region
-postcondition (`OperationPostF.freshRegion 0`), and optional fresh object
-postcondition (`OperationPostF.freshObject 0`) attached to the normal exit. -/
+postcondition (`OperationPostF.freshRegion 0`), optional fresh object
+postcondition (`OperationPostF.freshObject 0`), and optional fresh array-fields
+postcondition (`OperationPostF.freshArrFields 0`) attached to the normal exit. -/
 def StatedEffect.exits (s : StatedEffect) : Exits ExitSchema :=
   let x := Exits.ofStated s.closed s.onThrow s.fresh
     (match s.retAlias with | some p => [.same 0 (p + 1)] | none => []) s.regions
   let extra : List Parity.FormulaSchema :=
     (if s.freshRegion then [.operation (.freshRegion 0)] else []) ++
-    (if s.freshObj then [.operation (.freshObject 0)] else [])
+    (if s.freshObj then [.operation (.freshObject 0)] else []) ++
+    (if s.freshArrFields then [.operation (.freshArrFields 0)] else [])
   if extra.isEmpty then x
   else { x with normal := { x.normal with ensures := x.normal.ensures ++ extra } }
 
@@ -137,7 +141,8 @@ precondition `pre` its declaration states, its optional closed `EffectSpec`,
 its optional polymorphic `PolyEffect`, and no promise. -/
 def StatedEffect.effect (s : StatedEffect) (pre : List HeapKnowledge.IndexFact := []) : Effect :=
   { Effect.ofStated s.closed none s.onThrow s.fresh pre [] s.regions with
-    exits := s.exits, spec := s.spec, poly := s.poly, preservesPublic := s.preservesPublic }
+    exits := s.exits, spec := s.spec, poly := s.poly, preservesPublic := s.preservesPublic,
+    preservesPublicHeap := s.preservesPublicHeap }
 
 theorem StatedEffect.effect_exits (s : StatedEffect) (pre : List HeapKnowledge.IndexFact) :
     (s.effect pre).exits = s.exits := rfl
@@ -165,9 +170,10 @@ def StatedEffect.ofExits (x : Exits ExitSchema) : Except String StatedEffect :=
     | _ => none
   let freshRegion := decide (Parity.FormulaF.operation (.freshRegion 0) ∈ x.normal.ensures)
   let freshObj := decide (Parity.FormulaF.operation (.freshObject 0) ∈ x.normal.ensures)
+  let freshArrFields := decide (Parity.FormulaF.operation (.freshArrFields 0) ∈ x.normal.ensures)
   let s : StatedEffect := ⟨Φ.classBound, decide (x.exceptional = ⟨Φ, []⟩) && !decide (Φ = Parity.topEffect),
     decide (Parity.FormulaF.operation (.freshSpine 0) ∈ x.normal.ensures), Φ.filterMap spineRegionOf, retAlias, none,
-    freshRegion, freshObj, none, false⟩
+    freshRegion, freshObj, freshArrFields, none, false, false⟩
   if s.exits = x then .ok s
   else .error "a statement states a closed frame with spine regions, a throw within it or none, and a fresh result"
 
@@ -185,24 +191,28 @@ def StatedEffect.footprint (s : StatedEffect) : Footprints.Closed :=
   if s.regions.isEmpty && s.spec.isNone && s.poly.isNone then s.closed else .top
 
 /-- **A claim's exits**: a closed frame on a normal return (with any proposed
-fresh-spine, return-alias, and fresh-region postconditions), and on a throw the
-same frame where `onThrow`, `⊤` otherwise (`Exits.ofClosed`). -/
+fresh-spine, return-alias, fresh-region, fresh-object, and fresh-array-fields
+postconditions), and on a throw the same frame where `onThrow`, `⊤` otherwise
+(`Exits.ofClosed`). -/
 def classExits (c : Footprints.Closed) (onThrow : Bool) (retAlias : Option Nat := none)
-    (fresh : Bool := false) (freshRegion : Bool := false) (freshObj : Bool := false) : Exits ExitSchema :=
+    (fresh : Bool := false) (freshRegion : Bool := false) (freshObj : Bool := false)
+    (freshArrFields : Bool := false) : Exits ExitSchema :=
   let x := Exits.ofClosed c onThrow
   let ens := (if fresh then [.operation (.freshSpine 0)] else []) ++
     (match retAlias with
      | some p => [.operation (.fact .after 0 (.same 0 (p + 1)))]
      | none => []) ++
     (if freshRegion then [.operation (.freshRegion 0)] else []) ++
-    (if freshObj then [.operation (.freshObject 0)] else [])
+    (if freshObj then [.operation (.freshObject 0)] else []) ++
+    (if freshArrFields then [.operation (.freshArrFields 0)] else [])
   if ens.isEmpty then x else { x with normal := { x.normal with ensures := ens } }
 
 /-- **The closed frame, throw flag, optional return-alias, fresh flag,
-fresh-region flag, and fresh-object flag of a claim's exits**, where they are
-such exits (checked: `classExits` of the result is the exits read); a throw flag
-at the frame `⊤`, which states no exit of its own, reads as unset. -/
-def classOfExits (x : Exits ExitSchema) : Except String (Footprints.Closed × Bool × Option Nat × Bool × Bool × Bool) :=
+fresh-region flag, fresh-object flag, and fresh-array-fields flag of a claim's
+exits**, where they are such exits (checked: `classExits` of the result is the
+exits read); a throw flag at the frame `⊤`, which states no exit of its own,
+reads as unset. -/
+def classOfExits (x : Exits ExitSchema) : Except String (Footprints.Closed × Bool × Option Nat × Bool × Bool × Bool × Bool) :=
   let c := x.normal.frame.classBound
   let retAlias := x.normal.facts.findSome? fun
     | .same 0 (p + 1) => some p
@@ -210,13 +220,14 @@ def classOfExits (x : Exits ExitSchema) : Except String (Footprints.Closed × Bo
   let fresh := decide (Parity.FormulaF.operation (.freshSpine 0) ∈ x.normal.ensures)
   let freshRegion := decide (Parity.FormulaF.operation (.freshRegion 0) ∈ x.normal.ensures)
   let freshObj := decide (Parity.FormulaF.operation (.freshObject 0) ∈ x.normal.ensures)
+  let freshArrFields := decide (Parity.FormulaF.operation (.freshArrFields 0) ∈ x.normal.ensures)
   let t := decide (x.exceptional = ⟨x.normal.frame, []⟩) && !decide (c = .top)
-  if classExits c t retAlias fresh freshRegion freshObj = x then .ok (c, t, retAlias, fresh, freshRegion, freshObj)
+  if classExits c t retAlias fresh freshRegion freshObj freshArrFields = x then .ok (c, t, retAlias, fresh, freshRegion, freshObj, freshArrFields)
   else .error "a claim states a closed frame, and a throw within it or none"
 
 theorem classOfExits_sound {x : Exits ExitSchema} {c : Footprints.Closed} {t : Bool} {ra : Option Nat}
-    {fr frReg frObj : Bool} (h : classOfExits x = .ok (c, t, ra, fr, frReg, frObj)) :
-    classExits c t ra fr frReg frObj = x := by
+    {fr frReg frObj frAF : Bool} (h : classOfExits x = .ok (c, t, ra, fr, frReg, frObj, frAF)) :
+    classExits c t ra fr frReg frObj frAF = x := by
   unfold classOfExits at h
   dsimp only at h
   split at h

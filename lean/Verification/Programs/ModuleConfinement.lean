@@ -1583,12 +1583,45 @@ end
 
 /-! ### Whole-module classifier -/
 
+/-- Local import names whose target function in `ast`'s `"modules"` (with no
+unlowered `absent` entries) satisfies `isConfinedFactoryFn`. -/
+def importedConfinedFactories (ast : Json) : List String :=
+  let vals := ((ast.getObjValD "declarations").getObjValAs? (Array Json) "values").toOption.getD #[]
+  let mods := (ast.getObjValAs? (Array Json) "modules").toOption.getD #[]
+  let modFactories : List (String × List String) := mods.toList.filterMap fun m =>
+    match m.getObjValAs? String "location" with
+    | .error _ => none
+    | .ok loc =>
+      let absent := (m.getObjValAs? (Array Json) "absent").toOption.getD #[.null]
+      if !absent.isEmpty then none
+      else
+        let mInit := (Fragment.decodeInit m).toOption.getD []
+        let mFns := ((m.getObjValAs? (Array Json) "functions").toOption.getD #[]).toList.filterMap fun fj =>
+          (Fragment.decodeFn fj).toOption.map (·.1)
+        let sh := topLevelDeclaredNames mInit mFns
+        let names := mFns.filterMap fun fn =>
+          if isConfinedFactoryFn sh fn then some fn.name else none
+        if names.isEmpty then none else some (loc, names)
+  if modFactories.isEmpty then []
+  else
+    (vals.toList.filterMap fun v =>
+      match (v.getObjValD "binding").getObjValAs? String "local",
+            (v.getObjValD "declaration").getObjValAs? String "module",
+            (v.getObjValD "declaration").getObjValAs? String "name" with
+      | .ok localName, .ok modLoc, .ok declName =>
+        match modFactories.lookup modLoc with
+        | some names => if names.contains declName then some localName else none
+        | none => none
+      | _, _, _ => none).eraseDups
+
 /-- Classify every unexported, non-omitted module-level binding in `init` by
 inspecting `init` and every function body in `fns`. Returns `[]` whenever
 `hasAbsent = true` (an imported module with unlowered functions whose code
-cannot be checked). -/
+cannot be checked). `importedFactories` names imported functions whose own
+module definitions satisfy `isConfinedFactoryFn`. -/
 def classifyModule (init : List Fragment.Stmt) (fns : List Fragment.Fn)
-    (omitted : List String) (exported : List String) (hasAbsent : Bool := false) :
+    (omitted : List String) (exported : List String) (hasAbsent : Bool := false)
+    (importedFactories : List String := []) :
     List ConfinedBinding :=
   if hasAbsent then [] else
   let shadowed := topLevelDeclaredNames init fns
@@ -1622,6 +1655,7 @@ def classifyModule (init : List Fragment.Stmt) (fns : List Fragment.Fn)
         else none
       else if (match unwrapCast b.init with
         | .call _ (.var _ fnName) _ _ _ _ =>
+          importedFactories.contains fnName ||
           fns.any fun fn => fn.name == fnName && isConfinedFactoryFn shadowed fn
         | _ => false) then
         let escapes := closureStmtsEscape n init || (bodiesFor n).any (closureStmtsEscape n)

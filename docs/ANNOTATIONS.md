@@ -259,9 +259,16 @@ Synonym for `Modifies<P, T>` in `tools/resolvable.d.ts`, stating a closed
 effect over class keys (`values`, `fields`, `spines`, `views`), parameter
 regions (`"x[*]"`, `"x[#]"`, `"x.f"`, `"x.*"`), declared reach (`"x.**"`),
 module-private confined state (`"@state"`), and optional default `else`
-(omitted means `"keep"`). TypeScript reads it as `T`; the verifier certifies
-it from the function's code and the defining module's confinement classification.
-[Stated effects](SOURCE-ELABORATION.md#stated-effects).
+(omitted means `"keep"`). The class key `"fields"` selects named non-spine
+object fields (`Role.field`), disjoint from array spines, array element cells,
+and typed-array views. For a `TypedArray` parameter or `@stable` field path,
+`"x[*]"` and `"x[#]"` select views sharing `x`'s backing `ArrayBuffer`
+(writes to a freshly constructed `new TypedArray(…)` are absorbed locally,
+whereas `.subarray(…)` shares its source's backing buffer). A non-reassigned
+parameter with a default initializer may serve as a region root `x`, naming
+the parameter's entry value. TypeScript reads `Effects<P, T>` as `T`; the
+verifier certifies it from the function's code and the defining module's
+confinement classification. [Stated effects](SOURCE-ELABORATION.md#stated-effects).
 
 ### `Footprint`
 

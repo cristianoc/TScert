@@ -47,6 +47,7 @@ structure SpecNode where
   freshArrNull : List Nat := []
   freshObj : List Nat := []
   freshObjExact : List Nat := []
+  freshArrFields : List Nat := []
   freshObjArr : List Nat := []
   freshView : List (Nat × List String) := []
   freshViewCells : List (Nat × List String) := []
@@ -110,10 +111,11 @@ structure ConfinedEntry where
   modNested : List Nat := []
   modLazy : List Nat := []
   modClosure : List Nat := []
+  modCells : List Nat := []
   deriving DecidableEq, Repr, Inhabited
 
 /-- Semantic satisfaction of a `ConfinedEntry` at entry `(initial, W₀, entry)`.
-Holds trivially when all five lists are empty. -/
+Holds trivially when all six lists are empty. -/
 def ConfinedEntry.Holds (ce : ConfinedEntry) {n₀ : Nat} (initial : Heap) (W₀ : WorldT n₀) (entry : Env) : Prop :=
   (∀ j ∈ ce.modOwned, ConfinedOrFresh initial.length W₀ (entry j)) ∧
   (∀ j ∈ ce.modOwnedArr, ConfinedOrFreshArr initial.length W₀ initial (entry j) ∧
@@ -123,7 +125,9 @@ def ConfinedEntry.Holds (ce : ConfinedEntry) {n₀ : Nat} (initial : Heap) (W₀
     ∃ loc, (fieldsOf (entry j)).lookup cellKey = some loc ∧
       ∀ u, initial[loc]? = some u → ConfinedOrFreshArr initial.length W₀ initial u ∧
         ConfinedOrFreshBuffer initial.length W₀ initial u) ∧
-  (∀ j ∈ ce.modClosure, ConfinedClosure initial.length W₀ (entry j))
+  (∀ j ∈ ce.modClosure, ConfinedClosure initial.length W₀ (entry j)) ∧
+  (∀ j ∈ ce.modCells, ∃ loc, (fieldsOf (entry j)).lookup cellKey = some loc ∧
+    ∀ u, initial[loc]? = some u → ModuleOwnership.PublicValue W₀ initial u)
 
 theorem ConfinedEntry.holds_empty {n₀ : Nat} (initial : Heap) (W₀ : WorldT n₀) (entry : Env) :
     ({} : ConfinedEntry).Holds initial W₀ entry := by
@@ -290,23 +294,25 @@ def ConfinedEntry.shift1 (ce : ConfinedEntry) : ConfinedEntry :=
     modOwnedArr := ce.modOwnedArr.map (· + 1)
     modNested := ce.modNested.map (· + 1)
     modLazy := ce.modLazy.map (· + 1)
-    modClosure := ce.modClosure.map (· + 1) }
+    modClosure := ce.modClosure.map (· + 1)
+    modCells := ce.modCells.map (· + 1) }
 
 /-- Whether every entry slot index in `ce` is strictly below `n`. -/
 def ConfinedEntry.below (ce : ConfinedEntry) (n : Nat) : Bool :=
   ce.modOwned.all (· < n) && ce.modOwnedArr.all (· < n) &&
   ce.modNested.all (· < n) && ce.modLazy.all (· < n) &&
-  ce.modClosure.all (· < n)
+  ce.modClosure.all (· < n) && ce.modCells.all (· < n)
 
 /-- All module-confined entry slots in `ce`, deduplicated. -/
 def ConfinedEntry.allSlots (ce : ConfinedEntry) : List Nat :=
-  (ce.modOwned ++ ce.modOwnedArr ++ ce.modNested ++ ce.modLazy ++ ce.modClosure).eraseDups
+  (ce.modOwned ++ ce.modOwnedArr ++ ce.modNested ++ ce.modLazy ++ ce.modClosure ++ ce.modCells).eraseDups
 
-/-- `ConfinedEntry.Holds` depends on the world only through `isConfined`. -/
-theorem ConfinedEntry.holds_of_isConfined_eq {ce : ConfinedEntry} {n₁ n₂ : Nat}
+/-- `ConfinedEntry.Holds` depends on the world only through `roleAt`. -/
+theorem ConfinedEntry.holds_of_roleAt_eq {ce : ConfinedEntry} {n₁ n₂ : Nat}
     {initial : Heap} {W₁ : WorldT n₁} {W₂ : WorldT n₂} {entry : Env}
-    (hc : isConfined W₁ = isConfined W₂) (h : ce.Holds initial W₁ entry) :
+    (hr : ∀ l, roleAt W₁ l = roleAt W₂ l) (h : ce.Holds initial W₁ entry) :
     ce.Holds initial W₂ entry := by
+  have hc : isConfined W₁ = isConfined W₂ := funext fun l => by simp [isConfined, hr l]
   have hcf : ∀ {v}, ConfinedOrFresh initial.length W₁ v → ConfinedOrFresh initial.length W₂ v := by
     intro v hv key l hkl; simpa [hc] using hv key l hkl
   have hcfa : ∀ {v}, ConfinedOrFreshArr initial.length W₁ initial v ∧
@@ -317,7 +323,7 @@ theorem ConfinedEntry.holds_of_isConfined_eq {ce : ConfinedEntry} {n₁ n₂ : N
     refine ⟨⟨hcf hv.1, fun s hs => by simpa [hc] using hv.2.1 s hs,
       fun l hl => by simpa [hc] using hv.2.2 l hl⟩,
       fun b hb => (hvb b hb).imp id fun hconf l f cs hlt hget => by simpa [hc] using hconf l f cs hlt hget⟩
-  refine ⟨fun j hj => hcf (h.1 j hj), fun j hj => hcfa (h.2.1 j hj), ?_, ?_, ?_⟩
+  refine ⟨fun j hj => hcf (h.1 j hj), fun j hj => hcfa (h.2.1 j hj), ?_, ?_, ?_, ?_⟩
   · intro j hj
     have hn := h.2.2.1 j hj
     refine ⟨hcf hn.1, fun m h1 h2 fn hm hst hv m' h1' h2' args u hm' hst' hvu =>
@@ -326,10 +332,15 @@ theorem ConfinedEntry.holds_of_isConfined_eq {ce : ConfinedEntry} {n₁ n₂ : N
     obtain ⟨h1, loc, hlk, h2⟩ := h.2.2.2.1 j hj
     exact ⟨hcf h1, loc, hlk, fun u hu => hcfa (h2 u hu)⟩
   · intro j hj
-    obtain ⟨h1, h2⟩ := h.2.2.2.2 j hj
+    obtain ⟨h1, h2⟩ := h.2.2.2.2.1 j hj
     refine ⟨hcf h1, fun m h1' h2' recv args u hm hst hu => ?_⟩
     obtain ⟨hu_cf, hkeep⟩ := h2 m h1' h2' recv args u hm hst hu
     exact ⟨hcf hu_cf, fun l hlt hnc => hkeep l hlt (by simpa [hc] using hnc)⟩
+  · intro j hj
+    obtain ⟨loc, hlk, hpub⟩ := h.2.2.2.2.2 j hj
+    refine ⟨loc, hlk, fun u hu => ?_⟩
+    obtain ⟨Cl, hcl, hdir⟩ := hpub u hu
+    exact ⟨Cl, ⟨fun l hl => by simpa [hr l] using hcl.1 l hl, hcl.2.1, hcl.2.2⟩, hdir⟩
 
 /-- Transfer `ConfinedEntry.Holds` past a receiver slot at `0`. -/
 theorem ConfinedEntry.holds_of_shift1 {ce : ConfinedEntry} {n₀ m : Nat}
@@ -338,8 +349,8 @@ theorem ConfinedEntry.holds_of_shift1 {ce : ConfinedEntry} {n₀ m : Nat}
     (h : ce.shift1.Holds initial W₀ ρ₁) :
     ce.Holds initial W₀ ρ₂ := by
   simp only [ConfinedEntry.below, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at hbelow
-  obtain ⟨⟨⟨⟨hb1, hb2⟩, hb3⟩, hb4⟩, hb5⟩ := hbelow
-  refine ⟨fun j hj => ?_, fun j hj => ?_, fun j hj => ?_, fun j hj => ?_, fun j hj => ?_⟩
+  obtain ⟨⟨⟨⟨⟨hb1, hb2⟩, hb3⟩, hb4⟩, hb5⟩, hb6⟩ := hbelow
+  refine ⟨fun j hj => ?_, fun j hj => ?_, fun j hj => ?_, fun j hj => ?_, fun j hj => ?_, fun j hj => ?_⟩
   · rw [heq j (hb1 j hj)]
     exact h.1 (j + 1) (List.mem_map.mpr ⟨j, hj, rfl⟩)
   · rw [heq j (hb2 j hj)]
@@ -349,7 +360,9 @@ theorem ConfinedEntry.holds_of_shift1 {ce : ConfinedEntry} {n₀ m : Nat}
   · rw [heq j (hb4 j hj)]
     exact h.2.2.2.1 (j + 1) (List.mem_map.mpr ⟨j, hj, rfl⟩)
   · rw [heq j (hb5 j hj)]
-    exact h.2.2.2.2 (j + 1) (List.mem_map.mpr ⟨j, hj, rfl⟩)
+    exact h.2.2.2.2.1 (j + 1) (List.mem_map.mpr ⟨j, hj, rfl⟩)
+  · rw [heq j (hb6 j hj)]
+    exact h.2.2.2.2.2 (j + 1) (List.mem_map.mpr ⟨j, hj, rfl⟩)
 
 theorem ConfinedEntry.holdsAlways_of_shift1 {ce : ConfinedEntry} {n₀ m : Nat}
     {initial : Heap} {W₀ : WorldT n₀} {ρ₁ ρ₂ : Env}
@@ -413,6 +426,7 @@ structure Goal where
   onThrow : Bool := false
   freshRegion : Bool := false
   freshObj : Bool := false
+  freshArrFields : Bool := false
   confined : ConfinedEntry := {}
   table : Table
   deriving DecidableEq, Repr
@@ -2384,6 +2398,49 @@ theorem steps_makeAt_freshObject :
         exact Nat.le_trans hle (slots_snd_ge h.length ns (key, l') hkl)
       | next hs2 _ => exact absurd hs2 (value_no_step rfl)
 
+private theorem slots_snd_lt : ∀ (base : Nat) (ns : List PropKey) (p : PropKey × Nat),
+    p ∈ slots base ns → p.2 < base + ns.length
+  | _, [], _, h => by simp [slots] at h
+  | base, _ :: ns, p, h => by
+    simp only [slots, List.mem_cons, List.length_cons] at h ⊢
+    rcases h with rfl | h
+    · omega
+    · have := slots_snd_lt (base + 1) ns p h; omega
+
+theorem steps_makeAt_freshArrFields {k : Nat} {h h' : Heap} {ns : List PropKey} {args : List Tm} {v : Val} {b : Nat}
+    (hle : b ≤ h.length)
+    (hvals : ∀ a ∈ args, isVal a = true)
+    (hfa : ∀ a ∈ args, FreshRegionAt b h a ∨ (fieldsOf a = [] ∧ HeapKnowledge.descriptorSpine a = none))
+    (hst : Steps k h (.makeAt .absent ns args) h' v) (hv : isVal v = true) :
+    FreshArrFieldsAt b h' v := by
+  cases k with
+  | zero => cases hst; simp [isVal] at hv
+  | succ k' =>
+    cases hst with
+    | next hs hrest =>
+      cases hs with
+      | makeArg ha _ hst_e =>
+        exact absurd hst_e (value_no_step (hvals _ (List.mem_of_getElem? ha)))
+      | makeFields _ hlen_eq =>
+        cases hrest with
+        | next hs2 _ => exact absurd hs2 (value_no_step rfl)
+        | refl =>
+          refine ⟨⟨⟨slots h.length ns, .absent, h.length + args.length, rfl⟩, fun l hl => ?_⟩, fun key l u hlk hget => ?_⟩
+          · obtain ⟨⟨key', l'⟩, hkl, rfl⟩ := List.mem_map.mp hl
+            exact Nat.le_trans hle (slots_snd_ge h.length ns (key', l') hkl)
+          · have hmem_kl := mem_of_lookup_some hlk
+            have hge : h.length ≤ l := slots_snd_ge h.length ns (key, l) hmem_kl
+            have hlt1 : l < (h ++ args).length := by
+              have := slots_snd_lt h.length ns (key, l) hmem_kl
+              rw [List.length_append, ← hlen_eq]; exact this
+            rw [List.getElem?_append_left hlt1, List.getElem?_append_right hge] at hget
+            have hu_mem : u ∈ args := List.mem_of_getElem? hget
+            rcases hfa u hu_mem with ⟨sp, ls, hsp, hsp_ge, hls, hcs⟩ | hin
+            · have hsp_lt : sp < h.length := (List.getElem?_eq_some_iff.mp hls).1
+              have hsp_lt1 : sp < (h ++ args).length := by rw [List.length_append]; omega
+              exact .inl ⟨sp, ls, hsp, hsp_ge, by rw [List.getElem?_append_left hsp_lt1, List.getElem?_append_left hsp_lt]; exact hls, hcs⟩
+            · exact .inr hin
+
 theorem steps_makeAt_noDescriptor :
     ∀ {k : Nat} {h h' : Heap} {ns : List PropKey} {args : List Tm} {v : Val},
       Steps k h (.makeAt .absent ns args) h' v → isVal v = true →
@@ -2911,6 +2968,124 @@ theorem readPath_eq_of_stepKeepsFields {n : Nat} {W : WorldT n} {σ : Env}
           exact readPath_eq_of_stepKeepsFields hkf hok hσ hp hru
     | _ => rfl
 
+theorem field_kept_of_stepKeepsFields {n : Nat} {W : WorldT n} {σ : Env}
+    {h h' : Heap} {Φ : Footprint} {v : Val} {k : PropKey} {loc : Nat}
+    (hkf : stepKeepsFields Φ = true) (hok : HeapOk n W h) (hσ : RootsOk W σ)
+    (hv : RefsOk W v) (hp : Post Φ σ h h') (hlk : (fieldsOf v).lookup k = some loc) :
+    h'[loc]? = h[loc]? := by
+  cases v with
+  | objAt fs cd oid =>
+    simp only [fieldsOf] at hlk
+    have hsr : SlotRole k (roleAt W loc) := hv _ (TolerantFrames.Reach.slot_mem_refs (mem_of_lookup_some hlk))
+    cases hrl : roleAt W loc with
+    | none => rw [hrl] at hsr; cases hsr
+    | some role =>
+      rw [hrl] at hsr
+      have hlt : loc < h.length := by
+        have := roleAt_lt hrl
+        have hlen : h.length = (entries W).length := by simpa using hok.1.1
+        omega
+      obtain ⟨u, hu, -, -⟩ := hok.2 loc role hrl
+      obtain ⟨u', hu', hch⟩ := hp.2 loc u hu
+      have heq : u' = u := by
+        rcases hch with rfl | ⟨⟨r, δ⟩, hmem, hrm, hδ⟩
+        · rfl
+        · have h1 := List.all_eq_true.mp hkf (r, δ) hmem
+          simp only [Bool.or_eq_true, beq_iff_eq, Bool.and_eq_true, Bool.not_eq_true'] at h1
+          rcases h1 with rfl | ⟨⟨hnf, hnc⟩, hna⟩
+          · exact hδ
+          · obtain ⟨r', hr', hbd⟩ := Region.bound_sound hok hσ r hlt hrm
+            rw [hrl] at hr'; cases hr'
+            cases role with
+            | mk b o =>
+              cases b with
+              | field _ => simp only [Role.kind, BaseRole.kind, KindSet.contains] at hbd; rw [hnf] at hbd; cases hbd
+              | cell _ => simp only [Role.kind, BaseRole.kind, KindSet.contains] at hbd; rw [hnc] at hbd; cases hbd
+              | spine sf =>
+                cases sf with
+                | array => simp only [Role.kind, BaseRole.kind, KindSet.contains] at hbd; rw [hna] at hbd; cases hbd
+                | view _ _ _ => simp [SlotRole] at hsr
+              | elem | identity => simp [SlotRole] at hsr
+      rw [hu', heq, hu]
+  | _ => simp [fieldsOf] at hlk
+
+theorem freshArrFieldsAt_of_field_kept {b : Nat} {h h' : Heap} {v : Val}
+    (hfk : ∀ k l, (fieldsOf v).lookup k = some l → h'[l]? = h[l]?)
+    (hfa : ∀ u, FreshRegionAt b h u → FreshRegionAt b h' u)
+    (hf : FreshArrFieldsAt b h v) : FreshArrFieldsAt b h' v :=
+  ⟨hf.1, fun k l u hlk hget' =>
+    (hf.2 k l u hlk (by rwa [← hfk k l hlk])).imp (hfa u) id⟩
+
+theorem freshArrFieldsAt_of_within_noFields {n : Nat} {W : WorldT n} {σ : Env}
+    {b : Nat} {h h' : Heap} {Φ : Footprint} {v : Val}
+    (hsw : stepSpinesWithin Φ = true)
+    (hnoF : Φ.all (fun (r, δ) => δ == .keep || (!r.bound.field && !r.bound.cell)) = true)
+    (hbm : b ≤ h.length) (hok : HeapOk n W h) (hσ : RootsOk W σ)
+    (hv : RefsOk W v) (hp : Post Φ σ h h')
+    (hf : FreshArrFieldsAt b h v) : FreshArrFieldsAt b h' v := by
+  refine ⟨hf.1, fun k loc u' hlk hget' => ?_⟩
+  cases hrx : v with
+  | objAt fs cd oid =>
+    rw [hrx] at hlk hv hf
+    simp only [fieldsOf] at hlk
+    have hsr : SlotRole k (roleAt W loc) := hv _ (TolerantFrames.Reach.slot_mem_refs (mem_of_lookup_some hlk))
+    cases hrl : roleAt W loc with
+    | none => rw [hrl] at hsr; cases hsr
+    | some role =>
+      rw [hrl] at hsr
+      have hlt : loc < h.length := by
+        have := roleAt_lt hrl
+        have hlen : h.length = (entries W).length := by simpa using hok.1.1
+        omega
+      obtain ⟨u, hu, hcu, -⟩ := hok.2 loc role hrl
+      obtain ⟨u'', hu'', hch⟩ := hp.2 loc u hu
+      have hu'_eq : u' = u'' := Option.some.inj (hget'.symm.trans hu'')
+      subst hu'_eq
+      rcases hch with rfl | ⟨⟨r, δ⟩, hmem, hrm, hδ⟩
+      · exact (hf.2 k loc u' hlk hu).imp
+          (freshRegionAt_of_stepSpinesWithin hsw hbm hok hσ hp (fun _ h => by cases h)) id
+      · obtain ⟨r', hr', hbd⟩ := Region.bound_sound hok hσ r hlt hrm
+        rw [hrl] at hr'; cases hr'
+        cases role with
+        | mk base o =>
+          cases base with
+          | field _ =>
+            have h1 := List.all_eq_true.mp hnoF (r, δ) hmem
+            simp only [Bool.or_eq_true, beq_iff_eq, Bool.and_eq_true, Bool.not_eq_true'] at h1
+            rcases h1 with rfl | ⟨hnf, -⟩
+            · cases hδ
+              exact (hf.2 k loc u' hlk hu).imp
+                (freshRegionAt_of_stepSpinesWithin hsw hbm hok hσ hp (fun _ h => by cases h)) id
+            · simp only [Role.kind, BaseRole.kind, KindSet.contains] at hbd; rw [hnf] at hbd; cases hbd
+          | cell _ =>
+            have h1 := List.all_eq_true.mp hnoF (r, δ) hmem
+            simp only [Bool.or_eq_true, beq_iff_eq, Bool.and_eq_true, Bool.not_eq_true'] at h1
+            rcases h1 with rfl | ⟨-, hnc⟩
+            · cases hδ
+              exact (hf.2 k loc u' hlk hu).imp
+                (freshRegionAt_of_stepSpinesWithin hsw hbm hok hσ hp (fun _ h => by cases h)) id
+            · simp only [Role.kind, BaseRole.kind, KindSet.contains] at hbd; rw [hnc] at hbd; cases hbd
+          | spine sf =>
+            cases sf with
+            | array =>
+              obtain ⟨ls, rfl⟩ := hcu
+              have h1 := List.all_eq_true.mp hsw (r, δ) hmem
+              simp only [Bool.or_eq_true, Bool.and_eq_true, Bool.not_eq_true'] at h1
+              rcases h1 with (hle | ⟨hna, -⟩) | hspec
+              · have hgr := hδ.mono hle
+                rcases hgr with rfl | ⟨_, ls', hxeq, rfl, -⟩ | ⟨-, hna', -⟩ | ⟨_, _, _, _, hxeq, -⟩
+                · exact .inr ⟨rfl, rfl⟩
+                · exact .inr ⟨rfl, rfl⟩
+                · simp [isArr] at hna'
+                · cases hxeq
+              · have hcat := intrinsicClasses_ok hok hσ r r.cats loc rfl hrm hlt
+                simp only [Region.mem, hu, Selector.selects, contentsCategory, Selector.has] at hcat
+                rw [hna] at hcat; cases hcat
+              · cases r <;> simp at hspec
+            | view _ _ _ => simp [SlotRole] at hsr
+          | elem | identity => simp [SlotRole] at hsr
+  | _ => rw [hrx] at hlk; simp [fieldsOf] at hlk
+
 /-! ### Preservation lemmas for callee `EffectSpec` steps -/
 
 /-- Whether a callee `EffectSpec` changes array and view spines at most by `extend`. -/
@@ -2931,6 +3106,15 @@ def specStepKeepsCellKey (csp : CallEffects.EffectSpec) : Bool :=
     match R with
     | .base r => r.keysApart (.field 0 cellKey)
     | _ => false
+
+/-- Whether a step footprint leaves every own field and cell unchanged. -/
+def stepKeepsOwnFields (Φ : Footprint) : Bool :=
+  Φ.all fun (r, δ) => δ == .keep || (!r.bound.field && !r.bound.cell)
+
+/-- Whether a callee `EffectSpec` leaves every own field and cell unchanged. -/
+def specStepKeepsOwnFields (csp : CallEffects.EffectSpec) : Bool :=
+  csp.wf && csp.dflt == .keep &&
+  csp.entries.all fun (R, δ) => δ == .keep || (!R.bound.field && !R.bound.cell)
 
 /-- Whether a callee `EffectSpec` leaves every own field, cell, and array-spine unchanged. -/
 def specStepKeepsFields (csp : CallEffects.EffectSpec) : Bool :=
@@ -3211,6 +3395,48 @@ theorem readPath_eq_of_specStepKeepsFields {n : Nat} {W : WorldT n} {σ : Env}
           simp only [hu, hu']
           exact readPath_eq_of_specStepKeepsFields hkf hok hσ hsp hru
     | _ => rfl
+
+theorem field_kept_of_specStepKeepsFields {n : Nat} {W : WorldT n} {σ : Env}
+    {h h' : Heap} {csp : CallEffects.EffectSpec} {v : Val} {k : PropKey} {loc : Nat}
+    (hkf : specStepKeepsFields csp = true) (hok : HeapOk n W h) (hσ : RootsOk W σ)
+    (hv : RefsOk W v) (hsp : csp.Holds (WorldPreds.ofWorld W) σ h h')
+    (hlk : (fieldsOf v).lookup k = some loc) :
+    h'[loc]? = h[loc]? := by
+  cases v with
+  | objAt fs cd oid =>
+    simp only [fieldsOf] at hlk
+    have hsr : SlotRole k (roleAt W loc) := hv _ (TolerantFrames.Reach.slot_mem_refs (mem_of_lookup_some hlk))
+    cases hrl : roleAt W loc with
+    | none => rw [hrl] at hsr; cases hsr
+    | some role =>
+      rw [hrl] at hsr
+      have hlt : loc < h.length := by
+        have := roleAt_lt hrl
+        have hlen : h.length = (entries W).length := by simpa using hok.1.1
+        omega
+      obtain ⟨u, hu, -, -⟩ := hok.2 loc role hrl
+      obtain ⟨u', hu', hch⟩ := hsp.2 loc u hu
+      have hkf' := hkf
+      simp only [specStepKeepsFields, Bool.and_eq_true, beq_iff_eq, List.all_eq_true,
+        Bool.or_eq_true, Bool.not_eq_true'] at hkf'
+      have hle : (csp.bnd (WorldPreds.ofWorld W) σ h loc).le .keep = true :=
+        specStep_bnd_of_bound hok hσ hkf'.1.1 (by rw [hkf'.1.2]; rfl) (fun e he => by
+          rcases hkf'.2 e he with heq | ⟨⟨hnf, hnc⟩, hna⟩
+          · exact .inl (by rw [heq]; rfl)
+          · right
+            cases role with
+            | mk b o =>
+              cases b with
+              | field _ => simp [Role.kind, BaseRole.kind, KindSet.contains, hnf]
+              | cell _ => simp [Role.kind, BaseRole.kind, KindSet.contains, hnc]
+              | spine sf =>
+                cases sf with
+                | array => simp [Role.kind, BaseRole.kind, KindSet.contains, hna]
+                | view _ _ _ => simp [SlotRole] at hsr
+              | elem | identity => simp [SlotRole] at hsr) hlt hrl
+      have heq : u' = u := hch.mono hle
+      rw [hu', heq, hu]
+  | _ => simp [fieldsOf] at hlk
 
 theorem all_kept_of_specStepKeepsAll {σ : Env} {wp : WorldPreds}
     {h h' : Heap} {csp : CallEffects.EffectSpec}
@@ -3614,6 +3840,7 @@ structure SpecAt (spec : CallEffects.EffectSpec) {n₀ : Nat} (W₀ : WorldT n�
   freshArrNull : ∀ j ∈ (tbl.at l).freshArrNull, FreshArrOrInert initial.length h (ρ j)
   freshObj : ∀ j ∈ (tbl.at l).freshObj, FreshObjOrInert initial.length (ρ j)
   freshObjExact : ∀ j ∈ (tbl.at l).freshObjExact, FreshObjectAt initial.length (ρ j)
+  freshArrFields : ∀ j ∈ (tbl.at l).freshArrFields, FreshArrFieldsAt initial.length h (ρ j)
   freshObjArr : ∀ j ∈ (tbl.at l).freshObjArr, FreshObjArrAt initial.length h (ρ j)
   freshView : ∀ p ∈ (tbl.at l).freshView, ∀ u, HeapKnowledge.readPath h (ρ p.1) p.2 = some u →
     FreshViewOrInert initial.length h u
@@ -3636,7 +3863,8 @@ structure SpecAt (spec : CallEffects.EffectSpec) {n₀ : Nat} (W₀ : WorldT n�
   modClosure : ∀ j ∈ (tbl.at l).modClosure, ConfinedClosure initial.length W₀ (ρ j)
   modGetFn : ∀ p ∈ (tbl.at l).modGetFn, ConfinedGetPair initial.length W₀ (ρ p.1) (ρ p.2)
   inert : ∀ j ∈ (tbl.at l).inert, fieldsOf (ρ j) = [] ∧ HeapKnowledge.descriptorSpine (ρ j) = none
-  purePrefix : (tbl.at l).purePrefix = true → ∀ loc < initial.length, h[loc]? = initial[loc]?
+  purePrefix : (tbl.at l).purePrefix = true → ∀ loc < initial.length, ∀ role,
+    roleAt W₀ loc = some role → (role.kind = .field ∨ role.kind = .cell) → h[loc]? = initial[loc]?
   spinesExtendPrefix : (tbl.at l).spinesExtendPrefix = true → ∀ loc < initial.length, isSpineCell initial loc = true → isSpineCell h loc = true
   linkOrInert : ∀ p ∈ (tbl.at l).linkOrInert, ρ p.1 = entry p.2 ∨ (fieldsOf (ρ p.1) = [] ∧ HeapKnowledge.descriptorSpine (ρ p.1) = none)
 
@@ -3651,6 +3879,7 @@ def checkStartEntry (tbl : Table) (start : Nat) (ce : ConfinedEntry := {}) : Boo
   st.freshArrNull.isEmpty &&
   st.freshObj.isEmpty &&
   st.freshObjExact.isEmpty &&
+  st.freshArrFields.isEmpty &&
   st.freshObjArr.isEmpty &&
   st.freshView.isEmpty &&
   st.freshViewCells.isEmpty &&
@@ -3677,9 +3906,9 @@ theorem specAt_start {spec : CallEffects.EffectSpec} {n₀ : Nat} {W₀ : WorldT
   have hce0 := hce.1
   simp only [checkStartEntry, Bool.and_eq_true, List.all_eq_true, beq_iff_eq,
     List.isEmpty_iff, List.contains_iff_mem] at hstart
-  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hlinks, hfs⟩, hfa⟩, hfan⟩, hfo⟩, hfoe⟩, hfoa⟩, hfv⟩, hfvc⟩, hof⟩, hofc⟩, hmo⟩, hma⟩, hmv⟩, hmn⟩, hml⟩, hmc⟩, hmg⟩, hin⟩, hli⟩, _⟩, _⟩ := hstart
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hlinks, hfs⟩, hfa⟩, hfan⟩, hfo⟩, hfoe⟩, hfaf⟩, hfoa⟩, hfv⟩, hfvc⟩, hof⟩, hofc⟩, hmo⟩, hma⟩, hmv⟩, hmn⟩, hml⟩, hmc⟩, hmg⟩, hin⟩, hli⟩, _⟩, _⟩ := hstart
   refine ⟨EffectSpec.holds_refl spec (WorldPreds.ofWorld W₀) entry initial, Nat.le_refl _,
-    ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, (fun _ _ _ => rfl), (fun _ _ _ h => h), ?_⟩
+    ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, (fun _ _ _ _ _ _ => rfl), (fun _ _ _ h => h), ?_⟩
   · intro ⟨j, x, q⟩ hm
     have h1 := hlinks (j, x, q) hm
     simp only at h1
@@ -3690,6 +3919,7 @@ theorem specAt_start {spec : CallEffects.EffectSpec} {n₀ : Nat} {W₀ : WorldT
   · intro j hm; rw [hfan] at hm; cases hm
   · intro j hm; rw [hfo] at hm; cases hm
   · intro j hm; rw [hfoe] at hm; cases hm
+  · intro j hm; rw [hfaf] at hm; cases hm
   · intro j hm; rw [hfoa] at hm; cases hm
   · intro p hm; rw [hfv] at hm; cases hm
   · intro p hm; rw [hfvc] at hm; cases hm
@@ -3700,7 +3930,7 @@ theorem specAt_start {spec : CallEffects.EffectSpec} {n₀ : Nat} {W₀ : WorldT
   · intro j hm; exact (hce0.2.1 j (hmv j hm)).2
   · intro j hm; exact hce0.2.2.1 j (hmn j hm)
   · intro j hm; exact hce0.2.2.2.1 j (hml j hm)
-  · intro j hm; exact hce0.2.2.2.2 j (hmc j hm)
+  · intro j hm; exact hce0.2.2.2.2.1 j (hmc j hm)
   · intro p hm; rw [hmg] at hm; cases hm
   · intro j hm; rw [hin] at hm; cases hm
   · intro p hm; rw [hli] at hm; cases hm
@@ -3756,6 +3986,7 @@ def SpecNode.shift (sn : SpecNode) : SpecNode :=
     freshArrNull := sn.freshArrNull.map (· + 1)
     freshObj := sn.freshObj.map (· + 1)
     freshObjExact := sn.freshObjExact.map (· + 1)
+    freshArrFields := sn.freshArrFields.map (· + 1)
     freshObjArr := sn.freshObjArr.map (· + 1)
     freshView := sn.freshView.map fun (j, q) => (j + 1, q)
     freshViewCells := sn.freshViewCells.map fun (j, q) => (j + 1, q)
@@ -3790,6 +4021,7 @@ def edgeOk (spec : CallEffects.EffectSpec) (post : SpecNode) (pushed : Bool) (m 
     post.inert.contains (srcSlot j)) &&
   dst.freshObj.all (fun j => post.freshObj.contains (srcSlot j) || post.inert.contains (srcSlot j)) &&
   dst.freshObjExact.all (fun j => post.freshObjExact.contains (srcSlot j)) &&
+  dst.freshArrFields.all (fun j => post.freshArrFields.contains (srcSlot j)) &&
   dst.freshObjArr.all (fun j => post.freshObjArr.contains (srcSlot j)) &&
   dst.freshView.all (fun p =>
     post.freshView.contains (srcSlot p.1, p.2) ||
@@ -3869,6 +4101,7 @@ theorem specAt_edge {n₀ nU : Nat} {W₀ : WorldT n₀} {U : WorldT nU}
     (hfan : ∀ j ∈ post.freshArrNull, FreshArrOrInert initial.length h (push v ρ j))
     (hfo : ∀ j ∈ post.freshObj, FreshObjOrInert initial.length (push v ρ j))
     (hfoe : ∀ j ∈ post.freshObjExact, FreshObjectAt initial.length (push v ρ j))
+    (hfaf : ∀ j ∈ post.freshArrFields, FreshArrFieldsAt initial.length h (push v ρ j))
     (hfoa : ∀ j ∈ post.freshObjArr, FreshObjArrAt initial.length h (push v ρ j))
     (hfv : ∀ p ∈ post.freshView, ∀ u, HeapKnowledge.readPath h (push v ρ p.1) p.2 = some u →
       FreshViewOrInert initial.length h u)
@@ -3891,15 +4124,16 @@ theorem specAt_edge {n₀ nU : Nat} {W₀ : WorldT n₀} {U : WorldT nU}
     (hmc : ∀ j ∈ post.modClosure, ConfinedClosure initial.length W₀ (push v ρ j))
     (hmg : ∀ p ∈ post.modGetFn, ConfinedGetPair initial.length W₀ (push v ρ p.1) (push v ρ p.2))
     (hin : ∀ j ∈ post.inert, fieldsOf (push v ρ j) = [] ∧ HeapKnowledge.descriptorSpine (push v ρ j) = none)
-    (hpp : post.purePrefix = true → ∀ loc < initial.length, h[loc]? = initial[loc]?)
+    (hpp : post.purePrefix = true → ∀ loc < initial.length, ∀ role,
+      roleAt W₀ loc = some role → (role.kind = .field ∨ role.kind = .cell) → h[loc]? = initial[loc]?)
     (hsep : post.spinesExtendPrefix = true → ∀ loc < initial.length, isSpineCell initial loc = true → isSpineCell h loc = true)
     (hli : ∀ p ∈ post.linkOrInert, push v ρ p.1 = entry p.2 ∨ (fieldsOf (push v ρ p.1) = [] ∧ HeapKnowledge.descriptorSpine (push v ρ p.1) = none)) :
     SpecAt spec W₀ tbl entry initial t (mapEnv m (if pushed then push v ρ else ρ)) h := by
   simp only [edgeOk, Bool.and_eq_true, List.all_eq_true, Bool.or_eq_true, List.contains_iff_mem] at he
-  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hl, hs⟩, ha⟩, han⟩, hfoE⟩, hfoeE⟩, hfoaE⟩, hfvE⟩, hfvcE⟩, ho⟩, hc⟩, hmoE⟩, hmaE⟩, hmvE⟩, hmnE⟩, hmlE⟩, hmcE⟩, hmgE⟩, hinE⟩, _⟩, hppE⟩, hsepE⟩, hliE⟩ := he
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hl, hs⟩, ha⟩, han⟩, hfoE⟩, hfoeE⟩, hfafE⟩, hfoaE⟩, hfvE⟩, hfvcE⟩, ho⟩, hc⟩, hmoE⟩, hmaE⟩, hmvE⟩, hmnE⟩, hmlE⟩, hmcE⟩, hmgE⟩, hinE⟩, _⟩, hppE⟩, hsepE⟩, hliE⟩ := he
   have hpush : ∀ k, (if pushed then push v ρ else ρ) k = push v ρ (if pushed then k else k + 1) := by
     intro k; cases pushed <;> rfl
-  refine ⟨hholds, hlen, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  refine ⟨hholds, hlen, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
   · intro p hp; simpa [mapEnv, hpush] using hlinks _ (hl p hp)
   · intro j hj; simpa [mapEnv, hpush] using hfs _ (hs j hj)
   · intro j hj; simpa [mapEnv, hpush] using hfa _ (ha j hj)
@@ -3915,6 +4149,7 @@ theorem specAt_edge {n₀ nU : Nat} {W₀ : WorldT n₀} {U : WorldT nU}
     · exact hfo _ h1
     · exact .inr (hin _ h2)
   · intro j hj; simpa [mapEnv, hpush] using hfoe _ (hfoeE j hj)
+  · intro j hj; simpa [mapEnv, hpush] using hfaf _ (hfafE j hj)
   · intro j hj; simpa [mapEnv, hpush] using hfoa _ (hfoaE j hj)
   · intro p hp u hu
     rcases hfvE p hp with h1 | ⟨hpnil, h2⟩
@@ -3942,10 +4177,10 @@ theorem specAt_edge {n₀ nU : Nat} {W₀ : WorldT n₀} {U : WorldT nU}
   · intro j hj; simpa [mapEnv, hpush] using hmc _ (hmcE j hj)
   · intro p hp; simpa [mapEnv, hpush] using hmg _ (hmgE p hp)
   · intro j hj; simpa [mapEnv, hpush] using hin _ (hinE j hj)
-  · intro hdst loc hlt
+  · intro hdst loc hlt role hrl hk
     rcases hppE with hnf | hp
     · simp [hdst] at hnf
-    · exact hpp hp loc hlt
+    · exact hpp hp loc hlt role hrl hk
   · intro hdst loc hlt hisp
     rcases hsepE with hnf | hs'
     · simp [hdst] at hnf
@@ -4115,6 +4350,55 @@ def calleeSub (pre : SpecNode) (t : Tm) (p : Nat) : Option Nat :=
 def calleeSubOrInert (pre : SpecNode) (t : Tm) (p : Nat) : Option Nat :=
   slotSubOrInert pre (callPosSlot t) p
 
+/-- Whether `spec` or `purePref` guarantees `readPath h (entry x) p = readPath initial (entry x) p`. -/
+def specStablePath (spec : CallEffects.EffectSpec) (pub : Option (List Nat)) (inWidth : Nat)
+    (purePref : Bool) (x : Nat) (p : List String) : Bool :=
+  (purePref && p.all (fun f => PropKey.str f != arraySpineKey)) || specKeepsPath spec pub inWidth x p
+
+/-- Path-aware substitution mapping callee position `p` to `(x, q)` using `pre.links`
+(direct entry links first, then stable field-path links `(s, x, q)` where `specStablePath` holds,
+then `pre.linkOrInert` when `dflt == .keep`). -/
+def slotPathSub (spec : CallEffects.EffectSpec) (pub : Option (List Nat)) (inWidth : Nat)
+    (pre : SpecNode) (slotOf : Nat → Option Nat) (p : Nat) : Option (Nat × List String) :=
+  (slotOf p).bind fun s =>
+    ((pre.links.find? fun e => e.1 == s && e.2.2.isEmpty).map fun e => (e.2.1, [])).orElse fun _ =>
+    ((pre.links.find? fun e => e.1 == s && specStablePath spec pub inWidth pre.purePrefix e.2.1 e.2.2).map
+      fun e => (e.2.1, e.2.2)).orElse fun _ =>
+    (pre.linkOrInert.find? fun e => e.1 == s).map fun e => (e.2, [])
+
+def calleePathSub (spec : CallEffects.EffectSpec) (pub : Option (List Nat)) (inWidth : Nat)
+    (pre : SpecNode) (t : Tm) (p : Nat) : Option (Nat × List String) :=
+  slotPathSub spec pub inWidth pre (callPosSlot t) p
+
+/-- Rebase a base `Region` along a path-aware substitution `sub : Nat → Option (Nat × List String)`. -/
+def rebaseBaseRegionPath (sub : Nat → Option (Nat × List String)) : Region → Option Region
+  | .field x k => (sub x).map fun (y, q) => if q.isEmpty then .field y k else .path y q k
+  | .fields x => (sub x).map fun (y, q) => if q.isEmpty then .fields y else .pathFields y q
+  | .cells x => (sub x).map fun (y, q) => if q.isEmpty then .cells y else .pathCells y q
+  | .path x p k => (sub x).map fun (y, q) => .path y (q ++ p) k
+  | .pathFields x p => (sub x).map fun (y, q) => .pathFields y (q ++ p)
+  | .pathCells x p => (sub x).map fun (y, q) => .pathCells y (q ++ p)
+  | .spine x p => (sub x).map fun (y, q) => .spine y (q ++ p)
+  | .viewBuffer x p => (sub x).map fun (y, q) => .viewBuffer y (q ++ p)
+  | .elemSpines x p => (sub x).map fun (y, q) => .elemSpines y (q ++ p)
+  | .cls c => some (.cls c)
+  | .all => some .all
+  | .allFields => some .allFields
+
+/-- Rebase an `EffectRegion` along a path-aware substitution. -/
+def rebaseRegionPath (sub : Nat → Option (Nat × List String)) : CallEffects.EffectRegion → Option CallEffects.EffectRegion
+  | .base r => (rebaseBaseRegionPath sub r).map .base
+  | .reach x acc => match sub x with | some (y, []) => some (.reach y acc) | _ => none
+  | .modState => some .modState
+  | .fields => some .fields
+
+/-- Rebase a `.keep`-default `EffectSpec` to entry slots along path links. -/
+def rebaseSpecPath (sub : Nat → Option (Nat × List String)) (sp : CallEffects.EffectSpec) : CallEffects.EffectSpec :=
+  let droppedMax := sp.entries.foldr (fun e acc =>
+    match rebaseRegionPath sub e.1 with | some _ => acc | none => e.2.max acc) .keep
+  ⟨sp.entries.filterMap fun e => (rebaseRegionPath sub e.1).map fun r' => (r', e.2.max droppedMax),
+   sp.dflt.max droppedMax⟩
+
 /-! ### Per-node checker -/
 
 section Check
@@ -4152,16 +4436,16 @@ def specKeepsEntry (spec : CallEffects.EffectSpec) (r : EffectRegion) : Bool :=
 specs) membership between `initial` and `h` for all `l < initial.length`, allowing
 `rsp.Holds` to compose with `spec.Holds`. -/
 def specStableEntry (spec : CallEffects.EffectSpec) (pub : Option (List Nat)) (inWidth : Nat)
-    (rspDflt : Change) (spinesExt : Bool := false) : EffectRegion → Bool
+    (rspDflt : Change) (spinesExt : Bool := false) (purePref : Bool := false) : EffectRegion → Bool
   | .modState | .fields => true
   | .base (.field _ _) | .base (.fields _) | .base .all | .base (.cls _) => true
   | .base .allFields => rspDflt == .keep && spinesExt
   | .base (.spine x p) | .base (.viewBuffer x p) | .base (.path x p _) | .base (.pathFields x p) =>
-    specKeepsPath spec pub inWidth x p
+    specStablePath spec pub inWidth purePref x p
   | .base (.cells x) =>
     rspDflt == .keep && specSpinesGrowFor spec pub inWidth x
   | .base (.pathCells x p) =>
-    rspDflt == .keep && specKeepsPath spec pub inWidth x p && specSpinesGrowFor spec pub inWidth x
+    rspDflt == .keep && specStablePath spec pub inWidth purePref x p && specSpinesGrowFor spec pub inWidth x
   | r => specKeepsEntry spec r
 
 /-- Rewrite an `EffectSpec` entry rooted at an inert, fresh-array, fresh-view,
@@ -4261,7 +4545,7 @@ def extraFitsSpec (spec : CallEffects.EffectSpec) (pub : Option (List Nat)) (inW
   let sub := if csp.dflt == .keep then slotSubOrInert pre some else slotSub pre some
   let rsp := rw.renameM sub
   !needExc && csp.wf && spec.wf && rsp.wf && specCoversHeap rsp spec &&
-  rsp.entries.all fun (r, _) => specStableEntry spec pub inWidth rsp.dflt pre.spinesExtendPrefix r
+  rsp.entries.all fun (r, _) => specStableEntry spec pub inWidth rsp.dflt pre.spinesExtendPrefix false r
 
 /-- Check if a call term `t` with checked derivation `d` and selected effect
 `eff` satisfies `spec` (via `eff.spec` or `stepFrameFitsSpecMod`),
@@ -4274,10 +4558,12 @@ def callFitsSpec (spec : CallEffects.EffectSpec) (pub : Option (List Nat)) (inWi
       let allowAllF : Change → Bool := fun δ =>
         pre.spinesExtendPrefix && spec.entries.any fun e => e.1 == .base .allFields && δ.le e.2
       let rw := widenNonSpineSpec allowAllF (specAllowsFields spec) (specAllowsViews spec) (rewriteCalleeSpec pre t csp)
-      let sub := if csp.dflt == .keep then calleeSubOrInert pre t else calleeSub pre t
-      let rsp := rw.renameM sub
+      let rsp := if csp.dflt == .keep then
+          rebaseSpecPath (calleePathSub spec pub inWidth pre t) rw
+        else
+          rw.renameM (calleeSub pre t)
       csp.wf && spec.wf && rsp.wf && specCoversHeap rsp spec &&
-      rsp.entries.all fun (r, _) => specStableEntry spec pub inWidth rsp.dflt pre.spinesExtendPrefix r
+      rsp.entries.all fun (r, _) => specStableEntry spec pub inWidth rsp.dflt pre.spinesExtendPrefix pre.purePrefix r
     | none => false
   let normalOk := specMatch || stepFrameFitsSpecMod spec ev (callPosSlot t) pre eff.schema.normal.frame
   let throwOk := !onThrow || stepFrameFitsSpecMod spec ev (callPosSlot t) pre eff.schema.exceptional.frame
@@ -4429,6 +4715,7 @@ def copyReceiverToResult (r : Nat) (post : SpecNode) : SpecNode :=
     freshArrNull := (if post.freshArrNull.contains src then [0] else []) ++ post.freshArrNull
     freshObj := (if post.freshObj.contains src then [0] else []) ++ post.freshObj
     freshObjExact := (if post.freshObjExact.contains src then [0] else []) ++ post.freshObjExact
+    freshArrFields := (if post.freshArrFields.contains src then [0] else []) ++ post.freshArrFields
     freshObjArr := (if post.freshObjArr.contains src then [0] else []) ++ post.freshObjArr
     freshView := ((post.freshView.filter (·.1 == src)).map fun (_, q) => (0, q)) ++ post.freshView
     freshViewCells := ((post.freshViewCells.filter (·.1 == src)).map fun (_, q) => (0, q)) ++ post.freshViewCells
@@ -4472,7 +4759,7 @@ def stepCheck (G : NormalGraph ι) (images : InstanceImageCheck G) (codes : Code
         | some A =>
           if G.plainTy A && HeapExpressionRules.fieldOperand (expand G A) (.str f) then
             (pre.links.filter fun (j', x, q) =>
-              j' == j && (pre.purePrefix || specKeepsBaseRegion spec pub inWidth (.path x q (.str f)))).map
+              j' == j && ((pre.purePrefix && PropKey.str f != arraySpineKey) || specKeepsBaseRegion spec pub inWidth (.path x q (.str f)))).map
               fun (_, x, q) => (0, x, q ++ [f])
           else []
         | none => []
@@ -4486,6 +4773,13 @@ def stepCheck (G : NormalGraph ι) (images : InstanceImageCheck G) (codes : Code
       | _ => if LocalConfinement.isFreshArrObjTerm width pre.freshSpines t then [0] else []
     let outFreshArrNull : List Nat := match t with
       | .var j => if pre.freshArrNull.contains j then [0] else []
+      | .readAt (.str f) (.var j) =>
+        if j < width && pre.freshArrFields.contains j then
+          match c.context[j]? with
+          | some A =>
+            if G.plainTy A && HeapExpressionRules.fieldOperand (expand G A) (.str f) then [0] else []
+          | none => []
+        else []
       | _ => []
     let outFreshObj : List Nat := match t with
       | .var j => if pre.freshObj.contains j then [0] else []
@@ -4497,6 +4791,13 @@ def stepCheck (G : NormalGraph ι) (images : InstanceImageCheck G) (codes : Code
       | .var j => if pre.freshObjExact.contains j then [0] else []
       | .makeAt .absent _ _ => [0]
       | _ => if LocalConfinement.isFreshArrObjTerm width pre.freshSpines t then [0] else []
+    let outFreshArrFields : List Nat := match t with
+      | .var j => if pre.freshArrFields.contains j then [0] else []
+      | .makeAt .absent _ es =>
+        if es.all (fun e => isInertLit e || match e with
+          | .var u => u < width && (pre.freshArr.contains u || pre.freshArrNull.contains u || pre.inert.contains u)
+          | _ => false) then [0] else []
+      | _ => []
     let outFreshObjArr : List Nat := match t with
       | .var j => if pre.freshObjArr.contains j then [0] else []
       | _ => if isFreshObjArrLitTerm width pre.freshObj pre.inert t then [0] else []
@@ -4589,6 +4890,7 @@ def stepCheck (G : NormalGraph ι) (images : InstanceImageCheck G) (codes : Code
       freshArrNull := outFreshArrNull ++ sh.freshArrNull
       freshObj := outFreshObj ++ sh.freshObj
       freshObjExact := outFreshObjExact ++ sh.freshObjExact
+      freshArrFields := outFreshArrFields ++ sh.freshArrFields
       freshObjArr := outFreshObjArr ++ sh.freshObjArr
       freshView := outFreshView ++ sh.freshView
       freshViewCells := outFreshViewCells ++ sh.freshViewCells
@@ -4662,6 +4964,7 @@ def stepCheck (G : NormalGraph ι) (images : InstanceImageCheck G) (codes : Code
         freshArrNull := if extOk then sh.freshArrNull else []
         freshObj := sh.freshObj
         freshObjExact := sh.freshObjExact
+        freshArrFields := if extOk && keepsF then sh.freshArrFields else []
         freshObjArr := if extOk then sh.freshObjArr else []
         freshView := if keepsF then sh.freshView else sh.freshView.filter (·.2.isEmpty)
         freshViewCells := if extOk then (if keepsF then sh.freshViewCells else sh.freshViewCells.filter (·.2.isEmpty)) else []
@@ -4695,6 +4998,7 @@ def stepCheck (G : NormalGraph ι) (images : InstanceImageCheck G) (codes : Code
         freshArrNull := if withinOk then sh.freshArrNull else []
         freshObj := sh.freshObj
         freshObjExact := sh.freshObjExact
+        freshArrFields := if withinOk then sh.freshArrFields else []
         freshObjArr := []
         freshView := if keepsF then sh.freshView else sh.freshView.filter (·.2.isEmpty)
         freshViewCells := if withinOk then (if keepsF then sh.freshViewCells else sh.freshViewCells.filter (·.2.isEmpty)) else []
@@ -4718,11 +5022,12 @@ def stepCheck (G : NormalGraph ι) (images : InstanceImageCheck G) (codes : Code
     some {
       links := sh.links
       freshSpines := sh.freshSpines
-      freshArr := []
-      freshArrNull := []
+      freshArr := sh.freshArr
+      freshArrNull := sh.freshArrNull
       freshObj := sh.freshObj
       freshObjExact := sh.freshObjExact
-      freshObjArr := []
+      freshArrFields := sh.freshArrFields
+      freshObjArr := sh.freshObjArr
       freshView := sh.freshView.filter (·.2.isEmpty)
       freshViewCells := []
       orFresh := []
@@ -4778,11 +5083,13 @@ def stepCheck (G : NormalGraph ι) (images : InstanceImageCheck G) (codes : Code
           let keepsCK := stepKeepsCellKey eff.schema.normal.frame || eff.spec.any specStepKeepsCellKey
           let keepsLazy := withinOk && keepsCK
           let keepsF := stepKeepsFields eff.schema.normal.frame || eff.spec.any specStepKeepsFields
+          let keepsOwnF := stepKeepsOwnFields eff.schema.normal.frame || eff.spec.any specStepKeepsOwnFields
           let keepsAll := eff.schema.normal.frame.all (·.2 == .keep) || eff.spec.any specStepKeepsAll
           let keepsObjArr := keepsAll || isFreshObjAppendCall width pre t eff
           let isFreshView := eff.schema.normal.freshBufferResult
           let outFA := if eff.schema.normal.freshRegionResult then [0] else []
           let outFOExact := if eff.schema.normal.freshObjectResult then [0] else []
+          let outFAF := if eff.schema.normal.freshArrFieldsResult then [0] else []
           let outFO := if eff.schema.normal.freshObjectResult || (keepsAll && isFreshObjElemReadCall width pre.freshObjArr t eff) then [0] else []
           let outFV := if isFreshView then [(0, [])] else []
           let outFVC := if isFreshView then [(0, [])] else []
@@ -4805,6 +5112,7 @@ def stepCheck (G : NormalGraph ι) (images : InstanceImageCheck G) (codes : Code
             freshArrNull := if withinOk then sh.freshArrNull else (pre.freshArrNull.filter ownedArr.contains).map (· + 1)
             freshObj := outFO ++ sh.freshObj
             freshObjExact := outFOExact ++ sh.freshObjExact
+            freshArrFields := outFAF ++ (if withinOk && keepsF then sh.freshArrFields else [])
             freshObjArr := if keepsObjArr then sh.freshObjArr else []
             freshView := outFV ++ (if keepsF then sh.freshView else sh.freshView.filter (·.2.isEmpty))
             freshViewCells := outFVC ++ (if withinOk then (if keepsF then sh.freshViewCells else sh.freshViewCells.filter (·.2.isEmpty))
@@ -4820,7 +5128,7 @@ def stepCheck (G : NormalGraph ι) (images : InstanceImageCheck G) (codes : Code
             modGetFn := sh.modGetFn
             inert := resInert ++ sh.inert
             freshClosures := sh.freshClosures
-            purePrefix := pre.purePrefix && keepsAll
+            purePrefix := pre.purePrefix && keepsOwnF
             spinesExtendPrefix := pre.spinesExtendPrefix && extOk
             linkOrInert := sh.linkOrInert
           }
@@ -4851,7 +5159,7 @@ def checkNode (G : NormalGraph ι) (images : InstanceImageCheck G) (codes : Code
     (ce : ConfinedEntry := {}) (owned : List Nat := [])
     (freshCodes : List (CodeEntry ι) := []) (useThrowOnly : Bool := false)
     (inTys : List (Ty ι) := []) (ownedArr : List Nat := [])
-    (freshObj : Bool := false) : Bool :=
+    (freshObj : Bool := false) (freshArrFields : Bool := false) : Bool :=
   let pre := tbl.at l
   if useThrowOnly && !onThrow && pre.throwOnly then
     (match node.expression with
@@ -4894,7 +5202,7 @@ def checkNode (G : NormalGraph ι) (images : InstanceImageCheck G) (codes : Code
   | none => false
   | some post =>
     let retOk := match node.continuation with
-      | .ret => (!freshRegion || post.freshArr.contains 0) && (!freshObj || post.freshObjExact.contains 0)
+      | .ret => (!freshRegion || post.freshArr.contains 0) && (!freshObj || post.freshObjExact.contains 0) && (!freshArrFields || post.freshArrFields.contains 0)
       | _ => true
     let normOk := (LocalConfinement.normalExits node).all fun (t, pushed) =>
       edgeOk spec post pushed t.mapping (tbl.at t.label)
@@ -4904,7 +5212,7 @@ def checkNode (G : NormalGraph ι) (images : InstanceImageCheck G) (codes : Code
         if handDead then true
         else
         let dst := tbl.at t.label
-        dst.freshSpines.isEmpty && dst.freshArr.isEmpty && dst.freshArrNull.isEmpty && dst.freshObjArr.isEmpty && dst.freshViewCells.isEmpty &&
+        dst.freshSpines.isEmpty && dst.freshArr.isEmpty && dst.freshArrNull.isEmpty && dst.freshArrFields.isEmpty && dst.freshObjArr.isEmpty && dst.freshViewCells.isEmpty &&
         dst.orFresh.isEmpty && dst.orFreshCell.isEmpty &&
         dst.modOwnedArr.isEmpty && dst.modLazy.isEmpty &&
         dst.links.all (fun p =>
@@ -5001,9 +5309,9 @@ theorem checkNode_reassign (G : NormalGraph ι) (η : MixedAssignment ι) (image
     (pub : Option (List Nat) := none) (inWidth : Nat := 0)
     (ce : ConfinedEntry := {}) (owned : List Nat := [])
     (freshCodes : List (CodeEntry ι) := []) (useThrowOnly : Bool := false)
-    (inTys : List (Ty ι) := []) (ownedArr : List Nat := []) (freshObj : Bool := false) :
-    checkNode (reassign G η) (images.reassign η) codes sums spec onThrow freshRegion tbl l node c stepK deriv skipNodes extraSpec pub inWidth ce owned freshCodes useThrowOnly inTys ownedArr freshObj =
-      checkNode G images codes sums spec onThrow freshRegion tbl l node c stepK deriv skipNodes extraSpec pub inWidth ce owned freshCodes useThrowOnly inTys ownedArr freshObj := by
+    (inTys : List (Ty ι) := []) (ownedArr : List Nat := []) (freshObj : Bool := false) (freshArrFields : Bool := false) :
+    checkNode (reassign G η) (images.reassign η) codes sums spec onThrow freshRegion tbl l node c stepK deriv skipNodes extraSpec pub inWidth ce owned freshCodes useThrowOnly inTys ownedArr freshObj freshArrFields =
+      checkNode G images codes sums spec onThrow freshRegion tbl l node c stepK deriv skipNodes extraSpec pub inWidth ce owned freshCodes useThrowOnly inTys ownedArr freshObj freshArrFields := by
   simp only [checkNode, stepCheck_reassign]
 
 /-! ## Soundness of `checkNode` -/
@@ -5167,17 +5475,75 @@ private theorem covers_bnd_le {n₀ : Nat} {W₀ : WorldT n₀} {initial : Heap}
 /-- Composing `spec.Holds (WorldPreds.ofWorld W₀) entry initial h` with a callee's renamed
 `rsp.Holds wp₂ entry h h'` when `specCoversHeap rsp spec = true`, every entry of `rsp`
 satisfies `specStableEntry`, and `modLoc₂` agrees with `isConfined W₀` on `initial`. -/
+private theorem readPath_eq_of_purePrefix {n₀ : Nat} {W₀ : WorldT n₀} {initial h : Heap}
+    (hok₀ : HeapOk n₀ W₀ initial)
+    (hpp : ∀ loc < initial.length, ∀ role, roleAt W₀ loc = some role →
+      (role.kind = .field ∨ role.kind = .cell) → h[loc]? = initial[loc]?) :
+    ∀ {p : List String}, p.all (fun f => PropKey.str f != arraySpineKey) = true →
+    ∀ {v : Val}, RefsOk W₀ v → HeapKnowledge.readPath h v p = HeapKnowledge.readPath initial v p
+  | [], _, _, _ => rfl
+  | f :: rest, hnsp, v, hv => by
+    simp only [List.all_cons, Bool.and_eq_true, bne_iff_ne] at hnsp
+    cases v with
+    | objAt fs cd oid =>
+      simp only [HeapKnowledge.readPath]
+      cases hlk : fs.lookup (.str f) with
+      | none => rfl
+      | some loc =>
+        have hsr : SlotRole (.str f) (roleAt W₀ loc) :=
+          hv _ (TolerantFrames.Reach.slot_mem_refs (mem_of_lookup_some hlk))
+        cases hrl : roleAt W₀ loc with
+        | none => rw [hrl] at hsr; cases hsr
+        | some role =>
+          rw [hrl] at hsr
+          have hlt : loc < initial.length := by
+            have := roleAt_lt hrl
+            have hlen : initial.length = (entries W₀).length := by simpa using hok₀.1.1
+            omega
+          have hk : role.kind = .field ∨ role.kind = .cell := by
+            cases role with
+            | mk base o =>
+              cases base with
+              | field _ => exact .inl rfl
+              | cell _ => exact .inr rfl
+              | spine sf =>
+                cases sf with
+                | array => exact absurd hsr hnsp.1
+                | view _ _ _ => cases hsr
+              | elem | identity => cases hsr
+          obtain ⟨u, hu, -, hru⟩ := hok₀.2 loc role hrl
+          simp only [hpp loc hlt role hrl hk, hu]
+          exact readPath_eq_of_purePrefix hok₀ hpp hnsp.2 hru
+    | _ => rfl
+
+private theorem readPath_eq_of_specStablePath {n₀ : Nat} {W₀ : WorldT n₀} {initial h : Heap}
+    {spec : CallEffects.EffectSpec} {pub : Option (List Nat)} {inWidth x : Nat}
+    {purePref : Bool} {p : List String} {entry : Env}
+    (hok₀ : HeapOk n₀ W₀ initial) (hρ₀ : RootsOk W₀ entry)
+    (hpub : ModuleOwnership.PublicEntryHolds pub inWidth entry W₀ initial)
+    (hwf : spec.wf = true) (hprior : spec.Holds (WorldPreds.ofWorld W₀) entry initial h)
+    (hpure : purePref = true → ∀ loc < initial.length, ∀ role, roleAt W₀ loc = some role →
+      (role.kind = .field ∨ role.kind = .cell) → h[loc]? = initial[loc]?)
+    (hst : specStablePath spec pub inWidth purePref x p = true) :
+    HeapKnowledge.readPath h (entry x) p = HeapKnowledge.readPath initial (entry x) p := by
+  simp only [specStablePath, Bool.or_eq_true, Bool.and_eq_true] at hst
+  rcases hst with ⟨hpp, hnsp⟩ | hkp
+  · exact readPath_eq_of_purePrefix hok₀ (hpure hpp) hnsp (hρ₀ x)
+  · exact readPath_eq_of_specKeepsPath hok₀ hρ₀ hpub hwf hprior hkp
+
 private theorem spec_compose_spec {n₀ n : Nat} {W₀ : WorldT n₀} {W : WorldT n} {initial h h' : Heap}
     {wp₂ : WorldPreds} {entry : Env} {pub : Option (List Nat)} {inWidth : Nat}
-    {spinesExt : Bool}
+    {spinesExt : Bool} {purePref : Bool}
     (hok₀ : HeapOk n₀ W₀ initial) (hρ₀ : RootsOk W₀ entry)
     (hok : HeapOk n W h) (hroles : RolesPreserved W₀ W)
     (hpub : ModuleOwnership.PublicEntryHolds pub inWidth entry W₀ initial)
     (hmod : ∀ l < initial.length, wp₂.modLoc l = isConfined W₀ l ∧ wp₂.fieldLoc l = isFieldLoc W₀ l)
     (hsep : spinesExt = true → ∀ loc < initial.length, isSpineCell initial loc = true → isSpineCell h loc = true)
+    (hpure : purePref = true → ∀ loc < initial.length, ∀ role, roleAt W₀ loc = some role →
+      (role.kind = .field ∨ role.kind = .cell) → h[loc]? = initial[loc]?)
     {spec rsp : CallEffects.EffectSpec} (hwf : spec.wf = true) (hwfR : rsp.wf = true)
     (hcov : specCoversHeap rsp spec = true)
-    (hstable : rsp.entries.all (fun (r, _) => specStableEntry spec pub inWidth rsp.dflt spinesExt r) = true)
+    (hstable : rsp.entries.all (fun (r, _) => specStableEntry spec pub inWidth rsp.dflt spinesExt purePref r) = true)
     (hprior : spec.Holds (WorldPreds.ofWorld W₀) entry initial h)
     (hstepLen : h.length ≤ h'.length)
     (hstep : ∀ l < initial.length, ∀ u, h[l]? = some u →
@@ -5270,11 +5636,11 @@ private theorem spec_compose_spec {n₀ n : Nat} {W₀ : WorldT n₀} {W : World
             rw [this] at hnsp1; cases hnsp1
       | spine x p =>
         simp only [specStableEntry] at hs
-        have hrp := readPath_eq_of_specKeepsPath hok₀ hρ₀ hpub hwf hprior hs
+        have hrp := readPath_eq_of_specStablePath hok₀ hρ₀ hpub hwf hprior hpure hs
         exact .inl (by simp [EffectRegion.mem, Region.mem, hrp])
       | viewBuffer x p =>
         simp only [specStableEntry] at hs
-        have hrp := readPath_eq_of_specKeepsPath hok₀ hρ₀ hpub hwf hprior hs
+        have hrp := readPath_eq_of_specStablePath hok₀ hρ₀ hpub hwf hprior hpure hs
         left
         simp only [EffectRegion.mem, Region.mem, hrp]
         cases hrv : HeapKnowledge.readPath initial (entry x) p with
@@ -5309,11 +5675,11 @@ private theorem spec_compose_spec {n₀ n : Nat} {W₀ : WorldT n₀} {W : World
                   | _ => rfl
       | path x p k =>
         simp only [specStableEntry] at hs
-        have hrp := readPath_eq_of_specKeepsPath hok₀ hρ₀ hpub hwf hprior hs
+        have hrp := readPath_eq_of_specStablePath hok₀ hρ₀ hpub hwf hprior hpure hs
         exact .inl (by simp [EffectRegion.mem, Region.mem, hrp])
       | pathFields x p =>
         simp only [specStableEntry] at hs
-        have hrp := readPath_eq_of_specKeepsPath hok₀ hρ₀ hpub hwf hprior hs
+        have hrp := readPath_eq_of_specStablePath hok₀ hρ₀ hpub hwf hprior hpure hs
         exact .inl (by simp [EffectRegion.mem, Region.mem, hrp])
       | cells x =>
         simp only [specStableEntry, Bool.and_eq_true, beq_iff_eq] at hs
@@ -5326,7 +5692,7 @@ private theorem spec_compose_spec {n₀ n : Nat} {W₀ : WorldT n₀} {W : World
       | pathCells x p =>
         simp only [specStableEntry, Bool.and_eq_true, beq_iff_eq] at hs
         obtain ⟨⟨hd, hkp⟩, hsg⟩ := hs
-        have hrp := readPath_eq_of_specKeepsPath hok₀ hρ₀ hpub hwf hprior hkp
+        have hrp := readPath_eq_of_specStablePath hok₀ hρ₀ hpub hwf hprior hpure hkp
         right
         refine ⟨hd, fun hm => ?_⟩
         simp only [EffectRegion.mem, Region.mem, hrp] at hm ⊢
@@ -5675,13 +6041,13 @@ private theorem isFreshObjArg_holds {width b : Nat} {pre : SpecNode} {ρ : Env}
   | sym _ => exact ⟨rfl, .inr ⟨rfl, rfl⟩⟩
   | _ => simp [isFreshObjArg, isInertLit] at ha
 
-private theorem freshObjArrAt_of_keep_all {n b : Nat} {W : WorldT n} {h h' : Heap} {v : Val}
+private theorem freshObjArrAt_of_keep_ge {n b : Nat} {W : WorldT n} {h h' : Heap} {v : Val}
     (hok : HeapOk n W h) (hrv : RefsOk W v)
-    (hkeep : ∀ l < h.length, h'[l]? = h[l]?) (hf : FreshObjArrAt b h v) :
+    (hkeep : ∀ l, b ≤ l → l < h.length → h'[l]? = h[l]?) (hf : FreshObjArrAt b h v) :
     FreshObjArrAt b h' v := by
   obtain ⟨sp, ls, hsp, hge, hls, hcs⟩ := hf
   have hlt_sp : sp < h.length := (List.getElem?_eq_some_iff.mp hls).1
-  have hls' : h'[sp]? = some (.arr ls) := (hkeep sp hlt_sp).trans hls
+  have hls' : h'[sp]? = some (.arr ls) := (hkeep sp hge hlt_sp).trans hls
   refine ⟨sp, ls, hsp, hge, hls', fun c hc => ⟨(hcs c hc).1, fun u hu => ?_⟩⟩
   have hsr_sp : SlotRole arraySpineKey (roleAt W sp) := by
     cases v with
@@ -5699,8 +6065,14 @@ private theorem freshObjArrAt_of_keep_all {n b : Nat} {W : WorldT n} {h h' : Hea
       have := roleAt_lt hrc_r
       have hlenW : h.length = (entries W).length := by simpa using hok.1.1
       omega
-    rw [hkeep c hlt_c] at hu
+    rw [hkeep c (hcs c hc).1 hlt_c] at hu
     exact (hcs c hc).2 u hu
+
+private theorem freshObjArrAt_of_keep_all {n b : Nat} {W : WorldT n} {h h' : Heap} {v : Val}
+    (hok : HeapOk n W h) (hrv : RefsOk W v)
+    (hkeep : ∀ l < h.length, h'[l]? = h[l]?) (hf : FreshObjArrAt b h v) :
+    FreshObjArrAt b h' v :=
+  freshObjArrAt_of_keep_ge hok hrv (fun l _ hlt => hkeep l hlt) hf
 
 private theorem freshObjArrAt_of_fields_only {n b : Nat} {W : WorldT n} {σ : Env} {Φ : Footprint}
     {h h' : Heap} {v : Val}
@@ -6909,6 +7281,170 @@ private theorem bnd_renameM_orInert_le {sub : Nat → Option Nat} {wp : WorldPre
           have hle2 : droppedMax.le (e₂.2.max droppedMax) = true := Change.le_max_right _ _
           exact change_le_trans_local hdm (change_le_trans_local hle2 (CallEffects.maxChanges_ge_mem (List.mem_cons_self ..)))
 
+private theorem rebaseBaseRegionPath_mem {sub : Nat → Option (Nat × List String)} {ρ₁ ρ₂ : Env} {h : Heap}
+    (hsub : ∀ x y q, sub x = some (y, q) →
+      HeapKnowledge.readPath h (ρ₂ y) q = some (ρ₁ x) ∨
+      (q = [] ∧ fieldsOf (ρ₁ x) = [] ∧ HeapKnowledge.descriptorSpine (ρ₁ x) = none))
+    {r r' : Region} (hr : rebaseBaseRegionPath sub r = some r') {l : Nat}
+    (hmem : r.mem ρ₁ h l = true) : r'.mem ρ₂ h l = true := by
+  cases r with
+  | cls c | all | allFields => cases hr; exact hmem
+  | field x k =>
+    simp only [rebaseBaseRegionPath, Option.map_eq_some_iff] at hr
+    obtain ⟨⟨y, q⟩, hx, rfl⟩ := hr
+    rcases hsub x y q hx with hrp | ⟨rfl, hin⟩
+    · cases q with
+      | nil =>
+        simp only [HeapKnowledge.readPath, Option.some.injEq] at hrp
+        simpa [Region.mem, hrp] using hmem
+      | cons f qs =>
+        simpa [Region.mem, hrp] using hmem
+    · rw [inert_no_regionMem hin rfl] at hmem; cases hmem
+  | fields x =>
+    simp only [rebaseBaseRegionPath, Option.map_eq_some_iff] at hr
+    obtain ⟨⟨y, q⟩, hx, rfl⟩ := hr
+    rcases hsub x y q hx with hrp | ⟨rfl, hin⟩
+    · cases q with
+      | nil =>
+        simp only [HeapKnowledge.readPath, Option.some.injEq] at hrp
+        simpa [Region.mem, hrp] using hmem
+      | cons f qs =>
+        simpa [Region.mem, hrp] using hmem
+    · rw [inert_no_regionMem hin rfl] at hmem; cases hmem
+  | cells x =>
+    simp only [rebaseBaseRegionPath, Option.map_eq_some_iff] at hr
+    obtain ⟨⟨y, q⟩, hx, rfl⟩ := hr
+    rcases hsub x y q hx with hrp | ⟨rfl, hin⟩
+    · cases q with
+      | nil =>
+        simp only [HeapKnowledge.readPath, Option.some.injEq] at hrp
+        simpa [Region.mem, hrp] using hmem
+      | cons f qs =>
+        simpa [Region.mem, hrp] using hmem
+    · rw [inert_no_regionMem hin rfl] at hmem; cases hmem
+  | viewBuffer x p =>
+    simp only [rebaseBaseRegionPath, Option.map_eq_some_iff] at hr
+    obtain ⟨⟨y, q⟩, hx, rfl⟩ := hr
+    rcases hsub x y q hx with hrp | ⟨rfl, hin⟩
+    · simpa [Region.mem, Footprints.readPath_append, hrp] using hmem
+    · rw [inert_no_viewBufferMem hin] at hmem; cases hmem
+  | path x p k | pathFields x p | pathCells x p | spine x p | elemSpines x p =>
+    simp only [rebaseBaseRegionPath, Option.map_eq_some_iff] at hr
+    obtain ⟨⟨y, q⟩, hx, rfl⟩ := hr
+    rcases hsub x y q hx with hrp | ⟨rfl, hin⟩
+    · simpa [Region.mem, Footprints.readPath_append, hrp] using hmem
+    · rw [inert_no_regionMem hin rfl] at hmem; cases hmem
+
+private theorem rebaseRegionPath_mem {sub : Nat → Option (Nat × List String)} {wp : WorldPreds} {ρ₁ ρ₂ : Env} {h : Heap}
+    (hsub : ∀ x y q, sub x = some (y, q) →
+      HeapKnowledge.readPath h (ρ₂ y) q = some (ρ₁ x) ∨
+      (q = [] ∧ fieldsOf (ρ₁ x) = [] ∧ HeapKnowledge.descriptorSpine (ρ₁ x) = none))
+    {R R' : CallEffects.EffectRegion} (hR : rebaseRegionPath sub R = some R') {l : Nat}
+    (hmem : R.mem wp ρ₁ h l = true) : R'.mem wp ρ₂ h l = true := by
+  cases R with
+  | base r =>
+    simp only [rebaseRegionPath, Option.map_eq_some_iff] at hR
+    obtain ⟨r', hr, rfl⟩ := hR
+    exact rebaseBaseRegionPath_mem hsub hr hmem
+  | reach x acc =>
+    simp only [rebaseRegionPath] at hR
+    cases hx : sub x with
+    | none => simp [hx] at hR
+    | some p =>
+      rcases p with ⟨y, q⟩
+      cases q with
+      | nil =>
+        simp only [hx, Option.some.injEq] at hR; subst hR
+        rcases hsub x y [] hx with hrp | ⟨-, hin⟩
+        · simp only [HeapKnowledge.readPath, Option.some.injEq] at hrp
+          simpa [CallEffects.EffectRegion.mem, CallEffects.reachMem, hrp] using hmem
+        · have hfalse := inert_no_reachMem (acc := acc) (h := h) (l := l) hin
+          simp [CallEffects.EffectRegion.mem, hfalse] at hmem
+      | cons _ _ => simp [hx] at hR
+  | modState | fields =>
+    cases hR; exact hmem
+
+private theorem foldr_droppedMax_ge_path {sub : Nat → Option (Nat × List String)} :
+    ∀ (es : List (CallEffects.EffectRegion × Change)) {e : CallEffects.EffectRegion × Change},
+      e ∈ es → rebaseRegionPath sub e.1 = none →
+      e.2.le (es.foldr (fun p acc => match rebaseRegionPath sub p.1 with | some _ => acc | none => p.2.max acc) .keep) = true
+  | [], _, hm, _ => by cases hm
+  | p :: es, e, hm, hnone => by
+    simp only [List.mem_cons] at hm
+    simp only [List.foldr_cons]
+    rcases hm with rfl | hm
+    · rw [hnone]; exact Change.le_max_left e.2 _
+    · have ih := foldr_droppedMax_ge_path es hm hnone
+      cases rebaseRegionPath sub p.1 with
+      | some _ => exact ih
+      | none => exact change_le_trans_local ih (Change.le_max_right p.2 _)
+
+private theorem bnd_rebaseSpecPath_le {sub : Nat → Option (Nat × List String)} {wp : WorldPreds} {ρ₁ ρ₂ : Env} {h : Heap}
+    (hsub : ∀ x y q, sub x = some (y, q) →
+      HeapKnowledge.readPath h (ρ₂ y) q = some (ρ₁ x) ∨
+      (q = [] ∧ fieldsOf (ρ₁ x) = [] ∧ HeapKnowledge.descriptorSpine (ρ₁ x) = none))
+    {spec : CallEffects.EffectSpec} (hdflt : spec.dflt = .keep) (l : Nat) :
+    (spec.bnd wp ρ₁ h l).le ((rebaseSpecPath sub spec).bnd wp ρ₂ h l) = true := by
+  let droppedMax := spec.entries.foldr (fun e acc =>
+    match rebaseRegionPath sub e.1 with | some _ => acc | none => e.2.max acc) .keep
+  have hcov2 : (rebaseSpecPath sub spec).cov wp ρ₂ h l =
+      ((spec.entries.filterMap fun (e : CallEffects.EffectRegion × Change) =>
+        (rebaseRegionPath sub e.1).map fun r' => (r', e.2.max droppedMax)).filter
+        (fun e => e.1.mem wp ρ₂ h l)).map Prod.snd := rfl
+  unfold CallEffects.EffectSpec.bnd
+  cases h2 : (rebaseSpecPath sub spec).cov wp ρ₂ h l with
+  | nil =>
+    have hnoKept : ∀ e ∈ spec.entries, e.1.mem wp ρ₁ h l = true → rebaseRegionPath sub e.1 = none := by
+      intro e he hm
+      cases hr : rebaseRegionPath sub e.1 with
+      | none => rfl
+      | some r' =>
+        have hmem2 : e.2.max droppedMax ∈ (rebaseSpecPath sub spec).cov wp ρ₂ h l := by
+          rw [hcov2]
+          refine List.mem_map.mpr ⟨(r', e.2.max droppedMax), List.mem_filter.mpr ⟨?_, ?_⟩, rfl⟩
+          · exact List.mem_filterMap.mpr ⟨e, he, by simp [hr]⟩
+          · exact rebaseRegionPath_mem hsub hr hm
+        rw [h2] at hmem2; cases hmem2
+    cases h1 : spec.cov wp ρ₁ h l with
+    | nil => exact Change.le_max_left spec.dflt droppedMax
+    | cons c cs =>
+      refine CallEffects.maxChanges_le_of_all fun d hd => ?_
+      rw [← h1] at hd
+      obtain ⟨e, he, rfl⟩ := List.mem_map.mp hd
+      obtain ⟨heS, hm⟩ := List.mem_filter.mp he
+      exact change_le_trans_local (foldr_droppedMax_ge_path spec.entries heS (hnoKept e heS hm))
+        (Change.le_max_right spec.dflt droppedMax)
+  | cons c₂ cs₂ =>
+    cases h1 : spec.cov wp ρ₁ h l with
+    | nil => simp [hdflt, Change.le, Change.rank]
+    | cons c₁ cs₁ =>
+      have hc₂Mem : c₂ ∈ (rebaseSpecPath sub spec).cov wp ρ₂ h l := by rw [h2]; exact List.mem_cons_self ..
+      rw [hcov2] at hc₂Mem
+      obtain ⟨⟨r₂, c₂'⟩, hflt, rfl⟩ := List.mem_map.mp hc₂Mem
+      obtain ⟨hfm, _⟩ := List.mem_filter.mp hflt
+      obtain ⟨e₂, _, hmap₂⟩ := List.mem_filterMap.mp hfm
+      cases hr₂ : rebaseRegionPath sub e₂.1 with
+      | none => simp [hr₂] at hmap₂
+      | some r₂' =>
+        simp only [hr₂, Option.map_some, Option.some.injEq, Prod.mk.injEq] at hmap₂
+        obtain ⟨rfl, rfl⟩ := hmap₂
+        refine CallEffects.maxChanges_le_of_all fun d hd => ?_
+        rw [← h1] at hd
+        obtain ⟨e, he, rfl⟩ := List.mem_map.mp hd
+        obtain ⟨heS, hm⟩ := List.mem_filter.mp he
+        cases hr : rebaseRegionPath sub e.1 with
+        | some r' =>
+          have hmem2 : e.2.max droppedMax ∈ e₂.2.max droppedMax :: cs₂ := by
+            rw [← h2, hcov2]
+            refine List.mem_map.mpr ⟨(r', e.2.max droppedMax), List.mem_filter.mpr ⟨?_, ?_⟩, rfl⟩
+            · exact List.mem_filterMap.mpr ⟨e, heS, by simp [hr]⟩
+            · exact rebaseRegionPath_mem hsub hr hm
+          exact change_le_trans_local (Change.le_max_left e.2 droppedMax) (CallEffects.maxChanges_ge_mem hmem2)
+        | none =>
+          have hdm := foldr_droppedMax_ge_path spec.entries heS hr
+          have hle2 : droppedMax.le (e₂.2.max droppedMax) = true := Change.le_max_right _ _
+          exact change_le_trans_local hdm (change_le_trans_local hle2 (CallEffects.maxChanges_ge_mem (List.mem_cons_self ..)))
+
 /-- Pointwise bound entailment for `rewriteSpecWith` on all `l < initial.length`. -/
 private theorem rewriteSpecWith_bnd_le {n₀ n : Nat} {W₀ : WorldT n₀} {W : WorldT n}
     {initial h : Heap} {ρ σ : Env} {pre : SpecNode} {slotOf : Nat → Option Nat}
@@ -7544,6 +8080,7 @@ private structure PostHolds (spec : CallEffects.EffectSpec) {n₀ : Nat} (W₀ :
   freshArrNull : ∀ j ∈ post.freshArrNull, FreshArrOrInert initial.length h' (push v ρ j)
   freshObj : ∀ j ∈ post.freshObj, FreshObjOrInert initial.length (push v ρ j)
   freshObjExact : ∀ j ∈ post.freshObjExact, FreshObjectAt initial.length (push v ρ j)
+  freshArrFields : ∀ j ∈ post.freshArrFields, FreshArrFieldsAt initial.length h' (push v ρ j)
   freshObjArr : ∀ j ∈ post.freshObjArr, FreshObjArrAt initial.length h' (push v ρ j)
   freshView : ∀ p ∈ post.freshView, ∀ u, HeapKnowledge.readPath h' (push v ρ p.1) p.2 = some u →
     FreshViewOrInert initial.length h' u
@@ -7566,7 +8103,8 @@ private structure PostHolds (spec : CallEffects.EffectSpec) {n₀ : Nat} (W₀ :
   modClosure : ∀ j ∈ post.modClosure, ConfinedClosure initial.length W₀ (push v ρ j)
   modGetFn : ∀ p ∈ post.modGetFn, ConfinedGetPair initial.length W₀ (push v ρ p.1) (push v ρ p.2)
   inert : ∀ j ∈ post.inert, fieldsOf (push v ρ j) = [] ∧ HeapKnowledge.descriptorSpine (push v ρ j) = none
-  purePrefix : post.purePrefix = true → ∀ loc < initial.length, h'[loc]? = initial[loc]?
+  purePrefix : post.purePrefix = true → ∀ loc < initial.length, ∀ role,
+    roleAt W₀ loc = some role → (role.kind = .field ∨ role.kind = .cell) → h'[loc]? = initial[loc]?
   spinesExtendPrefix : post.spinesExtendPrefix = true → ∀ loc < initial.length, isSpineCell initial loc = true → isSpineCell h' loc = true
   linkOrInert : ∀ p ∈ post.linkOrInert, push v ρ p.1 = entry p.2 ∨ (fieldsOf (push v ρ p.1) = [] ∧ HeapKnowledge.descriptorSpine (push v ρ p.1) = none)
 
@@ -7575,7 +8113,7 @@ private theorem postHolds_copyReceiver {spec : CallEffects.EffectSpec} {n₀ : N
     (hvr : v = ρ r) (hp : PostHolds spec W₀ entry ρ v initial h' post) :
     PostHolds spec W₀ entry ρ v initial h' (copyReceiverToResult r post) := by
   have h0r : push v ρ 0 = push v ρ (r + 1) := hvr
-  refine ⟨hp.holds, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, hp.purePrefix, hp.spinesExtendPrefix, ?_⟩
+  refine ⟨hp.holds, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, hp.purePrefix, hp.spinesExtendPrefix, ?_⟩
   · intro p h; rcases List.mem_append.mp h with h | h
     · obtain ⟨⟨j, x, q⟩, hf, rfl⟩ := List.mem_map.mp h
       obtain ⟨hm, hjeq⟩ := List.mem_filter.mp hf; simp only [beq_iff_eq] at hjeq; subst hjeq
@@ -7601,6 +8139,10 @@ private theorem postHolds_copyReceiver {spec : CallEffects.EffectSpec} {n₀ : N
     · simp only [List.mem_ite_nil_right, List.mem_singleton, List.contains_iff_mem] at h
       obtain ⟨hm, rfl⟩ := h; simpa [h0r] using hp.freshObjExact (r + 1) hm
     · exact hp.freshObjExact j h
+  · intro j h; rcases List.mem_append.mp h with h | h
+    · simp only [List.mem_ite_nil_right, List.mem_singleton, List.contains_iff_mem] at h
+      obtain ⟨hm, rfl⟩ := h; simpa [h0r] using hp.freshArrFields (r + 1) hm
+    · exact hp.freshArrFields j h
   · intro j h; rcases List.mem_append.mp h with h | h
     · simp only [List.mem_ite_nil_right, List.mem_singleton, List.contains_iff_mem] at h
       obtain ⟨hm, rfl⟩ := h; simpa [h0r] using hp.freshObjArr (r + 1) hm
@@ -7705,6 +8247,7 @@ private theorem stepCheck_call_sound {G : NormalGraph ι} {images : InstanceImag
     let keepsCK := stepKeepsCellKey eff.schema.normal.frame || eff.spec.any specStepKeepsCellKey
     let keepsLazy := withinOk && keepsCK
     let keepsF := stepKeepsFields eff.schema.normal.frame || eff.spec.any specStepKeepsFields
+    let keepsOwnF := stepKeepsOwnFields eff.schema.normal.frame || eff.spec.any specStepKeepsOwnFields
     let keepsAll := eff.schema.normal.frame.all (·.2 == .keep) || eff.spec.any specStepKeepsAll
     let keepsObjArr := keepsAll || isFreshObjAppendCall c.context.length pre node.expression eff
     let isFreshView := eff.schema.normal.freshBufferResult
@@ -7724,6 +8267,7 @@ private theorem stepCheck_call_sound {G : NormalGraph ι} {images : InstanceImag
         (keepsAll && isFreshObjElemReadCall c.context.length pre.freshObjArr node.expression eff)
         then [0] else []) ++ sh.freshObj
       freshObjExact := (if eff.schema.normal.freshObjectResult then [0] else []) ++ sh.freshObjExact
+      freshArrFields := (if eff.schema.normal.freshArrFieldsResult then [0] else []) ++ (if withinOk && keepsF then sh.freshArrFields else [])
       freshObjArr := if keepsObjArr then sh.freshObjArr else []
       freshView := (if isFreshView then [(0, [])] else []) ++ (if keepsF then sh.freshView else sh.freshView.filter (·.2.isEmpty))
       freshViewCells := (if isFreshView then [(0, [])] else []) ++
@@ -7740,7 +8284,7 @@ private theorem stepCheck_call_sound {G : NormalGraph ι} {images : InstanceImag
       modGetFn := sh.modGetFn
       inert := resInert ++ sh.inert
       freshClosures := sh.freshClosures
-      purePrefix := pre.purePrefix && keepsAll
+      purePrefix := pre.purePrefix && keepsOwnF
       spinesExtendPrefix := pre.spinesExtendPrefix && extOk
       linkOrInert := sh.linkOrInert }
     PostHolds spec W₀ ε.env ρ v ε.heap h'
@@ -7781,7 +8325,7 @@ private theorem stepCheck_call_sound {G : NormalGraph ι} {images : InstanceImag
         have hcall_sp := CallEffects.Effect.callPost_spec hcsp hcp
         have hmod := rolesPreserved_isConfined hok₀ hroles
         have hfld := rolesPreserved_isFieldLoc hok₀ hroles
-        refine spec_compose_spec (wp₂ := WorldPreds.ofWorld s.W) hok₀ hρ₀ s.ok hroles hpub (fun m hm => ⟨hmod m hm, hfld m hm⟩) hsat.spinesExtendPrefix hwf hwfR hcov hkeeps hsat.holds hcall_sp.1 fun m hmlt u hu => ?_
+        refine spec_compose_spec (wp₂ := WorldPreds.ofWorld s.W) hok₀ hρ₀ s.ok hroles hpub (fun m hm => ⟨hmod m hm, hfld m hm⟩) hsat.spinesExtendPrefix hsat.purePrefix hwf hwfR hcov hkeeps hsat.holds hcall_sp.1 fun m hmlt u hu => ?_
         obtain ⟨w, hw, hch⟩ := hcall_sp.2 m u hu
         have hle1 := rewriteCalleeSpec_bnd_le (csp := csp) s.pos s.adm hok₀ s.ok hroles hmod hσ_ok
           (fun p sl hsl => callPosSlot_sound hsl)
@@ -7793,44 +8337,53 @@ private theorem stepCheck_call_sound {G : NormalGraph ι} {images : InstanceImag
           (allowFields := specAllowsFields spec)
           (allowViews := specAllowsViews spec)
           (csp := rewriteCalleeSpec (tbl.at l) node.expression csp) s.ok hσ_ok (fun _ => rfl) (Nat.lt_of_lt_of_le hmlt hsat.holds.1)
-        have hle2 : ((widenNonSpineSpec (fun δ => (tbl.at l).spinesExtendPrefix && spec.entries.any fun e => e.1 == .base .allFields && δ.le e.2)
-            (specAllowsFields spec) (specAllowsViews spec)
-            (rewriteCalleeSpec (tbl.at l) node.expression csp)).bnd (WorldPreds.ofWorld s.W) σ s.h m).le
-            (((widenNonSpineSpec (fun δ => (tbl.at l).spinesExtendPrefix && spec.entries.any fun e => e.1 == .base .allFields && δ.le e.2)
-            (specAllowsFields spec) (specAllowsViews spec)
-            (rewriteCalleeSpec (tbl.at l) node.expression csp)).renameM
-              (if csp.dflt == .keep then calleeSubOrInert (tbl.at l) node.expression else calleeSub (tbl.at l) node.expression)).bnd (WorldPreds.ofWorld s.W) ε.env s.h m) = true := by
+        let rwSp := widenNonSpineSpec (fun δ => (tbl.at l).spinesExtendPrefix && spec.entries.any fun e => e.1 == .base .allFields && δ.le e.2)
+          (specAllowsFields spec) (specAllowsViews spec) (rewriteCalleeSpec (tbl.at l) node.expression csp)
+        have hle2 : (rwSp.bnd (WorldPreds.ofWorld s.W) σ s.h m).le
+            ((if csp.dflt == .keep then rebaseSpecPath (calleePathSub spec pub inWidth (tbl.at l) node.expression) rwSp
+              else rwSp.renameM (calleeSub (tbl.at l) node.expression)).bnd (WorldPreds.ofWorld s.W) ε.env s.h m) = true := by
           by_cases hd : csp.dflt == .keep
           · simp only [hd, ↓reduceIte]
-            have hsub_oi : ∀ p x, calleeSubOrInert (tbl.at l) node.expression p = some x →
-                ε.env x = σ p ∨ (fieldsOf (σ p) = [] ∧ HeapKnowledge.descriptorSpine (σ p) = none) := by
-              intro p x hs
-              simp only [calleeSubOrInert, slotSubOrInert, Option.bind_eq_some_iff] at hs
+            have hsub_path : ∀ p x q, calleePathSub spec pub inWidth (tbl.at l) node.expression p = some (x, q) →
+                HeapKnowledge.readPath s.h (ε.env x) q = some (σ p) ∨
+                (q = [] ∧ fieldsOf (σ p) = [] ∧ HeapKnowledge.descriptorSpine (σ p) = none) := by
+              intro p x q hs
+              simp only [calleePathSub, slotPathSub, Option.bind_eq_some_iff] at hs
               obtain ⟨sl, hsl, hor⟩ := hs
               have hsp : σ p = ρ sl := callPosSlot_sound hsl
               cases hf1 : (tbl.at l).links.find? (fun e => e.1 == sl && e.2.2.isEmpty) with
               | some e =>
-                simp only [hf1, Option.map_some, Option.orElse_some, Option.some.injEq] at hor
-                subst hor
+                simp only [hf1, Option.map_some, Option.orElse_some, Option.some.injEq, Prod.mk.injEq] at hor
+                obtain ⟨rfl, rfl⟩ := hor
                 have hpred := List.find?_some hf1
                 simp only [Bool.and_eq_true, beq_iff_eq, List.isEmpty_iff] at hpred
                 obtain ⟨rfl, hnil⟩ := hpred
                 have hrp := hsat.links e (List.mem_of_find?_eq_some hf1)
                 rw [hnil] at hrp; simp only [HeapKnowledge.readPath, Option.some.injEq] at hrp
-                exact .inl (by rw [hrp, hsp])
+                exact .inl (by simp [HeapKnowledge.readPath, hrp, hsp])
               | none =>
-                simp only [hf1, Option.map_none, Option.orElse_none, Option.map_eq_some_iff] at hor
-                obtain ⟨⟨sl', x'⟩, hf2, rfl⟩ := hor
-                have hpred := List.find?_some hf2
-                simp only [beq_iff_eq] at hpred; subst hpred
-                rcases hsat.linkOrInert (sl', x') (List.mem_of_find?_eq_some hf2) with heq | hin
-                · exact .inl (by rw [hsp, heq])
-                · exact .inr (by rwa [hsp])
-            exact bnd_renameM_orInert_le
-              (spec := widenNonSpineSpec (fun δ => (tbl.at l).spinesExtendPrefix && spec.entries.any fun e => e.1 == .base .allFields && δ.le e.2)
-                (specAllowsFields spec) (specAllowsViews spec)
-                (rewriteCalleeSpec (tbl.at l) node.expression csp))
-              hsub_oi (beq_iff_eq.mp hd) s.h m
+                simp only [hf1, Option.map_none, Option.orElse_none] at hor
+                cases hf2 : (tbl.at l).links.find? (fun e => e.1 == sl && specStablePath spec pub inWidth (tbl.at l).purePrefix e.2.1 e.2.2) with
+                | some e =>
+                  simp only [hf2, Option.map_some, Option.orElse_some, Option.some.injEq, Prod.mk.injEq] at hor
+                  obtain ⟨rfl, rfl⟩ := hor
+                  have hpred := List.find?_some hf2
+                  simp only [Bool.and_eq_true, beq_iff_eq] at hpred
+                  obtain ⟨rfl, hst⟩ := hpred
+                  have hrp0 := hsat.links e (List.mem_of_find?_eq_some hf2)
+                  have hrpeq := readPath_eq_of_specStablePath hok₀ hρ₀ hpub hwf hsat.holds hsat.purePrefix hst
+                  exact .inl (by rw [hrpeq, hrp0, hsp])
+                | none =>
+                  simp only [hf2, Option.map_none, Option.orElse_none, Option.map_eq_some_iff] at hor
+                  obtain ⟨⟨sl', x'⟩, hf3, hpair⟩ := hor
+                  simp only [Prod.mk.injEq] at hpair
+                  obtain ⟨rfl, rfl⟩ := hpair
+                  have hpred := List.find?_some hf3
+                  simp only [beq_iff_eq] at hpred; subst hpred
+                  rcases hsat.linkOrInert (sl', x') (List.mem_of_find?_eq_some hf3) with heq | hin
+                  · exact .inl (by simp [HeapKnowledge.readPath, hsp, heq])
+                  · exact .inr ⟨rfl, by rwa [hsp]⟩
+            exact bnd_rebaseSpecPath_le (spec := rwSp) hsub_path (beq_iff_eq.mp hd) m
           · simp only [hd, Bool.false_eq_true, ↓reduceIte]
             exact EffectSpec.bnd_renameM_le (wp := WorldPreds.ofWorld s.W) hsub _ s.h m
         exact ⟨w, hw, hch.mono (change_le_trans_local (change_le_trans_local hle1 hle1w) hle2)⟩
@@ -7896,6 +8449,9 @@ private theorem stepCheck_call_sound {G : NormalGraph ι} {images : InstanceImag
           isFreshObjElemReadCall c.context.length (tbl.at l).freshObjArr node.expression eff)
         then [0] else []) ++ (tbl.at l).shift.freshObj
       freshObjExact := (if eff.schema.normal.freshObjectResult then [0] else []) ++ (tbl.at l).shift.freshObjExact
+      freshArrFields := (if eff.schema.normal.freshArrFieldsResult then [0] else []) ++
+        (if (stepSpinesWithin eff.schema.normal.frame eff.schema.normal.ensures || eff.spec.any specStepSpinesWithin) &&
+            (stepKeepsFields eff.schema.normal.frame || eff.spec.any specStepKeepsFields) then (tbl.at l).shift.freshArrFields else [])
       freshObjArr := if (eff.schema.normal.frame.all (·.2 == .keep) || eff.spec.any specStepKeepsAll) ||
           isFreshObjAppendCall c.context.length (tbl.at l) node.expression eff then (tbl.at l).shift.freshObjArr else []
       freshView := (if eff.schema.normal.freshBufferResult then [(0, [])] else []) ++
@@ -7923,10 +8479,10 @@ private theorem stepCheck_call_sound {G : NormalGraph ι} {images : InstanceImag
       modGetFn := (tbl.at l).shift.modGetFn
       inert := (if LocalConfinement.inertTy G c.type then [0] else []) ++ (tbl.at l).shift.inert
       freshClosures := (tbl.at l).shift.freshClosures
-      purePrefix := (tbl.at l).purePrefix && (eff.schema.normal.frame.all (·.2 == .keep) || eff.spec.any specStepKeepsAll)
+      purePrefix := (tbl.at l).purePrefix && (stepKeepsOwnFields eff.schema.normal.frame || eff.spec.any specStepKeepsOwnFields)
       spinesExtendPrefix := (tbl.at l).spinesExtendPrefix && (stepSpinesExtend eff.schema.normal.frame || eff.spec.any specStepSpinesExtend)
       linkOrInert := (tbl.at l).shift.linkOrInert } := by
-    refine ⟨hholds', shift_links_ok hsat.links, shift_freshSpines_ok hsat.freshSpines, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
+    refine ⟨hholds', shift_links_ok hsat.links, shift_freshSpines_ok hsat.freshSpines, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
       ?_, ?_, ?_, shift_modNested_ok hsat.modNested, ?_, shift_modClosure_ok hsat.modClosure,
       shift_modGetFn_ok hsat.modGetFn, ?_, ?_, ?_, shift_linkOrInert_ok hsat.linkOrInert⟩
     · intro j hj
@@ -8069,6 +8625,35 @@ private theorem stepCheck_call_sound {G : NormalGraph ι} {images : InstanceImag
           exact ⟨hobj, fun l hl => Nat.le_trans hsat.len (hown l hl)⟩
         · simp only [hfo_res] at hj; cases hj
       · exact shift_freshObjExact_ok hsat.freshObjExact j hj
+    · intro j hj
+      simp only [List.mem_append] at hj
+      rcases hj with hj | hj
+      · by_cases hfaf_res : eff.schema.normal.freshArrFieldsResult = true
+        · simp only [hfaf_res, ↓reduceIte, List.mem_singleton] at hj; subst hj
+          obtain ⟨⟨hobj, hown⟩, hflds⟩ := CallEffects.Effect.callPost_freshArrFields hfaf_res hcp
+          refine ⟨⟨hobj, fun loc hl => Nat.le_trans hsat.len (hown loc hl)⟩, fun k0 loc u hlk hget => ?_⟩
+          rcases hflds k0 loc u hlk hget with ⟨sp, ls, hsp, hge, hls, hcs⟩ | hin
+          · exact .inl ⟨sp, ls, hsp, Nat.le_trans hsat.len hge, hls, fun c' hc' => Nat.le_trans hsat.len (hcs c' hc')⟩
+          · exact .inr hin
+        · simp only [hfaf_res] at hj; cases hj
+      · by_cases hcond : ((stepSpinesWithin eff.schema.normal.frame eff.schema.normal.ensures || eff.spec.any specStepSpinesWithin) &&
+            (stepKeepsFields eff.schema.normal.frame || eff.spec.any specStepKeepsFields)) = true
+        · simp only [hcond, ↓reduceIte] at hj
+          obtain ⟨hsw_ok, hkf_ok⟩ := Bool.and_eq_true_iff.mp hcond
+          obtain ⟨j₀, hm, rfl⟩ := List.mem_map.mp hj
+          refine freshArrFieldsAt_of_field_kept (fun k0 loc hlk => ?_) (fun u hfr => ?_) (hsat.freshArrFields j₀ hm)
+          · rcases Bool.or_eq_true_iff.mp hkf_ok with h1 | h2
+            · exact field_kept_of_stepKeepsFields h1 s.ok hσ_ok (hρ j₀) hpost hlk
+            · obtain ⟨csp, hcsp, hkf2⟩ := option_any_eq_true h2
+              exact field_kept_of_specStepKeepsFields hkf2 s.ok hσ_ok (hρ j₀) (CallEffects.Effect.callPost_spec hcsp hcp) hlk
+          · rcases Bool.or_eq_true_iff.mp hsw_ok with h1 | h2
+            · exact freshRegionAt_of_stepSpinesWithin h1 hsat.len s.ok hσ_ok hpost
+                (fun x hx => CallEffects.Effect.callPost_spineWithin hx hcp) hfr
+            · obtain ⟨csp, hcsp, hsw2⟩ := option_any_eq_true h2
+              have hpost2 := post_of_specStepSpinesWithin hsw2 s.ok hσ_ok (CallEffects.Effect.callPost_spec hcsp hcp)
+              exact freshRegionAt_of_stepSpinesWithin (posts := []) rfl hsat.len s.ok hσ_ok hpost2
+                (fun _ h => by cases h) hfr
+        · simp only [hcond] at hj; cases hj
     · intro j hj
       by_cases hkoa : ((eff.schema.normal.frame.all (·.2 == .keep) || eff.spec.any specStepKeepsAll) ||
           isFreshObjAppendCall c.context.length (tbl.at l) node.expression eff) = true
@@ -8388,21 +8973,42 @@ private theorem stepCheck_call_sound {G : NormalGraph ι} {images : InstanceImag
         obtain ⟨hin, rfl⟩ := hj
         exact hT_inert hin
       · exact shift_inert_ok hsat.inert j hj
-    · intro hpp loc hlt
+    · intro hpp loc hlt role hrl hk
       simp only [Bool.and_eq_true] at hpp
       have hlt_s : loc < s.h.length := Nat.lt_of_lt_of_le hlt hsat.len
+      have hrl_s : roleAt s.W loc = some role := hroles loc role hrl
       rcases Bool.or_eq_true_iff.mp hpp.2 with h1 | h2
-      · simp only [List.all_eq_true, beq_iff_eq] at h1
+      · simp only [stepKeepsOwnFields, List.all_eq_true, Bool.or_eq_true, beq_iff_eq,
+          Bool.and_eq_true, Bool.not_eq_true'] at h1
         have hu : s.h[loc]? = some (s.h[loc]'hlt_s) := List.getElem?_eq_getElem hlt_s
         obtain ⟨w, hw, hch⟩ := hpost.2 loc _ hu
         have hweq : w = s.h[loc]'hlt_s := by
-          rcases hch with rfl | ⟨e, he, -, hδ⟩
+          rcases hch with rfl | ⟨⟨r, δ⟩, he, hrm, hδ⟩
           · rfl
-          · have heq := h1 e he; rw [heq] at hδ; exact hδ
-        rw [hw, hweq, ← hu, hsat.purePrefix hpp.1 loc hlt]
-      · obtain ⟨csp, hcsp, hka⟩ := option_any_eq_true h2
-        rw [all_kept_of_specStepKeepsAll hka (CallEffects.Effect.callPost_spec hcsp hcp) hlt_s,
-          hsat.purePrefix hpp.1 loc hlt]
+          · rcases h1 (r, δ) he with rfl | ⟨hnf, hnc⟩
+            · exact hδ
+            · obtain ⟨r', hr', hbd⟩ := Region.bound_sound s.ok hσ_ok r hlt_s hrm
+              rw [hrl_s] at hr'; cases hr'
+              rcases hk with hkf | hkc
+              · rw [hkf] at hbd; simp only [KindSet.contains] at hbd; rw [hnf] at hbd; cases hbd
+              · rw [hkc] at hbd; simp only [KindSet.contains] at hbd; rw [hnc] at hbd; cases hbd
+        rw [hw, hweq, ← hu, hsat.purePrefix hpp.1 loc hlt role hrl hk]
+      · obtain ⟨csp, hcsp, hkf2⟩ := option_any_eq_true h2
+        simp only [specStepKeepsOwnFields, Bool.and_eq_true, beq_iff_eq, List.all_eq_true,
+          Bool.or_eq_true, Bool.not_eq_true'] at hkf2
+        obtain ⟨⟨hwfC, hdfltC⟩, hentC⟩ := hkf2
+        have hbnd : (csp.bnd (WorldPreds.ofWorld s.W) σ s.h loc).le .keep = true := by
+          refine specStep_bnd_of_bound s.ok hσ_ok hwfC (by rw [hdfltC]; rfl) (fun e he => ?_) hlt_s hrl_s
+          rcases hentC e he with hkeep | ⟨hnf, hnc⟩
+          · exact .inl (by rw [hkeep]; rfl)
+          · refine .inr ?_
+            rcases hk with hkf | hkc
+            · rw [hkf]; exact hnf
+            · rw [hkc]; exact hnc
+        have hu : s.h[loc]? = some (s.h[loc]'hlt_s) := List.getElem?_eq_getElem hlt_s
+        obtain ⟨w, hw, hch⟩ := (CallEffects.Effect.callPost_spec hcsp hcp).2 loc _ hu
+        have hweq : w = s.h[loc]'hlt_s := hch.mono hbnd
+        rw [hw, hweq, ← hu, hsat.purePrefix hpp.1 loc hlt role hrl hk]
     · intro hsep loc hlt hisp
       simp only [Bool.and_eq_true] at hsep
       have hisp_s := hsat.spinesExtendPrefix hsep.1 loc hlt hisp
@@ -8831,6 +9437,7 @@ private theorem stepCheck_freshClosure_sound {G : NormalGraph ι}
                     shift_freshArrNull_of_post hse_af hsat.len hok₁ hρ₁ hpost_af hsat.freshArrNull,
                     shift_freshObj_ok hsat.freshObj,
                     shift_freshObjExact_ok hsat.freshObjExact,
+                    (fun _ h => by cases h),
                     (fun j hj => by
                       obtain ⟨j₀, hm_fa, rfl⟩ := List.mem_map.mp hj
                       exact freshObjArrAt_of_keep_nonfield hok₁ (hρ₁ j₀) hkeep_nf (hsat.freshObjArr j₀ hm_fa)),
@@ -8872,8 +9479,8 @@ private theorem stepCheck_freshClosure_sound {G : NormalGraph ι}
                       obtain ⟨hin, rfl⟩ := hj
                       exact hT_inert hin
                     · exact shift_inert_ok hsat.inert j hj
-                  · intro hpp loc hlt
-                    rw [hold_eq loc hlt, hsat.purePrefix hpp loc hlt]
+                  · intro hpp loc hlt role hrl hk
+                    rw [hold_eq loc hlt, hsat.purePrefix hpp loc hlt role hrl hk]
                   · intro hsep loc hlt hisp
                     exact isSpineCell_of_stepSpinesExtend hse_af hok₁ hρ₁ hpost_af (hsat.spinesExtendPrefix hsep loc hlt hisp)
           · cases hfind
@@ -9233,6 +9840,672 @@ private theorem stepCheck_freshClosures_ok {G : NormalGraph ι} {images : Instan
                         · cases hsc
                     · cases hsc
 
+private theorem stepCheck_modClosure_sound {G : NormalGraph ι} {spec : CallEffects.EffectSpec}
+    {needExc : Bool} {tbl : Table} {l : Nat} {node : Node} {c : PointClaim ι}
+    {n₀ : Nat} {W₀ : WorldT n₀} {ε : HeapKnowledge.EntryState} {ρ : Env}
+    {s : TolerantFrames.IndexedHeap} {h' : Heap} {v : Val} {k mU : Nat} {hmU : mU ≤ s.n} {U : WorldT mU}
+    (hok₀ : HeapOk n₀ W₀ ε.heap)
+    (hρ : RootsOk s.W ρ)
+    (hsat : SpecAt spec W₀ tbl ε.env ε.heap l ρ s.h)
+    (hlen' : ε.heap.length ≤ h'.length)
+    (hval : isVal v = true)
+    (hsteps : Steps k s.h (instantiate 0 ρ node.expression) h' v)
+    (hWext : WExt (trunc mU hmU s.W) U) (hokU : HeapOk mU U h')
+    (hT_inert : LocalConfinement.inertTy G c.type = true → fieldsOf v = [] ∧ HeapKnowledge.descriptorSpine v = none)
+    (h5b : isModClosureCall c.context.length spec needExc (tbl.at l) node.expression = true) :
+    let sh := (tbl.at l).shift
+    let resInert : List Nat := if LocalConfinement.inertTy G c.type then [0] else []
+    PostHolds spec W₀ ε.env ρ v ε.heap h' {
+      links := sh.links
+      freshSpines := sh.freshSpines
+      freshArr := sh.freshArr
+      freshArrNull := sh.freshArrNull
+      freshObj := sh.freshObj
+      freshObjExact := sh.freshObjExact
+      freshArrFields := sh.freshArrFields
+      freshObjArr := sh.freshObjArr
+      freshView := sh.freshView.filter (·.2.isEmpty)
+      freshViewCells := []
+      orFresh := []
+      orFreshCell := []
+      modOwned := 0 :: sh.modOwned
+      modOwnedArr := []
+      modOwnedView := sh.modOwnedView
+      modNested := sh.modNested
+      modLazy := []
+      modClosure := sh.modClosure
+      modGetFn := sh.modGetFn
+      inert := resInert ++ sh.inert
+      freshClosures := sh.freshClosures
+      linkOrInert := sh.linkOrInert
+    } := by
+  cases hex : node.expression with
+  | invoke fn recv args =>
+    cases fn with
+    | var fi =>
+      rw [hex] at h5b hsteps
+      simp only [isModClosureCall, Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq,
+        List.contains_iff_mem] at h5b
+      obtain ⟨⟨⟨⟨⟨_, _⟩, hmc_fi⟩, _⟩, _⟩, hmod_any⟩ := h5b
+      obtain ⟨-, hclos_call⟩ := hsat.modClosure fi hmc_fi
+      simp only [instantiate] at hsteps
+      obtain ⟨hv_cf, hkeep_pub⟩ := hclos_call k s.h h' (instantiate 0 ρ recv) (instantiateArgs 0 ρ args) v hsat.len hsteps hval
+      have hholds' : spec.Holds (WorldPreds.ofWorld W₀) ε.env ε.heap h' := by
+        refine ⟨hlen', fun m v0 hv0 => ?_⟩
+        have hmlt : m < ε.heap.length := (List.getElem?_eq_some_iff.mp hv0).1
+        obtain ⟨u0, hu0, hch1⟩ := hsat.holds.2 m v0 hv0
+        by_cases hconf : isConfined W₀ m = true
+        · simp only [specAllowsModState, List.any_eq_true, Bool.and_eq_true, beq_iff_eq] at hmod_any
+          obtain ⟨⟨R, c0⟩, hmemE, rfl, hle⟩ := hmod_any
+          have hbnd := effectSpec_bnd_ge_of_modState (wp := WorldPreds.ofWorld W₀) (entry := ε.env) (initial := ε.heap) hmemE hle hconf
+          have hm_lt' : m < h'.length := Nat.lt_of_lt_of_le hmlt hlen'
+          have hne_none : h'[m]? = some (h'[m]'hm_lt') := List.getElem?_eq_getElem hm_lt'
+          have hch_any : Change.Holds .any ε.heap.length v0 (h'[m]'hm_lt') := trivial
+          exact ⟨h'[m]'hm_lt', hne_none, hch_any.mono hbnd⟩
+        · have hnc : isConfined W₀ m = false := Bool.eq_false_iff.mpr hconf
+          have heq := hkeep_pub m (Nat.lt_of_lt_of_le hmlt hsat.len) hnc
+          exact ⟨u0, by rw [heq, hu0], hch1⟩
+      have hkeep_fresh : ∀ loc, ε.heap.length ≤ loc → loc < s.h.length → h'[loc]? = s.h[loc]? := by
+        intro loc hge hlt_s
+        have hnc : isConfined W₀ loc = false := by
+          have hlenW : ε.heap.length = (entries W₀).length := by simpa using hok₀.1.1
+          have hnone : roleAt W₀ loc = none := by
+            simp only [roleAt, List.getElem?_eq_none_iff]
+            simp [roles]; omega
+          simp [isConfined, hnone]
+        exact hkeep_pub loc hlt_s hnc
+      have hfr_keep : ∀ u, FreshRegionAt ε.heap.length s.h u → FreshRegionAt ε.heap.length h' u := by
+        intro u ⟨sp, ls, hsp, hge, hls, hcs⟩
+        have hlt_s : sp < s.h.length := (List.getElem?_eq_some_iff.mp hls).1
+        exact ⟨sp, ls, hsp, hge, by rw [hkeep_fresh sp hge hlt_s]; exact hls, hcs⟩
+      refine ⟨hholds', shift_links_ok hsat.links, shift_freshSpines_ok hsat.freshSpines,
+        (fun j hj => by
+          obtain ⟨j₀, hm, rfl⟩ := List.mem_map.mp hj
+          exact hfr_keep _ (hsat.freshArr j₀ hm)),
+        (fun j hj => by
+          obtain ⟨j₀, hm, rfl⟩ := List.mem_map.mp hj
+          exact (hsat.freshArrNull j₀ hm).imp (hfr_keep _) id),
+        shift_freshObj_ok hsat.freshObj,
+        shift_freshObjExact_ok hsat.freshObjExact,
+        (fun j hj => by
+          obtain ⟨j₀, hm, rfl⟩ := List.mem_map.mp hj
+          have hfaf0 := hsat.freshArrFields j₀ hm
+          refine freshArrFieldsAt_of_field_kept (fun k0 loc hlk => ?_) hfr_keep hfaf0
+          have hge : ε.heap.length ≤ loc := hfaf0.1.2 loc (by
+            simp only [ownOf, List.mem_map]
+            exact ⟨(k0, loc), mem_of_lookup_some hlk, rfl⟩)
+          have hlt_s : loc < s.h.length := by
+            have hρ' := hρ j₀
+            simp only [push] at hlk
+            cases hrx : ρ j₀ with
+            | objAt fs cd oid =>
+              rw [hrx] at hlk hρ'; simp only [fieldsOf] at hlk
+              have hsr : SlotRole k0 (roleAt s.W loc) :=
+                hρ' _ (TolerantFrames.Reach.slot_mem_refs (mem_of_lookup_some hlk))
+              cases hrl : roleAt s.W loc with
+              | none => rw [hrl] at hsr; cases hsr
+              | some role =>
+                have := roleAt_lt hrl
+                have hlen : s.h.length = (entries s.W).length := by simpa using s.ok.1.1
+                omega
+            | _ => rw [hrx] at hlk; simp [fieldsOf] at hlk
+          exact hkeep_fresh loc hge hlt_s),
+        (fun j hj => by
+          obtain ⟨j₀, hm, rfl⟩ := List.mem_map.mp hj
+          exact freshObjArrAt_of_keep_ge s.ok (hρ j₀) hkeep_fresh (hsat.freshObjArr j₀ hm)),
+        shift_freshView_nil_of_ext hmU hWext s.ok hokU hρ hsat.freshView,
+        (fun _ h => by cases h),
+        (fun _ h => by cases h),
+        (fun _ h => by cases h),
+        ?_, (fun _ h => by cases h),
+        shift_modOwnedView_of_ext hsat.len hmU hWext s.ok hokU hρ hsat.modOwnedView,
+        shift_modNested_ok hsat.modNested,
+        (fun _ h => by cases h),
+        shift_modClosure_ok hsat.modClosure,
+        shift_modGetFn_ok hsat.modGetFn,
+        ?_, (fun h => by cases h), (fun h => by cases h),
+        shift_linkOrInert_ok hsat.linkOrInert⟩
+      · intro j hj
+        rcases List.mem_cons.mp hj with rfl | hj
+        · exact hv_cf
+        · exact shift_modOwned_ok hsat.modOwned j hj
+      · intro j hj
+        simp only [List.mem_append] at hj
+        rcases hj with hj | hj
+        · simp only [List.mem_ite_nil_right, List.mem_singleton] at hj
+          obtain ⟨hin, rfl⟩ := hj
+          exact hT_inert hin
+        · exact shift_inert_ok hsat.inert j hj
+    | _ => rw [hex] at h5b; simp [isModClosureCall] at h5b
+  | _ => rw [hex] at h5b; simp [isModClosureCall] at h5b
+
+private theorem stepCheck_pure_makeAt_freshArrFields {spec : CallEffects.EffectSpec}
+    {n₀ : Nat} {W₀ : WorldT n₀} {tbl : Table} {ε : HeapKnowledge.EntryState} {l width k : Nat}
+    {ρ : Env} {h h' : Heap} {ks : List PropKey} {es : List Tm} {v : Val}
+    (hsat : SpecAt spec W₀ tbl ε.env ε.heap l ρ h)
+    (hval_lt : ∀ i, i < width → isVal (ρ i) = true)
+    (hall : es.all (fun e => isInertLit e || match e with
+      | .var u => u < width && ((tbl.at l).freshArr.contains u || (tbl.at l).freshArrNull.contains u || (tbl.at l).inert.contains u)
+      | _ => false) = true)
+    (hsteps : Steps k h (.makeAt .absent ks (instantiateArgs 0 ρ es)) h' v)
+    (hval : isVal v = true) :
+    FreshArrFieldsAt ε.heap.length h' v := by
+  have hall' := List.all_eq_true.mp hall
+  have hvals_a : ∀ a ∈ instantiateArgs 0 ρ es, isVal a = true := by
+    intro a ha
+    obtain ⟨e, hem, rfl⟩ := List.mem_map.mp (by simpa [instantiateArgs_eq_map] using ha)
+    have he_ok := hall' e hem
+    cases e with
+    | var u =>
+      simp only [isInertLit, Bool.false_or, Bool.and_eq_true, decide_eq_true_eq] at he_ok
+      simpa [instantiate] using hval_lt u he_ok.1
+    | nul | undef | num _ | str _ | tru | fls | bigint _ | sym _ => rfl
+    | _ => simp [isInertLit] at he_ok
+  have hfa_a : ∀ a ∈ instantiateArgs 0 ρ es,
+      FreshRegionAt ε.heap.length h a ∨ (fieldsOf a = [] ∧ HeapKnowledge.descriptorSpine a = none) := by
+    intro a ha
+    obtain ⟨e, hem, rfl⟩ := List.mem_map.mp (by simpa [instantiateArgs_eq_map] using ha)
+    have he_ok := hall' e hem
+    cases e with
+    | var u =>
+      simp only [isInertLit, Bool.false_or, Bool.and_eq_true, Bool.or_eq_true,
+        decide_eq_true_eq, List.contains_iff_mem] at he_ok
+      simp only [instantiate, Nat.not_lt_zero, ↓reduceIte, Nat.sub_zero]
+      rcases he_ok.2 with (hfa_u | hfan_u) | hin_u
+      · exact .inl (hsat.freshArr u hfa_u)
+      · exact hsat.freshArrNull u hfan_u
+      · exact .inr (hsat.inert u hin_u)
+    | nul | undef | num _ | str _ | tru | fls | bigint _ | sym _ => exact .inr ⟨rfl, rfl⟩
+    | _ => simp [isInertLit] at he_ok
+  exact steps_makeAt_freshArrFields hsat.len hvals_a hfa_a hsteps hval
+
+private theorem stepCheck_elemWrite_sound {G : NormalGraph ι} {spec : CallEffects.EffectSpec}
+    {pub : Option (List Nat)} {inWidth : Nat} {tbl : Table} {l i : Nat} {δ : Change}
+    {node : Node} {c : PointClaim ι}
+    {n₀ : Nat} {W₀ : WorldT n₀} {ε : HeapKnowledge.EntryState} {ρ ρm : Env}
+    {s : TolerantFrames.IndexedHeap} {h' : Heap} {v : Val} {k mU : Nat} {hmU : mU ≤ s.n} {U : WorldT mU}
+    {T : Fam}
+    (hwf : spec.wf = true)
+    (hok₀ : HeapOk n₀ W₀ ε.heap) (hρ₀ : RootsOk W₀ ε.env)
+    (hroles : RolesPreserved W₀ s.W)
+    (hpub : ModuleOwnership.PublicEntryHolds pub inWidth ε.env W₀ ε.heap)
+    (he : EnvOk G c.context ρm s.n s.W) (hρ : RootsOk s.W ρ)
+    (hinst_eq : instantiate 0 ρm node.expression = instantiate 0 ρ node.expression)
+    (hrm_i : ρm i = ρ i)
+    (hsat : SpecAt spec W₀ tbl ε.env ε.heap l ρ s.h)
+    (hsafe : Safe (excOf G) T s.n s.W s.h (instantiate 0 ρ node.expression))
+    (hval : isVal v = true)
+    (hsteps : Steps k s.h (instantiate 0 ρ node.expression) h' v) (hkn : k < s.n)
+    (hWext : WExt (trunc mU hmU s.W) U) (hokU : HeapOk mU U h')
+    (h5 : ExpressionEffects.elemWriteStep G c.context node.expression = some (i, δ))
+    (hfit : stepFrameFitsSpecMod spec (mkRebaseEv spec pub inWidth (tbl.at l) some) some (tbl.at l) (ExpressionEffects.elemWriteFrame i δ) = true) :
+    let pre := tbl.at l
+    let sh := pre.shift
+    let frame := ExpressionEffects.elemWriteFrame i δ
+    let extOk := stepSpinesExtend frame
+    let withinOk := stepSpinesWithin frame
+    let keepsF := stepKeepsFields frame
+    PostHolds spec W₀ ε.env ρ v ε.heap h' {
+      links := sh.links
+      freshSpines := sh.freshSpines
+      freshArr := if withinOk then sh.freshArr else []
+      freshArrNull := if withinOk then sh.freshArrNull else []
+      freshObj := sh.freshObj
+      freshObjExact := sh.freshObjExact
+      freshArrFields := if withinOk then sh.freshArrFields else []
+      freshObjArr := []
+      freshView := if keepsF then sh.freshView else sh.freshView.filter (·.2.isEmpty)
+      freshViewCells := if withinOk then (if keepsF then sh.freshViewCells else sh.freshViewCells.filter (·.2.isEmpty)) else []
+      orFresh := if withinOk then sh.orFresh else []
+      orFreshCell := if extOk then sh.orFreshCell else []
+      modOwned := sh.modOwned
+      modOwnedArr := if withinOk then sh.modOwnedArr else []
+      modOwnedView := sh.modOwnedView
+      modNested := sh.modNested
+      modLazy := if withinOk then sh.modLazy else []
+      modClosure := sh.modClosure
+      modGetFn := sh.modGetFn
+      inert := sh.inert
+      freshClosures := sh.freshClosures
+      spinesExtendPrefix := pre.spinesExtendPrefix && extOk
+      linkOrInert := sh.linkOrInert
+    } := by
+  have hspe := ExpressionEffects.elemWriteStep_sound h5 he s.ok (hinst_eq.symm ▸ hsafe)
+  have hpost_m : Post (ExpressionEffects.elemWriteFrame i δ) ρm s.h h' :=
+    (GraphCode.returnsPost_of_safePost (HeapObservations.SafePostExc.post hspe) k h' v hkn (hinst_eq.symm ▸ hsteps) hval).1
+  have hpost : Post (ExpressionEffects.elemWriteFrame i δ) ρ s.h h' := by
+    refine ⟨hpost_m.1, fun loc u hu => ?_⟩
+    obtain ⟨w, hw, hch⟩ := hpost_m.2 loc u hu
+    refine ⟨w, hw, hch.imp id fun ⟨⟨R, δ'⟩, hm, hrm, hcw⟩ => ⟨(R, δ'), hm, ?_, hcw⟩⟩
+    simp only [ExpressionEffects.elemWriteFrame, List.mem_cons, List.not_mem_nil, or_false, Prod.mk.injEq] at hm
+    rcases hm with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+    · simpa [Region.mem, hrm_i] using hrm
+    · simpa [Region.mem, hrm_i] using hrm
+  have hreb := mkRebaseEv_ok hok₀ hρ₀ s.ok hρ hroles hpub hwf hsat (fun _ _ h => Option.some.inj h ▸ rfl)
+  have hholds' := stepFrameFitsSpecMod_sound hok₀ hρ₀ s.ok hρ hroles hwf hsat.holds hpost hreb
+    (fun _ _ h => Option.some.inj h ▸ rfl) hsat.freshObj
+    (fun j hj => hsat.freshView (j, []) hj (ρ j) rfl)
+    hsat.modOwned hsat.modOwnedArr hsat.modOwnedView hfit
+  have hkc : stepKeepsCellKey (ExpressionEffects.elemWriteFrame i δ) = true := by
+    cases δ <;> rfl
+  refine ⟨hholds', shift_links_ok hsat.links, shift_freshSpines_ok hsat.freshSpines, ?_, ?_, shift_freshObj_ok hsat.freshObj, shift_freshObjExact_ok hsat.freshObjExact, ?_, (fun _ h => by cases h), ?_, ?_, ?_, ?_,
+    shift_modOwned_ok hsat.modOwned, ?_, shift_modOwnedView_of_ext hsat.len hmU hWext s.ok hokU hρ hsat.modOwnedView,
+    shift_modNested_ok hsat.modNested, ?_, shift_modClosure_ok hsat.modClosure,
+    shift_modGetFn_ok hsat.modGetFn, shift_inert_ok hsat.inert, (fun h => by cases h),
+    (fun hsep loc hlt hisp => by
+      simp only [Bool.and_eq_true] at hsep
+      exact isSpineCell_of_stepSpinesExtend hsep.2 s.ok hρ hpost (hsat.spinesExtendPrefix hsep.1 loc hlt hisp)),
+    shift_linkOrInert_ok hsat.linkOrInert⟩
+  · intro j hj
+    by_cases hsw_ok : stepSpinesWithin (ExpressionEffects.elemWriteFrame i δ) = true
+    · simp only [hsw_ok, ↓reduceIte] at hj
+      exact shift_freshArr_of_post_within hsw_ok hsat.len s.ok hρ hpost (fun _ h => by cases h) hsat.freshArr j hj
+    · simp only [hsw_ok] at hj; cases hj
+  · intro j hj
+    by_cases hsw_ok : stepSpinesWithin (ExpressionEffects.elemWriteFrame i δ) = true
+    · simp only [hsw_ok, ↓reduceIte] at hj
+      exact shift_freshArrNull_of_post_within hsw_ok hsat.len s.ok hρ hpost (fun _ h => by cases h) hsat.freshArrNull j hj
+    · simp only [hsw_ok] at hj; cases hj
+  · intro j hj
+    by_cases hsw_ok : stepSpinesWithin (ExpressionEffects.elemWriteFrame i δ) = true
+    · simp only [hsw_ok, ↓reduceIte] at hj
+      obtain ⟨j₀, hm, rfl⟩ := List.mem_map.mp hj
+      have hnoF : (ExpressionEffects.elemWriteFrame i δ).all
+          (fun (r, δ') => δ' == .keep || (!r.bound.field && !r.bound.cell)) = true := by
+        cases δ <;> rfl
+      exact freshArrFieldsAt_of_within_noFields hsw_ok hnoF hsat.len s.ok hρ (hρ j₀) hpost
+        (hsat.freshArrFields j₀ hm)
+    · simp only [hsw_ok] at hj; cases hj
+  · intro p hp u hu
+    by_cases hkf : stepKeepsFields (ExpressionEffects.elemWriteFrame i δ) = true
+    · simp only [hkf, ↓reduceIte] at hp
+      exact shift_freshView_of_keepsFields hkf hmU hWext s.ok hokU hρ hρ hpost hsat.freshView p hp u hu
+    · simp only [hkf, Bool.false_eq_true, ↓reduceIte] at hp
+      exact shift_freshView_nil_of_ext hmU hWext s.ok hokU hρ hsat.freshView p hp u hu
+  · intro p hp u hu
+    by_cases hsw_ok : stepSpinesWithin (ExpressionEffects.elemWriteFrame i δ) = true
+    · simp only [hsw_ok, ↓reduceIte] at hp
+      by_cases hkf : stepKeepsFields (ExpressionEffects.elemWriteFrame i δ) = true
+      · simp only [hkf, ↓reduceIte] at hp
+        exact shift_freshViewCells_of_within_keepsFields hsw_ok hkf hsat.len s.ok hρ hρ hpost (fun _ h => by cases h) hsat.freshViewCells p hp u hu
+      · simp only [hkf, Bool.false_eq_true, ↓reduceIte] at hp
+        exact shift_freshViewCells_nil_of_within hsw_ok hsat.len s.ok hρ hρ hpost (fun _ h => by cases h) hsat.freshViewCells p hp u hu
+    · simp only [hsw_ok] at hp; cases hp
+  · intro p hp
+    by_cases hsw_ok : stepSpinesWithin (ExpressionEffects.elemWriteFrame i δ) = true
+    · simp only [hsw_ok, ↓reduceIte] at hp
+      exact shift_orFresh_of_post_within hsw_ok hsat.len s.ok hρ hρ hpost (fun _ h => by cases h) hsat.orFresh p hp
+    · simp only [hsw_ok] at hp; cases hp
+  · intro p hp
+    by_cases hse : stepSpinesExtend (ExpressionEffects.elemWriteFrame i δ) = true
+    · simp only [hse, ↓reduceIte] at hp
+      exact shift_orFreshCell_of_post hse hkc hsat.len s.ok hρ hρ hpost hsat.orFreshCell p hp
+    · simp only [hse] at hp; cases hp
+  · intro j hj
+    by_cases hsw_ok : stepSpinesWithin (ExpressionEffects.elemWriteFrame i δ) = true
+    · simp only [hsw_ok, ↓reduceIte] at hj
+      exact shift_modOwnedArr_of_post_within hsw_ok hsat.len s.ok hρ hρ hpost (fun _ h => by cases h) hsat.modOwnedArr j hj
+    · simp only [hsw_ok] at hj; cases hj
+  · intro j hj
+    by_cases hsw_ok : stepSpinesWithin (ExpressionEffects.elemWriteFrame i δ) = true
+    · simp only [hsw_ok, ↓reduceIte] at hj
+      exact shift_modLazy_of_post_within hsw_ok hkc hsat.len hmU hWext s.ok hokU hρ hρ hpost (fun _ h => by cases h) hsat.modLazy j hj
+    · simp only [hsw_ok] at hj; cases hj
+
+private theorem stepCheck_denseWrite_sound {G : NormalGraph ι} {spec : CallEffects.EffectSpec}
+    {pub : Option (List Nat)} {inWidth : Nat} {tbl : Table} {l i : Nat}
+    {node : Node} {c : PointClaim ι} {stepK : HeapKnowledge.Knowledge}
+    {n₀ : Nat} {W₀ : WorldT n₀} {ε : HeapKnowledge.EntryState} {ρ ρm : Env}
+    {s : TolerantFrames.IndexedHeap} {h' : Heap} {v : Val} {k mU : Nat} {hmU : mU ≤ s.n} {U : WorldT mU}
+    {T : Fam}
+    (hwf : spec.wf = true)
+    (hok₀ : HeapOk n₀ W₀ ε.heap) (hρ₀ : RootsOk W₀ ε.env)
+    (hroles : RolesPreserved W₀ s.W)
+    (hpub : ModuleOwnership.PublicEntryHolds pub inWidth ε.env W₀ ε.heap)
+    (he : EnvOk G c.context ρm s.n s.W) (hρ : RootsOk s.W ρ)
+    (hkS : HeapKnowledge.Holds stepK ε ρm s.h)
+    (hinst_eq : instantiate 0 ρm node.expression = instantiate 0 ρ node.expression)
+    (hrm_i : ρm i = ρ i)
+    (hsat : SpecAt spec W₀ tbl ε.env ε.heap l ρ s.h)
+    (hsafe : Safe (excOf G) T s.n s.W s.h (instantiate 0 ρ node.expression))
+    (hval : isVal v = true)
+    (hsteps : Steps k s.h (instantiate 0 ρ node.expression) h' v) (hkn : k < s.n)
+    (hWext : WExt (trunc mU hmU s.W) U) (hokU : HeapOk mU U h')
+    (h3 : ExpressionEffects.denseWriteSlot G c.context stepK node.expression = some i)
+    (hfit : stepFrameFitsSpecMod spec (mkRebaseEv spec pub inWidth (tbl.at l) some) some (tbl.at l) (ExpressionEffects.elemWriteFrame i .keep) = true) :
+    PostHolds spec W₀ ε.env ρ v ε.heap h' { (tbl.at l).shift with freshObjArr := [], purePrefix := false } := by
+  have hspe := ExpressionEffects.denseWriteSlot_sound h3 he s.ok hkS (hinst_eq.symm ▸ hsafe)
+  have hpost_m : Post (ExpressionEffects.elemWriteFrame i .keep) ρm s.h h' :=
+    GraphCode.returnsPost_of_safePost (HeapObservations.SafePostExc.post hspe) k h' v hkn (hinst_eq.symm ▸ hsteps) hval
+  have hpost : Post (ExpressionEffects.elemWriteFrame i .keep) ρ s.h h' := by
+    refine ⟨hpost_m.1, fun loc u hu => ?_⟩
+    obtain ⟨w, hw, hch⟩ := hpost_m.2 loc u hu
+    refine ⟨w, hw, hch.imp id fun ⟨⟨R, δ⟩, hm, hrm, hcw⟩ => ⟨(R, δ), hm, ?_, hcw⟩⟩
+    simp only [ExpressionEffects.elemWriteFrame, List.mem_cons, List.not_mem_nil, or_false, Prod.mk.injEq] at hm
+    rcases hm with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+    · simpa [Region.mem, hrm_i] using hrm
+    · simpa [Region.mem, hrm_i] using hrm
+  have hreb := mkRebaseEv_ok hok₀ hρ₀ s.ok hρ hroles hpub hwf hsat (fun _ _ h => Option.some.inj h ▸ rfl)
+  have hholds' := stepFrameFitsSpecMod_sound hok₀ hρ₀ s.ok hρ hroles hwf hsat.holds hpost hreb
+    (fun _ _ h => Option.some.inj h ▸ rfl) hsat.freshObj
+    (fun j hj => hsat.freshView (j, []) hj (ρ j) rfl)
+    hsat.modOwned hsat.modOwnedArr hsat.modOwnedView hfit
+  have hse : stepSpinesExtend (ExpressionEffects.elemWriteFrame i .keep) = true := rfl
+  have hsw : stepSpinesWithin (ExpressionEffects.elemWriteFrame i .keep) [] = true := rfl
+  have hkc : stepKeepsCellKey (ExpressionEffects.elemWriteFrame i .keep) = true := rfl
+  have hkf : stepKeepsFields (ExpressionEffects.elemWriteFrame i .keep) = true := rfl
+  exact ⟨hholds', shift_links_ok hsat.links, shift_freshSpines_ok hsat.freshSpines,
+    shift_freshArr_of_post hse hsat.len s.ok hρ hpost hsat.freshArr,
+    shift_freshArrNull_of_post hse hsat.len s.ok hρ hpost hsat.freshArrNull,
+    shift_freshObj_ok hsat.freshObj,
+    shift_freshObjExact_ok hsat.freshObjExact,
+    (fun j hj => by
+      obtain ⟨j₀, hm, rfl⟩ := List.mem_map.mp hj
+      exact freshArrFieldsAt_of_field_kept
+        (fun _ _ hlk => field_kept_of_stepKeepsFields hkf s.ok hρ (hρ j₀) hpost hlk)
+        (fun _ hfr => freshRegionAt_of_stepSpinesExtend hse hsat.len s.ok hρ hpost hfr)
+        (hsat.freshArrFields j₀ hm)),
+    (fun _ h => by cases h),
+    shift_freshView_of_keepsFields hkf hmU hWext s.ok hokU hρ hρ hpost hsat.freshView,
+    shift_freshViewCells_of_within_keepsFields hsw hkf hsat.len s.ok hρ hρ hpost (fun _ h => by cases h) hsat.freshViewCells,
+    shift_orFresh_of_post hse hsat.len s.ok hρ hρ hpost hsat.orFresh,
+    shift_orFreshCell_of_post hse hkc hsat.len s.ok hρ hρ hpost hsat.orFreshCell,
+    shift_modOwned_ok hsat.modOwned,
+    shift_modOwnedArr_of_post hse hsat.len s.ok hρ hρ hpost hsat.modOwnedArr,
+    shift_modOwnedView_of_ext hsat.len hmU hWext s.ok hokU hρ hsat.modOwnedView,
+    shift_modNested_ok hsat.modNested,
+    shift_modLazy_of_post hse hkc hsat.len hmU hWext s.ok hokU hρ hρ hpost hsat.modLazy,
+    shift_modClosure_ok hsat.modClosure,
+    shift_modGetFn_ok hsat.modGetFn,
+    shift_inert_ok hsat.inert, (fun h => by cases h),
+    (fun hsep loc hlt hisp => isSpineCell_of_stepSpinesExtend hse s.ok hρ hpost (hsat.spinesExtendPrefix hsep loc hlt hisp)),
+    shift_linkOrInert_ok hsat.linkOrInert⟩
+
+private theorem stepCheck_fieldWrite_sound {G : NormalGraph ι} {spec : CallEffects.EffectSpec}
+    {pub : Option (List Nat)} {inWidth : Nat} {tbl : Table} {l i : Nat} {f : PropKey}
+    {node : Node} {c : PointClaim ι}
+    {n₀ : Nat} {W₀ : WorldT n₀} {ε : HeapKnowledge.EntryState} {ρ ρm : Env}
+    {s : TolerantFrames.IndexedHeap} {h' : Heap} {v : Val} {k mU : Nat} {hmU : mU ≤ s.n} {U : WorldT mU}
+    {T : Fam}
+    (hwf : spec.wf = true)
+    (hok₀ : HeapOk n₀ W₀ ε.heap) (hρ₀ : RootsOk W₀ ε.env)
+    (hroles : RolesPreserved W₀ s.W)
+    (hpub : ModuleOwnership.PublicEntryHolds pub inWidth ε.env W₀ ε.heap)
+    (he : EnvOk G c.context ρm s.n s.W) (hρ : RootsOk s.W ρ)
+    (hval_lt : ∀ j < c.context.length, isVal (ρ j) = true)
+    (hinst_eq : instantiate 0 ρm node.expression = instantiate 0 ρ node.expression)
+    (hrm_i : ρm i = ρ i)
+    (hsat : SpecAt spec W₀ tbl ε.env ε.heap l ρ s.h)
+    (hsafe : Safe (excOf G) T s.n s.W s.h (instantiate 0 ρ node.expression))
+    (hval : isVal v = true)
+    (hsteps : Steps k s.h (instantiate 0 ρ node.expression) h' v) (hkn : k < s.n)
+    (hWext : WExt (trunc mU hmU s.W) U) (hokU : HeapOk mU U h')
+    (h4 : ExpressionEffects.fieldWriteStep G c.context node.expression = some (i, f))
+    (hfit : stepFrameFitsSpecMod spec (mkRebaseEv spec pub inWidth (tbl.at l) some) some (tbl.at l) (ExpressionEffects.fieldWriteFrame i f) = true) :
+    let frame := ExpressionEffects.fieldWriteFrame i f
+    let sh := (tbl.at l).shift
+    let extOk := stepSpinesExtend frame
+    let keepsC := extOk && stepKeepsCellKey frame
+    let keepsF := stepKeepsFields frame
+    let keepsLazy := keepsC || (extOk && match node.expression with
+      | .writeAt k (.var _) (.var u) => k == cellKey && u < c.context.length && (tbl.at l).modOwnedArr.contains u && (tbl.at l).modOwnedView.contains u
+      | _ => false)
+    PostHolds spec W₀ ε.env ρ v ε.heap h' {
+      links := sh.links
+      freshSpines := sh.freshSpines
+      freshArr := if extOk then sh.freshArr else []
+      freshArrNull := if extOk then sh.freshArrNull else []
+      freshObj := sh.freshObj
+      freshObjExact := sh.freshObjExact
+      freshArrFields := if extOk && keepsF then sh.freshArrFields else []
+      freshObjArr := if extOk then sh.freshObjArr else []
+      freshView := if keepsF then sh.freshView else sh.freshView.filter (·.2.isEmpty)
+      freshViewCells := if extOk then (if keepsF then sh.freshViewCells else sh.freshViewCells.filter (·.2.isEmpty)) else []
+      orFresh := if extOk then sh.orFresh else []
+      orFreshCell := if keepsC then sh.orFreshCell else []
+      modOwned := sh.modOwned
+      modOwnedArr := if extOk then sh.modOwnedArr else []
+      modOwnedView := sh.modOwnedView
+      modNested := sh.modNested
+      modLazy := if keepsLazy then sh.modLazy else []
+      modClosure := sh.modClosure
+      modGetFn := sh.modGetFn
+      inert := sh.inert
+      freshClosures := sh.freshClosures
+      spinesExtendPrefix := (tbl.at l).spinesExtendPrefix && extOk
+      linkOrInert := sh.linkOrInert
+    } := by
+  have hspe := ExpressionEffects.fieldWriteStep_sound h4 he s.ok (hinst_eq.symm ▸ hsafe)
+  have hpost_m : Post (ExpressionEffects.fieldWriteFrame i f) ρm s.h h' :=
+    (GraphCode.returnsPost_of_safePost (HeapObservations.SafePostExc.post hspe) k h' v hkn (hinst_eq.symm ▸ hsteps) hval).1
+  have hpost : Post (ExpressionEffects.fieldWriteFrame i f) ρ s.h h' := by
+    refine ⟨hpost_m.1, fun loc u hu => ?_⟩
+    obtain ⟨w, hw, hch⟩ := hpost_m.2 loc u hu
+    refine ⟨w, hw, hch.imp id fun ⟨⟨R, δ⟩, hm, hrm, hcw⟩ => ⟨(R, δ), hm, ?_, hcw⟩⟩
+    simp only [ExpressionEffects.fieldWriteFrame, List.mem_cons, List.not_mem_nil, or_false, Prod.mk.injEq] at hm
+    obtain ⟨rfl, rfl⟩ := hm
+    simpa [Region.mem, hrm_i] using hrm
+  have hreb := mkRebaseEv_ok hok₀ hρ₀ s.ok hρ hroles hpub hwf hsat (fun _ _ h => Option.some.inj h ▸ rfl)
+  have hholds' := stepFrameFitsSpecMod_sound hok₀ hρ₀ s.ok hρ hroles hwf hsat.holds hpost hreb
+    (fun _ _ h => Option.some.inj h ▸ rfl) hsat.freshObj
+    (fun j hj => hsat.freshView (j, []) hj (ρ j) rfl)
+    hsat.modOwned hsat.modOwnedArr hsat.modOwnedView hfit
+  refine ⟨hholds', shift_links_ok hsat.links, shift_freshSpines_ok hsat.freshSpines, ?_, ?_, shift_freshObj_ok hsat.freshObj, shift_freshObjExact_ok hsat.freshObjExact, ?_, ?_, ?_, ?_, ?_, ?_,
+    shift_modOwned_ok hsat.modOwned, ?_, shift_modOwnedView_of_ext hsat.len hmU hWext s.ok hokU hρ hsat.modOwnedView,
+    shift_modNested_ok hsat.modNested, ?_, shift_modClosure_ok hsat.modClosure,
+    shift_modGetFn_ok hsat.modGetFn, shift_inert_ok hsat.inert, (fun h => by cases h),
+    (fun hsep loc hlt hisp => by
+      simp only [Bool.and_eq_true] at hsep
+      exact isSpineCell_of_stepSpinesExtend hsep.2 s.ok hρ hpost (hsat.spinesExtendPrefix hsep.1 loc hlt hisp)),
+    shift_linkOrInert_ok hsat.linkOrInert⟩
+  · intro j hj
+    by_cases hse : stepSpinesExtend (ExpressionEffects.fieldWriteFrame i f) = true
+    · simp only [hse, ↓reduceIte] at hj
+      exact shift_freshArr_of_post hse hsat.len s.ok hρ hpost hsat.freshArr j hj
+    · simp only [hse] at hj; cases hj
+  · intro j hj
+    by_cases hse : stepSpinesExtend (ExpressionEffects.fieldWriteFrame i f) = true
+    · simp only [hse, ↓reduceIte] at hj
+      exact shift_freshArrNull_of_post hse hsat.len s.ok hρ hpost hsat.freshArrNull j hj
+    · simp only [hse] at hj; cases hj
+  · intro j hj
+    by_cases hcond : (stepSpinesExtend (ExpressionEffects.fieldWriteFrame i f) && stepKeepsFields (ExpressionEffects.fieldWriteFrame i f)) = true
+    · simp only [hcond, ↓reduceIte] at hj
+      obtain ⟨hse, hkf⟩ := Bool.and_eq_true_iff.mp hcond
+      obtain ⟨j₀, hm, rfl⟩ := List.mem_map.mp hj
+      exact freshArrFieldsAt_of_field_kept
+        (fun _ _ hlk => field_kept_of_stepKeepsFields hkf s.ok hρ (hρ j₀) hpost hlk)
+        (fun _ hfr => freshRegionAt_of_stepSpinesExtend hse hsat.len s.ok hρ hpost hfr)
+        (hsat.freshArrFields j₀ hm)
+    · simp only [hcond] at hj; cases hj
+  · intro j hj
+    by_cases hse : stepSpinesExtend (ExpressionEffects.fieldWriteFrame i f) = true
+    · simp only [hse, ↓reduceIte] at hj
+      obtain ⟨j₀, hm, rfl⟩ := List.mem_map.mp hj
+      refine freshObjArrAt_of_fields_only s.ok hρ (hρ j₀) (fun e he => ?_) hpost (hsat.freshObjArr j₀ hm)
+      simp only [ExpressionEffects.fieldWriteFrame, List.mem_singleton] at he; subst he
+      refine .inr (fun hfeq => ?_)
+      subst hfeq
+      simp [stepSpinesExtend, ExpressionEffects.fieldWriteFrame, Region.cats, arraySpineKey, keyClass, Change.le, Change.rank] at hse
+    · simp only [hse] at hj; cases hj
+  · intro p hp u hu
+    by_cases hkf : stepKeepsFields (ExpressionEffects.fieldWriteFrame i f) = true
+    · simp only [hkf, ↓reduceIte] at hp
+      exact shift_freshView_of_keepsFields hkf hmU hWext s.ok hokU hρ hρ hpost hsat.freshView p hp u hu
+    · simp only [hkf, Bool.false_eq_true, ↓reduceIte] at hp
+      exact shift_freshView_nil_of_ext hmU hWext s.ok hokU hρ hsat.freshView p hp u hu
+  · intro p hp u hu
+    by_cases hse : stepSpinesExtend (ExpressionEffects.fieldWriteFrame i f) = true
+    · simp only [hse, ↓reduceIte] at hp
+      have hsw := stepSpinesWithin_of_extend (posts := []) hse
+      by_cases hkf : stepKeepsFields (ExpressionEffects.fieldWriteFrame i f) = true
+      · simp only [hkf, ↓reduceIte] at hp
+        exact shift_freshViewCells_of_within_keepsFields hsw hkf hsat.len s.ok hρ hρ hpost (fun _ h => by cases h) hsat.freshViewCells p hp u hu
+      · simp only [hkf, Bool.false_eq_true, ↓reduceIte] at hp
+        exact shift_freshViewCells_nil_of_within hsw hsat.len s.ok hρ hρ hpost (fun _ h => by cases h) hsat.freshViewCells p hp u hu
+    · simp only [hse] at hp; cases hp
+  · intro p hp
+    by_cases hse : stepSpinesExtend (ExpressionEffects.fieldWriteFrame i f) = true
+    · simp only [hse, ↓reduceIte] at hp
+      exact shift_orFresh_of_post hse hsat.len s.ok hρ hρ hpost hsat.orFresh p hp
+    · simp only [hse] at hp; cases hp
+  · intro p hp
+    by_cases hkc : (stepSpinesExtend (ExpressionEffects.fieldWriteFrame i f) &&
+        stepKeepsCellKey (ExpressionEffects.fieldWriteFrame i f)) = true
+    · simp only [hkc, ↓reduceIte] at hp
+      simp only [Bool.and_eq_true] at hkc
+      exact shift_orFreshCell_of_post hkc.1 hkc.2 hsat.len s.ok hρ hρ hpost hsat.orFreshCell p hp
+    · simp only [hkc] at hp; cases hp
+  · intro j hj
+    by_cases hse : stepSpinesExtend (ExpressionEffects.fieldWriteFrame i f) = true
+    · simp only [hse, ↓reduceIte] at hj
+      exact shift_modOwnedArr_of_post hse hsat.len s.ok hρ hρ hpost hsat.modOwnedArr j hj
+    · simp only [hse] at hj; cases hj
+  · intro j hj
+    simp only [List.mem_ite_nil_right] at hj
+    obtain ⟨hkl, hj⟩ := hj
+    rcases Bool.or_eq_true_iff.mp hkl with hkc | hwa
+    · simp only [Bool.and_eq_true] at hkc
+      exact shift_modLazy_of_post hkc.1 hkc.2 hsat.len hmU hWext s.ok hokU hρ hρ hpost hsat.modLazy j hj
+    · simp only [Bool.and_eq_true] at hwa
+      obtain ⟨hse, hmatch⟩ := hwa
+      cases hex : node.expression with
+      | writeAt kw obj0 val0 =>
+        rw [hex] at hmatch hsteps h4
+        cases obj0 with
+        | var oi =>
+          cases val0 with
+          | var u =>
+            simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq, List.contains_iff_mem] at hmatch
+            obtain ⟨⟨⟨rfl, hult⟩, humem⟩, hmvmem⟩ := hmatch
+            have hoilt : oi < c.context.length := by
+              simp only [ExpressionEffects.fieldWriteStep, HeapExpressionRules.writeSlots] at h4
+              cases hoig : c.context[oi]? with
+              | none => simp [hoig] at h4
+              | some _ => exact (List.getElem?_eq_some_iff.mp hoig).1
+            simp only [instantiate] at hsteps
+            exact shift_modLazy_of_writeArr hse hsat.len hmU hWext s.ok hokU hρ (hval_lt oi hoilt) (hval_lt u hult)
+              (hρ u) hval hpost hsteps (hsat.modOwnedArr u humem) (hsat.modOwnedView u hmvmem) hsat.modLazy j hj
+          | _ => simp at hmatch
+        | _ => simp at hmatch
+      | _ => rw [hex] at hmatch; simp at hmatch
+
+omit [DecidableEq ι] in
+private theorem stepCheck_freshCellWrite_sound {spec : CallEffects.EffectSpec}
+    {tbl : Table} {l : Nat} {node : Node} {c : PointClaim ι}
+    {n₀ : Nat} {W₀ : WorldT n₀} {ε : HeapKnowledge.EntryState} {ρ : Env}
+    {s : TolerantFrames.IndexedHeap} {h' : Heap} {v : Val} {k mU : Nat} {hmU : mU ≤ s.n} {U : WorldT mU}
+    (hwf : spec.wf = true)
+    (hok₀ : HeapOk n₀ W₀ ε.heap) (hρ₀ : RootsOk W₀ ε.env)
+    (hρ : RootsOk s.W ρ)
+    (hval_lt : ∀ j < c.context.length, isVal (ρ j) = true)
+    (hsat : SpecAt spec W₀ tbl ε.env ε.heap l ρ s.h)
+    (hval : isVal v = true)
+    (hsteps : Steps k s.h (instantiate 0 ρ node.expression) h' v)
+    (hWext : WExt (trunc mU hmU s.W) U) (hokU : HeapOk mU U h')
+    (h2 : isFreshCellWrite c.context.length spec (tbl.at l) node.expression = true) :
+    let sh := (tbl.at l).shift
+    PostHolds spec W₀ ε.env ρ v ε.heap h' { sh with
+      freshArrFields := [], freshView := sh.freshView.filter (·.2.isEmpty),
+      freshViewCells := sh.freshViewCells.filter (·.2.isEmpty),
+      modLazy := [], purePrefix := false } := by
+  cases hex : node.expression with
+  | writeAt k0 e1 e2 =>
+    cases e1 with
+    | var ci =>
+      cases e2 with
+      | var ui =>
+        rw [hex] at h2
+        simp only [isFreshCellWrite, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq,
+          List.any_eq_true, List.all_eq_true, Bool.or_eq_true, List.contains_iff_mem] at h2
+        obtain ⟨⟨⟨⟨rfl, hclt⟩, hult⟩, ⟨⟨ci', x0, q0⟩, hcmem, hcieq⟩⟩, hall_u⟩ := h2
+        subst hcieq
+        obtain ⟨hfo_c, loc, w0, hlk_c, hget_c, -⟩ := hsat.orFreshCell (ci', x0, q0) hcmem
+        rw [hex] at hsteps; simp only [instantiate] at hsteps
+        obtain ⟨hh', rfl⟩ := steps_writeCell (hval_lt ci' hclt) (hval_lt ui hult) hlk_c hval hsteps
+        have hloc_ge : ε.heap.length ≤ loc := hfo_c.2 loc (by
+          cases hrc : ρ ci' with
+          | objAt fs cd oid =>
+            rw [hrc] at hlk_c
+            simp only [fieldsOf] at hlk_c
+            simp only [ownOf, List.mem_map]
+            exact ⟨(cellKey, loc), mem_of_lookup_some hlk_c, rfl⟩
+          | _ => rw [hrc] at hlk_c; simp [fieldsOf] at hlk_c)
+        have hholds' : spec.Holds (WorldPreds.ofWorld W₀) ε.env ε.heap h' := by
+          refine ⟨by rw [hh']; simpa using hsat.len, fun m mv hmv => ?_⟩
+          have hmlt : m < ε.heap.length := (List.getElem?_eq_some_iff.mp hmv).1
+          have hne : loc ≠ m := by omega
+          obtain ⟨u0, hu0, hch⟩ := hsat.holds.2 m mv hmv
+          exact ⟨u0, by rw [hh', List.getElem?_set_ne hne]; exact hu0, hch⟩
+        have hpost_cell : Post [(.field ci' cellKey, .any)] ρ s.h h' := by
+          refine ⟨by rw [hh']; simp, fun m mv hmv => ?_⟩
+          by_cases hmeq : loc = m
+          · subst hmeq
+            have hltm : loc < s.h.length := (List.getElem?_eq_some_iff.mp hmv).1
+            refine ⟨ρ ui, by rw [hh', List.getElem?_set_self hltm], .inr ⟨(.field ci' cellKey, .any),
+              .head _, by simpa [Region.mem] using hlk_c, trivial⟩⟩
+          · exact ⟨mv, by rw [hh', List.getElem?_set_ne hmeq]; exact hmv, .inl rfl⟩
+        have hse_cell : stepSpinesExtend [(.field ci' cellKey, .any)] = true := rfl
+        have hsw_cell : stepSpinesWithin [(.field ci' cellKey, .any)] [] = true := rfl
+        refine ⟨hholds', shift_links_ok hsat.links, shift_freshSpines_ok hsat.freshSpines,
+          shift_freshArr_of_post hse_cell hsat.len s.ok hρ hpost_cell hsat.freshArr,
+          shift_freshArrNull_of_post hse_cell hsat.len s.ok hρ hpost_cell hsat.freshArrNull,
+          shift_freshObj_ok hsat.freshObj,
+          shift_freshObjExact_ok hsat.freshObjExact,
+          (fun _ h => by cases h),
+          (fun j hj => by
+            obtain ⟨j₀, hm, rfl⟩ := List.mem_map.mp hj
+            exact freshObjArrAt_of_fields_only s.ok hρ (hρ j₀)
+              (fun e he => by simp only [List.mem_singleton] at he; subst he; exact .inr (by simp [cellKey, arraySpineKey]))
+              hpost_cell (hsat.freshObjArr j₀ hm)),
+          shift_freshView_nil_of_ext hmU hWext s.ok hokU hρ hsat.freshView,
+          shift_freshViewCells_nil_of_within hsw_cell hsat.len s.ok hρ hρ hpost_cell (fun _ h => by cases h) hsat.freshViewCells,
+          shift_orFresh_of_post hse_cell hsat.len s.ok hρ hρ hpost_cell hsat.orFresh, ?_,
+          shift_modOwned_ok hsat.modOwned,
+          shift_modOwnedArr_of_post hse_cell hsat.len s.ok hρ hρ hpost_cell hsat.modOwnedArr,
+          shift_modOwnedView_of_ext hsat.len hmU hWext s.ok hokU hρ hsat.modOwnedView,
+          shift_modNested_ok hsat.modNested,
+          (fun _ h => by cases h),
+          shift_modClosure_ok hsat.modClosure,
+          shift_modGetFn_ok hsat.modGetFn,
+          shift_inert_ok hsat.inert, (fun h => by cases h),
+          (fun hsep loc' hlt' hisp => isSpineCell_of_stepSpinesExtend hse_cell s.ok hρ hpost_cell (hsat.spinesExtendPrefix hsep loc' hlt' hisp)),
+          shift_linkOrInert_ok hsat.linkOrInert⟩
+        intro p hp
+        obtain ⟨⟨j₀, x', q'⟩, hmem', rfl⟩ := List.mem_map.mp hp
+        obtain ⟨hfo', loc', w', hlk', hget', hof'⟩ := hsat.orFreshCell (j₀, x', q') hmem'
+        by_cases hleq : loc = loc'
+        · subst hleq
+          have hltl : loc < s.h.length := (List.getElem?_eq_some_iff.mp hget').1
+          refine ⟨hfo', loc, ρ ui, hlk', by rw [hh', List.getElem?_set_self hltl], ?_⟩
+          rcases hall_u (j₀, x', q') hmem' with (hfu | hofu) | ⟨hsg, hlu⟩
+          · have hfr := freshRegionAt_of_stepSpinesExtend hse_cell hsat.len s.ok hρ hpost_cell
+              (hsat.freshArr ui hfu)
+            have hfr' := hsat.freshArr ui hfu
+            exact .inr ⟨hfr.freshAt.ifSpine, hfr.freshCells (hfr'.noDescriptorSpine (hρ ui))⟩
+          · exact orFreshPath_of_stepSpinesExtend hse_cell hsat.len s.ok hρ (hρ ui) hpost_cell
+              (hsat.orFresh (ui, x', q') hofu)
+          · have hrp := hsat.links (ui, x', q') hlu
+            exact .inl ⟨hrp, cellsFrom_of_specSpinesGrow hsg hok₀ hρ₀ hwf hholds'
+              (readPath_refsOk_local hok₀ (hρ₀ x') hrp)⟩
+        · have hw'_refs : RefsOk s.W w' := by
+            cases hrj : ρ j₀ with
+            | objAt fs cd oid =>
+              rw [hrj] at hlk'; simp only [fieldsOf] at hlk'
+              have hsr : SlotRole cellKey (roleAt s.W loc') := (hρ j₀) (.slot cellKey loc') (by
+                rw [hrj]; exact TolerantFrames.Reach.slot_mem_refs (mem_of_lookup_some hlk'))
+              cases hrl : roleAt s.W loc' with
+              | none => rw [hrl] at hsr; cases hsr
+              | some role =>
+                obtain ⟨w1, hw1, -, hwr⟩ := s.ok.2 loc' role hrl
+                rw [hget'] at hw1; cases hw1; exact hwr
+            | _ => rw [hrj] at hlk'; simp [fieldsOf] at hlk'
+          refine ⟨hfo', loc', w', hlk', by rw [hh', List.getElem?_set_ne hleq]; exact hget',
+            orFreshPath_of_stepSpinesExtend hse_cell hsat.len s.ok hρ hw'_refs hpost_cell hof'⟩
+      | _ => rw [hex] at h2; simp [isFreshCellWrite] at h2
+    | _ => rw [hex] at h2; simp [isFreshCellWrite] at h2
+  | _ => rw [hex] at h2; simp [isFreshCellWrite] at h2
+
 private theorem steps_throw_not_val :
     ∀ {k : Nat} {h h' : Heap} {a v : Tm},
     Steps k h (.throw a) h' v → isVal v = true → False
@@ -9246,7 +10519,7 @@ supports `ConfinedEntry.HoldsAlways`, local `owned` cells, verified `freshCodes`
 `throwOnly` dead-to-return tracking (`SpecAtFull`), and masked typing `ρm` / `T`. -/
 theorem checkNode_sound_normal_full_gen {G : NormalGraph ι} {images : InstanceImageCheck G}
     {codes : CodeEntry ι → Bool} {sums : List (ReadSummary ι)}
-    {spec : CallEffects.EffectSpec} {onThrow freshRegion freshObj : Bool} {tbl : Table} {l : Nat}
+    {spec : CallEffects.EffectSpec} {onThrow freshRegion freshObj freshArrFields : Bool} {tbl : Table} {l : Nat}
     {node : Node} {c : PointClaim ι} {stepK : HeapKnowledge.Knowledge}
     {deriv : Option (ProgramCertificates.Evidence ι)}
     {pub : Option (List Nat)} {inWidth : Nat}
@@ -9254,7 +10527,7 @@ theorem checkNode_sound_normal_full_gen {G : NormalGraph ι} {images : InstanceI
     {freshCodes : List (CodeEntry ι)} {useThrowOnly : Bool} {inTys : List (Ty ι)} {ownedArr : List Nat}
     {n₀ : Nat} {W₀ : WorldT n₀} {ε : HeapKnowledge.EntryState}
     {ρ ρm : Env} {s : TolerantFrames.IndexedHeap} {h' : Heap} {v : Val} {k : Nat}
-    (hchk : checkNode G images codes sums spec onThrow freshRegion tbl l node c stepK deriv (fun _ => false) none pub inWidth ce owned freshCodes useThrowOnly inTys ownedArr freshObj = true)
+    (hchk : checkNode G images codes sums spec onThrow freshRegion tbl l node c stepK deriv (fun _ => false) none pub inWidth ce owned freshCodes useThrowOnly inTys ownedArr freshObj freshArrFields = true)
     (hwf : spec.wf = true)
     (hcodes : CodesSound G codes) (hfc_sound : FreshCodesSoundAt G freshCodes)
     (hsums : SummariesSound G images sums)
@@ -9289,7 +10562,8 @@ theorem checkNode_sound_normal_full_gen {G : NormalGraph ι} {images : InstanceI
       spec.Holds (WorldPreds.ofWorld W₀) ε.env ε.heap h') ∧
     (node.continuation = .ret → spec.Holds (WorldPreds.ofWorld W₀) ε.env ε.heap h' ∧
       (freshRegion = true → FreshRegionAt ε.heap.length h' v) ∧
-      (freshObj = true → FreshObjectAt ε.heap.length v)) ∧
+      (freshObj = true → FreshObjectAt ε.heap.length v) ∧
+      (freshArrFields = true → FreshArrFieldsAt ε.heap.length h' v)) ∧
     ∀ t pushed, (t, pushed) ∈ LocalConfinement.normalExits node →
       SpecAtFull G freshCodes spec onThrow useThrowOnly W₀ tbl ε.env ε.heap t.label
         (mapEnv t.mapping (if pushed then push v ρ else ρ)) h' := by
@@ -9348,6 +10622,13 @@ theorem checkNode_sound_normal_full_gen {G : NormalGraph ι} {images : InstanceI
         have hsh_fan := shift_freshArrNull_of_post (v := v) hse_nil hsat.len s.ok hρ hpost_nil hsat.freshArrNull
         have hsh_fo := shift_freshObj_ok (v := v) hsat.freshObj
         have hsh_foe := shift_freshObjExact_ok (v := v) hsat.freshObjExact
+        have hsh_faf : ∀ j ∈ (tbl.at l).shift.freshArrFields, FreshArrFieldsAt ε.heap.length h' (push v ρ j) := by
+          intro j hj
+          obtain ⟨j₀, hm, rfl⟩ := List.mem_map.mp hj
+          exact freshArrFieldsAt_of_field_kept
+            (fun _ _ hlk => field_kept_of_stepKeepsFields hkf_nil s.ok hρ (hρ j₀) hpost_nil hlk)
+            (fun _ hfr => freshRegionAt_of_stepSpinesExtend hse_nil hsat.len s.ok hρ hpost_nil hfr)
+            (hsat.freshArrFields j₀ hm)
         have hkeep_pure : ∀ loc < s.h.length, h'[loc]? = s.h[loc]? := by
           intro loc hlt_s
           have hu : s.h[loc]? = some (s.h[loc]'hlt_s) := List.getElem?_eq_getElem hlt_s
@@ -9378,7 +10659,7 @@ theorem checkNode_sound_normal_full_gen {G : NormalGraph ι} {images : InstanceI
             have := h1.2; rw [heq] at this; simpa [ProgramCertificates.checkScope] using this
           rw [heq] at hsteps; simp only [instantiate] at hsteps
           exact (steps_val_eq (hval_lt j hjlt) hsteps).2
-        refine ⟨hholds', ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+        refine ⟨hholds', ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
         · intro p hp
           simp only [List.mem_append] at hp
           rcases hp with hp | hp
@@ -9430,7 +10711,23 @@ theorem checkNode_sound_normal_full_gen {G : NormalGraph ι} {images : InstanceI
                         simp [Region.mem, hrp0, hobj, fieldsOf, hlk]
                       have heq0 : s.h[loc]? = ε.heap[loc]? := by
                         rcases Bool.or_eq_true_iff.mp hkb with hpp | hkb'
-                        · exact hsat.purePrefix hpp loc hlt₀
+                        · simp only [Bool.and_eq_true, bne_iff_ne] at hpp
+                          cases hrl : roleAt W₀ loc with
+                          | none => rw [hrl] at hsr; cases hsr
+                          | some role =>
+                            rw [hrl] at hsr
+                            have hk : role.kind = .field ∨ role.kind = .cell := by
+                              cases role with
+                              | mk base o =>
+                                cases base with
+                                | field _ => exact .inl rfl
+                                | cell _ => exact .inr rfl
+                                | spine sf =>
+                                  cases sf with
+                                  | array => exact absurd hsr hpp.2
+                                  | view _ _ _ => cases hsr
+                                | elem | identity => cases hsr
+                            exact hsat.purePrefix hpp.1 loc hlt₀ role hrl hk
                         · exact specKeepsBaseRegion_sound hok₀ hρ₀ hpub hwf hsat.holds hkb' hlt₀ hrm
                       have hget0 : ε.heap[loc]? = some v := by rw [← heq0, hget]
                       simp [Footprints.readPath_append, hrp0, hobj, HeapKnowledge.readPath, hlk, hget0, push]
@@ -9574,6 +10871,35 @@ theorem checkNode_sound_normal_full_gen {G : NormalGraph ι} {images : InstanceI
                 have hfn := (hsat.freshArrNull i (List.contains_iff_mem.mp hc)).of_stepSpinesExtend hse_nil hsat.len s.ok hρ hpost_nil
                 simpa [push, hvar_eq i hex] using hfn
               · simp only [hc] at hj; cases hj
+            | readAt k0 a0 =>
+              rw [hex] at hj hsteps
+              cases k0 with
+              | str f =>
+                cases a0 with
+                | var j' =>
+                  by_cases hcond : (j' < c.context.length && (tbl.at l).freshArrFields.contains j') = true
+                  · simp only [hcond, ↓reduceIte] at hj
+                    cases hA : c.context[j']? with
+                    | none => simp [hA] at hj
+                    | some A =>
+                      simp only [hA] at hj
+                      cases hfo : (G.plainTy A && HeapExpressionRules.fieldOperand (expand G A) (.str f)) with
+                      | false => simp [hfo] at hj
+                      | true =>
+                        simp only [hfo, ↓reduceIte, List.mem_singleton] at hj; subst hj
+                        simp only [Bool.and_eq_true, decide_eq_true_eq, List.contains_iff_mem] at hcond hfo
+                        simp only [instantiate, Nat.not_lt_zero, ↓reduceIte, Nat.sub_zero] at hsteps
+                        have hrm_eq := hreadField f j' hex
+                        rw [← hrm_eq] at hsteps
+                        obtain ⟨hh_eq, fs, cd, oid, loc, hobj, hlk, hget⟩ :=
+                          steps_readField_of_fieldOperand he (Confinement.heapVals_of_indexed s) hA hfo.1 hfo.2 hval hsteps
+                        rw [hrm_eq] at hobj
+                        subst hh_eq
+                        have hlk' : (fieldsOf (ρ j')).lookup (.str f) = some loc := by simpa [hobj, fieldsOf] using hlk
+                        exact (hsat.freshArrFields j' hcond.2).2 (.str f) loc v hlk' hget
+                  · simp only [hcond] at hj; cases hj
+                | _ => cases hj
+              | _ => cases hj
             | _ => rw [hex] at hj; cases hj
           · exact hsh_fan j hj
         · intro j hj
@@ -9631,6 +10957,34 @@ theorem checkNode_sound_normal_full_gen {G : NormalGraph ι} {images : InstanceI
               · rw [hex] at hj hfa
                 simp only [hfa] at hj; cases hj
           · exact hsh_foe j hj
+        · intro j hj
+          simp only [List.mem_append] at hj
+          rcases hj with hj | hj
+          · cases hex : node.expression with
+            | var i =>
+              rw [hex] at hj
+              by_cases hc : (tbl.at l).freshArrFields.contains i = true
+              · simp only [hc, ↓reduceIte, List.mem_singleton] at hj; subst hj
+                have hfaf := freshArrFieldsAt_of_field_kept
+                  (fun _ _ hlk => field_kept_of_stepKeepsFields hkf_nil s.ok hρ (hρ i) hpost_nil hlk)
+                  (fun _ hfr => freshRegionAt_of_stepSpinesExtend hse_nil hsat.len s.ok hρ hpost_nil hfr)
+                  (hsat.freshArrFields i (List.contains_iff_mem.mp hc))
+                simpa [push, hvar_eq i hex] using hfaf
+              · simp only [hc] at hj; cases hj
+            | makeAt pr ks es =>
+              rw [hex] at hj hsteps
+              cases pr with
+              | absent =>
+                dsimp only at hj
+                split at hj
+                · rename_i hall
+                  simp only [List.mem_singleton] at hj; subst hj
+                  simp only [instantiate] at hsteps
+                  exact stepCheck_pure_makeAt_freshArrFields hsat hval_lt hall hsteps hval
+                · cases hj
+              | _ => cases hj
+            | _ => rw [hex] at hj; cases hj
+          · exact hsh_faf j hj
         · intro j hj
           simp only [List.mem_append] at hj
           rcases hj with hj | hj
@@ -10216,12 +11570,12 @@ theorem checkNode_sound_normal_full_gen {G : NormalGraph ι} {images : InstanceI
               simp only [isInertLit, Bool.false_eq_true, ↓reduceIte] at hj
               exact hres_in _ rfl hj
           · exact hsh_in j hj
-        · intro hpp loc hlt
+        · intro hpp loc hlt role hrl hk
           have hlt_s : loc < s.h.length := Nat.lt_of_lt_of_le hlt hsat.len
           have hu : s.h[loc]? = some (s.h[loc]'hlt_s) := List.getElem?_eq_getElem hlt_s
           obtain ⟨w, hw, hch⟩ := hpost_nil.2 loc _ hu
           rcases hch with rfl | ⟨_, hm, -⟩
-          · rw [hw, ← hu, hsat.purePrefix hpp loc hlt]
+          · rw [hw, ← hu, hsat.purePrefix hpp loc hlt role hrl hk]
           · cases hm
         · intro hsep loc hlt hisp
           exact isSpineCell_of_stepSpinesExtend hse_nil s.ok hρ hpost_nil (hsat.spinesExtendPrefix hsep loc hlt hisp)
@@ -10252,101 +11606,7 @@ theorem checkNode_sound_normal_full_gen {G : NormalGraph ι} {images : InstanceI
       -- Branch 2: Fresh local cell write `c.value = u`
       by_cases h2 : isFreshCellWrite c.context.length spec (tbl.at l) node.expression = true
       · simp only [h2, ↓reduceIte] at hsc; cases hsc
-        cases hex : node.expression with
-        | writeAt k0 e1 e2 =>
-          cases e1 with
-          | var ci =>
-            cases e2 with
-            | var ui =>
-              rw [hex] at h2
-              simp only [isFreshCellWrite, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq,
-                List.any_eq_true, List.all_eq_true, Bool.or_eq_true, List.contains_iff_mem] at h2
-              obtain ⟨⟨⟨⟨rfl, hclt⟩, hult⟩, ⟨⟨ci', x0, q0⟩, hcmem, hcieq⟩⟩, hall_u⟩ := h2
-              subst hcieq
-              obtain ⟨hfo_c, loc, w0, hlk_c, hget_c, -⟩ := hsat.orFreshCell (ci', x0, q0) hcmem
-              rw [hex] at hsteps; simp only [instantiate] at hsteps
-              obtain ⟨hh', rfl⟩ := steps_writeCell (hval_lt ci' hclt) (hval_lt ui hult) hlk_c hval hsteps
-              have hloc_ge : ε.heap.length ≤ loc := hfo_c.2 loc (by
-                cases hrc : ρ ci' with
-                | objAt fs cd oid =>
-                  rw [hrc] at hlk_c
-                  simp only [fieldsOf] at hlk_c
-                  simp only [ownOf, List.mem_map]
-                  exact ⟨(cellKey, loc), mem_of_lookup_some hlk_c, rfl⟩
-                | _ => rw [hrc] at hlk_c; simp [fieldsOf] at hlk_c)
-              have hholds' : spec.Holds (WorldPreds.ofWorld W₀) ε.env ε.heap h' := by
-                refine ⟨by rw [hh']; simpa using hsat.len, fun m mv hmv => ?_⟩
-                have hmlt : m < ε.heap.length := (List.getElem?_eq_some_iff.mp hmv).1
-                have hne : loc ≠ m := by omega
-                obtain ⟨u0, hu0, hch⟩ := hsat.holds.2 m mv hmv
-                exact ⟨u0, by rw [hh', List.getElem?_set_ne hne]; exact hu0, hch⟩
-              have hpost_cell : Post [(.field ci' cellKey, .any)] ρ s.h h' := by
-                refine ⟨by rw [hh']; simp, fun m mv hmv => ?_⟩
-                by_cases hmeq : loc = m
-                · subst hmeq
-                  have hltm : loc < s.h.length := (List.getElem?_eq_some_iff.mp hmv).1
-                  refine ⟨ρ ui, by rw [hh', List.getElem?_set_self hltm], .inr ⟨(.field ci' cellKey, .any),
-                    .head _, by simpa [Region.mem] using hlk_c, trivial⟩⟩
-                · exact ⟨mv, by rw [hh', List.getElem?_set_ne hmeq]; exact hmv, .inl rfl⟩
-              have hse_cell : stepSpinesExtend [(.field ci' cellKey, .any)] = true := rfl
-              have hsw_cell : stepSpinesWithin [(.field ci' cellKey, .any)] [] = true := rfl
-              refine ⟨hholds', shift_links_ok hsat.links, shift_freshSpines_ok hsat.freshSpines,
-                shift_freshArr_of_post hse_cell hsat.len s.ok hρ hpost_cell hsat.freshArr,
-                shift_freshArrNull_of_post hse_cell hsat.len s.ok hρ hpost_cell hsat.freshArrNull,
-                shift_freshObj_ok hsat.freshObj,
-                shift_freshObjExact_ok hsat.freshObjExact,
-                (fun j hj => by
-                  obtain ⟨j₀, hm, rfl⟩ := List.mem_map.mp hj
-                  exact freshObjArrAt_of_fields_only s.ok hρ (hρ j₀)
-                    (fun e he => by simp only [List.mem_singleton] at he; subst he; exact .inr (by simp [cellKey, arraySpineKey]))
-                    hpost_cell (hsat.freshObjArr j₀ hm)),
-                shift_freshView_nil_of_ext hmU hWext s.ok hokU hρ hsat.freshView,
-                shift_freshViewCells_nil_of_within hsw_cell hsat.len s.ok hρ hρ hpost_cell (fun _ h => by cases h) hsat.freshViewCells,
-                shift_orFresh_of_post hse_cell hsat.len s.ok hρ hρ hpost_cell hsat.orFresh, ?_,
-                shift_modOwned_ok hsat.modOwned,
-                shift_modOwnedArr_of_post hse_cell hsat.len s.ok hρ hρ hpost_cell hsat.modOwnedArr,
-                shift_modOwnedView_of_ext hsat.len hmU hWext s.ok hokU hρ hsat.modOwnedView,
-                shift_modNested_ok hsat.modNested,
-                (fun _ h => by cases h),
-                shift_modClosure_ok hsat.modClosure,
-                shift_modGetFn_ok hsat.modGetFn,
-                shift_inert_ok hsat.inert, (fun h => by cases h),
-                (fun hsep loc' hlt' hisp => isSpineCell_of_stepSpinesExtend hse_cell s.ok hρ hpost_cell (hsat.spinesExtendPrefix hsep loc' hlt' hisp)),
-                shift_linkOrInert_ok hsat.linkOrInert⟩
-              intro p hp
-              obtain ⟨⟨j₀, x', q'⟩, hmem', rfl⟩ := List.mem_map.mp hp
-              obtain ⟨hfo', loc', w', hlk', hget', hof'⟩ := hsat.orFreshCell (j₀, x', q') hmem'
-              by_cases hleq : loc = loc'
-              · subst hleq
-                have hltl : loc < s.h.length := (List.getElem?_eq_some_iff.mp hget').1
-                refine ⟨hfo', loc, ρ ui, hlk', by rw [hh', List.getElem?_set_self hltl], ?_⟩
-                rcases hall_u (j₀, x', q') hmem' with (hfu | hofu) | ⟨hsg, hlu⟩
-                · have hfr := freshRegionAt_of_stepSpinesExtend hse_cell hsat.len s.ok hρ hpost_cell
-                    (hsat.freshArr ui hfu)
-                  have hfr' := hsat.freshArr ui hfu
-                  exact .inr ⟨hfr.freshAt.ifSpine, hfr.freshCells (hfr'.noDescriptorSpine (hρ ui))⟩
-                · exact orFreshPath_of_stepSpinesExtend hse_cell hsat.len s.ok hρ (hρ ui) hpost_cell
-                    (hsat.orFresh (ui, x', q') hofu)
-                · have hrp := hsat.links (ui, x', q') hlu
-                  exact .inl ⟨hrp, cellsFrom_of_specSpinesGrow hsg hok₀ hρ₀ hwf hholds'
-                    (readPath_refsOk_local hok₀ (hρ₀ x') hrp)⟩
-              · have hw'_refs : RefsOk s.W w' := by
-                  cases hrj : ρ j₀ with
-                  | objAt fs cd oid =>
-                    rw [hrj] at hlk'; simp only [fieldsOf] at hlk'
-                    have hsr : SlotRole cellKey (roleAt s.W loc') := (hρ j₀) (.slot cellKey loc') (by
-                      rw [hrj]; exact TolerantFrames.Reach.slot_mem_refs (mem_of_lookup_some hlk'))
-                    cases hrl : roleAt s.W loc' with
-                    | none => rw [hrl] at hsr; cases hsr
-                    | some role =>
-                      obtain ⟨w1, hw1, -, hwr⟩ := s.ok.2 loc' role hrl
-                      rw [hget'] at hw1; cases hw1; exact hwr
-                  | _ => rw [hrj] at hlk'; simp [fieldsOf] at hlk'
-                refine ⟨hfo', loc', w', hlk', by rw [hh', List.getElem?_set_ne hleq]; exact hget',
-                  orFreshPath_of_stepSpinesExtend hse_cell hsat.len s.ok hρ hw'_refs hpost_cell hof'⟩
-            | _ => rw [hex] at h2; simp [isFreshCellWrite] at h2
-          | _ => rw [hex] at h2; simp [isFreshCellWrite] at h2
-        | _ => rw [hex] at h2; simp [isFreshCellWrite] at h2
+        exact stepCheck_freshCellWrite_sound hwf hok₀ hρ₀ hρ hval_lt hsat hval hsteps hWext hokU h2
       have h2f : isFreshCellWrite c.context.length spec (tbl.at l) node.expression = false :=
         Bool.eq_false_iff.mpr h2
       simp only [h2f, Bool.false_eq_true, ↓reduceIte] at hsc
@@ -10358,47 +11618,7 @@ theorem checkNode_sound_normal_full_gen {G : NormalGraph ι} {images : InstanceI
         · rename_i hfit
           cases hsc
           obtain ⟨hinst_eq, hdw_eq, _, _⟩ := hnonPure h1f
-          have hrm_i := hdw_eq i h3
-          have hspe := ExpressionEffects.denseWriteSlot_sound h3 he s.ok hkS (hinst_eq.symm ▸ hsafe)
-          have hpost_m : Post (ExpressionEffects.elemWriteFrame i .keep) ρm s.h h' :=
-            GraphCode.returnsPost_of_safePost (HeapObservations.SafePostExc.post hspe) k h' v hkn (hinst_eq.symm ▸ hsteps) hval
-          have hpost : Post (ExpressionEffects.elemWriteFrame i .keep) ρ s.h h' := by
-            refine ⟨hpost_m.1, fun loc u hu => ?_⟩
-            obtain ⟨w, hw, hch⟩ := hpost_m.2 loc u hu
-            refine ⟨w, hw, hch.imp id fun ⟨⟨R, δ⟩, hm, hrm, hcw⟩ => ⟨(R, δ), hm, ?_, hcw⟩⟩
-            simp only [ExpressionEffects.elemWriteFrame, List.mem_cons, List.not_mem_nil, or_false, Prod.mk.injEq] at hm
-            rcases hm with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
-            · simpa [Region.mem, hrm_i] using hrm
-            · simpa [Region.mem, hrm_i] using hrm
-          have hreb := mkRebaseEv_ok hok₀ hρ₀ s.ok hρ hroles hpub hwf hsat (fun _ _ h => Option.some.inj h ▸ rfl)
-          have hholds' := stepFrameFitsSpecMod_sound hok₀ hρ₀ s.ok hρ hroles hwf hsat.holds hpost hreb
-            (fun _ _ h => Option.some.inj h ▸ rfl) hsat.freshObj
-            (fun j hj => hsat.freshView (j, []) hj (ρ j) rfl)
-            hsat.modOwned hsat.modOwnedArr hsat.modOwnedView hfit
-          have hse : stepSpinesExtend (ExpressionEffects.elemWriteFrame i .keep) = true := rfl
-          have hsw : stepSpinesWithin (ExpressionEffects.elemWriteFrame i .keep) [] = true := rfl
-          have hkc : stepKeepsCellKey (ExpressionEffects.elemWriteFrame i .keep) = true := rfl
-          have hkf : stepKeepsFields (ExpressionEffects.elemWriteFrame i .keep) = true := rfl
-          exact ⟨hholds', shift_links_ok hsat.links, shift_freshSpines_ok hsat.freshSpines,
-            shift_freshArr_of_post hse hsat.len s.ok hρ hpost hsat.freshArr,
-            shift_freshArrNull_of_post hse hsat.len s.ok hρ hpost hsat.freshArrNull,
-            shift_freshObj_ok hsat.freshObj,
-            shift_freshObjExact_ok hsat.freshObjExact,
-            (fun _ h => by cases h),
-            shift_freshView_of_keepsFields hkf hmU hWext s.ok hokU hρ hρ hpost hsat.freshView,
-            shift_freshViewCells_of_within_keepsFields hsw hkf hsat.len s.ok hρ hρ hpost (fun _ h => by cases h) hsat.freshViewCells,
-            shift_orFresh_of_post hse hsat.len s.ok hρ hρ hpost hsat.orFresh,
-            shift_orFreshCell_of_post hse hkc hsat.len s.ok hρ hρ hpost hsat.orFreshCell,
-            shift_modOwned_ok hsat.modOwned,
-            shift_modOwnedArr_of_post hse hsat.len s.ok hρ hρ hpost hsat.modOwnedArr,
-            shift_modOwnedView_of_ext hsat.len hmU hWext s.ok hokU hρ hsat.modOwnedView,
-            shift_modNested_ok hsat.modNested,
-            shift_modLazy_of_post hse hkc hsat.len hmU hWext s.ok hokU hρ hρ hpost hsat.modLazy,
-            shift_modClosure_ok hsat.modClosure,
-            shift_modGetFn_ok hsat.modGetFn,
-            shift_inert_ok hsat.inert, (fun h => by cases h),
-            (fun hsep loc hlt hisp => isSpineCell_of_stepSpinesExtend hse s.ok hρ hpost (hsat.spinesExtendPrefix hsep loc hlt hisp)),
-            shift_linkOrInert_ok hsat.linkOrInert⟩
+          exact stepCheck_denseWrite_sound hwf hok₀ hρ₀ hroles hpub he hρ hkS hinst_eq (hdw_eq i h3) hsat hsafe hval hsteps hkn hWext hokU h3 hfit
         · cases hsc
       | none =>
         rw [h3] at hsc; dsimp only at hsc
@@ -10411,111 +11631,7 @@ theorem checkNode_sound_normal_full_gen {G : NormalGraph ι} {images : InstanceI
           · rename_i hfit
             cases hsc
             obtain ⟨hinst_eq, _, hfw_eq, _⟩ := hnonPure h1f
-            have hrm_i := hfw_eq i f h4
-            have hspe := ExpressionEffects.fieldWriteStep_sound h4 he s.ok (hinst_eq.symm ▸ hsafe)
-            have hpost_m : Post (ExpressionEffects.fieldWriteFrame i f) ρm s.h h' :=
-              (GraphCode.returnsPost_of_safePost (HeapObservations.SafePostExc.post hspe) k h' v hkn (hinst_eq.symm ▸ hsteps) hval).1
-            have hpost : Post (ExpressionEffects.fieldWriteFrame i f) ρ s.h h' := by
-              refine ⟨hpost_m.1, fun loc u hu => ?_⟩
-              obtain ⟨w, hw, hch⟩ := hpost_m.2 loc u hu
-              refine ⟨w, hw, hch.imp id fun ⟨⟨R, δ⟩, hm, hrm, hcw⟩ => ⟨(R, δ), hm, ?_, hcw⟩⟩
-              simp only [ExpressionEffects.fieldWriteFrame, List.mem_cons, List.not_mem_nil, or_false, Prod.mk.injEq] at hm
-              obtain ⟨rfl, rfl⟩ := hm
-              simpa [Region.mem, hrm_i] using hrm
-            have hreb := mkRebaseEv_ok hok₀ hρ₀ s.ok hρ hroles hpub hwf hsat (fun _ _ h => Option.some.inj h ▸ rfl)
-            have hholds' := stepFrameFitsSpecMod_sound hok₀ hρ₀ s.ok hρ hroles hwf hsat.holds hpost hreb
-              (fun _ _ h => Option.some.inj h ▸ rfl) hsat.freshObj
-              (fun j hj => hsat.freshView (j, []) hj (ρ j) rfl)
-              hsat.modOwned hsat.modOwnedArr hsat.modOwnedView hfit
-            refine ⟨hholds', shift_links_ok hsat.links, shift_freshSpines_ok hsat.freshSpines, ?_, ?_, shift_freshObj_ok hsat.freshObj, shift_freshObjExact_ok hsat.freshObjExact, ?_, ?_, ?_, ?_, ?_,
-              shift_modOwned_ok hsat.modOwned, ?_, shift_modOwnedView_of_ext hsat.len hmU hWext s.ok hokU hρ hsat.modOwnedView,
-              shift_modNested_ok hsat.modNested, ?_, shift_modClosure_ok hsat.modClosure,
-              shift_modGetFn_ok hsat.modGetFn, shift_inert_ok hsat.inert, (fun h => by cases h),
-              (fun hsep loc hlt hisp => by
-                simp only [Bool.and_eq_true] at hsep
-                exact isSpineCell_of_stepSpinesExtend hsep.2 s.ok hρ hpost (hsat.spinesExtendPrefix hsep.1 loc hlt hisp)),
-              shift_linkOrInert_ok hsat.linkOrInert⟩
-            · intro j hj
-              by_cases hse : stepSpinesExtend (ExpressionEffects.fieldWriteFrame i f) = true
-              · simp only [hse, ↓reduceIte] at hj
-                exact shift_freshArr_of_post hse hsat.len s.ok hρ hpost hsat.freshArr j hj
-              · simp only [hse] at hj; cases hj
-            · intro j hj
-              by_cases hse : stepSpinesExtend (ExpressionEffects.fieldWriteFrame i f) = true
-              · simp only [hse, ↓reduceIte] at hj
-                exact shift_freshArrNull_of_post hse hsat.len s.ok hρ hpost hsat.freshArrNull j hj
-              · simp only [hse] at hj; cases hj
-            · intro j hj
-              by_cases hse : stepSpinesExtend (ExpressionEffects.fieldWriteFrame i f) = true
-              · simp only [hse, ↓reduceIte] at hj
-                obtain ⟨j₀, hm, rfl⟩ := List.mem_map.mp hj
-                refine freshObjArrAt_of_fields_only s.ok hρ (hρ j₀) (fun e he => ?_) hpost (hsat.freshObjArr j₀ hm)
-                simp only [ExpressionEffects.fieldWriteFrame, List.mem_singleton] at he; subst he
-                refine .inr (fun hfeq => ?_)
-                subst hfeq
-                simp [stepSpinesExtend, ExpressionEffects.fieldWriteFrame, Region.cats, arraySpineKey, keyClass, Change.le, Change.rank] at hse
-              · simp only [hse] at hj; cases hj
-            · intro p hp u hu
-              by_cases hkf : stepKeepsFields (ExpressionEffects.fieldWriteFrame i f) = true
-              · simp only [hkf, ↓reduceIte] at hp
-                exact shift_freshView_of_keepsFields hkf hmU hWext s.ok hokU hρ hρ hpost hsat.freshView p hp u hu
-              · simp only [hkf, Bool.false_eq_true, ↓reduceIte] at hp
-                exact shift_freshView_nil_of_ext hmU hWext s.ok hokU hρ hsat.freshView p hp u hu
-            · intro p hp u hu
-              by_cases hse : stepSpinesExtend (ExpressionEffects.fieldWriteFrame i f) = true
-              · simp only [hse, ↓reduceIte] at hp
-                have hsw := stepSpinesWithin_of_extend (posts := []) hse
-                by_cases hkf : stepKeepsFields (ExpressionEffects.fieldWriteFrame i f) = true
-                · simp only [hkf, ↓reduceIte] at hp
-                  exact shift_freshViewCells_of_within_keepsFields hsw hkf hsat.len s.ok hρ hρ hpost (fun _ h => by cases h) hsat.freshViewCells p hp u hu
-                · simp only [hkf, Bool.false_eq_true, ↓reduceIte] at hp
-                  exact shift_freshViewCells_nil_of_within hsw hsat.len s.ok hρ hρ hpost (fun _ h => by cases h) hsat.freshViewCells p hp u hu
-              · simp only [hse] at hp; cases hp
-            · intro p hp
-              by_cases hse : stepSpinesExtend (ExpressionEffects.fieldWriteFrame i f) = true
-              · simp only [hse, ↓reduceIte] at hp
-                exact shift_orFresh_of_post hse hsat.len s.ok hρ hρ hpost hsat.orFresh p hp
-              · simp only [hse] at hp; cases hp
-            · intro p hp
-              by_cases hkc : (stepSpinesExtend (ExpressionEffects.fieldWriteFrame i f) &&
-                  stepKeepsCellKey (ExpressionEffects.fieldWriteFrame i f)) = true
-              · simp only [hkc, ↓reduceIte] at hp
-                simp only [Bool.and_eq_true] at hkc
-                exact shift_orFreshCell_of_post hkc.1 hkc.2 hsat.len s.ok hρ hρ hpost hsat.orFreshCell p hp
-              · simp only [hkc] at hp; cases hp
-            · intro j hj
-              by_cases hse : stepSpinesExtend (ExpressionEffects.fieldWriteFrame i f) = true
-              · simp only [hse, ↓reduceIte] at hj
-                exact shift_modOwnedArr_of_post hse hsat.len s.ok hρ hρ hpost hsat.modOwnedArr j hj
-              · simp only [hse] at hj; cases hj
-            · intro j hj
-              simp only [List.mem_ite_nil_right] at hj
-              obtain ⟨hkl, hj⟩ := hj
-              rcases Bool.or_eq_true_iff.mp hkl with hkc | hwa
-              · simp only [Bool.and_eq_true] at hkc
-                exact shift_modLazy_of_post hkc.1 hkc.2 hsat.len hmU hWext s.ok hokU hρ hρ hpost hsat.modLazy j hj
-              · simp only [Bool.and_eq_true] at hwa
-                obtain ⟨hse, hmatch⟩ := hwa
-                cases hex : node.expression with
-                | writeAt kw obj0 val0 =>
-                  rw [hex] at hmatch hsteps h4
-                  cases obj0 with
-                  | var oi =>
-                    cases val0 with
-                    | var u =>
-                      simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq, List.contains_iff_mem] at hmatch
-                      obtain ⟨⟨⟨rfl, hult⟩, humem⟩, hmvmem⟩ := hmatch
-                      have hoilt : oi < c.context.length := by
-                        simp only [ExpressionEffects.fieldWriteStep, HeapExpressionRules.writeSlots] at h4
-                        cases hoig : c.context[oi]? with
-                        | none => simp [hoig] at h4
-                        | some _ => exact (List.getElem?_eq_some_iff.mp hoig).1
-                      simp only [instantiate] at hsteps
-                      exact shift_modLazy_of_writeArr hse hsat.len hmU hWext s.ok hokU hρ (hval_lt oi hoilt) (hval_lt u hult)
-                        (hρ u) hval hpost hsteps (hsat.modOwnedArr u humem) (hsat.modOwnedView u hmvmem) hsat.modLazy j hj
-                    | _ => simp at hmatch
-                  | _ => simp at hmatch
-                | _ => rw [hex] at hmatch; simp at hmatch
+            exact stepCheck_fieldWrite_sound hwf hok₀ hρ₀ hroles hpub he hρ hval_lt hinst_eq (hfw_eq i f h4) hsat hsafe hval hsteps hkn hWext hokU h4 hfit
           · cases hsc
         | none =>
           rw [h4] at hsc; dsimp only at hsc
@@ -10528,141 +11644,14 @@ theorem checkNode_sound_normal_full_gen {G : NormalGraph ι} {images : InstanceI
             · rename_i hfit
               cases hsc
               obtain ⟨hinst_eq, _, _, hew_eq⟩ := hnonPure h1f
-              have hrm_i := hew_eq i δ h5
-              have hspe := ExpressionEffects.elemWriteStep_sound h5 he s.ok (hinst_eq.symm ▸ hsafe)
-              have hpost_m : Post (ExpressionEffects.elemWriteFrame i δ) ρm s.h h' :=
-                (GraphCode.returnsPost_of_safePost (HeapObservations.SafePostExc.post hspe) k h' v hkn (hinst_eq.symm ▸ hsteps) hval).1
-              have hpost : Post (ExpressionEffects.elemWriteFrame i δ) ρ s.h h' := by
-                refine ⟨hpost_m.1, fun loc u hu => ?_⟩
-                obtain ⟨w, hw, hch⟩ := hpost_m.2 loc u hu
-                refine ⟨w, hw, hch.imp id fun ⟨⟨R, δ'⟩, hm, hrm, hcw⟩ => ⟨(R, δ'), hm, ?_, hcw⟩⟩
-                simp only [ExpressionEffects.elemWriteFrame, List.mem_cons, List.not_mem_nil, or_false, Prod.mk.injEq] at hm
-                rcases hm with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
-                · simpa [Region.mem, hrm_i] using hrm
-                · simpa [Region.mem, hrm_i] using hrm
-              have hreb := mkRebaseEv_ok hok₀ hρ₀ s.ok hρ hroles hpub hwf hsat (fun _ _ h => Option.some.inj h ▸ rfl)
-              have hholds' := stepFrameFitsSpecMod_sound hok₀ hρ₀ s.ok hρ hroles hwf hsat.holds hpost hreb
-                (fun _ _ h => Option.some.inj h ▸ rfl) hsat.freshObj
-                (fun j hj => hsat.freshView (j, []) hj (ρ j) rfl)
-                hsat.modOwned hsat.modOwnedArr hsat.modOwnedView hfit
-              have hkc : stepKeepsCellKey (ExpressionEffects.elemWriteFrame i δ) = true := by
-                cases δ <;> rfl
-              refine ⟨hholds', shift_links_ok hsat.links, shift_freshSpines_ok hsat.freshSpines, ?_, ?_, shift_freshObj_ok hsat.freshObj, shift_freshObjExact_ok hsat.freshObjExact, (fun _ h => by cases h), ?_, ?_, ?_, ?_,
-                shift_modOwned_ok hsat.modOwned, ?_, shift_modOwnedView_of_ext hsat.len hmU hWext s.ok hokU hρ hsat.modOwnedView,
-                shift_modNested_ok hsat.modNested, ?_, shift_modClosure_ok hsat.modClosure,
-                shift_modGetFn_ok hsat.modGetFn, shift_inert_ok hsat.inert, (fun h => by cases h),
-                (fun hsep loc hlt hisp => by
-                  simp only [Bool.and_eq_true] at hsep
-                  exact isSpineCell_of_stepSpinesExtend hsep.2 s.ok hρ hpost (hsat.spinesExtendPrefix hsep.1 loc hlt hisp)),
-                shift_linkOrInert_ok hsat.linkOrInert⟩
-              · intro j hj
-                by_cases hsw_ok : stepSpinesWithin (ExpressionEffects.elemWriteFrame i δ) = true
-                · simp only [hsw_ok, ↓reduceIte] at hj
-                  exact shift_freshArr_of_post_within hsw_ok hsat.len s.ok hρ hpost (fun _ h => by cases h) hsat.freshArr j hj
-                · simp only [hsw_ok] at hj; cases hj
-              · intro j hj
-                by_cases hsw_ok : stepSpinesWithin (ExpressionEffects.elemWriteFrame i δ) = true
-                · simp only [hsw_ok, ↓reduceIte] at hj
-                  exact shift_freshArrNull_of_post_within hsw_ok hsat.len s.ok hρ hpost (fun _ h => by cases h) hsat.freshArrNull j hj
-                · simp only [hsw_ok] at hj; cases hj
-              · intro p hp u hu
-                by_cases hkf : stepKeepsFields (ExpressionEffects.elemWriteFrame i δ) = true
-                · simp only [hkf, ↓reduceIte] at hp
-                  exact shift_freshView_of_keepsFields hkf hmU hWext s.ok hokU hρ hρ hpost hsat.freshView p hp u hu
-                · simp only [hkf, Bool.false_eq_true, ↓reduceIte] at hp
-                  exact shift_freshView_nil_of_ext hmU hWext s.ok hokU hρ hsat.freshView p hp u hu
-              · intro p hp u hu
-                by_cases hsw_ok : stepSpinesWithin (ExpressionEffects.elemWriteFrame i δ) = true
-                · simp only [hsw_ok, ↓reduceIte] at hp
-                  by_cases hkf : stepKeepsFields (ExpressionEffects.elemWriteFrame i δ) = true
-                  · simp only [hkf, ↓reduceIte] at hp
-                    exact shift_freshViewCells_of_within_keepsFields hsw_ok hkf hsat.len s.ok hρ hρ hpost (fun _ h => by cases h) hsat.freshViewCells p hp u hu
-                  · simp only [hkf, Bool.false_eq_true, ↓reduceIte] at hp
-                    exact shift_freshViewCells_nil_of_within hsw_ok hsat.len s.ok hρ hρ hpost (fun _ h => by cases h) hsat.freshViewCells p hp u hu
-                · simp only [hsw_ok] at hp; cases hp
-              · intro p hp
-                by_cases hsw_ok : stepSpinesWithin (ExpressionEffects.elemWriteFrame i δ) = true
-                · simp only [hsw_ok, ↓reduceIte] at hp
-                  exact shift_orFresh_of_post_within hsw_ok hsat.len s.ok hρ hρ hpost (fun _ h => by cases h) hsat.orFresh p hp
-                · simp only [hsw_ok] at hp; cases hp
-              · intro p hp
-                by_cases hse : stepSpinesExtend (ExpressionEffects.elemWriteFrame i δ) = true
-                · simp only [hse, ↓reduceIte] at hp
-                  exact shift_orFreshCell_of_post hse hkc hsat.len s.ok hρ hρ hpost hsat.orFreshCell p hp
-                · simp only [hse] at hp; cases hp
-              · intro j hj
-                by_cases hsw_ok : stepSpinesWithin (ExpressionEffects.elemWriteFrame i δ) = true
-                · simp only [hsw_ok, ↓reduceIte] at hj
-                  exact shift_modOwnedArr_of_post_within hsw_ok hsat.len s.ok hρ hρ hpost (fun _ h => by cases h) hsat.modOwnedArr j hj
-                · simp only [hsw_ok] at hj; cases hj
-              · intro j hj
-                by_cases hsw_ok : stepSpinesWithin (ExpressionEffects.elemWriteFrame i δ) = true
-                · simp only [hsw_ok, ↓reduceIte] at hj
-                  exact shift_modLazy_of_post_within hsw_ok hkc hsat.len hmU hWext s.ok hokU hρ hρ hpost (fun _ h => by cases h) hsat.modLazy j hj
-                · simp only [hsw_ok] at hj; cases hj
+              exact stepCheck_elemWrite_sound hwf hok₀ hρ₀ hroles hpub he hρ hinst_eq (hew_eq i δ h5) hsat hsafe hval hsteps hkn hWext hokU h5 hfit
             · cases hsc
           | none =>
             rw [h5] at hsc; dsimp only at hsc
             -- Branch 5b: Direct call to a `ConfinedClosure` factory
             by_cases h5b : isModClosureCall c.context.length spec needExc (tbl.at l) node.expression = true
             · simp only [h5b, ↓reduceIte] at hsc; cases hsc
-              cases hex : node.expression with
-              | invoke fn recv args =>
-                cases fn with
-                | var fi =>
-                  rw [hex] at h5b hsteps
-                  simp only [isModClosureCall, Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq,
-                    List.contains_iff_mem] at h5b
-                  obtain ⟨⟨⟨⟨⟨_, _⟩, hmc_fi⟩, _⟩, _⟩, hmod_any⟩ := h5b
-                  obtain ⟨-, hclos_call⟩ := hsat.modClosure fi hmc_fi
-                  simp only [instantiate] at hsteps
-                  obtain ⟨hv_cf, hkeep_pub⟩ := hclos_call k s.h h' (instantiate 0 ρ recv) (instantiateArgs 0 ρ args) v hsat.len hsteps hval
-                  have hholds' : spec.Holds (WorldPreds.ofWorld W₀) ε.env ε.heap h' := by
-                    refine ⟨hlen', fun m v0 hv0 => ?_⟩
-                    have hmlt : m < ε.heap.length := (List.getElem?_eq_some_iff.mp hv0).1
-                    obtain ⟨u0, hu0, hch1⟩ := hsat.holds.2 m v0 hv0
-                    by_cases hconf : isConfined W₀ m = true
-                    · simp only [specAllowsModState, List.any_eq_true, Bool.and_eq_true, beq_iff_eq] at hmod_any
-                      obtain ⟨⟨R, c0⟩, hmemE, rfl, hle⟩ := hmod_any
-                      have hbnd := effectSpec_bnd_ge_of_modState (wp := WorldPreds.ofWorld W₀) (entry := ε.env) (initial := ε.heap) hmemE hle hconf
-                      have hm_lt' : m < h'.length := Nat.lt_of_lt_of_le hmlt hlen'
-                      have hne_none : h'[m]? = some (h'[m]'hm_lt') := List.getElem?_eq_getElem hm_lt'
-                      have hch_any : Change.Holds .any ε.heap.length v0 (h'[m]'hm_lt') := trivial
-                      exact ⟨h'[m]'hm_lt', hne_none, hch_any.mono hbnd⟩
-                    · have hnc : isConfined W₀ m = false := Bool.eq_false_iff.mpr hconf
-                      have heq := hkeep_pub m hmlt hnc
-                      exact ⟨u0, by rw [heq, hu0], hch1⟩
-                  refine ⟨hholds', shift_links_ok hsat.links, shift_freshSpines_ok hsat.freshSpines,
-                    (fun _ h => by cases h),
-                    (fun _ h => by cases h),
-                    shift_freshObj_ok hsat.freshObj,
-                    shift_freshObjExact_ok hsat.freshObjExact,
-                    (fun _ h => by cases h),
-                    shift_freshView_nil_of_ext hmU hWext s.ok hokU hρ hsat.freshView,
-                    (fun _ h => by cases h),
-                    (fun _ h => by cases h),
-                    (fun _ h => by cases h),
-                    ?_, (fun _ h => by cases h),
-                    shift_modOwnedView_of_ext hsat.len hmU hWext s.ok hokU hρ hsat.modOwnedView,
-                    shift_modNested_ok hsat.modNested,
-                    (fun _ h => by cases h),
-                    shift_modClosure_ok hsat.modClosure,
-                    shift_modGetFn_ok hsat.modGetFn,
-                    ?_, (fun h => by cases h), (fun h => by cases h),
-                    shift_linkOrInert_ok hsat.linkOrInert⟩
-                  · intro j hj
-                    rcases List.mem_cons.mp hj with rfl | hj
-                    · exact hv_cf
-                    · exact shift_modOwned_ok hsat.modOwned j hj
-                  · intro j hj
-                    simp only [List.mem_append] at hj
-                    rcases hj with hj | hj
-                    · simp only [List.mem_ite_nil_right, List.mem_singleton] at hj
-                      obtain ⟨hin, rfl⟩ := hj
-                      exact hT_inert hT hin
-                    · exact shift_inert_ok hsat.inert j hj
-                | _ => rw [hex] at h5b; simp [isModClosureCall] at h5b
-              | _ => rw [hex] at h5b; simp [isModClosureCall] at h5b
+              exact stepCheck_modClosure_sound hok₀ hρ hsat hlen' hval hsteps hWext hokU (fun hin => hT_inert hT hin) h5b
             have h5bf : isModClosureCall c.context.length spec needExc (tbl.at l) node.expression = false :=
               Bool.eq_false_iff.mpr h5b
             simp only [h5bf, Bool.false_eq_true, ↓reduceIte] at hsc
@@ -10711,20 +11700,23 @@ theorem checkNode_sound_normal_full_gen {G : NormalGraph ι} {images : InstanceI
                       cases hsc
                       exact stepCheck_call_sound hwf hcodes hsums hok₀ hρ₀ hroles hpub hce (fun h => hsW (.inl h)) howned hownedArr he hρ hkS (hnonPure h1f).1 hsat
                         href hval hsteps hkn hWext hadmU hokU (fun hin => hT_inert hT hin) hdc_ops.1 hdc_ops.2 heff hcf
-    refine ⟨.inr hpost_core.holds, fun hret => ⟨hpost_core.holds, fun hfr => ?_, fun hfo => ?_⟩, fun t pushed hmem => ?_⟩
+    refine ⟨.inr hpost_core.holds, fun hret => ⟨hpost_core.holds, fun hfr => ?_, fun hfo => ?_, fun hfaf => ?_⟩, fun t pushed hmem => ?_⟩
     · rw [hret] at hretOk
       simp only [Bool.and_eq_true, hfr, Bool.not_true, Bool.false_or, List.contains_iff_mem] at hretOk
-      simpa [push] using hpost_core.freshArr 0 hretOk.1
+      simpa [push] using hpost_core.freshArr 0 hretOk.1.1
     · rw [hret] at hretOk
       simp only [Bool.and_eq_true, hfo, Bool.not_true, Bool.false_or, List.contains_iff_mem] at hretOk
-      simpa [push] using hpost_core.freshObjExact 0 hretOk.2
+      simpa [push] using hpost_core.freshObjExact 0 hretOk.1.2
+    · rw [hret] at hretOk
+      simp only [Bool.and_eq_true, hfaf, Bool.not_true, Bool.false_or, List.contains_iff_mem] at hretOk
+      simpa [push] using hpost_core.freshArrFields 0 hretOk.2
     · have hedge := List.all_eq_true.mp hnormOk (t, pushed) hmem
       have hroots : RootsOk U (push v ρ) := fun j => match j with
         | 0 => hvref
         | j + 1 => RefsOk_mono hWext (RefsOk_trunc hmU (hρ j))
       refine .inr ⟨specAt_edge hedge hwf hok₀ hρ₀ hroots hpost_core.holds hlen'
         hpost_core.links hpost_core.freshSpines hpost_core.freshArr hpost_core.freshArrNull hpost_core.freshObj
-        hpost_core.freshObjExact hpost_core.freshObjArr
+        hpost_core.freshObjExact hpost_core.freshArrFields hpost_core.freshObjArr
         hpost_core.freshView hpost_core.freshViewCells
         hpost_core.orFresh hpost_core.orFreshCell
         hpost_core.modOwned hpost_core.modOwnedArr hpost_core.modOwnedView
@@ -10742,7 +11734,7 @@ theorem checkNode_sound_normal_full_gen {G : NormalGraph ι} {images : InstanceI
 and `throwOnly` dead-to-return tracking (`SpecAtFull`). -/
 theorem checkNode_sound_normal_full {G : NormalGraph ι} {images : InstanceImageCheck G}
     {codes : CodeEntry ι → Bool} {sums : List (ReadSummary ι)}
-    {spec : CallEffects.EffectSpec} {onThrow freshRegion freshObj : Bool} {tbl : Table} {l : Nat}
+    {spec : CallEffects.EffectSpec} {onThrow freshRegion freshObj freshArrFields : Bool} {tbl : Table} {l : Nat}
     {node : Node} {c : PointClaim ι} {stepK : HeapKnowledge.Knowledge}
     {deriv : Option (ProgramCertificates.Evidence ι)}
     {pub : Option (List Nat)} {inWidth : Nat}
@@ -10750,7 +11742,7 @@ theorem checkNode_sound_normal_full {G : NormalGraph ι} {images : InstanceImage
     {freshCodes : List (CodeEntry ι)} {useThrowOnly : Bool} {inTys : List (Ty ι)} {ownedArr : List Nat}
     {n₀ : Nat} {W₀ : WorldT n₀} {ε : HeapKnowledge.EntryState}
     {ρ : Env} {s : TolerantFrames.IndexedHeap} {h' : Heap} {v : Val} {k : Nat}
-    (hchk : checkNode G images codes sums spec onThrow freshRegion tbl l node c stepK deriv (fun _ => false) none pub inWidth ce owned freshCodes useThrowOnly inTys ownedArr freshObj = true)
+    (hchk : checkNode G images codes sums spec onThrow freshRegion tbl l node c stepK deriv (fun _ => false) none pub inWidth ce owned freshCodes useThrowOnly inTys ownedArr freshObj freshArrFields = true)
     (hwf : spec.wf = true)
     (hcodes : CodesSound G codes) (hfc_sound : FreshCodesSoundAt G freshCodes)
     (hsums : SummariesSound G images sums)
@@ -10773,7 +11765,8 @@ theorem checkNode_sound_normal_full {G : NormalGraph ι} {images : InstanceImage
       spec.Holds (WorldPreds.ofWorld W₀) ε.env ε.heap h') ∧
     (node.continuation = .ret → spec.Holds (WorldPreds.ofWorld W₀) ε.env ε.heap h' ∧
       (freshRegion = true → FreshRegionAt ε.heap.length h' v) ∧
-      (freshObj = true → FreshObjectAt ε.heap.length v)) ∧
+      (freshObj = true → FreshObjectAt ε.heap.length v) ∧
+      (freshArrFields = true → FreshArrFieldsAt ε.heap.length h' v)) ∧
     ∀ t pushed, (t, pushed) ∈ LocalConfinement.normalExits node →
       SpecAtFull G freshCodes spec onThrow useThrowOnly W₀ tbl ε.env ε.heap t.label
         (mapEnv t.mapping (if pushed then push v ρ else ρ)) h' :=
@@ -10788,12 +11781,12 @@ theorem checkNode_sound_normal_full {G : NormalGraph ι} {images : InstanceImage
 /-- **Single-node soundness on normal return / normal exit (generalized for masked typing)**. -/
 theorem checkNode_sound_normal_gen {G : NormalGraph ι} {images : InstanceImageCheck G}
     {codes : CodeEntry ι → Bool} {sums : List (ReadSummary ι)}
-    {spec : CallEffects.EffectSpec} {onThrow freshRegion freshObj : Bool} {tbl : Table} {l : Nat}
+    {spec : CallEffects.EffectSpec} {onThrow freshRegion freshObj freshArrFields : Bool} {tbl : Table} {l : Nat}
     {node : Node} {c : PointClaim ι} {stepK : HeapKnowledge.Knowledge}
     {deriv : Option (ProgramCertificates.Evidence ι)}
     {n₀ : Nat} {W₀ : WorldT n₀} {ε : HeapKnowledge.EntryState}
     {ρ ρm : Env} {s : TolerantFrames.IndexedHeap} {h' : Heap} {v : Val} {k : Nat}
-    (hchk : checkNode G images codes sums spec onThrow freshRegion tbl l node c stepK deriv (freshObj := freshObj) = true)
+    (hchk : checkNode G images codes sums spec onThrow freshRegion tbl l node c stepK deriv (freshObj := freshObj) (freshArrFields := freshArrFields) = true)
     (hwf : spec.wf = true)
     (hcodes : CodesSound G codes) (hsums : SummariesSound G images sums)
     (hok₀ : HeapOk n₀ W₀ ε.heap) (hρ₀ : RootsOk W₀ ε.env)
@@ -10818,15 +11811,16 @@ theorem checkNode_sound_normal_gen {G : NormalGraph ι} {images : InstanceImageC
     (hsteps : Steps k s.h (instantiate 0 ρ node.expression) h' v) (hkn : k < s.n) :
     spec.Holds (WorldPreds.ofWorld W₀) ε.env ε.heap h' ∧
     (node.continuation = .ret → (freshRegion = true → FreshRegionAt ε.heap.length h' v) ∧
-      (freshObj = true → FreshObjectAt ε.heap.length v)) ∧
+      (freshObj = true → FreshObjectAt ε.heap.length v) ∧
+      (freshArrFields = true → FreshArrFieldsAt ε.heap.length h' v)) ∧
     ∀ t pushed, (t, pushed) ∈ LocalConfinement.normalExits node →
       SpecAt spec W₀ tbl ε.env ε.heap t.label (mapEnv t.mapping (if pushed then push v ρ else ρ)) h' := by
-  obtain ⟨hh, hret, hexits⟩ := checkNode_sound_normal_full_gen (ce := {}) (owned := []) (freshCodes := []) (useThrowOnly := false) (inTys := []) (ownedArr := []) (freshObj := freshObj)
+  obtain ⟨hh, hret, hexits⟩ := checkNode_sound_normal_full_gen (ce := {}) (owned := []) (freshCodes := []) (useThrowOnly := false) (inTys := []) (ownedArr := []) (freshObj := freshObj) (freshArrFields := freshArrFields)
     hchk hwf hcodes (fun _ h => by cases h) hsums hok₀ hρ₀ hroles trivial
     (ConfinedEntry.holdsAlways_empty _ _ _) (fun h => by rcases h with h | h <;> exact absurd rfl h) (fun h => absurd rfl h) (fun _ h => by cases h) (fun _ h => by cases h)
     he hρ hkS hval_lt hscoped hnonPure hreadField (fun h => absurd rfl h)
     (.inr ⟨hsat, freshClosuresAt_empty G _ W₀ _ _ _⟩) hT_inert hsafe href hval hsteps hkn
-  refine ⟨hh.resolve_left (fun h => by cases h.1), fun hr => (hret hr).2, fun t pushed hm => ?_⟩
+  refine ⟨hh.resolve_left (fun h => by cases h.1), fun hr => ⟨(hret hr).2.1, (hret hr).2.2.1, (hret hr).2.2.2⟩, fun t pushed hm => ?_⟩
   exact ((hexits t pushed hm).resolve_left (fun h => by cases h.1)).1
 
 /-- **Single-node soundness on normal return / normal exit** (standard wrapper
@@ -10917,7 +11911,7 @@ private theorem mapM_handler_slots_eq {m : Mapping} {e : Tm} {ρ : Env} :
 supports `throwOnly` dead-to-return handlers, `FreshClosuresAt` propagation, and masked typing `ρm` / `T`. -/
 theorem checkNode_sound_handler_full_gen {G : NormalGraph ι} {images : InstanceImageCheck G}
     {codes : CodeEntry ι → Bool} {sums : List (ReadSummary ι)}
-    {spec : CallEffects.EffectSpec} {onThrow freshRegion freshObj : Bool} {tbl : Table} {l : Nat}
+    {spec : CallEffects.EffectSpec} {onThrow freshRegion freshObj freshArrFields : Bool} {tbl : Table} {l : Nat}
     {node : Node} {c : PointClaim ι} {stepK : HeapKnowledge.Knowledge}
     {deriv : Option (ProgramCertificates.Evidence ι)}
     {pub : Option (List Nat)} {inWidth : Nat}
@@ -10925,7 +11919,7 @@ theorem checkNode_sound_handler_full_gen {G : NormalGraph ι} {images : Instance
     {freshCodes : List (CodeEntry ι)} {useThrowOnly : Bool} {inTys : List (Ty ι)} {ownedArr : List Nat}
     {n₀ : Nat} {W₀ : WorldT n₀} {ε : HeapKnowledge.EntryState}
     {ρ ρm : Env} {s : TolerantFrames.IndexedHeap} {h' : Heap} {t' e : Tm} {k : Nat}
-    (hchk : checkNode G images codes sums spec onThrow freshRegion tbl l node c stepK deriv (fun _ => false) none pub inWidth ce owned freshCodes useThrowOnly inTys ownedArr freshObj = true)
+    (hchk : checkNode G images codes sums spec onThrow freshRegion tbl l node c stepK deriv (fun _ => false) none pub inWidth ce owned freshCodes useThrowOnly inTys ownedArr freshObj freshArrFields = true)
     (hwf : spec.wf = true)
     (hcodes : CodesSound G codes) (hsums : SummariesSound G images sums)
     (hok₀ : HeapOk n₀ W₀ ε.heap) (hρ₀ : RootsOk W₀ ε.env)
@@ -11105,10 +12099,11 @@ theorem checkNode_sound_handler_full_gen {G : NormalGraph ι} {images : Instance
     dsimp only at hhandOk
     rw [ite_eq_right hhdf'] at hhandOk
     simp only [Bool.and_eq_true, List.isEmpty_iff, List.all_eq_true] at hhandOk
-    obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hfs, hfa⟩, hfan⟩, hfoa⟩, hfvc⟩, hof⟩, hofc⟩, hma⟩, hml⟩, hlinks⟩, hfo⟩, hfoe⟩, hfv⟩, hmo⟩, hmv⟩, hmn⟩, hmc⟩, hmg⟩, hin⟩, hfc⟩, hpp⟩, hsep⟩, hli⟩ := hhandOk
+    obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hfs, hfa⟩, hfan⟩, hfaf⟩, hfoa⟩, hfvc⟩, hof⟩, hofc⟩, hma⟩, hml⟩, hlinks⟩, hfo⟩, hfoe⟩, hfv⟩, hmo⟩, hmv⟩, hmn⟩, hmc⟩, hmg⟩, hin⟩, hfc⟩, hpp⟩, hsep⟩, hli⟩ := hhandOk
     refine .inr ⟨⟨hh', hlen', ?_, (fun j hj => by rw [hfs] at hj; cases hj),
       (fun j hj => by rw [hfa] at hj; cases hj),
       (fun j hj => by rw [hfan] at hj; cases hj), ?_, ?_,
+      (fun j hj => by rw [hfaf] at hj; cases hj),
       (fun j hj => by rw [hfoa] at hj; cases hj), ?_,
       (fun p hp => by rw [hfvc] at hp; cases hp),
       (fun p hp => by rw [hof] at hp; cases hp),
@@ -11251,7 +12246,7 @@ theorem checkNode_sound_handler_full_gen {G : NormalGraph ι} {images : Instance
 dead-to-return handlers and `FreshClosuresAt` propagation. -/
 theorem checkNode_sound_handler_full {G : NormalGraph ι} {images : InstanceImageCheck G}
     {codes : CodeEntry ι → Bool} {sums : List (ReadSummary ι)}
-    {spec : CallEffects.EffectSpec} {onThrow freshRegion freshObj : Bool} {tbl : Table} {l : Nat}
+    {spec : CallEffects.EffectSpec} {onThrow freshRegion freshObj freshArrFields : Bool} {tbl : Table} {l : Nat}
     {node : Node} {c : PointClaim ι} {stepK : HeapKnowledge.Knowledge}
     {deriv : Option (ProgramCertificates.Evidence ι)}
     {pub : Option (List Nat)} {inWidth : Nat}
@@ -11259,7 +12254,7 @@ theorem checkNode_sound_handler_full {G : NormalGraph ι} {images : InstanceImag
     {freshCodes : List (CodeEntry ι)} {useThrowOnly : Bool} {inTys : List (Ty ι)} {ownedArr : List Nat}
     {n₀ : Nat} {W₀ : WorldT n₀} {ε : HeapKnowledge.EntryState}
     {ρ : Env} {s : TolerantFrames.IndexedHeap} {h' : Heap} {t' e : Tm} {k : Nat}
-    (hchk : checkNode G images codes sums spec onThrow freshRegion tbl l node c stepK deriv (fun _ => false) none pub inWidth ce owned freshCodes useThrowOnly inTys ownedArr freshObj = true)
+    (hchk : checkNode G images codes sums spec onThrow freshRegion tbl l node c stepK deriv (fun _ => false) none pub inWidth ce owned freshCodes useThrowOnly inTys ownedArr freshObj freshArrFields = true)
     (hwf : spec.wf = true)
     (hcodes : CodesSound G codes) (hsums : SummariesSound G images sums)
     (hok₀ : HeapOk n₀ W₀ ε.heap) (hρ₀ : RootsOk W₀ ε.env)
@@ -11283,12 +12278,12 @@ theorem checkNode_sound_handler_full {G : NormalGraph ι} {images : InstanceImag
 /-- **Single-node soundness on exceptional exit (generalized for masked typing)**. -/
 theorem checkNode_sound_handler_gen {G : NormalGraph ι} {images : InstanceImageCheck G}
     {codes : CodeEntry ι → Bool} {sums : List (ReadSummary ι)}
-    {spec : CallEffects.EffectSpec} {onThrow freshRegion freshObj : Bool} {tbl : Table} {l : Nat}
+    {spec : CallEffects.EffectSpec} {onThrow freshRegion freshObj freshArrFields : Bool} {tbl : Table} {l : Nat}
     {node : Node} {c : PointClaim ι} {stepK : HeapKnowledge.Knowledge}
     {deriv : Option (ProgramCertificates.Evidence ι)}
     {n₀ : Nat} {W₀ : WorldT n₀} {ε : HeapKnowledge.EntryState}
     {ρ ρm : Env} {s : TolerantFrames.IndexedHeap} {h' : Heap} {t' e : Tm} {k : Nat}
-    (hchk : checkNode G images codes sums spec onThrow freshRegion tbl l node c stepK deriv (freshObj := freshObj) = true)
+    (hchk : checkNode G images codes sums spec onThrow freshRegion tbl l node c stepK deriv (freshObj := freshObj) (freshArrFields := freshArrFields) = true)
     (hwf : spec.wf = true)
     (hcodes : CodesSound G codes) (hsums : SummariesSound G images sums)
     (hok₀ : HeapOk n₀ W₀ ε.heap) (hρ₀ : RootsOk W₀ ε.env)
@@ -11308,7 +12303,7 @@ theorem checkNode_sound_handler_gen {G : NormalGraph ι} {images : InstanceImage
     ((onThrow = true ∨ node.handler.isSome = true) → spec.Holds (WorldPreds.ofWorld W₀) ε.env ε.heap h') ∧
     ∀ t, node.handler = some t →
       SpecAt spec W₀ tbl ε.env ε.heap t.label (mapEnv t.mapping (push e ρ)) h' := by
-  obtain ⟨hh, hhand⟩ := checkNode_sound_handler_full_gen (ce := {}) (owned := []) (freshCodes := []) (useThrowOnly := false) (inTys := []) (ownedArr := []) (freshObj := freshObj)
+  obtain ⟨hh, hhand⟩ := checkNode_sound_handler_full_gen (ce := {}) (owned := []) (freshCodes := []) (useThrowOnly := false) (inTys := []) (ownedArr := []) (freshObj := freshObj) (freshArrFields := freshArrFields)
     hchk hwf hcodes hsums hok₀ hρ₀ hroles trivial he hρ hkS hval_lt hnonPure
     (.inr ⟨hsat, freshClosuresAt_empty G _ W₀ _ _ _⟩) hsafe href hraise hsteps hkn
   refine ⟨fun h => hh (h.imp id fun hs => ⟨hs, rfl⟩), fun t ht => ?_⟩
@@ -11350,13 +12345,13 @@ theorem checkNode_sound_handler {G : NormalGraph ι} {images : InstanceImageChec
 externally verified caller-slot `extraSpec` (generalized for masked typing). -/
 theorem checkNode_sound_normal_extra_gen {G : NormalGraph ι} {images : InstanceImageCheck G}
     {codes : CodeEntry ι → Bool} {sums : List (ReadSummary ι)}
-    {spec : CallEffects.EffectSpec} {onThrow freshRegion freshObj : Bool} {tbl : Table} {l : Nat}
+    {spec : CallEffects.EffectSpec} {onThrow freshRegion freshObj freshArrFields : Bool} {tbl : Table} {l : Nat}
     {node : Node} {c : PointClaim ι} {stepK : HeapKnowledge.Knowledge}
     {deriv : Option (ProgramCertificates.Evidence ι)}
     {extraSpec : Option CallEffects.EffectSpec}
     {n₀ : Nat} {W₀ : WorldT n₀} {ε : HeapKnowledge.EntryState}
     {ρ ρm : Env} {s : TolerantFrames.IndexedHeap} {h' : Heap} {v : Val} {k : Nat}
-    (hchk : checkNode G images codes sums spec onThrow freshRegion tbl l node c stepK deriv (fun _ => false) extraSpec (freshObj := freshObj) = true)
+    (hchk : checkNode G images codes sums spec onThrow freshRegion tbl l node c stepK deriv (fun _ => false) extraSpec (freshObj := freshObj) (freshArrFields := freshArrFields) = true)
     (hwf : spec.wf = true)
     (hcodes : CodesSound G codes) (hsums : SummariesSound G images sums)
     (hok₀ : HeapOk n₀ W₀ ε.heap) (hρ₀ : RootsOk W₀ ε.env)
@@ -11383,7 +12378,8 @@ theorem checkNode_sound_normal_extra_gen {G : NormalGraph ι} {images : Instance
     (hextra : ∀ csp, extraSpec = some csp → csp.Holds (WorldPreds.ofWorld s.W) ρ s.h h') :
     spec.Holds (WorldPreds.ofWorld W₀) ε.env ε.heap h' ∧
     (node.continuation = .ret → (freshRegion = true → FreshRegionAt ε.heap.length h' v) ∧
-      (freshObj = true → FreshObjectAt ε.heap.length v)) ∧
+      (freshObj = true → FreshObjectAt ε.heap.length v) ∧
+      (freshArrFields = true → FreshArrFieldsAt ε.heap.length h' v)) ∧
     ∀ t pushed, (t, pushed) ∈ LocalConfinement.normalExits node →
       SpecAt spec W₀ tbl ε.env ε.heap t.label (mapEnv t.mapping (if pushed then push v ρ else ρ)) h' := by
   cases hes : extraSpec with
@@ -11417,7 +12413,7 @@ theorem checkNode_sound_normal_extra_gen {G : NormalGraph ι} {images : Instance
       have hmod := rolesPreserved_isConfined hok₀ hroles
       have hfld := rolesPreserved_isFieldLoc hok₀ hroles
       have hholds' : spec.Holds (WorldPreds.ofWorld W₀) ε.env ε.heap h' := by
-        refine spec_compose_spec (wp₂ := WorldPreds.ofWorld s.W) (pub := none) (inWidth := 0) hok₀ hρ₀ s.ok hroles trivial (fun m hm => ⟨hmod m hm, hfld m hm⟩) hsat.spinesExtendPrefix hwf hwfR hcov hkeeps hsat.holds hc_holds.1 fun m hmlt u hu => ?_
+        refine spec_compose_spec (wp₂ := WorldPreds.ofWorld s.W) (pub := none) (inWidth := 0) (purePref := false) hok₀ hρ₀ s.ok hroles trivial (fun m hm => ⟨hmod m hm, hfld m hm⟩) hsat.spinesExtendPrefix (fun h => by cases h) hwf hwfR hcov hkeeps hsat.holds hc_holds.1 fun m hmlt u hu => ?_
         obtain ⟨w, hw, hch⟩ := hc_holds.2 m u hu
         have hle1 := rewriteSpecWith_bnd_le (slotOf := some) (isInertPos := fun _ => false) (csp := csp) s.pos s.adm hok₀ s.ok hroles hmod hρ
           (fun _ _ hs => by cases hs; rfl) (fun _ hf => by cases hf) hsat.freshArr hsat.freshArrNull hsat.freshObj hsat.freshView hsat.freshViewCells
@@ -11466,9 +12462,10 @@ theorem checkNode_sound_normal_extra_gen {G : NormalGraph ι} {images : Instance
           · simp only [hd, Bool.false_eq_true, ↓reduceIte]
             exact EffectSpec.bnd_renameM_le (wp := WorldPreds.ofWorld s.W) hsub _ s.h m
         exact ⟨w, hw, hch.mono (change_le_trans_local (change_le_trans_local hle1 hle1w) hle2)⟩
-      refine ⟨hholds', fun hret => ⟨fun hfr => ?_, fun hfo => ?_⟩, fun t pushed hmem => ?_⟩
+      refine ⟨hholds', fun hret => ⟨fun hfr => ?_, fun hfo => ?_, fun hfaf => ?_⟩, fun t pushed hmem => ?_⟩
       · rw [hret] at hretOk; simp [hfr] at hretOk
       · rw [hret] at hretOk; simp [hfo, SpecNode.shift] at hretOk
+      · rw [hret] at hretOk; simp [hfaf] at hretOk
       · have hedge := List.all_eq_true.mp hnormOk (t, pushed) hmem
         obtain ⟨mU, hmU, U, hWext, _, hokU, hvU⟩ := safe_steps_world hkn s.adm s.ok hsteps hsafe
         have hroots' : RootsOk U (push v ρ) := fun i => by
@@ -11482,6 +12479,7 @@ theorem checkNode_sound_normal_extra_gen {G : NormalGraph ι} {images : Instance
           (fun _ hj => by cases hj)
           (shift_freshObj_ok hsat.freshObj)
           (shift_freshObjExact_ok hsat.freshObjExact)
+          (fun _ hj => by cases hj)
           (fun _ hj => by cases hj)
           (shift_freshView_nil_of_ext hmU hWext s.ok hokU hρ hsat.freshView)
           (fun _ hp => by cases hp)
@@ -11527,7 +12525,7 @@ theorem checkNode_sound_normal_extra {G : NormalGraph ι} {images : InstanceImag
     (node.continuation = .ret → freshRegion = true → FreshRegionAt ε.heap.length h' v) ∧
     ∀ t pushed, (t, pushed) ∈ LocalConfinement.normalExits node →
       SpecAt spec W₀ tbl ε.env ε.heap t.label (mapEnv t.mapping (if pushed then push v ρ else ρ)) h' := by
-  obtain ⟨h1, h2, h3⟩ := checkNode_sound_normal_extra_gen (freshObj := false) hchk hwf hcodes hsums hok₀ hρ₀ hroles he hρ hkS
+  obtain ⟨h1, h2, h3⟩ := checkNode_sound_normal_extra_gen (freshObj := false) (freshArrFields := false) hchk hwf hcodes hsums hok₀ hρ₀ hroles he hρ hkS
     (fun i hi => (meaning_value (he.2 i _ (List.getElem?_eq_getElem hi))).1)
     he.1 (fun _ _ => ⟨rfl, fun _ _ => rfl, fun _ _ _ => rfl, fun _ _ _ => rfl⟩)
     (fun _ _ _ _ => rfl) hsat
@@ -11539,13 +12537,13 @@ theorem checkNode_sound_normal_extra {G : NormalGraph ι} {images : InstanceImag
 `extraSpec` (generalized for masked typing). -/
 theorem checkNode_sound_handler_extra_gen {G : NormalGraph ι} {images : InstanceImageCheck G}
     {codes : CodeEntry ι → Bool} {sums : List (ReadSummary ι)}
-    {spec : CallEffects.EffectSpec} {onThrow freshRegion freshObj : Bool} {tbl : Table} {l : Nat}
+    {spec : CallEffects.EffectSpec} {onThrow freshRegion freshObj freshArrFields : Bool} {tbl : Table} {l : Nat}
     {node : Node} {c : PointClaim ι} {stepK : HeapKnowledge.Knowledge}
     {deriv : Option (ProgramCertificates.Evidence ι)}
     {extraSpec : Option CallEffects.EffectSpec}
     {n₀ : Nat} {W₀ : WorldT n₀} {ε : HeapKnowledge.EntryState}
     {ρ ρm : Env} {s : TolerantFrames.IndexedHeap} {h' : Heap} {t' e : Tm} {k : Nat}
-    (hchk : checkNode G images codes sums spec onThrow freshRegion tbl l node c stepK deriv (fun _ => false) extraSpec (freshObj := freshObj) = true)
+    (hchk : checkNode G images codes sums spec onThrow freshRegion tbl l node c stepK deriv (fun _ => false) extraSpec (freshObj := freshObj) (freshArrFields := freshArrFields) = true)
     (hwf : spec.wf = true)
     (hcodes : CodesSound G codes) (hsums : SummariesSound G images sums)
     (hok₀ : HeapOk n₀ W₀ ε.heap) (hρ₀ : RootsOk W₀ ε.env)
@@ -11680,6 +12678,7 @@ def mergeSpecNode (spec : CallEffects.EffectSpec) (a b : SpecNode) : SpecNode :=
     freshArrNull := freshArrNull
     freshObj := freshObj
     freshObjExact := listInterP a.freshObjExact b.freshObjExact
+    freshArrFields := listInterP a.freshArrFields b.freshArrFields
     freshObjArr := listInterP a.freshObjArr b.freshObjArr
     freshView := freshView
     freshViewCells := listInterP a.freshViewCells b.freshViewCells
@@ -11753,6 +12752,7 @@ def mapOutSpecFast (post : SpecNode) (srcIdx : Array Nat) : SpecNode :=
     freshArrNull := filterNatSrc post.freshArrNull srcIdx
     freshObj := filterNatSrc post.freshObj srcIdx
     freshObjExact := filterNatSrc post.freshObjExact srcIdx
+    freshArrFields := filterNatSrc post.freshArrFields srcIdx
     freshObjArr := filterNatSrc post.freshObjArr srcIdx
     freshView := mapKeyedSrc post.freshView (·.1) (fun j (_, q) => (j, q)) srcIdx
     freshViewCells := mapKeyedSrc post.freshViewCells (·.1) (fun j (_, q) => (j, q)) srcIdx
@@ -12032,7 +13032,7 @@ def proposeStepHint (G : NormalGraph ι) (spec : CallEffects.EffectSpec) (pub : 
       | .readAt (.str f) (.var j) =>
         if fieldReadOk then
           (pre.links.filter fun (j', x, q) =>
-            j' == j && (pre.purePrefix || specKeepsBaseRegion spec pub inWidth (.path x q (.str f)))).map
+            j' == j && ((pre.purePrefix && PropKey.str f != arraySpineKey) || specKeepsBaseRegion spec pub inWidth (.path x q (.str f)))).map
             fun (_, x, q) => (0, x, q ++ [f])
         else []
       | _ => []
@@ -12045,6 +13045,8 @@ def proposeStepHint (G : NormalGraph ι) (spec : CallEffects.EffectSpec) (pub : 
       | _ => if LocalConfinement.isFreshArrObjTerm width pre.freshSpines t then [0] else []
     let outFreshArrNull := match t with
       | .var j => if pre.freshArrNull.contains j then [0] else []
+      | .readAt (.str _) (.var j) =>
+        if fieldReadOk && j < width && pre.freshArrFields.contains j then [0] else []
       | _ => []
     let outFreshObj := match t with
       | .var j => if pre.freshObj.contains j then [0] else []
@@ -12056,6 +13058,13 @@ def proposeStepHint (G : NormalGraph ι) (spec : CallEffects.EffectSpec) (pub : 
       | .var j => if pre.freshObjExact.contains j then [0] else []
       | .makeAt .absent _ _ => [0]
       | _ => if LocalConfinement.isFreshArrObjTerm width pre.freshSpines t then [0] else []
+    let outFreshArrFields := match t with
+      | .var j => if pre.freshArrFields.contains j then [0] else []
+      | .makeAt .absent _ es =>
+        if es.all (fun e => isInertLit e || match e with
+          | .var u => u < width && (pre.freshArr.contains u || pre.freshArrNull.contains u || pre.inert.contains u)
+          | _ => false) then [0] else []
+      | _ => []
     let outFreshObjArr := match t with
       | .var j => if pre.freshObjArr.contains j then [0] else []
       | _ => if isFreshObjArrLitTerm width pre.freshObj pre.inert t then [0] else []
@@ -12141,6 +13150,7 @@ def proposeStepHint (G : NormalGraph ι) (spec : CallEffects.EffectSpec) (pub : 
       freshArrNull := outFreshArrNull ++ sh.freshArrNull
       freshObj := outFreshObj ++ sh.freshObj
       freshObjExact := outFreshObjExact ++ sh.freshObjExact
+      freshArrFields := outFreshArrFields ++ sh.freshArrFields
       freshObjArr := outFreshObjArr ++ sh.freshObjArr
       freshView := if outFreshView.isEmpty then sh.freshView else (outFreshView ++ sh.freshView).eraseDups
       freshViewCells := if outFreshViewCells.isEmpty then sh.freshViewCells else (outFreshViewCells ++ sh.freshViewCells).eraseDups
@@ -12162,6 +13172,7 @@ def proposeStepHint (G : NormalGraph ι) (spec : CallEffects.EffectSpec) (pub : 
   | .fieldWrite extOk keepsC keepsF =>
     if isFreshCellWrite width spec pre t then
       { sh with
+        freshArrFields := []
         freshView := sh.freshView.filter (·.2.isEmpty)
         freshViewCells := sh.freshViewCells.filter (·.2.isEmpty)
         modLazy := []
@@ -12176,6 +13187,7 @@ def proposeStepHint (G : NormalGraph ι) (spec : CallEffects.EffectSpec) (pub : 
         freshArrNull := if extOk then sh.freshArrNull else []
         freshObj := sh.freshObj
         freshObjExact := sh.freshObjExact
+        freshArrFields := if extOk && keepsF then sh.freshArrFields else []
         freshObjArr := if extOk then sh.freshObjArr else []
         freshView := if keepsF then sh.freshView else sh.freshView.filter (·.2.isEmpty)
         freshViewCells := if extOk then (if keepsF then sh.freshViewCells else sh.freshViewCells.filter (·.2.isEmpty)) else []
@@ -12195,6 +13207,7 @@ def proposeStepHint (G : NormalGraph ι) (spec : CallEffects.EffectSpec) (pub : 
   | .elemWrite extOk withinOk keepsF =>
     if isFreshCellWrite width spec pre t then
       { sh with
+        freshArrFields := []
         freshView := sh.freshView.filter (·.2.isEmpty)
         freshViewCells := sh.freshViewCells.filter (·.2.isEmpty)
         modLazy := []
@@ -12206,6 +13219,7 @@ def proposeStepHint (G : NormalGraph ι) (spec : CallEffects.EffectSpec) (pub : 
         freshArrNull := if withinOk then sh.freshArrNull else []
         freshObj := sh.freshObj
         freshObjExact := sh.freshObjExact
+        freshArrFields := if withinOk then sh.freshArrFields else []
         freshObjArr := []
         freshView := if keepsF then sh.freshView else sh.freshView.filter (·.2.isEmpty)
         freshViewCells := if withinOk then (if keepsF then sh.freshViewCells else sh.freshViewCells.filter (·.2.isEmpty)) else []
@@ -12226,6 +13240,7 @@ def proposeStepHint (G : NormalGraph ι) (spec : CallEffects.EffectSpec) (pub : 
     let resIn := if resInert then [0] else []
     if isFreshCellWrite width spec pre t then
       { sh with
+        freshArrFields := []
         freshView := sh.freshView.filter (·.2.isEmpty)
         freshViewCells := sh.freshViewCells.filter (·.2.isEmpty)
         modLazy := []
@@ -12233,11 +13248,12 @@ def proposeStepHint (G : NormalGraph ι) (spec : CallEffects.EffectSpec) (pub : 
     else if isModClosureCall width spec false pre t then
       { links := sh.links
         freshSpines := sh.freshSpines
-        freshArr := []
-        freshArrNull := []
+        freshArr := sh.freshArr
+        freshArrNull := sh.freshArrNull
         freshObj := sh.freshObj
         freshObjExact := sh.freshObjExact
-        freshObjArr := []
+        freshArrFields := sh.freshArrFields
+        freshObjArr := sh.freshObjArr
         freshView := sh.freshView.filter (·.2.isEmpty)
         freshViewCells := []
         orFresh := []
@@ -12285,10 +13301,12 @@ def proposeStepHint (G : NormalGraph ι) (spec : CallEffects.EffectSpec) (pub : 
       let keepsCK := nonempty && effs'.all fun e => stepKeepsCellKey e.schema.normal.frame || e.spec.any specStepKeepsCellKey
       let keepsLazy := withinOk && keepsCK
       let keepsF := nonempty && effs'.all fun e => stepKeepsFields e.schema.normal.frame || e.spec.any specStepKeepsFields
+      let keepsOwnF := nonempty && effs'.all fun e => stepKeepsOwnFields e.schema.normal.frame || e.spec.any specStepKeepsOwnFields
       let keepsAll := nonempty && effs'.all fun e => e.schema.normal.frame.all (·.2 == .keep) || e.spec.any specStepKeepsAll
       let keepsObjArr := keepsAll || (nonempty && effs'.all fun e => isFreshObjAppendCall width pre t e)
       let freshRes := nonempty && effs'.all fun e => e.schema.normal.freshRegionResult
       let freshObj := nonempty && effs'.all fun e => e.schema.normal.freshObjectResult
+      let freshAF := nonempty && effs'.all fun e => e.schema.normal.freshArrFieldsResult
       let freshObjElem := keepsAll && effs'.any fun e => isFreshObjElemReadCall width pre.freshObjArr t e
       let freshView := nonempty && effs'.all fun e => e.schema.normal.freshBufferResult
       let returnsRecv := nonempty && effs'.all fun e => e.schema.normal.returnsReceiver
@@ -12308,6 +13326,7 @@ def proposeStepHint (G : NormalGraph ι) (spec : CallEffects.EffectSpec) (pub : 
         freshArrNull := if withinOk then sh.freshArrNull else (pre.freshArrNull.filter ownedArr.contains).map (· + 1)
         freshObj := (if freshObj || freshObjElem then [0] else []) ++ sh.freshObj
         freshObjExact := (if freshObj then [0] else []) ++ sh.freshObjExact
+        freshArrFields := (if freshAF then [0] else []) ++ (if withinOk && keepsF then sh.freshArrFields else [])
         freshObjArr := if keepsObjArr then sh.freshObjArr else []
         freshView := (if freshView then [(0, [])] else []) ++
           (if keepsF then sh.freshView else sh.freshView.filter (·.2.isEmpty))
@@ -12325,7 +13344,7 @@ def proposeStepHint (G : NormalGraph ι) (spec : CallEffects.EffectSpec) (pub : 
         modGetFn := sh.modGetFn
         inert := resIn ++ sh.inert
         freshClosures := sh.freshClosures
-        purePrefix := pre.purePrefix && keepsAll
+        purePrefix := pre.purePrefix && keepsOwnF
         spinesExtendPrefix := pre.spinesExtendPrefix && extOk
         linkOrInert := sh.linkOrInert }
       if returnsRecv then
@@ -12490,7 +13509,7 @@ def diagnoseNode (G : NormalGraph ι) (images : InstanceImageCheck G) (codes : C
     (ce : ConfinedEntry := {}) (owned : List Nat := [])
     (freshCodes : List (CodeEntry ι) := []) (useThrowOnly : Bool := false)
     (inTys : List (Ty ι) := []) (ownedArr : List Nat := [])
-    (freshObj : Bool := false) : String :=
+    (freshObj : Bool := false) (freshArrFields : Bool := false) : String :=
   let pre := tbl.at l
   if useThrowOnly && !onThrow && pre.throwOnly then s!"effect spec at node {l}: throwOnly"
   else
@@ -12507,7 +13526,7 @@ def diagnoseNode (G : NormalGraph ι) (images : InstanceImageCheck G) (codes : C
     match stepCheck G images codes sums spec needExc c node stepK deriv pre pub inWidth ce owned freshCodes inTys ownedArr with
     | some post =>
       let retOk := match node.continuation with
-        | .ret => (!freshRegion || post.freshArr.contains 0) && (!freshObj || post.freshObjExact.contains 0)
+        | .ret => (!freshRegion || post.freshArr.contains 0) && (!freshObj || post.freshObjExact.contains 0) && (!freshArrFields || post.freshArrFields.contains 0)
         | _ => true
       if !retOk then s!"effect spec at node {l}: freshReturn"
       else s!"effect spec at node {l}: edge"

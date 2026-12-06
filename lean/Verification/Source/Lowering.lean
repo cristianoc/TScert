@@ -219,7 +219,7 @@ gives of the names it read. -/
           s!"claimed parameter type differs from the source annotation for '{name}'"
     -- The result annotation, each signature of a returned function stating
     -- the footprint the claim proposes for it, which every return meets.
-    let ret ← match resultWithFootprint (← table) f.ret fc.resultFootprint with
+    let ret ← match resultWithFootprint (← table) f.ret fc.resultFootprint fc.resultPreservesPublicHeap with
       | .ok ret => pure ret
       | .error reason => throw (locatedRefusal (← table) f.namePos .returnContract reason)
     let R ← lower (Fragment.translate ret)
@@ -352,7 +352,7 @@ gives of the names it read. -/
       match moduleConfined.find? (·.name == mv.1) with
       | some cb =>
         match cb.kind with
-        | .cell => { acc with modOwned := acc.modOwned ++ [slot] }
+        | .cell => { acc with modOwned := acc.modOwned ++ [slot], modCells := acc.modCells ++ [slot] }
         | .container => { acc with modOwned := acc.modOwned ++ [slot], modOwnedArr := acc.modOwnedArr ++ [slot] }
         | .nestedContainer => { acc with modOwned := acc.modOwned ++ [slot], modNested := acc.modNested ++ [slot] }
         | .lazyContainer => { acc with modOwned := acc.modOwned ++ [slot], modLazy := acc.modLazy ++ [slot] }
@@ -379,7 +379,9 @@ gives of the names it read. -/
     effectSpec := effectSpec
     freshRegion := fc.freshRegion
     freshObj := fc.freshObj
+    freshArrFields := fc.freshArrFields
     preservesPublic := fc.preservesPublic
+    preservesPublicHeap := fc.preservesPublicHeap
     confinedEntry := confinedEntry
     poly := poly
     polyCallArgs := source.polyCallArgs

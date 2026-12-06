@@ -293,14 +293,14 @@ theorem confinedWith_maskScoped {conf : LocalConfinement.Table} {widthFn : Nat �
     (hdisj_s : (conf.at l).ownedSpines.all (!S.contains ·) = true)
     (hcf : LocalConfinement.ConfinedWith conf widthFn l ρ h₀_len h Priv) :
     LocalConfinement.ConfinedWith conf widthFn l (maskScoped S ρ) h₀_len h Priv := by
-  obtain ⟨hbd, hcl, hof, hoa, hos, hhl⟩ := hcf
+  obtain ⟨hbd, hcl, hof, hoa, hos, hhl, hflat⟩ := hcf
   have hnot_o : ∀ x ∈ (conf.at l).owned, maskScoped S ρ x = ρ x := fun x hx =>
     maskScoped_not_mem (Bool.not_eq_true' _ |>.mp (List.all_eq_true.mp hdisj_o x hx))
   have hnot_a : ∀ x ∈ (conf.at l).ownedArr, maskScoped S ρ x = ρ x := fun x hx =>
     maskScoped_not_mem (Bool.not_eq_true' _ |>.mp (List.all_eq_true.mp hdisj_a x hx))
   have hnot_s : ∀ x ∈ (conf.at l).ownedSpines, maskScoped S ρ x = ρ x := fun x hx =>
     maskScoped_not_mem (Bool.not_eq_true' _ |>.mp (List.all_eq_true.mp hdisj_s x hx))
-  refine ⟨hbd, hcl, ?_, ?_, ?_, ?_⟩
+  refine ⟨hbd, hcl, ?_, ?_, ?_, ?_, hflat⟩
   · intro x hx loc hloc
     rw [hnot_o x hx] at hloc
     exact hof x hx loc hloc

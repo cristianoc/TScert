@@ -18,7 +18,10 @@ def answersWire (answers : List (String × Option StandIn)) : Json :=
     ("exceptional", toJson (v.summary.exceptional.map footprint)),
     ("result", footprint v.resultFootprint), ("alias", toJson v.returnAlias),
     ("fresh", toJson v.fresh), ("freshRegion", toJson v.freshRegion), ("freshObj", toJson v.freshObj),
-    ("preservesPublic", toJson v.preservesPublic)] ++
+    ("preservesPublic", toJson v.preservesPublic),
+    ("preservesPublicHeap", toJson v.preservesPublicHeap)] ++
+    (if v.freshArrFields then [("freshArrFields", toJson true)] else []) ++
+    (if v.resultPreservesPublicHeap then [("resultPreservesPublicHeap", toJson true)] else []) ++
     match v.poly with | some pe => [("poly", EffectCodec.polyEffectJ pe)] | none => [])))
 
 private def decodeFootprint (j : Json) : Except String Footprints.Closed := do
@@ -36,10 +39,17 @@ def decodeAnswers (wire : Json) : Except String (List (String × Option StandIn)
       let poly ← match j.getObjVal? "poly" with
         | .ok pj => some <$> EffectCodec.decodePoly pj
         | .error _ => pure none
+      let freshArrFields ← match j.getObjVal? "freshArrFields" with
+        | .ok b => fromJson? b
+        | .error _ => pure false
+      let resultPreservesPublicHeap ← match j.getObjVal? "resultPreservesPublicHeap" with
+        | .ok b => fromJson? b
+        | .error _ => pure false
       return (⟨← j.getObjValAs? String "name", ⟨← exit "normal", ← exit "exceptional"⟩,
-        ← decodeFootprint (← j.getObjVal? "result"), ← j.getObjValAs? (Option Nat) "alias",
-        ← j.getObjValAs? Bool "fresh", ← j.getObjValAs? Bool "freshRegion", ← j.getObjValAs? Bool "freshObj", poly,
-        ← j.getObjValAs? Bool "preservesPublic"⟩ : StandIn)
+        ← decodeFootprint (← j.getObjVal? "result"), resultPreservesPublicHeap, ← j.getObjValAs? (Option Nat) "alias",
+        ← j.getObjValAs? Bool "fresh", ← j.getObjValAs? Bool "freshRegion", ← j.getObjValAs? Bool "freshObj",
+        freshArrFields, poly,
+        ← j.getObjValAs? Bool "preservesPublic", ← j.getObjValAs? Bool "preservesPublicHeap"⟩ : StandIn)
     return (name, value)
   unless answersWire answers == wire do throw "invalid group proposal encoding"
   return answers
@@ -416,11 +426,12 @@ def groupEnvironment (captures : List String) (imports : Except String GroupImpo
     return (loc, t.restrict names)
   return (imports, est, tables)
 
-private def effectWire (q : QualifiedEffect) := Json.mkObj [
+private def effectWire (q : QualifiedEffect) := Json.mkObj ([
   ("regions", toJson (q.1.regions.map fun r => (r.position,r.path,r.key,EffectJson.changeName r.change))),
-  ("result", footprint q.2),
+  ("result", footprint q.2.1),
   ("closed", footprint q.1.closed), ("throw", toJson q.1.onThrow),
-  ("fresh", toJson q.1.fresh), ("alias", toJson q.1.retAlias)]
+  ("fresh", toJson q.1.fresh), ("alias", toJson q.1.retAlias)] ++
+  (if q.2.2 then [("resultPreservesPublicHeap", toJson true)] else []))
 
 def importFields (answer : Except String GroupImports) (established : Established)
     (tables : List (String × RowTable)) : List (String × Json) :=
@@ -1001,7 +1012,7 @@ def Slice.relative (s : Slice) (decls : DeclarationSites) : Except String (Slice
       (.arr (reached.map Prod.fst)))
     let key : PropKey → PropKey := fun | .sym i => .sym (number i) | k => k
     let effect := fun (q : QualifiedEffect) =>
-      ({q.1 with regions := q.1.regions.map fun r => {r with key := r.key.map key}}, q.2)
+      ({q.1 with regions := q.1.regions.map fun r => {r with key := r.key.map key}}, q.2.1, q.2.2)
     imports := imports.map fun r => {r with qualified := r.qualified.map fun (n,q) => (n, effect q)}
     established := established.map fun (n,q,id) => (n, effect q, id)
     bindings ← bindings.mapM fun env => do

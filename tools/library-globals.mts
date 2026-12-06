@@ -430,11 +430,12 @@ const bytesEntries: GlobalEntry[] = [
  * allocates: it runs no code of the client's and writes no location it did
  * not allocate. */
 const lengthTerm = (kind: "value" | "view", slot: number): LinearTerm => ({ kind, slot, path: [] });
-const freshObjectEffect: CallEffect = footprintEffect(emptyFootprint, { freshObject: true, preservesPublic: true });
+const freshObjectEffect: CallEffect = footprintEffect(emptyFootprint, { freshObject: true, preservesPublic: true, preservesPublicHeap: true });
 const viewOfLength: CallEffect = footprintEffect(emptyFootprint, {
   freshBuffer: true,
   freshObject: true,
   preservesPublic: true,
+  preservesPublicHeap: true,
   // At a call's positions: 1 the length, `(int(1) ∧ 0 ≤ 1) ∨ past(1)`, a
   // safe integer at least 0 or the double 2^53, at which ToIndex throws.
   pre: [{ either: { left: { int: { slot: 1 } }, right: { pastSafe: { slot: 1 } } } },
@@ -445,7 +446,7 @@ const viewOfLength: CallEffect = footprintEffect(emptyFootprint, {
     { every: { slot: 0, path: [], start: { base: null, offset: 0 }, stop: { base: lengthTerm("view", 0), offset: 0 }, body: [] } },
     { linear: { fact: { le: { form: [[lengthTerm("view", 0), 1], [lengthTerm("value", 2), -1]], bound: 0 } } } },
     { linear: { fact: { le: { form: [[lengthTerm("view", 0), -1], [lengthTerm("value", 2), 1]], bound: 0 } } } }] });
-const freshViewEffect: CallEffect = footprintEffect(emptyFootprint, { freshBuffer: true, freshObject: true, preservesPublic: true });
+const freshViewEffect: CallEffect = footprintEffect(emptyFootprint, { freshBuffer: true, freshObject: true, preservesPublic: true, preservesPublicHeap: true });
 const typedArrayEntries: GlobalEntry[] = viewKinds.map(({ name, type }): GlobalEntry => (
   { host: transparent("a length or an array of numbers, which no node list is"), trust: withinB("ECMA-262 sec-typedarray-constructors", "top"), global: name,
     signature: `${name}: ${name}Constructor`, constructs: true, effect: freshViewEffect,
@@ -1059,15 +1060,15 @@ export const globalsOverlay: readonly GlobalEntry[] = [
   // expressions"). It writes nothing it did not allocate, on its throw too.
   { host: contract, trust: withinB("ECMA-262 sec-regexp-pattern-flags", "footprint"), global: "RegExp",
     signature: "new (pattern: RegExp | string, flags?: string): RegExp;",
-    effect: footprintEffect(emptyFootprint, { onThrow: true, freshObject: true }),
+    effect: footprintEffect(emptyFootprint, { onThrow: true, freshObject: true, preservesPublic: true, preservesPublicHeap: true }),
     stated: (library): Stated => ({ binders: [], params: [atom("string"), optional(atom("string"))], result: library("RegExp", []) }) },
   { host: contract, trust: withinB("ECMA-262 sec-regexp-pattern-flags", "footprint"), global: "RegExp",
     signature: "new (pattern: string, flags?: string): RegExp;",
-    effect: footprintEffect(emptyFootprint, { onThrow: true, freshObject: true }),
+    effect: footprintEffect(emptyFootprint, { onThrow: true, freshObject: true, preservesPublic: true, preservesPublicHeap: true }),
     stated: (library): Stated => ({ binders: [], params: [atom("string"), optional(atom("string"))], result: library("RegExp", []) }) },
   { host: contract, trust: withinB("ECMA-262 sec-regexp-pattern-flags", "footprint"), global: "RegExp",
     signature: "new (pattern: RegExp | string): RegExp;",
-    effect: footprintEffect(emptyFootprint, { onThrow: true, freshObject: true }),
+    effect: footprintEffect(emptyFootprint, { onThrow: true, freshObject: true, preservesPublic: true, preservesPublicHeap: true }),
     stated: (library): Stated => ({ binders: [], params: [atom("string")], result: library("RegExp", []) }) },
   // `e instanceof Error` and the standard `NativeError` constructors
   // (`EvalError`, `RangeError`, `ReferenceError`, `SyntaxError`, `TypeError`,

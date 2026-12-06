@@ -82,22 +82,26 @@ structure GraphGuarantee (G : NormalGraph ι) (admits : MixedAssignment ι → P
     (idx : List HeapKnowledge.IndexAtom) (assertions : List (Nat × HeapKnowledge.Knowledge))
     (bound : Option RunBound) («ensures» : List HeapKnowledge.IndexFact)
     (regional : Option (Footprints.Closed × List Footprints.ArgumentSpineRegion × Bool))
-    (effectSpec : Option (CallEffects.EffectSpec × Bool × Bool × Bool × EffectSpecCheck.ConfinedEntry) := none)
+    (effectSpec : Option (CallEffects.EffectSpec × Bool × Bool × Bool × Bool × EffectSpecCheck.ConfinedEntry) := none)
     (publicEntry : Option (List Nat) := none)
-    (preservesPublic : Option Nat := none)
-    (modConfinedEntry : List Nat := []) : Prop where
+    (preservesPublic : Option (Nat × Bool) := none)
+    (modConfinedEntry : List Nat := [])
+    (modCellsEntry : List Nat := [])
+    (modClosureEntry : List Nat := []) : Prop where
   /-- The graph's node expressions mention no location
   (`ObjectCoherence.sourceTerm`): their references are valid in every world
   (`ControlFlow.program_source_refsOk`). -/
   source : P.all (fun node => ObjectCoherence.sourceTerm node.expression) = true
   safe : ∀ η, admits η → ∀ n W h ρ, EntryHolds (reassign G η) inputs sep idx ρ n W h →
     ModuleOwnership.PublicEntryHolds publicEntry inputs.length ρ W h →
+    (∀ i ∈ modClosureEntry, ModuleOwnership.ConfinedClosure h.length W (ρ i)) →
     (∀ node ∈ P, RefsOk W node.expression) → (∀ i, RefsOk W (ρ i)) →
     SafeGraph (excOf (reassign G η)) P (GoalHolds (reassign G η) goal (goal.argument ρ)) n W h (.at start ρ)
   bounded : ∀ Φ Ψ fresh, bound = some (⟨Φ, Ψ⟩, fresh) → ∀ E K, GraphCode.program E K = P →
     ∀ η, admits η → ∀ n W h L d comp,
     EntryHolds (reassign G η) inputs sep idx (envOf L d) n W h →
     ModuleOwnership.PublicEntryHolds publicEntry inputs.length (envOf L d) W h →
+    (∀ i ∈ modClosureEntry, ModuleOwnership.ConfinedClosure h.length W (envOf L d i)) →
     RefsOk W (.goto E K start L d comp) →
     (∀ v ∈ L, isVal v = true) → isVal d = true →
     HeapObservations.SafePostExc (excOf (reassign G η))
@@ -107,6 +111,7 @@ structure GraphGuarantee (G : NormalGraph ι) (admits : MixedAssignment ι → P
   ensured : «ensures» ≠ [] → ∀ E K, GraphCode.program E K = P → ∀ η, admits η → ∀ n W h L d comp,
     EntryHolds (reassign G η) inputs sep idx (envOf L d) n W h →
     ModuleOwnership.PublicEntryHolds publicEntry inputs.length (envOf L d) W h →
+    (∀ i ∈ modClosureEntry, ModuleOwnership.ConfinedClosure h.length W (envOf L d i)) →
     RefsOk W (.goto E K start L d comp) →
     HeapObservations.SafePost (excOf (reassign G η))
       (GoalHolds (reassign G η) goal (goal.argument (envOf L d)))
@@ -115,42 +120,53 @@ structure GraphGuarantee (G : NormalGraph ι) (admits : MixedAssignment ι → P
     ∀ η, admits η → ∀ n W h L d comp,
     EntryHolds (reassign G η) inputs sep idx (envOf L d) n W h →
     ModuleOwnership.PublicEntryHolds publicEntry inputs.length (envOf L d) W h →
+    (∀ i ∈ modClosureEntry, ModuleOwnership.ConfinedClosure h.length W (envOf L d i)) →
     RefsOk W (.goto E K start L d comp) →
     HeapObservations.SafePostExc (excOf (reassign G η))
       (GoalHolds (reassign G η) goal (goal.argument (envOf L d)))
       (fun h' _ => Footprints.ArgumentSpineRegionsWithin Φ regions (envOf L d) h h')
       (fun h' => exc = true → Footprints.ArgumentSpineRegionsWithin Φ regions (envOf L d) h h')
       n W h (.goto E K start L d comp)
-  specd : ∀ sp onThrow freshRegion freshObj ce, effectSpec = some (sp, onThrow, freshRegion, freshObj, ce) →
+  specd : ∀ sp onThrow freshRegion freshObj freshArrFields ce, effectSpec = some (sp, onThrow, freshRegion, freshObj, freshArrFields, ce) →
     ∀ E K, GraphCode.program E K = P → ∀ η, admits η → ∀ n W h L d comp,
     EntryHolds (reassign G η) inputs sep idx (envOf L d) n W h →
     ModuleOwnership.PublicEntryHolds publicEntry inputs.length (envOf L d) W h →
     ce.HoldsAlways h W (envOf L d) →
+    (∀ i ∈ modClosureEntry, ModuleOwnership.ConfinedClosure h.length W (envOf L d i)) →
     RefsOk W (.goto E K start L d comp) →
     HeapObservations.SafePostExc (excOf (reassign G η))
       (GoalHolds (reassign G η) goal (goal.argument (envOf L d)))
       (fun h' v => sp.Holds (CallEffects.WorldPreds.ofWorld W) (envOf L d) h h' ∧
         (freshRegion = true → Footprints.FreshRegionAt h.length h' v) ∧
-        (freshObj = true → Footprints.FreshObjectAt h.length v))
+        (freshObj = true → Footprints.FreshObjectAt h.length v) ∧
+        (freshArrFields = true → Footprints.FreshArrFieldsAt h.length h' v))
       (fun h' => onThrow = true → sp.Holds (CallEffects.WorldPreds.ofWorld W) (envOf L d) h h')
       n W h (.goto E K start L d comp)
   asserted : ∀ η, admits η → ∀ n W h ρ, EntryHolds (reassign G η) inputs sep idx ρ n W h →
     ModuleOwnership.PublicEntryHolds publicEntry inputs.length ρ W h →
+    (∀ i ∈ modClosureEntry, ModuleOwnership.ConfinedClosure h.length W (ρ i)) →
     (∀ node ∈ P, RefsOk W node.expression) → (∀ i, RefsOk W (ρ i)) →
     ∀ l k, (l, k) ∈ assertions → ∀ j h' ρ', j < n → ReachesIn P j h (.at start ρ) h' (.at l ρ') →
       HeapKnowledge.Holds k ⟨ρ, h⟩ ρ' h'
-  preservesPub : ∀ np, preservesPublic = some np →
+  preservesPub : ∀ np needRes, preservesPublic = some (np, needRes) →
     ∀ E K, GraphCode.program E K = P → ∀ η, admits η → ∀ n W h L d comp,
     EntryHolds (reassign G η) inputs sep idx (envOf L d) n W h →
     ModuleOwnership.PublicEntryHolds publicEntry inputs.length (envOf L d) W h →
     (∀ i ∈ modConfinedEntry, ∀ k loc, (k, loc) ∈ Footprints.fieldsOf (envOf L d i) → isConfined W loc = true) →
+    (∀ i ∈ modCellsEntry,
+      ∀ {k' : Nat} (hk' : k' ≤ n) (W' : WorldT k') (h' : Heap),
+        WExt (trunc k' hk' W) W' → HeapOk k' W' h' →
+        ∃ loc, (Footprints.fieldsOf (envOf L d i)).lookup (PropKey.str "value") = some loc ∧
+          ∀ u, h'[loc]? = some u → ModuleOwnership.PublicValue W' h' u) →
+    (∀ i ∈ modClosureEntry, ModuleOwnership.ConfinedClosure h.length W (envOf L d i)) →
     RefsOk W (.goto E K start L d comp) →
     HeapObservations.SafePostExcV (excOf (reassign G η))
       (GoalHolds (reassign G η) goal (goal.argument (envOf L d)))
       (fun _ V h' v => ∀ Cl₀ : Nat → Prop, ModuleOwnership.ClosedPublic W h Cl₀ →
         (∀ i, i < np → ModuleOwnership.DirectIn Cl₀ (envOf L d i)) →
         ∃ Cl' : Nat → Prop, (∀ m, Cl₀ m → Cl' m) ∧
-          ModuleOwnership.ClosedPublic V h' Cl' ∧ ModuleOwnership.DirectIn Cl' v)
+          ModuleOwnership.ClosedPublic V h' Cl' ∧
+          (needRes = true → ModuleOwnership.DirectIn Cl' v))
       (fun _ _ _ _ => True) n W h (.goto E K start L d comp)
 
 /-- The assignments a pass checker's acceptance covers: every one for the
@@ -246,23 +262,32 @@ def regionOf (rg : Option SinglePass.Regional) :
     Option (Footprints.Closed × List Footprints.ArgumentSpineRegion × Bool) :=
   rg.map fun g => (g.Φ, g.regions, g.exc)
 
-/-- An effect-spec goal's spec, throw flag, fresh-region return flag, fresh-object return flag, and confined entry seed. -/
+/-- An effect-spec goal's spec, throw flag, fresh-region return flag, fresh-object return flag, fresh-array-fields return flag, and confined entry seed. -/
 def specOf (es : Option EffectSpecCheck.Goal) :
-    Option (CallEffects.EffectSpec × Bool × Bool × Bool × EffectSpecCheck.ConfinedEntry) :=
-  es.map fun g => (g.spec, g.onThrow, g.freshRegion, g.freshObj, g.confined)
+    Option (CallEffects.EffectSpec × Bool × Bool × Bool × Bool × EffectSpecCheck.ConfinedEntry) :=
+  es.map fun g => (g.spec, g.onThrow, g.freshRegion, g.freshObj, g.freshArrFields, g.confined)
 
 /-- The entry-publicness assumption of a confinement table (`none` when no
 caller-side `@state` framing is active). -/
 def publicEntryOf (cf : Option LocalConfinement.Table) : Option (List Nat) :=
   cf.bind (·.modHolders)
 
-/-- The callee-side `PreservesClosedPublic` parameter count of a confinement table. -/
-def preservesPublicOf (cf : Option LocalConfinement.Table) : Option Nat :=
+/-- The callee-side `PreservesClosedPublic` / `PreservesClosedPublicHeap` parameter count and
+return-value flag of a confinement table. -/
+def preservesPublicOf (cf : Option LocalConfinement.Table) : Option (Nat × Bool) :=
   cf.bind (·.preservesPublicParams)
 
 /-- The module-confined entry slots of a confinement table. -/
 def modConfinedOf (cf : Option LocalConfinement.Table) : List Nat :=
   (cf.map (·.modConfinedEntry)).getD []
+
+/-- The module-confined `let`-cell entry slots of a confinement table. -/
+def modCellsOf (cf : Option LocalConfinement.Table) : List Nat :=
+  (cf.map (·.modCellsEntry)).getD []
+
+/-- The module-confined closure factory entry slots of a confinement table. -/
+def modClosureOf (cf : Option LocalConfinement.Table) : List Nat :=
+  (cf.map (·.modClosureEntry)).getD []
 
 /-- **The graph-level hypothesis** (the tolerant-frames lane's target): an
 accepted call of the pass, whose checker covers `admits`, run with sound
@@ -283,7 +308,8 @@ def RunSound (ι : Type) [Labels ι] : Prop :=
       GraphCode.ArgumentPathTracking.checkEntryFields G c.inputs regions = true) →
     GraphGuarantee G admits c.P c.start c.goal c.inputs c.entrySeparation c.entryIndices c.assertions c.bound
       c.ensures (regionOf c.regional) (specOf c.effectSpec) (publicEntryOf c.confinement)
-      (preservesPublicOf c.confinement) (modConfinedOf c.confinement)
+      (preservesPublicOf c.confinement) (modConfinedOf c.confinement) (modCellsOf c.confinement)
+      (modClosureOf c.confinement)
 
 /-- The call environment viewed in callee row positions (`0` = receiver, `i + 1` = param `i`)
 for a `SelfPoly` unit: shifts `L` by 1 when `receiverless = true`, or uses `envOf L d` directly. -/

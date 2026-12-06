@@ -757,16 +757,18 @@ const primitiveOverlay: Readonly<Record<string, readonly OverlayEntry[]>> &
  * "Native footprints"). */
 const changesValues = footprintEffect({ value: "scalar", spine: "keep" });
 const changesSize = frameEffect([{ region: { field: { x: 0, key: "size" } }, change: "scalar" }], { preservesPublic: true });
-const emptyPublicEffect = footprintEffect(emptyFootprint, { preservesPublic: true });
+const changesSizeRemove = frameEffect([{ region: { field: { x: 0, key: "size" } }, change: "scalar" }], { preservesPublic: true, preservesPublicHeap: true });
+const emptyPublicEffect = footprintEffect(emptyFootprint, { preservesPublic: true, preservesPublicHeap: true });
+const emptyPublicWriteEffect = footprintEffect(emptyFootprint, { preservesPublic: true });
 export const interfaceOverlay: Map<string, readonly OverlayEntry[]> = new Map<string, readonly OverlayEntry[]>([
   ["Set", [
     { name: "add", from: "Set", trust: withinB("ECMA-262 sec-set.prototype.add", "top"), signature: "add(value: T): this;", resultIsReceiver: true, effect: changesSize },
-    { name: "clear", from: "Set", trust: withinB("ECMA-262 sec-set.prototype.clear", "top"), signature: "clear(): void;", effect: changesSize },
-    { name: "delete", from: "Set", trust: withinB("ECMA-262 sec-set.prototype.delete", "top"), signature: "delete(value: T): boolean;", effect: changesSize },
+    { name: "clear", from: "Set", trust: withinB("ECMA-262 sec-set.prototype.clear", "top"), signature: "clear(): void;", effect: changesSizeRemove },
+    { name: "delete", from: "Set", trust: withinB("ECMA-262 sec-set.prototype.delete", "top"), signature: "delete(value: T): boolean;", effect: changesSizeRemove },
     { name: "forEach", from: "Set", trust: withinB("ECMA-262 sec-set.prototype.foreach", "top"),
       signature: "forEach(callbackfn: (value: T, value2: T, set: Set<T>) => void, thisArg?: any): void;",
       drop: ["thisArg"] },
-    { name: "has", from: "Set", trust: withinB("ECMA-262 sec-set.prototype.has", "top"), signature: "has(value: T): boolean;", effect: emptyEffect },
+    { name: "has", from: "Set", trust: withinB("ECMA-262 sec-set.prototype.has", "top"), signature: "has(value: T): boolean;", effect: emptyPublicEffect },
     { name: "size", from: "Set", trust: withinB("ECMA-262 sec-get-set.prototype.size", "top"), signature: "readonly size: number;" },
     // A host collection's tag, which its prototype holds: no object the
     // fragment builds has one (a literal or class writes no well-known
@@ -794,19 +796,19 @@ export const interfaceOverlay: Map<string, readonly OverlayEntry[]> = new Map<st
     { name: "get", from: "WeakMap", trust: withinB("ECMA-262 sec-weakmap.prototype.get", "top"), signature: "get(key: K): V | undefined;", effect: emptyPublicEffect },
     { name: "has", from: "WeakMap", trust: withinB("ECMA-262 sec-weakmap.prototype.has", "top"), signature: "has(key: K): boolean;", effect: emptyPublicEffect },
     { name: "set", from: "WeakMap", trust: withinB("ECMA-262 sec-weakmap.prototype.set", "top"), signature: "set(key: K, value: V): this;", resultIsReceiver: true,
-      effect: emptyPublicEffect },
+      effect: emptyPublicWriteEffect },
     { name: "delete", from: "WeakMap", trust: withinB("ECMA-262 sec-weakmap.prototype.delete", "top"), signature: "delete(key: K): boolean;", effect: emptyPublicEffect },
     { name: "[Symbol.toStringTag]", from: "WeakMap", trust: withinB("ECMA-262 sec-weakmap.prototype-%symbol.tostringtag%", "top"), signature: "readonly [Symbol.toStringTag]: string;" },
   ]],
   ["Map", [
-    { name: "clear", from: "Map", trust: withinB("ECMA-262 sec-map.prototype.clear", "top"), signature: "clear(): void;", effect: changesSize },
-    { name: "delete", from: "Map", trust: withinB("ECMA-262 sec-map.prototype.delete", "top"), signature: "delete(key: K): boolean;", effect: changesSize },
+    { name: "clear", from: "Map", trust: withinB("ECMA-262 sec-map.prototype.clear", "top"), signature: "clear(): void;", effect: changesSizeRemove },
+    { name: "delete", from: "Map", trust: withinB("ECMA-262 sec-map.prototype.delete", "top"), signature: "delete(key: K): boolean;", effect: changesSizeRemove },
     { name: "forEach", from: "Map", trust: withinB("ECMA-262 sec-map.prototype.foreach", "top"),
       signature: "forEach(callbackfn: (value: V, key: K, map: Map<K, V>) => void, thisArg?: any): void;",
       drop: ["thisArg"] },
     // TypeScript's own `V | undefined`: a key the map lacks reads nothing.
-    { name: "get", from: "Map", trust: withinB("ECMA-262 sec-map.prototype.get", "top"), signature: "get(key: K): V | undefined;", effect: emptyEffect },
-    { name: "has", from: "Map", trust: withinB("ECMA-262 sec-map.prototype.has", "top"), signature: "has(key: K): boolean;", effect: emptyEffect },
+    { name: "get", from: "Map", trust: withinB("ECMA-262 sec-map.prototype.get", "top"), signature: "get(key: K): V | undefined;", effect: emptyPublicEffect },
+    { name: "has", from: "Map", trust: withinB("ECMA-262 sec-map.prototype.has", "top"), signature: "has(key: K): boolean;", effect: emptyPublicEffect },
     { name: "set", from: "Map", trust: withinB("ECMA-262 sec-map.prototype.set", "top"), signature: "set(key: K, value: V): this;", resultIsReceiver: true,
       effect: changesSize },
     { name: "size", from: "Map", trust: withinB("ECMA-262 sec-get-map.prototype.size", "top"), signature: "readonly size: number;" },

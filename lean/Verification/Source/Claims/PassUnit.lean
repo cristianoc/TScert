@@ -53,6 +53,7 @@ def SafeClause (r : SourceRequest σ ι) : Prop :=
   ∀ η, r.Admits η → ∀ n W h ρ,
     EntryHolds (reassign (RequestJson.graph r.toRequest) η) r.inputs r.entrySeparation r.entryIndices ρ n W h →
     ModuleOwnership.PublicEntryHolds r.publicEntry r.inputs.length ρ W h →
+    (∀ i ∈ r.confinedEntry.modClosure, ModuleOwnership.ConfinedClosure h.length W (ρ i)) →
     RootsOk W ρ →
     SafeGraph (excOf (reassign (RequestJson.graph r.toRequest) η)) r.program
       (GoalHolds (reassign (RequestJson.graph r.toRequest) η) r.goal (r.goal.argument ρ)) n W h (.at r.start ρ)
@@ -65,6 +66,7 @@ def FootprintClause (r : SourceRequest σ ι) : Prop :=
       EntryHolds (reassign (RequestJson.graph r.toRequest) η) r.inputs r.entrySeparation r.entryIndices
         (envOf L d) n W h →
       ModuleOwnership.PublicEntryHolds r.publicEntry r.inputs.length (envOf L d) W h →
+      (∀ i ∈ r.confinedEntry.modClosure, ModuleOwnership.ConfinedClosure h.length W (envOf L d i)) →
       RootsOk W (envOf L d) →
       (∀ v ∈ L, isVal v = true) → isVal d = true →
       HeapObservations.SafePostExc (excOf (reassign (RequestJson.graph r.toRequest) η))
@@ -79,6 +81,7 @@ def EnsuresClause (r : SourceRequest σ ι) : Prop :=
     EntryHolds (reassign (RequestJson.graph r.toRequest) η) r.inputs r.entrySeparation r.entryIndices
       (envOf L d) n W h →
     ModuleOwnership.PublicEntryHolds r.publicEntry r.inputs.length (envOf L d) W h →
+    (∀ i ∈ r.confinedEntry.modClosure, ModuleOwnership.ConfinedClosure h.length W (envOf L d i)) →
     RootsOk W (envOf L d) →
     HeapObservations.SafePost (excOf (reassign (RequestJson.graph r.toRequest) η))
       (GoalHolds (reassign (RequestJson.graph r.toRequest) η) r.goal (r.goal.argument (envOf L d)))
@@ -90,6 +93,7 @@ def RegionalClause (r : SourceRequest σ ι) : Prop :=
     EntryHolds (reassign (RequestJson.graph r.toRequest) η) r.inputs r.entrySeparation r.entryIndices
       (envOf L d) n W h →
     ModuleOwnership.PublicEntryHolds r.publicEntry r.inputs.length (envOf L d) W h →
+    (∀ i ∈ r.confinedEntry.modClosure, ModuleOwnership.ConfinedClosure h.length W (envOf L d i)) →
     RootsOk W (envOf L d) →
     HeapObservations.SafePostExc (excOf (reassign (RequestJson.graph r.toRequest) η))
       (GoalHolds (reassign (RequestJson.graph r.toRequest) η) r.goal (r.goal.argument (envOf L d)))
@@ -105,6 +109,7 @@ def AssertionsClause (r : SourceRequest σ ι) : Prop :=
   ∀ η, r.Admits η → ∀ n W h ρ,
     EntryHolds (reassign (RequestJson.graph r.toRequest) η) r.inputs r.entrySeparation r.entryIndices ρ n W h →
     ModuleOwnership.PublicEntryHolds r.publicEntry r.inputs.length ρ W h →
+    (∀ i ∈ r.confinedEntry.modClosure, ModuleOwnership.ConfinedClosure h.length W (ρ i)) →
     RootsOk W ρ →
     ∀ l k, (l, k) ∈ r.assertions → ∀ j h' ρ', j < n → ReachesIn r.program j h (.at r.start ρ) h' (.at l ρ') →
       HeapKnowledge.Holds k ⟨ρ, h⟩ ρ' h'
@@ -155,6 +160,17 @@ def SpecClause (r : SourceRequest σ ι) : Prop :=
       (GoalHolds (reassign (RequestJson.graph r.toRequest) η) r.goal (r.goal.argument (envOf L d)))
       (fun _ v => Footprints.FreshObjectAt h.length v)
       (fun _ => True)
+      n W h (gotoOf r.program r.start L d r.comp)) ∧
+  (r.freshArrFields = true → ∀ η n W h (L : List Tm) (d : Tm),
+    EntryHolds (reassign (RequestJson.graph r.toRequest) η) r.inputs r.entrySeparation r.entryIndices
+      (envOf L d) n W h →
+    ModuleOwnership.PublicEntryHolds r.publicEntry r.inputs.length (envOf L d) W h →
+    r.confinedEntry.HoldsAlways h W (envOf L d) →
+    RootsOk W (envOf L d) →
+    HeapObservations.SafePostExc (excOf (reassign (RequestJson.graph r.toRequest) η))
+      (GoalHolds (reassign (RequestJson.graph r.toRequest) η) r.goal (r.goal.argument (envOf L d)))
+      (fun h' v => Footprints.FreshArrFieldsAt h.length h' v)
+      (fun _ => True)
       n W h (gotoOf r.program r.start L d r.comp))
 
 /-- Effect-polymorphic safety and `Interleaved` guarantee where the declaration
@@ -170,21 +186,27 @@ def PolyClause (r : SourceRequest σ ι) : Prop :=
       PolyGraphGuarantee (RequestJson.graph r.toRequest) r.Admits r.program r.start r.goal
         r.inputs r.entrySeparation r.entryIndices r.ensures sp r.publicEntry
 
-/-- Callee-side closed-public partition preservation where promised (`r.preservesPublic = true`),
-certified by `LocalConfinement` over the first `r.inputs.length - r.siblings.length` entry slots. -/
+/-- Callee-side closed-public partition preservation where promised
+(`r.preservesPublic = true` and/or `r.preservesPublicHeap = true`),
+certified by `LocalConfinement` in one run. -/
 def PreservesPublicClause (r : SourceRequest σ ι) : Prop :=
-  r.preservesPublic = true → ∀ η n W h (L : List Tm) (d : Tm),
+  (r.preservesPublic = true ∨ r.preservesPublicHeap = true) → ∀ η n W h (L : List Tm) (d : Tm),
     EntryHolds (reassign (RequestJson.graph r.toRequest) η) r.inputs r.entrySeparation r.entryIndices
       (envOf L d) n W h →
     ModuleOwnership.PublicEntryHolds r.publicEntry r.inputs.length (envOf L d) W h →
-    r.confinedEntry.Holds h W (envOf L d) →
+    r.confinedEntry.HoldsAlways h W (envOf L d) →
     RootsOk W (envOf L d) →
     HeapObservations.SafePostExcV (excOf (reassign (RequestJson.graph r.toRequest) η))
       (GoalHolds (reassign (RequestJson.graph r.toRequest) η) r.goal (r.goal.argument (envOf L d)))
-      (fun _ V h' v => ∀ Cl₀ : Nat → Prop, ModuleOwnership.ClosedPublic W h Cl₀ →
-        (∀ i, i < r.inputs.length - r.siblings.length → ModuleOwnership.DirectIn Cl₀ (envOf L d i)) →
-        ∃ Cl' : Nat → Prop, (∀ m, Cl₀ m → Cl' m) ∧
-          ModuleOwnership.ClosedPublic V h' Cl' ∧ ModuleOwnership.DirectIn Cl' v)
+      (fun _ V h' v =>
+        (r.preservesPublic = true →
+          ∀ Cl₀ : Nat → Prop, ModuleOwnership.ClosedPublic W h Cl₀ →
+            (∀ i, i < r.inputs.length - r.siblings.length → ModuleOwnership.DirectIn Cl₀ (envOf L d i)) →
+            ∃ Cl' : Nat → Prop, (∀ m, Cl₀ m → Cl' m) ∧
+              ModuleOwnership.ClosedPublic V h' Cl' ∧ ModuleOwnership.DirectIn Cl' v) ∧
+        (r.preservesPublicHeap = true →
+          ModuleOwnership.PreservesClosedPublicHeap W h V h' ∧
+          (r.preservesPublic = true → ModuleOwnership.PublicValue V h' v)))
       (fun _ _ _ _ => True)
       n W h (gotoOf r.program r.start L d r.comp)
 

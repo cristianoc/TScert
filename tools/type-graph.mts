@@ -106,6 +106,7 @@ export type EffectOptions = {
   readonly spec?: EffectSpec;
   readonly preservesPublic?: boolean;
   readonly publicResult?: boolean;
+  readonly preservesPublicHeap?: boolean;
 };
 /** The facts an exact element write's precondition states of the call's
  * positions (`CallEffects.ElementKind.preFacts`): the index at position 2 a
@@ -163,18 +164,9 @@ export const receiverExtendFrame: Frame = [
 export function exitSchema(frame: Frame, ensures: readonly Formula[] = []): Modifies<{}, ExitSchema> {
   return { frame, ensures };
 }
-/** **An effect of its exits** (`CallEffects.Effect`), its promise and its
- * preconditions. */
-export function effect(exits: Exits<ExitSchema>,
-    o?: { readonly promise?: CallPromise | null; readonly requires?: ElementKinds | null; readonly pre?: readonly IndexFact[]; readonly spec?: EffectSpec | undefined; readonly poly?: PolyEffect | undefined; readonly preservesPublic?: boolean; readonly publicResult?: boolean }):
-    Modifies<{}, CallEffect> {
-  const promise = o?.promise ?? null;
-  const requires = o?.requires ?? null;
-  const pre = [...(o?.pre ?? [])];
-  const spec = o?.spec;
-  const poly = o?.poly;
-  const pp = o?.preservesPublic === true;
-  const pr = o?.publicResult === true;
+function effectNoPph(exits: Exits<ExitSchema>, promise: CallPromise | null, requires: ElementKinds | null,
+    pre: IndexFact[], spec: EffectSpec | undefined, poly: PolyEffect | undefined,
+    pp: boolean, pr: boolean): Modifies<{}, CallEffect> {
   if (pr) {
     if (pp) {
       if (spec !== undefined && poly !== undefined) return { exits, promise, requires, pre, spec, poly, preservesPublic: true, publicResult: true };
@@ -197,6 +189,48 @@ export function effect(exits: Exits<ExitSchema>,
   if (spec !== undefined) return { exits, promise, requires, pre, spec };
   if (poly !== undefined) return { exits, promise, requires, pre, poly };
   return { exits, promise, requires, pre };
+}
+function effectWithPph(exits: Exits<ExitSchema>, promise: CallPromise | null, requires: ElementKinds | null,
+    pre: IndexFact[], spec: EffectSpec | undefined, poly: PolyEffect | undefined,
+    pp: boolean, pr: boolean): Modifies<{}, CallEffect> {
+  if (pr) {
+    if (pp) {
+      if (spec !== undefined && poly !== undefined) return { exits, promise, requires, pre, spec, poly, preservesPublic: true, publicResult: true, preservesPublicHeap: true };
+      if (spec !== undefined) return { exits, promise, requires, pre, spec, preservesPublic: true, publicResult: true, preservesPublicHeap: true };
+      if (poly !== undefined) return { exits, promise, requires, pre, poly, preservesPublic: true, publicResult: true, preservesPublicHeap: true };
+      return { exits, promise, requires, pre, preservesPublic: true, publicResult: true, preservesPublicHeap: true };
+    }
+    if (spec !== undefined && poly !== undefined) return { exits, promise, requires, pre, spec, poly, publicResult: true, preservesPublicHeap: true };
+    if (spec !== undefined) return { exits, promise, requires, pre, spec, publicResult: true, preservesPublicHeap: true };
+    if (poly !== undefined) return { exits, promise, requires, pre, poly, publicResult: true, preservesPublicHeap: true };
+    return { exits, promise, requires, pre, publicResult: true, preservesPublicHeap: true };
+  }
+  if (pp) {
+    if (spec !== undefined && poly !== undefined) return { exits, promise, requires, pre, spec, poly, preservesPublic: true, preservesPublicHeap: true };
+    if (spec !== undefined) return { exits, promise, requires, pre, spec, preservesPublic: true, preservesPublicHeap: true };
+    if (poly !== undefined) return { exits, promise, requires, pre, poly, preservesPublic: true, preservesPublicHeap: true };
+    return { exits, promise, requires, pre, preservesPublic: true, preservesPublicHeap: true };
+  }
+  if (spec !== undefined && poly !== undefined) return { exits, promise, requires, pre, spec, poly, preservesPublicHeap: true };
+  if (spec !== undefined) return { exits, promise, requires, pre, spec, preservesPublicHeap: true };
+  if (poly !== undefined) return { exits, promise, requires, pre, poly, preservesPublicHeap: true };
+  return { exits, promise, requires, pre, preservesPublicHeap: true };
+}
+/** **An effect of its exits** (`CallEffects.Effect`), its promise and its
+ * preconditions. */
+export function effect(exits: Exits<ExitSchema>,
+    o?: { readonly promise?: CallPromise | null; readonly requires?: ElementKinds | null; readonly pre?: readonly IndexFact[]; readonly spec?: EffectSpec | undefined; readonly poly?: PolyEffect | undefined; readonly preservesPublic?: boolean; readonly publicResult?: boolean; readonly preservesPublicHeap?: boolean }):
+    Modifies<{}, CallEffect> {
+  const promise = o?.promise ?? null;
+  const requires = o?.requires ?? null;
+  const pre = [...(o?.pre ?? [])];
+  const spec = o?.spec;
+  const poly = o?.poly;
+  const pp = o?.preservesPublic === true;
+  const pr = o?.publicResult === true;
+  const pph = o?.preservesPublicHeap === true;
+  return pph ? effectWithPph(exits, promise, requires, pre, spec, poly, pp, pr)
+    : effectNoPph(exits, promise, requires, pre, spec, poly, pp, pr);
 }
 /** A postcondition stating an index fact in phase `phase`, its positions
  * raised by `lift`. */
@@ -269,9 +303,10 @@ export function frameEffect(stated: Frame, options?: EffectOptions): Modifies<{}
   const requires = options?.requires ?? null;
   const preservesPublic = options?.preservesPublic === true;
   const publicResult = options?.publicResult === true;
+  const preservesPublicHeap = options?.preservesPublicHeap === true;
   if (options?.spec !== undefined)
-    return effect(exits, { promise, requires, pre, spec: options.spec, preservesPublic, publicResult });
-  return effect(exits, { promise, requires, pre, preservesPublic, publicResult });
+    return effect(exits, { promise, requires, pre, spec: options.spec, preservesPublic, publicResult, preservesPublicHeap });
+  return effect(exits, { promise, requires, pre, preservesPublic, publicResult, preservesPublicHeap });
 }
 /** **A signature effect of a closed footprint and its options**: the
  * effect of its frame (`classFrame`, `frameEffect`). */
@@ -299,14 +334,14 @@ export function statedExits(s: StatedFrame): Modifies<{}, Exits<ExitSchema>> {
 }
 /** An effect with a replacement promise and every other guarantee retained. */
 export function withPromise(e: CallEffect, promise: CallPromise | null): Modifies<{}, CallEffect> {
-  const o = { promise, requires: e.requires, pre: e.pre, spec: e.spec, poly: e.poly, preservesPublic: e.preservesPublic === true, publicResult: e.publicResult === true };
+  const o = { promise, requires: e.requires, pre: e.pre, spec: e.spec, poly: e.poly, preservesPublic: e.preservesPublic === true, publicResult: e.publicResult === true, preservesPublicHeap: e.preservesPublicHeap === true };
   return effect(e.exits, o);
 }
 /** An effect with further postconditions at one exit, every other guarantee
  * retained. */
 export function withPosts(e: CallEffect, exit: "normal" | "exceptional", posts: readonly Formula[]): Modifies<{}, CallEffect> {
   const at = (q: ExitSchema): ExitSchema => exitSchema(q.frame, [...q.ensures, ...posts]);
-  const o = { promise: e.promise, requires: e.requires, pre: e.pre, spec: e.spec, poly: e.poly, preservesPublic: e.preservesPublic === true, publicResult: e.publicResult === true };
+  const o = { promise: e.promise, requires: e.requires, pre: e.pre, spec: e.spec, poly: e.poly, preservesPublic: e.preservesPublic === true, publicResult: e.publicResult === true, preservesPublicHeap: e.preservesPublicHeap === true };
   return effect(exit === "normal" ? { normal: at(e.exits.normal), exceptional: e.exits.exceptional }
     : { normal: e.exits.normal, exceptional: at(e.exits.exceptional) }, o);
 }
@@ -317,7 +352,7 @@ export function withConditions(e: CallEffect, pre: readonly IndexFact[], ensures
     Modifies<{}, CallEffect> {
   const posted = withPosts(e, "normal", ensures.map(f => factPost("after", 0, f)));
   const o = { promise: posted.promise, requires: posted.requires, pre: [...posted.pre, ...pre],
-    spec: posted.spec, poly: posted.poly, preservesPublic: posted.preservesPublic === true, publicResult: posted.publicResult === true };
+    spec: posted.spec, poly: posted.poly, preservesPublic: posted.preservesPublic === true, publicResult: posted.publicResult === true, preservesPublicHeap: posted.preservesPublicHeap === true };
   return effect(posted.exits, o);
 }
 function isCanonicalList(v: CanonicalValue): v is Modifies<{}, readonly CanonicalValue[]> {
@@ -556,6 +591,7 @@ function operationPostText(p: OperationPost): Modifies<{}, string> {
   if (p.freshSpine !== undefined) return `{"freshSpine":{"x":${JSON.stringify(p.freshSpine.x)}}}`;
   if (p.freshObject !== undefined) return `{"freshObject":{"x":${JSON.stringify(p.freshObject.x)}}}`;
   if (p.freshRegion !== undefined) return `{"freshRegion":{"x":${JSON.stringify(p.freshRegion.x)}}}`;
+  if (p.freshArrFields !== undefined) return `{"freshArrFields":{"x":${JSON.stringify(p.freshArrFields.x)}}}`;
   if (p.freshBuffer !== undefined) return `{"freshBuffer":{"x":${JSON.stringify(p.freshBuffer.x)}}}`;
   if (p.elementsWhen !== undefined) {
     const e = p.elementsWhen;
@@ -654,9 +690,10 @@ export function effectText(e: CallEffect): Modifies<{}, string> {
   }
   const poly = e.poly !== undefined ? `,"poly":${polyEffectText(e.poly)}` : "";
   const pp = e.preservesPublic === true ? `,"preservesPublic":true` : "";
+  const pph = e.preservesPublicHeap === true ? `,"preservesPublicHeap":true` : "";
   const pr = e.publicResult === true ? `,"publicResult":true` : "";
   const spec = e.spec !== undefined ? `,"spec":${effectSpecText(e.spec)}` : "";
-  return `{"exits":{"exceptional":${exitSchemaText(e.exits.exceptional)},"normal":${exitSchemaText(e.exits.normal)}}${poly},"pre":${pre}]${pp},"promise":${promiseText(e.promise)}${pr},"requires":${e.requires === null ? "null" : stringsText(e.requires)}${spec}}`;
+  return `{"exits":{"exceptional":${exitSchemaText(e.exits.exceptional)},"normal":${exitSchemaText(e.exits.normal)}}${poly},"pre":${pre}]${pp}${pph},"promise":${promiseText(e.promise)}${pr},"requires":${e.requires === null ? "null" : stringsText(e.requires)}${spec}}`;
 }
 /** **Whether two effects are the same**: the same text (`effectText`). */
 export function sameEffect(a: CallEffect, b: CallEffect): Modifies<{}, boolean> { return effectText(a) === effectText(b); }
@@ -769,7 +806,7 @@ const grammar: { readonly [name: string]: Shape } = {
     lengthsKept: record({ x: "nat", exit: "nat" }), boundedWrite: record({ x: "nat", i: "nat", exit: "nat" }),
     push: record({ x: "nat", exit: "nat", args: ref("seq") }),
     fact: record({ phase: names(["before", "after"]), lift: "nat", fact: ref("fact") }),
-    freshSpine: record({ x: "nat" }), freshObject: record({ x: "nat" }), freshRegion: record({ x: "nat" }), freshBuffer: record({ x: "nat" }),
+    freshSpine: record({ x: "nat" }), freshObject: record({ x: "nat" }), freshRegion: record({ x: "nat" }), freshArrFields: record({ x: "nat" }), freshBuffer: record({ x: "nat" }),
     elementsWhen: record({ x: "nat", value: ref("literal"), y: "nat", predicate: ref("kinds") }),
     spineExtends: record({ x: "nat" }),
     spineWithin: record({ x: "nat" }),
@@ -799,7 +836,7 @@ const grammar: { readonly [name: string]: Shape } = {
   callbackParam: record({ param: "nat", effectVar: "nat", nonEscaping: "bool", callbackPre: nullable(ref("callbackPre")) }),
   polyEffect: record({ bounds: list(ref("effectSpec")), own: ref("effectSpec"), callbacks: list(ref("callbackParam")), ownConfined: "bool" }),
   effect: record({ exits: ref("exits"), promise: nullable(ref("promise")),
-    requires: nullable(ref("kinds")), pre: list(ref("fact")) }, { spec: ref("effectSpec"), poly: ref("polyEffect"), preservesPublic: "true", publicResult: "true" }),
+    requires: nullable(ref("kinds")), pre: list(ref("fact")) }, { spec: ref("effectSpec"), poly: ref("polyEffect"), preservesPublic: "true", publicResult: "true", preservesPublicHeap: "true" }),
 };
 const grammarEntries: readonly [string, Shape][] = Object.entries(grammar);
 /** The recursive shapes: each layer of one takes a unit of the nesting
@@ -1383,6 +1420,7 @@ function decodeOperationPost(v: JsonRead): Modifies<{}, OperationPost | undefine
   if (isJsonObject(v.freshSpine) && typeof v.freshSpine.x === "number") return { freshSpine: { x: v.freshSpine.x } };
   if (isJsonObject(v.freshObject) && typeof v.freshObject.x === "number") return { freshObject: { x: v.freshObject.x } };
   if (isJsonObject(v.freshRegion) && typeof v.freshRegion.x === "number") return { freshRegion: { x: v.freshRegion.x } };
+  if (isJsonObject(v.freshArrFields) && typeof v.freshArrFields.x === "number") return { freshArrFields: { x: v.freshArrFields.x } };
   if (isJsonObject(v.freshBuffer) && typeof v.freshBuffer.x === "number") return { freshBuffer: { x: v.freshBuffer.x } };
   if (isJsonObject(v.elementsWhen) && typeof v.elementsWhen.x === "number" && typeof v.elementsWhen.y === "number") {
     const value = decodeLiteral(v.elementsWhen.value), predicate = decodeElementKinds(v.elementsWhen.predicate);
@@ -1526,12 +1564,13 @@ export function decodeCallEffect(v: JsonRead): Modifies<{}, CallEffect | undefin
   }
   const pp = v.preservesPublic === true;
   const pr = v.publicResult === true;
+  const pph = v.preservesPublicHeap === true;
   if (v.spec !== undefined) {
     const spec = decodeEffectSpec(v.spec);
     if (spec === undefined) return undefined;
-    return effect({ normal, exceptional }, { promise, requires, pre, spec, preservesPublic: pp, publicResult: pr });
+    return effect({ normal, exceptional }, { promise, requires, pre, spec, preservesPublic: pp, publicResult: pr, preservesPublicHeap: pph });
   }
-  return effect({ normal, exceptional }, { promise, requires, pre, preservesPublic: pp, publicResult: pr });
+  return effect({ normal, exceptional }, { promise, requires, pre, preservesPublic: pp, publicResult: pr, preservesPublicHeap: pph });
 }
 /** One contract representation; every operand mapping must retain its effect. */
 type CallContract<Receiver, Arguments, L = number> = {

@@ -458,6 +458,9 @@ inductive OperationPostF (Seq : Type) where
   /-- The value at exit slot `x` is an array whose spine and every present
   element cell were allocated after the entry (`Footprints.FreshRegionAt`). -/
   | freshRegion (x : Nat)
+  /-- The value at exit slot `x` is a fresh object every own field of which
+  holds a fresh array region or an inert value (`Footprints.FreshArrFieldsAt`). -/
+  | freshArrFields (x : Nat)
   /-- The value at exit slot `x` is a typed-array view whose backing buffer
   was allocated after the entry (`Footprints.FreshBufferAt`). -/
   | freshBuffer (x : Nat)
@@ -509,6 +512,7 @@ def OperationPostF.Holds (s : TwoState) : OperationPost → Prop
   | .freshSpine x => FreshAt s.before.h.length (s.afterEnv x)
   | .freshObject x => FreshObjectAt s.before.h.length (s.afterEnv x)
   | .freshRegion x => FreshRegionAt s.before.h.length s.after.h (s.afterEnv x)
+  | .freshArrFields x => FreshArrFieldsAt s.before.h.length s.after.h (s.afterEnv x)
   | .freshBuffer x => FreshBufferAt s.before.h.length s.after.h (s.afterEnv x)
   | .elementsWhen x v y R => s.afterEnv x = v → CallEffects.ElemsAt R (s.afterEnv y) s.after.h
   | .spineExtends x => ∀ st v, spineOf (s.beforeEnv x) = some st → s.before.h[st]? = some v →

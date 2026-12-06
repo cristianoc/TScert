@@ -113,7 +113,7 @@ private theorem checkNode_of_walkEffectSpec {G : NormalGraph ι} {I : InstanceIm
     EffectSpecCheck.checkStartEntry g.table start g.confined = true ∧
     ∃ cl, claims[l]? = some cl ∧
       EffectSpecCheck.checkNode G I codes sums g.spec g.onThrow g.freshRegion g.table l
-        node cl st.stepK st.stepDeriv (fun _ => false) none pub inWidth ce (confOwned l) freshCodes useThrowOnly inTys (confOwnedArr l) g.freshObj = true := by
+        node cl st.stepK st.stepDeriv (fun _ => false) none pub inWidth ce (confOwned l) freshCodes useThrowOnly inTys (confOwnedArr l) g.freshObj g.freshArrFields = true := by
   simp only [SinglePass.checkWalkEffectSpec, Bool.and_eq_true] at h
   obtain ⟨⟨hwf, hstart⟩, hall⟩ := h
   have hlt : l < P.length := by
@@ -179,7 +179,8 @@ theorem effectSpecKept_of_walk {G : NormalGraph ι} {I : InstanceImageCheck G} {
       (fun l ρ h => EffectSpecCheck.SpecAtFull (reassign G η) c.freshCodes g.spec g.onThrow true W₀ g.table ε.env ε.heap l ρ h)
       (fun h' v => g.spec.Holds (CallEffects.WorldPreds.ofWorld W₀) ε.env ε.heap h' ∧
         (g.freshRegion = true → Footprints.FreshRegionAt ε.heap.length h' v) ∧
-        (g.freshObj = true → Footprints.FreshObjectAt ε.heap.length v))
+        (g.freshObj = true → Footprints.FreshObjectAt ε.heap.length v) ∧
+        (g.freshArrFields = true → Footprints.FreshArrFieldsAt ε.heap.length h' v))
       (fun h' => g.onThrow = true → g.spec.Holds (CallEffects.WorldPreds.ofWorld W₀) ε.env ε.heap h')
       ε.heap.length := by
   obtain ⟨hacc, hscope, hcodes, hsums, _⟩ := hp
@@ -230,11 +231,11 @@ theorem effectSpecKept_of_walk {G : NormalGraph ι} {I : InstanceImageCheck G} {
   have hchk_re : EffectSpecCheck.checkNode (reassign G η) (I'.reassign η) c.codes after.summaries.toList
       g.spec g.onThrow g.freshRegion g.table l na.node na.c na.st.stepK na.st.stepDeriv
       (fun _ => false) none (c.confinement.bind (·.modHolders)) c.inputs.length
-      g.confined (specConfOwned c.confinement l) c.freshCodes true c.inputs (specConfOwnedArr c.confinement l) g.freshObj = true := by
+      g.confined (specConfOwned c.confinement l) c.freshCodes true c.inputs (specConfOwnedArr c.confinement l) g.freshObj g.freshArrFields = true := by
     have hre := EffectSpecCheck.checkNode_reassign G η I' c.codes after.summaries.toList
       g.spec g.onThrow g.freshRegion g.table l na0.node na0.c na0.st.stepK na0.st.stepDeriv
       (fun _ => false) none (c.confinement.bind (·.modHolders)) c.inputs.length
-      g.confined (specConfOwned c.confinement l) c.freshCodes true c.inputs (specConfOwnedArr c.confinement l) g.freshObj
+      g.confined (specConfOwned c.confinement l) c.freshCodes true c.inputs (specConfOwnedArr c.confinement l) g.freshObj g.freshArrFields
     exact hre.trans hchk_l
   have hS : StateHolds (reassign G η) na.entry (r.w.implies l) (List.range c.inputs.length) ε ρ ε.heap.length s :=
     na.hentry ▸ hpass.2
@@ -284,6 +285,7 @@ whose assertion entails `passPreT` and `howned`, for both unframed and confined 
 theorem specd_of_walk {G : NormalGraph ι} {I : InstanceImageCheck G} {c : Target.RunCall G I}
     {after : Answered G} {admits : MixedAssignment ι → Prop}
     (publicEntry : Option (List Nat) := none)
+    (modClosureEntry : List Nat := [])
     (hpub_eq : publicEntry = c.confinement.bind (·.modHolders))
     (hp : RunPremises G I c after admits)
     (hfc : EffectSpecCheck.FreshCodesSound G c.freshCodes)
@@ -324,27 +326,30 @@ theorem specd_of_walk {G : NormalGraph ι} {I : InstanceImageCheck G} {c : Targe
       EnvOk (reassign G η) c.inputs ρ s.n s.W → HeapSeparation.Holds c.entrySeparation ρ →
       HeapKnowledge.IndexHolds ⟨ρ, s.h⟩ c.entryIndices ρ s.h →
       ModuleOwnership.PublicEntryHolds publicEntry c.inputs.length ρ s.W s.h →
+      (∀ i ∈ modClosureEntry, ModuleOwnership.ConfinedClosure s.h.length s.W (ρ i)) →
       pre η s.n s.W ⟨ρ, s.h⟩ s.h.length c.start ρ s.h.length s) :
-    ∀ sp onThrow freshRegion freshObj ce, Target.specOf c.effectSpec = some (sp, onThrow, freshRegion, freshObj, ce) →
+    ∀ sp onThrow freshRegion freshObj freshArrFields ce, Target.specOf c.effectSpec = some (sp, onThrow, freshRegion, freshObj, freshArrFields, ce) →
       ∀ E K, GraphCode.program E K = c.P → ∀ η, admits η → ∀ n W h L d comp,
       EntryHolds (reassign G η) c.inputs c.entrySeparation c.entryIndices (envOf L d) n W h →
       ModuleOwnership.PublicEntryHolds publicEntry c.inputs.length (envOf L d) W h →
       ce.HoldsAlways h W (envOf L d) →
+      (∀ i ∈ modClosureEntry, ModuleOwnership.ConfinedClosure h.length W (envOf L d i)) →
       RefsOk W (.goto E K c.start L d comp) →
       SafePostExc (excOf (reassign G η))
         (GoalHolds (reassign G η) c.goal (c.goal.argument (envOf L d)))
         (fun h' v => sp.Holds (CallEffects.WorldPreds.ofWorld W) (envOf L d) h h' ∧
           (freshRegion = true → Footprints.FreshRegionAt h.length h' v) ∧
-          (freshObj = true → Footprints.FreshObjectAt h.length v))
+          (freshObj = true → Footprints.FreshObjectAt h.length v) ∧
+          (freshArrFields = true → Footprints.FreshArrFieldsAt h.length h' v))
         (fun h' => onThrow = true → sp.Holds (CallEffects.WorldPreds.ofWorld W) (envOf L d) h h')
         n W h (.goto E K c.start L d comp) := by
-  intro sp onThrow freshRegion freshObj ce hsp E K hP η hη n W h L d comp he hpub hce hgo
+  intro sp onThrow freshRegion freshObj freshArrFields ce hsp E K hP η hη n W h L d comp he hpub hce hmcl hgo
   cases hes : c.effectSpec with
   | none => rw [hes] at hsp; cases hsp
   | some g =>
     rw [hes] at hsp
     simp only [Target.specOf, Option.map_some, Option.some.injEq, Prod.mk.injEq] at hsp
-    obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := hsp
+    obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ := hsp
     obtain ⟨hv, hs, hi, ha, ho⟩ := he
     have htb : ∀ node ∈ c.P, Confinement.TmRefsBelow h.length node.expression := by
       intro node hm
@@ -359,7 +364,7 @@ theorem specd_of_walk {G : NormalGraph ι} {I : InstanceImageCheck G} {c : Targe
     exact keeps_postExc (hP ▸ hnc) (adminClosed_wBelow (hac η W ⟨envOf L d, h⟩))
       (hP ▸ hkeep) (fun _ _ _ h' => h')
       n W h _ _ .goto ha ho (GraphCode.goto_refs hgo).1 (GraphCode.goto_refs hgo).2
-      (fun hq ha' ho' => ⟨hstart η hη (envOf L d) ⟨n, W, h, hq, ha', ho'⟩ hv hs hi hpub,
+      (fun hq ha' ho' => ⟨hstart η hη (envOf L d) ⟨n, W, h, hq, ha', ho'⟩ hv hs hi hpub hmcl,
         ⟨Nat.le_refl n, by rw [trunc_id]; exact WExt_refl W⟩⟩)
       (.inr ⟨EffectSpecCheck.specAt_start hstart_tbl hce, EffectSpecCheck.freshClosuresAt_start hstart_tbl⟩)
 

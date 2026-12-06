@@ -32,12 +32,15 @@ structure StandIn where
   name : String
   summary : SourceElaboration.ClassSummary := ⟨some .top, some .top⟩
   resultFootprint : Footprints.Closed := .top
+  resultPreservesPublicHeap : Bool := false
   returnAlias : Option Nat := none
   fresh : Bool := false
   freshRegion : Bool := false
   freshObj : Bool := false
+  freshArrFields : Bool := false
   poly : Option CallEffects.PolyEffect := none
   preservesPublic : Bool := false
+  preservesPublicHeap : Bool := false
   deriving DecidableEq
 
 /-- **A stand-in in today's effect format**: its summary's projection
@@ -58,8 +61,10 @@ throw bound (`ClassSummary.ofFormat`). -/
 def StandIn.ofFormat (name : String) (c : Footprints.Closed) (t : Bool) (r : Footprints.Closed := .top)
     (retAlias : Option Nat := none) (fresh : Bool := false) (freshRegion : Bool := false)
     (freshObj : Bool := false)
-    (poly : Option CallEffects.PolyEffect := none) (preservesPublic : Bool := false) : StandIn :=
-  ⟨name, SourceElaboration.ClassSummary.ofFormat c t, r, retAlias, fresh, freshRegion, freshObj, poly, preservesPublic⟩
+    (poly : Option CallEffects.PolyEffect := none) (preservesPublic : Bool := false)
+    (preservesPublicHeap : Bool := false) (resultPreservesPublicHeap : Bool := false)
+    (freshArrFields : Bool := false) : StandIn :=
+  ⟨name, SourceElaboration.ClassSummary.ofFormat c t, r, resultPreservesPublicHeap, retAlias, fresh, freshRegion, freshObj, freshArrFields, poly, preservesPublic, preservesPublicHeap⟩
 
 /-- The stand-ins of a file: for the file's functions and for its imports. -/
 structure StandIns where
@@ -193,11 +198,14 @@ visited. -/
 structure Established where
   summary : SourceElaboration.ClassSummary
   result : Closed
+  resultPreservesPublicHeap : Bool := false
   returnAlias : Option Nat := none
   fresh : Bool := false
   freshRegion : Bool := false
   freshObj : Bool := false
+  freshArrFields : Bool := false
   preservesPublic : Bool := false
+  preservesPublicHeap : Bool := false
   visits : Nat
 
 /-- The labels of a file's plans. -/
@@ -212,6 +220,7 @@ array spine (`VisitRecord.outFresh`). -/
 structure DirectRead where
   summary : Option SourceElaboration.ClassSummary
   result : Closed
+  resultPreservesPublicHeap : Bool := false
   returns : Bool
   returnAlias : Option Nat := none
   fresh : Bool := false
@@ -295,6 +304,7 @@ def directRead (G : NormalGraph ι) (nodes : Array Node) (claimed : Array (Point
     (records : Array SinglePass.VisitRecord) (paramCount : Nat) (receiverless eligible : Bool) : DirectRead := Id.run do
   let n := nodes.size
   let mut result : Closed := keepAll
+  let mut resultPph := true
   let mut returns := false
   let mut retAliases : Option (List Nat) := none
   let mut freshResult := true
@@ -309,10 +319,16 @@ def directRead (G : NormalGraph ι) (nodes : Array Node) (claimed : Array (Point
       let T := match node.expression with
         | .var j => (c.context[j]?).getD c.type
         | _ => c.type
-      result := join result (match PositiveRules.expand G T with
+      let expanded := PositiveRules.expand G T
+      result := join result (match expanded with
         | [.arrs L S] => if L.isEmpty && S.isEmpty then .top else
           ((L.map (·.effect)) ++ S.map (·.effect)).foldl (init := keepAll) fun acc e => join acc e.changeBound
         | _ => .top)
+      if resultPph then
+        resultPph := match expanded with
+          | [.arrs L S] => (!L.isEmpty || !S.isEmpty) &&
+            L.all (·.effect.preservesPublicHeap) && S.all (·.effect.preservesPublicHeap)
+          | _ => false
       if eligible && !(ExpressionEffects.emptyType G c.type || c.context.any (ExpressionEffects.emptyType G ·)) then
         let own := r.returnAliases.filter (· < paramCount)
         retAliases := match retAliases with
@@ -320,9 +336,15 @@ def directRead (G : NormalGraph ι) (nodes : Array Node) (claimed : Array (Point
           | some prev => some (prev.filter own.contains)
   let returnAlias := retAliases.bind fun qs => qs.head?.map fun q => if receiverless then q + 1 else q
   let locals := localsOf n (records.toList.map fun r => (r.label, unreturning G claimed r.label (localSummary r.certificate)))
-  return ⟨composeGraph nodes start locals, result, returns, returnAlias, returns && freshResult⟩
+  return ⟨composeGraph nodes start locals, result, returns && resultPph, returns, returnAlias, returns && freshResult⟩
 
 end
+
+/-- Cached direct walk state parameterized directly by `EquationStore.Frozen` so
+transport across `hF : g.F = f.F` is a single rewrite. -/
+abbrev DirectWalkCache (F : EquationStore.Frozen) :=
+  (SinglePass.WalkState (EquationStore.CheckedLabel F.equations F.primitive) (StoreView.graph F.store) × Nat) ×
+    (CodeEntry (EquationStore.CheckedLabel F.equations F.primitive) → Bool)
 
 /-- **A member's interface from its own steps**, given its plans and given
 lines settled with its footprint open (`settledInterface`) and, where its
@@ -339,13 +361,14 @@ establishes nothing of the member. A qualified or async body is `top` by
 the language (`passMember`, `RequestJson.asyncEffects`). -/
 def interface (f : FilePlans) (fuel : Nat) (i : Nat) («given» : Option (Std.HashMap String Json))
     (grades : Option (Array SinglePass.VisitRecord)) (visitsA : Nat)
-    (prep : Option (MemberPrep f.F) := none) : Option Established := Id.run do
+    (prep : Option (MemberPrep f.F) := none)
+    (cachedWalk : Option (DirectWalkCache f.F) := none) : Option Established := Id.run do
   let G : NormalGraph (Label f) := StoreView.graph f.F.store
   let I : PositiveCertificates.InstanceImageCheck G := StoreView.images f.F.store
   let answers : CertificateProducer.Answered G := {}
   let some (.ok plan) := f.plans[i]? | return none
   let .ok (.graph _ _ r) := plan.certify | return none
-  if r.qualification.isSome || r.async then return some ⟨⟨some .top, some .top⟩, .top, none, false, false, false, false, 0⟩
+  if r.qualification.isSome || r.async then return some ⟨⟨some .top, some .top⟩, .top, false, none, false, false, false, false, false, false, 0⟩
   let (paramCount, receiverless, aliasEligible) := match f.fr.units[i]? with
     | some (fn, tps, none) =>
       (fn.params.length, !r.receiver,
@@ -417,9 +440,12 @@ def interface (f : FilePlans) (fuel : Nat) (i : Nat) («given» : Option (Std.Ha
   -- (prepared once, where a walk needs it; `directWalk` memoizes `walk none`)
   let prepared := Thunk.mk prepared
   let directWalk := Thunk.mk fun _ =>
-    match prepared.get with
-    | none => none
-    | some (walk, codes) => some (walk none, codes)
+    match cachedWalk with
+    | some (sw, codes) => some (.ok sw, codes)
+    | none =>
+      match prepared.get with
+      | none => none
+      | some (walk, codes) => some (walk none, codes)
   let regionalWalk := Thunk.mk fun _ =>
     match prepared.get with
     | none => none
@@ -501,7 +527,7 @@ def interface (f : FilePlans) (fuel : Nat) (i : Nat) («given» : Option (Std.Ha
       match nodes[l]?, claimed[l]? with
       | some nd, some cl => !(nd.continuation matches .ret) || LocalConfinement.inertTy G cl.type
       | _, _ => true
-  let (freshRegion, freshObj) : Bool × Bool :=
+  let (freshRegion, freshObj, freshArrFields) : Bool × Bool × Bool :=
     if !retAllInert && r.regional.isNone && r.poly.isNone &&
         (r.effectSpec.isSome || r.stated.all (fun s => s.regions.isEmpty && s.spec.isNone)) then
       let (sp, ot, ce, pub, useTO) :
@@ -511,16 +537,18 @@ def interface (f : FilePlans) (fuel : Nat) (i : Nat) («given» : Option (Std.Ha
         | none => ({ entries := [], dflt := .any }, false, {}, none, false)
       let wantFR := r.effectSpec.isSome || fresh || r.fresh
       match directWalk.get with
-      | none => (false, false)
+      | none => (false, false, false)
       | some (res, codes) =>
         match res with
         | .ok (σ, reach) =>
-          if σ.walk.visited < reach then (false, false)
+          if σ.walk.visited < reach then (false, false, false)
           else
             let confOpt : Option LocalConfinement.Table :=
               if r.effectSpec.isSome then
-                let c := LocalConfinement.propose G r.program r.claims r.start r.publicEntry
-                  (forcePublic := r.publicEntry.isSome) (enableDirectPublic := true) (enableNoConfined := true) (escapedBase := true)
+                let c := (prep.bind (·.confinement)).getD <|
+                  LocalConfinement.propose G r.program r.claims r.start r.publicEntry
+                    (forcePublic := r.publicEntry.isSome) (enableDirectPublic := true) (enableNoConfined := true) (escapedBase := true)
+                    (modClosureEntry := r.confinedEntry.modClosure)
                 if (c.modHolders.isNone || c.modHolders == r.publicEntry) &&
                    SinglePass.checkWalkConfinement G (σ.answers.images I) codes σ.answers.summaries.toList
                      r.program r.claims r.start r.inputs.length c σ.walk then some c
@@ -536,53 +564,96 @@ def interface (f : FilePlans) (fuel : Nat) (i : Nat) («given» : Option (Std.Ha
               match σ.walk.labels[l]?, nodes[l]? with
               | some lw, some nd => lw.visited && (nd.continuation matches .ret)
               | _, _ => false
-            let (candFR, candFO) :=
-              if retNodes.isEmpty then (false, false)
+            let (candFR, candFO, candFAF) :=
+              if retNodes.isEmpty then (false, false, false)
               else
-                retNodes.foldl (init := (wantFR, true)) fun (cfr, cfo) l =>
-                  if !cfr && !cfo then (false, false)
+                retNodes.foldl (init := (wantFR, true, true)) fun (cfr, cfo, cfaf) l =>
+                  if !cfr && !cfo && !cfaf then (false, false, false)
                   else match nodes[l]?, claimed[l]? with
                   | some nd, some cl =>
                     let hint := EffectSpecCheck.classifyNode G false cl nd
                     let post := EffectSpecCheck.proposeStepHint G sp pub r.inputs.length ce (ownedFn l) [] r.inputs cl nd hint (tbl.at l) (ownedArrFn l)
-                    (cfr && post.freshArr.contains 0, cfo && post.freshObjExact.contains 0)
-                  | _, _ => (false, false)
-            if !candFR && !candFO then (false, false)
+                    (cfr && post.freshArr.contains 0, cfo && post.freshObjExact.contains 0, cfaf && post.freshArrFields.contains 0)
+                  | _, _ => (false, false, false)
+            if !candFR && !candFO && !candFAF then (false, false, false)
             else
-              let check (fr fo : Bool) : Bool :=
+              let check (fr fo faf : Bool) : Bool :=
                 let goal : EffectSpecCheck.Goal :=
-                  { spec := sp, onThrow := ot, freshRegion := fr, freshObj := fo, confined := ce, table := tbl }
+                  { spec := sp, onThrow := ot, freshRegion := fr, freshObj := fo, freshArrFields := faf, confined := ce, table := tbl }
                 SinglePass.checkWalkEffectSpec G (σ.answers.images I) codes σ.answers.summaries.toList
                   r.program r.claims r.start goal σ.walk (fun _ => none) pub r.inputs.length ce ownedFn [] useTO r.inputs ownedArrFn
-              if candFR && candFO && check true true then (true, true)
-              else (candFR && check true false, candFO && check false true)
-        | .error _ => (false, false)
-    else (false, false)
+              if check candFR candFO candFAF then (candFR, candFO, candFAF)
+              else (candFR && check true false false, candFO && check false true false, candFAF && check false false true)
+        | .error _ => (false, false, false)
+    else (false, false, false)
   let needsPreservesPublic : Bool :=
     match r.effectSpec with
     | some (sp, _) => !sp.isModStateOnly || !retAllInert
-    | none => !retAllInert && (S.normal == some keepAll || r.stated.any (·.closed == keepAll))
-  let preservesPublic : Bool :=
+    | none => r.regional.isSome || (!retAllInert && (S.normal == some keepAll || r.stated.any (·.closed == keepAll))) || (retAllInert && S.normal != some keepAll)
+  let (preservesPublic, preservesPublicHeap) : Bool × Bool :=
     if needsPreservesPublic && !r.async && r.poly.isNone && r.qualification.isNone then
       let np := r.inputs.length - r.siblings.length
-      let pubForNc : Option (List Nat) := r.publicEntry <|> (if r.effectSpec.isNone then some r.confinedEntry.allSlots else none)
-      if LocalConfinement.proposePreservesPublicOk G r.program r.claims r.start np pubForNc r.confinedEntry.modOwned then
-        match validWalk.get with
-        | none => false
-        | some ((σ, _), codes, _) =>
-          let conf := LocalConfinement.propose G r.program r.claims r.start pubForNc
-            (forcePublic := r.effectSpec.isSome && r.publicEntry.isSome)
-            (enableDirectPublic := true) (enableNoConfined := true)
-            (preservesPublicParams := some np)
-            (modConfinedEntry := r.confinedEntry.modOwned) (escapedBase := true)
-          (conf.modHolders.isNone || conf.modHolders == pubForNc) &&
-          SinglePass.checkWalkConfinement G (σ.answers.images I) codes σ.answers.summaries.toList
-            r.program r.claims r.start r.inputs.length conf σ.walk &&
-          SinglePass.checkStartDirectPublic r.inputs.length r.start conf &&
-          SinglePass.checkStartNoConfined r.inputs.length r.start conf
-      else false
-    else false
-  return some ⟨S, if read.returns then read.result else .top, read.returnAlias, fresh, freshRegion, freshObj, preservesPublic, visits + visitsB⟩
+      let pubForNc : Option (List Nat) := r.publicEntry <|> some r.confinedEntry.allSlots
+      let tryMode (p : Nat × Bool) (pub : Option (List Nat)) : Bool :=
+        let mclos := r.confinedEntry.modClosure
+        if LocalConfinement.proposePreservesPublicOk G r.program r.claims r.start p.1 pub r.confinedEntry.modOwned p.2 np r.confinedEntry.modCells mclos then
+          match validWalk.get with
+          | none => false
+          | some ((σ, _), codes, _) =>
+            let mc := SourceClaimJson.preferredModConfined G r.program r.claims r.start pub (some p) r.confinedEntry.modOwned np
+            let conf := LocalConfinement.propose G r.program r.claims r.start pub
+              (forcePublic := r.effectSpec.isSome && r.publicEntry.isSome)
+              (enableDirectPublic := true) (enableNoConfined := true)
+              (preservesPublicParams := some p)
+              (modConfinedEntry := mc)
+              (escapedBase := true) (skipParams := np) (skipAllocs := true)
+              (modCellsEntry := if mc.isEmpty then [] else r.confinedEntry.modCells)
+              (modClosureEntry := mclos)
+            (conf.modHolders.isNone || conf.modHolders == pub) &&
+            SinglePass.checkWalkConfinement G (σ.answers.images I) codes σ.answers.summaries.toList
+              r.program r.claims r.start r.inputs.length conf σ.walk &&
+            SinglePass.checkStartDirectPublic r.inputs.length r.start conf &&
+            SinglePass.checkStartNoConfined r.inputs.length r.start conf
+        else false
+      let onlyPph := r.effectSpec.isNone && retAllInert && r.regional.isNone
+      if !onlyPph && tryMode (0, true) pubForNc then (true, true)
+      else if !onlyPph && tryMode (np, true) pubForNc then (true, false)
+      else if tryMode (0, false) r.publicEntry then (false, true)
+      else (false, false)
+    else (false, false)
+  let resultPreservesPublicHeap : Bool :=
+    if !read.returns || r.async then false
+    else if read.resultPreservesPublicHeap then true
+    else if r.codes.isEmpty then false
+    else
+      let canRetPph := match f.fr.units[i]? with
+        | some (fn, _, none) => (resultWithFootprint f.fr.d.types fn.ret .top true).isOk
+        | _ => false
+      if !canRetPph then false
+      else
+        let eligibleCodes := r.codes.zipIdx.filter fun (q, _) => q.entry.spine.isNone && !q.async
+        !eligibleCodes.isEmpty && eligibleCodes.all fun (q, ci) =>
+          let rq := q.asRequest r.toRequest
+          if !LocalConfinement.proposePreservesPublicOk G rq.program rq.claims rq.start 0 none [] false 0 [] then false
+          else
+            let cf := LocalConfinement.propose G rq.program rq.claims rq.start none
+              (enableNoConfined := true) (preservesPublicParams := some (0, false)) (skipAllocs := true)
+            if !(cf.modHolders.isNone && cf.preservesPublicParams == some (0, false) &&
+                 cf.modConfinedEntry.isEmpty && cf.modCellsEntry.isEmpty && cf.modClosureEntry.isEmpty) then false
+            else
+              let hints := (r.codeHints[ci]?).getD {}
+              let vocabBase := CertificateProducer.vocabularyBase G r.searchLabels
+              let codePool := CertificateProducer.vocabularyFrom vocabBase rq.claims rq.inputs
+              let codeGiven : GivenHeads _ := codeGivenAt (f.fr.unitId i) given rq.program.length ci
+              let prevTable := (r.codes.take ci).map (·.entry)
+              let knownEv := (prep.map fun p => p.e ++ p.rendered).getD []
+              let (o, _, _, _) := SinglePass.run G I codePool fuel rq.program rq.claims rq.start rq.inputs
+                q.entry.goal hints.requirements hints.cuts hints.candidates rq.entryIndices [] knownEv
+                (GraphCode.admits prevTable) r.aliases .ordinary answers #[] 1000000000
+                (ProgramTyping.codeBound q.entry) codeGiven.implies codeGiven.args
+                (framed := cf.framedFull) (confinement := some cf)
+              o.asRefusal matches .accepted
+  return some ⟨S, if read.returns then read.result else .top, resultPreservesPublicHeap, read.returnAlias, fresh, freshRegion, freshObj, freshArrFields, preservesPublic, preservesPublicHeap, visits + visitsB⟩
 
 /-- A plan's request at `top` with no throw bound: its walk unbounded. -/
 def openAt (f : FilePlans) (i : Nat) : FilePlans :=
@@ -593,7 +664,7 @@ def openAt (f : FilePlans) (i : Nat) : FilePlans :=
 (`passMember`'s `bounded`): no fresh result stated. -/
 def openUnbounded (f : FilePlans) (i : Nat) : Bool :=
   match f.plans[i]? with
-  | some (.ok (.graph _ _ r)) => !r.fresh && !r.freshRegion && !r.freshObj && !r.preservesPublic && r.regional.isNone && r.effectSpec.isNone && r.poly.isNone
+  | some (.ok (.graph _ _ r)) => !r.fresh && !r.freshRegion && !r.freshObj && !r.freshArrFields && !r.preservesPublic && !r.preservesPublicHeap && r.regional.isNone && r.effectSpec.isNone && r.poly.isNone
   | _ => false
 
 /-- The implications listed in `given` for unit `u`, as `(label, test, target)`. -/
@@ -633,6 +704,94 @@ private def settledDropsOf (orig settled : FilePlans) (origGiven settledGiven : 
   let settledImps := implicationsIn settledGiven u
   let implDrops := (implicationsIn origGiven u).filter (!settledImps.contains ·)
   (candDrops, implDrops)
+
+/-- Fast proposal-only direct walk reusing `prep`, returning both the settling
+refusal/grades and the accepted `SinglePass.WalkState` so `interface` never
+re-walks an already-accepted direct run (e.g. for `freshObj`/`preservesPublic`). -/
+private def runDirectPreparedForProposal (g : FilePlans) (fuel i : Nat)
+    (gv : Option (Std.HashMap String Json)) (prep : MemberPrep g.F) :
+    Option (Option (String × Option (Nat × List HeapKnowledge.Candidate)) ×
+      Option (Option (Array SinglePass.VisitRecord × Nat)) ×
+      Option (DirectWalkCache g.F)) :=
+  match g.plans[i]? with
+  | some (.ok (.graph _ _ r)) =>
+    if r.regional.isSome || r.poly.isSome || r.qualification.isSome ||
+        r.footprint != .top || r.onThrow || r.fresh || r.freshRegion || r.freshObj || r.freshArrFields ||
+        r.preservesPublic || r.preservesPublicHeap then none
+    else if !(RequestJson.asyncEffects r.async r.footprint && (!r.async || !r.fresh) &&
+        RequestJson.statedWithin r.async r.footprint r.onThrow r.fresh r.stated) then none
+    else if anyCodeFailed prep.codeRuns then none
+    else
+      let G := StoreView.graph g.F.store
+      let I := StoreView.images g.F.store
+      let line := gv.bind fun m => m.get? (g.fr.unitId i)
+      let main : GivenHeads _ := match line with
+        | some l => match (l.getObjVal? "graph").bind (GivenHeads.fromJson r.program.length) with
+          | Except.ok gh => gh
+          | Except.error _ => {}
+        | none => {}
+      let codes := GraphCode.admits prep.table
+      let fr := (prep.confinement.map (·.framedFull)).getD []
+      let specG := buildSpecGoal G r (confOwnedOf prep.confinement) prep.freshCodes true (confOwnedArrOf prep.confinement)
+      let runOne (frUse : List (Nat × List Confinement.FrameSpec)) (confUse : Option LocalConfinement.Table) :=
+        match SinglePass.runWalk G I prep.pool fuel r.program r.claims r.start r.inputs r.goal r.assertions r.cuts r.candidates
+            r.entryIndices [] (prep.e ++ prep.rendered) codes r.aliases .ordinary prep.freshAnswers #[] 1000000000 none
+            main.implies main.args r.ensures main.inputs r.entrySeparation none false false none true frUse prep.givenFresh false with
+        | .error stop => (stop.outcome.outcome, stop.counts, stop.answers, none)
+        | .ok (σ, reachable) =>
+          let counts := { σ.counts with reached := reachable, grades := σ.walk.visits }
+          let out : SinglePass.Outcome _ := match confUse with
+            | none => σ.walk.outcome reachable
+            | some conf =>
+                if frUse == SinglePass.combinedFramed conf none &&
+                   SinglePass.checkWalkConfinement G (σ.answers.images I) codes σ.answers.summaries.toList
+                     r.program r.claims r.start r.inputs.length conf σ.walk &&
+                   SinglePass.checkStartDirectPublic r.inputs.length r.start conf &&
+                   SinglePass.checkStartNoConfined r.inputs.length r.start conf then
+                  σ.walk.outcome reachable
+                else .refused "local confinement"
+          let out : SinglePass.Outcome _ := match out, specG with
+            | .accepted, some sg =>
+                let specPub := confUse.bind (·.modHolders)
+                let specOwned : Nat → List Nat := match confUse with
+                  | some conf => fun l => if conf.framedNodes.contains l then (conf.at l).owned else []
+                  | none => fun _ => []
+                let specOwnedArr := SinglePass.specConfOwnedArr confUse
+                if SinglePass.checkWalkEffectSpec G (σ.answers.images I) codes σ.answers.summaries.toList
+                    r.program r.claims r.start sg σ.walk (fun _ => none) specPub r.inputs.length sg.confined
+                    specOwned prep.freshCodes true r.inputs specOwnedArr then .accepted
+                else .refused "effect spec"
+            | o, _ => o
+          (out, counts, σ.answers, some (σ, reachable))
+      let (o, counts, after, walkOpt) := match prep.confinement with
+        | some conf =>
+          let res@(o1, _, _, _) := runOne fr (some conf)
+          match o1 with
+          | .refused "local confinement" none none => runOne [] none
+          | _ => res
+        | none => runOne [] none
+      let oFinal : SinglePass.Outcome _ := match o.asRefusal with
+        | .accepted =>
+          if !summariesChecked r after.summaries.toList then .refused "a read summary"
+          else if !(ExpressionClaims.checkAllResult (RequestJson.graph r.toRequest) (StoreView.images r.types)
+              (StoreView.valid r.types) r.obligations prep.e codes after.summaries.toList).accepted then
+            .refused "an expression claim"
+          else .accepted
+        | other => other
+      let why := match oFinal with
+        | .refused w lacks _ => some (w, lacks)
+        | _ => none
+      let walked : Option (Option (Array SinglePass.VisitRecord × Nat)) :=
+        match o.asRefusal with
+        | .accepted =>
+          if counts.grades.isEmpty then none
+          else some (some (counts.grades, counts.visited))
+        | _ => some none
+      let reused := match o.asRefusal, walkOpt with
+        | .accepted, some sw => some (sw, codes)
+        | _, _ => none
+      some (why, walked, reused)
+  | _ => none
 
 /-- Member `i`'s plans and given lines settled with its footprint open, as
 `passGroupMode8` settles them (`inferredSettle`'s runs and next states),
@@ -677,7 +836,14 @@ def settledInterface (f : FilePlans) (fuel : Nat) (i : Nat) : Option Established
   | some prep =>
     let s := settleInferred
       (fun (g : { h : FilePlans // h.F = f.F }) gv => SinglePass.work "propose: settling run" (f.fr.workItem i) fun _ =>
-        readRun g.1 (g.1.passMemberGraphPrepared fuel i gv false true (g.2.symm ▸ prep)))
+        let pG : MemberPrep g.1.F := g.2.symm ▸ prep
+        match runDirectPreparedForProposal g.1 fuel i gv pG with
+        | some (why, walked, reused) =>
+            let reusedF : Option (DirectWalkCache f.F) := g.2 ▸ reused
+            (why, walked, reusedF)
+        | none =>
+            let (why, walked) := readRun g.1 (g.1.passMemberGraphPrepared fuel i gv false true pG)
+            (why, walked, (none : Option (DirectWalkCache f.F))))
       (fun res => res.1)
       (fun runs (g : { h : FilePlans // h.F = f.F }) gv w =>
         (g.1.inferredNextAllPrepared f given prep g.2 fuel false [] gv i w (runs % 2 == 0)).map fun
@@ -685,15 +851,16 @@ def settledInterface (f : FilePlans) (fuel : Nat) (i : Nat) : Option Established
       (4 * heads + 3) ⟨f, rfl⟩ given [] 0 0
     let drops := settledDropsOf f s.state.1 given s.given i
     let prepLast : MemberPrep s.state.1.F := s.state.2.symm ▸ prep
+    let cachedWalkLast : Option (DirectWalkCache s.state.1.F) := s.state.2.symm ▸ s.last.2.2
     let est := SinglePass.work "propose: member interface" (f.fr.workItem i) fun _ =>
-      match s.last.2 with
+      match s.last.2.1 with
       | some none =>
         let tryReg : Bool := match s.state.1.plans[i]? with
           | some (.ok (.graph _ _ r)) => r.stated.any (·.closed == keepAll)
           | _ => false
-        if tryReg then interface s.state.1 fuel i s.given none 0 (some prepLast) else none
-      | some (some (gs, v)) => interface s.state.1 fuel i s.given (some gs) v (some prepLast)
-      | none => interface s.state.1 fuel i s.given none 0 (some prepLast)
+        if tryReg then interface s.state.1 fuel i s.given none 0 (some prepLast) cachedWalkLast else none
+      | some (some (gs, v)) => interface s.state.1 fuel i s.given (some gs) v (some prepLast) cachedWalkLast
+      | none => interface s.state.1 fuel i s.given none 0 (some prepLast) cachedWalkLast
     (est, drops)
   | none =>
     let s := settleInferred
@@ -883,7 +1050,6 @@ function's footprint keep/keep. -/
   -- facts across recursive calls when their bodies actually preserve them.
   let canReturnFn := (resultWithFootprint fr.d.types f.ret keepAll).isOk
   let hasRegions := f.stated.any fun s => !s.regions.isEmpty || s.spec.isSome
-  let hasSpec := f.stated.any (·.spec.isSome)
   let wantsFresh := f.stated.any (·.fresh)
   let inferRecursive (limit : Option SourceElaboration.ClassSummary) :
       StateM (RoundState σ) (Option Established × SettledDrops) := do
@@ -956,17 +1122,16 @@ function's footprint keep/keep. -/
     return (none, ([], []))
   let infer : StateM (RoundState σ) (Option Established × SettledDrops) := do
     if let some S := written f then
-      if (hasRegions && !hasSpec) && !canReturnFn && !wantsFresh then
-        pure (some { summary := S, result := .top, visits := 0 }, ([], []))
-      else if S.normal == some keepAll || hasRegions then do
+      if S.normal == some keepAll || hasRegions then do
         let (got, drops) ← establish (some { name := f.name, summary := S })
-        return (got.map fun got => { got with summary := S }, drops)
+        let hasSpec := f.stated.any (·.spec.isSome)
+        return (got.map fun got => if hasSpec && tighterWithin got.summary S then got else { got with summary := S }, drops)
       else do
         let (got, drops) ← if (fr.mentions i).contains f.name then inferRecursive (some S) else establish none
         match got with
         | some got =>
           if tighterWithin got.summary S then return (some got, drops)
-          else if !canReturnFn && !wantsFresh && !got.freshRegion && !got.freshObj && !got.preservesPublic then return (some { summary := S, result := .top, visits := 0 }, ([], []))
+          else if !canReturnFn && !wantsFresh && !got.freshRegion && !got.freshObj && !got.freshArrFields && !got.preservesPublic && !got.preservesPublicHeap && !got.resultPreservesPublicHeap then return (some { summary := S, result := .top, visits := 0 }, ([], []))
           else
             let (gotS, dropsS) ← establish (some { name := f.name, summary := S })
             return (gotS.map fun g => { g with summary := S }, dropsS)
@@ -981,9 +1146,11 @@ function's footprint keep/keep. -/
   return (r.map fun got =>
     let R := if force.contains "results" then keepAll else got.result
     let R := if (resultWithFootprint fr.d.types f.ret R).isOk then R else .top
-    { name := f.name, summary := got.summary, resultFootprint := R, returnAlias := got.returnAlias,
-      fresh := got.fresh, freshRegion := got.freshRegion, freshObj := got.freshObj,
-      preservesPublic := got.preservesPublic },
+    let Rpph := got.resultPreservesPublicHeap && (resultWithFootprint fr.d.types f.ret R true).isOk
+    { name := f.name, summary := got.summary, resultFootprint := R, resultPreservesPublicHeap := Rpph,
+      returnAlias := got.returnAlias,
+      fresh := got.fresh, freshRegion := got.freshRegion, freshObj := got.freshObj, freshArrFields := got.freshArrFields,
+      preservesPublic := got.preservesPublic, preservesPublicHeap := got.preservesPublicHeap },
     drops)
 
 /-- Postorder over a finite graph with at most `size` vertices and
@@ -1071,9 +1238,11 @@ established summary is within its assumption (`ClassSummary.within`). -/
   let toStandIn (g : Fragment.Fn) (summary : SourceElaboration.ClassSummary) (got : Established) : StandIn :=
     let R := if force.contains "results" then keepAll else got.result
     let R := if (resultWithFootprint fr.d.types g.ret R).isOk then R else .top
-    { name := g.name, summary, resultFootprint := R, returnAlias := got.returnAlias,
-      fresh := got.fresh, freshRegion := got.freshRegion, freshObj := got.freshObj,
-      preservesPublic := got.preservesPublic }
+    let Rpph := got.resultPreservesPublicHeap && (resultWithFootprint fr.d.types g.ret R true).isOk
+    { name := g.name, summary, resultFootprint := R, resultPreservesPublicHeap := Rpph,
+      returnAlias := got.returnAlias,
+      fresh := got.fresh, freshRegion := got.freshRegion, freshObj := got.freshObj, freshArrFields := got.freshArrFields,
+      preservesPublic := got.preservesPublic, preservesPublicHeap := got.preservesPublicHeap }
   let fixed : List (Nat × Fragment.Fn × SourceElaboration.ClassSummary) := members.filterMap fun (j, g) =>
     (written g).map (j, g, ·)
   let unwritten : List (Nat × Fragment.Fn) := members.filter fun (_, g) => (written g).isNone

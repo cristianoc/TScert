@@ -562,13 +562,15 @@ def Effect.covers (a b : Effect) : Bool :=
   a.schema.covers b.schema && a.specCovers b && a.promise == b.promise &&
     requiresCovers a.requires b.requires && preCovers a.pre b.pre && a.poly == b.poly &&
     (!b.preservesClosedPublic || a.preservesClosedPublic) &&
-    (!b.publicResult || a.publicResult)
+    (!b.publicResult || a.publicResult) &&
+    (!b.preservesClosedPublicHeap || a.preservesClosedPublicHeap) &&
+    (!b.plainNewPush || a.plainNewPush)
 
 theorem Effect.covers_sound {a b : Effect} (h : a.covers b = true) : a.Covers b := by
   simp only [Effect.covers, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true'] at h
-  obtain ⟨⟨⟨⟨⟨⟨⟨hx, hsp⟩, hp⟩, hrq⟩, hpre⟩, hpoly⟩, hpcp⟩, hpr⟩ := h
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨hx, hsp⟩, hp⟩, hrq⟩, hpre⟩, hpoly⟩, hpcp⟩, hpr⟩, hpch⟩, hpnp⟩ := h
   simp only [beq_iff_eq] at hp hpoly
-  refine ⟨fun c r args s s' v hr ha => ⟨Exits.covers_entails hx c r args s s' v hr ha.1, fun hc => ?_, fun hc hb => ?_, fun hc hb => ?_⟩,
+  refine ⟨fun c r args s s' v hr ha => ⟨Exits.covers_entails hx c r args s s' v hr ha.1, fun hc => ?_, fun hc hb => ?_, fun hc hb => ?_, fun hc hb => ?_, fun hc hb => ?_⟩,
     fun R args k W u hu => by simpa [Effect.result, Effect.promised, hp] using hu,
     fun r args heap hq => requiresCovers_sound hrq hpre hq, hpoly⟩
   · subst hc
@@ -580,7 +582,15 @@ theorem Effect.covers_sound {a b : Effect} (h : a.covers b = true) : a.Covers b 
   · subst hc
     rcases hpr with hbf | hat
     · rw [hbf] at hb; cases hb
-    · exact ha.2.2.2 rfl hat
+    · exact ha.2.2.2.1 rfl hat
+  · subst hc
+    rcases hpch with hbf | hat
+    · rw [hbf] at hb; cases hb
+    · exact ha.2.2.2.2.1 rfl hat
+  · subst hc
+    rcases hpnp with hbf | hat
+    · rw [hbf] at hb; cases hb
+    · exact ha.2.2.2.2.2 rfl hat
 
 /-- Whether binding `n` actuals of a signature keeps what it guarantees and
 the bound signature covers `b`. -/
@@ -987,7 +997,9 @@ def Effect.meetCovers (a b q : Effect) : Bool :=
   a.promise == q.promise &&
     requiresCovers a.requires q.requires && preCovers a.pre q.pre &&
     (!q.preservesClosedPublic || a.preservesClosedPublic) &&
-    (!q.publicResult || a.publicResult) && q.poly.isNone
+    (!q.publicResult || a.publicResult) &&
+    (!q.preservesClosedPublicHeap || a.preservesClosedPublicHeap) &&
+    (!q.plainNewPush || a.plainNewPush) && q.poly.isNone
 
 /-- **Combining two signatures of one value**: both guarantees at one exit
 (`PromiseWith.conj`) are the conjunction of their schemas
@@ -1002,7 +1014,7 @@ theorem PromiseWith.combine {effect other target Acc Rc B C D k W v} {cbSig cbSi
     PromiseWith Ξ target Acc Rc D k W v cbSig'' := by
   simp only [Effect.meetCovers, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true',
     beq_iff_eq, Option.isNone_iff_eq_none] at hm
-  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hind, hca⟩, hcb⟩, hcov⟩, hsp⟩, hp⟩, hrq⟩, hpre⟩, hpcp⟩, hpr⟩, hqt⟩ := hm
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hind, hca⟩, hcb⟩, hcov⟩, hsp⟩, hp⟩, hrq⟩, hpre⟩, hpcp⟩, hpr⟩, hpch⟩, hpnp⟩, hqt⟩ := hm
   simp only [PromiseWith, hqt]
   intro j hj U hx hu heap hh hvr r hrv hr hrr args hv har ha hq
   obtain ⟨res, hi, hsafe⟩ :=
@@ -1017,9 +1029,9 @@ theorem PromiseWith.combine {effect other target Acc Rc B C D k W v} {cbSig cbSi
   have hmeet := @Exits.exitPost_meet _ _ hca hcb
   refine SafePostExcV.weaken
     (fun _ _ _ _ hp h1 h2 h3 h4 h5 h6 => ⟨hent _ _ _ _ _ _ (callEnv_rootsOk hrr har)
-      (hmeet.mpr ⟨(hp.1 h1 h2 h3 h4 h5 h6).1, (hp.2 h1 h2 h3 h4 h5 h6).1⟩), fun _ => ?_, fun _ htp => ?_, fun _ htr => ?_⟩)
+      (hmeet.mpr ⟨(hp.1 h1 h2 h3 h4 h5 h6).1, (hp.2 h1 h2 h3 h4 h5 h6).1⟩), fun _ => ?_, fun _ htp => ?_, fun _ htr => ?_, fun _ htch => ?_, fun _ htpn => ?_⟩)
     (fun _ _ _ _ hp h1 h2 h3 h4 h5 h6 => ⟨hent _ _ _ _ _ _ (callEnv_rootsOk hrr har)
-      (hmeet.mpr ⟨(hp.1 h1 h2 h3 h4 h5 h6).1, (hp.2 h1 h2 h3 h4 h5 h6).1⟩), (fun hc => by cases hc), (fun hc => by cases hc), (fun hc => by cases hc)⟩)
+      (hmeet.mpr ⟨(hp.1 h1 h2 h3 h4 h5 h6).1, (hp.2 h1 h2 h3 h4 h5 h6).1⟩), (fun hc => by cases hc), (fun hc => by cases hc), (fun hc => by cases hc), (fun hc => by cases hc), (fun hc => by cases hc)⟩)
     hsafe
   · rcases hsp with hspA | hspB
     · exact Effect.specCovers_sound hspA (callEnv_rootsOk hrr har) (hp.1 h1 h2 h3 h4 h5 h6)
@@ -1029,7 +1041,13 @@ theorem PromiseWith.combine {effect other target Acc Rc B C D k W v} {cbSig cbSi
     · exact (hp.1 h1 h2 h3 h4 h5 h6).2.2.1 rfl hea
   · rcases hpr with htf | hea
     · rw [htf] at htr; cases htr
-    · exact (hp.1 h1 h2 h3 h4 h5 h6).2.2.2 rfl hea
+    · exact (hp.1 h1 h2 h3 h4 h5 h6).2.2.2.1 rfl hea
+  · rcases hpch with htf | hea
+    · rw [htf] at htch; cases htch
+    · exact (hp.1 h1 h2 h3 h4 h5 h6).2.2.2.2.1 rfl hea
+  · rcases hpnp with htf | hea
+    · rw [htf] at htpn; cases htpn
+    · exact (hp.1 h1 h2 h3 h4 h5 h6).2.2.2.2.2 rfl hea
 
 /-- Binding saves a receiver and argument prefix, then forwards without
 changing the heap. This generic rule covers fixed and variadic signatures;
@@ -1106,7 +1124,11 @@ theorem PromiseWith.bound {effect : Effect} {Acc Rest : ArgFam} {Rt R Rc : Fam}
         exact ⟨Exits.exitPost_entry (s := s0) (Effect.drop_arenaFree _ effect c) ⟨Nat.le_succ _, WExt_refl _⟩ rfl hdrop.1,
           (fun _ _ hsp => by simp [Effect.drop] at hsp),
           (fun _ hpcp => by rw [Effect.drop_preservesClosedPublic] at hpcp; cases hpcp),
-          fun _ hpr => by simp [Effect.drop] at hpr⟩
+          (fun _ hpr => by simp [Effect.drop] at hpr),
+          (fun _ hpch => by simp [Effect.drop, Effect.preservesClosedPublicHeap] at hpch),
+          fun _ hpnp => by
+            have hf := Effect.plainNewPush_false_of_preservesClosedPublic (Effect.drop_preservesClosedPublic pre.length effect)
+            rw [hf] at hpnp; cases hpnp⟩
       exact SafePostExcV.weaken (back .normal) (back .exceptional) hsafe
 
 /-- **A call at a signature's exits from the invocation's entry** (the

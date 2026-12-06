@@ -46,10 +46,10 @@ theorem GraphGuarantee.toTarget {G : NormalGraph ι} {admits : MixedAssignment �
     {idx : List HeapKnowledge.IndexAtom} {assertions : List (Nat × HeapKnowledge.Knowledge)}
     {bound : Option RunBound} {ensures : List HeapKnowledge.IndexFact}
     {regional : Option (Footprints.Closed × List Footprints.ArgumentSpineRegion × Bool)}
-    {effectSpec : Option (CallEffects.EffectSpec × Bool × Bool × Bool × EffectSpecCheck.ConfinedEntry)}
+    {effectSpec : Option (CallEffects.EffectSpec × Bool × Bool × Bool × Bool × EffectSpecCheck.ConfinedEntry)}
     (hsrc : P.all (fun node => ObjectCoherence.sourceTerm node.expression) = true)
     (g : GraphGuarantee G admits P start goal inputs sep idx assertions bound ensures regional)
-    (hspec : ∀ sp onThrow freshRegion freshObj ce, effectSpec = some (sp, onThrow, freshRegion, freshObj, ce) →
+    (hspec : ∀ sp onThrow freshRegion freshObj freshArrFields ce, effectSpec = some (sp, onThrow, freshRegion, freshObj, freshArrFields, ce) →
       ∀ E K, GraphCode.program E K = P → ∀ η, admits η → ∀ n W h L d comp,
       EntryHolds (reassign G η) inputs sep idx (envOf L d) n W h →
       ModuleOwnership.PublicEntryHolds none inputs.length (envOf L d) W h →
@@ -59,19 +59,21 @@ theorem GraphGuarantee.toTarget {G : NormalGraph ι} {admits : MixedAssignment �
         (GoalHolds (reassign G η) goal (goal.argument (envOf L d)))
         (fun h' v => sp.Holds (CallEffects.WorldPreds.ofWorld W) (envOf L d) h h' ∧
           (freshRegion = true → Footprints.FreshRegionAt h.length h' v) ∧
-          (freshObj = true → Footprints.FreshObjectAt h.length v))
+          (freshObj = true → Footprints.FreshObjectAt h.length v) ∧
+          (freshArrFields = true → Footprints.FreshArrFieldsAt h.length h' v))
         (fun h' => onThrow = true → sp.Holds (CallEffects.WorldPreds.ofWorld W) (envOf L d) h h')
         n W h (.goto E K start L d comp)) :
     Target.GraphGuarantee G admits P start goal inputs sep idx assertions bound ensures regional effectSpec none none where
   source := hsrc
-  safe η hη n W h ρ he _ hPn hρ := g.safe η hη n W h ρ he hPn hρ
-  bounded Φ Ψ fresh hb E K hP η hη n W h L d comp he _ hgo hv hd := g.bounded Φ Ψ fresh hb E K hP η hη n W h L d comp he hgo hv hd
-  ensured hne E K hP η hη n W h L d comp he _ hgo := g.ensured hne E K hP η hη n W h L d comp he hgo
-  regionally Φ regions exc hr E K hP η hη n W h L d comp he _ hgo := g.regionally Φ regions exc hr E K hP η hη n W h L d comp he hgo
-  specd := hspec
-  asserted η hη n W h ρ he _ hPn hρ l k hl j h' ρ' hj hr := g.asserted η hη n W h ρ he hPn hρ l k hl j h' ρ' hj
+  safe η hη n W h ρ he _ _ hPn hρ := g.safe η hη n W h ρ he hPn hρ
+  bounded Φ Ψ fresh hb E K hP η hη n W h L d comp he _ _ hgo hv hd := g.bounded Φ Ψ fresh hb E K hP η hη n W h L d comp he hgo hv hd
+  ensured hne E K hP η hη n W h L d comp he _ _ hgo := g.ensured hne E K hP η hη n W h L d comp he hgo
+  regionally Φ regions exc hr E K hP η hη n W h L d comp he _ _ hgo := g.regionally Φ regions exc hr E K hP η hη n W h L d comp he hgo
+  specd sp onThrow freshRegion freshObj freshArrFields ce hs E K hP η hη n W h L d comp he hpub hce _ hgo :=
+    hspec sp onThrow freshRegion freshObj freshArrFields ce hs E K hP η hη n W h L d comp he hpub hce hgo
+  asserted η hη n W h ρ he _ _ hPn hρ l k hl j h' ρ' hj hr := g.asserted η hη n W h ρ he hPn hρ l k hl j h' ρ' hj
     (transitions_of_reachesIn hr)
-  preservesPub _ h := by cases h
+  preservesPub _ _ h := by cases h
 
 /-- **A checker's scope gives the checker at each admitted assignment**:
 the ordinary checker at every assignment (`passCheckerReassign_ordinary`);

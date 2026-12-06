@@ -818,14 +818,14 @@ def ConfinedNested {k : Nat} (m₀ : Nat) (W : WorldT k) (v : Val) : Prop :=
 /-- A confined module-private factory closure (such as `lazyRegExp`):
 its own fields are `ConfinedOrFresh m₀ W`, and invoking it in any heap
 extending `m₀` yields a `ConfinedOrFresh m₀ W` value while keeping every
-old non-confined location (`l < m₀ ∧ isConfined W l = false`) unchanged. -/
+non-confined location (`l < h1.length ∧ isConfined W l = false`) unchanged. -/
 def ConfinedClosure {k : Nat} (m₀ : Nat) (W : WorldT k) (v : Val) : Prop :=
   ConfinedOrFresh m₀ W v ∧
   ∀ (m : Nat) (h1 h2 : Heap) (recv : Val) (args : List Val) (u : Val),
     m₀ ≤ h1.length →
     HeapObservations.Steps m h1 (.invoke v recv args) h2 u → isVal u = true →
     ConfinedOrFresh m₀ W u ∧
-    (∀ l, l < m₀ → isConfined W l = false → h2[l]? = h1[l]?)
+    (∀ l, l < h1.length → isConfined W l = false → h2[l]? = h1[l]?)
 
 /-! ## Entry publicness and entry-old public heap closure (`OldPublic`) -/
 

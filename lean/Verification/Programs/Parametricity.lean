@@ -647,6 +647,12 @@ theorem arrayPathOf_reassign :
   rw [pathTys_reassign]
   rfl
 
+theorem framedReadContext_reassign (Γ : List (List ι)) :
+    HeapExpressionRules.framedReadContext (reassign G η) Γ = HeapExpressionRules.framedReadContext G Γ := by
+  unfold HeapExpressionRules.framedReadContext
+  rw [arrayPathOf_reassign]
+  rfl
+
 theorem viewPathOf_reassign :
     HeapExpressionRules.viewPathOf (reassign G η) = HeapExpressionRules.viewPathOf G := by
   funext Γ x p

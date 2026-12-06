@@ -872,6 +872,15 @@ after a heap of length `b`. -/
 def FreshRegionAt (b : Nat) (h : Heap) (v : Tm) : Prop :=
   ∃ s ls, spineOf v = some s ∧ b ≤ s ∧ h[s]? = some (.arr ls) ∧ ∀ l, some l ∈ ls → b ≤ l
 
+/-- An object every own location of which was allocated at or after `b`
+(`FreshObjectAt`), and every own field of which currently holds either a fresh
+array region (`FreshRegionAt b h`) or an inert value with no own fields and no
+descriptor spine. -/
+def FreshArrFieldsAt (b : Nat) (h : Heap) (v : Tm) : Prop :=
+  FreshObjectAt b v ∧
+  ∀ k l u, (fieldsOf v).lookup k = some l → h[l]? = some u →
+    FreshRegionAt b h u ∨ (fieldsOf u = [] ∧ HeapKnowledge.descriptorSpine u = none)
+
 /-- A typed-array view whose backing buffer and element cells were allocated at
 or after a heap of length `b`. -/
 def FreshBufferAt (b : Nat) (h : Heap) (v : Tm) : Prop :=

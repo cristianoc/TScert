@@ -4615,7 +4615,7 @@ function collectRegexpAndLibraryOps(g: GraphState): void {
       try {
         g.outputs.values.push({ binding: { local: name, imported: name, specifier: intrinsicModule, span },
           declaration: { module: intrinsicModule, name, span: [0, 0] }, construct: false, typeParams: [],
-          type: { k: "function", effect: footprintEffect(emptyFootprint, { freshObject: true }), receiver: null, params: [], rest: null,
+          type: { k: "function", effect: footprintEffect(emptyFootprint, { freshObject: true, preservesPublic: true, preservesPublicHeap: true }), receiver: null, params: [], rest: null,
             result: nativeRegExp(shape, graphNativeMatches(g), callback), span: [0, 0] } });
       } catch (error) {
         refuseGraphAt(span, error);
@@ -7888,7 +7888,7 @@ function mergedClass(instance: TypeTerm, interfaces: TypeTerm[], fail: (at: Node
  * region instead of binding and closing it (`Effect.drop`). */
 function effectUsesReceiver(effect: CallEffect | undefined): boolean {
   if (!effect) return false;
-  if (effect.preservesPublic === true || effect.publicResult === true) return true;
+  if (effect.preservesPublic === true || effect.publicResult === true || effect.preservesPublicHeap === true) return true;
   const ensures = effect.exits.normal.ensures;
   for (const f of ensures) {
     if (typeof f === "object" && f.operation !== undefined) {

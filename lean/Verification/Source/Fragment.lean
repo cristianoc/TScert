@@ -999,7 +999,7 @@ def decodeStated (j : Json) (specJ : Option Json := none) : Except String (Optio
         throw "a stated effect with regions states distinct positions"
       pure (some s)
     else if s.regions.isEmpty then
-      if s.closed == .top && !s.fresh && !s.freshRegion && !s.freshObj then
+      if s.closed == .top && !s.fresh && !s.freshRegion && !s.freshObj && !s.freshArrFields then
         throw "a stated effect states a footprint below `top` or a fresh result"
       pure (some s)
     else

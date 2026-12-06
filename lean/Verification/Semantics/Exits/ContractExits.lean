@@ -48,10 +48,31 @@ def Effect.preservesClosedPublic (e : Effect) : Bool :=
       | .operation (.push ..) => true
       | _ => false)
 
+/-- Whether a signature guarantees unconditional heap-only `ClosedPublic`
+preservation (`PreservesClosedPublicHeap`) on normal return. -/
+def Effect.preservesClosedPublicHeap (e : Effect) : Bool :=
+  e.poly.isNone && e.preservesPublicHeap
+
+/-- Whether a signature is a non-polymorphic array `push` (`OperationPostF.push`)
+whose newly allocated element cells carry `owner = none` (`isConfined = false`). -/
+def Effect.plainNewPush (e : Effect) : Bool :=
+  e.poly.isNone && e.schema.normal.ensures.any fun
+    | .operation (.push ..) => true
+    | _ => false
+
+theorem Effect.plainNewPush_false_of_preservesClosedPublic {e : Effect}
+    (h : e.preservesClosedPublic = false) : e.plainNewPush = false := by
+  simp only [Effect.preservesClosedPublic, Bool.and_eq_false_iff, Bool.or_eq_false_iff] at h
+  simp only [Effect.plainNewPush, Bool.and_eq_false_iff]
+  rcases h with h1 | ⟨_, h2⟩
+  · exact .inl h1
+  · exact .inr h2
+
 /-- A completion's guarantee of a signature `e`: its schema exit postcondition,
 on normal return its optional closed `EffectSpec` at the entry world's world
-predicates `WorldPreds.ofWorld s.W`, and, where `e.preservesClosedPublic`,
-conditional preservation of closed public reachability (`PreservesClosedPublic`). -/
+predicates `WorldPreds.ofWorld s.W`, and, where stated, closed public
+reachability preservation (`PreservesClosedPublic` / `PreservesClosedPublicHeap`),
+`PublicValue`, and plain-new element cells for array `push` (`plainNewPush`). -/
 def Effect.exitPost (e : Effect) (c : Completion) (r : Tm) (args : List Tm) (s s' : IndexedHeap)
     (v : Tm) : Prop :=
   e.schema.exitPost c r args s s' v ∧
@@ -59,7 +80,11 @@ def Effect.exitPost (e : Effect) (c : Completion) (r : Tm) (args : List Tm) (s s
   (c = .normal → e.preservesClosedPublic = true →
     ModuleOwnership.PreservesClosedPublic s.W s.h r args s'.W s'.h v) ∧
   (c = .normal → e.publicResult = true →
-    ModuleOwnership.PublicValue s'.W s'.h v)
+    ModuleOwnership.PublicValue s'.W s'.h v) ∧
+  (c = .normal → e.preservesClosedPublicHeap = true →
+    ModuleOwnership.PreservesClosedPublicHeap s.W s.h s'.W s'.h) ∧
+  (c = .normal → e.plainNewPush = true →
+    ∀ l, s.h.length ≤ l → ∀ ro, roleAt s'.W l = some ro → ro.owner = none)
 
 /-- The exit-world-independent (heap-only) part of `Effect.exitPost`: the schema
 exit postcondition and optional closed `EffectSpec` (omitting `PreservesClosedPublic`,
@@ -107,6 +132,7 @@ theorem Effect.exitPostW_schema {e : Effect} {c : Completion} {r : Tm} {args : L
 
 theorem Effect.exitPostW_of_spec_none {e : Effect} (hsp : e.spec = none) (hpcp : e.preservesClosedPublic = false)
     (hpr : e.publicResult = false := by rfl)
+    (hpch : e.preservesClosedPublicHeap = false := by rfl)
     {c : Completion} {r : Tm} {args : List Tm} {j : Nat} {U : WorldT j} {before : Heap}
     {k : Nat} {V : WorldT k} {after : Heap} {v : Tm} (h : e.schema.exitPostW c r args U before k V after v) :
     e.exitPostW c r args U before k V after v :=
@@ -114,14 +140,18 @@ theorem Effect.exitPostW_of_spec_none {e : Effect} (hsp : e.spec = none) (hpcp :
     ⟨h hj hu hh hk hv hh',
      fun _ => Effect.specHolds_none hsp (WorldPreds.ofWorld U) r args before after,
      (fun _ hc => by rw [hpcp] at hc; cases hc),
-     fun _ hr => by rw [hpr] at hr; cases hr⟩
+     (fun _ hr => by rw [hpr] at hr; cases hr),
+     (fun _ hch => by rw [hpch] at hch; cases hch),
+     fun _ hpn => by
+       have hf := Effect.plainNewPush_false_of_preservesClosedPublic hpcp
+       rw [hf] at hpn; cases hpn⟩
 
 theorem Effect.exitPostW_exceptional_iff (e : Effect) (r : Tm) (args : List Tm)
     {j : Nat} (U : WorldT j) (before : Heap) {k : Nat} (V : WorldT k) (after : Heap) (v : Tm) :
     e.exitPostW .exceptional r args U before k V after v ↔
       e.schema.exitPostW .exceptional r args U before k V after v :=
   ⟨Effect.exitPostW_schema, fun h hj hu hh hk hv hh' =>
-    ⟨h hj hu hh hk hv hh', (fun hc => by cases hc), (fun hc => by cases hc), (fun hc => by cases hc)⟩⟩
+    ⟨h hj hu hh hk hv hh', (fun hc => by cases hc), (fun hc => by cases hc), (fun hc => by cases hc), (fun hc => by cases hc), (fun hc => by cases hc)⟩⟩
 
 theorem Effect.exitPostHeapOnlyW_independent {e : Effect} {c : Completion}
     (h : (e.schema.get c).exitHeapOnly = true) (r : Tm) (args : List Tm) (s : IndexedHeap) :
@@ -360,7 +390,7 @@ theorem Effect.safe_exits_take {Ξ T : Fam} {e : Effect} {n m : Nat} (hb : e.bel
 because the saved values are not constrained by the bound call's `ClosedPublic`. -/
 def dropClosedPublicOps (q : ExitSchema) : ExitSchema :=
   { q with ensures := q.ensures.filter fun
-      | .operation (.freshRegion _) | .operation (.freshObject _) | .operation (.push ..) => false
+      | .operation (.freshRegion _) | .operation (.freshArrFields _) | .operation (.freshObject _) | .operation (.push ..) => false
       | _ => true }
 
 /-- **Binding `n` actuals** (the note, rule Call at a bound function, then
@@ -369,7 +399,7 @@ the bound call (`Exits.dropWeak`), with closed-public-implying ops and `spec`
 dropped since saved arguments are outside the bound call's `ClosedPublic`. -/
 def Effect.drop (n : Nat) (e : Effect) : Effect :=
   let x := e.exits.dropWeak n
-  ⟨⟨dropClosedPublicOps x.normal, x.exceptional⟩, e.promise.map (TypePromise.drop n), e.requires, e.pre, none, none, false, false⟩
+  ⟨⟨dropClosedPublicOps x.normal, x.exceptional⟩, e.promise.map (TypePromise.drop n), e.requires, e.pre, none, none, false, false, false⟩
 
 theorem Effect.drop_preservesClosedPublic (n : Nat) (e : Effect) :
     (e.drop n).preservesClosedPublic = false := by
@@ -410,7 +440,11 @@ theorem Effect.drop_exits {e : Effect} {pre args : List Tm} {c : Completion} {r 
     (e.drop pre.length).exitPost c r args s s' v := by
   refine ⟨?_, (fun _ _ hsp => by simp [Effect.drop] at hsp),
     (fun _ hpcp => by rw [Effect.drop_preservesClosedPublic] at hpcp; cases hpcp),
-    fun _ hpr => by simp [Effect.drop] at hpr⟩
+    (fun _ hpr => by simp [Effect.drop] at hpr),
+    (fun _ hpch => by simp [Effect.drop, Effect.preservesClosedPublicHeap] at hpch),
+    fun _ hpnp => by
+      have hf := Effect.plainNewPush_false_of_preservesClosedPublic (Effect.drop_preservesClosedPublic pre.length e)
+      rw [hf] at hpnp; cases hpnp⟩
   have hd := Exits.exitPost_dropWeak (r := r) rfl hr h.1
   let x := e.exits.dropWeak pre.length
   let y : Exits ExitSchema := ⟨dropClosedPublicOps x.normal, x.exceptional⟩
@@ -542,6 +576,13 @@ theorem Effect.callPost_freshRegion (hf : e.schema.normal.freshRegionResult = tr
     (hp : e.callPost wp r args before after v) : Footprints.FreshRegionAt before.length after v := by
   obtain ⟨pad, -, -, s, s', rfl, rfl, -, hH⟩ := Effect.callPost_holds hp
   exact hH (.operation (.freshRegion 0)) (by simpa [ExitSchema.freshRegionResult] using hf)
+
+/-- **A fresh result object with fresh-or-inert array fields**, where the normal
+exit states one (`ExitSchema.freshArrFieldsResult`). -/
+theorem Effect.callPost_freshArrFields (hf : e.schema.normal.freshArrFieldsResult = true)
+    (hp : e.callPost wp r args before after v) : Footprints.FreshArrFieldsAt before.length after v := by
+  obtain ⟨pad, -, -, s, s', rfl, rfl, -, hH⟩ := Effect.callPost_holds hp
+  exact hH (.operation (.freshArrFields 0)) (by simpa [ExitSchema.freshArrFieldsResult] using hf)
 
 /-- **A fresh result view buffer**, where the normal exit states one
 (`ExitSchema.freshBufferResult`). -/

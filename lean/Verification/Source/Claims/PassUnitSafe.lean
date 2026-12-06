@@ -43,7 +43,9 @@ theorem main_guarantee {G : NormalGraph ι} {I : InstanceImageCheck G} {r : Sour
       c.bound r.ensures (regionOf c.regional) (specOf c.effectSpec)
       (Verification.TolerantFrames.Target.publicEntryOf c.confinement)
       (Verification.TolerantFrames.Target.preservesPublicOf c.confinement)
-      (Verification.TolerantFrames.Target.modConfinedOf c.confinement) := by
+      (Verification.TolerantFrames.Target.modConfinedOf c.confinement)
+      (Verification.TolerantFrames.Target.modCellsOf c.confinement)
+      (Verification.TolerantFrames.Target.modClosureOf c.confinement) := by
   obtain ⟨hP, -, hst, hin, hgoal, has, hidx, hc, hchk, -, hens, hsep, -⟩ := hm
   have hg := hrun G I c after admits hacc (hchk ▸ hscope) (hc ▸ hcodes) hfc hsums (hin ▸ hreg)
   rw [hP, hst, hin, hgoal, hsep, hidx, has, hens] at hg
@@ -77,29 +79,31 @@ theorem gotoOf_refsOk {P : Program} {start : Nat} {n : Nat} {W : WorldT n} {L : 
 omit [Labels ι] [StoreView σ ι] in
 /-- A guarantee's safety, as the term running the graph. -/
 theorem guarantee_goto {G : NormalGraph ι} {admits : MixedAssignment ι → Prop} {P : Program} {start : Nat}
-    {goal : Goal ι} {inputs sep idx assertions bound ensures regional effectSpec publicEntry preservesPublic modConfined} {comp : ComponentTag}
-    (g : GraphGuarantee G admits P start goal inputs sep idx assertions bound ensures regional effectSpec publicEntry preservesPublic modConfined)
+    {goal : Goal ι} {inputs sep idx assertions bound ensures regional effectSpec publicEntry preservesPublic modConfined modCells modClosure} {comp : ComponentTag}
+    (g : GraphGuarantee G admits P start goal inputs sep idx assertions bound ensures regional effectSpec publicEntry preservesPublic modConfined modCells modClosure)
     {η} (hη : admits η) {n W h L d}
     (he : EntryHolds (reassign G η) inputs sep idx (envOf L d) n W h)
     (hpub : ModuleOwnership.PublicEntryHolds publicEntry inputs.length (envOf L d) W h)
+    (hmcl : ∀ i ∈ modClosure, ModuleOwnership.ConfinedClosure h.length W (envOf L d i))
     (hroots : RootsOk W (envOf L d)) :
     Safe (excOf (reassign G η)) (GoalHolds (reassign G η) goal (goal.argument (envOf L d))) n W h
       (gotoOf P start L d comp) := by
   obtain ⟨hE, hρ⟩ := GraphCode.goto_refs (gotoOf_refsOk (start := start) (comp := comp) g.source hroots)
-  have hs := g.safe η hη n W h (envOf L d) he hpub (program_source_refsOk g.source W) hρ
+  have hs := g.safe η hη n W h (envOf L d) he hpub hmcl (program_source_refsOk g.source W) hρ
   rw [← program_nodes P] at hs
   exact GraphCode.safe_of_sim n W h .goto hE hs
 
 /-- **A request's footprint from its main run** (proved): a guarantee at
 `mainBound` gives the claimed footprint, the bound's own clause where the
 run had one, the purity of the graph otherwise. -/
-theorem footprint_of_bound {G : NormalGraph ι} {r : SourceRequest σ ι} {regional effectSpec publicEntry preservesPublic modConfined}
+theorem footprint_of_bound {G : NormalGraph ι} {r : SourceRequest σ ι} {regional effectSpec publicEntry preservesPublic modConfined modCells modClosure}
     (g : GraphGuarantee G (fun _ => True) r.program r.start r.goal r.inputs r.entrySeparation r.entryIndices
-      r.assertions (mainBound r) r.ensures regional effectSpec publicEntry preservesPublic modConfined)
+      r.assertions (mainBound r) r.ensures regional effectSpec publicEntry preservesPublic modConfined modCells modClosure)
     (heffect : r.footprint ≠ .top ∨ r.onThrow = true ∨ r.fresh = true)
     (η : MixedAssignment ι) (n : Nat) (W : WorldT n) (h : Heap) (L : List Tm) (d : Tm)
     (he : EntryHolds (reassign G η) r.inputs r.entrySeparation r.entryIndices (envOf L d) n W h)
     (hpub : ModuleOwnership.PublicEntryHolds publicEntry r.inputs.length (envOf L d) W h)
+    (hmcl : ∀ i ∈ modClosure, ModuleOwnership.ConfinedClosure h.length W (envOf L d i))
     (hroots : RootsOk W (envOf L d))
     (hvalues : ∀ v ∈ L, isVal v = true) (hd : isVal d = true) :
     HeapObservations.SafePostExc (excOf (reassign G η))
@@ -117,7 +121,7 @@ theorem footprint_of_bound {G : NormalGraph ι} {r : SourceRequest σ ι} {regio
     -- exceptional bound where that is not `⊤`, by the heap's growth where
     -- it is.
     have hg := ProgramTyping.SafePostExc.grow (b := h.length) (Nat.le_refl _)
-      (g.bounded _ _ _ hb _ _ (program_nodes r.program) η trivial n W h L d r.comp he hpub (gotoOf_refsOk g.source hroots)
+      (g.bounded _ _ _ hb _ _ (program_nodes r.program) η trivial n W h L d r.comp he hpub hmcl (gotoOf_refsOk g.source hroots)
         hvalues hd)
     refine HeapObservations.SafePostExc.weaken (fun _ _ hq => hq.1) (fun h' hq ho => ?_) hg
     by_cases ht : r.footprint = .top
@@ -145,7 +149,7 @@ theorem footprint_of_bound {G : NormalGraph ι} {r : SourceRequest σ ι} {regio
       intro e he
       obtain ⟨node, hn, rfl⟩ := List.mem_map.mp he
       exact List.all_eq_true.mp hall node hn
-    have hs := guarantee_goto (comp := r.comp) g trivial he hpub hroots
+    have hs := guarantee_goto (comp := r.comp) g trivial he hpub hmcl hroots
     exact HeapObservations.SafePostExc.weaken
       (fun _ _ h => ⟨Footprints.Closed.Holds.mono (Footprints.Closed.empty_le _)
         h, fun hf => by rw [hfresh] at hf; cases hf⟩)
@@ -154,13 +158,14 @@ theorem footprint_of_bound {G : NormalGraph ι} {r : SourceRequest σ ι} {regio
 
 /-- **A request's footprint from the regional fallback** (proved): a run
 within the claimed footprint off no region is within it everywhere. -/
-theorem footprint_of_fallback {G : NormalGraph ι} {r : SourceRequest σ ι} {bound effectSpec publicEntry preservesPublic modConfined}
+theorem footprint_of_fallback {G : NormalGraph ι} {r : SourceRequest σ ι} {bound effectSpec publicEntry preservesPublic modConfined modCells modClosure}
     (g : GraphGuarantee G (fun _ => True) r.program r.start r.goal r.inputs r.entrySeparation r.entryIndices
-      r.assertions bound r.ensures (some (r.footprint, [], r.onThrow)) effectSpec publicEntry preservesPublic modConfined)
+      r.assertions bound r.ensures (some (r.footprint, [], r.onThrow)) effectSpec publicEntry preservesPublic modConfined modCells modClosure)
     (hfr : r.fresh = false)
     (η : MixedAssignment ι) (n : Nat) (W : WorldT n) (h : Heap) (L : List Tm) (d : Tm)
     (he : EntryHolds (reassign G η) r.inputs r.entrySeparation r.entryIndices (envOf L d) n W h)
     (hpub : ModuleOwnership.PublicEntryHolds publicEntry r.inputs.length (envOf L d) W h)
+    (hmcl : ∀ i ∈ modClosure, ModuleOwnership.ConfinedClosure h.length W (envOf L d i))
     (hroots : RootsOk W (envOf L d)) :
     HeapObservations.SafePostExc (excOf (reassign G η))
       (GoalHolds (reassign G η) r.goal (r.goal.argument (envOf L d)))
@@ -169,7 +174,7 @@ theorem footprint_of_fallback {G : NormalGraph ι} {r : SourceRequest σ ι} {bo
   HeapObservations.SafePostExc.weaken
     (fun _ _ hq => ⟨Footprints.ArgumentSpineRegionsWithin.nil_holds hq, fun hf => by rw [hfr] at hf; cases hf⟩)
     (fun _ hq ho => Footprints.ArgumentSpineRegionsWithin.nil_holds (hq ho))
-    (g.regionally _ _ _ rfl _ _ (program_nodes r.program) η trivial n W h L d r.comp he hpub (gotoOf_refsOk g.source hroots))
+    (g.regionally _ _ _ rfl _ _ (program_nodes r.program) η trivial n W h L d r.comp he hpub hmcl (gotoOf_refsOk g.source hroots))
 
 end
 
