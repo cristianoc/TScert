@@ -1933,6 +1933,34 @@ def stableFirst (G : NormalGraph ι) (Γ : List (Ty ι)) (s : Nat) (g : String) 
   | some A => stableFieldPresent G A (.str g)
   | none => false
 
+/-- Concrete per-slot lazy expansion table for `stableFirst`: bind `let tbl :=
+stableFirstTable G Γ` once and pass `stableFirstOf tbl` so Lean's arity
+flattening cannot rebuild the array on every `(s, g)` query. -/
+def stableFirstTable (G : NormalGraph ι) (Γ : List (Ty ι)) :
+    Array (Thunk (Bool × List (PositiveNormalization.Clause (Ty ι)))) :=
+  Γ.toArray.map fun A => Thunk.mk fun _ =>
+    if G.plainTy A then (true, expand G A) else (false, [])
+
+def stableFirstOf (tbl : Array (Thunk (Bool × List (PositiveNormalization.Clause (Ty ι)))))
+    (s : Nat) (g : String) : Bool :=
+  match tbl[s]? with
+  | some th =>
+    let (plain, cs) := th.get
+    let fld := PropKey.str g
+    plain && cs.any (fun c => c.stableKeys.contains fld) &&
+      cs.all (fun c => c.stableKeys.contains fld || c matches .nul || c matches .undef)
+  | none => false
+
+theorem stableFirstOf_table_eq (G : NormalGraph ι) (Γ : List (Ty ι)) :
+    stableFirstOf (stableFirstTable G Γ) = stableFirst G Γ := by
+  funext s g
+  simp only [stableFirst, stableFirstOf, stableFirstTable, Array.getElem?_map, List.getElem?_toArray]
+  cases h : Γ[s]? with
+  | none => rfl
+  | some A =>
+    simp only [Option.map_some, Thunk.get, stableFieldPresent]
+    by_cases hp : G.plainTy A <;> simp [hp] <;> rfl
+
 /-- **The keys a step keeps** (the note, (T4) "Immutable locations"): of a
 slot's object, those some clause of the slot's type states stable, every
 other clause being `null` or `undefined` (`stableFieldPresent`). The first
@@ -3774,6 +3802,51 @@ def writeOutput (k : Knowledge) (i v : Nat) (fld : PropKey) (R : Option ValueSet
         k.indices.filter (fieldEvery k.indices chg (fun s g => writeKeeps k i fld s (.str g))
           (pick (HeapLinks.aliases k.links) (intSlot k.indices) v)))⟩
 
+/-- `writeKeeps` reusing a precomputed `LinkClasses.closure` map `M` and
+short-circuiting on `g != fld` before querying `HeapSeparation.apartBy`. -/
+def writeKeepsFast (M : Nat → List Nat) (sep : HeapSeparation.Separation)
+    (i : Nat) (fld : PropKey) (s : Nat) (g : PropKey) : Bool :=
+  g != fld || HeapSeparation.apartBy M sep i fld s g
+
+private theorem writeKeepsFast_eq (k : Knowledge) (i : Nat) (fld : PropKey) (s : Nat) (g : PropKey) :
+    writeKeepsFast (Partitions.cls (LinkClasses.closure k.links)) k.separation i fld s g =
+      writeKeeps k i fld s g := by
+  unfold writeKeepsFast writeKeeps
+  exact Bool.or_comm _ _
+
+/-- Fast `@[csimp]` implementation of `writeOutput`: hoists
+`LinkClasses.closure`, `Footprints.knowledgeQuery`, and `pick` strictly out of
+the per-cell, per-link, and per-index filters. -/
+def writeOutputFast (k : Knowledge) (i v : Nat) (fld : PropKey) (R : Option ValueSets.ValueSet)
+    (chg : Changes) (stable : Nat → String → Bool) : Knowledge :=
+  let M : Nat → List Nat := Partitions.cls (LinkClasses.closure k.links)
+  let q : Footprints.SepQuery := Footprints.knowledgeQuery k
+  let wk : Nat → PropKey → Bool := writeKeepsFast M k.separation i fld
+  let wkStr : Nat → String → Bool := fun s g => wk s (.str g)
+  let first : Nat → String → Bool := fun s g => wkStr s g || stable s g
+  let rc : Footprints.ReadContext := .ofFirst stable
+  let wf : Footprints.Footprint := writeFrame i fld
+  let picked : Nat := pick (HeapLinks.aliases k.links) (intSlot k.indices) v
+  HeapKnowledge.withReadAtoms ⟨(R.map fun R => (HeapLinks.aliases k.links i).map (fun j => (⟨j+1,R,fld⟩ : Fact))).getD [] ++
+      keptCells (fun f => wk f.slot f.field) R k.cells,
+    ⟨0,{ nul := true },valueField⟩ :: HeapFacts.shift k.values,
+    ⟨i+1, v+1, false, fld, false⟩ ::
+      HeapLinks.pull (k.links.filter fun g => g.alias || wk g.cell g.field) (fun i => [i+1]),
+    HeapSeparation.shift k.separation, [],
+    HeapKnowledge.shiftIndices
+      (HeapKnowledge.keptIndicesWith chg first k.indices ++
+        k.indices.filter (fun a => !(a.fact.keptWith chg first || a.fact.everyKept chg first) &&
+          a.fact.keeps q rc wf) ++
+        k.indices.filter (fun a => fieldEvery k.indices chg wkStr picked a))⟩
+
+@[csimp] theorem writeOutput_eq_fast : @writeOutput = @writeOutputFast := by
+  funext k i v fld R chg stable
+  unfold writeOutput writeOutputFast frameKept
+  have hwk : writeKeepsFast (Partitions.cls (LinkClasses.closure k.links)) k.separation i fld =
+      writeKeeps k i fld := by
+    funext s g; exact writeKeepsFast_eq k i fld s g
+  simp only [hwk]
+
 /-- **A kept location differs from the written one**: a separation fact
 states it, or `write-sibling`: the two are slots under different keys, so
 locations of different keys (`Footprints.slotRole_key`). -/
@@ -4710,6 +4783,133 @@ def withStable (G : NormalGraph ι) (Γ : List (Ty ι)) (k out : Knowledge) : Kn
       (HeapLinks.pull (stableLinks G Γ k) (fun i => [i+1])).filter fun g => !outLinks.contains g
     indices := out.indices ++
       (mapIndices (fun i => some (i+1)) (stableIndices G Γ k)).filter fun a => !outIndices.contains a }
+
+private theorem pull_shift_eq_map (ls : HeapLinks.Links) :
+    HeapLinks.pull ls (fun i => [i + 1]) =
+      ls.map fun g => ⟨g.cell + 1, g.value + 1, g.alias, g.field, g.optional⟩ := by
+  induction ls with
+  | nil => rfl
+  | cons g gs ih =>
+    simp only [HeapLinks.pull, List.flatMap_cons, List.flatMap_nil, List.map_cons, List.map_nil,
+      List.append_nil, List.singleton_append, List.cons.injEq, true_and]
+    exact ih
+
+def stableContextFast (G : NormalGraph ι) (Γ : List (Ty ι)) : Footprints.ReadContext :=
+  let expanded : Array (Thunk (Bool × List (PositiveNormalization.Clause (Ty ι)))) :=
+    Γ.toArray.map fun A => Thunk.mk fun _ =>
+      if G.plainTy A then (true, expand G A) else (false, [])
+  { stable := fun x fld =>
+      match expanded[x]? with
+      | some th =>
+        let (plain, cs) := th.get
+        plain && cs.any (fun c => c.stableKeys.contains fld) &&
+          cs.all (fun c => c.stableKeys.contains fld || c matches .nul || c matches .undef)
+      | none => false }
+
+private theorem stableContextFast_eq (G : NormalGraph ι) (Γ : List (Ty ι)) :
+    stableContextFast G Γ = stableContext G Γ := by
+  unfold stableContextFast stableContext
+  dsimp only
+  congr 1
+  funext x fld
+  simp only [Array.getElem?_map, List.getElem?_toArray]
+  cases h : Γ[x]? with
+  | none => rfl
+  | some A =>
+    simp only [Option.map_some, Thunk.get, stableFieldPresent]
+    by_cases hp : G.plainTy A <;> simp [hp] <;> rfl
+
+/-- Fast `@[csimp]` implementation of `framedReadContext`: reuses
+`stableContextFast` so slot expansion is cached in the returned concrete
+`ReadContext`. -/
+@[nospecialize] def framedReadContextFast [DecidableEq ι] (G : NormalGraph ι) (Γ : List (Ty ι)) :
+    Footprints.ReadContext :=
+  { stableContextFast G Γ with arrayPath := arrayPathOf G Γ }
+
+@[csimp] theorem framedReadContext_eq_fast : @framedReadContext = @framedReadContextFast := by
+  funext ι _ G Γ
+  unfold framedReadContext framedReadContextFast
+  rw [stableContextFast_eq]
+
+/-- Fast `@[csimp]` implementation of `withStable`: uses the lazy-array
+`stableContextFast` so slot types expand at most once, and skips building
+`Std.HashSet`s over `out.links` / `out.indices` whenever no stable links or
+indices exist. -/
+def withStableFast (G : NormalGraph ι) (Γ : List (Ty ι)) (k out : Knowledge) : Knowledge :=
+  if k.cells.isEmpty && k.links.isEmpty && k.indices.isEmpty then out
+  else
+    let ctx := stableContextFast G Γ
+    let sCells := k.cells.filter fun f =>
+      Footprints.respects .empty ((Footprints.FactKind.cell f).supportIn ctx) Footprints.Closed.top.fp
+    let sLinks := k.links.filter fun g =>
+      Footprints.respects .empty ((Footprints.FactKind.link g).supportIn ctx) Footprints.Closed.top.fp
+    let sIndices := k.indices.filter fun a =>
+      a.fact.keeps .empty ctx Footprints.Closed.top.fp
+    if sCells.isEmpty && sLinks.isEmpty && sIndices.isEmpty then out
+    else
+      let addCells := if sCells.isEmpty then [] else
+        (HeapFacts.shift sCells).filter fun f => !out.cells.contains f
+      let addLinks := if sLinks.isEmpty then [] else
+        let outLinks := Std.HashSet.ofList out.links
+        (sLinks.map fun g => ⟨g.cell + 1, g.value + 1, g.alias, g.field, g.optional⟩).filter fun g => !outLinks.contains g
+      let addIndices := if sIndices.isEmpty then [] else
+        let outIndices := Std.HashSet.ofList out.indices
+        (mapIndices (fun i => some (i + 1)) sIndices).filter fun a => !outIndices.contains a
+      { out with
+        cells := if addCells.isEmpty then out.cells else out.cells ++ addCells
+        links := if addLinks.isEmpty then out.links else out.links ++ addLinks
+        indices := if addIndices.isEmpty then out.indices else out.indices ++ addIndices }
+
+@[csimp] theorem withStable_eq_fast : @withStable = @withStableFast := by
+  funext ι G Γ k out
+  have hnil : ∀ {α : Type} (xs ys : List α), (if ys.isEmpty then xs else xs ++ ys) = xs ++ ys := by
+    intro α xs ys
+    cases ys <;> simp
+  have hcells : (if (stableCells G Γ k).isEmpty then ([] : Facts) else
+      (HeapFacts.shift (stableCells G Γ k)).filter fun f => !out.cells.contains f) =
+      (HeapFacts.shift (stableCells G Γ k)).filter fun f => !out.cells.contains f := by
+    cases h : stableCells G Γ k <;> simp [HeapFacts.shift]
+  have hlinks : (if (stableLinks G Γ k).isEmpty then ([] : HeapLinks.Links) else
+      ((stableLinks G Γ k).map fun g => ⟨g.cell + 1, g.value + 1, g.alias, g.field, g.optional⟩).filter
+        fun g => !(Std.HashSet.ofList out.links).contains g) =
+      (HeapLinks.pull (stableLinks G Γ k) (fun i => [i + 1])).filter
+        fun g => !(Std.HashSet.ofList out.links).contains g := by
+    rw [pull_shift_eq_map]
+    cases h : stableLinks G Γ k <;> simp
+  have hidx : (if (stableIndices G Γ k).isEmpty then ([] : List IndexAtom) else
+      (mapIndices (fun i => some (i + 1)) (stableIndices G Γ k)).filter
+        fun a => !(Std.HashSet.ofList out.indices).contains a) =
+      (mapIndices (fun i => some (i + 1)) (stableIndices G Γ k)).filter
+        fun a => !(Std.HashSet.ofList out.indices).contains a := by
+    cases h : stableIndices G Γ k <;> simp [mapIndices]
+  unfold withStableFast
+  by_cases hempty : (k.cells.isEmpty && k.links.isEmpty && k.indices.isEmpty) = true
+  · simp only [hempty, ↓reduceIte]
+    simp only [Bool.and_eq_true, List.isEmpty_iff] at hempty
+    obtain ⟨⟨hc, hl⟩, hi⟩ := hempty
+    simp only [withStable, stableCells, stableLinks, stableIndices, hc, hl, hi,
+      List.filter_nil, HeapFacts.shift, HeapLinks.pull, mapIndices, List.map_nil, List.flatMap_nil,
+      List.filterMap_nil, List.append_nil]
+  · simp only [Bool.not_eq_true] at hempty
+    simp only [hempty, Bool.false_eq_true, ↓reduceIte, stableContextFast_eq]
+    have hsC : (k.cells.filter fun f =>
+        Footprints.respects .empty ((Footprints.FactKind.cell f).supportIn (stableContext G Γ))
+          Footprints.Closed.top.fp) = stableCells G Γ k := rfl
+    have hsL : (k.links.filter fun g =>
+        Footprints.respects .empty ((Footprints.FactKind.link g).supportIn (stableContext G Γ))
+          Footprints.Closed.top.fp) = stableLinks G Γ k := rfl
+    have hsI : (k.indices.filter fun a =>
+        a.fact.keeps .empty (stableContext G Γ) Footprints.Closed.top.fp) = stableIndices G Γ k := rfl
+    rw [hsC, hsL, hsI]
+    by_cases hnone : ((stableCells G Γ k).isEmpty && (stableLinks G Γ k).isEmpty && (stableIndices G Γ k).isEmpty) = true
+    · simp only [hnone, ↓reduceIte]
+      simp only [Bool.and_eq_true, List.isEmpty_iff] at hnone
+      obtain ⟨⟨h1, h2⟩, h3⟩ := hnone
+      simp only [withStable, h1, h2, h3, HeapFacts.shift, HeapLinks.pull, mapIndices,
+        List.map_nil, List.flatMap_nil, List.filterMap_nil, List.filter_nil, List.append_nil]
+    · simp only [Bool.not_eq_true] at hnone
+      simp only [hnone, Bool.false_eq_true, ↓reduceIte, hnil, hcells, hlinks, hidx]
+      rfl
 
 /-- The stable cell facts and read links, as fact kinds. -/
 def stableKinds (G : NormalGraph ι) (Γ : List (Ty ι)) (k : Knowledge) : List Footprints.FactKind :=

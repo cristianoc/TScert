@@ -15,6 +15,12 @@ import all Verification.Programs.DebugText
 import all Verification.Programs.DirectObligation
 import all Verification.Programs.DirectProof
 import all Verification.Programs.EffectSpecCheck
+import all Verification.Programs.EffectSpecCheck.Checker
+import all Verification.Programs.EffectSpecCheck.Defs
+import all Verification.Programs.EffectSpecCheck.Preservation
+import all Verification.Programs.EffectSpecCheck.Propose
+import all Verification.Programs.EffectSpecCheck.SoundnessNode
+import all Verification.Programs.EffectSpecCheck.SoundnessStep
 import all Verification.Programs.ExpressionClaims
 import all Verification.Programs.ExpressionEffects
 import all Verification.Programs.FrameChecks
@@ -23,6 +29,10 @@ import all Verification.Programs.HeapExpressionRules
 import all Verification.Programs.IndexWrites
 import all Verification.Programs.JsonTraversal
 import all Verification.Programs.LocalConfinement
+import all Verification.Programs.LocalConfinement.Defs
+import all Verification.Programs.LocalConfinement.NoConfined
+import all Verification.Programs.LocalConfinement.Propose
+import all Verification.Programs.LocalConfinement.Soundness
 import all Verification.Programs.ModuleConfinement
 import all Verification.Programs.ObjectMerge
 import all Verification.Programs.OperatorTyping
@@ -101,6 +111,10 @@ import all Verification.Programs.TolerantFramesMergeHead
 import all Verification.Programs.TolerantFramesMergeHolds
 import all Verification.Programs.TolerantFramesMergeJoin
 import all Verification.Programs.TolerantFramesPoly
+import all Verification.Programs.TolerantFramesPoly.CallInstSound
+import all Verification.Programs.TolerantFramesPoly.Helpers
+import all Verification.Programs.TolerantFramesPoly.SelfPolySteps
+import all Verification.Programs.TolerantFramesPoly.WalkSound
 import all Verification.Programs.TolerantFramesMergeMeet
 import all Verification.Programs.TolerantFramesMergeMirror
 import all Verification.Programs.TolerantFramesMergeNames

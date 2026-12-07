@@ -332,8 +332,6 @@ jobs:
         run: make build-runner
 
       - name: Pretext proved verification suite (12/12 files, 100% required)
-        env:
-          TSCERT_STEP_LIMIT: "180"
         run: |
           node pipeline/verify-source.mts --batch \
             dev/paper-rules/pretext/src/checked.ts \

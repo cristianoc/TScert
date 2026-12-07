@@ -63,7 +63,71 @@ def deltaRestate (s : Store) (added : List HeapKnowledge.IndexAtom) : Store := I
 theorem applyDelta_eq (s : Store) (pairs : List (Atom × Atom)) (out : HeapKnowledge.Knowledge) (shift : Bool)
     (back : Nat → Option Nat) : SinglePass.applyDelta s pairs out shift back =
       deltaRestate (deltaAdd (deltaRemove s pairs out shift) pairs out shift back).1
-        (deltaAdd (deltaRemove s pairs out shift) pairs out shift back).2 := rfl
+        (deltaAdd (deltaRemove s pairs out shift) pairs out shift back).2 := by
+  have hloop : ∀ (ps : List (Atom × Atom)) (outSet : Std.HashSet Atom) (inSet : Std.HashSet Atom) (st : Store),
+      (forIn (m := Id) ps (inSet, st) fun ab r =>
+        let ib := if shift then (ab.2.rename fun i => some (i + 1)).getD ab.2 else ab.2
+        let inSet' := r.1.insert ib
+        if !outSet.contains ib then ForInStep.yield (inSet', r.2.remove ab.1)
+        else ForInStep.yield (inSet', r.2)) =
+      (ps.foldl (fun acc ab => acc.insert (deltaImage shift ab.2)) inSet,
+       forIn (m := Id) ps st fun ab st =>
+        if !outSet.contains (deltaImage shift ab.2) then ForInStep.yield (st.remove ab.1)
+        else ForInStep.yield st) := by
+    intro ps outSet
+    induction ps with
+    | nil => intro inSet st; rfl
+    | cons ab ps ih =>
+      intro inSet st
+      rw [List.forIn_cons, List.forIn_cons, List.foldl_cons]
+      dsimp only [deltaImage, pure, bind]
+      by_cases h : (!outSet.contains (if shift = true then (ab.2.rename fun i => some (i + 1)).getD ab.2 else ab.2)) = true
+      · simp only [h, ↓reduceIte]
+        exact ih _ _
+      · simp only [h]
+        exact ih _ _
+  unfold SinglePass.applyDelta deltaRestate deltaAdd deltaRemove
+  dsimp only [SinglePass.timedKind, Id.run]
+  cases hp : pairs with
+  | nil =>
+    cases ho : SinglePass.atomsOf out with
+    | nil => rfl
+    | cons o os =>
+      simp only [List.isEmpty_nil, List.isEmpty_cons, Bool.and_false, Bool.false_eq_true, ↓reduceIte,
+        List.forIn_nil, List.foldl_nil]
+      rfl
+  | cons ab ps =>
+    simp only [List.isEmpty_cons, Bool.false_and, Bool.false_eq_true, ↓reduceIte]
+    have hstep := hloop (ab :: ps) ((SinglePass.atomsOf out).foldl (·.insert ·) {}) {} s
+    have hwrap : ∀ (p q : Std.HashSet Atom × Store), p = q →
+        (Id.run do
+          let mut st := p.2
+          let mut added : List HeapKnowledge.IndexAtom := []
+          for o in SinglePass.atomsOf out do
+            if !p.1.contains o then
+              if let some a := o.rename back then
+                let trivial := match a with | .link g => g.alias && g.cell == g.value | _ => false
+                if !trivial then st := st.add a
+                if let .index x := a then added := x :: added
+          for x in added do
+            for v in x.fact.slots do
+              st := SinglePass.restateAddedAtIndex st x v
+          return st) =
+        (Id.run do
+          let mut st := q.2
+          let mut added : List HeapKnowledge.IndexAtom := []
+          for o in SinglePass.atomsOf out do
+            if !q.1.contains o then
+              if let some a := o.rename back then
+                let trivial := match a with | .link g => g.alias && g.cell == g.value | _ => false
+                if !trivial then st := st.add a
+                if let .index x := a then added := x :: added
+          for x in added do
+            for v in x.fact.slots do
+              st := SinglePass.restateAddedAtIndex st x v
+          return st) := by
+      intro p q hpq; subst hpq; rfl
+    exact hwrap _ _ hstep
 
 /-- `forIn_inv` before a continuation. -/
 theorem forIn_inv_bind {α β γ : Type} (l : List α) (init : β) (f : α → β → Id (ForInStep β)) (P : β → Prop)

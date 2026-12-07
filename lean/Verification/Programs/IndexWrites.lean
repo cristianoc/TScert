@@ -806,30 +806,103 @@ integer, or a literal that is one; its value is a linear form plus a constant. -
 /-- The largest safe integer, `2^53 - 1`. -/
 def maxSafe : Int := 2 ^ 53 - 1
 
+def isUnguardedUpper (a : Nat) (atom : IndexAtom) : Option Int :=
+  match atom.cond, atom.fact with
+  | none, .linear (.le [(t, 1)] c) => if t == .value a then some c else none
+  | _, _ => none
+
+def isUnguardedLower (a : Nat) (c : Int) (atom : IndexAtom) : Bool :=
+  match atom.cond, atom.fact with
+  | none, .linear (.le [(t, -1)] d) => t == .value a && d == -c
+  | _, _ => false
+
+private theorem isUnguardedUpper_sound {a : Nat} {c : Int} {atom : IndexAtom} {ρ h}
+    (hm : isUnguardedUpper a atom = some c) (ha : atom.fact.HoldsAt ε ρ h) :
+    valuation ρ a ≤ c := by
+  unfold isUnguardedUpper at hm
+  split at hm
+  · rename_i t c1 hc hf
+    split at hm
+    · rename_i ht
+      cases hm
+      rw [beq_iff_eq] at ht; subst ht
+      rw [hf] at ha
+      have h1 : (valueFact (.le [(a, 1)] c)).Holds (termValuation ε ρ h) := ha.2
+      have h2 := holds_valueFact.mp h1
+      simp only [Linear.Fact.Holds, Linear.Form.eval] at h2
+      omega
+    · cases hm
+  · cases hm
+
+private theorem isUnguardedLower_sound {a : Nat} {c : Int} {atom : IndexAtom} {ρ h}
+    (hm : isUnguardedLower a c atom = true) (ha : atom.fact.HoldsAt ε ρ h) :
+    c ≤ valuation ρ a := by
+  unfold isUnguardedLower at hm
+  split at hm
+  · rename_i t d hc hf
+    simp only [Bool.and_eq_true, beq_iff_eq] at hm
+    obtain ⟨rfl, rfl⟩ := hm
+    rw [hf] at ha
+    have h1 : (valueFact (.le [(a, -1)] (-c))).Holds (termValuation ε ρ h) := ha.2
+    have h2 := holds_valueFact.mp h1
+    simp only [Linear.Fact.Holds, Linear.Form.eval] at h2
+    omega
+  · cases hm
+
 /-- A constant suggested by a singleton upper bound and checked in both
- directions. Lowering holds literal operands in slots before arithmetic. -/
+ directions. Lowering holds literal operands in slots before arithmetic.
+ Checks first for a direct unguarded pair `a ≤ c` and `-a ≤ -c` in `k.indices`
+ (O(|k.indices|), zero solver calls), falling back to a single `knownOf` build. -/
 def knownConstant (k : Knowledge) (a : Nat) : Option Int :=
-  match k.indices.findSome? (fun atom => match atom.fact with
-    | .linear (.le [(t, 1)] c) => if t == .value a then some c else none
-    | _ => none) with
-  | none => none
-  | some c => if entailsKnown k.indices (valueFact (.le [(a, 1)] c)) &&
-      entailsKnown k.indices (valueFact (.le [(a, -1)] (-c))) then some c else none
+  match k.indices.findSome? (fun atom => match isUnguardedUpper a atom with
+    | some c => if k.indices.any (isUnguardedLower a c) then some c else none
+    | none => none) with
+  | some c => some c
+  | none =>
+    match k.indices.findSome? (fun atom => match atom.fact with
+      | .linear (.le [(t, 1)] c) => if t == .value a then some c else none
+      | _ => none) with
+    | none => none
+    | some c =>
+      let K := knownOf k.indices
+      if K.entails (valueFact (.le [(a, -1)] (-c))) && K.entails (valueFact (.le [(a, 1)] c)) then some c else none
 
 theorem knownConstant_sound {k : Knowledge} {a : Nat} {c : Int} {ρ h}
     (hc : knownConstant k a = some c) (hk : Holds k ε ρ h) : valuation ρ a = c := by
-  simp only [knownConstant] at hc
+  unfold knownConstant at hc
   split at hc
-  · cases hc
+  · rename_i c' hfind
+    cases hc
+    obtain ⟨atom, hatom, hmatch⟩ := List.exists_of_findSome?_eq_some hfind
+    split at hmatch
+    · rename_i c1 hup
+      split at hmatch
+      · rename_i hany
+        cases hmatch
+        obtain ⟨b, hb, hlo⟩ := List.any_eq_true.mp hany
+        have hcond1 : atom.cond = none := by
+          unfold isUnguardedUpper at hup; split at hup <;> simp_all
+        have hcond2 : b.cond = none := by
+          unfold isUnguardedLower at hlo; split at hlo <;> simp_all
+        have hle := isUnguardedUpper_sound hup (hk.2.2.2.2.2 atom hatom (by simp [hcond1]))
+        have hge := isUnguardedLower_sound hlo (hk.2.2.2.2.2 b hb (by simp [hcond2]))
+        omega
+      · cases hmatch
+    · cases hmatch
   · split at hc
-    · rename_i hb
-      simp only [Bool.and_eq_true] at hb
-      cases hc
-      have h1 := holds_valueFact.mp (entailsKnown_sound hk.2.2.2.2.2 hb.1)
-      have h2 := holds_valueFact.mp (entailsKnown_sound hk.2.2.2.2.2 hb.2)
-      simp only [Linear.Fact.Holds, Linear.Form.eval] at h1 h2
-      omega
     · cases hc
+    · rename_i c' _
+      dsimp only at hc
+      split at hc
+      · rename_i hb
+        cases hc
+        simp only [Bool.and_eq_true] at hb
+        have hK := knownOf_holds hk.2.2.2.2.2
+        have h2 := holds_valueFact.mp (Linear.Known.entails_sound hK hb.1)
+        have h1 := holds_valueFact.mp (Linear.Known.entails_sound hK hb.2)
+        simp only [Linear.Fact.Holds, Linear.Form.eval] at h1 h2
+        omega
+      · cases hc
 
 /-- An operand's value as a linear form over the input slots plus a constant. -/
 def operandForm (k : Knowledge) (constants : Bool) : Tm → Option (Linear.Form Nat × Int)
@@ -988,6 +1061,43 @@ order and, where the operator commutes (`Arith.commutes`), exchanged. -/
 def ruleAtomsOf (k : Knowledge) (op : Arith) (a b : Tm) : List IndexAtom :=
   (ArithmeticRules.rules.filter fun r => decide (r.op = .binary op)).flatMap fun r =>
     ruleAtoms k r a b ++ (if op.commutes then ruleAtoms k r b a else [])
+
+/-- Rule-atom evaluation reusing precomputed operand forms and a lazily built
+linear knowledge `K`. -/
+def ruleAtomsWith (K : Thunk (Linear.Known Term)) (fa fb : Option (Linear.Form Nat × Int))
+    (r : ArithmeticRules.ArithRule) : List IndexAtom :=
+  match r.bind fa fb with
+  | some (σ, Kc) =>
+    match ArithmeticRules.instantiateAll σ Kc r.premises,
+        ArithmeticRules.instantiateAll ((σ.rename (· + 1)).withResult (resultSlot r.result)) Kc r.conclusion with
+    | some ps, some cs =>
+      if ps.all fun G => K.get.entails (valueFact G) then
+        resultAtoms r.result ++ cs.map fun G => ⟨.linear (valueFact G), none, false⟩
+      else []
+    | _, _ => []
+  | none => []
+
+/-- Fast `@[csimp]` implementation of `ruleAtomsOf`: computes `operandForm` once
+for each operand and builds `knownOf k.indices` at most once across all matching
+arithmetic rules and premises. -/
+def ruleAtomsOfFast (k : Knowledge) (op : Arith) (a b : Tm) : List IndexAtom :=
+  let rs := ArithmeticRules.rules.filter fun r => decide (r.op = .binary op)
+  if rs.isEmpty then [] else
+  let fa := operandForm k true a
+  let fb := operandForm k true b
+  let K := Thunk.mk fun _ => knownOf k.indices
+  rs.flatMap fun r =>
+    ruleAtomsWith K fa fb r ++ (if op.commutes then ruleAtomsWith K fb fa r else [])
+
+@[csimp] theorem ruleAtomsOf_eq_fast : @ruleAtomsOf = @ruleAtomsOfFast := by
+  funext k op a b
+  unfold ruleAtomsOf ruleAtomsOfFast
+  dsimp only
+  cases h : ArithmeticRules.rules.filter (fun r => decide (r.op = .binary op)) with
+  | nil => rfl
+  | cons hd tl =>
+    simp only [List.isEmpty_cons, Bool.false_eq_true, ↓reduceIte]
+    rfl
 
 /-- String-only addition operands whose types establish string membership. -/
 @[nospecialize] def concatOperands (G : NormalGraph ι) (Γ : List (Ty ι))
@@ -4991,24 +5101,41 @@ theorem atLengthAtoms_sound [DecidableEq ι] {G : NormalGraph ι} {images : Inst
   · exact hb0 _ (List.mem_cons_of_mem _ hm) hcd
   · exact hq.2 _ hm hcd
 
-/-- The output of a write, with the facts it keeps one push deeper. -/
-def addUniqueAtoms (base : List IndexAtom) : List IndexAtom → List IndexAtom
-  | [] => base
-  | a :: xs => addUniqueAtoms (if base.contains a then base else a :: base) xs
+def addUniqueAtomsGo (seen : Std.HashSet IndexAtom) (acc : List IndexAtom) :
+    List IndexAtom → List IndexAtom
+  | [] => acc
+  | a :: xs =>
+    if seen.contains a then addUniqueAtomsGo seen acc xs
+    else addUniqueAtomsGo (seen.insert a) (a :: acc) xs
 
-private theorem addUniqueAtoms_holds {ε ρ h} :
-    ∀ {base xs : List IndexAtom}, IndexHolds ε base ρ h → IndexHolds ε xs ρ h →
-      IndexHolds ε (addUniqueAtoms base xs) ρ h
-  | _, [], hb, _ => hb
-  | base, a :: xs, hb, hx => by
-    unfold addUniqueAtoms
+private theorem addUniqueAtomsGo_holds {ε ρ h} :
+    ∀ {seen : Std.HashSet IndexAtom} {acc xs : List IndexAtom},
+      IndexHolds ε acc ρ h → IndexHolds ε xs ρ h →
+      IndexHolds ε (addUniqueAtomsGo seen acc xs) ρ h
+  | _, _, [], hacc, _ => hacc
+  | seen, acc, a :: xs, hacc, hx => by
+    unfold addUniqueAtomsGo
     have hxs : IndexHolds ε xs ρ h := fun b hm hc => hx b (List.mem_cons_of_mem a hm) hc
     split
-    · exact addUniqueAtoms_holds hb hxs
-    · refine addUniqueAtoms_holds (fun b hm hc => ?_) hxs
+    · exact addUniqueAtomsGo_holds hacc hxs
+    · refine addUniqueAtomsGo_holds (fun b hm hc => ?_) hxs
       rcases List.mem_cons.mp hm with rfl | hm
       · exact hx b (List.mem_cons_self ..) hc
-      · exact hb b hm hc
+      · exact hacc b hm hc
+
+/-- The output of a write, with the facts it keeps one push deeper. -/
+def addUniqueAtoms (base xs : List IndexAtom) : List IndexAtom :=
+  if xs.isEmpty then base else
+  let seen : Std.HashSet IndexAtom := base.foldl (fun s a => s.insert a) {}
+  addUniqueAtomsGo seen base xs
+
+private theorem addUniqueAtoms_holds {ε ρ h} {base xs : List IndexAtom}
+    (hb : IndexHolds ε base ρ h) (hx : IndexHolds ε xs ρ h) :
+    IndexHolds ε (addUniqueAtoms base xs) ρ h := by
+  unfold addUniqueAtoms
+  split
+  · exact hb
+  · exact addUniqueAtomsGo_holds hb hx
 
 def withWritten (out : Knowledge) (kept : List IndexAtom) : Knowledge :=
   { out with indices := addUniqueAtoms out.indices (shiftIndices kept) }
@@ -6548,7 +6675,7 @@ where `bounded k a i true`. -/
         (match vals v with | some R => R.num == ValueSets.Lit.none | none => false)
       let isView := fun s p => nonNum && HeapExpressionRules.viewPathOf G Γ s p
       let K := knownOf k.indices
-      let inBounds := bounded k a i true
+      let inBounds := boundAtom k a i true || lengthBoundIn K (HeapLinks.aliases k.links a) k.indices i true
       k.indices.flatMap fun atom => everyOverwrittenList isView vals K k a i v atom inBounds
 
 /-- A term or a read through an element value that `bodyClauseOtherOk` admits
@@ -9101,12 +9228,22 @@ private theorem assumeGuardFalse_eq_of_len {k : Knowledge} {g : Nat} {tag : Guar
         ((allowParallelA && p'.isEmpty && aCls.contains s' && sh.isZero) || spineDisjointFromAQ G Γ q a s' p') &&
         (k' != .length || (p'.isEmpty && ep.isEmpty && elemSpinesDisjointFromA G Γ a s')))
 
+/-- Whether an `IndexFact` can contribute a separation fact to `Footprints.factSeps`. -/
+def hasSepFact : IndexFact → Bool
+  | .spineApart .. | .apart .. | .elemSpineApart .. | .bufferApart .. => true
+  | .guarded _ [] t B => t.isPositive && hasSepFact B
+  | _ => false
+
+/-- Whether `k'.indices` beyond `k.indices.length` adds no separation-bearing atoms. -/
+def noNewSepFacts (k k' : Knowledge) : Bool :=
+  (k'.indices.drop k.indices.length).all fun a => !a.cond.isNone || !hasSepFact a.fact
+
 @[nospecialize] def factKeptByDenseAppendQ [DecidableEq ι] (G : NormalGraph ι) (Γ : List (Ty ι))
     (k : Knowledge) (q : Footprints.SepQuery) (aCls : List Nat) (a : Nat) : IndexFact → Bool
   | .linear F => F.vars.all (termKeptByDenseAppendQ G Γ q a)
   | .guarded g [] tag B =>
     let k' := assumeGuardFalse k g tag
-    let q' := if k'.indices.length == k.indices.length then q else Footprints.knowledgeQuery k'
+    let q' := if noNewSepFacts k k' then q else Footprints.knowledgeQuery k'
     factKeptByDenseAppendQ G Γ k' q' aCls a B
   | .guarded _ p _ B => p.all (· != "[]") && factKeptByDenseAppendQ G Γ k q aCls a B
   | .either A B => factKeptByDenseAppendQ G Γ k q aCls a A && factKeptByDenseAppendQ G Γ k q aCls a B
@@ -9248,7 +9385,7 @@ private theorem assumeGuardFalse_eq_of_len {k : Knowledge} {g : Nat} {tag : Guar
       match core with
       | .every s [] start stop body =>
         let k' := gs.foldl (fun acc p => assumeGuardFalse acc p.1 p.2) k
-        let q' := if gs.isEmpty then q else Footprints.knowledgeQuery k'
+        let q' := if noNewSepFacts k k' then q else Footprints.knowledgeQuery k'
         let K' := knownAfterGuards K gs k'
         if !(start.defined k'.indices && stop.defined k'.indices &&
             start.base.all (termKeptByDenseAppendQ G Γ q' a) &&
@@ -9275,6 +9412,59 @@ private theorem assumeGuardFalse_links (k : Knowledge) (g : Nat) (tag : GuardTag
     (assumeGuardFalse k g tag).links = k.links := by
   unfold assumeGuardFalse; dsimp only; split <;> rfl
 
+private theorem assumeGuardFalse_ext (k : Knowledge) (g : Nat) (tag : GuardTag) :
+    (assumeGuardFalse k g tag).links = k.links ∧
+    (assumeGuardFalse k g tag).separation = k.separation ∧
+    ∃ extra, (assumeGuardFalse k g tag).indices = k.indices ++ extra := by
+  unfold assumeGuardFalse; dsimp only; split
+  · exact ⟨rfl, rfl, [], by simp⟩
+  · exact ⟨rfl, rfl, _, rfl⟩
+
+private theorem foldl_assumeGuardFalse_ext (gs : List (Nat × GuardTag)) (k : Knowledge) :
+    (gs.foldl (fun acc p => assumeGuardFalse acc p.1 p.2) k).links = k.links ∧
+    (gs.foldl (fun acc p => assumeGuardFalse acc p.1 p.2) k).separation = k.separation ∧
+    ∃ extra, (gs.foldl (fun acc p => assumeGuardFalse acc p.1 p.2) k).indices = k.indices ++ extra := by
+  induction gs generalizing k with
+  | nil => exact ⟨rfl, rfl, [], by simp⟩
+  | cons p rest ih =>
+    obtain ⟨hl1, hs1, e1, hi1⟩ := assumeGuardFalse_ext k p.1 p.2
+    obtain ⟨hl2, hs2, e2, hi2⟩ := ih (assumeGuardFalse k p.1 p.2)
+    exact ⟨hl2.trans hl1, hs2.trans hs1, e1 ++ e2, by simp only [List.foldl_cons]; rw [hi2, hi1, List.append_assoc]⟩
+
+private theorem factSeps_eq_nil_of_not_hasSepFact (ls : HeapLinks.Links) :
+    ∀ F, hasSepFact F = false → Footprints.factSeps ls F = []
+  | .spineApart .., h | .apart .., h | .elemSpineApart .., h | .bufferApart .., h => by simp [hasSepFact] at h
+  | .guarded _ [] t B, h => by
+    simp only [hasSepFact, Bool.and_eq_false_iff] at h
+    simp only [Footprints.factSeps]
+    rcases h with ht | hB
+    · simp [ht]
+    · rw [factSeps_eq_nil_of_not_hasSepFact ls B hB]; split <;> rfl
+  | .guarded _ (_ :: _) _ _, _ => rfl
+  | .index _, _ | .length _ _, _ | .bound _ _ _, _ | .int _, _ | .pastSafe _, _ | .linear _, _ | .element _ _ _, _
+  | .fieldRead _ _ _, _ | .every _ _ _ _ _, _ | .atIndex _ _ _ _ _, _ | .same _ _, _ | .either _ _, _ => rfl
+
+private theorem knowledgeQuery_eq_of_noNewSepFacts {k k' : Knowledge}
+    (hl : k'.links = k.links) (hs : k'.separation = k.separation)
+    (hi : ∃ extra, k'.indices = k.indices ++ extra) (hno : noNewSepFacts k k' = true) :
+    Footprints.knowledgeQuery k' = Footprints.knowledgeQuery k := by
+  obtain ⟨extra, hi⟩ := hi
+  unfold Footprints.knowledgeQuery Footprints.knowledgeEvidence Footprints.knowledgeSeps
+  rw [hl, hs, hi, List.flatMap_append]
+  have hnil : extra.flatMap (fun a => if a.cond.isNone then Footprints.factSeps k.links a.fact else []) = [] := by
+    rw [List.flatMap_eq_nil_iff]
+    intro a ha
+    unfold noNewSepFacts at hno
+    rw [hi, List.drop_left, List.all_eq_true] at hno
+    have h1 := hno a ha
+    simp only [Bool.or_eq_true, Bool.not_eq_true'] at h1
+    rcases h1 with hc | hf
+    · simp [hc]
+    · split
+      · exact factSeps_eq_nil_of_not_hasSepFact k.links a.fact hf
+      · rfl
+  rw [hnil, List.append_nil]
+
 private theorem factKeptByDenseAppendQ_eq [DecidableEq ι] (G : NormalGraph ι) (Γ : List (Ty ι))
     (k : Knowledge) (a : Nat) (F : IndexFact) :
     factKeptByDenseAppendQ G Γ k (Footprints.knowledgeQuery k) (HeapLinks.aliases k.links a) a F =
@@ -9286,12 +9476,12 @@ private theorem factKeptByDenseAppendQ_eq [DecidableEq ι] (G : NormalGraph ι) 
     | nil =>
       unfold factKeptByDenseAppendQ factKeptByDenseAppend
       dsimp only
-      have hlinks : (assumeGuardFalse k g tag).links = k.links := assumeGuardFalse_links k g tag
+      obtain ⟨hlinks, hsep, hidx⟩ := assumeGuardFalse_ext k g tag
       split
-      · rename_i hlen
-        have heq := assumeGuardFalse_eq_of_len (beq_iff_eq.mp hlen)
-        rw [heq]
-        exact ih k
+      · rename_i hno
+        have hq := knowledgeQuery_eq_of_noNewSepFacts hlinks hsep hidx hno
+        rw [← hq, ← hlinks]
+        exact ih (assumeGuardFalse k g tag)
       · rw [← hlinks]
         exact ih (assumeGuardFalse k g tag)
     | cons _ _ =>
@@ -9366,14 +9556,14 @@ private theorem bodyHoldsAtAppendQ_eq [DecidableEq ι] (K : Linear.Known Term) (
           | cons _ _ => rfl
           | nil =>
             dsimp only
-            have hl' : (gs.foldl (fun acc p => assumeGuardFalse acc p.1 p.2) k).links = k.links := by
-              induction gs generalizing k with
-              | nil => rfl
-              | cons p rest ih => exact (ih _).trans (assumeGuardFalse_links k p.1 p.2)
-            have hq' : (if gs.isEmpty then Footprints.knowledgeQuery k
+            obtain ⟨hl', hs', hi'⟩ := foldl_assumeGuardFalse_ext gs k
+            have hq' : (if noNewSepFacts k (gs.foldl (fun acc p => assumeGuardFalse acc p.1 p.2) k) then Footprints.knowledgeQuery k
                 else Footprints.knowledgeQuery (gs.foldl (fun acc p => assumeGuardFalse acc p.1 p.2) k)) =
                 Footprints.knowledgeQuery (gs.foldl (fun acc p => assumeGuardFalse acc p.1 p.2) k) := by
-              cases gs <;> rfl
+              split
+              · rename_i hno
+                exact (knowledgeQuery_eq_of_noNewSepFacts hl' hs' hi' hno).symm
+              · rfl
             rw [hq']
             have hbc : bodyClauseKeptByDenseAppendQ G Γ
                 (Footprints.knowledgeQuery (gs.foldl (fun acc p => assumeGuardFalse acc p.1 p.2) k))

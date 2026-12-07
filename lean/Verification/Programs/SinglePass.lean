@@ -39,7 +39,26 @@ inductive Atom where
   /-- A separation fact, its subject and partners at slots (or names), not
   at levels. -/
   | sep (f : HeapSeparation.Fact)
-  deriving DecidableEq, Hashable
+  deriving DecidableEq
+
+/-- O(1)-per-separation-fact `Hashable` instance for `Atom`: hashes `.sep` by
+its subject slot, field-set length, partner count, and head partner rather than
+traversing hundreds of partner key lists on every `HashSet` lookup. -/
+instance : Hashable Atom where
+  hash
+    | .cell f => mixHash 0 (hash f)
+    | .value f => mixHash 1 (hash f)
+    | .link g => mixHash 2 (hash g)
+    | .elem a => mixHash 3 (hash a)
+    | .index a => mixHash 4 (hash a)
+    | .sep f =>
+      let fh : UInt64 := match f.fields with
+        | none => 0
+        | some ks => mixHash 1 (hash ks.length)
+      let ph : UInt64 := match f.partners with
+        | [] => 0
+        | (p, ks) :: _ => mixHash (hash p) (hash ks.length)
+      mixHash 5 (mixHash (hash f.slot) (mixHash fh (mixHash (hash f.partners.length) ph)))
 
 /-- Atom equality as the compiled verifier decides it
 (`instDecidableEqAtom_eq_fast`): by constructor, the fields answered at once
@@ -858,12 +877,14 @@ by `back`. `shift`: `out` is over the pushed slots. -/
 def applyDelta (s : Store) (pairs : List (Atom × Atom)) (out : Knowledge) (shift : Bool)
     (back : Nat → Option Nat) : Store := timedKind "delta" fun _ => Id.run do
   let outs := atomsOf out
+  if pairs.isEmpty && outs.isEmpty then return s
   let outSet : Std.HashSet Atom := outs.foldl (·.insert ·) {}
-  let image := fun (a : Atom) => if shift then (a.rename fun i => some (i + 1)).getD a else a
-  let inSet : Std.HashSet Atom := pairs.foldl (fun acc (_, b) => acc.insert (image b)) {}
+  let mut inSet : Std.HashSet Atom := {}
   let mut s := s
   for (a, b) in pairs do
-    if !outSet.contains (image b) then s := s.remove a
+    let ib := if shift then (b.rename fun i => some (i + 1)).getD b else b
+    inSet := inSet.insert ib
+    if !outSet.contains ib then s := s.remove a
   let mut added : List IndexAtom := []
   for o in outs do
     if !inSet.contains o then
@@ -1206,10 +1227,10 @@ def directCall (G : NormalGraph ι) (images : InstanceImageCheck G) (Γ : List (
   for phase in [true, false] do
     for p in ordered do
       if phase != stating p then continue
-      if phase && !admits p.effect t then continue
       if args.length != p.arguments.length then
         let _ := timedKind s!"direct: arity {args.length} vs {p.arguments.length}" fun _ => ()
         continue
+      if phase && !admits p.effect t then continue
       -- Each operand at its parameter.
       let mut parts : Array (ProgramCertificates.Evidence ι) := #[]
       let mut ok := true
@@ -1770,8 +1791,8 @@ so its `select`, `normal`, and tree checks do not carry a dependent pair. -/
     ProgramCertificates.CheckResult ι Knowledge :=
   match pc, effect with
   | .ordinary, .ordinary p =>
-    (PromiseCalls.ordinaryStepFused G (a.images images) j kE
-      (Thunk.mk fun _ => HeapKnowledge.unguardedByTypes G j.context kE) p codes sums).1
+    PromiseCalls.ordinaryStepSelectOnly G (a.images images) j kE
+      (Thunk.mk fun _ => HeapKnowledge.unguardedByTypes G j.context kE) p codes sums
   | _, _ => pc.stepSelect a j kE effect codes sums
 
 omit [Instantiates ι] in
@@ -1786,11 +1807,12 @@ theorem PassChecker.stepWhole_eq {G : NormalGraph ι} {images : InstanceImageChe
     (effect : HeapExpressionRules.StepEvidence ι) (codes : CodeEntry ι → Bool) (sums : List (ReadSummary ι)) :
     pc.stepWhole a j kE effect codes sums = pc.stepSelect a j kE effect codes sums := by
   cases pc <;> cases effect <;> try rfl
-  simp only [PassChecker.stepWhole, PassChecker.stepSelect, PassChecker.withAnswered, PassChecker.checker]
+  simp only [PassChecker.stepWhole, PassChecker.stepSelect, PassChecker.withAnswered, PassChecker.checker,
+    PromiseCalls.ordinaryStepSelectOnly_eq]
   rw [PromiseCalls.ordinaryStepFused_eq rfl]
 
 /-- Whole-store selection of a writing step (`checkedStep`): uses
-`PromiseCalls.ordinaryStepFused` for `.ordinary` checker on `.ordinary p`
+`PromiseCalls.ordinaryStepSelectOnly` for `.ordinary` checker on `.ordinary p`
 evidence, proved equal to `passChecker.checker.select` by `selectWhole_eq`. -/
 @[inline] def selectWhole {G : NormalGraph ι} {images : InstanceImageCheck G}
     (passChecker : PassChecker G images) (j : Sequent ι) (kE : Knowledge)
@@ -1798,8 +1820,8 @@ evidence, proved equal to `passChecker.checker.select` by `selectWhole_eq`. -/
     ProgramCertificates.CheckResult ι Knowledge :=
   match passChecker, effect with
   | .ordinary, .ordinary p =>
-    (PromiseCalls.ordinaryStepFused G images j kE
-      (Thunk.mk fun _ => HeapKnowledge.unguardedByTypes G j.context kE) p codes sums).1
+    PromiseCalls.ordinaryStepSelectOnly G images j kE
+      (Thunk.mk fun _ => HeapKnowledge.unguardedByTypes G j.context kE) p codes sums
   | _, _ => passChecker.checker.select j kE effect codes sums
 
 omit [Hashable ι] [Instantiates ι] in
@@ -1808,6 +1830,7 @@ theorem selectWhole_eq {G : NormalGraph ι} {images : InstanceImageCheck G}
     (effect : HeapExpressionRules.StepEvidence ι) (codes : CodeEntry ι → Bool) (sums : List (ReadSummary ι)) :
     selectWhole passChecker j kE effect codes sums = passChecker.checker.select j kE effect codes sums := by
   cases passChecker <;> cases effect <;> try rfl
+  rw [selectWhole, PromiseCalls.ordinaryStepSelectOnly_eq]
   exact congrArg Prod.fst (PromiseCalls.ordinaryStepFused_eq rfl)
 
 /-- **The start's written separation kept** in its given state
@@ -2253,26 +2276,61 @@ def observationTouchedSlots (kObs : Knowledge) (newIdx : List IndexAtom) : Std.H
   let cellCells := (kObs.links.filter fun l => !l.alias && cls0.contains l.value).map (·.cell)
   (cls0 ++ cellCells ++ newIdx.flatMap (·.fact.slots)).foldl (·.insert ·) {}
 
+/-- Expand a set of touched slots to its connected component across links and
+unconditional non-disjunctive facts in `oldIdx`, so any pre-existing `.either`
+or `.guarded` atom disjoint from the resulting set cannot interact with the new
+observation's linear, link, or type facts. -/
+def expandTouchedSlots (links : HeapLinks.Links) (oldIdx : List IndexAtom) (init : Std.HashSet Nat) : Std.HashSet Nat := Id.run do
+  let mut touched := init
+  for _ in [:6] do
+    let mut changed := false
+    for g in links do
+      let cIn := touched.contains g.cell
+      let vIn := touched.contains g.value
+      if cIn && !vIn then
+        touched := touched.insert g.value; changed := true
+      else if vIn && !cIn then
+        touched := touched.insert g.cell; changed := true
+    for a in oldIdx do
+      if a.cond.isNone then
+        let ss := match a.fact with
+          | .either .. => []
+          | .guarded _ _ _ B => if HeapKnowledge.impossibleFact B then a.fact.slots else []
+          | _ => a.fact.slots
+        if ss.any touched.contains then
+          for s in ss do
+            if !touched.contains s then
+              touched := touched.insert s; changed := true
+    if !changed then break
+  return touched
+
 /-- Partition `kObs.indices` around `baseIndices` into `(keepOld, skipOld, newIdx)`:
-when `newIdx` adds no new linear/element facts, any pre-existing unconditional
-`.either` whose slots do not intersect `observationTouchedSlots` is separated
+any pre-existing unconditional `.either` or refutable `.guarded` whose slots do
+not intersect the connected component of `observationTouchedSlots` (across
+`kObs.links` and `oldIdx` when `newIdx` adds linear/element facts) is separated
 into `skipOld` so `withElementsAfter*` skips running `releaseEithersStepOracle`
 on it, then re-appended afterward. -/
 def partitionUntouchedEithers (baseIndices : Nat) (kObs : Knowledge) :
     List IndexAtom × List IndexAtom × List IndexAtom :=
   let oldIdx := kObs.indices.take baseIndices
   let newIdx := kObs.indices.drop baseIndices
+  let hasOldCand := oldIdx.any fun a =>
+    a.cond.isNone && match a.fact with
+    | .either _ _ => true
+    | .guarded _ _ _ B => !HeapKnowledge.impossibleFact B && HeapKnowledge.mayRefuteByOracle B
+    | _ => false
+  if !hasOldCand then (oldIdx, [], newIdx) else
   let hasNewLin := newIdx.any fun a => a.cond.isNone && match a.fact with
     | .linear _ | .length .. | .bound .. | .same .. | .element .. | .atIndex .. | .every .. => true
     | _ => false
-  if hasNewLin then (oldIdx, [], newIdx) else
-  let hasOldEither := oldIdx.any fun a =>
-    a.cond.isNone && match a.fact with | .either _ _ => true | _ => false
-  if !hasOldEither then (oldIdx, [], newIdx) else
-  let touched := observationTouchedSlots kObs newIdx
+  let touched0 := observationTouchedSlots kObs newIdx
+  let touched := if hasNewLin then expandTouchedSlots kObs.links oldIdx touched0 else touched0
   let (skipOld, keepOld) := oldIdx.partition fun a =>
     a.cond.isNone && match a.fact with
     | .either A B => !(A.slots.any touched.contains) && !(B.slots.any touched.contains)
+    | .guarded s _ _ B =>
+      !HeapKnowledge.impossibleFact B && HeapKnowledge.mayRefuteByOracle B &&
+      !touched.contains s && !(B.slots.any touched.contains)
     | _ => false
   (keepOld, skipOld, newIdx)
 
@@ -2471,6 +2529,44 @@ def Store.connectedNames (s : Store) (roots : List Nat) (targets : List Nat := [
     frontier := next
   return seen
 
+/-- Whether `start` reaches any name in `targets` along the symmetric
+connectedness graph of `Store.connectedNames`, stopping immediately when
+`start` has no incident atoms or any neighbor hits `targets`. -/
+def Store.reachesAny (s : Store) (targets : Std.HashSet Nat) (start : Nat) : Bool := Id.run do
+  if targets.contains start then return true
+  if (s.about start).isEmpty then return false
+  let mut seen : Std.HashSet Nat := ({} : Std.HashSet Nat).insert start
+  let mut frontier : List Nat := [start]
+  for _ in [0:s.size + 1] do
+    if frontier.isEmpty then break
+    let mut next := []
+    for o in frontier do
+      for a in s.about o do
+        match a with
+        | .link g =>
+          if !g.alias then
+            if targets.contains g.cell || targets.contains g.value then return true
+            let p := pushSeen (pushSeen (seen, next) g.cell) g.value
+            seen := p.1; next := p.2
+        | .index x =>
+          match x.cond, x.fact with
+          | none, .linear _ | none, .length .. | none, .index _ | none, .int _ | none, .pastSafe _ => pure ()
+          | cond, F =>
+            if cond.any targets.contains then return true
+            let p0 := pushFactSlots (seen, next) F
+            for y in p0.2 do
+              if targets.contains y then return true
+            let p := match cond with | some c => pushSeen p0 c | none => p0
+            seen := p.1; next := p.2
+        | .elem e =>
+          if targets.contains e.slot || e.cond.any targets.contains then return true
+          let p0 := pushSeen (seen, next) e.slot
+          let p := match e.cond with | some c => pushSeen p0 c | none => p0
+          seen := p.1; next := p.2
+        | .cell _ | .value _ | .sep _ => pure ()
+    frontier := next
+  return false
+
 /-- The names a target's slots `targetNames` hold that the target does not
 read (`live`): connected to no slot it reads, nor to the names it keeps,
 through the facts of the store `s` that `Store.drop` does not restate
@@ -2479,12 +2575,17 @@ def deadNames (targetNames : List Nat) (live : LiveSlots) (s : Store) : List Nat
   match live.slots with
   | none => []
   | some L =>
-    let roots := live.keep ++ (targetNames.zipIdx.filter fun (_, j) => L.contains j).map (·.1)
-    let rootSet : Std.HashSet Nat := roots.foldl (·.insert ·) {}
-    let candidates := targetNames.filter (!rootSet.contains ·)
+    let rootSet0 : Std.HashSet Nat := live.keep.foldl (·.insert ·) {}
+    let rootSet : Std.HashSet Nat := Id.run do
+      let mut rs := rootSet0
+      let mut j := 0
+      for nm in targetNames do
+        if L.contains j then rs := rs.insert nm
+        j := j + 1
+      return rs
+    let candidates := (targetNames.filter (!rootSet.contains ·)).eraseDups
     if candidates.isEmpty then [] else
-    let held := s.connectedNames roots candidates
-    (candidates.filter (!held.contains ·)).eraseDups
+    candidates.filter (!s.reachesAny rootSet ·)
 
 /-- What an edge into a node other than a loop head carries, from the
 source's names `names` on the edge and its store: the target's names (the
@@ -2523,6 +2624,31 @@ def entailLinearView (qs : State) (F : Linear.Fact HeapKnowledge.Term) (neg : Bo
   let a' : Atom := .index ⟨.linear F', none, neg⟩
   (qs.store.holds a' || HeapKnowledge.entailsKnown (qs.store.linearNear a'.names) F') &&
     entailDefinedCheck qs a' F'
+
+/-- Fast `@[csimp]` implementation of `entailLinearView`: short-circuits on
+direct store membership (`live.contains`), computes `linearNear` once, and
+checks `termDefined` before invoking `entailsKnown` (`Linear.Known.build`). -/
+def entailLinearViewFast (qs : State) (F : Linear.Fact HeapKnowledge.Term) (neg : Bool) : Bool :=
+  let F' := if F.vars.any (fun t => !t.path.isEmpty) then
+      HeapKnowledge.renameFact (fun t => qs.store.lowerTerm t.path.length t) F
+    else F
+  let a' : Atom := .index ⟨.linear F', none, neg⟩
+  if qs.store.live.contains a'.canon then true
+  else
+    let near := qs.store.linearNear a'.names
+    F'.vars.all (HeapKnowledge.termDefined near ·) &&
+      (qs.store.holds a' || HeapKnowledge.entailsKnown near F')
+
+@[csimp] theorem entailLinearView_eq_fast : @entailLinearView = @entailLinearViewFast := by
+  funext qs F neg
+  unfold entailLinearView entailLinearViewFast entailDefinedCheck
+  dsimp only
+  generalize (if F.vars.any (fun t => !t.path.isEmpty) then
+      HeapKnowledge.renameFact (fun t => qs.store.lowerTerm t.path.length t) F else F) = F'
+  generalize (Atom.index ⟨.linear F', none, neg⟩) = a'
+  by_cases hc : qs.store.live.contains a'.canon = true
+  · simp [hc, Store.holds]
+  · simp only [hc, Bool.false_eq_true, ↓reduceIte, Bool.false_or, Bool.and_comm]
 
 /-- For each `(slot, fields)` in a predecessor's differing facts, the partner
 key lists it states apart from `(slot, fields)`, grouped by partner name. -/
@@ -2651,12 +2777,21 @@ def mergeDisjCandidates (live phiNames : Std.HashSet Nat) (met : Store)
               rawBodies := (a, F) :: rawBodies
   if (rawGuards.isEmpty && phiGuards.isEmpty) || rawBodies.isEmpty then return existing
   let twoViews := views.length ≤ 2
+  let viewKnowns : Array (Thunk (Linear.Known HeapKnowledge.Term)) :=
+    if twoViews then #[]
+    else
+      let rawNames := (rawGuards.flatMap (·.1.names) ++ phiGuards.flatMap (·.1.names) ++
+        rawBodies.flatMap (·.1.names)).eraseDups
+      views.toArray.map fun (qs : State) => Thunk.mk fun _ =>
+        Linear.Known.build (HeapKnowledge.linearRaw (qs.store.linearNear rawNames)) []
   let linMask (a : Atom) (L : Linear.Fact HeapKnowledge.Term) : List Bool :=
-    views.map fun (qs : State) =>
+    views.zipIdx.map fun ((qs : State), vi) =>
       if qs.store.holds a then entailDefinedCheck qs a L
       else if twoViews then false
       else entailDefinedCheck qs a L &&
-        (Linear.Known.build (HeapKnowledge.linearRaw (qs.store.linearNear a.names)) []).entails L
+        match viewKnowns[vi]? with
+        | some tk => tk.get.entails L
+        | none => (Linear.Known.build (HeapKnowledge.linearRaw (qs.store.linearNear a.names)) []).entails L
   let pruneLin (xs : List (Atom × Linear.Fact HeapKnowledge.Term × List Bool)) :
       List (Atom × Linear.Fact HeapKnowledge.Term × List Bool) :=
     -- Within each view-mask group, drop any linear fact syntactically implied
@@ -2699,28 +2834,41 @@ def mergeDisjCandidates (live phiNames : Std.HashSet Nat) (met : Store)
     let nonLinBs := rawKeptBodies.filter fun (_, F, _) => match F with | .linear _ => false | _ => true
     linBs.map (fun (a, L, m) => (a, HeapKnowledge.IndexFact.linear L, m)) ++ nonLinBs
   if bodies.isEmpty then return existing
+  let rec coversMask : List Bool → List Bool → Bool
+    | x :: xs, y :: ys => (x || y) && coversMask xs ys
+    | _, _ => true
   let mut out : List HeapKnowledge.IndexAtom := existing
   let linBodies := bodies.filter fun (_, bF, _) => match bF with | .linear _ => true | _ => false
   let metNearK : Thunk (Linear.Known HeapKnowledge.Term) := Thunk.mk fun _ =>
     let allNames := (guards.flatMap (·.1.names) ++ linBodies.flatMap (·.1.names)).eraseDups
     Linear.Known.build (HeapKnowledge.linearRaw (met.linearNear allNames)) []
+  let bodiesWithNeg := bodies.map fun (a, bF, bM) =>
+    let linInfo : Option (Linear.Fact HeapKnowledge.Term × List HeapKnowledge.Term × Thunk (Linear.Known HeapKnowledge.Term)) :=
+      match bF with
+      | .linear bL =>
+          some (bL, bL.vars, Thunk.mk fun _ =>
+            (HeapKnowledge.linearRaw (negLinear bL)).foldl Linear.Known.add metNearK.get)
+      | _ => none
+    (a, bF, bM, linInfo)
   for (_, gL, gM) in guards do
+    let gVars := gL.vars
     let negG : Thunk (Linear.Known HeapKnowledge.Term) := Thunk.mk fun _ =>
       (HeapKnowledge.linearRaw (negLinear gL)).foldl Linear.Known.add metNearK.get
-    for (_, bF, bM) in bodies do
-      if (gM.zip bM).all (fun (x, y) => x || y) then
-        let taut := match bF with
-          | .linear bL =>
-            negG.get.entails bL ||
-            ((HeapKnowledge.linearRaw (negLinear bL)).foldl Linear.Known.add metNearK.get).entails gL
-          | _ => false
+    for (_, bF, bM, linInfo) in bodiesWithNeg do
+      if coversMask gM bM then
+        let taut := match linInfo with
+          | some (bL, bVars, negB) =>
+            let byVar := metNearK.get.byVar
+            (bVars.all (fun t => byVar.contains t || gVars.contains t) && negG.get.entails bL) ||
+            (gVars.all (fun t => byVar.contains t || bVars.contains t) && negB.get.entails gL)
+          | none => false
         if !taut then
           out := { fact := .either (.linear gL) bF } :: out
   for (ga, gL, gM) in pGuards do
     for (ba, bF, bM) in bodies do
       if (match bF with | .atIndex .. => true | _ => false) &&
           ba.names.any phiNames.contains && ga.names.any ba.names.contains then
-        if (gM.zip bM).all (fun (x, y) => x || y) then
+        if coversMask gM bM then
           out := { fact := .either (.linear gL) bF } :: out
   return out
 
@@ -2958,7 +3106,9 @@ def mergeState (G : NormalGraph ι) (context : List (Ty ι)) (preds : List State
   let disjoined : List HeapKnowledge.IndexAtom := timedKind "meet disjoined" fun _ =>
     let disjNameCands := mergeDisjCandidates live phiNames met diffs views
     if disjNameCands.isEmpty then [] else
-    let candidates := (keepFirst {} (disjNameCands.filterMap fun a => match (Atom.index a).rename mergedNames.idxOf? with
+    let nameSlot : Std.HashMap Nat Nat := mergedNames.zipIdx.foldl (fun acc (x, i) =>
+      if acc.contains x then acc else acc.insert x i) {}
+    let candidates := (keepFirst {} (disjNameCands.filterMap fun a => match (Atom.index a).rename (nameSlot.get? ·) with
       | some (.index x) => some x
       | _ => none)).2.toList
     if candidates.isEmpty then [] else
@@ -3130,6 +3280,164 @@ def keptStep (rc : Footprints.ReadContext) (extraQ : Footprints.SepQuery)
   let keep := (kept.map (fun Ss => framedKept rc extraQ Ss st.stepK)).getD []
   { st with store := keepStore (st.result :: entry.names) keep st.store }
 
+/-- Add every atom from `xs` satisfying `p` (mapped by `toAtom` and renamed over
+`names`) to `s`, checking `s.live.contains ((s.lowerAtom b).canon)` before
+evaluating `p x` so already-present atoms skip `p` completely. -/
+def keepStoreFilteredOpt (names : List Nat) (toAtom : α → Option Atom) (p : α → Bool)
+    (xs : List α) (s : Store) : Store :=
+  xs.foldl (fun s x =>
+    match (toAtom x).bind (·.rename (names[·]?)) with
+    | some b =>
+      if s.live.contains ((s.lowerAtom b).canon) then s
+      else if p x then s.add b else s
+    | none => s) s
+
+private theorem keepStore_append (names : List Nat) (xs ys : List Atom) (s : Store) :
+    keepStore names (xs ++ ys) s = keepStore names ys (keepStore names xs s) :=
+  List.foldl_append
+
+private theorem keepStoreFilteredOpt_eq (names : List Nat) (toAtom : α → Option Atom) (p : α → Bool)
+    (xs : List α) (s : Store) :
+    keepStoreFilteredOpt names toAtom p xs s = keepStore names ((xs.filter p).filterMap toAtom) s := by
+  induction xs generalizing s with
+  | nil => rfl
+  | cons x xs ih =>
+    unfold keepStoreFilteredOpt keepStore
+    simp only [List.foldl_cons, List.filter_cons]
+    cases hpx : p x
+    · simp only [Bool.false_eq_true, ↓reduceIte]
+      cases hto : toAtom x with
+      | none => exact ih s
+      | some a =>
+        simp only [Option.bind_some]
+        cases hren : a.rename (names[·]?) with
+        | none => exact ih s
+        | some b =>
+          by_cases hc : s.live.contains ((s.lowerAtom b).canon) = true
+          · simp only [hc, ↓reduceIte]; exact ih s
+          · simp only [hc, Bool.false_eq_true, ↓reduceIte]; exact ih s
+    · simp only [↓reduceIte, List.filterMap_cons]
+      cases hto : toAtom x with
+      | none => exact ih s
+      | some a =>
+        simp only [Option.bind_some, List.foldl_cons]
+        cases hren : a.rename (names[·]?) with
+        | none => exact ih s
+        | some b =>
+          by_cases hc : s.live.contains ((s.lowerAtom b).canon) = true
+          · simp only [hc, ↓reduceIte]
+            have hadd : s.add b = s := by unfold Store.add; simp [hc]
+            rw [hadd]; exact ih s
+          · simp only [hc, Bool.false_eq_true, ↓reduceIte]
+            exact ih (s.add b)
+
+private theorem pull_succ_eq_map (ls : HeapLinks.Links) :
+    HeapLinks.pull ls (fun i => [i + 1]) = ls.map fun g => ⟨g.cell + 1, g.value + 1, g.alias, g.field, g.optional⟩ := by
+  induction ls with
+  | nil => rfl
+  | cons g gs ih =>
+    unfold HeapLinks.pull at ih ⊢
+    simp only [List.flatMap_cons, List.flatMap_nil, List.map_cons, List.map_nil, List.append_nil]
+    exact congrArg _ ih
+
+def framedKeepIndexLazy (rc : Footprints.ReadContext) (sepCtx : Thunk Footprints.KeepsUnderCtx)
+    (extraQ : Footprints.SepQuery)
+    (compiled : Thunk (List (Confinement.FrameSpec × List (Nat × List CallEffects.AccPath × List String))))
+    (k : Knowledge)
+    (covers : Footprints.Footprint → Bool) (gs : List (Nat × HeapKnowledge.GuardTag)) :
+    HeapKnowledge.IndexFact → Bool
+  | .guarded s [] t B => framedKeepIndexLazy rc sepCtx extraQ compiled k covers ((s, t) :: gs) B
+  | F =>
+      match F.support? rc with
+      | some [] => true
+      | some T =>
+          covers T ||
+          if gs.isEmpty then false
+          else match sepCtx.get.queryByGs[gs]? with
+            | some tq => Confinement.FrameSpec.coversCompiled compiled.get k (tq.get.or extraQ) T
+            | none => false
+      | none => false
+
+private theorem coversCompiled_nil
+    (compiled : List (Confinement.FrameSpec × List (Nat × List CallEffects.AccPath × List String)))
+    (k : Knowledge) (q : Footprints.SepQuery) :
+    Confinement.FrameSpec.coversCompiled compiled k q [] = true := rfl
+
+private theorem framedKeepIndexLazy_eq (rc : Footprints.ReadContext) (sepCtx : Thunk Footprints.KeepsUnderCtx)
+    (extraQ : Footprints.SepQuery)
+    (compiled : Thunk (List (Confinement.FrameSpec × List (Nat × List CallEffects.AccPath × List String))))
+    (k : Knowledge) (covers : Footprints.Footprint → Bool)
+    (hc : covers [] = true) (gs : List (Nat × HeapKnowledge.GuardTag)) (F : HeapKnowledge.IndexFact) :
+    framedKeepIndexLazy rc sepCtx extraQ compiled k covers gs F =
+      framedKeepIndex rc sepCtx extraQ compiled.get k covers gs F := by
+  induction F generalizing gs with
+  | guarded s p t B ih =>
+    cases p with
+    | nil => exact ih ((s, t) :: gs)
+    | cons _ _ =>
+      unfold framedKeepIndexLazy framedKeepIndex
+      cases HeapKnowledge.IndexFact.support? rc (.guarded s (_ :: _) t B) with
+      | none => rfl
+      | some T => cases T with | nil => simp [hc] | cons _ _ => rfl
+  | _ =>
+    unfold framedKeepIndexLazy framedKeepIndex
+    cases HeapKnowledge.IndexFact.support? rc _ with
+    | none => rfl
+    | some T => cases T with | nil => simp [hc] | cons _ _ => rfl
+
+/-- Fast `@[csimp]` implementation of `keptStep`: places `KeepsUnderCtx`,
+`compilePairs`, and `coversCompiled` behind `Thunk`s, short-circuits empty
+footprints (env-only facts), and checks whether each candidate atom is already
+present in `st.store` before evaluating `covers` or `framedKeepIndex`. -/
+def keptStepFast (rc : Footprints.ReadContext) (extraQ : Footprints.SepQuery)
+    (kept : Option (List Confinement.FrameSpec)) (entry : State) (st : Stepped ι) : Stepped ι :=
+  match kept with
+  | none => st
+  | some Ss =>
+    let k := st.stepK
+    let names := st.result :: entry.names
+    let sepCtx : Thunk Footprints.KeepsUnderCtx := Thunk.mk fun _ => Footprints.KeepsUnderCtx.ofKnowledge k
+    let baseQ : Footprints.SepQuery := ⟨fun r s => sepCtx.get.baseQ.disjoint r s || extraQ.disjoint r s⟩
+    let compiled := Thunk.mk fun _ => Confinement.FrameSpec.compilePairs Ss k
+    let covers := fun S => S.isEmpty || Confinement.FrameSpec.coversCompiled compiled.get k baseQ S
+    let s1 := keepStoreFilteredOpt names (fun f => some (Atom.cell { f with slot := f.slot + 1 }))
+      (fun f => covers ((Footprints.FactKind.cell f).supportIn rc)) k.cells st.store
+    let s2 := keepStoreFilteredOpt names (fun g => some (Atom.link ⟨g.cell + 1, g.value + 1, g.alias, g.field, g.optional⟩))
+      (fun g => covers ((Footprints.FactKind.link g).supportIn rc)) k.links s1
+    let s3 := keepStoreFilteredOpt names (fun a => some (Atom.elem { a with slot := a.slot + 1, cond := a.cond.map (· + 1) }))
+      (fun a => covers ((Footprints.FactKind.elems a.slot a.pred).supportIn rc)) k.elems s2
+    let s4 := keepStoreFilteredOpt names (fun a => (HeapKnowledge.mapIndex (fun i => some (i + 1)) a).map Atom.index)
+      (fun a => framedKeepIndexLazy rc sepCtx extraQ compiled k covers [] a.fact) k.indices s3
+    { st with store := s4 }
+
+@[csimp] theorem keptStep_eq_fast : @keptStep = @keptStepFast := by
+  funext ι rc extraQ kept entry st
+  cases kept with
+  | none => rfl
+  | some Ss =>
+    unfold keptStep keptStepFast framedKept
+    simp only [Option.map_some, Option.getD_some, keepStore_append]
+    have hc : ∀ (α : Type) (f : α → Atom) (xs : List α), xs.filterMap (fun x => some (f x)) = xs.map f := by
+      intro α f xs; induction xs with | nil => rfl | cons x xs ih => simp [ih]
+    have hi : ∀ (xs : List HeapKnowledge.IndexAtom),
+        xs.filterMap (fun a => (HeapKnowledge.mapIndex (fun i => some (i + 1)) a).map Atom.index) =
+        (HeapKnowledge.shiftIndices xs).map Atom.index := by
+      intro xs
+      unfold HeapKnowledge.shiftIndices HeapKnowledge.mapIndices
+      induction xs with
+      | nil => rfl
+      | cons x xs ih =>
+        simp only [List.filterMap_cons]
+        cases HeapKnowledge.mapIndex (fun i => some (i + 1)) x <;> simp [ih]
+    have hcov : ∀ (k : Knowledge) (q : Footprints.SepQuery) (S : Footprints.Footprint),
+        (S.isEmpty || Confinement.FrameSpec.coversCompiled (Confinement.FrameSpec.compilePairs Ss k) k q S) =
+          Confinement.FrameSpec.coversCompiled (Confinement.FrameSpec.compilePairs Ss k) k q S := by
+      intro k q S; cases S with | nil => rfl | cons _ _ => rfl
+    simp only [keepStoreFilteredOpt_eq, hc, hi, HeapFacts.shift, HeapKnowledge.shiftElems, pull_succ_eq_map,
+      List.map_map, Thunk.get, hcov]
+    simp only [framedKeepIndexLazy_eq _ _ _ _ _ _ (coversCompiled_nil _ _ _), Thunk.get]
+    rfl
+
 /-- `b`'s answers with `a`'s read-summary table as their table's prefix:
 `a`'s table, then `b`'s entries past `a`'s length (`b` itself where `a`'s
 table is a prefix of `b`'s). -/
@@ -3190,12 +3498,15 @@ def checkedStep (G : NormalGraph ι) (images : InstanceImageCheck G) (pool : Lis
     -- search first asks it (`admitsNear`).
     let kPre := Thunk.mk fun _ => HeapKnowledge.unguardedByTypes G Γr kE
     let stated : List ((Option CallEffects.ElemPred × List HeapKnowledge.IndexFact) × Thunk Bool) :=
-      own.foldl (fun acc F => match PositiveRules.expand G F with
-        | [PositiveNormalization.Clause.arrs L _] | [PositiveNormalization.Clause.callable _ _ L _ _] => L.foldl (fun acc p =>
-            let key := (p.effect.requires, p.effect.pre)
-            if acc.any (·.1 == key) then acc
-            else acc ++ [(key, Thunk.mk fun _ => admitsNear kPre.get p.effect node.expression)]) acc
-        | _ => acc) []
+      match node.expression with
+      | .invoke .. | .construct .. =>
+        own.foldl (fun acc F => match PositiveRules.expand G F with
+          | [PositiveNormalization.Clause.arrs L _] | [PositiveNormalization.Clause.callable _ _ L _ _] => L.foldl (fun acc p =>
+              let key := (p.effect.requires, p.effect.pre)
+              if acc.any (·.1 == key) then acc
+              else acc ++ [(key, Thunk.mk fun _ => admitsNear kPre.get p.effect node.expression)]) acc
+          | _ => acc) []
+      | _ => []
     let admits := fun (eff : CallEffects.Effect) (t : Tm) =>
       if t == node.expression then
         match stated.find? (·.1 == (eff.requires, eff.pre)) with
@@ -3217,8 +3528,8 @@ def checkedStep (G : NormalGraph ι) (images : InstanceImageCheck G) (pool : Lis
         match passChecker with
         | .ordinary =>
           let (res, derivOk, precond, pres) := timedKind "direct call output" fun _ =>
-            PromiseCalls.ordinaryStepFused G (answers.images images) j kE kPre e codes sums
-          (res.map fun out => (some e, step, out), answers, some (derivOk, precond, pres))
+            PromiseCalls.ordinaryStepFusedLazy G (answers.images images) j kE kPre e codes sums
+          (res.map fun (out : Thunk Knowledge) => (some e, step, if pres then out.get else ({} : Knowledge)), answers, some (derivOk, precond, pres))
         | _ =>
           (timedKind "direct call output" fun _ => (checker.select j kE step codes sums).map fun out =>
             (some e, step, out), answers, none)
@@ -4779,7 +5090,7 @@ def headExit (G : NormalGraph ι) (images : InstanceImageCheck G) (env : WalkEnv
         -- The given facts the edge does not establish, named.
         let ctx := KnowledgeExpand.ctxOf G tc.context
         let src := HeapKnowledge.withTypedLinks G Γ (ControlFlow.withTypedCells G Γ req t.mapping k)
-        let missing := (atomsOf req).filter fun a => !KnowledgeExpand.checkIn ctx src (ofAtoms [a] tc.context.length) t.mapping
+        let missing := atomsOf (KnowledgeExpand.missingKnowledge ctx src req t.mapping)
         let trace := if env.tracing then
             { acc.trace with missing := missing.filterMap fun a => a.rename fun i => names[PointClaims.slot t.mapping i]? }
           else acc.trace
@@ -4812,8 +5123,7 @@ def assertionExit (G : NormalGraph ι) {images : InstanceImageCheck G} (env : Wa
         | none => HeapKnowledge.withTypedLinks G Γe (ControlFlow.withTypedCells G Γe req t.mapping k)
       let counts := { acc.counts with queries := acc.counts.queries + 1, queryAtoms := acc.counts.queryAtoms + (atomsOf k).length }
       if !KnowledgeExpand.checkIn (KnowledgeExpand.ctxOf G tc.context) k req t.mapping then
-        let missing := (atomsOf req).filter fun a =>
-          !KnowledgeExpand.checkIn (KnowledgeExpand.ctxOf G tc.context) k (ofAtoms [a] tc.context.length) t.mapping
+        let missing := atomsOf (KnowledgeExpand.missingKnowledge (KnowledgeExpand.ctxOf G tc.context) k req t.mapping)
         let trace := if env.tracing then
             { acc.trace with missing := missing.filterMap fun a => a.rename fun i => names[PointClaims.slot t.mapping i]? }
           else acc.trace

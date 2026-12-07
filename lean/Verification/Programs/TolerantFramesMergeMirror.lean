@@ -251,7 +251,9 @@ def mergeGuarded (width : Nat) (mergedNames : List Nat) (live : Std.HashSet Nat)
   let disjoined : List HeapKnowledge.IndexAtom := SinglePass.timedKind "meet disjoined" fun _ =>
     let disjNameCands := SinglePass.mergeDisjCandidates live phiNames met diffs views
     if disjNameCands.isEmpty then [] else
-    let candidates := (CertificateProducer.keepFirst {} (disjNameCands.filterMap fun a => match (Atom.index a).rename mergedNames.idxOf? with
+    let nameSlot : Std.HashMap Nat Nat := mergedNames.zipIdx.foldl (fun acc (x, i) =>
+      if acc.contains x then acc else acc.insert x i) {}
+    let candidates := (CertificateProducer.keepFirst {} (disjNameCands.filterMap fun a => match (Atom.index a).rename (nameSlot.get? ·) with
       | some (.index x) => some x
       | _ => none)).2.toList
     if candidates.isEmpty then [] else

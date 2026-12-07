@@ -119,7 +119,9 @@ def exitsDiagnosed (G : NormalGraph ι) (images : InstanceImageCheck G) (droppab
         edges := σ.walk.edges, answers, counts := sd.counts, trace := sd.trace, indeg := σ.indeg, regionIn,
         incomingFrom := σ.incomingFrom, queue := σ.queue, unsat := σ.unsat, yields, regional }
     (Exit.ofNode node).zipIdx.foldlM (fun s exi =>
-      exitDiagnosed G images droppable implied l en sd ysAll outAll exi (((droppable exi.1.target.label).length) + 2) s)
+      let t := exi.1.target.label
+      exitDiagnosed G images droppable implied l en sd ysAll outAll exi
+        ((droppable t).length + (env.givenImplies.getD t []).length + 2) s)
       (env, dropped, acc0)
 
 /-- Backward CFG reachability: `canReach[v] = true` iff node `v` has a nonempty

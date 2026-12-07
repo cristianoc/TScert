@@ -241,13 +241,11 @@ theorem partitionUntouchedEithers_sub (baseIndices : Nat) (kObs : HeapKnowledge.
   dsimp only
   split
   · exact ⟨fun _ ha => List.mem_of_mem_take ha, fun _ ha => absurd ha List.not_mem_nil, fun _ ha => List.mem_of_mem_drop ha⟩
-  · split
-    · exact ⟨fun _ ha => List.mem_of_mem_take ha, fun _ ha => absurd ha List.not_mem_nil, fun _ ha => List.mem_of_mem_drop ha⟩
-    · refine ⟨?_, ?_, fun _ ha => List.mem_of_mem_drop ha⟩
-      · intro a ha
-        exact List.mem_of_mem_take (List.mem_filter.mp (by rw [List.partition_eq_filter_filter] at ha; exact ha)).1
-      · intro a ha
-        exact List.mem_of_mem_take (List.mem_filter.mp (by rw [List.partition_eq_filter_filter] at ha; exact ha)).1
+  · refine ⟨?_, ?_, fun _ ha => List.mem_of_mem_drop ha⟩
+    · intro a ha
+      exact List.mem_of_mem_take (List.mem_filter.mp (by rw [List.partition_eq_filter_filter] at ha; exact ha)).1
+    · intro a ha
+      exact List.mem_of_mem_take (List.mem_filter.mp (by rw [List.partition_eq_filter_filter] at ha; exact ha)).1
 
 theorem afterUnguardedOracle_holds {O : Thunk HeapKnowledge.TypeOracle} {recheck : Thunk Bool}
     {baseIndices baseLinks : Nat} {k : HeapKnowledge.Knowledge} {ρ : Env} {h : Heap}
