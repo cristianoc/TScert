@@ -1715,27 +1715,21 @@ def sparse {α : Type} (n : Nat) (empty : α) (at_ : List (Nat × α)) : List α
 /-- The checker the pass runs: the proved layers (`Checker.ordinary`),
 whose `select` takes a derivation as given, so the pass checks the step's
 tree; or a qualified body's (`Checker.withSubtyping`), whose `select` is its
-`run` (`select_eq_run`); or a caller-supplied checker (`extended`), whose
-`select` is its `run`. The verifier never constructs `extended`: the
-experimental prototype of `docs/drafts/paper-rules-mode.md` does, and no
-soundness theorem covers a run with it (`CheckerScope` has no case for it). -/
+`run` (`select_eq_run`). -/
 inductive PassChecker (G : NormalGraph ι) (images : InstanceImageCheck G) where
   | ordinary
   | qualified (subtyping : BodySubtyping G)
       (ord : ∀ {A B p}, PositiveCertificates.checkUsing G images A B p = true → subtyping.check A B p = true)
-  | extended (checker : HeapExpressionRules.Checker G images)
 
 def PassChecker.checker {G : NormalGraph ι} {images : InstanceImageCheck G} :
     PassChecker G images → HeapExpressionRules.Checker G images
   | .ordinary => HeapExpressionRules.Checker.ordinary G images
   | .qualified s o => HeapExpressionRules.Checker.withSubtyping G images s o
-  | .extended c => { c with select := c.run }
 
 /-- Whether the checker's `select` checks the step itself. -/
 def PassChecker.selectChecks {G : NormalGraph ι} {images : InstanceImageCheck G} : PassChecker G images → Bool
   | .ordinary => false
   | .qualified .. => true
-  | .extended _ => true
 
 /-- For the ordinary checker, the instance check augmented with the inclusions
 already proved in `a`; other checkers stay on their given check. -/
@@ -1745,7 +1739,6 @@ already proved in `a`; other checkers stay on their given check. -/
   match pc with
   | .ordinary => ⟨a.images images, .ordinary⟩
   | .qualified s o => ⟨images, .qualified s o⟩
-  | .extended c => ⟨images, .extended c⟩
 
 /-- Non-dependent accessors for `PassChecker.withAnswered`: used by `checkedStep`
 so its `select`, `normal`, and tree checks do not carry a dependent pair. -/
@@ -1795,53 +1788,6 @@ theorem PassChecker.stepWhole_eq {G : NormalGraph ι} {images : InstanceImageChe
   cases pc <;> cases effect <;> try rfl
   simp only [PassChecker.stepWhole, PassChecker.stepSelect, PassChecker.withAnswered, PassChecker.checker]
   rw [PromiseCalls.ordinaryStepFused_eq rfl]
-
-/-- A node of a unit's graph as a supplied layer sees it: its expression,
-the width of its claim's context, and the source span its source map gives
-it, where it gives one. -/
-abbrev LayerSite := Tm × Nat × Option (Nat × Nat)
-
-/-- A scoped closure site inside a unit's graph, as a supplied layer sees it:
-the enclosing unit's name and input count, the spans of the closure creation
-and enclosing call, the call's term and context types, the caller's entry
-knowledge right before the call, the caller slots holding each capture at the
-call, the closure's argument index in the call, and the first capture slot in
-the closure's entry frame. -/
-structure ClosureSite (ι : Type) where
-  unitName : String
-  unitInputs : Nat
-  closureSpan : Option (Nat × Nat)
-  callSpan : Option (Nat × Nat)
-  callTerm : Tm
-  callContext : List (Ty ι)
-  callKnowledge : Knowledge
-  captureSlots : List (Option Nat)
-  argIndex : Nat
-  captureOffset : Nat
-
-/-- A checker a caller supplies for a unit, by the unit's name, the number
-of its graph's inputs and its nodes' sites, over the ordinary checker: what
-`PassChecker.extended` runs; plus optional hooks for deriving scoped closure
-entry facts from the enclosing call site. -/
-structure PassLayer where
-  applies : String → Bool := fun _ => true
-  checker : String → Nat → List LayerSite → ∀ {ι : Type} [DecidableEq ι] [Hashable ι] [Instantiates ι]
-    (G : NormalGraph ι) (images : InstanceImageCheck G), HeapExpressionRules.Checker G images →
-    HeapExpressionRules.Checker G images
-  wantsClosure : String → Option (Nat × Nat) → Option (Nat × Nat) → Bool := fun _ _ _ => false
-  closureFacts : ∀ {ι : Type} [DecidableEq ι] [Hashable ι] [Instantiates ι],
-    NormalGraph ι → ClosureSite ι → List HeapKnowledge.IndexAtom := fun _ _ => []
-
-/-- The pass checker of a unit: the ordinary one, or a supplied layer over it
-(when `L.applies name` holds). -/
-def PassChecker.ofLayer {G : NormalGraph ι} {images : InstanceImageCheck G} (layer : Option PassLayer) (name : String)
-    (inputs : Nat) (sites : List LayerSite := []) : PassChecker G images :=
-  match layer with
-  | none => .ordinary
-  | some L =>
-    if L.applies name then
-      .extended (L.checker name inputs sites G images (HeapExpressionRules.Checker.ordinary G images))
-    else .ordinary
 
 /-- Whole-store selection of a writing step (`checkedStep`): uses
 `PromiseCalls.ordinaryStepFused` for `.ordinary` checker on `.ordinary p`

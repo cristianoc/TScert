@@ -418,23 +418,20 @@ function zeros(n: number): Modifies<{}, Fresh<Dense<number[]>>> {
 }
 ```
 
-## Experimental effect-language annotations
+## Effect-language annotations
 
-Annotations read only by the experimental paper-rules prototype
-([the mode's draft](drafts/paper-rules-mode.md),
-[An effect language for TScert](drafts/effect-languages.md)) and declared in
-a project's `paper.d.ts`. To the ordinary verifier their effect parameters
-carry no type meaning ([arguments without type meaning](SOURCE-CONTRACTS.md#arguments-without-type-meaning)),
-so they leave every ordinary verdict unchanged.
+Annotations for bounded effect polymorphism, confined module state, and scoped
+callback preconditions ([An effect language for TScert](drafts/effect-languages.md)),
+declared in `tools/resolvable.d.ts` (`@cristianoc/tscert/effects`) and checked
+by the proved verifier (`SinglePass`, `EffectSpecCheck`, `LocalConfinement`,
+`PolyCalls`, `ScopedCallbacks`) under `mode8Accepted_sound`.
 
 - **`AtMost<P>`**: as an effect type parameter's constraint,
   `<E extends AtMost<P>>`, bounds the effect variable `E` by the effect
   literal `P` (with explicit `else` and declared-reach keys `"x.**"`).
-- **`Effects<P, T>`**: as a function declaration's return type (or as the `T`
-  of `Modifies<OrdP, Effects<P, T>>`), states the function's paper-language
-  effect `P` (including confined module-private state `"@state": c`), checked
-  against the function's body and its module's confinement obligations
-  (`OwnerConfined`).
+- **`Effects<P, T>`**: as a function declaration's return type, states the
+  function's effect `P` (including confined module-private state `"@state": c`),
+  checked against the function's body and its module's confinement obligations.
 - **`Join<E, P>`**: as a call's effect type argument, `f<Join<E, P>>(…)`,
   forwards an enclosing effect variable `E` joined pointwise with a closed
   anchored effect `P` (such as `Join<E, { "@state": "any" }>`), checked by

@@ -315,8 +315,7 @@ macro "step_rest" : tactic => `(tactic| (
                 | (simp [PassChecker.selectChecks] at hTV; done)
                 | (cases hpc : passChecker with
                    | ordinary => simpa [PassChecker.withAnswered, kOf] using hPW
-                   | qualified _ _ => simp [hpc, PassChecker.selectChecks] at hTV
-                   | extended _ => simp [hpc, PassChecker.selectChecks] at hTV)
+                   | qualified _ _ => simp [hpc, PassChecker.selectChecks] at hTV)
           · close_errors
       · step_tail_pre (passTreeCheck_pre (by rw [PassChecker.withAnswered_selectChecks]; exact hTV) hB hC)))
 
@@ -446,17 +445,6 @@ theorem checkedStep_ok {G : NormalGraph ι} {images : InstanceImageCheck G} {poo
                 exact ⟨.inr ⟨rfl, .inl ⟨e, rfl, hAP.1, hPW, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩⟩, rfl⟩
               · close_errors
     | qualified s o =>
-      dsimp only at h
-      gen_discr h as RV with hRV
-      rcases RV with _ | ⟨deriv, effect, searched⟩ <;> try dsimp only at h
-      · simp only [Option.isNone_some, Bool.false_and, Bool.false_eq_true, ite_false] at h
-        close_errors
-      simp only [CheckResult.map, Option.map_eq_some_iff, Prod.mk.injEq] at hRV
-      obtain ⟨out, hOV, -, rfl, rfl⟩ := hRV
-      simp only [Option.isSome_some, ite_true, keepSummaries_self] at h
-      refine ⟨.ordinary e, keepSummaries answers a0, keepSummaries answers a0, ha0, .inl rfl, ?_⟩
-      step_rest
-    | extended chk =>
       dsimp only at h
       gen_discr h as RV with hRV
       rcases RV with _ | ⟨deriv, effect, searched⟩ <;> try dsimp only at h

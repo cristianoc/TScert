@@ -38,7 +38,6 @@ theorem stepChecked_of_final {G : NormalGraph ι} {images : InstanceImageCheck G
       cases pc with
       | ordinary => exact .inr ⟨ans.images images, ans.images_knownExt images, hacc⟩
       | qualified _ _ => exact .inl hacc
-      | extended _ => exact .inl hacc
     exact .inr ⟨hc, effect, a0, hacc', fun _ => ⟨fun s hm => hs s (hp.mem s hm), hs⟩⟩
 
 /-- The checked step's table survives the remainder of its successful visit. -/

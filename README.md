@@ -155,19 +155,16 @@ verifies two nontrivial TypeScript codebases:
   100% coverage of verifiable code on `main`. Current status lives in
   [WORK.md](WORK.md#status).
 - **[Pretext](https://github.com/chenglou/pretext) (~9,700 lines of
-  TypeScript, experimental paper-rules mode):** all 12 library modules (267
-  code units) of this text-layout library are accepted with every array read
-  (`a[i]`) left bare—proved in bounds statically, without runtime bounds
-  checks ([chenglou/pretext#538](https://github.com/chenglou/pretext/pull/538),
+  TypeScript):** all 12 library modules (410 units) of this text-layout library
+  verify under TScert's proved verifier (`mode8Accepted_sound`, zero axioms)
+  with every array read (`a[i]`) left bare—proved in bounds statically, without
+  runtime bounds checks
+  ([chenglou/pretext#538](https://github.com/chenglou/pretext/pull/538),
   mirrored in [`dev/paper-rules/pretext/`](dev/paper-rules/pretext/)). Explicit
   API and domain runtime checks remain and are audited separately
   ([guard audit](dev/pretext-guard-audit.mts)). Verifying Pretext uncovered
   two upstream out-of-bounds bugs
-  ([reproductions](dev/pretext-bug-repros.mts)). Paper-rules mode is an
-  experimental checker for code with callbacks and module-private state: its
-  new rules are proved sound in a standalone Lean model, not yet folded into
-  TScert's main soundness proof, so its verdicts are reported separately
-  ([details](#paper-rules-mode-bounded-effect-variables-and-pretext)).
+  ([reproductions](dev/pretext-bug-repros.mts)).
 
 ## Install the CLI
 
@@ -184,28 +181,12 @@ npx tscert --batch src/first.ts src/second.ts --project .
 Commit-pinned previews are also published per pull request via `pkg.pr.new` and
 as GitHub Actions tarballs (`tscert-linux-x64`, `tscert-darwin-arm64`).
 
-The ordinary CLI outputs JSON verdicts (one JSON line per file in `--batch`
-mode) and exits 0 only when all inputs verify. Projects writing ordinary effect
-annotations (`Modifies`, `Fresh`, `SafeInt`, `Dense`) add
-`"@cristianoc/tscert/effects"` to `compilerOptions.types`.
-
-### Paper-rules mode (bounded effect variables and Pretext)
-
-For codebases using bounded effect variables (`AtMost<P>`), confined module
-state (`Effects<P, T>`, `Join<E, P>`, `"@state"`), and `@callbackRequires`
-(including Pretext's line walkers across all 12 source modules), `@cristianoc/tscert`
-includes the paper-rules CLI (`tscert --paper` / `tscert-paper`) and type
-declarations (`"@cristianoc/tscert/paper"`):
-
-```sh
-npx tscert --paper src/file.ts --project .
-npx tscert-paper --batch src/a.ts src/b.ts --project . --json
-```
-
-Paper-mode verdicts stay separate from ordinary `tscert`'s proved
-`mode8Accepted_sound` verdict and name the prototype's `paperKeptFactsSurvive`
-axiom. Full CLI and `--contracts` / `--contracts=ts` output documentation lives
-in [REQUEST-PROTOCOL.md](docs/REQUEST-PROTOCOL.md) and
+`tscert` outputs JSON verdicts (one JSON line per file in `--batch` mode) and
+exits 0 only when all inputs verify. Projects writing effect or arithmetic
+annotations (`Modifies`, `Effects`, `Footprint`, `AtMost`, `Join`, `Fresh`,
+`SafeInt`, `Dense`) add `"@cristianoc/tscert/effects"` to
+`compilerOptions.types`. Full CLI and `--contracts` / `--contracts=ts` output
+documentation lives in [REQUEST-PROTOCOL.md](docs/REQUEST-PROTOCOL.md) and
 [AGENT-GUIDE.md](docs/AGENT-GUIDE.md).
 
 ## Build and test from source
