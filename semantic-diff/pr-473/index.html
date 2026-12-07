@@ -92,8 +92,8 @@ var { font-style:italic } .m-op { color:#2c4f7c; font-style:normal } .m-con { co
 .verdict { font-weight:600 } .verdict.ok { color:var(--ok) } .verdict.principled { color:var(--principled) } .verdict.gap { color:var(--gap) }
 ul.effect .pipeline { color:var(--muted) } ul.effect .now.unsound { color:#b3261e; font-weight:600 }
 a { color:var(--accent) } :focus-visible { outline:2px solid var(--accent); outline-offset:2px }
-@media (max-width:520px) { dl.facts { grid-template-columns:minmax(0,1fr) } .card > header { flex-direction:column } }</style></head><body><main><header><h1>Commit Records</h1><p class="lede">2 commits, rendered from their records.</p></header>
-<section><h2>Branches</h2><ul class="summary"><li><a href="#g-pr-473"><code>14c273b6d8de4b816a6e18c377eb182210fad091..pr-473</code></a><ul><li>2 commits, units 12 verified</li><li>changes: 2 Semantics, 3 Check, 4 Proposal, 2 Docs</li><li>parts: <span class="chip strong">lean-semantics</span> <span class="chip">lean-rules</span> <span class="chip">lean-proofs</span> <span class="chip strong">wire</span> <span class="chip strong">trust</span> <span class="chip">docs</span> <span class="chip">tests</span> <span class="chip">tools</span></li><li>new trust: <span class="trust">native contracts stating `preservesPublic`, `publicResult` or `freshObject`, each listed in SOURCE-CONTRACTS.md</span></li><li>new trust: <span class="trust">native contracts stating `preservesPublicHeap` (including `%ByteSubarray%` and `%RegExp:Σ%`), each listed in SOURCE-CONTRACTS.md</span></li><li>wire: call effects carry <code>preservesPublic</code> and <code>publicResult</code></li><li>wire: call effects carry <code>preservesPublicHeap</code> and <code>freshArrFields</code></li></ul></li></ul></section>
+@media (max-width:520px) { dl.facts { grid-template-columns:minmax(0,1fr) } .card > header { flex-direction:column } }</style></head><body><main><header><h1>Commit Records</h1><p class="lede">3 commits, rendered from their records.</p></header>
+<section><h2>Branches</h2><ul class="summary"><li><a href="#g-pr-473"><code>14c273b6d8de4b816a6e18c377eb182210fad091..pr-473</code></a><ul><li>3 commits, units 14 verified</li><li>changes: 3 Semantics, 4 Check, 5 Proposal, 2 Docs</li><li>parts: <span class="chip strong">lean-semantics</span> <span class="chip">lean-rules</span> <span class="chip">lean-proofs</span> <span class="chip strong">wire</span> <span class="chip strong">trust</span> <span class="chip">docs</span> <span class="chip">tests</span> <span class="chip">tools</span></li><li>new trust: <span class="trust">native contracts stating `preservesPublic`, `publicResult` or `freshObject`, each listed in SOURCE-CONTRACTS.md</span></li><li>new trust: <span class="trust">native contracts stating `preservesPublicHeap` (including `%ByteSubarray%` and `%RegExp:Σ%`), each listed in SOURCE-CONTRACTS.md</span></li><li>wire: call effects carry <code>preservesPublic</code> and <code>publicResult</code></li><li>wire: call effects carry <code>preservesPublicHeap</code> and <code>freshArrFields</code></li><li>wire: none</li></ul></li></ul></section>
 <h2 id="g-pr-473"><code>14c273b6d8de4b816a6e18c377eb182210fad091..pr-473</code></h2><article class="card" id="c-2cc228cc1"><header><div><div class="sha">2cc228cc1 · Cristiano Calcagno · Dec 05, 06:30</div><h3>Prove fresh, public and module-confined framing for Pretext; fix PR #469 CI</h3></div><span class="pill ok">verified</span></header>
 <div class="units"><span>prepare.ts#alignSingleExtras</span><span>rich-inline.ts#adjustRichAdvances</span><span>rich-inline.ts#materializeRichInlineLineRange</span><span>gecko-line-breaks.ts#getGeckoLineBreaks</span><span>analysis.ts#analyzeCore</span></div>
 <h4 class="change">Why</h4><div class="prose"><p>Under the proved verifier, Pretext functions lost caller facts across calls that the paper's prototype keeps by its axiom <code>paperKeptFactsSurvive</code>. Three examples: - prepare.ts alignSingleExtras and rich-inline.ts adjustRichAdvances: &quot;footprint at node 12 / 7&quot;. - rich-inline.ts materializeRichInlineLineRange: the lengths of <code>sourceStarts</code> and <code>unitsTable</code> were dropped across <code>getGraphemeStart</code>. - gecko-line-breaks.ts getGeckoLineBreaks: <code>splitAndInitTextRun</code> refused <code>path(g, [&quot;isClusterStart&quot;], &quot;[]&quot;)</code> on a fresh typed-array view. Each needs one of three facts: a fresh array or view is never module-confined; a callee that keeps the heap's public part closed keeps a caller's public values public; a write to a confined array leaves every non-confined spine unchanged. The verifier had no certified form of any of them. Separately, PR #469's CI failed four checks: the builtin-model-push gap regexes, the importer-edit store control (an added export changed every importer unit's input), installed-cli / nullish-alias, and blocker-next-presence-snapshot.</p></div>
@@ -560,5 +560,744 @@ a { color:var(--accent) } :focus-visible { outline:2px solid var(--accent); outl
  tools/library-types.mts                            |    6 +-
  tools/regexp.mts                                   |   21 +-
  tools/type-graph.mts                               |   83 +-</pre></details>
+</article>
+<article class="card" id="c-5eb7dfa0e"><header><div><div class="sha">5eb7dfa0e · Cristiano Calcagno · Dec 07, 01:30</div><h3>Certify rich-inline.ts (410/410 Pretext) and fix closure/Map regressions</h3></div><span class="pill ok">verified</span></header>
+<div class="units"><span>rich-inline.ts#measureAtomicItem</span><span>rich-inline.ts#prepareRichInline</span></div>
+<h4 class="change">Why</h4><div class="prose"><p>After commit 1b7dc39d3, two items blocked full Pretext parity and green CI: - <code>rich-inline.ts</code> had 2 unverified units (<code>measureAtomicItem</code>, <code>prepareRichInline</code>) because calls writing only inert-typed fields (<code>normalizePreparedLineStart</code>, <code>stepPreparedLineGeometryFromStart</code>) did not certify <code>preservesPublicHeap</code>, and array spine locations known public were lost across calls whose <code>Effects</code> did not preserve element cells. - 12 existing closure/callable cases regressed in CI: <code>PassProposals</code> proposed <code>resultPreservesPublicHeap</code> for functions returning locally bound or explicitly typed closures (11 cases), and <code>Map.get</code> became a receiver-scoped field while <code>ReadonlyMap.get</code> remained a <code>self</code> member (<code>blocker-round-imported-find-shape</code>).</p></div>
+<h4 class="change"><span class="act modified">modified</span>Semantics <span class="target">call effects: <code>Effect.drop</code>, <code>Effect.withoutActuals</code></span></h4><div class="versions"><figure><figcaption>Before</figcaption><div class="rules"><div class="formulas"><div class="row"><span><code class="m-code"><span class="tk-t">Effect</span>.drop</code> <span class="m-text">and <code class="m-code"><span class="tk-t">Effect</span>.withoutActuals</code> cleared</span> <code class="m-code">preservesPublicHeap</code></span></div><div class="row"><span><span class="m-text">to <code class="m-code"><span class="tk-k">false</span></code>, forcing receiver-scoped field lowering for</span> <code class="m-code">preservesPublicHeap</code></span></div><div class="row"><span><span class="m-text">methods</span>.</span></div></div></div></figure><figure><figcaption>After</figcaption><div class="rules"><div class="formulas"><div class="row"><span><code class="m-code"><span class="tk-t">Effect</span>.drop</code> <span class="m-text">and <code class="m-code"><span class="tk-t">Effect</span>.withoutActuals</code> preserve</span></span></div><div class="row"><span><code class="m-code">e.preservesClosedPublicHeap</code>, <span class="m-text">proved from</span> <code class="m-code"><span class="tk-t">PreservesClosedPublicHeap</span></code></span></div><div class="row"><span><span class="m-text">being independent of receiver and arguments (<code class="m-code"><span class="tk-t">ClosedPublic</span></code> is world-trunc</span></span></div><div class="row"><span><span class="m-text">invariant</span>). <code class="m-code">tools/declaration-graph.mts#effectUsesReceiver</code> <span class="m-text">no longer</span></span></div><div class="row"><span><span class="m-text">marks</span> <code class="m-code">preservesPublicHeap</code>-<span class="m-text">only methods receiver-scoped, and</span></span></div><div class="row"><span><code class="m-code">tools/array-prototype.mts</code> <span class="m-text">gives <code class="m-code"><span class="tk-t">Map</span>.<span class="tk-k">get</span></code>, <code class="m-code"><span class="tk-t">Map</span>.has</code>, and</span> <code class="m-code"><span class="tk-t">Set</span>.has</code></span></div><div class="row"><span><code class="m-code">emptyPublicHeapEffect</code>, <span class="m-text">keeping them <code class="m-code">self</code> method members compatible</span></span></div><div class="row"><span><span class="m-text">with <code class="m-code"><span class="tk-t">ReadonlyMap</span></code> and</span> <code class="m-code"><span class="tk-t">ReadonlySet</span></code>.</span></div></div></div></figure></div>
+<h4 class="change"><span class="act added">added</span>Check <span class="target">confinement: monotone <code>publicSpines</code> and inert-field <code>specKeepsClosedPublic</code></span></h4><div class="prose"><p><code>LocalConfinement</code> tracks monotone <code>publicSpines</code> (array spine locations whose world role has <code>owner = none</code>, preserved across every step by <code>World.Admissible</code> and immutable <code>fieldsOf</code>), threaded through <code>Confinement.FrameSpec.modSpec</code>, <code>SinglePass</code>, <code>TolerantFramesConfined</code>, and <code>TolerantFramesPoly</code>. <code>specKeepsClosedPublic</code> also accepts field writes whose declared target field type is inert (<code>fieldInertAt_sound</code>), certifying <code>preservesPublicHeap</code> for <code>measureAtomicItem</code> and its callees.</p></div>
+<h4 class="change"><span class="act modified">modified</span>Proposal <span class="target">closure returns and regional check precomputation</span></h4><div class="versions"><figure><figcaption>Before</figcaption><div class="prose"><p><code>PassProposals</code> proposed <code>resultPreservesPublicHeap</code> whenever any nested closure preserved the public heap, breaking functions returning local closure bindings. <code>ClosedParts.at</code> re-evaluated <code>initWriteWithin</code> and <code>denseWriteWithin</code> for every candidate closed footprint, and <code>SinglePass.framedKept</code> recomputed <code>FrameSpec</code> reach pairs and <code>directTypeSpineQuery</code> expansions per fact.</p></div></figure><figure><figcaption>After</figcaption><div class="prose"><p><code>PassProposals</code> checks <code>allReturnsDirectLambda</code> before proposing <code>resultPreservesPublicHeap</code>, precomputes <code>initWrite</code> and <code>denseWrite</code> once in <code>ClosedParts</code>, and shares step rebasing in <code>regionalBoth</code>. <code>Confinement.FrameSpec.compilePairs</code>/<code>coversCompiled</code> and lazy memoized <code>HeapExpressionRules.directTypeSpineQuery</code> avoid repeated work in <code>SinglePass.framedKept</code>.</p></div></figure></div>
+<h4 class="change">Effect</h4><ul class="effect"><li><details><summary><code>blocker-round-imported-find-shape</code> <span class="kind positive">positive</span> <span class="was">refused</span> <span class="arrow">→</span> <span class="now">verified</span> <span class="why">Map.get stays self method compatible with ReadonlyMap</span></summary><pre class="code"><span class="tk-c">// A host-declaration map/get/find result losing its node field in an importing module.</span>
+<span class="tk-c">// Census functions:</span>
+<span class="tk-c">// computed-types.mts#computedType</span>
+<span class="tk-c">// computed-types.mts#aliasApplication</span>
+<span class="tk-c">// computed-types.mts#unionMembers</span>
+<span class="tk-c">// computed-types.mts#distributed</span>
+
+<span class="tk-k">import</span> <span class="tk-k">type</span> { <span class="tk-t">Checker</span> } <span class="tk-k">from</span> <span class="tk-s">&quot;typescript/unstable/sync&quot;</span>;
+
+<span class="tk-k">import</span> <span class="tk-k">type</span> {
+  <span class="tk-t">Node</span>,
+  <span class="tk-t">TypeNode</span>,
+  <span class="tk-t">TypeReferenceNode</span>,
+} <span class="tk-k">from</span> <span class="tk-s">&quot;typescript/unstable/ast&quot;</span>;
+
+<span class="tk-c">// The imported module is part of the missing-field example's context.</span>
+<span class="tk-k">import</span> { computedAlias } <span class="tk-k">from</span> <span class="tk-s">&quot;../../tools/type-term.mts&quot;</span>;
+
+<span class="tk-k">type</span> <span class="tk-t">ComputedContext</span> = { checker: <span class="tk-t">Checker</span> };
+
+<span class="tk-k">type</span> <span class="tk-t">Member</span> = { node: <span class="tk-t">TypeNode</span>; params: <span class="tk-t">ReadonlyMap</span>&lt;<span class="tk-t">Node</span>, <span class="tk-t">Member</span>&gt; };
+
+<span class="tk-k">export</span> <span class="tk-k">function</span> unionMembers(
+  context: <span class="tk-t">ComputedContext</span>,
+  node: <span class="tk-t">TypeReferenceNode</span>,
+  params: <span class="tk-t">ReadonlyMap</span>&lt;<span class="tk-t">Node</span>, <span class="tk-t">Member</span>&gt; = <span class="tk-k">new</span> <span class="tk-t">Map</span>(),
+): <span class="tk-t">Member</span>[] {
+  <span class="tk-k">const</span> declarations = (
+    context.checker.getSymbolAtLocation(node.typeName)?.declarations ?? []
+  ).map((d) =&gt; d.resolve());
+  <span class="tk-k">const</span> standing = declarations
+    .map((d) =&gt; d &amp;&amp; params.<span class="tk-k">get</span>(d))
+    .find((m) =&gt; m !== <span class="tk-k">undefined</span>);
+  <span class="tk-k">if</span> (standing) <span class="tk-k">return</span> [{ node: standing.node, params: standing.params }];
+  <span class="tk-k">return</span> [{ node, params }];
+}</pre></details></li><li><details><summary><code>closure-contextual-return</code> <span class="kind positive">positive</span> <span class="was">refused</span> <span class="arrow">→</span> <span class="now">verified</span> <span class="why">direct-lambda gate preserves local closure bindings</span></summary><pre class="code"><span class="tk-c">// Contextually typed closures whose parameters have written or parser-filled</span>
+<span class="tk-c">// types and whose return type is omitted inherit the contextual callable's</span>
+<span class="tk-c">// expected return type when walking their bodies, so fresh object literals</span>
+<span class="tk-c">// returned inside them keep literal tags and mutable union field contracts.</span>
+
+<span class="tk-k">export</span> <span class="tk-k">type</span> <span class="tk-t">Tagged</span> =
+  | { k: <span class="tk-s">&quot;binder&quot;</span>; name: string; res: number | <span class="tk-k">null</span> }
+  | { k: <span class="tk-s">&quot;other&quot;</span>; value: number };
+
+<span class="tk-k">export</span> <span class="tk-k">type</span> <span class="tk-t">Scope</span> = {
+  x: number;
+  associated?: (name: string) =&gt; <span class="tk-t">Tagged</span>;
+  named: (a: number) =&gt; <span class="tk-t">Tagged</span>;
+};
+
+<span class="tk-k">export</span> <span class="tk-k">function</span> spreadMethods(scope: <span class="tk-t">Scope</span>): <span class="tk-t">Scope</span> {
+  <span class="tk-k">const</span> inner: <span class="tk-t">Scope</span> = {
+    ...scope,
+    associated(name) {
+      <span class="tk-k">if</span> (name === <span class="tk-s">&quot;&quot;</span>) <span class="tk-k">return</span> { k: <span class="tk-s">&quot;other&quot;</span>, value: <span class="tk-n">0</span> };
+      <span class="tk-k">return</span> { k: <span class="tk-s">&quot;binder&quot;</span>, name, res: <span class="tk-k">null</span> };
+    },
+    named(a) {
+      <span class="tk-k">if</span> (a &gt; <span class="tk-n">0</span>) <span class="tk-k">return</span> { k: <span class="tk-s">&quot;binder&quot;</span>, name: <span class="tk-s">&quot;a&quot;</span>, res: <span class="tk-k">null</span> };
+      <span class="tk-k">return</span> scope.named(a);
+    },
+  };
+  <span class="tk-k">return</span> inner;
+}
+
+<span class="tk-k">export</span> <span class="tk-k">function</span> plainLiteralMethod(scope: <span class="tk-t">Scope</span>): <span class="tk-t">Scope</span> {
+  <span class="tk-k">const</span> inner: <span class="tk-t">Scope</span> = {
+    x: scope.x,
+    named(a) {
+      <span class="tk-k">if</span> (a &gt; <span class="tk-n">0</span>) <span class="tk-k">return</span> { k: <span class="tk-s">&quot;binder&quot;</span>, name: <span class="tk-s">&quot;a&quot;</span>, res: <span class="tk-k">null</span> };
+      <span class="tk-k">return</span> scope.named(a);
+    },
+  };
+  <span class="tk-k">return</span> inner;
+}
+
+<span class="tk-k">export</span> <span class="tk-k">function</span> explicitParamArrow(): (a: number) =&gt; <span class="tk-t">Tagged</span> {
+  <span class="tk-k">const</span> block: (a: number) =&gt; <span class="tk-t">Tagged</span> = (a: number) =&gt; {
+    <span class="tk-k">if</span> (a &gt; <span class="tk-n">0</span>) <span class="tk-k">return</span> { k: <span class="tk-s">&quot;binder&quot;</span>, name: <span class="tk-s">&quot;a&quot;</span>, res: <span class="tk-k">null</span> };
+    <span class="tk-k">return</span> { k: <span class="tk-s">&quot;other&quot;</span>, value: a };
+  };
+  <span class="tk-k">const</span> expr: (a: number) =&gt; <span class="tk-t">Tagged</span> = (a: number) =&gt; ({
+    k: <span class="tk-s">&quot;binder&quot;</span>,
+    name: <span class="tk-s">&quot;b&quot;</span>,
+    res: a,
+  });
+  <span class="tk-k">return</span> block(<span class="tk-n">1</span>).k === <span class="tk-s">&quot;binder&quot;</span> ? block : expr;
+}</pre></details></li><li><details><summary><code>closure-contextual-result</code> <span class="kind positive">positive</span> <span class="was">refused</span> <span class="arrow">→</span> <span class="now">verified</span> <span class="why">direct-lambda gate preserves local closure bindings</span></summary><pre class="code"><span class="tk-c">// A closure literal without a result annotation, expected at one signature,</span>
+<span class="tk-c">// is claimed at that signature's result where its body's fits it: a literal</span>
+<span class="tk-c">// result the context asks for, and an async body's promise.</span>
+<span class="tk-k">export</span> <span class="tk-k">function</span> literal(): () =&gt; <span class="tk-s">&quot;hello&quot;</span> {
+  <span class="tk-k">const</span> x: { fn: () =&gt; <span class="tk-s">&quot;hello&quot;</span> } = { fn: () =&gt; <span class="tk-s">&quot;hello&quot;</span> };
+  <span class="tk-k">return</span> x.fn;
+}
+
+<span class="tk-k">export</span> <span class="tk-k">function</span> asyncField(): { fn: () =&gt; <span class="tk-t">Promise</span>&lt;string&gt; } {
+  <span class="tk-k">return</span> { fn: <span class="tk-k">async</span> () =&gt; <span class="tk-s">&quot;hello&quot;</span> };
+}
+
+<span class="tk-k">export</span> <span class="tk-k">function</span> asyncBlock(): { fn: () =&gt; <span class="tk-t">Promise</span>&lt;number&gt; } {
+  <span class="tk-k">return</span> {
+    fn: <span class="tk-k">async</span> () =&gt; {
+      <span class="tk-k">return</span> <span class="tk-n">1</span>;
+    },
+  };
+}</pre></details></li><li><details><summary><code>closure-offer-flows</code> <span class="kind positive">positive</span> <span class="was">refused</span> <span class="arrow">→</span> <span class="now">verified</span> <span class="why">direct-lambda gate preserves local closure bindings</span></summary><pre class="code"><span class="tk-c">// A closure is offered a signature binding more parameters than it does</span>
+<span class="tk-c">// wherever it flows, not only as an argument: its code ignores the extra</span>
+<span class="tk-c">// actuals, so Lean checks its body at the longer signature too.</span>
+<span class="tk-k">export</span> <span class="tk-k">function</span> annotatedBinding(): (a: number, b: string) =&gt; number {
+  <span class="tk-k">const</span> one: (a: number) =&gt; number = (a: number) =&gt; a;
+  <span class="tk-k">const</span> two: (a: number, b: string) =&gt; number = one;
+  <span class="tk-k">return</span> two;
+}
+
+<span class="tk-k">export</span> <span class="tk-k">function</span> annotatedLiteral(): (a: number, b: string) =&gt; <span class="tk-k">void</span> {
+  <span class="tk-k">const</span> f: (a: number, b?: string) =&gt; <span class="tk-k">void</span> = (_a: number) =&gt; {};
+  <span class="tk-k">const</span> g: (a: number, b: string) =&gt; <span class="tk-k">void</span> = f;
+  <span class="tk-k">return</span> g;
+}
+
+<span class="tk-k">export</span> <span class="tk-k">function</span> returned(): (a: number, b: string) =&gt; number {
+  <span class="tk-k">const</span> one = (a: number) =&gt; a + <span class="tk-n">1</span>;
+  <span class="tk-k">return</span> one;
+}</pre></details></li><li><details><summary><code>let-pattern-written</code> <span class="kind positive">positive</span> <span class="was">refused</span> <span class="arrow">→</span> <span class="now">verified</span> <span class="why">direct-lambda gate preserves local closure bindings</span></summary><pre class="code"><span class="tk-c">// A `let` pattern whose bindings are written: the pattern binds hidden</span>
+<span class="tk-c">// names, then each source name is a cell of its own initialized with its</span>
+<span class="tk-c">// value, its contract its initial value's type widened, as an unannotated</span>
+<span class="tk-c">// `let`'s is.</span>
+<span class="tk-k">export</span> <span class="tk-k">function</span> swap(pair: [number, string]): string {
+  <span class="tk-k">let</span> [n, s] = pair;
+  n = n + <span class="tk-n">1</span>;
+  s = s + n;
+  <span class="tk-k">return</span> s;
+}
+
+<span class="tk-k">export</span> <span class="tk-k">function</span> defaults(o: { a?: number; b: string }): number {
+  <span class="tk-k">let</span> { a = <span class="tk-n">0</span>, b } = o;
+  <span class="tk-k">if</span> (b.length &gt; <span class="tk-n">2</span>) a = a * <span class="tk-n">2</span>;
+  b = <span class="tk-s">&quot;x&quot;</span>;
+  <span class="tk-k">return</span> a + b.length;
+}
+
+<span class="tk-k">export</span> <span class="tk-k">function</span> captured(o: { count: number }): () =&gt; number {
+  <span class="tk-k">let</span> { count } = o;
+  <span class="tk-k">const</span> bump = () =&gt; {
+    count = count + <span class="tk-n">1</span>;
+    <span class="tk-k">return</span> count;
+  };
+  bump();
+  <span class="tk-k">return</span> bump;
+}</pre></details></li><li><details><summary><code>storage-roles-bindings</code> <span class="kind positive">positive</span> <span class="was">refused</span> <span class="arrow">→</span> <span class="now">verified</span> <span class="why">direct-lambda gate preserves local closure bindings</span></summary><pre class="code"><span class="tk-c">// A module binding and a captured binding: each is a cell its binding</span>
+<span class="tk-c">// allocates, typed by the binding's storage capability (role `cell`),</span>
+<span class="tk-c">// beside an object literal's property (role `field`).</span>
+<span class="tk-k">let</span> total: number = <span class="tk-n">0</span>;
+
+<span class="tk-k">export</span> <span class="tk-k">function</span> add(x: number): number {
+  total = total + x;
+  <span class="tk-k">return</span> total;
+}
+
+<span class="tk-k">export</span> <span class="tk-k">function</span> counter(): () =&gt; number {
+  <span class="tk-k">let</span> n: number = <span class="tk-n">0</span>;
+  <span class="tk-k">const</span> next = (): number =&gt; {
+    n = n + <span class="tk-n">1</span>;
+    <span class="tk-k">return</span> n;
+  };
+  <span class="tk-k">return</span> next;
+}
+
+<span class="tk-k">export</span> <span class="tk-k">function</span> box(x: number): { value: number } {
+  <span class="tk-k">const</span> b = { value: x };
+  b.value = b.value + <span class="tk-n">1</span>;
+  <span class="tk-k">return</span> b;
+}</pre></details></li><li><details><summary><code>read-summaries</code> <span class="kind positive">positive</span> <span class="was">refused</span> <span class="arrow">→</span> <span class="now">verified</span> <span class="why">direct-lambda gate preserves local closure bindings</span></summary><pre class="code"><span class="tk-c">// Reads of a slot holding a union: a readonly view each member states is</span>
+<span class="tk-c">// read through one checked summary of the request (`readSummary`), a view</span>
+<span class="tk-c">// of `length` at a type excluding a number included, in plain and in</span>
+<span class="tk-c">// qualified bodies (`Awaited&lt;T&gt;`), as a typed read or, with a dictionary</span>
+<span class="tk-c">// holding a numeric index only among the members, an inspection; a</span>
+<span class="tk-c">// writable field, an optional field, a dictionary's index, a callable</span>
+<span class="tk-c">// object's field, a class value's readonly static field, a constructor</span>
+<span class="tk-c">// type's readonly field, a receiver coerced to its base, an array's or a string's `length` and a</span>
+<span class="tk-c">// primitive's member read through its wrapper's prototype keep their own</span>
+<span class="tk-c">// rules. The read-summary controls of pipeline/test.mts forge summaries</span>
+<span class="tk-c">// beside these reads.</span>
+<span class="tk-k">type</span> <span class="tk-t">A</span> = {
+  <span class="tk-k">readonly</span> k: <span class="tk-s">&quot;a&quot;</span>;
+  <span class="tk-k">readonly</span> t: <span class="tk-n">1</span>;
+  <span class="tk-k">readonly</span> length: number;
+  w: number;
+  o?: number;
+};
+<span class="tk-k">type</span> <span class="tk-t">B</span> = {
+  <span class="tk-k">readonly</span> k: <span class="tk-s">&quot;b&quot;</span>;
+  <span class="tk-k">readonly</span> t: <span class="tk-n">2</span>;
+  <span class="tk-k">readonly</span> length: number;
+  w: number;
+  o?: number;
+};
+<span class="tk-k">type</span> <span class="tk-t">D</span> = { <span class="tk-k">readonly</span> k: <span class="tk-s">&quot;d&quot;</span>; <span class="tk-k">readonly</span> [key: string]: string };
+<span class="tk-k">type</span> <span class="tk-t">E</span> = { <span class="tk-k">readonly</span> k: <span class="tk-s">&quot;e&quot;</span>; <span class="tk-k">readonly</span> [key: string]: string };
+<span class="tk-k">type</span> <span class="tk-t">N</span> = { <span class="tk-k">readonly</span> k: <span class="tk-s">&quot;n&quot;</span>; <span class="tk-k">readonly</span> [key: number]: string };
+<span class="tk-k">type</span> <span class="tk-t">L</span> = { <span class="tk-k">readonly</span> length: <span class="tk-s">&quot;l&quot;</span> };
+<span class="tk-k">type</span> <span class="tk-t">M</span> = { <span class="tk-k">readonly</span> length: <span class="tk-s">&quot;m&quot;</span> };
+<span class="tk-k">type</span> <span class="tk-t">F</span> = { (): number; tag: <span class="tk-s">&quot;f&quot;</span> };
+<span class="tk-k">type</span> <span class="tk-t">G</span> = { (): number; tag: <span class="tk-s">&quot;g&quot;</span> };
+<span class="tk-k">class</span> <span class="tk-t">P</span> {
+  <span class="tk-k">static</span> <span class="tk-k">readonly</span> tag = <span class="tk-s">&quot;p&quot;</span>;
+}
+<span class="tk-k">class</span> <span class="tk-t">Q</span> {
+  <span class="tk-k">static</span> <span class="tk-k">readonly</span> tag = <span class="tk-s">&quot;q&quot;</span>;
+}
+
+<span class="tk-k">export</span> <span class="tk-k">function</span> kindOf(x: <span class="tk-t">A</span> | <span class="tk-t">B</span>): <span class="tk-s">&quot;a&quot;</span> | <span class="tk-s">&quot;b&quot;</span> {
+  <span class="tk-k">return</span> x.k;
+}
+
+<span class="tk-k">export</span> <span class="tk-k">function</span> kindTwice(x: <span class="tk-t">A</span> | <span class="tk-t">B</span>): string {
+  <span class="tk-k">const</span> first = x.k;
+  <span class="tk-k">const</span> second = x.k;
+  <span class="tk-k">return</span> first === second ? first : second;
+}
+
+<span class="tk-k">export</span> <span class="tk-k">function</span> tagOf(x: <span class="tk-t">A</span> | <span class="tk-t">B</span>): <span class="tk-n">1</span> | <span class="tk-n">2</span> {
+  <span class="tk-k">return</span> x.t;
+}
+
+<span class="tk-k">export</span> <span class="tk-k">function</span> entryKind(x: <span class="tk-t">D</span> | <span class="tk-t">A</span>): string {
+  <span class="tk-k">return</span> x.k;
+}
+
+<span class="tk-k">export</span> <span class="tk-k">function</span> lengthView(x: <span class="tk-t">L</span> | <span class="tk-t">M</span>): <span class="tk-s">&quot;l&quot;</span> | <span class="tk-s">&quot;m&quot;</span> {
+  <span class="tk-k">return</span> x.length;
+}
+
+<span class="tk-k">export</span> <span class="tk-k">async</span> <span class="tk-k">function</span> kindAwaiting&lt;<span class="tk-t">T</span>&gt;(value: <span class="tk-t">T</span>, x: <span class="tk-t">A</span> | <span class="tk-t">B</span>): <span class="tk-t">Promise</span>&lt;<span class="tk-t">Awaited</span>&lt;<span class="tk-t">T</span>&gt;&gt; {
+  <span class="tk-k">const</span> kind = x.k;
+  <span class="tk-k">if</span> (kind === <span class="tk-s">&quot;a&quot;</span>) <span class="tk-k">return</span> <span class="tk-k">await</span> value;
+  <span class="tk-k">return</span> <span class="tk-k">await</span> value;
+}
+
+<span class="tk-k">export</span> <span class="tk-k">async</span> <span class="tk-k">function</span> numberedKindAwaiting&lt;<span class="tk-t">T</span>&gt;(
+  value: <span class="tk-t">T</span>,
+  x: <span class="tk-t">N</span> | <span class="tk-t">A</span>,
+): <span class="tk-t">Promise</span>&lt;<span class="tk-t">Awaited</span>&lt;<span class="tk-t">T</span>&gt;&gt; {
+  <span class="tk-k">const</span> kind = x.k;
+  <span class="tk-k">if</span> (kind === <span class="tk-s">&quot;a&quot;</span>) <span class="tk-k">return</span> <span class="tk-k">await</span> value;
+  <span class="tk-k">return</span> <span class="tk-k">await</span> value;
+}
+
+<span class="tk-k">export</span> <span class="tk-k">function</span> kindOfCell(y: <span class="tk-t">A</span> | <span class="tk-t">B</span>, z: <span class="tk-t">A</span> | <span class="tk-t">B</span>): () =&gt; <span class="tk-s">&quot;a&quot;</span> | <span class="tk-s">&quot;b&quot;</span> {
+  <span class="tk-k">let</span> x = y;
+  <span class="tk-k">const</span> read = (): <span class="tk-s">&quot;a&quot;</span> | <span class="tk-s">&quot;b&quot;</span> =&gt; x.k;
+  x = z;
+  <span class="tk-k">return</span> read;
+}
+
+<span class="tk-k">export</span> <span class="tk-k">function</span> widthOf(x: <span class="tk-t">A</span> | <span class="tk-t">B</span>): number {
+  <span class="tk-k">return</span> x.w;
+}
+
+<span class="tk-k">export</span> <span class="tk-k">function</span> optionalOf(x: <span class="tk-t">A</span> | <span class="tk-t">B</span>): number | <span class="tk-k">undefined</span> {
+  <span class="tk-k">return</span> x.o;
+}
+
+<span class="tk-k">export</span> <span class="tk-k">function</span> indexOf(x: <span class="tk-t">D</span> | <span class="tk-t">E</span>): string | <span class="tk-k">undefined</span> {
+  <span class="tk-k">return</span> x.other;
+}
+
+<span class="tk-k">export</span> <span class="tk-k">function</span> tagOfCallable(x: <span class="tk-t">F</span> | <span class="tk-t">G</span>): <span class="tk-s">&quot;f&quot;</span> | <span class="tk-s">&quot;g&quot;</span> {
+  <span class="tk-k">return</span> x.tag;
+}
+
+<span class="tk-k">interface</span> <span class="tk-t">PC</span> {
+  <span class="tk-k">new</span> (): object;
+  <span class="tk-k">readonly</span> tag: <span class="tk-s">&quot;p&quot;</span>;
+}
+<span class="tk-k">interface</span> <span class="tk-t">QC</span> {
+  <span class="tk-k">new</span> (): object;
+  <span class="tk-k">readonly</span> tag: <span class="tk-s">&quot;q&quot;</span>;
+}
+
+<span class="tk-k">export</span> <span class="tk-k">function</span> constructorTag(x: <span class="tk-t">PC</span> | <span class="tk-t">QC</span>): <span class="tk-s">&quot;p&quot;</span> | <span class="tk-s">&quot;q&quot;</span> {
+  <span class="tk-k">return</span> x.tag;
+}
+
+<span class="tk-k">export</span> <span class="tk-k">function</span> classTag(x: <span class="tk-k">typeof</span> <span class="tk-t">P</span> | <span class="tk-k">typeof</span> <span class="tk-t">Q</span>): <span class="tk-s">&quot;p&quot;</span> | <span class="tk-s">&quot;q&quot;</span> {
+  <span class="tk-k">return</span> x.tag;
+}
+
+<span class="tk-k">export</span> <span class="tk-k">function</span> errorName(e: <span class="tk-t">TypeError</span> | <span class="tk-t">RangeError</span>): string {
+  <span class="tk-k">return</span> e.name;
+}
+
+<span class="tk-k">export</span> <span class="tk-k">function</span> sizeOf(x: <span class="tk-k">readonly</span> string[] | <span class="tk-k">readonly</span> number[]): number {
+  <span class="tk-k">return</span> x.length;
+}
+
+<span class="tk-k">export</span> <span class="tk-k">function</span> textSize(x: string | <span class="tk-k">readonly</span> string[]): number {
+  <span class="tk-k">return</span> x.length;
+}
+
+<span class="tk-k">export</span> <span class="tk-k">function</span> upper(x: <span class="tk-s">&quot;a&quot;</span> | <span class="tk-s">&quot;b&quot;</span>): string {
+  <span class="tk-k">return</span> x.toUpperCase();
+}</pre></details></li><li><details><summary><code>shadowed-locals</code> <span class="kind positive">positive</span> <span class="was">refused</span> <span class="arrow">→</span> <span class="now">verified</span> <span class="why">direct-lambda gate preserves local closure bindings</span></summary><pre class="code"><span class="tk-c">// Locals hiding a binding of an enclosing scope: each is its own binding,</span>
+<span class="tk-c">// and every reference reads the one TypeScript resolves it to.</span>
+<span class="tk-k">const</span> seed: number = <span class="tk-n">1</span>;
+
+<span class="tk-k">export</span> <span class="tk-k">function</span> inner(): string {
+  <span class="tk-k">const</span> seed = <span class="tk-s">&quot;local&quot;</span>;
+  <span class="tk-k">return</span> seed;
+}
+
+<span class="tk-k">export</span> <span class="tk-k">function</span> nested(flag: boolean): number {
+  <span class="tk-k">let</span> seed = <span class="tk-n">2</span>;
+  <span class="tk-k">if</span> (flag) {
+    <span class="tk-k">const</span> seed = <span class="tk-s">&quot;block&quot;</span>;
+    <span class="tk-k">const</span> copy: { seed: string } = { seed };
+    <span class="tk-k">return</span> copy.seed.length;
+  }
+  seed = seed + <span class="tk-n">1</span>;
+  <span class="tk-k">return</span> seed;
+}
+
+<span class="tk-k">export</span> <span class="tk-k">function</span> closures(): (seed: string) =&gt; string {
+  <span class="tk-k">const</span> seed = <span class="tk-n">3</span>;
+  <span class="tk-k">const</span> pick = (seed: string): string =&gt; seed;
+  <span class="tk-k">return</span> seed &gt; <span class="tk-n">2</span> ? pick : (s: string): string =&gt; s;
+}
+
+<span class="tk-k">export</span> <span class="tk-k">function</span> loops(xs: <span class="tk-k">readonly</span> string[]): number {
+  <span class="tk-k">let</span> total = seed;
+  <span class="tk-k">for</span> (<span class="tk-k">const</span> seed <span class="tk-k">of</span> xs) total = total + seed.length;
+  <span class="tk-k">return</span> total;
+}
+
+<span class="tk-k">export</span> <span class="tk-k">function</span> outer(): number {
+  <span class="tk-k">return</span> seed;
+}</pre></details></li><li><details><summary><code>callables/unions</code> <span class="kind positive">positive</span> <span class="was">refused</span> <span class="arrow">→</span> <span class="now">verified</span> <span class="why">direct-lambda gate preserves local closure bindings</span></summary><pre class="code"><span class="tk-c">// A closure's null guard must retain both possible callable results.</span>
+<span class="tk-k">function</span> guardedCallableUnion(
+  f: ((unit: <span class="tk-k">null</span>) =&gt; <span class="tk-k">true</span>) | ((unit: <span class="tk-k">null</span>) =&gt; <span class="tk-k">false</span>) | <span class="tk-k">null</span>,
+): boolean {
+  <span class="tk-k">const</span> invoke: (unit: <span class="tk-k">null</span>) =&gt; boolean = (unit: <span class="tk-k">null</span>): boolean =&gt;
+    f === <span class="tk-k">null</span> ? <span class="tk-k">false</span> : f(unit);
+  <span class="tk-k">return</span> invoke(<span class="tk-k">null</span>);
+}
+
+<span class="tk-c">/**
+ * The right side of &amp;&amp; runs only when the captured value is callable. The
+ * call returns true, but skipping it produces false.
+ */</span>
+<span class="tk-k">function</span> andGuardedCallable(f: ((unit: <span class="tk-k">null</span>) =&gt; <span class="tk-k">true</span>) | <span class="tk-k">null</span>): boolean {
+  <span class="tk-k">const</span> invoke: (unit: <span class="tk-k">null</span>) =&gt; boolean = (unit: <span class="tk-k">null</span>): boolean =&gt;
+    f !== <span class="tk-k">null</span> &amp;&amp; f(unit);
+  <span class="tk-k">return</span> invoke(<span class="tk-k">null</span>);
+}
+
+<span class="tk-c">/**
+ * The right side of || runs only after the null test fails. A null input
+ * returns true without invoking anything.
+ */</span>
+<span class="tk-k">function</span> orGuardedCallable(f: ((unit: <span class="tk-k">null</span>) =&gt; <span class="tk-k">false</span>) | <span class="tk-k">null</span>): boolean {
+  <span class="tk-k">const</span> invoke: (unit: <span class="tk-k">null</span>) =&gt; boolean = (unit: <span class="tk-k">null</span>): boolean =&gt;
+    f === <span class="tk-k">null</span> || f(unit);
+  <span class="tk-k">return</span> invoke(<span class="tk-k">null</span>);
+}
+
+<span class="tk-c">// Coalescing selects a function before invocation; either signature can supply</span>
+<span class="tk-c">// the result, and both null and undefined must select the fallback.</span>
+<span class="tk-k">function</span> coalescedCallable(
+  f: ((unit: <span class="tk-k">null</span>) =&gt; <span class="tk-k">true</span>) | <span class="tk-k">null</span> | <span class="tk-k">undefined</span>,
+  fallback: (unit: <span class="tk-k">null</span>) =&gt; <span class="tk-k">false</span>,
+): boolean {
+  <span class="tk-k">const</span> invoke: (unit: <span class="tk-k">null</span>) =&gt; boolean = (unit: <span class="tk-k">null</span>): boolean =&gt;
+    (f ?? fallback)(unit);
+  <span class="tk-k">return</span> invoke(<span class="tk-k">null</span>);
+}
+
+<span class="tk-c">/**
+ * Return a closure after guarding its immutable capture. The non-null branch
+ * retains both callable alternatives for later invocations; the null branch
+ * returns a separate closure that never calls the captured value.
+ */</span>
+<span class="tk-k">function</span> capturedGuardedCallable(
+  f: ((unit: <span class="tk-k">null</span>) =&gt; <span class="tk-k">true</span>) | ((unit: <span class="tk-k">null</span>) =&gt; <span class="tk-k">false</span>) | <span class="tk-k">null</span>,
+): (unit: <span class="tk-k">null</span>) =&gt; boolean {
+  <span class="tk-k">if</span> (f === <span class="tk-k">null</span>) {
+    <span class="tk-k">return</span> (unit: <span class="tk-k">null</span>): boolean =&gt; <span class="tk-k">false</span>;
+  } <span class="tk-k">else</span> {
+    <span class="tk-k">return</span> (unit: <span class="tk-k">null</span>): boolean =&gt; f(unit);
+  }
+}
+
+<span class="tk-c">/**
+ * Select an immutable callable alias inside a closure, then capture that alias
+ * in another closure. A later call must respect either selected signature;
+ * selecting the fallback does not make the original nullable input callable.
+ */</span>
+<span class="tk-k">function</span> aliasedCallableSelection(
+  f: ((unit: <span class="tk-k">null</span>) =&gt; <span class="tk-k">true</span>) | <span class="tk-k">null</span>,
+  fallback: (unit: <span class="tk-k">null</span>) =&gt; <span class="tk-k">false</span>,
+): boolean {
+  <span class="tk-k">const</span> invoke: (unit: <span class="tk-k">null</span>) =&gt; boolean = (unit: <span class="tk-k">null</span>): boolean =&gt; {
+    <span class="tk-k">const</span> selected = f === <span class="tk-k">null</span> ? fallback : f;
+    <span class="tk-k">const</span> call: (arg: <span class="tk-k">null</span>) =&gt; boolean = (arg: <span class="tk-k">null</span>): boolean =&gt; selected(arg);
+    <span class="tk-k">return</span> call(unit);
+  };
+  <span class="tk-k">return</span> invoke(<span class="tk-k">null</span>);
+}
+
+<span class="tk-c">/**
+ * Both possible callees accept true, although only one accepts false. The
+ * selected function can be called at the shared domain, and its result must
+ * cover both alternatives.
+ */</span>
+<span class="tk-k">function</span> sharedCallableDomain(
+  choose: boolean,
+  wide: (value: boolean) =&gt; <span class="tk-k">true</span>,
+  narrow: (value: <span class="tk-k">true</span>) =&gt; <span class="tk-k">false</span>,
+): boolean {
+  <span class="tk-k">const</span> invoke: (unit: <span class="tk-k">null</span>) =&gt; boolean = (unit: <span class="tk-k">null</span>): boolean =&gt; {
+    <span class="tk-k">const</span> selected = choose ? wide : narrow;
+    <span class="tk-k">return</span> selected(<span class="tk-k">true</span>);
+  };
+  <span class="tk-k">return</span> invoke(<span class="tk-k">null</span>);
+}
+
+<span class="tk-c">/**
+ * Calls inside the conditional retain the tested Boolean's branch refinement.
+ * The true branch can pass it to the true-only callee; the false branch needs
+ * the wider Boolean domain. Both singleton call results reach the join.
+ */</span>
+<span class="tk-k">function</span> branchLocalCallableDomains(
+  choose: boolean,
+  wide: (value: boolean) =&gt; <span class="tk-k">true</span>,
+  narrow: (value: <span class="tk-k">true</span>) =&gt; <span class="tk-k">false</span>,
+): boolean {
+  <span class="tk-k">const</span> invoke: (unit: <span class="tk-k">null</span>) =&gt; boolean = (unit: <span class="tk-k">null</span>): boolean =&gt;
+    choose ? narrow(choose) : wide(choose);
+  <span class="tk-k">return</span> invoke(<span class="tk-k">null</span>);
+}
+
+<span class="tk-c">/**
+ * A call's argument writes the captured cell before the callee reads it. The
+ * assignment supplies its RHS as the argument; the captured read retains the
+ * cell's Boolean invariant.
+ */</span>
+<span class="tk-k">function</span> callableArgumentWrite(seed: boolean): boolean {
+  <span class="tk-k">const</span> cell: { value: boolean } = { value: seed };
+  <span class="tk-k">const</span> read: (value: boolean) =&gt; boolean = (value: boolean): boolean =&gt;
+    cell.value;
+  <span class="tk-k">const</span> result: boolean = read((cell.value = <span class="tk-k">false</span>));
+  <span class="tk-k">return</span> result;
+}
+
+<span class="tk-c">/**
+ * A nested call writes an outer captured cell through its argument. Saving the
+ * write receiver and RHS introduces temporary bindings around the named
+ * parameter is evaluated; those bindings must not change what the names refer to.
+ */</span>
+<span class="tk-k">function</span> nestedCallableArgumentWrite(seed: boolean): boolean {
+  <span class="tk-k">const</span> cell: { value: boolean } = { value: seed };
+  <span class="tk-k">const</span> read: (value: boolean) =&gt; boolean = (value: boolean): boolean =&gt;
+    cell.value;
+  <span class="tk-k">const</span> invoke: (next: boolean) =&gt; boolean = (next: boolean): boolean =&gt;
+    read((cell.value = next));
+  <span class="tk-k">return</span> invoke(<span class="tk-k">false</span>);
+}
+
+<span class="tk-c">/**
+ * A factory's branch returns a closure after narrowing its own argument.
+ * The escaping closure retains that immutable capture after the factory ends;
+ * the null branch contributes a separate false-returning implementation.
+ */</span>
+<span class="tk-k">function</span> branchReturnedCapture(seed: boolean | <span class="tk-k">null</span>): boolean {
+  <span class="tk-c">// prettier-ignore</span>
+  <span class="tk-k">const</span> make: (input: boolean | <span class="tk-k">null</span>) =&gt; (unit: <span class="tk-k">null</span>) =&gt; boolean =
+    (input: boolean | <span class="tk-k">null</span>): (unit: <span class="tk-k">null</span>) =&gt; boolean =&gt; {
+      <span class="tk-k">if</span> (input === <span class="tk-k">null</span>) {
+        <span class="tk-k">return</span> (unit: <span class="tk-k">null</span>): boolean =&gt; <span class="tk-k">false</span>;
+      } <span class="tk-k">else</span> {
+        <span class="tk-k">return</span> (unit: <span class="tk-k">null</span>): boolean =&gt; input;
+      }
+    };
+  <span class="tk-k">const</span> read = make(seed);
+  <span class="tk-k">return</span> read(<span class="tk-k">null</span>);
+}
+
+<span class="tk-c">/**
+ * A Boolean-accepting closure and a true-only closure can both implement the
+ * factory's true-only result contract. Returning the broader implementation in
+ * one branch does not let callers pass false to the joined result.
+ */</span>
+<span class="tk-k">function</span> returnedCallableDomain(flag: boolean): boolean {
+  <span class="tk-c">// prettier-ignore</span>
+  <span class="tk-k">const</span> make: (choose: boolean) =&gt; (next: <span class="tk-k">true</span>) =&gt; boolean =
+    (choose: boolean): (next: <span class="tk-k">true</span>) =&gt; boolean =&gt; {
+      <span class="tk-k">if</span> (choose) {
+        <span class="tk-k">return</span> (next: boolean): boolean =&gt; next;
+      } <span class="tk-k">else</span> {
+        <span class="tk-k">return</span> (next: <span class="tk-k">true</span>): boolean =&gt; <span class="tk-k">false</span>;
+      }
+    };
+  <span class="tk-k">const</span> invoke = make(flag);
+  <span class="tk-k">return</span> invoke(<span class="tk-k">true</span>);
+}
+
+<span class="tk-c">/**
+ * A factory may decline to produce a closure. Its nullable result survives the
+ * call and must be guarded independently of the Boolean argument supplied to
+ * the factory; the returned closure captures that particular argument.
+ */</span>
+<span class="tk-k">function</span> nullableFactoryResult(flag: boolean): boolean {
+  <span class="tk-k">const</span> make: (enabled: boolean) =&gt; ((unit: <span class="tk-k">null</span>) =&gt; boolean) | <span class="tk-k">null</span> = (
+    enabled: boolean,
+  ): ((unit: <span class="tk-k">null</span>) =&gt; boolean) | <span class="tk-k">null</span> =&gt; {
+    <span class="tk-k">if</span> (enabled) {
+      <span class="tk-k">return</span> (unit: <span class="tk-k">null</span>): boolean =&gt; enabled;
+    } <span class="tk-k">else</span> {
+      <span class="tk-k">return</span> <span class="tk-k">null</span>;
+    }
+  };
+  <span class="tk-k">const</span> selected = make(flag);
+  <span class="tk-k">return</span> selected === <span class="tk-k">null</span> ? <span class="tk-k">false</span> : selected(<span class="tk-k">null</span>);
+}
+
+<span class="tk-c">/**
+ * Separate nullable bindings have identical contracts. Guarding the first
+ * does not refine the second; each callback needs its own null-test edge.
+ */</span>
+<span class="tk-k">function</span> distinctNullableCallbacks(): boolean {
+  <span class="tk-k">const</span> first: ((unit: <span class="tk-k">null</span>) =&gt; boolean) | <span class="tk-k">null</span> = (unit: <span class="tk-k">null</span>): boolean =&gt; <span class="tk-k">true</span>;
+  <span class="tk-k">const</span> second: ((unit: <span class="tk-k">null</span>) =&gt; boolean) | <span class="tk-k">null</span> = (unit: <span class="tk-k">null</span>): boolean =&gt;
+    <span class="tk-k">false</span>;
+  <span class="tk-k">if</span> (first === <span class="tk-k">null</span>) {
+    <span class="tk-k">return</span> <span class="tk-k">false</span>;
+  }
+  <span class="tk-k">if</span> (second === <span class="tk-k">null</span>) {
+    <span class="tk-k">return</span> first(<span class="tk-k">null</span>);
+  }
+  <span class="tk-k">return</span> second(<span class="tk-k">null</span>);
+}
+
+<span class="tk-c">/**
+ * A nullable local has a wider declaration than its initializer. Its null guard
+ * must survive capture by a returned closure, without relying on the creating
+ * function's stack frame or TypeScript's knowledge of the initializer.
+ */</span>
+<span class="tk-k">function</span> escapedLocalCallback(flag: boolean): (unit: <span class="tk-k">null</span>) =&gt; boolean {
+  <span class="tk-k">const</span> callback: ((unit: <span class="tk-k">null</span>) =&gt; boolean) | <span class="tk-k">null</span> = (unit: <span class="tk-k">null</span>): boolean =&gt;
+    flag;
+  <span class="tk-k">if</span> (callback === <span class="tk-k">null</span>) {
+    <span class="tk-k">return</span> (unit: <span class="tk-k">null</span>): boolean =&gt; <span class="tk-k">false</span>;
+  }
+  <span class="tk-k">return</span> (unit: <span class="tk-k">null</span>): boolean =&gt; callback(unit);
+}
+
+<span class="tk-c">/**
+ * The outer guard occurs after this closure is created. The closure therefore
+ * checks its own nullable capture; a later guard at the call site cannot supply
+ * a creation-time fact for the closure body.
+ */</span>
+<span class="tk-k">function</span> laterGuardedCallback(flag: boolean): boolean {
+  <span class="tk-k">const</span> callback: ((unit: <span class="tk-k">null</span>) =&gt; boolean) | <span class="tk-k">null</span> = (unit: <span class="tk-k">null</span>): boolean =&gt;
+    flag;
+  <span class="tk-k">const</span> invoke: (unit: <span class="tk-k">null</span>) =&gt; boolean = (unit: <span class="tk-k">null</span>): boolean =&gt;
+    callback === <span class="tk-k">null</span> ? <span class="tk-k">false</span> : callback(unit);
+  <span class="tk-k">if</span> (callback === <span class="tk-k">null</span>) {
+    <span class="tk-k">return</span> <span class="tk-k">false</span>;
+  }
+  <span class="tk-k">return</span> invoke(<span class="tk-k">null</span>);
+}
+
+<span class="tk-c">/**
+ * Eliminating undefined leaves null as a separate possibility. The returned
+ * closure keeps that partial refinement and must still guard null before call.
+ */</span>
+<span class="tk-k">function</span> twoAbsenceCapture(flag: boolean): (unit: <span class="tk-k">null</span>) =&gt; boolean {
+  <span class="tk-k">const</span> callback: ((unit: <span class="tk-k">null</span>) =&gt; boolean) | <span class="tk-k">null</span> | <span class="tk-k">undefined</span> = (
+    unit: <span class="tk-k">null</span>,
+  ): boolean =&gt; flag;
+  <span class="tk-k">if</span> (callback === <span class="tk-k">undefined</span>) {
+    <span class="tk-k">return</span> (unit: <span class="tk-k">null</span>): boolean =&gt; <span class="tk-k">false</span>;
+  }
+  <span class="tk-k">return</span> (unit: <span class="tk-k">null</span>): boolean =&gt; (callback === <span class="tk-k">null</span> ? <span class="tk-k">false</span> : callback(unit));
+}
+
+<span class="tk-c">/**
+ * The continuation of a returning disjunction excludes both absence tags.
+ * Both facts must be available when the returned closure captures the callback.
+ */</span>
+<span class="tk-k">function</span> compoundAbsenceCapture(flag: boolean): (unit: <span class="tk-k">null</span>) =&gt; boolean {
+  <span class="tk-k">const</span> callback: ((unit: <span class="tk-k">null</span>) =&gt; boolean) | <span class="tk-k">null</span> | <span class="tk-k">undefined</span> = (
+    unit: <span class="tk-k">null</span>,
+  ): boolean =&gt; flag;
+  <span class="tk-k">if</span> (callback === <span class="tk-k">null</span> || callback === <span class="tk-k">undefined</span>) {
+    <span class="tk-k">return</span> (unit: <span class="tk-k">null</span>): boolean =&gt; <span class="tk-k">false</span>;
+  }
+  <span class="tk-k">return</span> (unit: <span class="tk-k">null</span>): boolean =&gt; callback(unit);
+}
+
+<span class="tk-c">/**
+ * The disjunction can succeed because of flag even when callback is null.
+ * Its returned closure therefore needs its own null guard; a fact from only
+ * the left successful path is not a fact about the entire branch.
+ */</span>
+<span class="tk-k">function</span> ambiguousCaptureGuard(flag: boolean): (unit: <span class="tk-k">null</span>) =&gt; boolean {
+  <span class="tk-k">const</span> callback: ((unit: <span class="tk-k">null</span>) =&gt; boolean) | <span class="tk-k">null</span> = (unit: <span class="tk-k">null</span>): boolean =&gt;
+    flag;
+  <span class="tk-k">if</span> (callback !== <span class="tk-k">null</span> || flag) {
+    <span class="tk-k">return</span> (unit: <span class="tk-k">null</span>): boolean =&gt;
+      callback === <span class="tk-k">null</span> ? <span class="tk-k">false</span> : callback(unit);
+  }
+  <span class="tk-k">return</span> (unit: <span class="tk-k">null</span>): boolean =&gt; <span class="tk-k">false</span>;
+}
+
+<span class="tk-c">/**
+ * A Boolean returned by a probing closure is not a type-predicate contract.
+ * Even on its true branch, the caller must guard the nullable callback itself.
+ */</span>
+<span class="tk-k">function</span> callbackProbeDoesNotNarrow(flag: boolean): boolean {
+  <span class="tk-k">const</span> callback: ((unit: <span class="tk-k">null</span>) =&gt; boolean) | <span class="tk-k">null</span> = (unit: <span class="tk-k">null</span>): boolean =&gt;
+    flag;
+  <span class="tk-k">const</span> present: (unit: <span class="tk-k">null</span>) =&gt; boolean = (unit: <span class="tk-k">null</span>): boolean =&gt;
+    callback !== <span class="tk-k">null</span>;
+  <span class="tk-k">if</span> (present(<span class="tk-k">null</span>)) {
+    <span class="tk-k">return</span> callback === <span class="tk-k">null</span> ? <span class="tk-k">false</span> : callback(<span class="tk-k">null</span>);
+  }
+  <span class="tk-k">return</span> <span class="tk-k">false</span>;
+}
+
+<span class="tk-c">/**
+ * Selection captures a callable value once. One alternative reads the shared
+ * cell when called; the other retains the seed value. A later write changes
+ * the live reader's observation without changing which callable was selected.
+ */</span>
+<span class="tk-k">function</span> selectedCallableAfterMutation(seed: boolean): (unit: <span class="tk-k">null</span>) =&gt; boolean {
+  <span class="tk-k">const</span> cell: { value: boolean } = { value: seed };
+  <span class="tk-k">const</span> live: (unit: <span class="tk-k">null</span>) =&gt; boolean = (unit: <span class="tk-k">null</span>): boolean =&gt; cell.value;
+  <span class="tk-k">const</span> snapshot: (unit: <span class="tk-k">null</span>) =&gt; boolean = (unit: <span class="tk-k">null</span>): boolean =&gt; seed;
+  <span class="tk-k">const</span> selected: (unit: <span class="tk-k">null</span>) =&gt; boolean = seed ? live : snapshot;
+  <span class="tk-k">const</span> invoke: (unit: <span class="tk-k">null</span>) =&gt; boolean = (unit: <span class="tk-k">null</span>): boolean =&gt;
+    selected(unit);
+  cell.value = !seed;
+  <span class="tk-k">return</span> invoke;
+}</pre></details></li><li><details><summary><code>in-test-closure</code> <span class="kind positive">positive</span> <span class="was">refused</span> <span class="arrow">→</span> <span class="now">verified</span> <span class="why">direct-lambda gate preserves local closure bindings</span></summary><pre class="code"><span class="tk-c">// A closure's parameter declared at a union is held at the union's arms, as a</span>
+<span class="tk-c">// function's is: a failed `in` test drops the arms that own the key, and a</span>
+<span class="tk-c">// read on the rest sees their fields, an optional one included.</span>
+<span class="tk-k">type</span> <span class="tk-t">Part</span> = { name: string; computed?: <span class="tk-k">true</span> } | { spread: number };
+<span class="tk-k">export</span> <span class="tk-k">function</span> annotated(parts: <span class="tk-t">Part</span>[]): string[] {
+  <span class="tk-k">return</span> parts.map((p: <span class="tk-t">Part</span>) =&gt;
+    <span class="tk-s">&quot;spread&quot;</span> <span class="tk-k">in</span> p ? <span class="tk-s">&quot;s&quot;</span> : p.computed ? <span class="tk-s">&quot;c&quot;</span> : p.name,
+  );
+}
+<span class="tk-k">export</span> <span class="tk-k">function</span> contextual(parts: <span class="tk-t">Part</span>[]): string[] {
+  <span class="tk-k">return</span> parts.map((p) =&gt; (<span class="tk-s">&quot;spread&quot;</span> <span class="tk-k">in</span> p ? <span class="tk-s">&quot;s&quot;</span> : p.name));
+}
+<span class="tk-k">export</span> <span class="tk-k">function</span> block(parts: <span class="tk-t">Part</span>[]): number[] {
+  <span class="tk-k">return</span> parts.map((p) =&gt; {
+    <span class="tk-k">if</span> (<span class="tk-s">&quot;spread&quot;</span> <span class="tk-k">in</span> p) <span class="tk-k">return</span> <span class="tk-n">0</span>;
+    <span class="tk-k">return</span> p.name.length;
+  });
+}
+<span class="tk-k">export</span> <span class="tk-k">function</span> local(): (p: <span class="tk-t">Part</span>) =&gt; string {
+  <span class="tk-k">const</span> name = (p: <span class="tk-t">Part</span>): string =&gt; (<span class="tk-s">&quot;spread&quot;</span> <span class="tk-k">in</span> p ? <span class="tk-s">&quot;s&quot;</span> : p.name);
+  <span class="tk-k">return</span> name;
+}</pre></details></li><li><details><summary><code>generic-inference</code> <span class="kind positive">positive</span> <span class="was">refused</span> <span class="arrow">→</span> <span class="now">verified</span> <span class="why">direct-lambda gate preserves local closure bindings</span></summary><pre class="code"><span class="tk-k">function</span> joinedArguments(flag: boolean): boolean {
+  <span class="tk-k">const</span> second = &lt;<span class="tk-t">T</span>&gt;(first: <span class="tk-t">T</span>, last: <span class="tk-t">T</span>): <span class="tk-t">T</span> =&gt; last;
+  <span class="tk-k">return</span> second(<span class="tk-k">true</span>, flag);
+}
+
+<span class="tk-k">function</span> upperBoundFromChosenDependency(): (arg: <span class="tk-k">true</span>) =&gt; boolean {
+  <span class="tk-k">const</span> choose = &lt;<span class="tk-t">U</span>, <span class="tk-t">T</span> <span class="tk-k">extends</span> <span class="tk-t">U</span>&gt;(
+    seed: <span class="tk-t">U</span>,
+    use: (arg: <span class="tk-t">T</span>) =&gt; boolean,
+  ): ((arg: <span class="tk-t">T</span>) =&gt; boolean) =&gt; use;
+  <span class="tk-k">return</span> choose(<span class="tk-k">true</span>, (b: boolean): boolean =&gt; b);
+}
+
+<span class="tk-k">function</span> callbackUpperBounds(): (arg: <span class="tk-k">true</span>) =&gt; boolean {
+  <span class="tk-k">const</span> choose = &lt;<span class="tk-t">T</span>&gt;(
+    first: (arg: <span class="tk-t">T</span>) =&gt; boolean,
+    last: (arg: <span class="tk-t">T</span>) =&gt; boolean,
+  ): ((arg: <span class="tk-t">T</span>) =&gt; boolean) =&gt; last;
+  <span class="tk-k">return</span> choose(
+    (b: boolean): boolean =&gt; b,
+    (t: <span class="tk-k">true</span>): boolean =&gt; t,
+  );
+}</pre></details></li><li><details><summary><code>callbacks</code> <span class="kind positive">positive</span> <span class="was">refused</span> <span class="arrow">→</span> <span class="now">verified</span> <span class="why">direct-lambda gate preserves local closure bindings</span></summary><pre class="code"><span class="tk-k">function</span> callback(seed: boolean): boolean {
+  <span class="tk-k">const</span> choose = (left: boolean, right: boolean): boolean =&gt; left;
+  <span class="tk-k">return</span> choose.call(<span class="tk-k">null</span>, seed, <span class="tk-k">false</span>);
+}
+<span class="tk-k">function</span> returnedCallback(seed: boolean): () =&gt; boolean {
+  <span class="tk-k">const</span> saved = seed;
+  <span class="tk-k">return</span> (): boolean =&gt; saved;
+}
+<span class="tk-k">function</span> capturedStorage(seed: boolean): () =&gt; boolean | <span class="tk-k">null</span> {
+  <span class="tk-k">let</span> value: boolean | <span class="tk-k">null</span> = seed;
+  <span class="tk-k">const</span> read = (): boolean | <span class="tk-k">null</span> =&gt; value;
+  value = <span class="tk-k">null</span>;
+  <span class="tk-k">return</span> read;
+}
+<span class="tk-k">function</span> acceptsCallback(f: (x: boolean) =&gt; boolean, seed: boolean): boolean {
+  <span class="tk-k">return</span> f(seed);
+}
+<span class="tk-k">function</span> contravariantCallback(seed: boolean): boolean {
+  <span class="tk-k">const</span> wide = (x: boolean): boolean =&gt; x;
+  <span class="tk-k">const</span> narrow: (x: <span class="tk-k">true</span>) =&gt; boolean = wide;
+  <span class="tk-k">return</span> narrow(<span class="tk-k">true</span>);
+}</pre></details></li></ul>
+<h4 class="change">Measured</h4><div class="prose"><p>All 12 Pretext files (410/410 units, 100.0%, <code>dev/paper-rules/pretext/</code> untouched) verify under the proved <code>verifier</code>, including <code>rich-inline.ts</code> 39/39 (<code>measureAtomicItem</code> and <code>prepareRichInline</code>; note <code>prepareRichInline</code> took 325 s cold at <code>TSCERT_STEP_LIMIT=180</code> and will be profiled/optimized for cold 60 s in the Phase C switchover). Zero <code>sorry</code>, zero project axioms, zero warnings (<code>mode8Accepted_sound</code> and its premise unchanged).</p></div>
+<dl class="facts"><dt>Parts</dt><dd><span class="chip strong">lean-semantics</span> <span class="chip">lean-rules</span> <span class="chip">lean-proofs</span> <span class="chip">tools</span></dd><dt>Lean</dt><dd>CallEffects.Effect.drop · CallEffects.Effect.withoutActuals · Confinement.FrameSpec.compilePairs · Confinement.FrameSpec.coversCompiled_compilePairs_eq · Confinement.publicSpinesRegion · HeapExpressionRules.directTypeSpineQuery · LocalConfinement.fieldInertAt_sound · LocalConfinement.checkNode_sound_publicSpines · LocalConfinement.specKeepsClosedPublic_closed · PassProposals.closedParts_at</dd><dt>Wire</dt><dd>none</dd><dt>Trust</dt><dd><span class="none">none</span></dd><dt>Tests</dt><dd><span class="test plain">lake build Verification verifier paper-rules-prototype AxiomCheck (1218/1218); ./test-all.sh (27 suites, 182 controls); 12 regressed closure/Map cases (20/20); effects-typed-array (3/3); dev/paper-rules.mts</span> <span class="test neg">-check (both sets); make census SHALLOW=1 on declaration-graph.mts (2/2, 100.0%) and array-prototype.mts (13/13, 100.0%)</span></dd></dl>
+<details><summary>22 files changed, 1455 insertions(+), 456 deletions(-)</summary><pre class="code"> .../Verification/Programs/HeapExpressionRules.lean |  100 ++
+ lean/Verification/Programs/LocalConfinement.lean   | 1065 +++++++++++++++-----
+ lean/Verification/Programs/Parametricity.lean      |    3 +
+ lean/Verification/Programs/SinglePass.lean         |   58 +-
+ .../Programs/TolerantFramesComposeYields.lean      |  175 +++-
+ .../Programs/TolerantFramesConfined.lean           |  173 +++-
+ .../Programs/TolerantFramesDriverSettle.lean       |    1 +
+ .../Programs/TolerantFramesExitsYield.lean         |    4 +-
+ .../Programs/TolerantFramesNodeReturns.lean        |    6 +-
+ .../Programs/TolerantFramesNodeYieldChecks.lean    |    4 +-
+ lean/Verification/Programs/TolerantFramesPoly.lean |   17 +-
+ lean/Verification/Semantics/Exits/CallEffects.lean |    5 +-
+ .../Semantics/Exits/ContractExits.lean             |    4 +-
+ .../Semantics/Exits/ForgetActuals.lean             |    6 +-
+ .../Semantics/Framing/SurvivalSeparation.lean      |    9 +-
+ lean/Verification/Semantics/Reach/Confinement.lean |  136 ++-
+ lean/Verification/Source/Claims/HeadDiagnosis.lean |    4 +-
+ lean/Verification/Source/Claims/Json.lean          |   41 +-
+ lean/Verification/Source/Claims/PassProposals.lean |   83 +-
+ lean/Verification/Source/UnitCheck.lean            |    8 +-
+ tools/array-prototype.mts                          |    7 +-
+ tools/declaration-graph.mts                        |    2 +-</pre></details>
 </article>
 </main></body></html>
