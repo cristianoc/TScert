@@ -22,6 +22,7 @@ def answersWire (answers : List (String × Option StandIn)) : Json :=
     ("preservesPublicHeap", toJson v.preservesPublicHeap)] ++
     (if v.freshArrFields then [("freshArrFields", toJson true)] else []) ++
     (if v.resultPreservesPublicHeap then [("resultPreservesPublicHeap", toJson true)] else []) ++
+    (match v.spec with | some sp => [("spec", EffectCodec.effectSpecJ sp)] | none => []) ++
     match v.poly with | some pe => [("poly", EffectCodec.polyEffectJ pe)] | none => [])))
 
 private def decodeFootprint (j : Json) : Except String Footprints.Closed := do
@@ -36,6 +37,9 @@ def decodeAnswers (wire : Json) : Except String (List (String × Option StandIn)
         let f ← j.getObjVal? k
         if f.isNull then return none
         return some (← decodeFootprint f)
+      let spec ← match j.getObjVal? "spec" with
+        | .ok sj => some <$> EffectCodec.decodeSpec sj
+        | .error _ => pure none
       let poly ← match j.getObjVal? "poly" with
         | .ok pj => some <$> EffectCodec.decodePoly pj
         | .error _ => pure none
@@ -48,7 +52,7 @@ def decodeAnswers (wire : Json) : Except String (List (String × Option StandIn)
       return (⟨← j.getObjValAs? String "name", ⟨← exit "normal", ← exit "exceptional"⟩,
         ← decodeFootprint (← j.getObjVal? "result"), resultPreservesPublicHeap, ← j.getObjValAs? (Option Nat) "alias",
         ← j.getObjValAs? Bool "fresh", ← j.getObjValAs? Bool "freshRegion", ← j.getObjValAs? Bool "freshObj",
-        freshArrFields, poly,
+        freshArrFields, spec, poly,
         ← j.getObjValAs? Bool "preservesPublic", ← j.getObjValAs? Bool "preservesPublicHeap"⟩ : StandIn)
     return (name, value)
   unless answersWire answers == wire do throw "invalid group proposal encoding"

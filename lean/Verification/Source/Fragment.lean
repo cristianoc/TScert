@@ -230,34 +230,52 @@ def computedKey (literal : Json) : Except String String := do
   | "number" => return numberToString (← numBits text)
   | _ => throw "a computed key is checked at a string or number literal"
 
-/-- A call-site local effect region keyed by lexical root binding name (resolved
-to a CFG slot during lowering). -/
-inductive LocalEffectRegion where
-  | all
-  | allFields
-  | modState
+/-- A syntactic region written in an effect literal (`Effects<P, T>`,
+`Modifies<P, T>`, `AtMost<P>`, or a call-site effect argument), before root
+binding, `Acc(T)` expansion, or view-vs-array classification against
+`TypeGraph`. -/
+inductive RawEffectRegion where
+  | values
   | fields
-  | cls (sel : Footprints.Selector)
-  | path (root : String) (fields : List String) (key : PropKey)
-  | pathFields (root : String) (fields : List String)
-  | pathCells (root : String) (fields : List String)
-  | reach (root : String) (acc : List CallEffects.AccPath)
+  | spines
+  | views
+  | modState
+  | field (root : String) (path : List String) (field : String)
+  | pathFields (root : String) (path : List String)
+  | spine (root : String) (path : List String)
+  | cells (root : String) (path : List String)
+  | reach (root : String) (path : List String)
   deriving Repr, DecidableEq
 
-/-- A call-site closed effect literal over lexical root binding names. -/
-structure LocalEffectSpec where
-  entries : List (LocalEffectRegion × Footprints.Change)
-  «else» : Footprints.Change
+/-- One syntactic `(region, change)` entry of an effect literal with its source span. -/
+structure RawEffectEntry where
+  region : RawEffectRegion
+  change : Footprints.Change
+  pos : Span
   deriving Repr, DecidableEq
 
-/-- One explicit effect argument at a call site (`closed`, `var`, or `join`). -/
+/-- A syntactic effect literal over source root names and raw class keys.
+An omitted `else` defaults to `.keep` when resolved in Lean. -/
+structure RawEffectSpec where
+  entries : List RawEffectEntry
+  «else» : Option Footprints.Change := none
+  isEffects : Bool := false
+  deriving Repr, DecidableEq
+
+/-- One explicit effect argument at a call site (`closed`, `var`, or a `Join` tree). -/
 inductive EffectArg where
-  | closed (spec : LocalEffectSpec)
+  | closed (spec : RawEffectSpec)
   | var (name : String)
-  | join (name : String) (extra : LocalEffectSpec)
+  | join (left right : EffectArg)
   deriving Repr, DecidableEq
 
-/-- One bounded effect parameter `E extends AtMost<P>` on a function declaration. -/
+/-- One unresolved bounded effect parameter `E extends AtMost<P>` on a function declaration. -/
+structure RawEffectParam where
+  name : String
+  bound : RawEffectSpec
+  deriving Repr, DecidableEq
+
+/-- One resolved bounded effect parameter `E extends AtMost<P>` on a function declaration. -/
 structure EffectParam where
   name : String
   bound : CallEffects.EffectSpec
@@ -788,6 +806,12 @@ structure Fn where
   polyCallbacks : List PolyCallback := []
   /-- `@callbackRequires` preconditions attached to bounded callback parameters. -/
   callbackRequires : List CallbackRequires := []
+  /-- Unresolved syntactic effect specification decoded from `"statedSpec"`,
+  resolved into `stated.spec` against `TypeGraph` in `EffectResolve`. -/
+  rawStatedSpec : Option RawEffectSpec := none
+  /-- Unresolved syntactic bounded effect parameters decoded from `"effectParams"`,
+  resolved into `effectParams` against `TypeGraph` in `EffectResolve`. -/
+  rawEffectParams : List RawEffectParam := []
 
 /-- Build the base `CallEffects.PolyEffect` declared by `f`'s header
 (`effectParams`, `polyCallbacks`, `callbackRequires`, and any stated `spec` as
@@ -802,60 +826,76 @@ def Fn.basePolyEffect (f : Fn) : Option CallEffects.PolyEffect :=
       { param := cb.param, effectVar := cb.effectVar, nonEscaping := pre.isSome, callbackPre := pre }
   }
 
-def decodeLocalEffectRegion (j : Json) : Except String LocalEffectRegion := do
+def decodeRawEffectRegion (j : Json) : Except String RawEffectRegion := do
   match j with
-  | .str "all" => pure .all
-  | .str "allFields" => pure .allFields
-  | .str "modState" => pure .modState
+  | .str "values" => pure .values
   | .str "fields" => pure .fields
+  | .str "spines" => pure .spines
+  | .str "views" => pure .views
+  | .str "modState" => pure .modState
   | .obj _ =>
-    if (j.getObjVal? "cls").isOk then
-      fieldsExactly j ["cls"]
-      return .cls (← EffectCodec.selectorOf (← jField j "cls"))
-    else if (j.getObjVal? "path").isOk then
-      fieldsExactly j ["path"]
-      let p ← jField j "path"
-      fieldsExactly p ["root", "fields", "key"]
-      return .path (← jStr (← jField p "root")) (← (← jArr p "fields").mapM jStr)
-        (← EffectCodec.keyOf (← jField p "key"))
-    else if (j.getObjVal? "pathFields").isOk then
-      fieldsExactly j ["pathFields"]
-      let p ← jField j "pathFields"
-      fieldsExactly p ["root", "fields"]
-      return .pathFields (← jStr (← jField p "root")) (← (← jArr p "fields").mapM jStr)
-    else if (j.getObjVal? "pathCells").isOk then
-      fieldsExactly j ["pathCells"]
-      let p ← jField j "pathCells"
-      fieldsExactly p ["root", "fields"]
-      return .pathCells (← jStr (← jField p "root")) (← (← jArr p "fields").mapM jStr)
-    else if (j.getObjVal? "reach").isOk then
-      fieldsExactly j ["reach"]
-      let p ← jField j "reach"
-      fieldsExactly p ["root", "acc"]
-      return .reach (← jStr (← jField p "root")) (← (← jArr p "acc").mapM EffectCodec.accPathOf)
-    else throw "unknown local effect region"
-  | _ => throw "expected local effect region"
+    match ← jStr (← jField j "kind") with
+    | "field" =>
+      fieldsExactly j ["root", "path", "kind", "field"]
+      return .field (← jStr (← jField j "root")) (← (← jArr j "path").mapM jStr) (← jStr (← jField j "field"))
+    | "fields" =>
+      fieldsExactly j ["root", "path", "kind"]
+      return .pathFields (← jStr (← jField j "root")) (← (← jArr j "path").mapM jStr)
+    | "spine" =>
+      fieldsExactly j ["root", "path", "kind"]
+      return .spine (← jStr (← jField j "root")) (← (← jArr j "path").mapM jStr)
+    | "cells" =>
+      fieldsExactly j ["root", "path", "kind"]
+      return .cells (← jStr (← jField j "root")) (← (← jArr j "path").mapM jStr)
+    | "reach" =>
+      fieldsExactly j ["root", "path", "kind"]
+      return .reach (← jStr (← jField j "root")) (← (← jArr j "path").mapM jStr)
+    | k => throw s!"unknown raw effect region kind '{k}'"
+  | _ => throw "expected raw effect region"
 
-def decodeLocalEffectSpec (j : Json) : Except String LocalEffectSpec := do
-  fieldsExactly j ["entries", "else"]
+def decodeRawEffectSpec (j : Json) : Except String RawEffectSpec := do
+  let hasElse := (j.getObjVal? "else").isOk
+  let hasIsEffects := (j.getObjVal? "isEffects").isOk
+  fieldsExactly j (["entries"] ++
+    (if hasElse then ["else"] else []) ++
+    (if hasIsEffects then ["isEffects"] else []))
   let entries ← (← jArr j "entries").mapM fun e => do
-    fieldsExactly e ["region", "change"]
-    return (← decodeLocalEffectRegion (← jField e "region"), ← EffectCodec.changeOf (← jField e "change"))
-  let dflt ← EffectCodec.changeOf (← jField j "else")
-  return ⟨entries, dflt⟩
+    fieldsExactly e ["region", "change", "pos"]
+    return ⟨← decodeRawEffectRegion (← jField e "region"),
+      ← EffectCodec.changeOf (← jField e "change"), ← jSpan e "pos"⟩
+  let dflt ← if hasElse then some <$> EffectCodec.changeOf (← jField j "else") else pure none
+  let isEffects ← if hasIsEffects then do
+    if !(← (← jField j "isEffects").getBool?) then throw "isEffects is marked by `true`"
+    pure true
+  else pure false
+  return ⟨entries, dflt, isEffects⟩
 
-def decodeEffectArg (j : Json) : Except String EffectArg := do
+/-- Resolve a class-only `RawEffectSpec` (no location keys, as required on
+closures) to a closed `CallEffects.EffectSpec`. -/
+def resolveClassOnlyRawSpec (raw : RawEffectSpec) : Except String CallEffects.EffectSpec := do
+  let hasExplicitViews := raw.entries.any (·.region == .views)
+  let entries ← raw.entries.mapM fun e =>
+    match e.region with
+    | .values => pure (.base (.cls ⟨true, false, false⟩), e.change.onValue)
+    | .fields => pure (.fields, e.change.onValue)
+    | .spines => pure (.base (.cls ⟨false, true, !hasExplicitViews⟩), e.change.onSpine)
+    | .views => pure (.base (.cls ⟨false, false, true⟩), e.change.onSpine)
+    | .modState => pure (.modState, e.change)
+    | _ => throw "a location effect region is stated on a function declaration, not a closure"
+  return { entries, dflt := raw.else.getD .keep }
+
+partial def decodeEffectArg (j : Json) : Except String EffectArg := do
   if (j.getObjVal? "closed").isOk then
     fieldsExactly j ["closed"]
-    return .closed (← decodeLocalEffectSpec (← jField j "closed"))
+    return .closed (← decodeRawEffectSpec (← jField j "closed"))
   else if (j.getObjVal? "var").isOk then
     fieldsExactly j ["var"]
     return .var (← jStr (← jField j "var"))
   else if (j.getObjVal? "join").isOk then
     fieldsExactly j ["join"]
     let p ← jField j "join"
-    fieldsExactly p ["var", "extra"]
-    return .join (← jStr (← jField p "var")) (← decodeLocalEffectSpec (← jField p "extra"))
+    fieldsExactly p ["left", "right"]
+    return .join (← decodeEffectArg (← jField p "left")) (← decodeEffectArg (← jField p "right"))
   else throw "unknown effect argument"
 
 def decodeEffectArgs (j : Json) : Except String (List EffectArg) := do
@@ -985,27 +1025,31 @@ frame with the spine regions the frame lets change arbitrarily
 and a fresh result (`EffectJson.StatedEffect.ofExits`). A statement of
 `top` without a fresh result states nothing, and is refused. With regions,
 a fresh result beside them and a bound of `top` are refused. -/
-def decodeStated (j : Json) (specJ : Option Json := none) : Except String (Option EffectJson.StatedEffect) :=
+def decodeStated (j : Json) (specJ : Option Json := none) (classOnly : Bool := false) :
+    Except String (Option EffectJson.StatedEffect × Option RawEffectSpec) :=
   match j with
   | .null =>
     if specJ.isSome then throw "a stated effect specification requires stated exits"
-    else pure none
+    else pure (none, none)
   | j => do
     let s ← EffectJson.StatedEffect.ofExits (← EffectCodec.decodeExits j)
-    let spec ← specJ.mapM EffectCodec.decodeSpec
-    let s := { s with spec }
-    if spec.isSome then
+    let rawSpec ← specJ.mapM decodeRawEffectSpec
+    if let some raw := rawSpec then
       if !s.regions.Nodup then
         throw "a stated effect with regions states distinct positions"
-      pure (some s)
+      if classOnly then
+        let sp ← resolveClassOnlyRawSpec raw
+        pure (some { s with spec := some sp }, none)
+      else
+        pure (some s, some raw)
     else if s.regions.isEmpty then
       if s.closed == .top && !s.fresh && !s.freshRegion && !s.freshObj && !s.freshArrFields then
         throw "a stated effect states a footprint below `top` or a fresh result"
-      pure (some s)
+      pure (some s, none)
     else
       if s.closed == .top || s.fresh || !s.regions.Nodup then
         throw "a stated effect with spine regions states a bound below `top` off them, distinct positions and no fresh result"
-      pure (some s)
+      pure (some s, none)
 
 /-- A guard's promise as the Fragment states it, or none. -/
 def decodeGuard : Json → Except String (Option Guard)
@@ -1356,7 +1400,7 @@ partial def decodeExpr (j : Json) : Except String Expr := do
     let guard ← match (j.getObjVal? "guard").toOption with
       | some g => decodeGuard g
       | none => pure none
-    let stated ← (decodeStated (← jField j "stated") (j.getObjVal? "statedSpec").toOption).mapError
+    let (stated, _) ← (decodeStated (← jField j "stated") (j.getObjVal? "statedSpec").toOption (classOnly := true)).mapError
       fun m => s!"the function at [{p.1},{p.2}): stated: {m}"
     return .lambda p receiver typeParams params defaults (!restAt.isEmpty)
       (if result == .null then none else some result) guard stated async (← fromJson? (← jField j "requires")) body
@@ -1518,10 +1562,10 @@ def decodeFn (j : Json) : Except String (Fn × List TypeParam) := do
     (if hasPolyCallbacks then ["polyCallbacks"] else []) ++
     (if hasCallbackRequires then ["callbackRequires"] else []))
   let typeParams ← decodeTypeParams (← jArr j "typeParams")
-  let effectParams : List EffectParam ← if !hasEffectParams then pure [] else do
+  let rawEffectParams : List RawEffectParam ← if !hasEffectParams then pure [] else do
     let eps ← (← jArr j "effectParams").mapM fun ep => do
       fieldsExactly ep ["name", "bound"]
-      return ⟨← jStr (← jField ep "name"), ← EffectCodec.decodeSpec (← jField ep "bound")⟩
+      return ⟨← jStr (← jField ep "name"), ← decodeRawEffectSpec (← jField ep "bound")⟩
     if eps.isEmpty then throw "an empty effectParams list is written by omitting it"
     pure eps
   let polyCallbacks : List PolyCallback ← if !hasPolyCallbacks then pure [] else do
@@ -1539,7 +1583,7 @@ def decodeFn (j : Json) : Except String (Fn × List TypeParam) := do
     pure crs
   let name ← jStr (← jField j "name")
   let namePos ← jSpan j "namePos"
-  let stated ← (decodeStated (← jField j "stated") (j.getObjVal? "statedSpec").toOption).mapError
+  let (stated, rawStatedSpec) ← (decodeStated (← jField j "stated") (j.getObjVal? "statedSpec").toOption).mapError
     fun m => s!"the function {name} at [{namePos.1},{namePos.2}): stated: {m}"
   let fn : Fn := ⟨name, namePos,
     ← (← jArr j "params").mapM (fun p => do
@@ -1553,7 +1597,7 @@ def decodeFn (j : Json) : Except String (Fn × List TypeParam) := do
     ← jField j "retType", ← (← jArr j "body").mapM decodeStmt, !(← (← jField j "strict").getBool?),
     ← decodeGuard (← jField j "guard"), ← decodeCompletion (← jField j "completion"),
     stated, ← fromJson? (← jField j "requires"), ← fromJson? (← jField j "ensures"),
-    effectParams, polyCallbacks, callbackRequires⟩
+    [], polyCallbacks, callbackRequires, rawStatedSpec, rawEffectParams⟩
   return (fn, typeParams)
 
 /-! ### Canonical symbol numbers

@@ -325,6 +325,7 @@ import all Verification.Source.Lowering.ClosureSetup
 import all Verification.Source.Lowering.Closures
 import all Verification.Source.Lowering.Compact
 import all Verification.Source.Lowering.Control
+import all Verification.Source.Lowering.EffectResolve
 import all Verification.Source.Lowering.Execution
 import all Verification.Source.Lowering.Expression
 import all Verification.Source.Lowering.Flow

@@ -471,19 +471,16 @@ private def applyCalleeAssumptionToStub (fn : Json) : Option CalleeAssumption �
     | .obj m =>
       let s := eff.1
       let statedJson : Json :=
-        if s.regions.isEmpty && s.closed == .top && !s.fresh && !s.freshRegion && !s.freshObj && !s.freshArrFields && s.spec.isNone then Json.null
+        if s.spec.isSome || (s.regions.isEmpty && s.closed == .top && !s.fresh && !s.freshRegion && !s.freshObj && !s.freshArrFields) then Json.null
         else toJson ({ s with retAlias := if s.regions.isEmpty then none else s.retAlias } : EffectJson.StatedEffect).exits
       let guardJson : Json := match promise with
         | none => Json.null
         | some p =>
           let existing := fn.getObjValD "guard"
           if guardMatchesPromise existing p then existing else Json.null
-      let base := (Json.obj ((((m.erase "statedSpec").erase "effectParams").erase "polyCallbacks").erase "callbackRequires")).setObjVal! "stated" statedJson
+      (Json.obj ((((m.erase "statedSpec").erase "effectParams").erase "polyCallbacks").erase "callbackRequires")).setObjVal! "stated" statedJson
         |>.setObjVal! "guard" guardJson
         |>.setObjVal! "ensures" (toJson post)
-      match s.spec with
-      | some sp => base.setObjVal! "statedSpec" (EffectCodec.effectSpecJ sp)
-      | none => base
     | other => other
 
 /-- The initialization `UnitRef` carried by an SCC's member list, defaulting to
@@ -581,8 +578,8 @@ theorem unitPlan_overStore {u : UnitInput} {imports : GroupImports} {est : Estab
   exact PassUnit.refuseCalleeRows_overStore (PassUnit.groupImportsPlan_overStore h1)
 
 private def standInOfEffect (name : String) (eff : QualifiedEffect) : Option StandIn :=
-  if (eff.1.regions.isEmpty && eff.1.spec.isNone) || eff.1.closed != .top || eff.1.poly.isSome || eff.1.freshRegion || eff.1.freshObj || eff.1.freshArrFields || eff.1.preservesPublic || eff.1.preservesPublicHeap || eff.2.2 then
-    some (StandIn.ofFormat name eff.1.closed eff.1.onThrow eff.2.1 eff.1.retAlias eff.1.fresh eff.1.freshRegion eff.1.freshObj eff.1.poly eff.1.preservesPublic eff.1.preservesPublicHeap eff.2.2 eff.1.freshArrFields)
+  if eff.1.regions.isEmpty || eff.1.spec.isSome || eff.1.closed != .top || eff.1.poly.isSome || eff.1.freshRegion || eff.1.freshObj || eff.1.freshArrFields || eff.1.preservesPublic || eff.1.preservesPublicHeap || eff.2.2 then
+    some (StandIn.ofFormat name eff.1.closed eff.1.onThrow eff.2.1 eff.1.retAlias eff.1.fresh eff.1.freshRegion eff.1.freshObj eff.1.poly eff.1.preservesPublic eff.1.preservesPublicHeap eff.2.2 eff.1.freshArrFields eff.1.spec)
   else none
 
 /-- Partitioned callee inputs computed from `u.callees` and `fr`. -/
@@ -818,8 +815,7 @@ private def computeUnit (u : UnitInput) : UnitOutput × UnitAcceptance u :=
       let ⟨membersIdx, hmembers⟩ ← success (u.members.mapM indexOf)
       unless (fr₀.group i).mergeSort (· ≤ ·) == membersIdx.mergeSort (· ≤ ·) do
         throw "unit input changes group membership"
-      let groups := membersIdx.foldl (fun gs j => gs.setIfInBounds j membersIdx) fr₀.groupTable
-      let fr := { fr₀ with groupTable := groups }
+      let fr := { fr₀ with groupTable := membersIdx.foldl (fun gs j => gs.setIfInBounds j membersIdx) fr₀.groupTable }
       let imp := unitImports u fr membersIdx
       let order := (PassProposals.calleesFirst fr membersIdx).filter (!fr.isInitialization ·)
       let front : PlanningFront u.force := {
@@ -849,9 +845,10 @@ private def computeUnit (u : UnitInput) : UnitOutput × UnitAcceptance u :=
             | ok ds =>
               simp only [hreal, Except.toOption, Option.some.injEq] at same
               rw [same]
-          let permit : UnitAcceptance u := ⟨true, fun _ =>
-            ⟨claims, raw, leaderRef, i, membersIdx, updated, f₀, deps,
-              hmode, hfront, hleader, congrArg (Option.map Fin.val) hidx, hmembers, hp, hsel, hacc⟩⟩
+          let permit : UnitAcceptance u := ⟨true, fun _ => by
+            refine ⟨claims, raw, leaderRef, i, membersIdx, updated, f₀, deps,
+              hmode, hfront, hleader, congrArg (Option.map Fin.val) hidx, hmembers, ?_, hsel, hacc⟩
+            exact hp⟩
           let uNames := UnitNames.ofFront f.fr
           let mut extDeps : List String := []
           let mut locDeps : List UnitRef := []
@@ -1273,7 +1270,7 @@ private def inspectPreparedModule (pm : PreparedModule) (location : String) (has
     let localDeps := mentions.filter fun n => fnNames.contains n
     let initReads := mentions.filter fun n => initTargetNames.contains n
     let impReads := mentions.filterMap valueImports.get?
-    let hasStated := fn.stated.isSome || fn.guard.isSome || !fn.ensures.isEmpty || !fn.effectParams.isEmpty || !fn.callbackRequires.isEmpty
+    let hasStated := fn.stated.isSome || fn.rawStatedSpec.isSome || fn.guard.isSome || !fn.ensures.isEmpty || !fn.effectParams.isEmpty || !fn.rawEffectParams.isEmpty || !fn.callbackRequires.isEmpty
     let statedJson : Json := if !hasStated then Json.null else
       let polyOpt : Option CallEffects.PolyEffect := fn.basePolyEffect
       let eff : QualifiedEffect := match fn.stated with
@@ -1285,9 +1282,9 @@ private def inspectPreparedModule (pm : PreparedModule) (location : String) (has
       -- primitive result and a return type that cannot expand to a callable
       -- (`isNonCallableReturn`).
       let statedTight := fn.stated.any fun s =>
-        s.closed == ⟨.keep, .keep, .keep⟩ && s.spec.isNone && !s.fresh && isPrimitiveReturn fn.ret
+        s.closed == ⟨.keep, .keep, .keep⟩ && s.spec.isNone && fn.rawStatedSpec.isNone && !s.fresh && isPrimitiveReturn fn.ret
       let parallelEligible := tps.isEmpty && !fn.async && !fn.params.any (·.rest) &&
-        fn.effectParams.isEmpty && statedTight && isNonCallableReturn fn.ret
+        fn.effectParams.isEmpty && fn.rawEffectParams.isEmpty && statedTight && isNonCallableReturn fn.ret
       Json.mkObj [
         ("effect", encodeQualifiedEffect eff),
         ("ensures", toJson fn.ensures),

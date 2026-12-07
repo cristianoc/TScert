@@ -216,8 +216,7 @@ private def decodeStatedJson (j : Json) (specJ : Option Json := none) : Except S
     else pure none
   else do
     let s ← EffectJson.StatedEffect.ofExits (← EffectCodec.decodeExits j)
-    let spec ← specJ.mapM EffectCodec.decodeSpec
-    pure (some { s with spec })
+    pure (some s)
 
 private def bodyModulePath (module : String) : Bool :=
   let ends := fun (x : String) => module.endsWith x

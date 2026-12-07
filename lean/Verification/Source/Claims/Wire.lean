@@ -349,6 +349,9 @@ structure Function (ι : Type) where
   /-- Whether the pass proposes that every normal return yields a fresh object
   whose own fields are fresh arrays or inert (`ExitSchema.freshArrFieldsResult`). -/
   freshArrFields : Bool := false
+  /-- Certified closed effect specification (`EffectSpec`) supplied for a callee
+  stand-in (`Effect.spec`). -/
+  spec : Option CallEffects.EffectSpec := none
   /-- Bounded effect-polymorphic contract (`PolyEffect`) proposed or imported for
   this function (`Effect.poly`). -/
   poly : Option CallEffects.PolyEffect := none
@@ -374,6 +377,9 @@ instance [FromJson ι] : FromJson (Function ι) where
       (do EffectJson.classOfExits (← fromJson? (← j.getObjVal? "resultExits"))).mapError (at_ "resultExits")
     if resultThrow || resultAlias.isSome || resultFresh || resultFreshRegion || resultFreshObj || resultFreshArrFields then
       throw (at_ "resultExits" "a returned function's proposed exits bound no throw")
+    let spec ← match j.getObjVal? "spec" with
+      | .ok sj => some <$> (EffectCodec.decodeSpec sj).mapError (at_ "spec")
+      | .error _ => pure none
     let poly ← match j.getObjVal? "poly" with
       | .ok pj => some <$> (EffectCodec.decodePoly pj).mapError (at_ "poly")
       | .error _ => pure none
@@ -396,7 +402,7 @@ instance [FromJson ι] : FromJson (Function ι) where
     let expressions ← fromJson? (← j.getObjVal? "expressions")
     let contracts ← fromJson? (← j.getObjVal? "contracts")
     return ⟨name, namePos, params, result, entries, expressions, contracts, footprint, onThrow, resultFootprint,
-      resultPreservesPublicHeap, returnAlias, fresh, freshRegion, freshObj, freshArrFields, poly, preservesPublic, preservesPublicHeap, arrows⟩
+      resultPreservesPublicHeap, returnAlias, fresh, freshRegion, freshObj, freshArrFields, spec, poly, preservesPublic, preservesPublicHeap, arrows⟩
 
 /-- Absence asserts nothing: a document whose closures each advertise one
 signature states no per-arrow claims, and no producer writes an empty list. -/
@@ -407,6 +413,9 @@ instance [ToJson ι] : ToJson (Function ι) where
     ("contracts", toJson f.contracts),
     ("exits", toJson (EffectJson.classExits f.footprint f.onThrow f.returnAlias f.fresh f.freshRegion f.freshObj f.freshArrFields)),
     ("resultExits", toJson (EffectJson.classExits f.resultFootprint false))] ++
+    (match f.spec with
+     | none => []
+     | some sp => [("spec", EffectCodec.effectSpecJ sp)]) ++
     (match f.poly with
      | none => []
      | some pe => [("poly", EffectCodec.polyEffectJ pe)]) ++
@@ -503,6 +512,7 @@ def Function.normalized (f : Function ι) : SourceClaims.Function ι :=
     freshRegion := f.freshRegion
     freshObj := f.freshObj
     freshArrFields := f.freshArrFields
+    spec := f.spec
     poly := f.poly
     preservesPublic := f.preservesPublic
     preservesPublicHeap := f.preservesPublicHeap

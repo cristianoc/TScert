@@ -1256,6 +1256,54 @@ control("forged fragment: binder roles, an unguarded alias, written applications
   say("binder roles, an unguarded alias, written arguments, scopes and references forged: each refused; a written obligation out of rounds exhausted");
 });
 
+control("forged raw effect specs: retired acc field and Lean Acc(T) refusal", async (): Promise<void> => {
+  // Declared reach `Acc(T)` and view-vs-array classification live in Lean
+  // (`Verification/Source/Lowering/EffectResolve.lean`): the fragment wire
+  // carries only raw syntactic regions without precomputed `acc` lists, and
+  // Lean refuses open/unknown types or unknown parameter roots even if forged.
+  const artifacts = run("effects-reach-keep");
+  const honest = pass(fragmentOf(artifacts));
+  assert.ok(honest.status === 0 && [...honest.verdicts.values()].every((v) => v.closed),
+    `effects-reach-keep honest: ${words(honest).slice(0, 1500)}`);
+
+  const forgeRaw = (name: string, edit: (ast: Ast) => void, refusal: RegExp): void => {
+    const ast = fragmentAst(artifacts);
+    edit(ast);
+    refusedFile(pass(forged(artifacts, name, ast)), name, refusal);
+  };
+
+  // 1. Forging a legacy `acc` field on a raw `reach` region is refused by Lean's decoder.
+  const reachText = JSON.stringify(fragmentAst(artifacts));
+  assert.ok(reachText.includes('"kind":"reach"'), "effects-reach-keep emits a raw reach region");
+  const forgedAccPath = join(artifacts, "forged-reach-acc.fragment.json");
+  writeFileSync(forgedAccPath, reachText.replace('"kind":"reach"', '"kind":"reach","acc":[]'));
+  refusedFile(pass(forgedAccPath), "forged legacy acc field", /unexpected field|unknown|acc/);
+
+  // 2. Forging `"prepared.**"` when `prepared` has an open `unknown` type is refused in Lean lowering.
+  forgeRaw("forged-reach-open", (ast) => {
+    const fn = must(ast.functions.find((f) => f.statedSpec !== undefined), "function with statedSpec");
+    const param = must(fn.params[0], "first parameter");
+    param.type = { k: "atom", name: "unknown", span: [0, 0] };
+  }, /declared reach cannot cross open or opaque type/);
+
+  // 3. Forging an unknown root parameter in a raw location region is refused in Lean lowering.
+  forgeRaw("forged-reach-unknown-param", (ast) => {
+    const fn = must(ast.functions.find((f) => f.statedSpec !== undefined), "function with statedSpec");
+    const spec = must(fn.statedSpec, "statedSpec");
+    const idx = spec.entries.findIndex((e) => typeof e.region === "object" && e.region.kind === "reach");
+    assert.ok(idx >= 0, "reach entry");
+    const entry = must(spec.entries[idx], "reach entry");
+    assert(typeof entry.region === "object");
+    fn.statedSpec = {
+      ...spec,
+      entries: spec.entries.map((e, i) =>
+        i === idx && typeof e.region === "object" ? { ...e, region: { ...e.region, root: "nonexistent" } } : e),
+    };
+  }, /an effect region's root `nonexistent` is not a parameter of/);
+
+  say("forged raw effect specs: retired acc field, open-type reach, and unknown parameter root each refused in Lean");
+});
+
 control("forged declarations: the Promise tag", async (): Promise<void> => {
   // `Symbol.toStringTag` is the native `Promise` contract's: the declaration
   // document lists it by its identity, only that contract's prototype holds

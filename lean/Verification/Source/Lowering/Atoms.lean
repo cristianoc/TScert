@@ -3,6 +3,7 @@ module
 public import Verification.Source.Lowering.Expression
 public import Verification.Source.Lowering.Control
 public import Verification.Source.Lowering.Operands
+public import Verification.Source.Lowering.EffectResolve
 public import Verification.Source.FragmentTypes
 
 public section
@@ -366,37 +367,31 @@ def narrowed (Γ : List (Ty Tree)) (narrowing : List (Nat × Ty Tree)) : List (T
     (scope := (List.replicate k anonymous) ++ temporaries ++ scope)
   if let .call _ _ _ _ _ effectArgs := e then
     if !effectArgs.isEmpty then
-      let resolveRoot := fun (root : String) => do
+      let T ← table
+      let rec argVarNames : Fragment.EffectArg → List String
+        | .closed _ => []
+        | .var name => [name]
+        | .join l r => argVarNames l ++ argVarNames r
+      let varPairs ← (effectArgs.flatMap argVarNames).eraseDups.filterMapM fun name => do
+        return (← effectParamIndex name).map (name, ·)
+      let lookupRoot (root : String) (pos : Span) : Except String (Nat × Ty Tree) := do
         match resolve callScope root with
-        | some (slot, .value) => pure slot
-        | some (_, _) => throw (locatedRefusal (← table) e.span .bindingAnnotation
+        | some (slot, .value) =>
+          match callEnv[slot]? with
+          | some ty => pure (slot, ty)
+          | none => throw (locatedRefusal T pos .bindingAnnotation
+              s!"missing type for effect argument root '{root}'")
+        | some (_, _) => throw (locatedRefusal T pos .bindingAnnotation
             s!"effect argument root '{root}' must be an immutable binding")
-        | none => throw (locatedRefusal (← table) e.span .bindingAnnotation
+        | none => throw (locatedRefusal T pos .bindingAnnotation
             s!"unknown effect argument root '{root}'")
-      let resolveLocalSpec := fun (sp : Fragment.LocalEffectSpec) => do
-        let entries ← sp.entries.mapM fun (reg, ch) => do
-          let r : CallEffects.EffectRegion ← match reg with
-            | .all => pure (.base .all)
-            | .allFields => pure (.base .allFields)
-            | .modState => pure .modState
-            | .fields => pure .fields
-            | .cls sel => pure (.base (.cls sel))
-            | .path root fields key => pure (.base (.path (← resolveRoot root) fields key))
-            | .pathFields root fields => pure (.base (.pathFields (← resolveRoot root) fields))
-            | .pathCells root fields => pure (.base (.pathCells (← resolveRoot root) fields))
-            | .reach root acc => pure (.reach (← resolveRoot root) acc)
-          pure (r, ch)
-        pure ({ entries := entries, dflt := sp.else } : CallEffects.EffectSpec)
-      let resolved ← effectArgs.mapM fun arg => match arg with
-        | .closed sp => PolyCallArg.closed <$> resolveLocalSpec sp
-        | .var name => do
-          let some idx ← effectParamIndex name
-            | throw (locatedRefusal (← table) e.span .bindingAnnotation s!"unknown effect variable '{name}'")
-          pure (.var idx)
-        | .join name extra => do
-          let some idx ← effectParamIndex name
-            | throw (locatedRefusal (← table) e.span .bindingAnnotation s!"unknown effect variable '{name}'")
-          pure (.join idx (← resolveLocalSpec extra))
+      let lookupVar (name : String) : Except String Nat :=
+        match varPairs.lookup name with
+        | some idx => pure idx
+        | none => throw (locatedRefusal T e.span .bindingAnnotation s!"unknown effect variable '{name}'")
+      let resolved ← match effectArgs.mapM (EffectResolve.resolveEffectArg T e.span lookupRoot lookupVar) with
+        | .ok rs => pure rs
+        | .error msg => throw msg
       recordPolyCallArgs call.label resolved
   -- The reads run in position order, so they are emitted from the last back.
   let reads ← (List.range k).reverse.foldlM (fun next g => do
