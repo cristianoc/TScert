@@ -38,6 +38,7 @@ structure StandIn where
   freshRegion : Bool := false
   freshObj : Bool := false
   freshArrFields : Bool := false
+  spec : Option CallEffects.EffectSpec := none
   poly : Option CallEffects.PolyEffect := none
   preservesPublic : Bool := false
   preservesPublicHeap : Bool := false
@@ -63,8 +64,8 @@ def StandIn.ofFormat (name : String) (c : Footprints.Closed) (t : Bool) (r : Foo
     (freshObj : Bool := false)
     (poly : Option CallEffects.PolyEffect := none) (preservesPublic : Bool := false)
     (preservesPublicHeap : Bool := false) (resultPreservesPublicHeap : Bool := false)
-    (freshArrFields : Bool := false) : StandIn :=
-  ⟨name, SourceElaboration.ClassSummary.ofFormat c t, r, resultPreservesPublicHeap, retAlias, fresh, freshRegion, freshObj, freshArrFields, poly, preservesPublic, preservesPublicHeap⟩
+    (freshArrFields : Bool := false) (spec : Option CallEffects.EffectSpec := none) : StandIn :=
+  ⟨name, SourceElaboration.ClassSummary.ofFormat c t, r, resultPreservesPublicHeap, retAlias, fresh, freshRegion, freshObj, freshArrFields, spec, poly, preservesPublic, preservesPublicHeap⟩
 
 /-- The stand-ins of a file: for the file's functions and for its imports. -/
 structure StandIns where

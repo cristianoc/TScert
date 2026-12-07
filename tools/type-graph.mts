@@ -4,6 +4,7 @@
  * simultaneous requirements (including all arrows of an overload).
  */
 import type { AccPath, Arith, BodyFact, BodyVariable, CallbackParamSpec, CallEffect, CallPromise, CanonicalValue, Change, ClosedFootprint, EffectRegion, EffectSpec, ElementKind, ElementKinds, ElementWrite, ElemTarget, ExactElementWrite, Exits, ExitSchema, Formula, Frame, GuardTag, IndexBound, IndexFact, IndexShift, Integer, Key, LinearFactOf, LinearTerm, LinearTermKind, Literal, OperationPost, Path, PolyEffect, PropertyKey, Region, Selector, StepVar, TransportSchema, Witness, WitnessSeq } from "./declaration-types.mts";
+import type { RawEffectSpec } from "./fragment.mts";
 import { requireWellFormed } from "./wire-strings.mts";
 import {
   hasExactly,
@@ -75,7 +76,7 @@ export type SpineRegion = {
  * `statedSpec`. */
 export type StatedFrame = {
   footprint: ClosedFootprint; onThrow: boolean; fresh: boolean; freshRegion?: boolean; regions: SpineRegion[];
-  allFields?: ClosedFootprint["value"]; spec?: EffectSpec;
+  allFields?: ClosedFootprint["value"]; spec?: RawEffectSpec;
 };
 /** The guarantees a footprint's signature states beside its footprint, an
  * authoring form of an effect (`footprintEffect` builds the effect): its

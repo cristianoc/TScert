@@ -29,7 +29,7 @@ import type { DeclarationIdentity, IndexFact, ResolutionSlots, TypeDefinition, T
 import type { StatedFrame } from "./type-graph.mts";
 import { withConditions } from "./type-graph.mts";
 import { deepPartMap, mapDocument, mapFunctionParts } from "./fragment-parts.mts";
-import { accOfTypeTerm, computedAlias, computedForm, effectSpecOf, isTransformingMappedNode, literalDefaultName, optionalTerm, parseEffectArg, resolutionSlots, restPositions, restRefusal, restTerm, REST_PACK_BOUND, REST_PACK_VALUE, statedResult, substitute, typeTerm, visitType, mapTypeParts, type MappedMember, type TermScope } from "./type-term.mts";
+import { computedAlias, computedForm, isTransformingMappedNode, literalDefaultName, optionalTerm, parseEffectArg, parseEffectSpec, resolutionSlots, restPositions, restRefusal, restTerm, REST_PACK_BOUND, REST_PACK_VALUE, statedResult, substitute, typeTerm, visitType, mapTypeParts, type MappedMember, type TermScope } from "./type-term.mts";
 import type { Ast, EffectArgAst, EffectParamAst, Expr, FunctionAst, ModuleAst, Stmt, TypeParamAst } from "./fragment.mts";
 import type { Span } from "./span.mts";
 import { requireWellFormedText, wellFormedTextRefusal } from "./wire-strings.mts";
@@ -651,7 +651,7 @@ export class Gate {
       }
       const effectParams: EffectParamAst[] = [];
       for (const pe of pendingEffects) {
-        effectParams.push({ name: pe.name, bound: effectSpecOf(this.termScope(), pe.boundNode, at) });
+        effectParams.push({ name: pe.name, bound: parseEffectSpec(this.termScope(), pe.boundNode) });
       }
       return { typeParams: result, effectParams };
     } catch (error) {
@@ -858,18 +858,6 @@ export class Gate {
         !this.hasTypeParam(node.typeName.text) && !this.blockTypeAt(node) && !this.declaredTypes.has(node.typeName.text) &&
         ((this.standardWithin && node.typeName.text === "Modifies") ||
           (this.standardEffects && node.typeName.text === "Effects")),
-      reach: (root: string, path: readonly string[], at: Node, member: Node) => {
-        if (!ts.isFunctionDeclaration(at))
-          return this.fail(member, "declared reach is stated on a function declaration, whose unit checks it");
-        const param = at.parameters.find(p => ts.isIdentifier(p.name) && p.name.text === root);
-        if (!param || !param.type)
-          return this.fail(member, `declared reach root \`${root}\` requires an annotated parameter of the declaration`);
-        const paramTerm = this.settled(this.typeOf(param.type, param), param);
-        const defs = this.recordDefinitions;
-        const res = accOfTypeTerm(paramTerm, id => defs?.get(definitionKey(id)), path);
-        if (!res.ok) return this.fail(member, res.reason);
-        return res.entries;
-      },
       // `Fresh`, likewise.
       fresh: (node: ts.TypeReferenceNode): boolean =>
         this.standardFresh && ts.isIdentifier(node.typeName) && node.typeName.text === "Fresh" &&

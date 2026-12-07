@@ -190,6 +190,9 @@ structure Function (ι : Type) where
   whose own fields are fresh arrays or inert (`ExitSchema.freshArrFieldsResult`),
   certified via `EffectSpecCheck`. -/
   freshArrFields : Bool := false
+  /-- Certified closed effect specification (`EffectSpec`) supplied for a callee
+  stand-in (`Effect.spec`). -/
+  spec : Option CallEffects.EffectSpec := none
   /-- Bounded effect-polymorphic contract (`PolyEffect`) proposed or imported for
   this function (`Effect.poly`). -/
   poly : Option CallEffects.PolyEffect := none

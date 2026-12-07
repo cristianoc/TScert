@@ -117,6 +117,7 @@ gives of the names it read. -/
     (componentAt : Span → ComponentTag)
     (moduleConfined : List ModuleConfinement.ConfinedBinding := []) :
     Except String (SourceRequest EquationStore.State Tree) := do
+  let f ← EffectResolve.resolveFnEffects T f
   if f.name != fc.name || f.namePos != fc.namePos then throw "function claim identity mismatch"
   let scope : List (ScopeBinding Tree) := f.params.map (fun p => held ⟨p.name,none⟩)
   -- The module functions this body mentions, outermost: a parameter or local

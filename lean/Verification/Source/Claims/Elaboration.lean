@@ -82,7 +82,7 @@ def importedArrow (T : EquationStore.State) (U : List Tree) (q : QualifiedEffect
     else [⟨"this", graphClaim a.receiver, false⟩]
   let params : List Fragment.Param := receiver ++ a.arguments.zipIdx.map fun (A, i) => ⟨s!"p{i}", graphClaim A, false⟩
   let ret ← resultWithFootprint T (graphClaim a.result) result retPph
-  moduleArrow ⟨"", (0, 0), params, ret, [], false, guard, false, none, a.effect.pre, a.effect.schema.normal.facts, [], [], []⟩
+  moduleArrow ⟨"", (0, 0), params, ret, [], false, guard, false, none, a.effect.pre, a.effect.schema.normal.facts, [], [], [], none, []⟩
     s.closed s.onThrow s.fresh s.regions s.retAlias s.spec s.freshRegion s.freshObj s.poly s.preservesPublic s.preservesPublicHeap s.freshArrFields
 
 /-- Whether a declaration's module is one with a body, whose functions a
@@ -399,21 +399,26 @@ def ordinarySlots (d : Document EquationStore.State Tree) (ordinary : List Fragm
     let retAlias := c.bind (·.returnAlias)
     let polyOpt : Option CallEffects.PolyEffect :=
       (c.bind (·.poly)) <|> u.basePolyEffect
+    let specOpt : Option CallEffects.EffectSpec :=
+      (c.bind (·.spec)) <|> (u.stated.bind (·.spec))
     if let some pe := polyOpt then
       moduleArrow r .top false false [] retAlias none false false (some pe)
+    else if specOpt.isSome then
+      let sOpt := u.stated
+      let preservesPublic := (sOpt.any (·.preservesPublic)) || (c.map (·.preservesPublic)).getD false
+      let preservesPublicHeap := (sOpt.any (·.preservesPublicHeap)) || (c.map (·.preservesPublicHeap)).getD false
+      let fp := (c.map (·.footprint)).getD ((sOpt.map (·.closed)).getD .top)
+      let ot := (c.map (·.onThrow)).getD (sOpt.any (·.onThrow))
+      let freshRegion := (sOpt.any (·.freshRegion)) || (c.map (·.freshRegion)).getD false
+      let freshObj := (sOpt.any (·.freshObj)) || (c.map (·.freshObj)).getD false
+      let freshArrFields := (sOpt.any (·.freshArrFields)) || (c.map (·.freshArrFields)).getD false
+      moduleArrow r fp ot false [] retAlias specOpt freshRegion freshObj none preservesPublic preservesPublicHeap freshArrFields
     else
     match u.stated with
     | some s =>
       let preservesPublic := s.preservesPublic || (c.map (·.preservesPublic)).getD false
       let preservesPublicHeap := s.preservesPublicHeap || (c.map (·.preservesPublicHeap)).getD false
-      if s.spec.isSome then
-        let fp := (c.map (·.footprint)).getD s.closed
-        let ot := (c.map (·.onThrow)).getD s.onThrow
-        let freshRegion := s.freshRegion || (c.map (·.freshRegion)).getD false
-        let freshObj := s.freshObj || (c.map (·.freshObj)).getD false
-        let freshArrFields := s.freshArrFields || (c.map (·.freshArrFields)).getD false
-        moduleArrow r fp ot false [] retAlias s.spec freshRegion freshObj none preservesPublic preservesPublicHeap freshArrFields
-      else if !s.regions.isEmpty then
+      if !s.regions.isEmpty then
         moduleArrow r s.closed s.onThrow false s.regions retAlias none false false none preservesPublic preservesPublicHeap false
       else
         let fresh := s.fresh || (c.map (·.fresh)).getD false
@@ -492,7 +497,12 @@ def fileFrontFrom (ast : Json) (prepared : Thunk (Except String Prepared))
   let values := documentValueReads ast
   let ⟨ast, d, imported, generics, unitBinders, initBinders⟩ ← prepared.get
   let functionJsons := ((ast.getObjVal? "functions").toOption.bind (·.getArr?.toOption)).getD #[]
-  let all ← Fragment.decodeAstWithParams ast
+  let allRaw ← Fragment.decodeAstWithParams ast
+  let all ← allRaw.mapM fun (f, tps) => do
+    if tps.isEmpty then
+      return (← EffectResolve.resolveFnEffects d.types f, tps)
+    else
+      return (f, tps)
   let fs := all.map Prod.fst
   if !SourceElaboration.distinct (fs.map (fun f => (f.name,f.namePos))) then throw "duplicate source function identities"
   let init ← Fragment.decodeInit ast
@@ -574,8 +584,8 @@ def fileFrontFrom (ast : Json) (prepared : Thunk (Except String Prepared))
       if binders.map (·.name) != (initBinders.map (·.1)).filter (!·.endsWith "#pack") then
         throw "the module initialization's binders are not its generic classes'"
       -- Nothing calls the initialization unit with a receiver.
-      pure [(⟨"", span, [], undefinedType, init, false, none, false, none, [], [], [], [], []⟩, binders,
-        ⟨"", span, [], .labels [Labels.undef], c.entries, c.expressions, c.contracts, .top, false, .top, false, none, false, false, false, false, none, false, false, c.arrows⟩)]
+      pure [(⟨"", span, [], undefinedType, init, false, none, false, none, [], [], [], [], [], none, []⟩, binders,
+        ⟨"", span, [], .labels [Labels.undef], c.entries, c.expressions, c.contracts, .top, false, .top, false, none, false, false, false, false, none, none, false, false, c.arrows⟩)]
   -- Initialization order is the initialization unit's own obligation.
   let initOrder := if initUnit.isEmpty then none else match checkInitializationOrder d.types all init with
     | .ok () => none
@@ -752,7 +762,7 @@ def elaborateMember {ω : Type} (fr : Front) (T : EquationStore.State)
         let body ← Fragment.decodeInit (Json.mkObj [("init", source.getObjValD "body")])
         f := { f with body }
       else
-        f := (← Fragment.decodeFn source).1
+        f ← EffectResolve.resolveFnEffects d.types (← Fragment.decodeFn source).1
     else if c.hasScheme then
       -- A scheme claim in a unit without binders of its own is a scheme row;
       -- a generic closure's code is graph code checked at its row's
@@ -768,7 +778,7 @@ def elaborateMember {ω : Type} (fr : Front) (T : EquationStore.State)
         let body ← Fragment.decodeInit (Json.mkObj [("init", source.getObjValD "body")])
         f := { f with body }
       else
-        f := (← Fragment.decodeFn source).1
+        f ← EffectResolve.resolveFnEffects d.types (← Fragment.decodeFn source).1
     -- The calls' type arguments, where computed (`instances`), and any walk
     -- it produced for `retype` to reuse.
     let mut cachedWalk : Option ω := none

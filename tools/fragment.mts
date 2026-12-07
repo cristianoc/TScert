@@ -5,7 +5,7 @@
  * Every annotation is a source type term, the language of declaration bodies.
  */
 import type { Atom } from "./claim.mts";
-import type { AccPath, Change, DeclarationDocument, EffectSpec, ExitSchema, Exits, Frame, IndexFact, Key, PropertyKey, Selector, SourceTypeParameter, TypeTerm } from "./declaration-types.mts";
+import type { Change, DeclarationDocument, ExitSchema, Exits, Frame, IndexFact, PropertyKey, SourceTypeParameter, TypeTerm } from "./declaration-types.mts";
 // span.mts declares the source span every Fragment node carries, the one declaration the claims, the diagnostics and the reports share.
 import type { Span } from "./span.mts";
 import type { GuardUndefined } from "./host-families.mts";
@@ -237,9 +237,9 @@ export type Expr =
       /* The effect its result annotation states, `Modifies<P, T>` or `Effects<P, T>`, of which
          `result` is `T`; null where it states none. */
       stated: Exits<ExitSchema> | null;
-      /* Optional closed effect specification (`EffectSpec`) when the stated
-         effect uses `else` or declared reach `x.**`; omitted when absent. */
-      statedSpec?: EffectSpec;
+      /* Optional syntactic effect specification (`RawEffectSpec`) resolved
+         against the elaborated `TypeGraph` in Lean; omitted when absent. */
+      statedSpec?: RawEffectSpec;
       requires: IndexFact[];
       /* How a call of it completes: its own `async` modifier. */
       completion: Completion;
@@ -391,36 +391,46 @@ export type Completion = "sync" | "async";
  * replacing an omitted argument, and whether it collects the rest. */
 export type LambdaParamAst = { name: string; type: TypeTerm; default?: Expr; rest?: true };
 
-/** A region in a call-site local effect specification, keyed by lexical root
- * binding names resolved to CFG slots in Lean lowering. */
-export type LocalEffectRegion =
-  | "all"
-  | "allFields"
+/** A syntactic region written in an effect literal (`Effects<P, T>`,
+ * `Modifies<P, T>`, `AtMost<P>`, or a call-site effect argument): no `Acc(T)`
+ * expansion, no view-vs-array classification, and no slot/parameter binding;
+ * Lean resolves all three against the elaborated `TypeGraph`. */
+export type RawEffectRegion =
+  | "values"
   | "fields"
+  | "spines"
+  | "views"
   | "modState"
-  | { readonly cls: Selector }
-  | { readonly path: { readonly root: string; readonly fields: readonly string[]; readonly key: Key } }
-  | { readonly pathFields: { readonly root: string; readonly fields: readonly string[] } }
-  | { readonly pathCells: { readonly root: string; readonly fields: readonly string[] } }
-  | { readonly reach: { readonly root: string; readonly acc: readonly AccPath[] } };
+  | { readonly root: string; readonly path: readonly string[]; readonly kind: "field"; readonly field: string }
+  | { readonly root: string; readonly path: readonly string[]; readonly kind: "fields" | "spine" | "cells" | "reach" };
 
-/** A call-site closed effect specification over lexical root names. */
-export type LocalEffectSpec = {
-  readonly entries: readonly { readonly region: LocalEffectRegion; readonly change: Change }[];
-  readonly else: Change;
+/** One syntactic `(region, change)` entry of an effect literal with its source span. */
+export type RawEffectEntry = {
+  readonly region: RawEffectRegion;
+  readonly change: Change;
+  readonly pos: Span;
 };
 
-/** One explicit effect argument written at a call site: a closed local effect
- * literal, an enclosing effect variable `E`, or `Join<E, P>`. */
+/** A syntactic effect literal over source root names and raw class keys.
+ * An omitted `else` defaults to `"keep"` in Lean. */
+export type RawEffectSpec = {
+  readonly entries: readonly RawEffectEntry[];
+  readonly else?: Change;
+  readonly isEffects?: true;
+};
+
+/** One explicit effect argument written at a call site: a closed syntactic
+ * effect literal, an enclosing effect variable `E`, or a `Join<A, B>` tree
+ * normalized in Lean. */
 export type EffectArgAst =
-  | { readonly closed: LocalEffectSpec }
+  | { readonly closed: RawEffectSpec }
   | { readonly var: string }
-  | { readonly join: { readonly var: string; readonly extra: LocalEffectSpec } };
+  | { readonly join: { readonly left: EffectArgAst; readonly right: EffectArgAst } };
 
 /** One bounded effect parameter `E extends AtMost<P>` on a function declaration. */
 export type EffectParamAst = {
   readonly name: string;
-  readonly bound: EffectSpec;
+  readonly bound: RawEffectSpec;
 };
 
 /** One bounded callback parameter `(…) => Modifies<E, T>` on a function declaration,
@@ -464,9 +474,9 @@ export interface FunctionAst {
   /** The effect the result annotation states, `Modifies<P, T>` or `Effects<P, T>`, of which
    * `retType` is `T`; null where it states none. */
   stated: Exits<ExitSchema> | null;
-  /** Optional closed effect specification (`EffectSpec`) when the stated
-   * effect uses `else` or declared reach `x.**`; omitted when absent. */
-  statedSpec?: EffectSpec;
+  /** Optional syntactic effect specification (`RawEffectSpec`) resolved
+   * against the elaborated `TypeGraph` in Lean; omitted when absent. */
+  statedSpec?: RawEffectSpec;
   /** The precondition, its `@requires` clauses elaborated to index
    * facts at the call's positions: 0 the receiver, i + 1 the i-th actual
    * (`bound-annotations.mts`; ARITHMETIC.md, "Preconditions"). */
