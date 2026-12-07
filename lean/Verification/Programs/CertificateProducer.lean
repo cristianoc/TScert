@@ -1636,6 +1636,20 @@ read/value rule may succeed when ordinary derivation search cannot. -/
   -- gives). The pool is consulted only where those leave a choice open. A
   -- construct signature stating a precondition is admitted where the step's
   -- knowledge establishes it.
+  -- Fast-path runtime-indexed array writes (`.boundedWrite`), which take
+  -- priority over `ordinary` in `choices` and otherwise waste an `own`+`pool`
+  -- ordinary expression search before succeeding on `.boundedWrite`.
+  match j.term with
+  | .writeAt _ (.var a) (.setElem (.readAt _ (.var _)) (.var i) (.var v)) =>
+    if let (some R, some V) := (j.context[a]?, j.context[v]?) then
+      if let some E := IndexWrites.writableElement G R then
+        let compared ← (subtypeUsing G images V E).result
+        if let some p := compared.value then
+          let sums ← currentSummaries
+          let eff : HeapExpressionRules.StepEvidence ι := .boundedWrite a i v p
+          if let some out := (checker.select j k eff codes sums).value then
+            return (none, eff, out)
+  | _ => pure ()
   let admits := admits?.getD fun (eff : CallEffects.Effect) (t : Tm) =>
     PromiseCalls.preconditionHolds (HeapKnowledge.unguardedByTypes G j.context k) eff t
   let own := own?.getD (j.type :: j.context).eraseDups
@@ -2437,6 +2451,12 @@ def filterOnePrepared (useCases : Bool)
       | none, none => none
     fast ++ HeapKnowledge.indicesFilter (narrowKnowledge p rep? slow) slow useCases
 
+/-- Whether an `IndexFact` contains a `.guarded` sub-fact (including inside `.either`). -/
+def hasGuardedFact : HeapKnowledge.IndexFact → Bool
+  | .guarded .. => true
+  | .either A B => hasGuardedFact A || hasGuardedFact B
+  | _ => false
+
 /-- Fast `HeapKnowledge.indicesFilter`: resolves atoms entailed syntactically,
 by `GuardTagTable`, or by read links in O(1) and invokes
 `HeapKnowledge.indicesFilter` only on the remaining candidates (skipping it
@@ -2446,7 +2466,7 @@ def indicesFilterFast (p : HeapKnowledge.Knowledge) (cs : List HeapKnowledge.Ind
     List HeapKnowledge.IndexAtom :=
   if cs.isEmpty then [] else
   let pSet : Std.HashSet HeapKnowledge.IndexAtom := Std.HashSet.ofList p.indices
-  let needTags := cs.any fun a => a.cond.isNone && match a.fact with | .guarded .. => true | _ => false
+  let needTags := cs.any fun a => a.cond.isNone && hasGuardedFact a.fact
   let tags : Option HeapKnowledge.GuardTagTable :=
     if !needTags then none else some (tags?.getD (HeapKnowledge.GuardTagTable.ofKnowledge p))
   let needLinks := cs.any fun a => a.cond.isNone && hasFieldRead a.fact
@@ -2484,7 +2504,7 @@ def filterPreparedAll (useCases : Bool)
 def filterAllFast (ps : List HeapKnowledge.Knowledge) (cs : List HeapKnowledge.IndexAtom)
     (useCases : Bool := true) : List HeapKnowledge.IndexAtom :=
   if cs.isEmpty then [] else
-  let needTags := cs.any fun a => a.cond.isNone && match a.fact with | .guarded .. => true | _ => false
+  let needTags := cs.any fun a => a.cond.isNone && hasGuardedFact a.fact
   let needLinks := cs.any fun a => a.cond.isNone && hasFieldRead a.fact
   let prepared := ps.map fun p =>
     let pSet : Std.HashSet HeapKnowledge.IndexAtom := Std.HashSet.ofList p.indices

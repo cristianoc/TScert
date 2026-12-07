@@ -325,6 +325,54 @@ theorem keepSummaries_self {G : NormalGraph ι} (a : Answered G) : keepSummaries
   cases a
   simp [keepSummaries]
 
+private theorem thunk_eq_pure {α : Type} (t : Thunk α) : t = Thunk.pure t.get := by
+  cases t with
+  | mk fn => exact congrArg Thunk.mk (funext fun u => by cases u; rfl)
+
+private theorem get_thunk_pure {α : Type} (x : α) : (Thunk.pure x).get = x := rfl
+
+omit [DecidableEq ι] in
+private theorem checkResult_map_some_ex {α β : Type} {r : ProgramCertificates.CheckResult ι α} {f : α → β} {b : β}
+    (h : (r.map f).value = some b) : (r.map f).exhaustion = none := by
+  cases r with
+  | mk v ex =>
+    simp only [CheckResult.map] at h ⊢
+    cases v <;> simp at h ⊢
+
+private theorem ordinaryStepFusedLazy_ex_none {G : NormalGraph ι} {images : InstanceImageCheck G}
+    {j : Sequent ι} {k : HeapKnowledge.Knowledge} {kPre : Thunk HeapKnowledge.Knowledge}
+    {p : ProgramCertificates.Evidence ι} {codes : CodeEntry ι → Bool} {sums : List (ReadSummary ι)}
+    {t : Thunk HeapKnowledge.Knowledge}
+    (hv : (PromiseCalls.ordinaryStepFusedLazy G images j k kPre p codes sums).1.value = some t) :
+    (PromiseCalls.ordinaryStepFusedLazy G images j k kPre p codes sums).1.exhaustion = none := by
+  unfold PromiseCalls.ordinaryStepFusedLazy at hv ⊢
+  exact checkResult_map_some_ex hv
+
+private theorem ordinaryStepFusedLazy_eq_pure {G : NormalGraph ι} {images : InstanceImageCheck G}
+    {j : Sequent ι} {k : HeapKnowledge.Knowledge} {kPre : Thunk HeapKnowledge.Knowledge}
+    {p : ProgramCertificates.Evidence ι} {codes : CodeEntry ι → Bool} {sums : List (ReadSummary ι)} :
+    PromiseCalls.ordinaryStepFusedLazy G images j k kPre p codes sums =
+      let r := PromiseCalls.ordinaryStepFused G images j k kPre p codes sums
+      (r.1.map Thunk.pure, r.2) := by
+  have h := PromiseCalls.ordinaryStepFusedLazy_eq (G := G) (images := images) (j := j) (k := k)
+    (kPre := kPre) (p := p) (codes := codes) (sums := sums)
+  cases hL : PromiseCalls.ordinaryStepFusedLazy G images j k kPre p codes sums with
+  | mk res rest =>
+    rw [hL] at h
+    rw [← h]
+    congr 1
+    cases res with
+    | mk v ex =>
+      cases v with
+      | none => rfl
+      | some t =>
+        have hex : ex = none := by
+          have := ordinaryStepFusedLazy_ex_none (by rw [hL])
+          rw [hL] at this; exact this
+        subst hex
+        simp only [CheckResult.map]
+        exact congrArg (fun x => CheckResult.mk (some x) none) (thunk_eq_pure t)
+
 variable [Hashable ι] [Instantiates ι] in
 /-- **`checkedStep` accepting, read as its conditions** (an unfolding of the
 pass's code): a copy of a slot at the claim's type, the store unchanged; or a
@@ -401,20 +449,36 @@ theorem checkedStep_ok {G : NormalGraph ι} {images : InstanceImageCheck G} {poo
     step_rest
   · cases passChecker with
     | ordinary =>
-      rw [PromiseCalls.ordinaryStepFused_eq rfl] at h
+      rw [ordinaryStepFusedLazy_eq_pure, PromiseCalls.ordinaryStepFused_eq rfl] at h
       dsimp only at h
       gen_discr h as RV with hRV
       rcases RV with _ | ⟨deriv, effect, searched⟩ <;> try dsimp only at h
       · simp only [Option.isNone_some, Bool.false_and, Bool.false_eq_true, ite_false] at h
         close_errors
-      simp only [CheckResult.map, Option.map_eq_some_iff, Prod.mk.injEq] at hRV
+      simp only [CheckResult.map, Option.map_map, Option.map_eq_some_iff, Function.comp_apply,
+        get_thunk_pure, Prod.mk.injEq] at hRV
       obtain ⟨out, hOV, -, rfl, rfl⟩ := hRV
       simp only [Option.isSome_some, ite_true, keepSummaries_self] at h
       refine ⟨.ordinary e, keepSummaries answers a0, keepSummaries answers a0, ha0, .inl rfl, ?_⟩
       cases hT : checkTreeUsing G ((keepSummaries answers a0).images images) e codes (keepSummaries answers a0).summaries.toList with
       | true =>
         simp only [hT, Bool.not_true, Bool.false_eq_true, ite_false, ite_true] at h
-        step_tail_plain (passTreeCheck_tree (p := e) rfl (by simp [PassChecker.withAnswered, hT]))
+        split at h
+        · rename_i hP
+          close_errors
+          obtain ⟨rfl, -, rfl⟩ := h
+          subst hM hW
+          exact ⟨.inl ⟨out, _, hOV, passTreeCheck_tree (p := e) rfl (by simp [PassChecker.withAnswered, hT]), rfl, rfl, rfl, rfl,
+            fun _ => ⟨rfl, rfl, rfl⟩, fun hf => absurd (hP.symm.trans hf) (by decide)⟩, rfl⟩
+        · rename_i hP
+          close_errors
+          gen_discr h as WV with hWV
+          rcases WV with _ | out' <;> try dsimp only at h
+          close_errors
+          obtain ⟨rfl, -, rfl⟩ := h
+          subst hM hW
+          exact ⟨.inl ⟨out, _, hOV, passTreeCheck_tree (p := e) rfl (by simp [PassChecker.withAnswered, hT]), rfl, rfl, rfl, rfl,
+            fun ht => absurd ht hP, fun _ => ⟨out', wholeCheck_none, hWV, rfl, rfl, rfl⟩⟩, rfl⟩
       | false =>
         simp only [hT, Bool.false_eq_true, ite_false] at h
         gen_ite h as C with hC
@@ -425,7 +489,24 @@ theorem checkedStep_ok {G : NormalGraph ι} {images : InstanceImageCheck G} {poo
               codes (keepSummaries answers a0).summaries.toList e = true := by
             simpa using hC
           simp only [hR, ite_true] at h
-          step_tail_pre (passTreeCheck_pre (p := e) rfl (by simp [PassChecker.withAnswered, hT]) hR)
+          split at h
+          · rename_i hP
+            close_errors
+            obtain ⟨rfl, -, rfl⟩ := h
+            subst hM hW
+            exact ⟨.inl ⟨out, _, hOV, passTreeCheck_pre (p := e) rfl (by simp [PassChecker.withAnswered, hT]) hR, rfl, rfl, rfl, rfl,
+              fun _ => ⟨rfl, rfl, rfl⟩, fun hf => absurd (hP.symm.trans hf) (by decide)⟩, rfl⟩
+          · rename_i hP
+            gen_ite h as Q with hQ
+            rcases Q with _ | _ <;> simp only [Bool.false_eq_true, ite_false, ite_true] at h
+            close_errors
+            gen_discr h as WV with hWV
+            rcases WV with _ | out' <;> try dsimp only at h
+            close_errors
+            obtain ⟨rfl, -, rfl⟩ := h
+            subst hM hW
+            exact ⟨.inl ⟨out, _, hOV, passTreeCheck_pre (p := e) rfl (by simp [PassChecker.withAnswered, hT]) hR, rfl, rfl, rfl, rfl,
+              fun ht => absurd ht hP, fun _ => ⟨out', wholeCheck_some hQ, hWV, rfl, rfl, rfl⟩⟩, rfl⟩
         · cases allowPoly with
           | false =>
             dsimp only at h

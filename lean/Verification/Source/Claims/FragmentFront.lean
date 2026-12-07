@@ -701,6 +701,11 @@ def plansOnFront (ast claims : Json) (fr : Front) (frInit : Thunk Front)
     | some inputs => inputs.consumers
     | none => fr.init.flatMap stmtNames
   let initReads := Std.HashSet.ofList consumers
+  let fnSummaries (f : Front) : List (String × Footprints.Closed × Bool × Footprints.Closed × Bool × Option Nat × Bool × Bool × Bool × Bool × Option CallEffects.EffectSpec × Option CallEffects.PolyEffect × Bool × Bool) :=
+    f.d.functions.map fun c =>
+      (c.name, c.footprint, c.onThrow, c.resultFootprint, c.resultPreservesPublicHeap,
+       c.returnAlias, c.fresh, c.freshRegion, c.freshObj, c.freshArrFields,
+       c.spec, c.poly, c.preservesPublic, c.preservesPublicHeap)
   let initWith (sis : List StandIn) : StateM (List (TypedInitialization fr force)) Front := do
     if sis.isEmpty then return frInit.get
     let effective : List StandIn := (fr.d.functions.map (·.name)).eraseDups.filterMap fun nm =>
@@ -723,20 +728,30 @@ def plansOnFront (ast claims : Json) (fr : Front) (frInit : Thunk Front)
   let wantedOf (fr : Front) (names : Option (List String)) : List Nat :=
     let selected := (fr.selected names).flatMap fr.group
     if closure then (selected ++ selected.flatMap fr.reach).eraseDups.flatMap fr.group |>.eraseDups else selected
+  let ElabCache := Option (List (String × Footprints.Closed × Bool × Footprints.Closed × Bool × Option Nat × Bool × Bool × Bool × Bool × Option CallEffects.EffectSpec × Option CallEffects.PolyEffect × Bool × Bool) × List Nat × EquationStore.State × List (Except String (FunctionPlan EquationStore.State Tree)))
+  let liftInit {α : Type} (m : StateM (List (TypedInitialization fr force)) α) :
+      StateM (List (TypedInitialization fr force) × ElabCache) α :=
+    fun (inits, last) => let (a, inits') := m inits; (a, (inits', last))
   -- A function's member planned with the functions `sis` names at their
   -- footprints, as the plans below are: the proposals' runs read it.
   -- Skip `:init`, which `PassProposals` never settles.
-  let planOf (sis : List StandIn) (name : String) : StateM (List (TypedInitialization fr force)) (Except String FilePlans) := do
-    let fr' ← initWith sis
-    return SinglePass.work "propose: member plans" (fr.nameItem name) fun _ => (do
+  let planOf (sis : List StandIn) (name : String) :
+      StateM (List (TypedInitialization fr force) × ElabCache) (Except String FilePlans) := do
+    let fr' ← liftInit (initWith sis)
     let members := ((fr'.selected (some [name])).flatMap fr'.group).filter (!fr'.isInitialization ·)
-    let (T, plans) := fr'.elaborateSome (members.foldl (·.insert ·) {}) (some (retypeFromFragment force))
-      (some (instancesFromWalk force)) (some (writtenSchemes force)) Synthesis.Walk.schemeEffects
-    let F ← EquationStore.freeze T
-    -- Provider identities are used by the final verdict only.
-    let f : FilePlans := ⟨⟨ast, withStandIns claims sis, qualified, [], []⟩, fr', F,
-      plans.map fun e => e.bind (FunctionPlan.over F), [], [], {}⟩
-    return f.withHeadFacts {} false (inferred := true) : Except String FilePlans)
+    let ((T, plans), res) := SinglePass.work "propose: member plans" (fr.nameItem name) fun _ =>
+      let (T, plans) : EquationStore.State × List (Except String (FunctionPlan EquationStore.State Tree)) :=
+        fr'.elaborateSome (members.foldl (·.insert ·) {}) (some (retypeFromFragment force))
+          (some (instancesFromWalk force)) (some (writtenSchemes force)) Synthesis.Walk.schemeEffects
+      let res : Except String FilePlans := do
+        let F ← EquationStore.freeze T
+        -- Provider identities are used by the final verdict only.
+        let f : FilePlans := ⟨⟨ast, withStandIns claims sis, qualified, [], []⟩, fr', F,
+          plans.map fun e => Except.bind e (FunctionPlan.over F), [], [], {}⟩
+        return f.withHeadFacts {} false (inferred := true)
+      ((T, plans), res)
+    modify fun (inits, _) => (inits, some (fnSummaries fr', members, T, plans))
+    return res
   -- The functions' footprints their own steps establish, as stand-ins
   -- (`PassProposals.proposals`); the claims and the front again where any
   -- is found.
@@ -744,8 +759,8 @@ def plansOnFront (ast claims : Json) (fr : Front) (frInit : Thunk Front)
     | some inputs => inputs.order
     | none => PassProposals.calleesFirst fr (wantedOf fr names)
   let fold (prior : List StandIn) (answers : List (String × Option StandIn))
-      (state : PassProposals.RoundState (List (TypedInitialization fr force))) :
-      List StandIn × List String × Std.HashMap String SettledDrops × PassProposals.RoundState (List (TypedInitialization fr force)) :=
+      (state : PassProposals.RoundState (List (TypedInitialization fr force) × ElabCache)) :
+      List StandIn × List String × Std.HashMap String SettledDrops × PassProposals.RoundState (List (TypedInitialization fr force) × ElabCache) :=
     SinglePass.timedKind "lower: declarations' footprints" fun _ =>
       let ((out, dropped), rounds) : (List (String × Option StandIn) × Std.HashMap String SettledDrops) × PassProposals.RoundState _ :=
         (PassProposals.proposals fr order standIns force prior planOf answers).run state
@@ -754,12 +769,18 @@ def plansOnFront (ast claims : Json) (fr : Front) (frInit : Thunk Front)
       let refused := if !force.isEmpty || !standIns.functions.isEmpty then [] else
         out.filterMap fun (n, o) => if o.isNone && !answers.any (·.1 == n) then some n else none
       (computed, refused, dropped, rounds)
-  let (computed, refused, dropped, rounds) : List StandIn × List String × Std.HashMap String SettledDrops × PassProposals.RoundState _ :=
-    if force.contains "callees" || force.contains "throws" then ([], [], {}, cached) else
-    let (first, refused, dropped, rounds) := fold [] known cached
+  let liftedCached : PassProposals.RoundState (List (TypedInitialization fr force) × ElabCache) :=
+    { cached with planning := (cached.planning, none) }
+  let (computed, refused, dropped, roundsLifted) :
+      List StandIn × List String × Std.HashMap String SettledDrops × PassProposals.RoundState (List (TypedInitialization fr force) × ElabCache) :=
+    if force.contains "callees" || force.contains "throws" then ([], [], {}, liftedCached) else
+    let (first, refused, dropped, rounds) := fold [] known liftedCached
     if proposalInputs.any (·.inheritedReturn) || first.any (fun s => (s.resultFootprint != .top || s.resultPreservesPublicHeap) && initReads.contains s.name) then
         SinglePass.work "propose: returned-callable round" (fileItem ast) fun _ => fold first ((proposalInputs.map (·.below)).getD []) rounds
     else (first, refused, dropped, rounds)
+  let (planningInits, lastElab) := roundsLifted.planning
+  let rounds : PassProposals.RoundState (List (TypedInitialization fr force)) :=
+    { roundsLifted with planning := planningInits }
   let claims := if computed.isEmpty then claims else withStandIns claims computed
   let (fr, cached) := SinglePass.timedKind "lower: initialization's walk" fun _ => (initWith computed).run rounds.planning
   -- With `proposed`, the selected functions whose footprint is more than
@@ -767,8 +788,16 @@ def plansOnFront (ast claims : Json) (fr : Front) (frInit : Thunk Front)
   let names := if !proposed then names else names.map (·.filter fr.proposes)
   let wanted := wantedOf fr names
   let (T, plans) := SinglePass.timedKind "lower: elaborateSome" fun _ =>
-    fr.elaborateSome (wanted.foldl (·.insert ·) {}) (some (retypeFromFragment force)) (some (instancesFromWalk force))
-      (some (writtenSchemes force)) Synthesis.Walk.schemeEffects
+    match lastElab with
+    | some (savedFns, savedMembers, savedT, savedPlans) =>
+      if savedMembers == wanted && savedFns == fnSummaries fr then
+        (savedT, savedPlans)
+      else
+        fr.elaborateSome (wanted.foldl (·.insert ·) {}) (some (retypeFromFragment force)) (some (instancesFromWalk force))
+          (some (writtenSchemes force)) Synthesis.Walk.schemeEffects
+    | none =>
+      fr.elaborateSome (wanted.foldl (·.insert ·) {}) (some (retypeFromFragment force)) (some (instancesFromWalk force))
+        (some (writtenSchemes force)) Synthesis.Walk.schemeEffects
   -- With `interfaceSlots`, each ordinary function's type as its callers
   -- read it, lowered into the store: the module's interface types.
   let own := (fr.units.filterMap fun (g, tps, c) => if tps.isEmpty && c.isNone then some g.name else none).eraseDups

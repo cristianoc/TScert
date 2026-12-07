@@ -520,11 +520,60 @@ def interface (f : FilePlans) (fuel : Nat) (i : Nat) («given» : Option (Std.Ha
       let some ((σ, _), _, isReg) := validWalk.get | return none
       pure (directRead G nodes claimed r.start σ.walk.visits paramCount receiverless aliasEligible, σ.walk.visited, isReg)
   let normal := read.summary.bind (·.normal)
+  -- When the direct walk already visited a returning path through a non-empty
+  -- `.invoke` step whose non-path normal frame entries (`Region.all` / `Region.cls _`,
+  -- which `rebaseAll` leaves unchanged) already force `ofFrame == some .top`,
+  -- `regionalBoth` at that step cannot beat `.top` and `composeGraph` must yield `.top`.
+  let regionalDoomed : Bool :=
+    normal == some .top &&
+    match cachedWalk with
+    | some ((σ, _), _) => Id.run do
+      let isVisitedNonEmpty (l : Nat) : Bool :=
+        match σ.walk.labels[l]?, claimed[l]? with
+        | some lw, some cl => lw.visited && !ExpressionEffects.emptyType G cl.type
+        | _, _ => false
+      let mut preds : Array (List Nat) := Array.replicate n []
+      let mut canRet : Array Bool := Array.replicate n false
+      let mut q : List Nat := []
+      for l in [:n] do
+        if !isVisitedNonEmpty l then continue
+        let some nd := nodes[l]? | continue
+        if nd.continuation matches .ret then
+          canRet := canRet.set! l true
+          q := l :: q
+        for t in successors nd.continuation do
+          if t.label < n && isVisitedNonEmpty t.label then
+            preds := preds.modify t.label (l :: ·)
+      while !q.isEmpty do
+        match q with
+        | [] => break
+        | u :: rest =>
+          q := rest
+          for p in preds[u]! do
+            if !canRet[p]! then
+              canRet := canRet.set! p true
+              q := p :: q
+      for l in [:n] do
+        if !canRet[l]! then continue
+        match σ.walk.labels[l]?, nodes[l]? with
+        | some lw, some nd =>
+          match nd.expression, lw.stepped.bind (·.stepDeriv) with
+          | .invoke _ _ _, some dv =>
+            match ExpressionEffects.selectedEffect dv with
+            | some eff =>
+              let nonPath := eff.schema.normal.frame.filter fun (reg, _) =>
+                match reg with | .all | .cls _ => true | _ => false
+              if ofFrame nonPath == some .top then return true
+            | none => pure ()
+          | _, _ => pure ()
+        | _, _ => pure ()
+      return false
+    | none => false
   -- The regional route: the walk under the regional fallback at `top`, run
   -- where the direct route's footprint is more than keep/keep (no footprint
   -- is below it).
   let (regionalS, visitsB) : Option SourceElaboration.ClassSummary × Nat :=
-    if normal == some keepAll || r.effectSpec.isSome then (none, 0) else
+    if normal == some keepAll || r.effectSpec.isSome || regionalDoomed then (none, 0) else
     match regionalWalk.get with
     | none => (none, 0)
     | some (resB, _) =>
@@ -763,7 +812,8 @@ private def settledDropsOf (orig settled : FilePlans) (origGiven settledGiven : 
 refusal/grades and the accepted `SinglePass.WalkState` so `interface` never
 re-walks an already-accepted direct run (e.g. for `freshObj`/`preservesPublic`). -/
 private def runDirectPreparedForProposal (g : FilePlans) (fuel i : Nat)
-    (gv : Option (Std.HashMap String Json)) (prep : MemberPrep g.F) :
+    (gv : Option (Std.HashMap String Json)) (prep : MemberPrep g.F)
+    (checkSpec : Bool := true) :
     Option (Option (String × Option (Nat × List HeapKnowledge.Candidate)) ×
       Option (Option (Array SinglePass.VisitRecord × Nat)) ×
       Option (DirectWalkCache g.F)) :=
@@ -786,7 +836,9 @@ private def runDirectPreparedForProposal (g : FilePlans) (fuel i : Nat)
         | none => {}
       let codes := GraphCode.admits prep.table
       let fr := (prep.confinement.map (·.framedFull)).getD []
-      let specG := buildSpecGoal G r (confOwnedOf prep.confinement) prep.freshCodes true (confOwnedArrOf prep.confinement)
+      let specG := if checkSpec then
+          buildSpecGoal G r (confOwnedOf prep.confinement) prep.freshCodes true (confOwnedArrOf prep.confinement)
+        else none
       let runOne (frUse : List (Nat × List Confinement.FrameSpec)) (confUse : Option LocalConfinement.Table) :=
         match SinglePass.runWalk G I prep.pool fuel r.program r.claims r.start r.inputs r.goal r.assertions r.cuts r.candidates
             r.entryIndices [] (prep.e ++ prep.rendered) codes r.aliases .ordinary prep.freshAnswers #[] 1000000000 none
@@ -847,6 +899,466 @@ private def runDirectPreparedForProposal (g : FilePlans) (fuel i : Nat)
       some (why, walked, reused)
   | _ => none
 
+/-- Static over-approximation of whether any reachable return in `r` can alias
+an entry parameter slot (`0 .. paramCount - 1`), by forward copy-propagation
+through `.var`, `.ite`, and `.invoke` (`returnAlias`) steps. When `false`,
+`directRead.returnAlias` must be `none`. -/
+private def staticCanReturnAlias {σ ι : Type} [LabelStore.Labels ι] [LabelStore.StoreView σ ι]
+    (G : NormalGraph ι) (r : SourceElaboration.SourceRequest σ ι)
+    (paramCount : Nat) (aliasEligible : Bool) : Bool := Id.run do
+  if !aliasEligible || paramCount == 0 then return false
+  let nodes := r.program.toArray
+  let claimed := r.claims.toArray
+  let n := nodes.size
+  if r.start ≥ n then return false
+  -- Fast exit: if every `.ret` node returns a literal/primitive constant, no return can alias a parameter.
+  let anyNonLitRet : Bool := nodes.any fun nd =>
+    (nd.continuation matches .ret) &&
+    match nd.expression with
+    | .undef | .nul | .tru | .fls | .num _ | .str _ | .bigint _ | .sym _ => false
+    | _ => true
+  if !anyNonLitRet then return false
+  let mut reached : Array Bool := Array.replicate n false
+  let mut inQ : Array Bool := Array.replicate n false
+  let mut mayAlias : Array (Array Bool) := Array.ofFn fun (l : Fin n) =>
+    let w := (claimed[l.1]?.map (·.context.length)).getD 0
+    Array.replicate w false
+  let startW := (claimed[r.start]?.map (·.context.length)).getD 0
+  let startArr : Array Bool := Array.ofFn fun (s : Fin startW) => s.1 < paramCount
+  reached := reached.set! r.start true
+  inQ := inQ.set! r.start true
+  mayAlias := mayAlias.set! r.start startArr
+  let mut q : Array Nat := #[r.start]
+  let mut qHead : Nat := 0
+  let rec evalTerm (inA : Array Bool) (ctx : List (Ty ι)) : Tm → Bool
+    | .var s => inA.getD s false
+    | .ite _ a b => evalTerm inA ctx a || evalTerm inA ctx b
+    | .invoke (.var fSlot) recv args =>
+      match PositiveRules.expand G (ctx.getD fSlot []) with
+      | [.arrs L S] | [.callable _ _ L S _] =>
+        let effs := (L.map (·.effect)) ++ (S.map (·.effect))
+        let argMay : Tm → Bool
+          | .var s => inA.getD s false
+          | .undef | .nul | .tru | .fls | .num _ | .str _ | .bigint _ | .sym _ => false
+          | _ => true
+        if effs.isEmpty then true
+        else effs.any fun eff => eff.schema.normal.ensures.any fun
+          | .operation (.fact .after 0 (.same 0 (p + 1)))
+          | .operation (.fact .after 0 (.same (p + 1) 0)) =>
+            if p == 0 then argMay recv
+            else match args[p - 1]? with
+              | some a => argMay a
+              | none => false
+          | _ => false
+      | _ => true
+    | .invoke _ _ _ => true
+    | _ => false
+  while qHead < q.size do
+    let l := q[qHead]!
+    qHead := qHead + 1
+    inQ := inQ.set! l false
+    let some nd := nodes[l]? | continue
+    let some cl := claimed[l]? | continue
+    let inA := mayAlias[l]!
+    let resMay := evalTerm inA cl.context nd.expression
+    if (nd.continuation matches .ret) && resMay && !ExpressionEffects.emptyType G cl.type then
+      return true
+    let mut outs : List (Target × Bool) := (successors nd.continuation).map (·, true)
+    if let some h := nd.handler then
+      outs := (h, false) :: outs
+    for (t, pushed) in outs do
+      if t.label ≥ n then continue
+      let dstW := (claimed[t.label]?.map (·.context.length)).getD 0
+      let old := mayAlias[t.label]!
+      let mut next := old
+      let mut changed := !reached[t.label]!
+      match t.mapping with
+      | none =>
+        for j in [:dstW] do
+          let bit :=
+            if pushed then
+              if j == 0 then resMay else inA.getD (j - 1) false
+            else
+              if j == 0 then false else inA.getD (j - 1) false
+          if bit && !next.getD j false then
+            next := next.set! j true
+            changed := true
+      | some slots =>
+        let slotArr := slots.toArray
+        for j in [:dstW] do
+          let src := slotArr.getD j 0
+          let bit :=
+            if pushed then
+              if src == 0 then resMay else inA.getD (src - 1) false
+            else
+              if src == 0 then false else inA.getD (src - 1) false
+          if bit && !next.getD j false then
+            next := next.set! j true
+            changed := true
+      if changed then
+        reached := reached.set! t.label true
+        mayAlias := mayAlias.set! t.label next
+        if !inQ[t.label]! then
+          inQ := inQ.set! t.label true
+          q := q.push t.label
+  return false
+
+/-- Static over-approximation of whether any reachable return in `r` can have
+`SinglePass.outFreshOf = true` (returning a fresh array spine from `allocSpine`
+or a `freshResult` call, copied through `.var` / `.ite`). When `false`,
+`directRead.fresh` must be `false`. -/
+private def staticCanReturnFresh {σ ι : Type} [LabelStore.Labels ι] [LabelStore.StoreView σ ι]
+    (G : NormalGraph ι) (r : SourceElaboration.SourceRequest σ ι) : Bool := Id.run do
+  let nodes := r.program.toArray
+  let claimed := r.claims.toArray
+  let n := nodes.size
+  if r.start ≥ n then return false
+  let mut reached : Array Bool := Array.replicate n false
+  let mut inQ : Array Bool := Array.replicate n false
+  let mut mayFresh : Array (Array Bool) := Array.ofFn fun (l : Fin n) =>
+    let w := (claimed[l.1]?.map (·.context.length)).getD 0
+    Array.replicate w false
+  reached := reached.set! r.start true
+  inQ := inQ.set! r.start true
+  let mut q : Array Nat := #[r.start]
+  let mut qHead : Nat := 0
+  let rec evalFresh (inF : Array Bool) (ctx : List (Ty ι)) (t : Tm) : Bool :=
+    if GraphCode.ArgumentRegionGraph.allocSpine t then true
+    else match t with
+      | .var s => inF.getD s false
+      | .ite _ a b => evalFresh inF ctx a || evalFresh inF ctx b
+      | .invoke (.var fSlot) _ _ =>
+        match PositiveRules.expand G (ctx.getD fSlot []) with
+        | [.arrs L S] | [.callable _ _ L S _] =>
+          let effs := (L.map (·.effect)) ++ (S.map (·.effect))
+          effs.isEmpty || effs.any fun eff => eff.schema.normal.freshResult
+        | _ => true
+      | .invoke _ _ _ => true
+      | _ => false
+  while qHead < q.size do
+    let l := q[qHead]!
+    qHead := qHead + 1
+    inQ := inQ.set! l false
+    let some nd := nodes[l]? | continue
+    let some cl := claimed[l]? | continue
+    let inF := mayFresh[l]!
+    let resF := evalFresh inF cl.context nd.expression
+    if (nd.continuation matches .ret) && resF && !ExpressionEffects.emptyType G cl.type then
+      return true
+    let mut outs : List (Target × Bool) := (successors nd.continuation).map (·, true)
+    if let some h := nd.handler then
+      outs := (h, false) :: outs
+    for (t, pushed) in outs do
+      if t.label ≥ n then continue
+      let dstW := (claimed[t.label]?.map (·.context.length)).getD 0
+      let old := mayFresh[t.label]!
+      let mut next := old
+      let mut changed := !reached[t.label]!
+      match t.mapping with
+      | none =>
+        for j in [:dstW] do
+          let bit :=
+            if pushed then
+              if j == 0 then resF else inF.getD (j - 1) false
+            else
+              if j == 0 then false else inF.getD (j - 1) false
+          if bit && !next.getD j false then
+            next := next.set! j true
+            changed := true
+      | some slots =>
+        let slotArr := slots.toArray
+        for j in [:dstW] do
+          let src := slotArr.getD j 0
+          let bit :=
+            if pushed then
+              if src == 0 then resF else inF.getD (src - 1) false
+            else
+              if src == 0 then false else inF.getD (src - 1) false
+          if bit && !next.getD j false then
+            next := next.set! j true
+            changed := true
+      if changed then
+        reached := reached.set! t.label true
+        mayFresh := mayFresh.set! t.label next
+        if !inQ[t.label]! then
+          inQ := inQ.set! t.label true
+          q := q.push t.label
+  return false
+
+/-- Static check that `composeGraph`'s normal summary is `.top`: when
+`r.entryIndices.isEmpty` (no entry preconditions that could make a branch
+vacuous), checks whether any reachable non-empty `.invoke (.var f)` whose every
+arrow signature already forces `ofFrame nonPath == some .top` can reach a
+non-empty `.ret` node; otherwise requires every normal path from `r.start` to
+`.ret` to pass through such a call. -/
+private def staticMustBeTopNormal {σ ι : Type} [LabelStore.Labels ι] [LabelStore.StoreView σ ι]
+    (G : NormalGraph ι) (r : SourceElaboration.SourceRequest σ ι) : Bool := Id.run do
+  let nodes := r.program.toArray
+  let claimed := r.claims.toArray
+  let n := nodes.size
+  if r.start ≥ n then return false
+  let isTopCall (l : Nat) : Bool :=
+    match nodes[l]?, claimed[l]? with
+    | some nd, some cl =>
+      match nd.expression with
+      | .invoke (.var fSlot) _ _ =>
+        !ExpressionEffects.emptyType G cl.type &&
+        match PositiveRules.expand G (cl.context.getD fSlot []) with
+        | [.arrs L S] | [.callable _ _ L S _] =>
+          let effs := (L.map (·.effect)) ++ (S.map (·.effect))
+          !effs.isEmpty && effs.all fun eff =>
+            let nonPath := eff.schema.normal.frame.filter fun (reg, _) =>
+              match reg with | .all | .cls _ => true | _ => false
+            ofFrame nonPath == some .top
+        | _ => false
+      | _ => false
+    | _, _ => false
+  if r.entryIndices.isEmpty then
+    -- Forward BFS from `r.start`, then backward BFS from non-empty `.ret` nodes.
+    let mut fwd : Array Bool := Array.replicate n false
+    let mut fq : List Nat := [r.start]
+    let mut preds : Array (List Nat) := Array.replicate n []
+    let mut canRet : Array Bool := Array.replicate n false
+    let mut bq : List Nat := []
+    fwd := fwd.set! r.start true
+    while !fq.isEmpty do
+      match fq with
+      | [] => break
+      | l :: rest =>
+        fq := rest
+        let some nd := nodes[l]? | continue
+        if let some h := nd.handler then
+          if h.label < n then
+            preds := preds.modify h.label (l :: ·)
+            if !fwd[h.label]! then
+              fwd := fwd.set! h.label true
+              fq := h.label :: fq
+        if nd.continuation matches .ret then
+          let some cl := claimed[l]? | continue
+          if !ExpressionEffects.emptyType G cl.type then
+            canRet := canRet.set! l true
+            bq := l :: bq
+        for t in successors nd.continuation do
+          if t.label < n then
+            preds := preds.modify t.label (l :: ·)
+            if !fwd[t.label]! then
+              fwd := fwd.set! t.label true
+              fq := t.label :: fq
+    while !bq.isEmpty do
+      match bq with
+      | [] => break
+      | u :: rest =>
+        bq := rest
+        for p in preds[u]! do
+          if fwd[p]! && !canRet[p]! then
+            canRet := canRet.set! p true
+            bq := p :: bq
+    for l in [:n] do
+      if fwd[l]! && canRet[l]! && isTopCall l then
+        return true
+    return false
+  let mut visited : Array Bool := Array.replicate n false
+  let mut q : List Nat := [r.start]
+  visited := visited.set! r.start true
+  while !q.isEmpty do
+    match q with
+    | [] => break
+    | l :: rest =>
+      q := rest
+      let some nd := nodes[l]? | continue
+      let some cl := claimed[l]? | continue
+      if let some h := nd.handler then
+        if h.label < n && !visited[h.label]! then
+          visited := visited.set! h.label true
+          q := h.label :: q
+      if ExpressionEffects.emptyType G cl.type then continue
+      if isTopCall l then continue
+      if nd.continuation matches .ret then return false
+      for t in successors nd.continuation do
+        if t.label < n && !visited[t.label]! then
+          visited := visited.set! t.label true
+          q := t.label :: q
+  return true
+
+/-- Reachable non-empty return nodes of `r` from `r.start`. -/
+private def staticReachableReturns {σ ι : Type} [LabelStore.Labels ι] [LabelStore.StoreView σ ι]
+    (r : SourceElaboration.SourceRequest σ ι) : List Nat := Id.run do
+  let nodes := r.program.toArray
+  let n := nodes.size
+  if r.start ≥ n then return []
+  let useTO : Bool := match r.effectSpec with | some (_, ot) => !ot | none => false
+  let toArr : Array Bool := if useTO then EffectSpecCheck.computeThrowOnly nodes r.start else Array.replicate n false
+  let mut visited : Array Bool := Array.replicate n false
+  let mut q : List Nat := [r.start]
+  let mut rets : List Nat := []
+  visited := visited.set! r.start true
+  while !q.isEmpty do
+    match q with
+    | [] => break
+    | l :: rest =>
+      q := rest
+      if toArr.getD l false then continue
+      let some nd := nodes[l]? | continue
+      if let some h := nd.handler then
+        if h.label < n && !visited[h.label]! then
+          visited := visited.set! h.label true
+          q := h.label :: q
+      if nd.continuation matches .ret then
+        rets := l :: rets
+      for t in successors nd.continuation do
+        if t.label < n && !visited[t.label]! then
+          visited := visited.set! t.label true
+          q := t.label :: q
+  return rets
+
+/-- Static `(freshRegion, freshObj, freshArrFields)` candidates computed purely
+from `LocalConfinement.propose` + `EffectSpecCheck.proposeTable` without running
+`SinglePass.runWalk`. -/
+private def staticFreshSpecs {σ ι : Type} [LabelStore.Labels ι] [LabelStore.StoreView σ ι]
+    (G : NormalGraph ι) (r : SourceElaboration.SourceRequest σ ι)
+    (retNodes : List Nat) (retAllInert wantFR : Bool) : Bool × Bool × Bool :=
+  if retAllInert || retNodes.isEmpty || r.regional.isSome || r.poly.isSome then (false, false, false)
+  else
+    let nodes := r.program.toArray
+    let claimed := r.claims.toArray
+    -- Fast pre-screen: if any return node directly invokes a callee that does
+    -- not declare freshness (or returns a primitive/read), prune those flags
+    -- before running `LocalConfinement.propose` or `EffectSpecCheck.proposeTable`.
+    let (preFR, preFO, preFAF) := retNodes.foldl (init := (wantFR, true, true)) fun (cfr, cfo, cfaf) l =>
+      if !cfr && !cfo && !cfaf then (false, false, false)
+      else match nodes[l]?, claimed[l]? with
+      | some nd, some cl =>
+        match nd.expression with
+        | .invoke (.var fSlot) _ _ =>
+          match PositiveRules.expand G (cl.context.getD fSlot []) with
+          | [.arrs L S] | [.callable _ _ L S _] =>
+            let effs := (L.map (·.effect)) ++ (S.map (·.effect))
+            if effs.isEmpty then (cfr, cfo, cfaf)
+            else
+              let canFR := effs.all fun e => e.schema.normal.freshRegionResult || e.schema.normal.freshBufferResult
+              let canFO := effs.all fun e => e.schema.normal.freshObjectResult
+              let canFAF := effs.all fun e => e.schema.normal.freshArrFieldsResult
+              (cfr && canFR, cfo && canFO, cfaf && canFAF)
+          | _ => (cfr, cfo, cfaf)
+        | .undef | .nul | .tru | .fls | .num _ | .str _ | .bigint _ | .sym _ => (false, false, false)
+        | _ => (cfr, cfo, cfaf)
+      | _, _ => (false, false, false)
+    if !preFR && !preFO && !preFAF then (false, false, false)
+    else
+    let (sp, ce, pub, useTO) :
+        CallEffects.EffectSpec × EffectSpecCheck.ConfinedEntry × Option (List Nat) × Bool :=
+      match r.effectSpec with
+      | some (sp, ot) => (sp, r.confinedEntry, r.publicEntry, !ot)
+      | none => ({ entries := [], dflt := .any }, {}, none, false)
+    let confOpt : Option LocalConfinement.Table :=
+      if r.effectSpec.isSome then
+        let c := LocalConfinement.propose G r.program r.claims r.start r.publicEntry
+          (forcePublic := r.publicEntry.isSome) (enableDirectPublic := true) (enableNoConfined := true)
+          (escapedBase := true) (modClosureEntry := r.confinedEntry.modClosure)
+        if c.modHolders.isNone || c.modHolders == r.publicEntry then some c else none
+      else none
+    let ownedFn : Nat → List Nat := match confOpt with
+      | some c => fun l => if c.framedNodes.contains l then (c.at l).owned else []
+      | none => fun _ => []
+    let ownedArrFn : Nat → List Nat := SinglePass.specConfOwnedArr confOpt
+    let tbl := EffectSpecCheck.proposeTable G r.program r.claims r.start sp ce
+      (fun _ => false) pub r.inputs.length ownedFn [] useTO r.inputs ownedArrFn
+    retNodes.foldl (init := (preFR, preFO, preFAF)) fun (cfr, cfo, cfaf) l =>
+      if !cfr && !cfo && !cfaf then (false, false, false)
+      else match nodes[l]?, claimed[l]? with
+      | some nd, some cl =>
+        let hint := EffectSpecCheck.classifyNode G false cl nd
+        let post := EffectSpecCheck.proposeStepHint G sp pub r.inputs.length ce (ownedFn l) [] r.inputs cl nd hint (tbl.at l) (ownedArrFn l)
+        (cfr && post.freshArr.contains 0, cfo && post.freshObjExact.contains 0, cfaf && post.freshArrFields.contains 0)
+      | _, _ => (false, false, false)
+
+/-- Static `(preservesPublic, preservesPublicHeap)` proposal computed from
+`LocalConfinement.proposePreservesPublicOk` without running `SinglePass.runWalk`
+or redundant `LocalConfinement.propose` fixed-point sweeps. -/
+private def staticPreservesPublic {σ ι : Type} [LabelStore.Labels ι] [LabelStore.StoreView σ ι]
+    (G : NormalGraph ι) (r : SourceElaboration.SourceRequest σ ι)
+    (needsPreservesPublic onlyPph : Bool) : Bool × Bool :=
+  if !(needsPreservesPublic && !r.async && r.poly.isNone && r.qualification.isNone) then (false, false)
+  else
+    let np := r.inputs.length - r.siblings.length
+    let pubForNc : Option (List Nat) := r.publicEntry <|> some r.confinedEntry.allSlots
+    LocalConfinement.proposePreservesPublicPair G r.program r.claims r.start np
+      r.publicEntry pubForNc r.confinedEntry.modOwned r.confinedEntry.modCells
+      r.confinedEntry.modClosure onlyPph
+
+/-- Fast proposal path for an explicit `Effects<P, T>` member whose return type
+cannot carry a callable and cannot alias a parameter: proposes `freshRegion`,
+`freshObj`, `freshArrFields`, `preservesPublic`, and `preservesPublicHeap`
+directly from `LocalConfinement` and `EffectSpecCheck` without running
+`settleInferred` or `SinglePass.runWalk`. Soundness is still checked by
+`passGroupMode8`. -/
+private def proposeExplicitSpecFast (f : FilePlans) (i : Nat) : Option Established :=
+  match f.plans[i]?, f.fr.units[i]? with
+  | some (.ok (.graph _ _ r)), some (fn, tps, none) =>
+    match r.effectSpec with
+    | some (sp, _) =>
+      let canReturnFn := (resultWithFootprint f.fr.d.types fn.ret keepAll).isOk
+      let canRetPph := (resultWithFootprint f.fr.d.types fn.ret .top true).isOk
+      if r.async || r.qualification.isSome || r.poly.isSome || r.regional.isSome ||
+          r.fresh || canReturnFn || canRetPph then none
+      else
+        let G := StoreView.graph f.F.store
+        if !staticMustBeTopNormal G r then none
+        else
+        let aliasEligible := tps.isEmpty && !fn.async && !fn.convertsReceiver && fn.guard.isNone && !fn.params.any (·.rest)
+        if staticCanReturnAlias G r fn.params.length aliasEligible then none
+        else
+          let nodes := r.program.toArray
+          let claimed := r.claims.toArray
+          let n := nodes.size
+          let retAllInert : Bool :=
+            (List.range n).all fun l =>
+              match nodes[l]?, claimed[l]? with
+              | some nd, some cl => !(nd.continuation matches .ret) || LocalConfinement.inertTy G cl.type
+              | _, _ => true
+          let retNodes := staticReachableReturns r
+          let (freshRegion, freshObj, freshArrFields) := staticFreshSpecs G r retNodes retAllInert true
+          let needsPreservesPublic := !sp.isModStateOnly || !retAllInert
+          let (preservesPublic, preservesPublicHeap) := staticPreservesPublic G r needsPreservesPublic false
+          some ⟨⟨some .top, some .top⟩, .top, false, none, false, freshRegion, freshObj, freshArrFields, preservesPublic, preservesPublicHeap, 0⟩
+    | none => none
+  | _, _ => none
+
+/-- Static check that an unannotated member's `StandIn` must be completely empty
+(all fields at their default/top values), so running `settleInferred` in
+`PassProposals` cannot produce any non-trivial proposal. -/
+private def staticallyEmptyStandIn (f : FilePlans) (i : Nat) : Bool :=
+  match f.plans[i]?, f.fr.units[i]? with
+  | some (.ok (.graph _ _ r)), some (fn, tps, none) =>
+    if r.async || r.qualification.isSome || r.poly.isSome || r.regional.isSome ||
+        r.effectSpec.isSome || r.stated.isSome || r.fresh then false
+    else if (resultWithFootprint f.fr.d.types fn.ret keepAll).isOk ||
+        (resultWithFootprint f.fr.d.types fn.ret .top true).isOk then false
+    else
+      let G := StoreView.graph f.F.store
+      if !staticMustBeTopNormal G r then false
+      else
+        let aliasEligible := tps.isEmpty && !fn.async && !fn.convertsReceiver && fn.guard.isNone && !fn.params.any (·.rest)
+        if staticCanReturnAlias G r fn.params.length aliasEligible then false
+        else if staticCanReturnFresh G r then false
+        else
+          let nodes := r.program.toArray
+          let claimed := r.claims.toArray
+          let n := nodes.size
+          let retNodes := staticReachableReturns r
+          let retAllInert : Bool :=
+            (List.range n).all fun l =>
+              match nodes[l]?, claimed[l]? with
+              | some nd, some cl => !(nd.continuation matches .ret) || LocalConfinement.inertTy G cl.type
+              | _, _ => true
+          let (candFR, candFO, candFAF) := staticFreshSpecs G r retNodes retAllInert true
+          if candFR || candFO || candFAF then false
+          else
+            let onlyPph := retAllInert
+            let (pp, pph) := staticPreservesPublic G r true onlyPph
+            !pp && !pph
+  | _, _ => false
+
 /-- Member `i`'s plans and given lines settled with its footprint open, as
 `passGroupMode8` settles them (`inferredSettle`'s runs and next states),
 each run reporting its visits' records (`passMember`'s `grading`),
@@ -854,6 +1366,8 @@ then its interface from its steps there: from the last run's, where that
 run walked its graph with no bound. Also returns the proposals dropped
 during settling (`SettledDrops`). -/
 def settledInterface (f : FilePlans) (fuel : Nat) (i : Nat) : Option Established × SettledDrops :=
+  if let some est := proposeExplicitSpecFast f i then (some est, ([], [])) else
+  if staticallyEmptyStandIn f i then (none, ([], [])) else
   let keepFp : Bool := match f.plans[i]? with
     | some (.ok (.graph _ _ r)) => r.footprint == keepAll && !r.onThrow
     | _ => false
@@ -891,7 +1405,7 @@ def settledInterface (f : FilePlans) (fuel : Nat) (i : Nat) : Option Established
     let s := settleInferred
       (fun (g : { h : FilePlans // h.F = f.F }) gv => SinglePass.work "propose: settling run" (f.fr.workItem i) fun _ =>
         let pG : MemberPrep g.1.F := g.2.symm ▸ prep
-        match runDirectPreparedForProposal g.1 fuel i gv pG with
+        match runDirectPreparedForProposal g.1 fuel i gv pG (checkSpec := false) with
         | some (why, walked, reused) =>
             let reusedF : Option (DirectWalkCache f.F) := g.2 ▸ reused
             (why, walked, reusedF)
@@ -900,7 +1414,7 @@ def settledInterface (f : FilePlans) (fuel : Nat) (i : Nat) : Option Established
             (why, walked, (none : Option (DirectWalkCache f.F))))
       (fun res => res.1)
       (fun runs (g : { h : FilePlans // h.F = f.F }) gv w =>
-        (g.1.inferredNextAllPrepared f given prep g.2 fuel false [] gv i w (runs % 2 == 0)).map fun
+        (g.1.inferredNextAllPrepared f given prep g.2 fuel false [] gv i w (runs % 3 == 0)).map fun
           | ⟨(g', gv', ls', d', _), hF'⟩ => (⟨g', hF'⟩, gv', ls', d'))
       (4 * heads + 3) ⟨f, rfl⟩ given [] 0 0
     let drops := settledDropsOf f s.state.1 given s.given i
@@ -921,7 +1435,7 @@ def settledInterface (f : FilePlans) (fuel : Nat) (i : Nat) : Option Established
       (fun (g : FilePlans) gv => SinglePass.work "propose: settling run" (f.fr.workItem i) fun _ =>
         readRun g (g.passMember fuel i false 1000000000 1 gv none false true))
       (fun res => res.1)
-      (fun runs (g : FilePlans) gv w => g.inferredNextAll fuel false [] gv i w (diagnose := runs % 2 == 0))
+      (fun runs (g : FilePlans) gv w => g.inferredNextAll fuel false [] gv i w (diagnose := runs % 3 == 0))
       (4 * heads + 3) f given [] 0 0
     let drops := settledDropsOf f s.state given s.given i
     let est := SinglePass.work "propose: member interface" (f.fr.workItem i) fun _ =>

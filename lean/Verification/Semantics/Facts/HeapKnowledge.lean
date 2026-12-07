@@ -1284,10 +1284,11 @@ of the spine of `x`'s class (`M`): `k` stated a safe integer, the facts
 entailing `0 ≤ k` and `k ≤ maxArrayLength - 1`, and, for a slot of the class
 whose length is defined, `k ≤ length` (`k < length` where `strict`). -/
 def lengthBoundIn (K : Linear.Known Term) (M : List Nat) (a : List IndexAtom) (k : Nat) (strict : Bool) : Bool :=
-  intSlot a k && K.entails (.le [(.value k, -1)] 0) &&
-    K.entails (.le [(.value k, 1)] ((maxArrayLength : Int) - 1)) &&
-    M.any fun y => termDefined a (.length y) &&
-      K.entails (.le [(.value k, 1), (.length y, -1)] (if strict then -1 else 0))
+  intSlot a k &&
+    (M.any fun y => termDefined a (.length y) &&
+      K.entails (.le [(.value k, 1), (.length y, -1)] (if strict then -1 else 0))) &&
+    K.entails (.le [(.value k, -1)] 0) &&
+    K.entails (.le [(.value k, 1)] ((maxArrayLength : Int) - 1))
 
 /-- `lengthBoundIn` over the source's own facts. -/
 @[inline] def lengthBound (M : List Nat) (a : List IndexAtom) (k : Nat) (strict : Bool) : Bool :=
@@ -1299,7 +1300,7 @@ theorem lengthBoundIn_sound {K : Linear.Known Term} {M : List Nat} {a : List Ind
     ∃ s ls b idx, Footprints.spineOf v = some s ∧ h[s]? = some (.arr ls) ∧ ρ k = .num b ∧
       indexOfBits b = some idx ∧ idx + (if strict then 1 else 0) ≤ ls.length := by
   simp only [lengthBoundIn, Bool.and_eq_true] at hc
-  obtain ⟨⟨⟨hi, e1⟩, e3⟩, hany⟩ := hc
+  obtain ⟨⟨⟨hi, hany⟩, e1⟩, e3⟩ := hc
   obtain ⟨y, hy, hm⟩ := List.any_eq_true.mp hany
   simp only [Bool.and_eq_true] at hm
   obtain ⟨hd, e2⟩ := hm
@@ -3954,14 +3955,20 @@ theorem pastClash_sound {as : List IndexAtom} {ρ h} (hc : pastClash as = true) 
 /-- The unconditional disjunctions in `as` (excluding `pastSafe` alternatives)
 sharing a slot with `F` (all of them where `F` names no slot). -/
 def eithersOf (as : List IndexAtom) (F : IndexFact) : List IndexAtom :=
-  let all := as.filter fun a => a.cond.isNone && match a.fact with
-    | .either _ (.pastSafe _) => false
-    | .either _ _ => true
-    | _ => false
-  if all.isEmpty then [] else
-  let fs := F.slots
-  if fs.isEmpty then all else
-  all.filter fun a => a.fact.slots.any fs.contains
+  if !as.any (fun a => a.cond.isNone && match a.fact with
+      | .either _ (.pastSafe _) => false
+      | .either _ _ => true
+      | _ => false) then []
+  else
+    let aSet : Std.HashSet IndexAtom := Std.HashSet.ofList as
+    let all := as.filter fun a => a.cond.isNone && match a.fact with
+      | .either _ (.pastSafe _) => false
+      | .either A B => !aSet.contains { fact := A } && !aSet.contains { fact := B }
+      | _ => false
+    if all.isEmpty then [] else
+    let fs := F.slots
+    if fs.isEmpty then all else
+    all.filter fun a => a.fact.slots.any fs.contains
 
 theorem eithersOf_sub {as : List IndexAtom} {F : IndexFact} {a : IndexAtom} (h : a ∈ eithersOf as F) : a ∈ as := by
   unfold eithersOf at h
@@ -3969,8 +3976,10 @@ theorem eithersOf_sub {as : List IndexAtom} {F : IndexFact} {a : IndexAtom} (h :
   split at h
   · cases h
   · split at h
-    · exact (List.mem_filter.mp h).1
-    · exact (List.mem_filter.mp (List.mem_filter.mp h).1).1
+    · cases h
+    · split at h
+      · exact (List.mem_filter.mp h).1
+      · exact (List.mem_filter.mp (List.mem_filter.mp h).1).1
 
 private theorem eval_negForm {v : Term → Int} :
     ∀ (form : Linear.Form Term), Linear.Form.eval v (form.map fun (t, c) => (t, -c)) = -Linear.Form.eval v form
@@ -3988,7 +3997,13 @@ def armContradicts (check : List IndexAtom → IndexFact → Bool) (as : List In
   | .linear (.le form d) => check as (.linear (.le (form.map fun (t, c) => (t, -c)) (-d - 1)))
   | .linear (.ne form d) =>
     check as (.linear (.le form d)) && check as (.linear (.le (form.map fun (t, c) => (t, -c)) (-d)))
-  | C => check (as ++ [{ fact := C }]) (.linear (.le [] (-1))) || pastClash (as ++ [{ fact := C }])
+  | .pastSafe s => pastClash (as ++ [{ fact := .pastSafe s }])
+  | .length a s => check (as ++ [{ fact := .length a s }]) (.linear (.le [] (-1))) || pastClash (as ++ [{ fact := .length a s }])
+  | .bound a i st => check (as ++ [{ fact := .bound a i st }]) (.linear (.le [] (-1))) || pastClash (as ++ [{ fact := .bound a i st }])
+  | .int s => check (as ++ [{ fact := .int s }]) (.linear (.le [] (-1))) || pastClash (as ++ [{ fact := .int s }])
+  | .guarded s p g B => check (as ++ [{ fact := .guarded s p g B }]) (.linear (.le [] (-1))) || pastClash (as ++ [{ fact := .guarded s p g B }])
+  | .either A B => check (as ++ [{ fact := .either A B }]) (.linear (.le [] (-1))) || pastClash (as ++ [{ fact := .either A B }])
+  | _ => false
 
 theorem armContradicts_sound {check : List IndexAtom → IndexFact → Bool} {ρ : Env} {h : Heap}
     (hcheck : ∀ as F, check as F = true → IndexHolds ε as ρ h → F.HoldsAt ε ρ h)
@@ -4009,8 +4024,12 @@ theorem armContradicts_sound {check : List IndexAtom → IndexFact → Bool} {ρ
       simp only [Linear.Fact.Holds, eval_negForm] at hle2
       have hne : Linear.Form.eval (termValuation ε ρ h) form ≠ d := hC.2
       omega
-  | index _ | length _ _ | bound _ _ _ | int _ | pastSafe _ | either _ _ | guarded _ _ _ _
-  | element _ _ _ | fieldRead _ _ _ | every _ _ _ _ | atIndex _ _ _ _ _ | apart _ _ _ _ | spineApart _ _ _ _ | elemSpineApart _ _ _ _ | bufferApart _ _ _ _ | same _ _ =>
+  | pastSafe _ =>
+    have hext : IndexHolds ε (as ++ [{ fact := _ }]) ρ h := fun b hb hbcond =>
+      (List.mem_append.mp hb).elim (fun hb => ha b hb hbcond)
+        (fun hb => by simp only [List.mem_singleton] at hb; subst hb; exact hC)
+    exact pastClash_sound hc hext
+  | length _ _ | bound _ _ _ | int _ | either _ _ | guarded _ _ _ _ =>
     have hext : IndexHolds ε (as ++ [{ fact := _ }]) ρ h := fun b hb hbcond =>
       (List.mem_append.mp hb).elim (fun hb => ha b hb hbcond)
         (fun hb => by simp only [List.mem_singleton] at hb; subst hb; exact hC)
@@ -4018,6 +4037,9 @@ theorem armContradicts_sound {check : List IndexAtom → IndexFact → Bool} {ρ
     · have bad := (hcheck _ (.linear (.le [] (-1))) hc hext).2
       simp [Linear.Fact.Holds, Linear.Form.eval] at bad
     · exact pastClash_sound hp hext
+  | index _ | element _ _ _ | fieldRead _ _ _ | every _ _ _ _ | atIndex _ _ _ _ _
+  | apart _ _ _ _ | spineApart _ _ _ _ | elemSpineApart _ _ _ _ | bufferApart _ _ _ _ | same _ _ =>
+    simp [armContradicts] at hc
 
 /-- Sequential case splitting over a queue `rem` of disjunctions in `as`:
 each step splits the head disjunction `a = A ∨ B`, checking each arm by
@@ -5638,6 +5660,24 @@ def indicesCheckWith (tags : Nat → List String → GuardTag → Bool) (M : Nat
     | some b' => indicesCheckDirect tags M ls a b' none
     | none => false
 
+/-- The atoms of `b` that fail `indicesCheckWith`, computed with a single shared
+`knownOf a` and `guardPrep ls tags a` instead of rebuilding them per atom. -/
+def indicesMissingWith (tags : Nat → List String → GuardTag → Bool) (M : Nat → List Nat) (ls : HeapLinks.Links)
+    (a b : List IndexAtom) (m : PointClaims.Mapping) : List IndexAtom :=
+  let K := Thunk.mk fun _ => knownOf a
+  let G := Thunk.mk fun _ => guardPrep ls tags a
+  let checkOne (mp : PointClaims.Mapping) (t : IndexAtom) : Bool :=
+    let B := Thunk.mk fun _ => bridgeOf ls a [t]
+    a.any (fun s => indexFollows M mp s t) ||
+      (match t.fact with | .linear .. | .every .. | .bound .. | .int .. => linearFollowsIn K.get M mp a B.get t | _ => false) ||
+      (t.cond.isNone && match t.fact with | .guarded .. | .either .. | .linear .. | .atIndex .. | .spineApart .. => guardFollowsWith G.get M mp ls tags a t | _ => false) ||
+      spineFollows M mp ls a t || guardBodyFollows M mp a t ||
+      (match t.fact with | .every .. => everyEntailed K.get M mp a t | _ => false) || sameFollows M mp t
+  b.filter fun t =>
+    !(checkOne m t || match requiredGoals ls m [t] with
+      | some [t'] => checkOne none t'
+      | _ => false)
+
 /-- Whether every value in a value set satisfies a guard tag (including the empty set). -/
 def onlyTag (V : ValueSets.ValueSet) : GuardTag → Bool
   | .null => V == { nul := true } || V == {}
@@ -6379,6 +6419,201 @@ private theorem baseFollowsFast_sound {M : Nat → List Nat} {ls : HeapLinks.Lin
       exact everyEntailed_sound (m := none) hM hK' ha (fun _ hc => by cases hc) hev
     | _ => cases hev
 
+/-- Memoized `guardEntailsIn` over the top knowledge `a'` and `tc`: peels
+guarded wrappers whose guard class has no guarded atoms in `tc.sameMap` and
+caches entailment results on inner bodies across all candidates of `indicesFilter`. -/
+def checkTopMemo (lt : Term → Term) (lg ld : Nat → List String → Nat × List String)
+    (tags : Nat → List String → GuardTag → Bool) (base : List IndexAtom → IndexFact → Bool)
+    (tc : Thunk GuardLinearCache) (a' : List IndexAtom) :
+    Std.HashMap IndexFact Bool → IndexFact → Bool × Std.HashMap IndexFact Bool
+  | cache, F =>
+    match cache[F]? with
+    | some b => (b, cache)
+    | none =>
+      match F with
+      | .guarded s p t B =>
+        let defGuard := (ld s p).2.isEmpty || tags s p t.complement || tags (ld s p).1 (ld s p).2 t.complement
+        if tags s p t || tags (ld s p).1 (ld s p).2 t then (true, cache)
+        else
+          let tcV := tc.get
+          if defGuard && match tcV.uncondSet with | some us => us.contains B | none => false then (true, cache)
+          else
+            match tcV.sameMap with
+            | some sm =>
+              match sm[(lg s p, t)]? with
+              | none =>
+                if !defGuard then (false, cache)
+                else checkTopMemo lt lg ld tags base tc a' cache B
+              | some entry =>
+                if entry.bodies.isEmpty then
+                  if !defGuard then (false, cache)
+                  else checkTopMemo lt lg ld tags base tc a' cache B
+                else
+                  let b := entry.bodySet.contains B ||
+                    guardEntailsIn lt lg ld tags base (some { known := entry.known, defSet := entry.defSet }) (a' ++ entry.bodies) B
+                  (b, cache.insert (.guarded s p t B) b)
+            | none =>
+              let b := guardEntailsIn lt lg ld tags base (some tcV) a' (.guarded s p t B)
+              (b, cache.insert (.guarded s p t B) b)
+      | _ =>
+        let b := guardEntailsIn lt lg ld tags base (some tc.get) a' F
+        (b, cache.insert F b)
+
+private theorem checkTopMemo_sound (lt : Term → Term) (lg ld : Nat → List String → Nat × List String)
+    (tags : Nat → List String → GuardTag → Bool) (base : List IndexAtom → IndexFact → Bool)
+    (tc : Thunk GuardLinearCache) (a' : List IndexAtom) :
+    ∀ (F : IndexFact) (cache : Std.HashMap IndexFact Bool),
+      (∀ G, cache[G]? = some true → guardEntailsIn lt lg ld tags base (some tc.get) a' G = true) →
+      ((checkTopMemo lt lg ld tags base tc a' cache F).1 = true →
+        guardEntailsIn lt lg ld tags base (some tc.get) a' F = true) ∧
+      (∀ G, (checkTopMemo lt lg ld tags base tc a' cache F).2[G]? = some true →
+        guardEntailsIn lt lg ld tags base (some tc.get) a' G = true) := by
+  intro F
+  induction F with
+  | guarded s p t B ih =>
+    intro cache hcache
+    unfold checkTopMemo
+    cases hget : cache[IndexFact.guarded s p t B]? with
+    | some b =>
+      refine ⟨fun hb => ?_, hcache⟩
+      subst hb
+      exact hcache _ hget
+    | none =>
+      dsimp only
+      by_cases htag : (tags s p t || tags (ld s p).1 (ld s p).2 t) = true
+      · simp only [htag, ↓reduceIte]
+        refine ⟨fun _ => ?_, hcache⟩
+        unfold guardEntailsIn
+        rcases Bool.or_eq_true_iff.mp htag with h1 | h2
+        · simp [h1]
+        · simp [h2]
+      · simp only [htag, Bool.false_eq_true, ↓reduceIte]
+        by_cases hunc : (((ld s p).2.isEmpty || tags s p t.complement || tags (ld s p).1 (ld s p).2 t.complement) &&
+            match tc.get.uncondSet with | some us => us.contains B | none => false) = true
+        · simp only [hunc, ↓reduceIte]
+          refine ⟨fun _ => ?_, hcache⟩
+          unfold guardEntailsIn
+          cases hu : tc.get.uncondSet with
+          | none => simp [hu] at hunc
+          | some us =>
+            simp only [hu] at hunc
+            simp [Option.bind, hu, hunc]
+        · simp only [hunc, Bool.false_eq_true, ↓reduceIte]
+          cases hsm : tc.get.sameMap with
+          | none =>
+            dsimp only
+            refine ⟨fun hb => hb, fun G hG => ?_⟩
+            rw [Std.HashMap.getElem?_insert] at hG
+            split at hG
+            · rename_i heq; rw [beq_iff_eq] at heq; subst heq; exact Option.some.inj hG
+            · exact hcache G hG
+          | some sm =>
+            dsimp only
+            cases hent : sm[(lg s p, t)]? with
+            | none =>
+              dsimp only
+              by_cases hdef : ((ld s p).2.isEmpty || tags s p t.complement || tags (ld s p).1 (ld s p).2 t.complement) = true
+              · simp only [hdef, Bool.not_true, Bool.false_eq_true, ↓reduceIte]
+                have ⟨hB, hc'⟩ := ih cache hcache
+                refine ⟨fun hb => ?_, hc'⟩
+                unfold guardEntailsIn
+                simp [Option.bind, hsm, hent, hdef, hB hb]
+              · simp only [hdef, Bool.not_false, ↓reduceIte]
+                exact ⟨(fun h => by cases h), hcache⟩
+            | some entry =>
+              dsimp only
+              by_cases hemp : entry.bodies.isEmpty = true
+              · simp only [hemp, ↓reduceIte]
+                by_cases hdef : ((ld s p).2.isEmpty || tags s p t.complement || tags (ld s p).1 (ld s p).2 t.complement) = true
+                · simp only [hdef, Bool.not_true, Bool.false_eq_true, ↓reduceIte]
+                  have ⟨hB, hc'⟩ := ih cache hcache
+                  refine ⟨fun hb => ?_, hc'⟩
+                  unfold guardEntailsIn
+                  simp [Option.bind, hsm, hent, hemp, hdef, hB hb]
+                · simp only [hdef, Bool.not_false, ↓reduceIte]
+                  exact ⟨(fun h => by cases h), hcache⟩
+              · simp only [hemp, Bool.false_eq_true, ↓reduceIte]
+                have hbody : (entry.bodySet.contains B ||
+                    guardEntailsIn lt lg ld tags base (some { known := entry.known, defSet := entry.defSet }) (a' ++ entry.bodies) B) = true →
+                    guardEntailsIn lt lg ld tags base (some tc.get) a' (IndexFact.guarded s p t B) = true := by
+                  intro hb
+                  unfold guardEntailsIn
+                  simp [Option.bind, hsm, hent, hemp, hb]
+                refine ⟨hbody, fun G hG => ?_⟩
+                rw [Std.HashMap.getElem?_insert] at hG
+                split at hG
+                · rename_i heq; rw [beq_iff_eq] at heq; subst heq; exact hbody (Option.some.inj hG)
+                · exact hcache G hG
+  | _ =>
+    intro cache hcache
+    unfold checkTopMemo
+    split
+    · rename_i b hget
+      refine ⟨fun hb => ?_, hcache⟩
+      subst hb
+      exact hcache _ hget
+    · dsimp only
+      refine ⟨fun hb => hb, fun G hG => ?_⟩
+      rw [Std.HashMap.getElem?_insert] at hG
+      split at hG
+      · rename_i heq; rw [beq_iff_eq] at heq; subst heq; exact Option.some.inj hG
+      · exact hcache G hG
+
+/-- Filter loop threading a `checkTopMemo` cache across candidates. -/
+def filterWithMemo (step : Std.HashMap IndexFact Bool → IndexAtom → Bool × Std.HashMap IndexFact Bool) :
+    Std.HashMap IndexFact Bool → List IndexAtom → List IndexAtom
+  | _, [] => []
+  | cache, t :: ts =>
+    let (ok, cache') := step cache t
+    if ok then t :: filterWithMemo step cache' ts else filterWithMemo step cache' ts
+
+private theorem filterWithMemo_sub {step : Std.HashMap IndexFact Bool → IndexAtom → Bool × Std.HashMap IndexFact Bool} :
+    ∀ {cache : Std.HashMap IndexFact Bool} {cs : List IndexAtom} {t : IndexAtom},
+      t ∈ filterWithMemo step cache cs → t ∈ cs
+  | _, [], _, h => by simp [filterWithMemo] at h
+  | cache, x :: ts, t, h => by
+    unfold filterWithMemo at h
+    dsimp only at h
+    split at h
+    · rcases List.mem_cons.mp h with rfl | h'
+      · exact List.mem_cons_self ..
+      · exact List.mem_cons_of_mem _ (filterWithMemo_sub h')
+    · exact List.mem_cons_of_mem _ (filterWithMemo_sub h)
+
+private theorem filterWithMemo_holds {step : Std.HashMap IndexFact Bool → IndexAtom → Bool × Std.HashMap IndexFact Bool}
+    {P : Std.HashMap IndexFact Bool → Prop} {Q : IndexAtom → Prop}
+    (hstep : ∀ cache t, P cache → ((step cache t).1 = true → Q t) ∧ P (step cache t).2) :
+    ∀ {cache : Std.HashMap IndexFact Bool} {cs : List IndexAtom},
+      P cache → ∀ t ∈ filterWithMemo step cache cs, Q t
+  | _, [], _, _, h => by simp [filterWithMemo] at h
+  | cache, x :: ts, hP, t, h => by
+    unfold filterWithMemo at h
+    dsimp only at h
+    have ⟨hQ, hP'⟩ := hstep cache x hP
+    split at h
+    · rename_i hok
+      rcases List.mem_cons.mp h with rfl | h'
+      · exact hQ hok
+      · exact filterWithMemo_holds hstep hP' t h'
+    · exact filterWithMemo_holds hstep hP' t h
+
+/-- Memoized `gFollows` check for one candidate atom in `indicesFilter`. -/
+def gFollowsMemo (pickS : Nat → Nat)
+    (solveFMemo : Std.HashMap IndexFact Bool → IndexFact → Bool × Std.HashMap IndexFact Bool)
+    (checkAtIndex : IndexFact → Bool) (unsat : Thunk Bool)
+    (cache : Std.HashMap IndexFact Bool) (t : IndexAtom) : Bool × Std.HashMap IndexFact Bool :=
+  if !t.cond.isNone then (false, cache)
+  else match t.fact with
+    | .guarded .. | .either .. | .linear .. =>
+      match t.fact.mapM (fun y => some (pickS y)) with
+      | some F => solveFMemo cache F
+      | none => (false, cache)
+    | .atIndex .. =>
+      match t.fact.mapM (fun y => some (pickS y)) with
+      | some F => (checkAtIndex F || unsat.get, cache)
+      | none => (false, cache)
+    | _ => (false, cache)
+
 /-- Filter candidate atoms to those entailed by `k`, hoisting per-knowledge
 precomputations (alias classes, read bridges, guarded linear context) across
 all candidates. -/
@@ -6393,20 +6628,20 @@ def indicesFilter (k : Knowledge) (cs : List IndexAtom) (useCases : Bool := true
       | .linear F => F.vars.foldl (fun acc v => match v with | .value s => acc.insert s | _ => acc) acc
       | _ => acc
     else acc) {}
-  let aByTag := Thunk.mk fun _ => bucketBy (fun s => s.fact.ctorTag) a
-  let aGuardedByKey := Thunk.mk fun _ => bucketBy
-    (fun s => match s.fact with | .guarded _ p tag _ => (p, tag) | _ => ([], .tru))
-    (a.filter fun s => match s.fact with | .guarded .. => true | _ => false)
-  let aUncondByTag := Thunk.mk fun _ => bucketBy (fun s => s.fact.ctorTag) (a.filter fun s => s.cond.isNone)
   let ls := k.links
   let am := HeapLinks.aliasesMap ls
   let M := HeapLinks.aliasesOf am
   let pickS := fun (y : Nat) => pick M (fun x => intSet.contains x) y
   let gt := GuardTagTable.ofKnowledge k
   let tags := gt.check
+  let r := HeapLinks.repOf gt.rep
+  let aByTag := Thunk.mk fun _ => bucketBy (fun s => s.fact.ctorTag) a
+  let aGuardedByKey := Thunk.mk fun _ => bucketBy
+    (fun s => match s.fact with | .guarded x p tag _ => (p, tag, r x) | _ => ([], .tru, 0))
+    (a.filter fun s => match s.fact with | .guarded .. => true | _ => false)
+  let aUncondByTag := Thunk.mk fun _ => bucketBy (fun s => s.fact.ctorTag) (a.filter fun s => s.cond.isNone)
   let K := Thunk.mk fun _ => knownOf a
   let B := Thunk.mk fun _ => bridgeOf ls a cs
-  let r := HeapLinks.repOf gt.rep
   let reads := bridgeReads ls
   let greads := guardReads ls
   let lm := liftReadMap r reads
@@ -6425,7 +6660,7 @@ def indicesFilter (k : Knowledge) (cs : List IndexAtom) (useCases : Bool := true
   let unsat := Thunk.mk fun _ => K'.get.entails (.le [] (-1)) || pastClash a'
   let eithersAll := Thunk.mk fun _ => a'.filter fun x => x.cond.isNone && match x.fact with
     | .either _ (.pastSafe _) => false
-    | .either _ _ => true
+    | .either A B => !aSet.contains { fact := A } && !aSet.contains { fact := B }
     | _ => false
   let bK' := Thunk.mk fun _ => Linear.Known.build
     ((bridgeFacts lt (linearRaw a')).map (renameFact Bound.free))
@@ -6445,268 +6680,339 @@ def indicesFilter (k : Knowledge) (cs : List IndexAtom) (useCases : Bool := true
         (Thunk.mk fun _ => bridgedDefinedSetExtend lt defSet.get (as.drop a'.length))
         none none
     guardEntailsIn lt lg ld tags base0 (some cache) as F
-  let checkTop := fun (F : IndexFact) =>
-    guardEntailsIn lt lg ld tags base0 (some topCache.get) a' F
   let checkAtIndex := fun (F : IndexFact) =>
     guardEntailsIn lt lg ld tags baseTop (some topCache.get) aRel.get F
-  let solveF := fun (F : IndexFact) =>
-    checkTop F || unsat.get ||
-      (useCases &&
-      let all := eithersAll.get
-      if all.isEmpty then false else
-      let fs := F.slots
-      let es := if fs.isEmpty then all else all.filter fun x => x.fact.slots.any fs.contains
-      !es.isEmpty && caseEntailsAux check 8 a' es F)
+  let solveFMemo := fun (cache : Std.HashMap IndexFact Bool) (F : IndexFact) =>
+    let (topOk, cache') := checkTopMemo lt lg ld tags base0 topCache a' cache F
+    if topOk then (true, cache')
+    else
+      let ok := unsat.get ||
+        (useCases &&
+        let all := eithersAll.get
+        if all.isEmpty then false else
+        let fs := F.slots
+        let es := if fs.isEmpty then all else all.filter fun x => x.fact.slots.any fs.contains
+        !es.isEmpty && caseEntailsAux check 8 a' es F)
+      (ok, cache')
   let directHit := fun (t : IndexAtom) =>
     aSet.contains t || (t.cond.isNone && directGuard tags pickS aSet t.fact)
   let indexHit := fun (t : IndexAtom) =>
     let bucket := match t.fact with
-      | .guarded _ p tag _ => aGuardedByKey.get.getD (p, tag) []
+      | .guarded x p tag _ => aGuardedByKey.get.getD (p, tag, r x) []
       | _ => aByTag.get.getD t.fact.ctorTag []
     bucket.any (fun s => indexFollows M none s t)
   let guardBodyHit := fun (t : IndexAtom) =>
     t.cond.isNone && guardBodyFact M aUncondByTag t.fact
-  let gFollows := fun (t : IndexAtom) =>
-    t.cond.isNone && match t.fact with
-    | .guarded .. | .either .. | .linear .. =>
-      match t.fact.mapM (fun y => some (pickS y)) with
-      | some F => solveF F
-      | none => false
-    | .atIndex .. =>
-      match t.fact.mapM (fun y => some (pickS y)) with
-      | some F => checkAtIndex F || unsat.get
-      | none => false
-    | _ => false
-  cs.filter fun t => directHit t || indexHit t || guardBodyHit t ||
-    (match t.fact with | .linear .. | .every .. | .bound .. | .int .. => linearFollowsIn K.get M none a B.get t | _ => false) ||
-    gFollows t ||
-    spineFollows M none ls a t ||
-    (match t.fact with | .every .. => everyEntailed K.get M none a t | _ => false)
+  filterWithMemo (fun cache t =>
+    if directHit t || indexHit t || guardBodyHit t ||
+        (match t.fact with | .linear .. | .every .. | .bound .. | .int .. => linearFollowsIn K.get M none a B.get t | _ => false) then
+      (true, cache)
+    else
+      let (gf, cache') := gFollowsMemo pickS solveFMemo checkAtIndex unsat cache t
+      if gf || spineFollows M none ls a t ||
+          (match t.fact with | .every .. => everyEntailed K.get M none a t | _ => false) then
+        (true, cache')
+      else (false, cache')) {} cs
 
 theorem indicesFilter_sub {k : Knowledge} {cs : List IndexAtom} {useCases : Bool} {t : IndexAtom}
     (ht : t ∈ indicesFilter k cs useCases) : t ∈ cs := by
   unfold indicesFilter at ht
   split at ht
   · cases ht
-  · exact (List.mem_filter.mp ht).1
+  · exact filterWithMemo_sub ht
 
 theorem indicesFilter_holds {k : Knowledge} {cs : List IndexAtom} {useCases : Bool} {ρ : Env} {h : Heap}
     (hk : Holds k ε ρ h) : IndexHolds ε (indicesFilter k cs useCases) ρ h := by
   unfold indicesFilter
   split
   · intro _ h; cases h
-  · intro t ht hcond
-    have hpred := (List.mem_filter.mp ht).2
+  · dsimp only
     have ha := hk.2.2.2.2.2
     have hl := hk.2.2.1
     have hM : ∀ x, ∀ y ∈ HeapLinks.aliasesOf (HeapLinks.aliasesMap k.links) x, ρ y = ρ x :=
       fun _ _ hy => HeapLinks.aliasesOf_eq hl hy
     have htags := GuardTagTable.check_sound hk
     have hmap : PointClaims.mapEnv none ρ = ρ := rfl
-    rcases Bool.or_eq_true_iff.mp hpred with hpred | hev
-    case inr =>
-      cases htf : t.fact <;> rw [htf] at hev <;> simp at hev
-      rw [← htf]; exact hmap ▸ everyEntailed_sound hM (knownOf_holds ha) ha hcond hev
-    rcases Bool.or_eq_true_iff.mp hpred with hpred | hst
-    case inr => exact hmap ▸ spineFollows_sound hM hl hst ha
-    rcases Bool.or_eq_true_iff.mp hpred with hpred | hgf
-    case inr =>
-      have hr : ∀ x, ρ (HeapLinks.repOf (GuardTagTable.ofKnowledge k).rep x) = ρ x :=
-        HeapLinks.repOf_eq (HeapLinks.classes_one hl)
-      have hlt := liftTermMap_eq (ε := ε) hl hr (bridgeReads k.links).length
-      have hlg := liftGuardMap_eq hl hr (guardReads k.links).length
-      have hld := lowerGuardMap_eq hl hr (guardReads k.links).length
-      have ha' : IndexHolds ε (k.indices ++ releasePast k.indices) ρ h := fun b hb hc =>
-        (List.mem_append.mp hb).elim (fun hb => ha b hb hc) (fun hb => releasePast_holds ha b hb hc)
-      let r := HeapLinks.repOf (GuardTagTable.ofKnowledge k).rep
-      let lt := liftTermMap r (liftReadMap r (bridgeReads k.links)) (bridgeReads k.links).length
-      let lg := liftGuardMap r (liftReadMap r (guardReads k.links)) (guardReads k.links).length
-      let ld := lowerGuardMap (lowerReadMap r (guardReads k.links)) r (guardReads k.links).length
-      have hK' : (Linear.Known.build (bridgeFacts lt (linearRaw (k.indices ++ releasePast k.indices)))
-          (bridgeFacts lt (rangesRaw (k.indices ++ releasePast k.indices)))).Holds (termValuation ε ρ h) :=
-        Linear.Known.build_holds (bridgeFacts_holds hlt (linearRaw_holds ha')) (bridgeFacts_holds hlt (rangesRaw_holds ha'))
-      have hD' : ∀ t, (bridgedDefinedSet lt (k.indices ++ releasePast k.indices)).contains t = true → (termValue ε ρ h t).isSome :=
-        bridgedDefinedSet_sound hlt ha'
-      have hrawK : (if (k.indices ++ releasePast k.indices).length == k.indices.length then Thunk.mk (fun _ => knownOf k.indices) else Thunk.mk fun _ => knownOf (k.indices ++ releasePast k.indices)).get.Holds (termValuation ε ρ h) := by
-        split
-        · exact knownOf_holds ha
-        · exact knownOf_holds ha'
-      have hTag' : ∀ tag s, s ∈ (if (k.indices ++ releasePast k.indices).length == k.indices.length
+    have hr : ∀ x, ρ (HeapLinks.repOf (GuardTagTable.ofKnowledge k).rep x) = ρ x :=
+      HeapLinks.repOf_eq (HeapLinks.classes_one hl)
+    have hlt := liftTermMap_eq (ε := ε) hl hr (bridgeReads k.links).length
+    have hlg := liftGuardMap_eq hl hr (guardReads k.links).length
+    have hld := lowerGuardMap_eq hl hr (guardReads k.links).length
+    have ha' : IndexHolds ε (k.indices ++ releasePast k.indices) ρ h := fun b hb hc =>
+      (List.mem_append.mp hb).elim (fun hb => ha b hb hc) (fun hb => releasePast_holds ha b hb hc)
+    let r := HeapLinks.repOf (GuardTagTable.ofKnowledge k).rep
+    let lt := liftTermMap r (liftReadMap r (bridgeReads k.links)) (bridgeReads k.links).length
+    let lg := liftGuardMap r (liftReadMap r (guardReads k.links)) (guardReads k.links).length
+    let ld := lowerGuardMap (lowerReadMap r (guardReads k.links)) r (guardReads k.links).length
+    have hK' : (Linear.Known.build (bridgeFacts lt (linearRaw (k.indices ++ releasePast k.indices)))
+        (bridgeFacts lt (rangesRaw (k.indices ++ releasePast k.indices)))).Holds (termValuation ε ρ h) :=
+      Linear.Known.build_holds (bridgeFacts_holds hlt (linearRaw_holds ha')) (bridgeFacts_holds hlt (rangesRaw_holds ha'))
+    have hD' : ∀ t, (bridgedDefinedSet lt (k.indices ++ releasePast k.indices)).contains t = true → (termValue ε ρ h t).isSome :=
+      bridgedDefinedSet_sound hlt ha'
+    have hrawK : (if (k.indices ++ releasePast k.indices).length == k.indices.length then Thunk.mk (fun _ => knownOf k.indices) else Thunk.mk fun _ => knownOf (k.indices ++ releasePast k.indices)).get.Holds (termValuation ε ρ h) := by
+      split
+      · exact knownOf_holds ha
+      · exact knownOf_holds ha'
+    have hTag' : ∀ tag s, s ∈ (if (k.indices ++ releasePast k.indices).length == k.indices.length
+        then Thunk.mk fun _ => bucketBy (fun s => s.fact.ctorTag) (k.indices.filter fun s => s.cond.isNone)
+        else Thunk.mk fun _ => bucketBy (fun s => s.fact.ctorTag) ((k.indices ++ releasePast k.indices).filter fun s => s.cond.isNone)).get.getD tag [] →
+        s.fact.HoldsAt ε ρ h := by
+      intro tag s hs
+      split at hs
+      · have hs' := List.mem_filter.mp (bucketBy_mem hs)
+        have hnone : s.cond = none := Option.isNone_iff_eq_none.mp hs'.2
+        exact ha s hs'.1 fun c hc => by rw [hnone] at hc; cases hc
+      · have hs' := List.mem_filter.mp (bucketBy_mem hs)
+        have hnone : s.cond = none := Option.isNone_iff_eq_none.mp hs'.2
+        exact ha' s hs'.1 fun c hc => by rw [hnone] at hc; cases hc
+    let K'Thunk : Thunk (Linear.Known Term) := Thunk.mk fun _ =>
+      Linear.Known.build (bridgeFacts lt (linearRaw (k.indices ++ releasePast k.indices)))
+        (bridgeFacts lt (rangesRaw (k.indices ++ releasePast k.indices)))
+    let defSetThunk : Thunk (Std.HashSet Term) := Thunk.mk fun _ =>
+      bridgedDefinedSet lt (k.indices ++ releasePast k.indices)
+    let topCacheThunk : Thunk GuardLinearCache := Thunk.mk fun _ =>
+      GuardLinearCache.build lt lg K'Thunk defSetThunk (k.indices ++ releasePast k.indices)
+    let base0Fn : List IndexAtom → IndexFact → Bool :=
+      baseFollowsFast (HeapLinks.aliasesOf (HeapLinks.aliasesMap k.links)) k.links (k.indices ++ releasePast k.indices).length
+        (if (k.indices ++ releasePast k.indices).length == k.indices.length
           then Thunk.mk fun _ => bucketBy (fun s => s.fact.ctorTag) (k.indices.filter fun s => s.cond.isNone)
-          else Thunk.mk fun _ => bucketBy (fun s => s.fact.ctorTag) ((k.indices ++ releasePast k.indices).filter fun s => s.cond.isNone)).get.getD tag [] →
-          s.fact.HoldsAt ε ρ h := by
-        intro tag s hs
-        split at hs
-        · have hs' := List.mem_filter.mp (bucketBy_mem hs)
-          have hnone : s.cond = none := Option.isNone_iff_eq_none.mp hs'.2
-          exact ha s hs'.1 fun c hc => by rw [hnone] at hc; cases hc
-        · have hs' := List.mem_filter.mp (bucketBy_mem hs)
-          have hnone : s.cond = none := Option.isNone_iff_eq_none.mp hs'.2
-          exact ha' s hs'.1 fun c hc => by rw [hnone] at hc; cases hc
-      let K'Thunk : Thunk (Linear.Known Term) := Thunk.mk fun _ =>
-        Linear.Known.build (bridgeFacts lt (linearRaw (k.indices ++ releasePast k.indices)))
-          (bridgeFacts lt (rangesRaw (k.indices ++ releasePast k.indices)))
-      let defSetThunk : Thunk (Std.HashSet Term) := Thunk.mk fun _ =>
-        bridgedDefinedSet lt (k.indices ++ releasePast k.indices)
-      let topCacheThunk : Thunk GuardLinearCache := Thunk.mk fun _ =>
-        GuardLinearCache.build lt lg K'Thunk defSetThunk (k.indices ++ releasePast k.indices)
-      let base0Fn : List IndexAtom → IndexFact → Bool :=
-        baseFollowsFast (HeapLinks.aliasesOf (HeapLinks.aliasesMap k.links)) k.links (k.indices ++ releasePast k.indices).length
-          (if (k.indices ++ releasePast k.indices).length == k.indices.length
-            then Thunk.mk fun _ => bucketBy (fun s => s.fact.ctorTag) (k.indices.filter fun s => s.cond.isNone)
-            else Thunk.mk fun _ => bucketBy (fun s => s.fact.ctorTag) ((k.indices ++ releasePast k.indices).filter fun s => s.cond.isNone))
-          (if (k.indices ++ releasePast k.indices).length == k.indices.length then Thunk.mk (fun _ => knownOf k.indices) else Thunk.mk fun _ => knownOf (k.indices ++ releasePast k.indices))
-      let bK'Thunk : Thunk (Linear.Known Bound) := Thunk.mk fun _ =>
-        Linear.Known.build ((bridgeFacts lt (linearRaw (k.indices ++ releasePast k.indices))).map (renameFact Bound.free))
-          ((bridgeFacts lt (rangesRaw (k.indices ++ releasePast k.indices))).map (renameFact Bound.free))
-      let aRelThunk : Thunk (List IndexAtom) := Thunk.mk fun _ =>
-        (k.indices ++ releasePast k.indices) ++ releaseLinearEithers lt K'Thunk (k.indices ++ releasePast k.indices)
-      let KRelThunk : Thunk (Linear.Known Term) := Thunk.mk fun _ =>
-        extendBridgedKnown lt (k.indices ++ releasePast k.indices).length defSetThunk K'Thunk aRelThunk.get
-      let defRelThunk : Thunk (Std.HashSet Term) := Thunk.mk fun _ =>
-        bridgedDefinedSetExtend lt defSetThunk.get (aRelThunk.get.drop (k.indices ++ releasePast k.indices).length)
-      let bKRelThunk : Thunk (Linear.Known Bound) := Thunk.mk fun _ =>
-        extendBoundKnown lt (k.indices ++ releasePast k.indices).length bK'Thunk aRelThunk.get
-      let baseTopFn : List IndexAtom → IndexFact → Bool := fun as F =>
-        base0Fn as F ||
-        atIndexFollowsIn (HeapLinks.aliasesOf (HeapLinks.aliasesMap k.links)) k.links lt lg ld
-          (GuardTagTable.ofKnowledge k).check aRelThunk.get.length defRelThunk KRelThunk bKRelThunk base0Fn as F
-      have haRel : IndexHolds ε aRelThunk.get ρ h := fun b hb hc =>
-        (List.mem_append.mp hb).elim (fun hb => ha' b hb hc)
-          (fun hb => releaseLinearEithers_holds (K := K'Thunk) hlt hK' ha' b hb hc)
-      have hKRel : KRelThunk.get.Holds (termValuation ε ρ h) :=
-        extendBridgedKnown_holds (D0 := defSetThunk) (K0 := K'Thunk) hlt hD' hK' haRel
-      have hdefRel : ∀ t, defRelThunk.get.contains t = true → (termValue ε ρ h t).isSome :=
-        bridgedDefinedSetExtend_sound hlt hD' (fun b hmem hc => haRel b (List.mem_of_mem_drop hmem) hc)
-      have hbK' : ∀ (elemLs : List (Option Nat)) (i : Nat),
-          bK'Thunk.get.Holds (fun x => (boundValue ε ρ h elemLs i x).getD 0) := fun elemLs i =>
-        Linear.Known.build_holds
-          (fun G hG => by
-            obtain ⟨G0, hG0, rfl⟩ := List.mem_map.mp hG
-            exact (Linear.Fact.holds_mapVars (renameFact_mapVars Bound.free G0) fun x _ y hy => by
-              cases hy; rfl).mpr (bridgeFacts_holds hlt (linearRaw_holds ha') G0 hG0))
-          (fun G hG => by
-            obtain ⟨G0, hG0, rfl⟩ := List.mem_map.mp hG
-            exact (Linear.Fact.holds_mapVars (renameFact_mapVars Bound.free G0) fun x _ y hy => by
-              cases hy; rfl).mpr (bridgeFacts_holds hlt (rangesRaw_holds ha') G0 hG0))
-      have hbKRel : ∀ (elemLs : List (Option Nat)) (i : Nat),
-          bKRelThunk.get.Holds (fun x => (boundValue ε ρ h elemLs i x).getD 0) := fun elemLs i =>
-        extendBoundKnown_holds (bK0 := bK'Thunk) hlt (hbK' elemLs i) haRel
-      have hbase0 : ∀ as F, base0Fn as F = true → IndexHolds ε as ρ h → F.HoldsAt ε ρ h :=
-        fun _ _ hb ha0 => baseFollowsFast_sound hM hl hTag' hrawK hb ha0
-      have hbaseTop : ∀ as F, baseTopFn as F = true → IndexHolds ε as ρ h → F.HoldsAt ε ρ h := fun as F hb ha0 =>
-        (Bool.or_eq_true_iff.mp hb).elim
-          (fun h1 => hbase0 as F h1 ha0)
-          (fun h2 => atIndexFollowsIn_sound (D0 := defRelThunk) (K0 := KRelThunk) (bK0 := bKRelThunk)
-            hM hl hlt hlg hld htags hdefRel hKRel hbKRel hbase0 h2 ha0)
-      have checkAtIndex_sound : ∀ (F : IndexFact),
-          (guardEntailsIn lt lg ld (GuardTagTable.ofKnowledge k).check baseTopFn
-            (some topCacheThunk.get) aRelThunk.get F ||
-          (Thunk.mk fun _ => K'Thunk.get.entails (.le [] (-1)) || pastClash (k.indices ++ releasePast k.indices)).get) = true →
-          F.HoldsAt ε ρ h := by
-        intro F hok
-        rcases Bool.or_eq_true_iff.mp hok with htop | huns
-        · exact guardEntailsIn_sound hlt hlg hld htags hbaseTop F _ _
-            (fun c hc => by cases hc; exact GuardLinearCache.build_valid hlt hlg hK' hD' ha') htop haRel
-        · rcases Bool.or_eq_true_iff.mp huns with hle | hpc
-          · have bad := Linear.Known.entails_sound hK' hle
-            simp [Linear.Fact.Holds, Linear.Form.eval] at bad
-          · exact (pastClash_sound hpc ha').elim
-      have solveF_sound : ∀ (F : IndexFact),
-          (guardEntailsIn lt lg ld
-            (GuardTagTable.ofKnowledge k).check base0Fn
-            (some topCacheThunk.get)
-            (k.indices ++ releasePast k.indices) F ||
-          (Thunk.mk fun _ => K'Thunk.get.entails (.le [] (-1)) || pastClash (k.indices ++ releasePast k.indices)).get ||
-          (useCases &&
-            let all := (Thunk.mk fun _ => (k.indices ++ releasePast k.indices).filter fun x => x.cond.isNone && match x.fact with
-              | .either _ (.pastSafe _) => false
-              | .either _ _ => true
-              | _ => false).get
-            if all.isEmpty then false else
-            let fs := F.slots
-            let es := if fs.isEmpty then all else all.filter fun x => x.fact.slots.any fs.contains
-            !es.isEmpty && caseEntailsAux (fun as G =>
-              let cache : GuardLinearCache :=
-                if as.length == (k.indices ++ releasePast k.indices).length then topCacheThunk.get
-                else GuardLinearCache.mk
-                  (Thunk.mk fun _ => extendBridgedKnown lt (k.indices ++ releasePast k.indices).length defSetThunk K'Thunk as)
-                  (Thunk.mk fun _ => bridgedDefinedSetExtend lt defSetThunk.get (as.drop (k.indices ++ releasePast k.indices).length))
-                  none none
-              guardEntailsIn lt lg ld (GuardTagTable.ofKnowledge k).check base0Fn (some cache) as G)
-              8 (k.indices ++ releasePast k.indices) es F)) = true →
-          F.HoldsAt ε ρ h := by
-        intro F hok
-        rcases Bool.or_eq_true_iff.mp hok with hok | haux
-        · rcases Bool.or_eq_true_iff.mp hok with htop | huns
-          · exact guardEntailsIn_sound hlt hlg hld htags hbase0 F _ _
-              (fun c hc => by cases hc; exact GuardLinearCache.build_valid hlt hlg hK' hD' ha') htop ha'
-          · rcases Bool.or_eq_true_iff.mp huns with hle | hpc
-            · have bad := Linear.Known.entails_sound hK' hle
-              simp [Linear.Fact.Holds, Linear.Form.eval] at bad
-            · exact (pastClash_sound hpc ha').elim
-        · have haux := (Bool.and_eq_true_iff.mp haux).2
-          dsimp only at haux
-          split at haux
-          · cases haux
-          · refine caseEntailsAux_sound
-              (fun as G hG ha0 => guardEntailsIn_sound hlt hlg hld htags hbase0 G _ as (fun c hc => ?_) hG ha0)
-              8 _ _ F (fun _ h => by
-                split at h
-                · exact (List.mem_filter.mp h).1
-                · exact (List.mem_filter.mp (List.mem_filter.mp h).1).1) (Bool.and_eq_true_iff.mp haux).2 ha'
-            cases hc
+          else Thunk.mk fun _ => bucketBy (fun s => s.fact.ctorTag) ((k.indices ++ releasePast k.indices).filter fun s => s.cond.isNone))
+        (if (k.indices ++ releasePast k.indices).length == k.indices.length then Thunk.mk (fun _ => knownOf k.indices) else Thunk.mk fun _ => knownOf (k.indices ++ releasePast k.indices))
+    let bK'Thunk : Thunk (Linear.Known Bound) := Thunk.mk fun _ =>
+      Linear.Known.build ((bridgeFacts lt (linearRaw (k.indices ++ releasePast k.indices))).map (renameFact Bound.free))
+        ((bridgeFacts lt (rangesRaw (k.indices ++ releasePast k.indices))).map (renameFact Bound.free))
+    let aRelThunk : Thunk (List IndexAtom) := Thunk.mk fun _ =>
+      (k.indices ++ releasePast k.indices) ++ releaseLinearEithers lt K'Thunk (k.indices ++ releasePast k.indices)
+    let KRelThunk : Thunk (Linear.Known Term) := Thunk.mk fun _ =>
+      extendBridgedKnown lt (k.indices ++ releasePast k.indices).length defSetThunk K'Thunk aRelThunk.get
+    let defRelThunk : Thunk (Std.HashSet Term) := Thunk.mk fun _ =>
+      bridgedDefinedSetExtend lt defSetThunk.get (aRelThunk.get.drop (k.indices ++ releasePast k.indices).length)
+    let bKRelThunk : Thunk (Linear.Known Bound) := Thunk.mk fun _ =>
+      extendBoundKnown lt (k.indices ++ releasePast k.indices).length bK'Thunk aRelThunk.get
+    let baseTopFn : List IndexAtom → IndexFact → Bool := fun as F =>
+      base0Fn as F ||
+      atIndexFollowsIn (HeapLinks.aliasesOf (HeapLinks.aliasesMap k.links)) k.links lt lg ld
+        (GuardTagTable.ofKnowledge k).check aRelThunk.get.length defRelThunk KRelThunk bKRelThunk base0Fn as F
+    have haRel : IndexHolds ε aRelThunk.get ρ h := fun b hb hc =>
+      (List.mem_append.mp hb).elim (fun hb => ha' b hb hc)
+        (fun hb => releaseLinearEithers_holds (K := K'Thunk) hlt hK' ha' b hb hc)
+    have hKRel : KRelThunk.get.Holds (termValuation ε ρ h) :=
+      extendBridgedKnown_holds (D0 := defSetThunk) (K0 := K'Thunk) hlt hD' hK' haRel
+    have hdefRel : ∀ t, defRelThunk.get.contains t = true → (termValue ε ρ h t).isSome :=
+      bridgedDefinedSetExtend_sound hlt hD' (fun b hmem hc => haRel b (List.mem_of_mem_drop hmem) hc)
+    have hbK' : ∀ (elemLs : List (Option Nat)) (i : Nat),
+        bK'Thunk.get.Holds (fun x => (boundValue ε ρ h elemLs i x).getD 0) := fun elemLs i =>
+      Linear.Known.build_holds
+        (fun G hG => by
+          obtain ⟨G0, hG0, rfl⟩ := List.mem_map.mp hG
+          exact (Linear.Fact.holds_mapVars (renameFact_mapVars Bound.free G0) fun x _ y hy => by
+            cases hy; rfl).mpr (bridgeFacts_holds hlt (linearRaw_holds ha') G0 hG0))
+        (fun G hG => by
+          obtain ⟨G0, hG0, rfl⟩ := List.mem_map.mp hG
+          exact (Linear.Fact.holds_mapVars (renameFact_mapVars Bound.free G0) fun x _ y hy => by
+            cases hy; rfl).mpr (bridgeFacts_holds hlt (rangesRaw_holds ha') G0 hG0))
+    have hbKRel : ∀ (elemLs : List (Option Nat)) (i : Nat),
+        bKRelThunk.get.Holds (fun x => (boundValue ε ρ h elemLs i x).getD 0) := fun elemLs i =>
+      extendBoundKnown_holds (bK0 := bK'Thunk) hlt (hbK' elemLs i) haRel
+    have hbase0 : ∀ as F, base0Fn as F = true → IndexHolds ε as ρ h → F.HoldsAt ε ρ h :=
+      fun _ _ hb ha0 => baseFollowsFast_sound hM hl hTag' hrawK hb ha0
+    have hbaseTop : ∀ as F, baseTopFn as F = true → IndexHolds ε as ρ h → F.HoldsAt ε ρ h := fun as F hb ha0 =>
+      (Bool.or_eq_true_iff.mp hb).elim
+        (fun h1 => hbase0 as F h1 ha0)
+        (fun h2 => atIndexFollowsIn_sound (D0 := defRelThunk) (K0 := KRelThunk) (bK0 := bKRelThunk)
+          hM hl hlt hlg hld htags hdefRel hKRel hbKRel hbase0 h2 ha0)
+    have checkAtIndex_sound : ∀ (F : IndexFact),
+        (guardEntailsIn lt lg ld (GuardTagTable.ofKnowledge k).check baseTopFn
+          (some topCacheThunk.get) aRelThunk.get F ||
+        (Thunk.mk fun _ => K'Thunk.get.entails (.le [] (-1)) || pastClash (k.indices ++ releasePast k.indices)).get) = true →
+        F.HoldsAt ε ρ h := by
+      intro F hok
+      rcases Bool.or_eq_true_iff.mp hok with htop | huns
+      · exact guardEntailsIn_sound hlt hlg hld htags hbaseTop F _ _
+          (fun c hc => by cases hc; exact GuardLinearCache.build_valid hlt hlg hK' hD' ha') htop haRel
+      · rcases Bool.or_eq_true_iff.mp huns with hle | hpc
+        · have bad := Linear.Known.entails_sound hK' hle
+          simp [Linear.Fact.Holds, Linear.Form.eval] at bad
+        · exact (pastClash_sound hpc ha').elim
+    have htop_sound : ∀ (F : IndexFact),
+        guardEntailsIn lt lg ld (GuardTagTable.ofKnowledge k).check base0Fn
+          (some topCacheThunk.get) (k.indices ++ releasePast k.indices) F = true →
+        F.HoldsAt ε ρ h := fun F htop =>
+      guardEntailsIn_sound hlt hlg hld htags hbase0 F _ _
+        (fun c hc => by cases hc; exact GuardLinearCache.build_valid hlt hlg hK' hD' ha') htop ha'
+    have hrest_sound : ∀ (F : IndexFact),
+        ((Thunk.mk fun _ => K'Thunk.get.entails (.le [] (-1)) || pastClash (k.indices ++ releasePast k.indices)).get ||
+        (useCases &&
+          let all := (Thunk.mk fun _ => (k.indices ++ releasePast k.indices).filter fun x => x.cond.isNone && match x.fact with
+            | .either _ (.pastSafe _) => false
+            | .either A B => !(Std.HashSet.ofList k.indices).contains { fact := A } && !(Std.HashSet.ofList k.indices).contains { fact := B }
+            | _ => false).get
+          if all.isEmpty then false else
+          let fs := F.slots
+          let es := if fs.isEmpty then all else all.filter fun x => x.fact.slots.any fs.contains
+          !es.isEmpty && caseEntailsAux (fun as G =>
+            let cache : GuardLinearCache :=
+              if as.length == (k.indices ++ releasePast k.indices).length then topCacheThunk.get
+              else GuardLinearCache.mk
+                (Thunk.mk fun _ => extendBridgedKnown lt (k.indices ++ releasePast k.indices).length defSetThunk K'Thunk as)
+                (Thunk.mk fun _ => bridgedDefinedSetExtend lt defSetThunk.get (as.drop (k.indices ++ releasePast k.indices).length))
+                none none
+            guardEntailsIn lt lg ld (GuardTagTable.ofKnowledge k).check base0Fn (some cache) as G)
+            8 (k.indices ++ releasePast k.indices) es F)) = true →
+        F.HoldsAt ε ρ h := by
+      intro F hok
+      rcases Bool.or_eq_true_iff.mp hok with huns | haux
+      · rcases Bool.or_eq_true_iff.mp huns with hle | hpc
+        · have bad := Linear.Known.entails_sound hK' hle
+          simp [Linear.Fact.Holds, Linear.Form.eval] at bad
+        · exact (pastClash_sound hpc ha').elim
+      · have haux := (Bool.and_eq_true_iff.mp haux).2
+        dsimp only at haux
+        split at haux
+        · cases haux
+        · refine caseEntailsAux_sound
+            (fun as G hG ha0 => guardEntailsIn_sound hlt hlg hld htags hbase0 G _ as (fun c hc => ?_) hG ha0)
+            8 _ _ F (fun _ h => by
+              split at h
+              · exact (List.mem_filter.mp h).1
+              · exact (List.mem_filter.mp (List.mem_filter.mp h).1).1) (Bool.and_eq_true_iff.mp haux).2 ha'
+          cases hc
+          split
+          · exact GuardLinearCache.build_valid hlt hlg hK' hD' ha'
+          · have hdrop : IndexHolds ε (as.drop (k.indices ++ releasePast k.indices).length) ρ h :=
+              fun b hmem hc' => ha0 b (List.mem_of_mem_drop hmem) hc'
+            exact ⟨extendBridgedKnown_holds hlt hD' hK' ha0, bridgedDefinedSetExtend_sound hlt hD' hdrop,
+              fun _ h => by simp at h, fun _ h => by simp at h⟩
+    let Pcache : Std.HashMap IndexFact Bool → Prop := fun cache =>
+      ∀ G, cache[G]? = some true →
+        guardEntailsIn lt lg ld (GuardTagTable.ofKnowledge k).check base0Fn
+          (some topCacheThunk.get) (k.indices ++ releasePast k.indices) G = true
+    refine filterWithMemo_holds (P := Pcache)
+      (Q := fun t => (∀ b, t.cond = some b → tagHolds .truthy (ρ b) = !t.negated) → t.fact.HoldsAt ε ρ h)
+      ?_ (fun G hG => by simp at hG)
+    intro cache t hcache
+    have houter : ∀ (cFast : Bool) (elseBranch : Bool × Std.HashMap IndexFact Bool),
+        (cFast = true → (∀ b, t.cond = some b → tagHolds .truthy (ρ b) = !t.negated) → t.fact.HoldsAt ε ρ h) →
+        ((elseBranch.1 = true → (∀ b, t.cond = some b → tagHolds .truthy (ρ b) = !t.negated) → t.fact.HoldsAt ε ρ h) ∧
+          Pcache elseBranch.2) →
+        let res := if cFast then (true, cache) else elseBranch
+        (res.1 = true → (∀ b, t.cond = some b → tagHolds .truthy (ρ b) = !t.negated) → t.fact.HoldsAt ε ρ h) ∧
+        Pcache res.2 := by
+      intro cFast eb hf heb
+      cases cFast
+      · simpa only [Bool.false_eq_true, ↓reduceIte] using heb
+      · exact ⟨fun _ hcond => hf rfl hcond, hcache⟩
+    refine houter _ _ (fun hfast hcond => ?_) ?_
+    · rcases Bool.or_eq_true_iff.mp hfast with hfast | hlin
+      case inr =>
+        cases htf : t.fact <;> rw [htf] at hlin <;> simp at hlin
+        all_goals rw [← htf]; exact hmap ▸ linearFollowsIn_sound (knownOf_holds ha) hM (fun _ hc => bridgeOf_eq hl hc) hlin ha hcond
+      rcases Bool.or_eq_true_iff.mp hfast with hfast | hgb
+      case inr =>
+        simp only [Bool.and_eq_true] at hgb
+        exact guardBodyFact_sound hM ha hgb.2
+      rcases Bool.or_eq_true_iff.mp hfast with hdh | hih
+      case inl =>
+        rcases Bool.or_eq_true_iff.mp hdh with hmem | hth
+        · exact ha t (List.contains_iff_mem.mp ((Std.HashSet.mem_ofList).mp (Std.HashSet.contains_iff_mem.mp hmem))) hcond
+        · simp only [Bool.and_eq_true] at hth
+          exact directGuard_sound htags (fun s => pick_eq hM s) ha hth.2
+      have hmemA : ∃ s ∈ k.indices, indexFollows (HeapLinks.aliasesOf (HeapLinks.aliasesMap k.links)) none s t = true := by
+        cases htf : t.fact with
+        | guarded _ p tag _ =>
+          rw [htf] at hih; dsimp only at hih
+          obtain ⟨s, hs, hf⟩ := List.any_eq_true.mp hih
+          exact ⟨s, (List.mem_filter.mp (bucketBy_mem hs)).1, hf⟩
+        | _ =>
+          rw [htf] at hih; dsimp only at hih
+          obtain ⟨s, hs, hf⟩ := List.any_eq_true.mp hih
+          exact ⟨s, bucketBy_mem hs, hf⟩
+      obtain ⟨s, hs, hf⟩ := hmemA
+      simp only [indexFollows, Bool.and_eq_true] at hf
+      obtain ⟨hfact, hcd⟩ := hf
+      exact hmap ▸ factFollows_sound hM hfact (ha s hs (condFollows_cond hM hcd hcond))
+    · have hgfStep : ∀ {pickS solveFMemo checkAtIndex unsat},
+          (∀ s, ρ (pickS s) = ρ s) →
+          (∀ c F, Pcache c → ((solveFMemo c F).1 = true → F.HoldsAt ε ρ h) ∧ Pcache (solveFMemo c F).2) →
+          (∀ F, (checkAtIndex F || unsat.get) = true → F.HoldsAt ε ρ h) →
+          ((gFollowsMemo pickS solveFMemo checkAtIndex unsat cache t).1 = true → t.fact.HoldsAt ε ρ h) ∧
+          Pcache (gFollowsMemo pickS solveFMemo checkAtIndex unsat cache t).2 := by
+        intro pickS solveFMemo checkAtIndex unsat hpick hsolve hcat
+        unfold gFollowsMemo
+        split
+        · exact ⟨(fun h => by cases h), hcache⟩
+        · cases htf : t.fact with
+          | guarded _ _ _ _ | either _ _ | linear _ =>
+            dsimp only
             split
-            · exact GuardLinearCache.build_valid hlt hlg hK' hD' ha'
-            · have hdrop : IndexHolds ε (as.drop (k.indices ++ releasePast k.indices).length) ρ h :=
-                fun b hmem hc' => ha0 b (List.mem_of_mem_drop hmem) hc'
-              exact ⟨extendBridgedKnown_holds hlt hD' hK' ha0, bridgedDefinedSetExtend_sound hlt hD' hdrop,
-                fun _ h => by simp at h, fun _ h => by simp at h⟩
-      simp only [Bool.and_eq_true] at hgf
-      obtain ⟨-, hgf⟩ := hgf
-      cases htf : t.fact with
-      | guarded _ _ _ _ | either _ _ | linear _ =>
-        rw [htf] at hgf; dsimp only at hgf
-        split at hgf
-        · rename_i F hF
-          exact (IndexFact.holdsAt_mapM hF fun s _ y hy => by cases hy; exact pick_eq hM s).mp (solveF_sound F hgf)
-        · cases hgf
-      | atIndex _ _ _ _ _ =>
-        rw [htf] at hgf; dsimp only at hgf
-        split at hgf
-        · rename_i F hF
-          exact (IndexFact.holdsAt_mapM hF fun s _ y hy => by cases hy; exact pick_eq hM s).mp (checkAtIndex_sound F hgf)
-        · cases hgf
-      | _ => rw [htf] at hgf; cases hgf
-    rcases Bool.or_eq_true_iff.mp hpred with hpred | hlin
-    case inr =>
-      cases htf : t.fact <;> rw [htf] at hlin <;> simp at hlin
-      all_goals rw [← htf]; exact hmap ▸ linearFollowsIn_sound (knownOf_holds ha) hM (fun _ hc => bridgeOf_eq hl hc) hlin ha hcond
-    rcases Bool.or_eq_true_iff.mp hpred with hpred | hgb
-    case inr =>
-      simp only [Bool.and_eq_true] at hgb
-      exact guardBodyFact_sound hM ha hgb.2
-    rcases Bool.or_eq_true_iff.mp hpred with hdh | hih
-    case inl =>
-      rcases Bool.or_eq_true_iff.mp hdh with hmem | hth
-      · exact ha t (List.contains_iff_mem.mp ((Std.HashSet.mem_ofList).mp (Std.HashSet.contains_iff_mem.mp hmem))) hcond
-      · simp only [Bool.and_eq_true] at hth
-        exact directGuard_sound htags (fun s => pick_eq hM s) ha hth.2
-    have hmemA : ∃ s ∈ k.indices, indexFollows (HeapLinks.aliasesOf (HeapLinks.aliasesMap k.links)) none s t = true := by
-      dsimp only at hih
-      cases htf : t.fact with
-      | guarded _ p tag _ =>
-        rw [htf] at hih; dsimp only at hih
-        obtain ⟨s, hs, hf⟩ := List.any_eq_true.mp hih
-        exact ⟨s, (List.mem_filter.mp (bucketBy_mem hs)).1, hf⟩
-      | _ =>
-        rw [htf] at hih; dsimp only at hih
-        obtain ⟨s, hs, hf⟩ := List.any_eq_true.mp hih
-        exact ⟨s, bucketBy_mem hs, hf⟩
-    obtain ⟨s, hs, hf⟩ := hmemA
-    simp only [indexFollows, Bool.and_eq_true] at hf
-    obtain ⟨hfact, hcd⟩ := hf
-    exact hmap ▸ factFollows_sound hM hfact (ha s hs (condFollows_cond hM hcd hcond))
+            · rename_i F hF
+              have ⟨hs, hc'⟩ := hsolve cache F hcache
+              exact ⟨fun hok => (IndexFact.holdsAt_mapM hF (fun s _ y hy => by cases hy; exact hpick s)).mp (hs hok), hc'⟩
+            · exact ⟨(fun h => by cases h), hcache⟩
+          | atIndex _ _ _ _ _ =>
+            dsimp only
+            split
+            · rename_i F hF
+              exact ⟨fun hok => (IndexFact.holdsAt_mapM hF (fun s _ y hy => by cases hy; exact hpick s)).mp (hcat F hok), hcache⟩
+            · exact ⟨(fun h => by cases h), hcache⟩
+          | _ => exact ⟨(fun h => by cases h), hcache⟩
+      have hsolve : ∀ c F, Pcache c →
+          let (topOk, cache') := checkTopMemo lt lg ld (GuardTagTable.ofKnowledge k).check base0Fn topCacheThunk (k.indices ++ releasePast k.indices) c F
+          let res := if topOk then (true, cache') else
+            ((Thunk.mk fun _ => K'Thunk.get.entails (.le [] (-1)) || pastClash (k.indices ++ releasePast k.indices)).get ||
+              (useCases &&
+                let all := (Thunk.mk fun _ => (k.indices ++ releasePast k.indices).filter fun x => x.cond.isNone && match x.fact with
+                  | .either _ (.pastSafe _) => false
+                  | .either A B => !(Std.HashSet.ofList k.indices).contains { fact := A } && !(Std.HashSet.ofList k.indices).contains { fact := B }
+                  | _ => false).get
+                if all.isEmpty then false else
+                let fs := F.slots
+                let es := if fs.isEmpty then all else all.filter fun x => x.fact.slots.any fs.contains
+                !es.isEmpty && caseEntailsAux (fun as G =>
+                  let cache : GuardLinearCache :=
+                    if as.length == (k.indices ++ releasePast k.indices).length then topCacheThunk.get
+                    else GuardLinearCache.mk
+                      (Thunk.mk fun _ => extendBridgedKnown lt (k.indices ++ releasePast k.indices).length defSetThunk K'Thunk as)
+                      (Thunk.mk fun _ => bridgedDefinedSetExtend lt defSetThunk.get (as.drop (k.indices ++ releasePast k.indices).length))
+                      none none
+                  guardEntailsIn lt lg ld (GuardTagTable.ofKnowledge k).check base0Fn (some cache) as G)
+                  8 (k.indices ++ releasePast k.indices) es F), cache')
+          (res.1 = true → F.HoldsAt ε ρ h) ∧ Pcache res.2 := by
+        intro c F hc
+        have ⟨hct, hc'⟩ := checkTopMemo_sound lt lg ld (GuardTagTable.ofKnowledge k).check base0Fn
+          topCacheThunk (k.indices ++ releasePast k.indices) F c hc
+        have hstep : ∀ (p : Bool × Std.HashMap IndexFact Bool) (rest : Bool),
+            (p.1 = true → F.HoldsAt ε ρ h) → Pcache p.2 → (rest = true → F.HoldsAt ε ρ h) →
+            let res := if p.1 then (true, p.2) else (rest, p.2)
+            (res.1 = true → F.HoldsAt ε ρ h) ∧ Pcache res.2 := by
+          intro ⟨ok, c'⟩ rest h1 h2 h3
+          cases ok
+          · exact ⟨h3, h2⟩
+          · exact ⟨fun _ => h1 rfl, h2⟩
+        exact hstep _ _ (fun htop => htop_sound F (hct htop)) hc' (fun hok => hrest_sound F hok)
+      have htailStep : ∀ (p : Bool × Std.HashMap IndexFact Bool) (b1 b2 : Bool),
+          ((p.1 = true → t.fact.HoldsAt ε ρ h) ∧ Pcache p.2) →
+          (b1 = true → t.fact.HoldsAt ε ρ h) →
+          (b2 = true → (∀ b, t.cond = some b → tagHolds .truthy (ρ b) = !t.negated) → t.fact.HoldsAt ε ρ h) →
+          let res := if p.1 || b1 || b2 then (true, p.2) else (false, p.2)
+          (res.1 = true → (∀ b, t.cond = some b → tagHolds .truthy (ρ b) = !t.negated) → t.fact.HoldsAt ε ρ h) ∧
+          Pcache res.2 := by
+        intro ⟨gf, c'⟩ b1 b2 ⟨hgf, hc⟩ hb1 hb2
+        by_cases hcond0 : (gf || b1 || b2) = true
+        · simp only [hcond0, ite_true]
+          refine ⟨fun _ hcond => ?_, hc⟩
+          rcases Bool.or_eq_true_iff.mp hcond0 with h12 | h2
+          · rcases Bool.or_eq_true_iff.mp h12 with hgf' | h1
+            · exact hgf hgf'
+            · exact hb1 h1
+          · exact hb2 h2 hcond
+        · simp only [hcond0]
+          exact ⟨(fun hf => by cases hf), hc⟩
+      exact htailStep _ _ _ (hgfStep (fun s => pick_eq hM s) hsolve checkAtIndex_sound)
+        (fun hst => hmap ▸ spineFollows_sound hM hl hst ha)
+        (fun hev hcond => by
+          cases htf : t.fact <;> rw [htf] at hev <;> simp at hev
+          rw [← htf]; exact hmap ▸ everyEntailed_sound hM (knownOf_holds ha) ha hcond hev)
 
 theorem indicesCheckBy_sound {M : Nat → List Nat} {ls : HeapLinks.Links} {a b : List IndexAtom} {m ρ h}
     (hM : ∀ x, ∀ y ∈ M x, ρ y = ρ x) (hl : HeapLinks.Holds ls ρ h) (hc : indicesCheckBy M ls a b m = true)
@@ -11125,18 +11431,23 @@ def refuteGuardedBodies (as : List IndexAtom) : List IndexAtom :=
       | .guarded _ _ _ B => !impossibleFact B && mayRefuteByLinear B
       | _ => false) then []
   else
-    let (fs, ts) := linearFactAndTermSets as
-    if fs.isEmpty then []
+    let already : Std.HashSet (Nat × List String × GuardTag) :=
+      as.foldl (fun acc a => match a with
+        | ⟨.guarded s p g B, none, _⟩ => if impossibleFact B then acc.insert (s, p, g) else acc
+        | _ => acc) {}
+    if !as.any (fun a => match a with
+        | ⟨.guarded s p g B, none, _⟩ => !impossibleFact B && mayRefuteByLinear B && !already.contains (s, p, g)
+        | _ => false) then []
     else
-      if !as.any (fun a => match a with
-          | ⟨.guarded _ _ _ B, none, _⟩ => !impossibleFact B && candidateLinearBody fs ts B
-          | _ => false) then []
+      let (fs, ts) := linearFactAndTermSets as
+      if fs.isEmpty then []
       else
-        let already : Std.HashSet (Nat × List String × GuardTag) :=
-          as.foldl (fun acc a => match a with
-            | ⟨.guarded s p g B, none, _⟩ => if impossibleFact B then acc.insert (s, p, g) else acc
-            | _ => acc) {}
-        refuteGuardedWithBridge id (Linear.Known.build (linearRaw as) []) already as
+        if !as.any (fun a => match a with
+            | ⟨.guarded s p g B, none, _⟩ =>
+              !impossibleFact B && !already.contains (s, p, g) && candidateLinearBody fs ts B
+            | _ => false) then []
+        else
+          refuteGuardedWithBridge id (Linear.Known.build (linearRaw as) []) already as
 
 theorem refuteGuardedBodies_holds {as : List IndexAtom} {ρ : Env} {h : Heap}
     (ha : IndexHolds ε as ρ h) :
@@ -11149,8 +11460,10 @@ theorem refuteGuardedBodies_holds {as : List IndexAtom} {ρ : Env} {h : Heap}
     · exact indexHolds_nil ρ h
     · split
       · exact indexHolds_nil ρ h
-      · exact refuteGuardedWithBridge_holds (fun _ => rfl)
-          (Linear.Known.build_holds (linearRaw_holds ha) (by simp)) ha
+      · split
+        · exact indexHolds_nil ρ h
+        · exact refuteGuardedWithBridge_holds (fun _ => rfl)
+            (Linear.Known.build_holds (linearRaw_holds ha) (by simp)) ha
 
 /-- An alternative whose other arm contradicts the prepared linear facts `K`. -/
 def releaseEitherIn (K : Linear.Known Term) (a : IndexAtom) : List IndexAtom :=
@@ -11713,14 +12026,111 @@ theorem contradictsInOracle_sound {O : TypeOracle} {K : Linear.Known Term} {ρ :
   | .elemSpineApart _ _ _ _, hc, _ | .bufferApart _ _ _ _, hc, _ | .same _ _, hc, _ => by
     simp [contradictsInOracle] at hc
 
+/-- Whether a single linear fact is contradicted by `K` (its negation is
+entailed by `K`), avoiding empty-goal all-variable elimination. -/
+def contradictsFact (K : Linear.Known Term) : Linear.Fact Term → Bool
+  | .le form d => K.entails (.le (form.map fun (t, c) => (t, -c)) (-d - 1))
+  | .ne form d =>
+    K.entails (.le form d) && K.entails (.le (form.map fun (t, c) => (t, -c)) (-d))
+
+private theorem contradictsFact_sound {K : Linear.Known Term} {L : Linear.Fact Term} {v : Term → Int}
+    (hK : K.Holds v) (hc : contradictsFact K L = true) (hL : L.Holds v) : False := by
+  cases L with
+  | le form d =>
+    have hneg := Linear.Known.entails_sound hK hc
+    simp only [Linear.Fact.Holds, eval_negForm] at hneg
+    have hpos : Linear.Form.eval v form ≤ d := hL
+    omega
+  | ne form d =>
+    obtain ⟨h1, h2⟩ := Bool.and_eq_true_iff.mp hc
+    have hle1 : Linear.Form.eval v form ≤ d := Linear.Known.entails_sound hK h1
+    have hle2 := Linear.Known.entails_sound hK h2
+    simp only [Linear.Fact.Holds, eval_negForm] at hle2
+    have hne : Linear.Form.eval v form ≠ d := hL
+    omega
+
+/-- Mark every variable in `K`'s connected component of `seeds` in `dirty`. -/
+def addReachVars (K : Linear.Known Term) (seeds : List Term) (dirty : Std.HashSet Term) : Std.HashSet Term := Id.run do
+  let mut seen := dirty
+  let mut queue : List Term := []
+  for t in seeds do
+    if !seen.contains t then
+      seen := seen.insert t
+      queue := t :: queue
+  let mut seenFacts : Std.HashSet Nat := {}
+  while !queue.isEmpty do
+    match queue with
+    | [] => break
+    | t :: rest =>
+      queue := rest
+      for fi in K.byVar.getD t #[] do
+        if !seenFacts.contains fi then
+          seenFacts := seenFacts.insert fi
+          if let some F := K.facts[fi]? then
+            for u in F.vars do
+              if !seen.contains u then
+                seen := seen.insert u
+                queue := u :: queue
+  return seen
+
+/-- Incrementally add linear arms to `acc`, checking `contradictsFact acc L`
+only when `L` connects to a previously added arm's component in `acc` and all
+its variables appear in `acc`. -/
+def armsContradictGo (acc : Linear.Known Term) (dirty : Std.HashSet Term) :
+    List (Linear.Fact Term) → Bool
+  | [] => false
+  | L :: rest =>
+    let vs := L.vars
+    let check := vs.isEmpty || (vs.any dirty.contains && vs.all acc.byVar.contains)
+    if check && contradictsFact acc L then true
+    else if rest.isEmpty then false
+    else
+      let acc' := acc.add L
+      let dirty' := addReachVars acc' vs dirty
+      armsContradictGo acc' dirty' rest
+
+private theorem armsContradictGo_sound {acc : Linear.Known Term} {dirty : Std.HashSet Term}
+    {arms : List (Linear.Fact Term)} {v : Term → Int}
+    (hacc : acc.Holds v) (hc : armsContradictGo acc dirty arms = true)
+    (ha : ∀ L ∈ arms, L.Holds v) : False := by
+  induction arms generalizing acc dirty with
+  | nil => simp [armsContradictGo] at hc
+  | cons L rest ih =>
+    unfold armsContradictGo at hc
+    dsimp only at hc
+    split at hc
+    · rename_i hhit
+      exact contradictsFact_sound hacc (Bool.and_eq_true_iff.mp hhit).2 (ha L List.mem_cons_self)
+    · split at hc
+      · cases hc
+      · refine ih (fun F hF => ?_) hc (fun M hM => ha M (List.mem_cons_of_mem _ hM))
+        rcases Linear.Known.mem_add hF with hF | hEq
+        · exact hacc F hF
+        · exact hEq ▸ ha L List.mem_cons_self
+
 /-- Whether a conjunction of two or more linear arms contradicts `K`, checked
-over the facts of `K` connected to the arms' variables. -/
+incrementally via non-empty negated goals over connected arm components. -/
 def armsContradict (K : Linear.Known Term) (arms : List (Linear.Fact Term)) : Bool :=
   match arms with
   | [] | [_] => false
   | _ =>
-    let near := Linear.relevantTo K.facts.toList (arms.flatMap Linear.Fact.vars)
-    Linear.entails (near ++ arms) (.le [] (-1))
+    let (les, nes) := arms.partition fun | .le _ _ => true | .ne _ _ => false
+    match les ++ nes with
+    | [] | [_] => false
+    | [L0, L1] =>
+      let vs0 := L0.vars
+      let vs1 := L1.vars
+      let acc0 := K.add L0
+      let directHit := vs1.isEmpty || (vs1.any vs0.contains && vs1.all acc0.byVar.contains)
+      if directHit then contradictsFact acc0 L1
+      else if !vs1.all acc0.byVar.contains then false
+      else
+        let dirty0 := addReachVars acc0 vs0 {}
+        vs1.any dirty0.contains && contradictsFact acc0 L1
+    | L0 :: rest =>
+      let acc0 := K.add L0
+      let dirty0 := addReachVars acc0 L0.vars {}
+      armsContradictGo acc0 dirty0 rest
 
 theorem armsContradict_sound {K : Linear.Known Term} {arms : List (Linear.Fact Term)} {v : Term → Int}
     (hK : K.Holds v) (hc : armsContradict K arms = true) (ha : ∀ L ∈ arms, L.Holds v) : False := by
@@ -11730,13 +12140,38 @@ theorem armsContradict_sound {K : Linear.Known Term} {arms : List (Linear.Fact T
     cases rest with
     | nil => simp [armsContradict] at hc
     | cons b more =>
-      simp only [armsContradict] at hc
-      have hbot := Linear.entails_sound hc (v := v) (fun F hF => by
-        rcases List.mem_append.mp hF with hF | hF
-        · exact hK F (Array.mem_toList_iff.mp (Linear.relevantTo_mem hF))
-        · exact ha F hF)
-      simp only [Linear.Fact.Holds, Linear.Form.eval] at hbot
-      omega
+      unfold armsContradict at hc
+      dsimp only at hc
+      have hpart : ∀ L ∈ (List.partition (fun | .le _ _ => true | .ne _ _ => false) (a :: b :: more)).1 ++
+          (List.partition (fun | .le _ _ => true | .ne _ _ => false) (a :: b :: more)).2, L.Holds v := by
+        intro L hL
+        rw [List.partition_eq_filter_filter] at hL
+        rcases List.mem_append.mp hL with h1 | h2
+        · exact ha L (List.mem_filter.mp h1).1
+        · exact ha L (List.mem_filter.mp h2).1
+      cases hord : (List.partition (fun | .le _ _ => true | .ne _ _ => false) (a :: b :: more)).1 ++
+          (List.partition (fun | .le _ _ => true | .ne _ _ => false) (a :: b :: more)).2 with
+      | nil => rw [hord] at hc; cases hc
+      | cons L0 rest' =>
+        rw [hord] at hc hpart
+        have hacc0 : (K.add L0).Holds v := fun F hF => by
+          rcases Linear.Known.mem_add hF with hF | hEq
+          · exact hK F hF
+          · exact hEq ▸ hpart L0 List.mem_cons_self
+        cases rest' with
+        | nil => cases hc
+        | cons L1 more' =>
+          cases more' with
+          | nil =>
+            dsimp only at hc
+            split at hc
+            · exact contradictsFact_sound hacc0 hc (hpart L1 (List.mem_cons_of_mem _ List.mem_cons_self))
+            · split at hc
+              · cases hc
+              · exact contradictsFact_sound hacc0 (Bool.and_eq_true_iff.mp hc).2
+                  (hpart L1 (List.mem_cons_of_mem _ List.mem_cons_self))
+          | cons L2 tail' =>
+            exact armsContradictGo_sound hacc0 hc (fun M hM => hpart M (List.mem_cons_of_mem _ hM))
 
 /-- Whether a single-variable linear fact on bare slot `s` holds when `s` has value `val`. -/
 def singleVarHolds (s : Nat) (val : Int) : Linear.Fact Term → Bool
@@ -11901,41 +12336,107 @@ private theorem releaseByContra_holds {contra : List IndexFact} {as eithers : Li
             · cases hm
         | _ => simp at hm
 
+def releaseGroupedGo (refutes : List (Linear.Fact Term) → Bool)
+    (skipSet : Std.HashSet IndexFact)
+    (byTarget : Std.HashMap IndexFact (List (IndexFact × Linear.Fact Term))) :
+    List IndexFact → Std.HashMap (List (Linear.Fact Term)) Bool → List IndexAtom → List IndexAtom
+  | [], _, acc => acc
+  | P :: rest, cache, acc =>
+    if skipSet.contains P then releaseGroupedGo refutes skipSet byTarget rest cache acc
+    else
+      let raw := (byTarget.getD P []).filterMap fun (Q, L) => if Q == P then some L else none
+      let arms := dedupNew {} raw
+      match cache[arms]? with
+      | some true => releaseGroupedGo refutes skipSet byTarget rest cache ({ fact := P } :: acc)
+      | some false => releaseGroupedGo refutes skipSet byTarget rest cache acc
+      | none =>
+        let r := refutes arms
+        let cache' := cache.insert arms r
+        releaseGroupedGo refutes skipSet byTarget rest cache' (if r then { fact := P } :: acc else acc)
+
+private theorem releaseGroupedGo_holds {refutes : List (Linear.Fact Term) → Bool}
+    {skipSet : Std.HashSet IndexFact}
+    {byTarget : Std.HashMap IndexFact (List (IndexFact × Linear.Fact Term))}
+    {as eithers : List IndexAtom} {ρ : Env} {h : Heap}
+    (href : ∀ arms, refutes arms = true → (∀ L ∈ arms, L.Holds (termValuation ε ρ h)) → False)
+    (ha : IndexHolds ε as ρ h) (hsub : ∀ b ∈ eithers, b ∈ as)
+    (hby : ∀ P Q L, (Q, L) ∈ byTarget.getD P [] → (Q, L) ∈ eitherLinearPairs eithers) :
+    ∀ targets cache acc,
+      (∀ ks, cache[ks]? = some true → refutes ks = true) →
+      IndexHolds ε acc ρ h →
+      IndexHolds ε (releaseGroupedGo refutes skipSet byTarget targets cache acc) ρ h
+  | [], _, acc, _, hacc => hacc
+  | P :: rest, cache, acc, hcache, hacc => by
+    unfold releaseGroupedGo
+    split
+    · exact releaseGroupedGo_holds href ha hsub hby rest cache acc hcache hacc
+    · dsimp only
+      let arms := dedupNew {} ((byTarget.getD P []).filterMap fun (Q, L) => if Q == P then some L else none)
+      have hP : ∀ (hr : refutes arms = true),
+          IndexHolds ε ({ fact := P } :: acc) ρ h := by
+        intro hr a hm hc
+        rcases List.mem_cons.mp hm with rfl | hm
+        · exact Classical.byContradiction fun hnotP =>
+            href _ hr fun L hL => by
+              have hL' := dedupNew_sub hL
+              obtain ⟨⟨Q, L'⟩, hqp, hfm⟩ := List.mem_filterMap.mp hL'
+              dsimp only at hfm
+              split at hfm
+              · rename_i hq
+                rw [beq_iff_eq] at hq; subst hq
+                cases hfm
+                exact eitherLinearPairs_holds ha hsub (hby _ _ _ hqp) hnotP
+              · cases hfm
+        · exact hacc a hm hc
+      change IndexHolds ε (match cache[arms]? with
+        | some true => releaseGroupedGo refutes skipSet byTarget rest cache ({ fact := P } :: acc)
+        | some false => releaseGroupedGo refutes skipSet byTarget rest cache acc
+        | none =>
+          let r := refutes arms
+          let cache' := cache.insert arms r
+          releaseGroupedGo refutes skipSet byTarget rest cache' (if r then { fact := P } :: acc else acc)) ρ h
+      split
+      · rename_i hget
+        exact releaseGroupedGo_holds href ha hsub hby rest cache _ hcache (hP (hcache _ hget))
+      · exact releaseGroupedGo_holds href ha hsub hby rest cache acc hcache hacc
+      · have hcache' : ∀ ks, (cache.insert arms (refutes arms))[ks]? = some true → refutes ks = true := by
+          intro ks hks
+          rw [Std.HashMap.getElem?_insert] at hks
+          split at hks
+          · rename_i heq
+            rw [beq_iff_eq] at heq
+            subst heq
+            exact Option.some.inj hks
+          · exact hcache ks hks
+        dsimp only
+        split
+        · rename_i hr
+          exact releaseGroupedGo_holds href ha hsub hby rest _ _ hcache' (hP hr)
+        · exact releaseGroupedGo_holds href ha hsub hby rest _ acc hcache' hacc
+
 /-- Release every surviving arm `P` not already in `skip` whose linear opposite
 arms in `eithers` jointly satisfy `refutes`. -/
 def releaseGrouped (skip : List IndexAtom) (refutes : List (Linear.Fact Term) → Bool)
     (eithers : List IndexAtom) : List IndexAtom :=
   let pairs := eitherLinearPairs eithers
-  let targets := (pairs.map Prod.fst).eraseDups
-  targets.filterMap fun P =>
-    if skip.any (fun a => a.fact == P) then none else
-    let arms := pairs.filterMap fun (Q, L) => if Q == P then some L else none
-    if refutes arms then some { fact := P } else none
+  if pairs.isEmpty then [] else
+  let byTarget := bucketBy Prod.fst pairs
+  let targets := dedupNew {} (pairs.map Prod.fst)
+  let skipSet : Std.HashSet IndexFact := skip.foldl (fun s a => s.insert a.fact) {}
+  releaseGroupedGo refutes skipSet byTarget targets {} []
 
 private theorem releaseGrouped_holds {skip : List IndexAtom} {refutes : List (Linear.Fact Term) → Bool}
     {as eithers : List IndexAtom} {ρ : Env} {h : Heap}
     (href : ∀ arms, refutes arms = true → (∀ L ∈ arms, L.Holds (termValuation ε ρ h)) → False)
     (ha : IndexHolds ε as ρ h) (hsub : ∀ b ∈ eithers, b ∈ as) :
     IndexHolds ε (releaseGrouped skip refutes eithers) ρ h := by
-  intro a hm _
-  unfold releaseGrouped at hm
-  dsimp only at hm
-  obtain ⟨P, -, hm⟩ := List.mem_filterMap.mp hm
-  split at hm
-  · cases hm
-  · split at hm
-    · rename_i hct
-      simp only [Option.some.injEq] at hm; subst hm
-      exact Classical.byContradiction fun hnotP =>
-        href _ hct fun L hL => by
-          obtain ⟨⟨Q, L'⟩, hqp, hfm⟩ := List.mem_filterMap.mp hL
-          split at hfm
-          · rename_i hq
-            simp only [beq_iff_eq] at hq; subst hq
-            simp only [Option.some.injEq] at hfm; subst hfm
-            exact eitherLinearPairs_holds ha hsub hqp hnotP
-          · cases hfm
-    · cases hm
+  unfold releaseGrouped
+  dsimp only
+  split
+  · exact indexHolds_nil ρ h
+  · exact releaseGroupedGo_holds href ha hsub
+      (fun _ _ _ hmem => bucketBy_mem hmem) _ {} []
+      (fun ks hks => by simp at hks) (indexHolds_nil ρ h)
 
 /-- Linear knowledge augmented with finite literal-type bounds and disequalities
 from `O` over the slots relevant to `eithers` and `K`. -/
@@ -12137,16 +12638,24 @@ def guardedRefutationCandidates (O : TypeOracle) (k : Knowledge) : List IndexAto
       | .guarded _ _ _ B => !impossibleFact B && mayRefuteByOracle B
       | _ => false) then []
   else
-    let (fs, ts) := linearFactAndTermSets k.indices
-    let reads : Thunk (List (Nat × String × Nat)) := Thunk.mk fun _ => bridgeReads k.links
-    k.indices.filter fun a => a.cond.isNone && match a.fact with
-      | .guarded _ _ _ B =>
-        !impossibleFact B && mayRefuteByOracle B &&
-        (oracleRelevantTo O B ||
-          (!fs.isEmpty && (candidateLinearBody fs ts B ||
-            (!k.links.isEmpty && mayRefuteByLinear B &&
-              candidateLinearBody fs ts (mapFactTerms (lowerByLinks reads.get) B)))))
-      | _ => false
+    let already : Std.HashSet (Nat × List String × GuardTag) :=
+      k.indices.foldl (fun acc a => match a with
+        | ⟨.guarded s p g B, none, _⟩ => if impossibleFact B then acc.insert (s, p, g) else acc
+        | _ => acc) {}
+    if !k.indices.any (fun a => a.cond.isNone && match a.fact with
+        | .guarded s p g B => !impossibleFact B && mayRefuteByOracle B && !already.contains (s, p, g)
+        | _ => false) then []
+    else
+      let (fs, ts) := linearFactAndTermSets k.indices
+      let reads : Thunk (List (Nat × String × Nat)) := Thunk.mk fun _ => bridgeReads k.links
+      k.indices.filter fun a => a.cond.isNone && match a.fact with
+        | .guarded s p g B =>
+          !impossibleFact B && !already.contains (s, p, g) && mayRefuteByOracle B &&
+          (oracleRelevantTo O B ||
+            (!fs.isEmpty && (candidateLinearBody fs ts B ||
+              (!k.links.isEmpty && mayRefuteByLinear B &&
+                candidateLinearBody fs ts (mapFactTerms (lowerByLinks reads.get) B)))))
+        | _ => false
 
 private theorem guardedRefutationCandidates_sub {O : TypeOracle} {k : Knowledge} :
     ∀ b ∈ guardedRefutationCandidates O k, b ∈ k.indices := by
@@ -12154,7 +12663,10 @@ private theorem guardedRefutationCandidates_sub {O : TypeOracle} {k : Knowledge}
   unfold guardedRefutationCandidates at hb
   split at hb
   · cases hb
-  · exact (List.mem_filter.mp hb).1
+  · dsimp only at hb
+    split at hb
+    · cases hb
+    · exact (List.mem_filter.mp hb).1
 
 def releaseEithersApply (O : TypeOracle) (k : Knowledge)
     (kSet : Std.HashSet IndexAtom) (eithers guardeds : List IndexAtom) : Knowledge :=

@@ -56,8 +56,8 @@ def lackingMain (f : FilePlans) (fuel i : Nat) («given» : Option (Std.HashMap 
     (runDigests r line "main" (boundText bound regional)) (fun _ => 0) fun _ =>
   SinglePass.lackingFacts G I droppable true pool fuel r.program r.claims r.start r.inputs r.goal r.assertions r.cuts
     r.candidates r.entryIndices [] known (GraphCode.admits table) r.aliases
-    .ordinary sumsAnswers bound
-    main.implies main.args r.ensures main.inputs r.entrySeparation regional framed givenFresh allowPoly
+    .ordinary sumsAnswers none
+    main.implies main.args [] main.inputs r.entrySeparation regional framed givenFresh allowPoly
 
 /-- **Member `i`'s lacking proposals**, by head (facts, or one of the
 head's implications, `SinglePass.LeftOut`): the main graph's diagnosing
@@ -107,15 +107,17 @@ def FilePlans.lackingAt (f : FilePlans) (fuel : Nat) (i : Nat) («given» : Opti
         hints.cuts hints.candidates rq.entryIndices [] (e ++ rendered) (GraphCode.admits table) r.aliases
         .ordinary sumsAnswers #[] 1000000000 codeBound codeGiven.implies codeGiven.args (framed := codeFramed) (confinement := codeConf)
       ({ index := ci, outcome := o.asRefusal, answers := a, line := "" } : CodeRun _ _)
-    let (codeRuns, table, sumsAnswers) := codesInOrder (·.1.entry) codeStep [] next r.codes.zipIdx
-    if anyCodeFailed codeRuns then [] else
     if isPolyUnit G r then
+      let (codeRuns, table, _, sumsAnswers) := polyCodesInOrder G r codeStep next
+      if anyCodeFailed codeRuns then [] else
       let nParams := r.inputs.length - r.siblings.length
       let (gPoly, confPoly) := PolyCalls.proposePolyGoal G r.program r.claims r.start
         r.poly (!r.receiver) r.confinedEntry r.publicEntry [] none nParams
       lackingMain f fuel i given droppable r pool (e ++ rendered) table sumsAnswers
         (SinglePass.combinedFramed confPoly (some gPoly)) true
     else
+      let (codeRuns, table, sumsAnswers) := codesInOrder (·.1.entry) codeStep [] next r.codes.zipIdx
+      if anyCodeFailed codeRuns then [] else
       lackingMain f fuel i given droppable r pool (e ++ rendered) table sumsAnswers
         (((proposeConfinement (f.fr.isInitialization i) G r.program r.claims r.start [] r.publicEntry (r.effectSpec.isSome && r.publicEntry.isSome) (preservesPublicTarget r) r.confinedEntry.modOwned r.confinedEntry.modCells r.confinedEntry.modClosure).map (·.framedFull)).getD [])
   | _ => []
@@ -129,8 +131,19 @@ def FilePlans.lackingAtPrepared (f : FilePlans) (fuel : Nat) (i : Nat)
   | some (.ok (.graph _ _ r)) =>
     if r.qualification.isSome then [] else
     if anyCodeFailed prep.codeRuns then [] else
-    lackingMain f fuel i given droppable r prep.pool (prep.e ++ prep.rendered) prep.table prep.sumsAnswers
-      ((prep.confinement.map (·.framedFull)).getD [])
+    if prep.isPoly then
+      let G := StoreView.graph f.F.store
+      let (gPoly, confPoly) := match prep.polyGoal with
+        | some pg => pg
+        | none =>
+          let nParams := r.inputs.length - r.siblings.length
+          PolyCalls.proposePolyGoal G r.program r.claims r.start
+            r.poly (!r.receiver) r.confinedEntry r.publicEntry [] none nParams
+      lackingMain f fuel i given droppable r prep.pool (prep.e ++ prep.rendered) prep.table prep.sumsAnswers
+        (SinglePass.combinedFramed confPoly (some gPoly)) true
+    else
+      lackingMain f fuel i given droppable r prep.pool (prep.e ++ prep.rendered) prep.table prep.sumsAnswers
+        ((prep.confinement.map (·.framedFull)).getD [])
   | _ => []
 
 private theorem codesInOrder_outcome_eq {κ ε ι α : Type} {entry : κ → ε}
@@ -163,6 +176,48 @@ private theorem codesInOrder_outcome_eq {κ ε ι α : Type} {entry : κ → ε}
       | exact absurd ho (by decide)
       | exact ⟨by simp [hc₁, hc₂, outcomeIsAccepted], fun h => by simp [hc₁, outcomeIsAccepted] at h⟩
 
+private theorem codesInOrderPoly_outcome_eq {κ ε ι α : Type} {entry : κ → ε}
+    {canSkip mustSkip : κ → Bool} {skipRun : κ → α → CodeRun ι α}
+    (hskip : ∀ q a, outcomeIsAccepted (skipRun q a).outcome = true)
+    {step₁ step₂ : List ε → α → κ → CodeRun ι α}
+    (hstep : ∀ t a q,
+      let c₁ := step₁ t a q; let c₂ := step₂ t a q
+      outcomeIsAccepted c₁.outcome = outcomeIsAccepted c₂.outcome ∧
+      (outcomeIsAccepted c₁.outcome = true → c₁.answers = c₂.answers)) :
+    ∀ t a qs,
+      let r₁ := codesInOrderPoly entry canSkip mustSkip skipRun step₁ t a qs
+      let r₂ := codesInOrderPoly entry canSkip mustSkip skipRun step₂ t a qs
+      anyCodeFailed r₁.1 = anyCodeFailed r₂.1 ∧
+      (anyCodeFailed r₁.1 = false → r₁.2.1 = r₂.2.1 ∧ r₁.2.2.2 = r₂.2.2.2)
+  | t, a, [] => ⟨rfl, fun _ => ⟨rfl, rfl⟩⟩
+  | t, a, q :: qs => by
+    simp only [codesInOrderPoly, anyCodeFailed]
+    by_cases hms : (mustSkip q && canSkip q) = true
+    · simp only [hms, ↓reduceIte, List.any_cons, hskip q a, Bool.not_true, Bool.false_or]
+      exact codesInOrderPoly_outcome_eq hskip hstep t a qs
+    · simp only [hms, Bool.false_eq_true, ↓reduceIte]
+      have ⟨ho, ha⟩ := hstep t a q
+      cases hc₁ : (step₁ t a q).outcome <;> cases hc₂ : (step₂ t a q).outcome <;>
+        simp only [hc₁, hc₂, outcomeIsAccepted] at ho ha
+      · have ha' := ha trivial
+        rw [ha']
+        have ih := codesInOrderPoly_outcome_eq (entry := entry) (canSkip := canSkip) (mustSkip := mustSkip)
+            (skipRun := skipRun) hskip hstep (t ++ [entry q]) (step₂ t a q).answers qs
+        simp only [anyCodeFailed] at ih
+        refine ⟨by simpa [hc₁, hc₂, outcomeIsAccepted] using ih.1, fun h => ?_⟩
+        have h' : (codesInOrderPoly entry canSkip mustSkip skipRun step₁ (t ++ [entry q]) (step₂ t a q).answers qs).1.any
+            (fun c => !outcomeIsAccepted c.outcome) = false := by
+          simpa [hc₁, outcomeIsAccepted] using h
+        exact ih.2 h'
+      all_goals first
+        | exact absurd ho (by decide)
+        | (by_cases hcs : canSkip q = true
+           · simp only [hcs, ↓reduceIte, List.any_cons, hskip q a, Bool.not_true, Bool.false_or]
+             exact codesInOrderPoly_outcome_eq (entry := entry) (canSkip := canSkip) (mustSkip := mustSkip)
+               (skipRun := skipRun) hskip hstep t a qs
+           · simp only [hcs, Bool.false_eq_true, ↓reduceIte]
+             exact ⟨by simp [hc₁, hc₂, outcomeIsAccepted], fun h => by simp [hc₁, outcomeIsAccepted] at h⟩)
+
 private theorem if_eq_of_outcome {ι α β γ : Type} {r₁ r₂ : List (CodeRun ι α) × β × α} {d : γ}
     (k : β → α → γ)
     (h : anyCodeFailed r₁.1 = anyCodeFailed r₂.1 ∧ (anyCodeFailed r₁.1 = false → r₁.2 = r₂.2)) :
@@ -174,6 +229,18 @@ private theorem if_eq_of_outcome {ι α β γ : Type} {r₁ r₂ : List (CodeRun
   · rename_i hf
     have heq := h.2 (by simpa [h.1] using hf)
     rw [congrArg Prod.fst heq, congrArg Prod.snd heq]
+
+private theorem if_eq_of_outcome_poly {ι α β γ δ : Type} {r₁ r₂ : List (CodeRun ι α) × β × γ × α} {d : δ}
+    (k : β → α → δ)
+    (h : anyCodeFailed r₁.1 = anyCodeFailed r₂.1 ∧ (anyCodeFailed r₁.1 = false → r₁.2.1 = r₂.2.1 ∧ r₁.2.2.2 = r₂.2.2.2)) :
+    (if anyCodeFailed r₁.1 then d else k r₁.2.1 r₁.2.2.2) =
+    (if anyCodeFailed r₂.1 then d else k r₂.2.1 r₂.2.2.2) := by
+  rw [h.1]
+  split
+  · rfl
+  · rename_i hf
+    have ⟨ht, ha⟩ := h.2 (by simpa [h.1] using hf)
+    rw [ht, ha]
 
 theorem lackingAtPrepared_eq {f g : FilePlans} {fuel i : Nat}
     {given₀ gv : Option (Std.HashMap String Json)} {droppable : Nat → List HeapKnowledge.Candidate}
@@ -213,9 +280,6 @@ theorem lackingAtPrepared_eq {f g : FilePlans} {fuel i : Nat}
   by_cases h4 : r₁.qualification.isSome = true
   · rw [ite_eq_left h4] at hprep; cases hprep
   rw [ite_eq_right h4] at hprep
-  by_cases h5 : isPolyUnit (StoreView.graph Fg.store) r₁ = true
-  · rw [ite_eq_left h5] at hprep; cases hprep
-  rw [ite_eq_right h5] at hprep
   cases he : ExpressionClaims.produceUsing (StoreView.graph Fg.store) (StoreView.images Fg.store)
       r₁.searchLabels (StoreView.valid r₁.types) (StoreView.projection r₁.types) fuel r₁.obligations
       { summaries := #[], summaryAnswers := {} } with
@@ -223,53 +287,109 @@ theorem lackingAtPrepared_eq {f g : FilePlans} {fuel i : Nat}
   | ok en =>
     rw [he] at hprep
     simp only [SinglePass.runRecorded] at hprep
-    have hprepEq := Option.some.inj hprep
-    have hpe := congrArg MemberPrep.e hprepEq
-    have hpr := congrArg MemberPrep.rendered hprepEq
-    have hpp := congrArg MemberPrep.pool hprepEq
-    have hpc := congrArg MemberPrep.confinement hprepEq
-    have hpcr := congrArg MemberPrep.codeRuns hprepEq
-    have hpt := congrArg MemberPrep.table hprepEq
-    have hps := congrArg MemberPrep.sumsAnswers hprepEq
-    dsimp only at hpe hpr hpp hpc hpcr hpt hps
     have hq : r₁.qualification = none := Option.eq_none_iff_forall_ne_some.mpr fun _ hx => h4 (by simp [hx])
-    have hnp : isPolyUnit (StoreView.graph Fg.store) { r₁ with qualification := none, candidates := cs } = false := by
-      have : isPolyUnit (StoreView.graph Fg.store) { r₁ with qualification := none, candidates := cs } =
-          isPolyUnit (StoreView.graph Fg.store) r₁ := by rfl
-      rw [this]; exact Bool.eq_false_iff.mpr h5
-    unfold FilePlans.lackingAtPrepared FilePlans.lackingAt
-    dsimp only
-    rw [hg]
-    simp only [hsl, hch, hal]
-    rw [hr]
-    simp only [hq, Option.isSome_none, Bool.false_eq_true, ↓reduceIte, he, SinglePass.runRecorded]
-    rw [← hpe, ← hpr, ← hpp, ← hpc]
-    simp only [hnp, Bool.false_eq_true, ↓reduceIte]
-    apply if_eq_of_outcome (r₁ := (prep.codeRuns, prep.table, prep.sumsAnswers))
-      (fun table sumsAnswers =>
-        lackingMain ⟨pg, frg, Fg, plansg, slotsg, prg, pdg⟩ fuel i gv droppable
-          { r₁ with qualification := none, candidates := cs }
-          (CertificateProducer.vocabulary (StoreView.graph Fg.store) r₁.searchLabels r₁.claims r₁.inputs)
-          (en.1 ++ (ExpressionClaims.renderKnownUsing (StoreView.graph Fg.store) (StoreView.images Fg.store)
-            r₁.searchLabels (StoreView.valid r₁.types) r₁.nodePlans en.2).1)
-          table sumsAnswers
-          (((proposeConfinement (frg.isInitialization i) (StoreView.graph Fg.store) r₁.program r₁.claims r₁.start [] r₁.publicEntry (r₁.effectSpec.isSome && r₁.publicEntry.isSome) (preservesPublicTarget r₁) r₁.confinedEntry.modOwned r₁.confinedEntry.modCells r₁.confinedEntry.modClosure).map (·.framedFull)).getD []))
-    dsimp only
-    rw [← hpcr, ← hpt, ← hps]
-    apply codesInOrder_outcome_eq
-    intro table sumsAnswers qc
-    rcases qc with ⟨q, ci⟩
-    dsimp only
-    split
-    · exact ⟨rfl, fun h => by cases h⟩
-    · split
+    by_cases h5 : isPolyUnit (StoreView.graph Fg.store) r₁ = true
+    · rw [ite_eq_left h5] at hprep
+      have hprepEq := Option.some.inj hprep
+      have hpe := congrArg MemberPrep.e hprepEq
+      have hpr := congrArg MemberPrep.rendered hprepEq
+      have hpp := congrArg MemberPrep.pool hprepEq
+      have hpcr := congrArg MemberPrep.codeRuns hprepEq
+      have hpt := congrArg MemberPrep.table hprepEq
+      have hps := congrArg MemberPrep.sumsAnswers hprepEq
+      have hpip : prep.isPoly = true := (congrArg MemberPrep.isPoly hprepEq).symm
+      have hpg := (congrArg MemberPrep.polyGoal hprepEq).symm
+      dsimp only at hpe hpr hpp hpcr hpt hps hpg
+      have hp : isPolyUnit (StoreView.graph Fg.store) { r₁ with qualification := none, candidates := cs } = true := by
+        have : isPolyUnit (StoreView.graph Fg.store) { r₁ with qualification := none, candidates := cs } =
+            isPolyUnit (StoreView.graph Fg.store) r₁ := by rfl
+        rw [this]; exact h5
+      unfold FilePlans.lackingAtPrepared FilePlans.lackingAt
+      dsimp only
+      rw [hg]
+      simp only [hsl, hch, hal]
+      rw [hr]
+      simp only [hq, Option.isSome_none, Bool.false_eq_true, ↓reduceIte, he, SinglePass.runRecorded, hp, hpip, hpg]
+      rw [← hpe, ← hpr, ← hpp]
+      apply if_eq_of_outcome_poly (r₁ := (prep.codeRuns, prep.table, ([] : List (CodeRequest _ × Nat)), prep.sumsAnswers))
+        (fun table sumsAnswers =>
+          lackingMain ⟨pg, frg, Fg, plansg, slotsg, prg, pdg⟩ fuel i gv droppable
+            { r₁ with qualification := none, candidates := cs }
+            (CertificateProducer.vocabularyFrom
+              (CertificateProducer.vocabularyBase (StoreView.graph Fg.store) r₁.searchLabels) r₁.claims r₁.inputs)
+            (en.1 ++ (ExpressionClaims.renderKnownUsing (StoreView.graph Fg.store) (StoreView.images Fg.store)
+              r₁.searchLabels (StoreView.valid r₁.types) r₁.nodePlans en.2).1)
+            table sumsAnswers
+            (SinglePass.combinedFramed
+              (PolyCalls.proposePolyGoal (StoreView.graph Fg.store) r₁.program r₁.claims r₁.start
+                r₁.poly (!r₁.receiver) r₁.confinedEntry r₁.publicEntry [] none (r₁.inputs.length - r₁.siblings.length)).2
+              (some (PolyCalls.proposePolyGoal (StoreView.graph Fg.store) r₁.program r₁.claims r₁.start
+                r₁.poly (!r₁.receiver) r₁.confinedEntry r₁.publicEntry [] none (r₁.inputs.length - r₁.siblings.length)).1)) true)
+      dsimp only
+      rw [← hpcr, ← hpt, ← hps]
+      unfold polyCodesInOrder
+      apply codesInOrderPoly_outcome_eq (fun _ _ => rfl)
+      intro table sumsAnswers qc
+      rcases qc with ⟨q, ci⟩
+      dsimp only
+      split
       · exact ⟨rfl, fun h => by cases h⟩
-      · cases codeConfinement (StoreView.graph Fg.store) (q.asRequest r₁.toRequest) q.entry.row.effect with
-        | none => exact ⟨rfl, fun h => by cases h⟩
-        | some codeConf =>
-          dsimp only
-          rw [codeGivenAt_eq hcodes]
-          cases ho : (SinglePass.run (StoreView.graph Fg.store) (StoreView.images Fg.store) _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ (framed := (codeConf.map (·.framedFull)).getD []) (confinement := codeConf)).1.asRefusal <;>
-            simp [outcomeIsAccepted]
+      · split
+        · exact ⟨rfl, fun h => by cases h⟩
+        · cases codeConfinement (StoreView.graph Fg.store) (q.asRequest r₁.toRequest) q.entry.row.effect with
+          | none => exact ⟨rfl, fun h => by cases h⟩
+          | some codeConf =>
+            dsimp only
+            rw [codeGivenAt_eq hcodes]
+            cases ho : (SinglePass.run (StoreView.graph Fg.store) (StoreView.images Fg.store) _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ (framed := (codeConf.map (·.framedFull)).getD []) (confinement := codeConf)).1.asRefusal <;>
+              simp [outcomeIsAccepted]
+    · rw [ite_eq_right h5] at hprep
+      have hprepEq := Option.some.inj hprep
+      have hpe := congrArg MemberPrep.e hprepEq
+      have hpr := congrArg MemberPrep.rendered hprepEq
+      have hpp := congrArg MemberPrep.pool hprepEq
+      have hpc := congrArg MemberPrep.confinement hprepEq
+      have hpcr := congrArg MemberPrep.codeRuns hprepEq
+      have hpt := congrArg MemberPrep.table hprepEq
+      have hps := congrArg MemberPrep.sumsAnswers hprepEq
+      have hpip : prep.isPoly = false := (congrArg MemberPrep.isPoly hprepEq).symm
+      dsimp only at hpe hpr hpp hpc hpcr hpt hps
+      have hnp : isPolyUnit (StoreView.graph Fg.store) { r₁ with qualification := none, candidates := cs } = false := by
+        have : isPolyUnit (StoreView.graph Fg.store) { r₁ with qualification := none, candidates := cs } =
+            isPolyUnit (StoreView.graph Fg.store) r₁ := by rfl
+        rw [this]; exact Bool.eq_false_iff.mpr h5
+      unfold FilePlans.lackingAtPrepared FilePlans.lackingAt
+      dsimp only
+      rw [hg]
+      simp only [hsl, hch, hal]
+      rw [hr]
+      simp only [hq, Option.isSome_none, Bool.false_eq_true, ↓reduceIte, he, SinglePass.runRecorded, hnp, hpip]
+      rw [← hpe, ← hpr, ← hpp, ← hpc]
+      apply if_eq_of_outcome (r₁ := (prep.codeRuns, prep.table, prep.sumsAnswers))
+        (fun table sumsAnswers =>
+          lackingMain ⟨pg, frg, Fg, plansg, slotsg, prg, pdg⟩ fuel i gv droppable
+            { r₁ with qualification := none, candidates := cs }
+            (CertificateProducer.vocabulary (StoreView.graph Fg.store) r₁.searchLabels r₁.claims r₁.inputs)
+            (en.1 ++ (ExpressionClaims.renderKnownUsing (StoreView.graph Fg.store) (StoreView.images Fg.store)
+              r₁.searchLabels (StoreView.valid r₁.types) r₁.nodePlans en.2).1)
+            table sumsAnswers
+            (((proposeConfinement (frg.isInitialization i) (StoreView.graph Fg.store) r₁.program r₁.claims r₁.start [] r₁.publicEntry (r₁.effectSpec.isSome && r₁.publicEntry.isSome) (preservesPublicTarget r₁) r₁.confinedEntry.modOwned r₁.confinedEntry.modCells r₁.confinedEntry.modClosure).map (·.framedFull)).getD []))
+      dsimp only
+      rw [← hpcr, ← hpt, ← hps]
+      apply codesInOrder_outcome_eq
+      intro table sumsAnswers qc
+      rcases qc with ⟨q, ci⟩
+      dsimp only
+      split
+      · exact ⟨rfl, fun h => by cases h⟩
+      · split
+        · exact ⟨rfl, fun h => by cases h⟩
+        · cases codeConfinement (StoreView.graph Fg.store) (q.asRequest r₁.toRequest) q.entry.row.effect with
+          | none => exact ⟨rfl, fun h => by cases h⟩
+          | some codeConf =>
+            dsimp only
+            rw [codeGivenAt_eq hcodes]
+            cases ho : (SinglePass.run (StoreView.graph Fg.store) (StoreView.images Fg.store) _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ (framed := (codeConf.map (·.framedFull)).getD []) (confinement := codeConf)).1.asRefusal <;>
+              simp [outcomeIsAccepted]
 
 end Verification.SourceClaimJson

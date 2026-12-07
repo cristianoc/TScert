@@ -137,7 +137,8 @@ def regionalInferred (r : SourceElaboration.SourceRequest σ ι) (Φ : Footprint
     (graphWorklist nodes
       (fun node fields => SourceElaboration.freshFieldsPass G names values [node] fields)
       (fun fields l => fields.getD l []) (2 * P.length + 2) start').getD #[]
-  let width := fun (l : Nat) => ((r.claims[l]?).map (·.context.length)).getD 0
+  let widthArr := r.claims.toArray.map (·.context.length)
+  let width := fun (l : Nat) => widthArr.getD l 0
   -- (forced: one slot past those the table states at the entry, each kind)
   let extra := fun (k : String) (xs : List Nat) (l : Nat) =>
     if force == some k then ((List.range (width l)).filter (!xs.contains ·)).take 1 else []
@@ -210,25 +211,43 @@ def carryForward (P : ControlFlow.Program) (start : Nat) (width : Nat → Nat)
     (made : Nat → List (Nat × Nat × Nat)) (same : Bool) : Array (Option (List (Nat × Nat × Nat))) := Id.run do
   let n := P.length
   let A := P.toArray
-  let mut table : Array (Option (List (Nat × Nat × Nat))) := Array.replicate n none
-  if start < n then table := table.set! start (some [])
-  -- (a worklist: a label again only where what enters it changed; each
-  -- label's triples only shrink once set)
-  let mut work : Std.HashSet Nat := if start < n then ({} : Std.HashSet Nat).insert start else {}
-  let mut queue : List Nat := if start < n then [start] else []
-  for _ in [0:n * n + n + 1] do
-    match queue with
+  if start ≥ n then return Array.replicate n none
+  let edgesArr : Array (List ((ControlFlow.Target × Bool) × Bool)) := A.map fun node =>
+    (GraphCode.edgesOf node.continuation none).map (·, false) ++
+    node.handler.toList.map fun t => ((t, true), true)
+  -- Compute reverse postorder (RPO) from `start` so forward dataflow converges in O(loop depth) sweeps.
+  let mut visited : Array Bool := Array.replicate n false
+  let mut postOrder : Array Nat := #[]
+  let mut stack : List (Nat × List Nat) :=
+    [(start, (edgesArr.getD start []).map (·.1.1.label))]
+  visited := visited.set! start true
+  for _ in [0:4 * n + 4] do
+    match stack with
     | [] => break
-    | l :: rest =>
-      queue := rest
-      work := work.erase l
+    | (u, []) :: rest =>
+      stack := rest
+      postOrder := postOrder.push u
+    | (u, v :: vs) :: rest =>
+      if v < n && !visited.getD v false then
+        visited := visited.set! v true
+        stack := (v, (edgesArr.getD v []).map (·.1.1.label)) :: (u, vs) :: rest
+      else
+        stack := (u, vs) :: rest
+  let rpo : Array Nat := postOrder.reverse
+  let mut table : Array (Option (List (Nat × Nat × Nat))) := Array.replicate n none
+  table := table.set! start (some [])
+  let mut dirty : Array Bool := Array.replicate n false
+  dirty := dirty.set! start true
+  for _ in [0:n + 2] do
+    let mut changed := false
+    for l in rpo do
+      if !dirty.getD l false then continue
+      dirty := dirty.set! l false
       let some node := A[l]? | continue
       let some here := table.getD l none | continue
       let mine := if GraphCode.pushes node.continuation then made l else []
-      let edges := (GraphCode.edgesOf node.continuation none).map (·, false) ++ node.handler.toList.map fun t => ((t, true), true)
-      for ((t, shifted), isHandler) in edges do
+      for ((t, shifted), isHandler) in edgesArr.getD l [] do
         let post := if shifted then here.map (fun (a, b, o) => (a + 1, b + 1, o)) ++ (if isHandler then [] else mine) else here
-        -- Each source slot's readers at the target, by its mapping.
         let readers : Std.HashMap Nat (List Nat) := (List.range (width t.label)).foldl (fun m i =>
           let s := PointClaims.slot t.mapping i
           m.insert s (i :: (m.getD s []))) {}
@@ -242,9 +261,9 @@ def carryForward (P : ControlFlow.Program) (start : Nat) (width : Nat → Nat)
             cur.filter set.contains
         if table.getD t.label none != some merged then
           table := table.set! t.label (some merged)
-          if !work.contains t.label then
-            work := work.insert t.label
-            queue := t.label :: queue
+          dirty := dirty.set! t.label true
+          changed := true
+    if !changed then break
   return table
 
 /-- All call effects of a callee type `A` matching argument count `arity`,
@@ -323,8 +342,10 @@ def freshApartAt (r : SourceElaboration.SourceRequest σ ι) (force : Bool := fa
     List (Nat × List HeapKnowledge.Candidate) := Id.run do
   let G := RequestJson.graph r.toRequest
   let P := r.program
-  let ctxOf := fun (l : Nat) => ((r.claims[l]?).map (·.context)).getD []
-  let width := fun (l : Nat) => (ctxOf l).length
+  let claimsArr := r.claims.toArray
+  let ctxOf := fun (l : Nat) => ((claimsArr[l]?).map (·.context)).getD []
+  let widthArr := claimsArr.map (·.context.length)
+  let width := fun (l : Nat) => widthArr.getD l 0
   let heads := (SinglePass.loopHeads P.toArray r.start).1
   let A := P.toArray
   let writeNodes : List (Nat × Nat) := (List.range A.size).filterMap fun l => ((A[l]?).bind (elementWritten ·.expression)).map (l, ·)
@@ -446,8 +467,10 @@ def freshBufferApartAt (r : SourceElaboration.SourceRequest σ ι) :
     List (Nat × List HeapKnowledge.Candidate) := Id.run do
   let G := RequestJson.graph r.toRequest
   let P := r.program
-  let ctxOf := fun (l : Nat) => ((r.claims[l]?).map (·.context)).getD []
-  let width := fun (l : Nat) => (ctxOf l).length
+  let claimsArr := r.claims.toArray
+  let ctxOf := fun (l : Nat) => ((claimsArr[l]?).map (·.context)).getD []
+  let widthArr := claimsArr.map (·.context.length)
+  let width := fun (l : Nat) => widthArr.getD l 0
   let heads := (SinglePass.loopHeads P.toArray r.start).1
   let A := P.toArray
   let statesFreshBuffer : PositiveNormalization.Clause (List ι) → Bool

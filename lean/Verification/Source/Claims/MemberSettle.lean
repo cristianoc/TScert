@@ -487,7 +487,7 @@ def FilePlans.inferredSettle (f : FilePlans) (fuel : Nat) (keep : Nat → List (
       g.inferredRun fuel compare debugNode repeats observe counting located gv i)
     (fun res => res.2.1)
     (fun runs (g : FilePlans) gv w =>
-      g.inferredNextAll fuel fixed (keep i) gv i w (diagnose := runs % 2 == 0))
+      g.inferredNextAll fuel fixed (keep i) gv i w (diagnose := runs % 3 == 0))
     (4 * heads + 3) f given [] 0 0
 
 private def sameCodeLineCheck (u : String) (g₁ g₂ : Option (Std.HashMap String Json)) : Bool :=
@@ -776,7 +776,7 @@ private def settleInferredPrepared (f₀ : FilePlans) (given₀ : Option (Std.Ha
       g.inferredRunPrepared fuel counting located gv i (hF ▸ prep)
     match r.2.1 with
     | none => ⟨g, gv, ls, d, runs + 1, r⟩
-    | some w => match g.inferredNextAllPrepared f₀ given₀ prep hF fuel fixed (keep i) gv i w (runs % 2 == 0) with
+    | some w => match g.inferredNextAllPrepared f₀ given₀ prep hF fuel fixed (keep i) gv i w (runs % 3 == 0) with
       | none => ⟨g, gv, ls, d, runs + 1, r⟩
       | some ⟨(g', gv', ls', d', gvMod), hF'⟩ =>
         if !gvMod || sameCodeLineCheck (f₀.fr.unitId i) gv' given₀ then
@@ -787,7 +787,7 @@ private def settleInferredPrepared (f₀ : FilePlans) (given₀ : Option (Std.Ha
               g.inferredRun fuel false 1000000000 1 none counting located gv i)
             (fun res => res.2.1)
             (fun runs (g : FilePlans) gv w =>
-              g.inferredNextAll fuel fixed (keep i) gv i w (diagnose := runs % 2 == 0))
+              g.inferredNextAll fuel fixed (keep i) gv i w (diagnose := runs % 3 == 0))
             n g' gv' (ls ++ ls') (d + d') (runs + 1)
 
 private theorem settleInferredPrepared_eq (f₀ : FilePlans) (given₀ : Option (Std.HashMap String Json))
@@ -804,7 +804,7 @@ private theorem settleInferredPrepared_eq (f₀ : FilePlans) (given₀ : Option 
           g.inferredRun fuel false 1000000000 1 none counting located gv i)
         (fun res => res.2.1)
         (fun runs (g : FilePlans) gv w =>
-          g.inferredNextAll fuel fixed (keep i) gv i w (diagnose := runs % 2 == 0))
+          g.inferredNextAll fuel fixed (keep i) gv i w (diagnose := runs % 3 == 0))
         n g gv ls d runs
   | 0, g, hF, gv, ls, d, runs, hsame, hcodes => by
     simp only [settleInferredPrepared, settleInferred, SinglePass.work,
@@ -817,15 +817,15 @@ private theorem settleInferredPrepared_eq (f₀ : FilePlans) (given₀ : Option 
     | some w =>
       dsimp only
       have hnext := FilePlans.inferredNextAllPrepared_eq (f₀ := f₀) (f := g) (fuel := fuel) (i := i)
-        (fixed := fixed) (diagnose := (runs % 2 == 0)) (protect := keep i) (given₀ := given₀) (gv := gv)
+        (fixed := fixed) (diagnose := (runs % 3 == 0)) (protect := keep i) (given₀ := given₀) (gv := gv)
         (prep := prep) (w := w) hF hprep hsame hcodes
-      cases h1 : g.inferredNextAllPrepared f₀ given₀ prep hF fuel fixed (keep i) gv i w (runs % 2 == 0) with
+      cases h1 : g.inferredNextAllPrepared f₀ given₀ prep hF fuel fixed (keep i) gv i w (runs % 3 == 0) with
       | none =>
-        cases h2 : g.inferredNextAll fuel fixed (keep i) gv i w (runs % 2 == 0) with
+        cases h2 : g.inferredNextAll fuel fixed (keep i) gv i w (runs % 3 == 0) with
         | none => rfl
         | some _ => simp only [h1, h2] at hnext
       | some r₁ =>
-        cases h2 : g.inferredNextAll fuel fixed (keep i) gv i w (runs % 2 == 0) with
+        cases h2 : g.inferredNextAll fuel fixed (keep i) gv i w (runs % 3 == 0) with
         | none => simp only [h1, h2] at hnext
         | some r₂ =>
           simp only [h1, h2] at hnext ⊢

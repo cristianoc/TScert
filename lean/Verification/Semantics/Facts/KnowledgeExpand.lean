@@ -285,6 +285,25 @@ def checkIn (ctx : Ctx) (a b : Knowledge) (m : PointClaims.Mapping) : Bool :=
           let gt := HeapKnowledge.GuardTagTable.ofKnowledge a
           HeapKnowledge.indicesCheckWith gt.check (Partitions.cls cs) a.links a.indices b.indices m)))))
 
+/-- The subset of `b` not established by `a` under `checkIn`, computing `cs`,
+`levelTable`, `GuardTagTable`, `knownOf`, and `guardPrep` at most once across
+all target atoms instead of once per atom. -/
+def missingKnowledge (ctx : Ctx) (a b : Knowledge) (m : PointClaims.Mapping) : Knowledge :=
+  let cs := LinkClasses.closure a.links
+  let rep := LinkClasses.repIn cs
+  let cls := Partitions.cls cs
+  let lvlTbl := SeparationNormal.levelTable rep a.separation.depth
+  { cells := b.cells.filter fun f => !cellsCheck a cs [f] m
+    values := b.values.filter fun f => !valuesCheck ctx a cs { b with values := [f] } m
+    links := b.links.filter fun g => !HeapLinks.checkWith rep a.links [g] m
+    separation := { b.separation with
+      facts := b.separation.facts.filter fun p =>
+        !HeapSeparation.checkWithTable lvlTbl a.separation { b.separation with facts := [p] } m }
+    elems := b.elems.filter fun e => !HeapKnowledge.elemsCheckBy cls a.elems [e] m
+    indices := if b.indices.isEmpty then [] else
+      let gt := HeapKnowledge.GuardTagTable.ofKnowledge a
+      HeapKnowledge.indicesMissingWith gt.check cls a.links a.indices b.indices m }
+
 theorem checkIn_sound {ctx a b m ρ h} (hc : checkIn ctx a b m = true)
     (hctx : CtxOk ctx (PointClaims.mapEnv m ρ)) (ha : HeapKnowledge.Holds a ε ρ h) :
     HeapKnowledge.Holds b ε (PointClaims.mapEnv m ρ) h := by
