@@ -3374,6 +3374,106 @@ any world of budget ≥ 4 (`typeSpineQuery_sound`). -/
       | some a, some b => cellPair a b
       | _, _ => false⟩
 
+/-- Direct (zero-hop) type-based separation query for array spines, requiring
+only `2 ≤ n` (`directTypeSpineQuery_sound`), used at framed call boundaries.
+Lazily precomputes per-slot expanded clauses once per context so repeated
+separation checks avoid re-running `expand G` and linear `Γ[x]?` lookups. -/
+@[nospecialize] def directTypeSpineQuery [DecidableEq ι] (G : NormalGraph ι) (Γ : List (Ty ι)) :
+    Footprints.SepQuery :=
+  let slotClauses : Thunk (Array (Option (List (PositiveNormalization.Clause (Ty ι))))) :=
+    Thunk.mk fun _ => Γ.toArray.map fun A => if G.plainTy A then some (expand G A) else none
+  ⟨fun r s =>
+    let pair := fun (a b : Nat × List String) =>
+      a.2.isEmpty && b.2.isEmpty && a.1 != b.1 &&
+      match slotClauses.get[a.1]?, slotClauses.get[b.1]? with
+      | some (some cs), some (some ds) => cs.all fun c => ds.all fun d => clausesSpineApart G c d
+      | _, _ => false
+    match Footprints.spineSite r, Footprints.spineSite s with
+    | some x, some y => pair x y
+    | some x, none => match Footprints.selectedSpineSite s with
+      | some y => pair x y
+      | none => false
+    | none, some y => match Footprints.selectedSpineSite r with
+      | some x => pair x y
+      | none => false
+    | none, none => false⟩
+
+private theorem directTypeSpinePair_implies [DecidableEq ι] {G : NormalGraph ι} {Γ : List (Ty ι)}
+    {x y : Nat}
+    (h : (match (Γ.toArray.map fun A => if G.plainTy A then some (expand G A) else none)[x]?,
+                (Γ.toArray.map fun A => if G.plainTy A then some (expand G A) else none)[y]? with
+          | some (some cs), some (some ds) => cs.all fun c => ds.all fun d => clausesSpineApart G c d
+          | _, _ => false) = true) :
+    typesPathSpinesApart G Γ x [] y [] = true := by
+  simp only [Array.getElem?_map, List.getElem?_toArray] at h
+  cases hgx : Γ[x]? with
+  | none => rw [hgx] at h; simp at h
+  | some A =>
+    cases hgy : Γ[y]? with
+    | none => rw [hgx, hgy] at h; simp at h
+    | some B =>
+      rw [hgx, hgy] at h
+      simp only [Option.map_some] at h
+      cases hpA : G.plainTy A with
+      | false => rw [hpA] at h; simp at h
+      | true =>
+        cases hpB : G.plainTy B with
+        | false => rw [hpA, hpB] at h; simp at h
+        | true =>
+          rw [hpA, hpB] at h
+          simp only [↓reduceIte] at h
+          simp [typesPathSpinesApart, pathTys, stepPathTys, hgx, hgy, typesSpineApart, hpA, hpB, h]
+
+theorem directTypeSpineQuery_sound [DecidableEq ι] {G : NormalGraph ι} {Γ : List (Ty ι)}
+    {ρ : Env} {n : Nat} {W : WorldT n} {h : Heap}
+    (he : EnvOk G Γ ρ n W) (hh : HeapOk n W h) (hρ : RootsOk W ρ) (hn : 2 ≤ n) :
+    (directTypeSpineQuery G Γ).Sound ρ h := by
+  intro r s l _ hd hr hs
+  simp only [directTypeSpineQuery, Thunk.get] at hd
+  split at hd
+  · rename_i x y hx hy
+    simp only [Bool.and_eq_true, List.isEmpty_iff] at hd
+    obtain ⟨⟨⟨hx0, hy0⟩, _⟩, hdis⟩ := hd
+    have hdis' := directTypeSpinePair_implies hdis
+    obtain ⟨u, hu, hul⟩ := Footprints.spineSite_mem hx hr
+    obtain ⟨w, hw, hwl⟩ := Footprints.spineSite_mem hy hs
+    rw [hx0] at hu; rw [hy0] at hw
+    exact typesPathSpinesApart_sound he hh hρ (by simpa using hn) (by simpa using hn) hdis' hu hw hul hwl rfl
+  · rename_i x hx _
+    split at hd
+    · rename_i y hy
+      simp only [Bool.and_eq_true, List.isEmpty_iff] at hd
+      obtain ⟨⟨⟨hx0, hy0⟩, _⟩, hdis⟩ := hd
+      have hdis' := directTypeSpinePair_implies hdis
+      obtain ⟨u, hu, hul⟩ := Footprints.spineSite_mem hx hr
+      have hrole := Footprints.spineSite_role hh hρ hx hr
+      obtain ⟨w, hw, hwl⟩ := Footprints.selectedSpineSite_array_mem hh hρ hrole hy hs
+      rw [hx0] at hu; rw [hy0] at hw
+      exact typesPathSpinesApart_sound he hh hρ (by simpa using hn) (by simpa using hn) hdis' hu hw hul hwl rfl
+    · cases hd
+  · rename_i y _ hy
+    split at hd
+    · rename_i x hx
+      simp only [Bool.and_eq_true, List.isEmpty_iff] at hd
+      obtain ⟨⟨⟨hx0, hy0⟩, _⟩, hdis⟩ := hd
+      have hdis' := directTypeSpinePair_implies hdis
+      have hrole := Footprints.spineSite_role hh hρ hy hs
+      obtain ⟨u, hu, hul⟩ := Footprints.selectedSpineSite_array_mem hh hρ hrole hx hr
+      obtain ⟨w, hw, hwl⟩ := Footprints.spineSite_mem hy hs
+      rw [hx0] at hu; rw [hy0] at hw
+      exact typesPathSpinesApart_sound he hh hρ (by simpa using hn) (by simpa using hn) hdis' hu hw hul hwl rfl
+    · cases hd
+  · cases hd
+
+theorem directTypeSpineQuery_sound_or_eq [DecidableEq ι] {G : NormalGraph ι} {Γ : List (Ty ι)}
+    {ρ : Env} {n : Nat} {W : WorldT n} {h h' : Heap} {k : Nat} {e v : Tm}
+    (he : EnvOk G Γ ρ n W) (hh : HeapOk n W h) (hρ : RootsOk W ρ)
+    (hsteps : Steps k h e h' v) (hk : k < n) :
+    h' = h ∨ (directTypeSpineQuery G Γ).Sound ρ h := by
+  cases k with
+  | zero => exact .inl (by cases hsteps; rfl)
+  | succ k' => exact .inr (directTypeSpineQuery_sound he hh hρ (by omega))
+
 theorem typeSpineQuery_sound [DecidableEq ι] {G : NormalGraph ι} {Γ : List (Ty ι)}
     {ρ : Env} {nw : Nat} {W : WorldT (nw + 4)} {h : Heap}
     (he : EnvOk G Γ ρ (nw + 4) W) (hh : HeapOk (nw + 4) W h) (hρ : RootsOk W ρ) :

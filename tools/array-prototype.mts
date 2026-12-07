@@ -759,6 +759,7 @@ const changesValues = footprintEffect({ value: "scalar", spine: "keep" });
 const changesSize = frameEffect([{ region: { field: { x: 0, key: "size" } }, change: "scalar" }], { preservesPublic: true });
 const changesSizeRemove = frameEffect([{ region: { field: { x: 0, key: "size" } }, change: "scalar" }], { preservesPublic: true, preservesPublicHeap: true });
 const emptyPublicEffect = footprintEffect(emptyFootprint, { preservesPublic: true, preservesPublicHeap: true });
+const emptyPublicHeapEffect = footprintEffect(emptyFootprint, { preservesPublicHeap: true });
 const emptyPublicWriteEffect = footprintEffect(emptyFootprint, { preservesPublic: true });
 export const interfaceOverlay: Map<string, readonly OverlayEntry[]> = new Map<string, readonly OverlayEntry[]>([
   ["Set", [
@@ -768,7 +769,7 @@ export const interfaceOverlay: Map<string, readonly OverlayEntry[]> = new Map<st
     { name: "forEach", from: "Set", trust: withinB("ECMA-262 sec-set.prototype.foreach", "top"),
       signature: "forEach(callbackfn: (value: T, value2: T, set: Set<T>) => void, thisArg?: any): void;",
       drop: ["thisArg"] },
-    { name: "has", from: "Set", trust: withinB("ECMA-262 sec-set.prototype.has", "top"), signature: "has(value: T): boolean;", effect: emptyPublicEffect },
+    { name: "has", from: "Set", trust: withinB("ECMA-262 sec-set.prototype.has", "top"), signature: "has(value: T): boolean;", effect: emptyPublicHeapEffect },
     { name: "size", from: "Set", trust: withinB("ECMA-262 sec-get-set.prototype.size", "top"), signature: "readonly size: number;" },
     // A host collection's tag, which its prototype holds: no object the
     // fragment builds has one (a literal or class writes no well-known
@@ -807,8 +808,8 @@ export const interfaceOverlay: Map<string, readonly OverlayEntry[]> = new Map<st
       signature: "forEach(callbackfn: (value: V, key: K, map: Map<K, V>) => void, thisArg?: any): void;",
       drop: ["thisArg"] },
     // TypeScript's own `V | undefined`: a key the map lacks reads nothing.
-    { name: "get", from: "Map", trust: withinB("ECMA-262 sec-map.prototype.get", "top"), signature: "get(key: K): V | undefined;", effect: emptyPublicEffect },
-    { name: "has", from: "Map", trust: withinB("ECMA-262 sec-map.prototype.has", "top"), signature: "has(key: K): boolean;", effect: emptyPublicEffect },
+    { name: "get", from: "Map", trust: withinB("ECMA-262 sec-map.prototype.get", "top"), signature: "get(key: K): V | undefined;", effect: emptyPublicHeapEffect },
+    { name: "has", from: "Map", trust: withinB("ECMA-262 sec-map.prototype.has", "top"), signature: "has(key: K): boolean;", effect: emptyPublicHeapEffect },
     { name: "set", from: "Map", trust: withinB("ECMA-262 sec-map.prototype.set", "top"), signature: "set(key: K, value: V): this;", resultIsReceiver: true,
       effect: changesSize },
     { name: "size", from: "Map", trust: withinB("ECMA-262 sec-get-map.prototype.size", "top"), signature: "readonly size: number;" },

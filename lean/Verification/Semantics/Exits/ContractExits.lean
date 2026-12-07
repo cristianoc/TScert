@@ -399,7 +399,7 @@ the bound call (`Exits.dropWeak`), with closed-public-implying ops and `spec`
 dropped since saved arguments are outside the bound call's `ClosedPublic`. -/
 def Effect.drop (n : Nat) (e : Effect) : Effect :=
   let x := e.exits.dropWeak n
-  ⟨⟨dropClosedPublicOps x.normal, x.exceptional⟩, e.promise.map (TypePromise.drop n), e.requires, e.pre, none, none, false, false, false⟩
+  ⟨⟨dropClosedPublicOps x.normal, x.exceptional⟩, e.promise.map (TypePromise.drop n), e.requires, e.pre, none, none, false, false, e.preservesClosedPublicHeap⟩
 
 theorem Effect.drop_preservesClosedPublic (n : Nat) (e : Effect) :
     (e.drop n).preservesClosedPublic = false := by
@@ -441,7 +441,7 @@ theorem Effect.drop_exits {e : Effect} {pre args : List Tm} {c : Completion} {r 
   refine ⟨?_, (fun _ _ hsp => by simp [Effect.drop] at hsp),
     (fun _ hpcp => by rw [Effect.drop_preservesClosedPublic] at hpcp; cases hpcp),
     (fun _ hpr => by simp [Effect.drop] at hpr),
-    (fun _ hpch => by simp [Effect.drop, Effect.preservesClosedPublicHeap] at hpch),
+    (fun hc hpch => h.2.2.2.2.1 hc (by simpa [Effect.drop, Effect.preservesClosedPublicHeap] using hpch)),
     fun _ hpnp => by
       have hf := Effect.plainNewPush_false_of_preservesClosedPublic (Effect.drop_preservesClosedPublic pre.length e)
       rw [hf] at hpnp; cases hpnp⟩

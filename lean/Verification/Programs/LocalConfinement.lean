@@ -68,6 +68,9 @@ structure NodeConf where
   /-- Entry slots (and `.var` copies) holding module-confined factory closures
   (`ConfinedKind.closure`, e.g. `lazyRegExp`) whose calls mutate only module-confined state. -/
   modClosure : List Nat := []
+  /-- Slots whose own array spine (if any) carries `owner = none`
+  (`isConfined W s = false`), a monotone world property preserved across all steps. -/
+  publicSpines : List Nat := []
   deriving DecidableEq, Repr, Inhabited
 
 /-- Untrusted confinement proposal for a function's graph. -/
@@ -167,8 +170,8 @@ def Table.specsAtFull (t : Table) (l : Nat) : List FrameSpec :=
   let dpaths := t.directPathsAt l
   let ncList := if t.modHolders.isSome && t.modConfinedEntry.isEmpty then nc.noConfined else []
   let s3 := (t.modOutsideNodes.filter (·.1 == l)).filterMap fun (_, sp) =>
-    if nc.publicSlots.isEmpty && dpaths.isEmpty && ncList.isEmpty && nc.publicCells.isEmpty then none
-    else some (.modSpec sp nc.publicSlots nc.owned nc.ownedArr nc.freshFields dpaths ncList nc.publicCells)
+    if nc.publicSlots.isEmpty && dpaths.isEmpty && ncList.isEmpty && nc.publicCells.isEmpty && nc.publicSpines.isEmpty then none
+    else some (.modSpec sp nc.publicSlots nc.owned nc.ownedArr nc.freshFields dpaths ncList nc.publicCells nc.publicSpines)
   let s4 := (t.callFrameNodes.filter (·.1 == l)).map fun (_, fr) =>
     .modSpec (CallEffects.EffectSpec.ofFootprint fr) []
   s1 ++ s2 ++ s3 ++ s4
@@ -1273,14 +1276,102 @@ def callOperandsInNc (width : Nat) (inNc : Nat → Bool) (expr : Tm) : Bool :=
   plainValInNc width inNc 0 (ExpressionEffects.receiverOf expr) &&
   (ExpressionEffects.actualsOf expr).all (plainValInNc width inNc 0)
 
-/-- Whether an `EffectSpec` leaves every non-confined location unchanged (`keep`),
-allowing `.modState` and field writes on module-confined slots `mc`. -/
-def specKeepsClosedPublic (mc : List Nat) (sp : CallEffects.EffectSpec) : Bool :=
+/-- Whether every value of clause `c` in `G` either has no fields (`inertClause`)
+or carries field `k` at an inert (`inertTy G`) cell type. -/
+def fieldInertClause (G : NormalGraph ι) (k : PropKey) :
+    PositiveNormalization.Clause (List ι) → Bool
+  | .refs a bs _ _ _ _ _ | .dict a bs _ _ _ _ _ _ _ =>
+      let has (fs : List (Stored (List ι))) : Bool := fs.any fun p => p.1 == k && inertTy G p.2.2
+      has a || bs.any has
+  | cl => inertClause cl
+
+/-- Whether every value of slot `x` in `Γ` either has no fields or carries
+field `k` at an inert (`inertTy G`) cell type, so any value stored in that
+field's heap cell in any well-typed post-state is `Inert allC`. -/
+def fieldInertAt (G : NormalGraph ι) (Γ : List (Ty ι)) (x : Nat) (k : PropKey) : Bool :=
+  match Γ[x]? with
+  | some A => G.plainTy A && (expand G A).all (fieldInertClause G k)
+  | none => false
+
+theorem fieldInertAt_reassign (G : NormalGraph ι) (η : MixedAssignment ι)
+    (Γ : List (Ty ι)) (x : Nat) (k : PropKey) :
+    fieldInertAt (reassign G η) Γ x k = fieldInertAt G Γ x k := rfl
+
+private theorem fieldInertClause_sound {G : NormalGraph ι} {k : PropKey}
+    {cl : PositiveNormalization.Clause (List ι)} {s : TolerantFrames.IndexedHeap} {v u : Val} {l : Nat}
+    (hc : fieldInertClause G k cl = true)
+    (hsem : clauseSem G cl s.n s.W v)
+    (hlk : (fieldsOf v).lookup k = some l)
+    (hget : s.h[l]? = some u) : Inert allC u := by
+  have fromRec : ∀ {fs : List (Stored (List ι))},
+      fs.any (fun p => p.1 == k && inertTy G p.2.2) = true →
+      recT (ReferenceConjunctions.famsOf (meaning G) fs) s.n s.W v → Inert allC u := by
+    intro fs hany hrec
+    obtain ⟨⟨k', sr, T⟩, hmem, hcond⟩ := List.any_eq_true.mp hany
+    simp only [Bool.and_eq_true, beq_iff_eq] at hcond
+    obtain ⟨hk', hTin⟩ := hcond
+    subst hk'
+    obtain ⟨flds, oid, rfl, _, hfields⟩ := hrec
+    have hmem' : (k', sr, meaning G T) ∈ ReferenceConjunctions.famsOf (meaning G) fs :=
+      List.mem_map.mpr ⟨(k', sr, T), hmem, rfl⟩
+    obtain ⟨l', c, hfl, hW, _, hag⟩ := hfields k' sr (meaning G T) hmem'
+    simp only [fieldsOf] at hlk
+    rw [hlk, Option.some.injEq] at hfl; subst hfl
+    obtain ⟨u', hu', hmem_c⟩ := s.ok.1.2 l c hW
+    rw [hget, Option.some.injEq] at hu'; subst hu'
+    have hT0 : meaning G T 0 (trunc 0 (Nat.zero_le _) s.W) u := (hag 0 s.pos _ u).mp (hmem_c 0 s.pos)
+    exact inertTy_sound hTin hT0
+  cases cl with
+  | refs a bs _ _ _ _ _ =>
+    simp only [fieldInertClause, Bool.or_eq_true] at hc
+    rcases hc with ha | hbs
+    · exact fromRec ha hsem.1.1.1
+    · obtain ⟨b, hb, hba⟩ := List.any_eq_true.mp hbs
+      exact fromRec hba (hsem.1.1.2.1 _ (List.mem_map.mpr ⟨b, hb, rfl⟩))
+  | dict a bs _ _ _ _ _ _ _ =>
+    simp only [fieldInertClause, Bool.or_eq_true] at hc
+    rcases hc with ha | hbs
+    · exact fromRec ha hsem.1.1.1
+    · obtain ⟨b, hb, hba⟩ := List.any_eq_true.mp hbs
+      exact fromRec hba (hsem.1.1.2.1 _ (List.mem_map.mpr ⟨b, hb, rfl⟩))
+  | _ =>
+    simp only [fieldInertClause] at hc
+    have hi := inertClause_sound hc hsem
+    have h0 := hi.1 (.key k)
+    simp only [TolerantFrames.Reach.next] at h0
+    rw [h0] at hlk; cases hlk
+
+private theorem fieldInertAt_sound {G : NormalGraph ι} {Γ : List (Ty ι)}
+    {ρ : Env} {s : TolerantFrames.IndexedHeap} {x l : Nat} {k : PropKey} {u : Val}
+    (hf : fieldInertAt G Γ x k = true)
+    (he : EnvOk G Γ ρ s.n s.W)
+    (hlk : (fieldsOf (ρ x)).lookup k = some l)
+    (hget : s.h[l]? = some u) : Inert allC u := by
+  unfold fieldInertAt at hf
+  cases hA : Γ[x]? with
+  | none => rw [hA] at hf; cases hf
+  | some A =>
+    rw [hA] at hf
+    simp only [Bool.and_eq_true, List.all_eq_true] at hf
+    obtain ⟨cl, hcl, hsem⟩ := (expand_sem G A hf.1 s.n s.W (ρ x)).mp (he.2 x A hA)
+    exact fieldInertClause_sound (hf.2 cl hcl) hsem hlk hget
+
+/-- Whether an `EffectSpec` keeps `ClosedPublic` across a call: allowing
+`.modState`, field writes on module-confined slots `mc`, and field writes on
+inert-typed fields (`fieldInertAt G Γ x k`). -/
+def specKeepsClosedPublic (G : NormalGraph ι) (Γ : List (Ty ι)) (mc : List Nat) (sp : CallEffects.EffectSpec) : Bool :=
   sp.dflt == .keep && sp.entries.all fun (R, ch) =>
     ch == .keep || R == .modState ||
     match R with
-    | .base (.field x _) | .base (.fields x) => mc.contains x
+    | .base (.field x k) => mc.contains x || fieldInertAt G Γ x k
+    | .base (.path x [] k) => mc.contains x || fieldInertAt G Γ x k
+    | .base (.fields x) => mc.contains x
     | _ => false
+
+theorem specKeepsClosedPublic_reassign (G : NormalGraph ι) (η : MixedAssignment ι)
+    (Γ : List (Ty ι)) (mc : List Nat) (sp : CallEffects.EffectSpec) :
+    specKeepsClosedPublic (reassign G η) Γ mc sp = specKeepsClosedPublic G Γ mc sp := by
+  simp only [specKeepsClosedPublic, fieldInertAt_reassign]
 
 /-- Post-step `modConfined` (heap-independent `.var` tracking of module-confined slots). -/
 def modConfinedPostN (width : Nat) (e : Tm) (pre : NodeConf) : List Nat :=
@@ -1362,7 +1453,9 @@ def callReturnsPublic (G : NormalGraph ι) (images : InstanceImageCheck G) (code
       ExpressionEffects.selectedOperands d &&
       (PromiseCalls.promiseOf G d).isNone &&
       match ExpressionEffects.selectedEffect d with
-      | some eff => eff.publicResult
+      | some eff => eff.publicResult ||
+          (eff.preservesClosedPublic &&
+            callOperandsInNc c.context.length (fun i => inertTy G (c.context.getD i [])) node.expression)
       | none => false
   | none => false
 
@@ -1375,7 +1468,7 @@ theorem callReturnsPublic_reassign (G : NormalGraph ι) (η : MixedAssignment ι
   cases deriv with
   | none => rfl
   | some d =>
-    simp only [callReturnsPublic, derivChecked_reassign, Parametricity.promiseOf_reassign]
+    simp only [callReturnsPublic, derivChecked_reassign, Parametricity.promiseOf_reassign, inertTy_reassign]
 
 /-- Whether a step derivation establishes a non-promise call whose selected effect
 guarantees unconditional heap-only `ClosedPublic` preservation
@@ -1538,7 +1631,7 @@ def noConfinedPostNOpt (G : NormalGraph ι) (images : InstanceImageCheck G) (cod
     else
       match modCallSpecWith G images codes sums c node stepK deriv pre with
       | some sp =>
-          if specKeepsClosedPublic pre.modConfined sp then
+          if specKeepsClosedPublic G c.context pre.modConfined sp then
             let aliasOk := match callRetAliasSlot G images codes sums c node stepK deriv with
               | some a => pre.noConfined.contains a
               | none => false
@@ -1555,9 +1648,12 @@ theorem noConfinedPostNOpt_reassign (G : NormalGraph ι) (η : MixedAssignment �
     noConfinedPostNOpt (reassign G η) (images.reassign η) codes sums node c stepK deriv pre forceActive effect =
       noConfinedPostNOpt G images codes sums node c stepK deriv pre forceActive effect := by
   unfold noConfinedPostNOpt
+  have hskcp : ∀ sp, specKeepsClosedPublic (reassign G η) c.context pre.modConfined sp =
+      specKeepsClosedPublic G c.context pre.modConfined sp := specKeepsClosedPublic_reassign G η c.context pre.modConfined
   rw [inertTy_reassign, noConfinedPlainAlloc_reassign, noConfinedWritePublicVal_reassign, noConfinedBoundedWrite_reassign,
     noConfinedCallPreserves_reassign, noConfinedCallPreservesHeap_reassign,
     modCallSpecWith_reassign, callRetAliasSlot_reassign, callReturnsPublic_reassign]
+  simp only [hskcp]
 
 /-- Post-step `noConfined` (over `push v ρ`, width `c.context.length + 1`). -/
 def noConfinedPostN (G : NormalGraph ι) (images : InstanceImageCheck G) (codes : CodeEntry ι → Bool)
@@ -1580,7 +1676,7 @@ theorem noConfinedPostN_reassign (G : NormalGraph ι) (η : MixedAssignment ι) 
 def specKeepsPublicSpines (sp : CallEffects.EffectSpec) : Bool :=
   sp.dflt == .keep &&
   sp.entries.all fun (R, c) =>
-    c == .keep || R == .modState || R.disjointBase (.cls .arrays)
+    c == .keep || R == .modState || R == .fields || R.disjointBase (.cls .arrays)
 
 /-- Whether every entry of `fr` that can touch an array spine permits at most
 `.keep` or `.extend` (leaving old element cells in place and appending only
@@ -1648,21 +1744,66 @@ def publicCellsWriteField (width : Nat) : Tm → Bool
       ProgramTyping.isPlainValTerm b && checkScope width b
   | _ => false
 
+/-- Whether a term is a lowered array literal
+`.letE (.arrLit args) (.makeAt .absent [arraySpineKey, proto] [.var 0, .var pi])`
+whose element initializers are plain values (`ProgramTyping.isPlainAllocTerm`). -/
+def isFreshPlainArrLit (width : Nat) : Tm → Bool
+  | .letE (.arrLit args) (.makeAt .absent [k1, k2] [.var 0, .var pi]) =>
+      k1 == arraySpineKey && k2 == CallArguments.protoField &&
+      decide (0 < pi) && decide (pi - 1 < width) &&
+      args.all ProgramTyping.isPlainValTerm
+  | _ => false
+
+theorem isFreshPlainArrLit_isPlainAllocTerm {width : Nat} {t : Tm}
+    (h : isFreshPlainArrLit width t = true) : ProgramTyping.isPlainAllocTerm t = true := by
+  unfold isFreshPlainArrLit at h
+  split at h
+  · simp only [Bool.and_eq_true] at h
+    simp [ProgramTyping.isPlainAllocTerm, ProgramTyping.isPlainValTerm, h.2]
+  · cases h
+
+/-- Whether a step is a checked fresh array-literal allocation (`isFreshPlainArrLit`),
+allocating a fresh plain-new (`owner = none`) spine and element cells. -/
+def publicCellsFreshArr (G : NormalGraph ι) (images : InstanceImageCheck G) (codes : CodeEntry ι → Bool)
+    (sums : List (ReadSummary ι)) (c : PointClaim ι) (node : Node) (stepK : HeapKnowledge.Knowledge)
+    (deriv : Option (ProgramCertificates.Evidence ι)) : Bool :=
+  isFreshPlainArrLit c.context.length node.expression &&
+  match deriv with
+  | some d =>
+      (ProgramCertificates.claim d).type == c.type &&
+      (ProgramCertificates.claim d).term == node.expression &&
+      PromiseCalls.intRefines G c.context (ProgramCertificates.claim d).context stepK.indices &&
+      ProgramCertificates.checkTreeUsing G images d codes sums
+  | none => false
+
+theorem publicCellsFreshArr_reassign (G : NormalGraph ι) (η : MixedAssignment ι)
+    (images : InstanceImageCheck G) (codes : CodeEntry ι → Bool) (sums : List (ReadSummary ι))
+    (c : PointClaim ι) (node : Node) (stepK : HeapKnowledge.Knowledge)
+    (deriv : Option (ProgramCertificates.Evidence ι)) :
+    publicCellsFreshArr (reassign G η) (images.reassign η) codes sums c node stepK deriv =
+      publicCellsFreshArr G images codes sums c node stepK deriv := by
+  cases deriv with
+  | none => rfl
+  | some d =>
+    simp only [publicCellsFreshArr, Parametricity.intRefines_reassign, Parametricity.checkTree_reassign]
+
 /-- Post-step `publicCells` (over `push v ρ`, width `c.context.length + 1`):
 survives pure steps, non-spine field writes, bounded array writes, calls whose
 `EffectSpec` keeps non-confined array spines, and plain-new array `push` calls;
-seeds `0` on nullish literals and `PublicValue`-returning calls. -/
+seeds `0` on nullish literals, fresh plain array literals, and
+`PublicValue`-returning calls. -/
 def publicCellsPostN (G : NormalGraph ι) (images : InstanceImageCheck G) (codes : CodeEntry ι → Bool)
     (sums : List (ReadSummary ι)) (node : Node) (c : PointClaim ι)
     (stepK : HeapKnowledge.Knowledge) (deriv : Option (ProgramCertificates.Evidence ι))
     (pre : NodeConf) (effect : Option (HeapExpressionRules.StepEvidence ι) := none) : List Nat :=
   if pre.publicCells.isEmpty then
-    if callReturnsPublic G images codes sums c node stepK deriv then [0] else []
+    if callReturnsPublic G images codes sums c node stepK deriv ||
+       publicCellsFreshArr G images codes sums c node stepK deriv then [0] else []
   else
     let sh := pre.publicCells.map (· + 1)
     let width := c.context.length
     if Purity.inspectTerm node.expression && checkScope width node.expression then
-      if isNullishTerm node.expression then 0 :: sh
+      if isNullishTerm node.expression || publicCellsFreshArr G images codes sums c node stepK deriv then 0 :: sh
       else match node.expression with
       | .var i => if i < width && pre.publicCells.contains i then 0 :: sh else sh
       | _ => sh
@@ -1670,8 +1811,9 @@ def publicCellsPostN (G : NormalGraph ι) (images : InstanceImageCheck G) (codes
       sh
     else if publicCellsBoundedWrite G images c node stepK deriv effect then
       sh
-    else if (modCallSpecWith G images codes sums c node stepK deriv pre).any specKeepsPublicSpines ||
-            plainNewPushCall G images codes sums c node stepK deriv then
+    else if plainNewPushCall G images codes sums c node stepK deriv then
+      if callReturnsPublic G images codes sums c node stepK deriv then 0 :: sh else sh
+    else if (modCallSpecWith G images codes sums c node stepK deriv pre).any specKeepsPublicSpines then
       if callReturnsPublic G images codes sums c node stepK deriv then 0 :: sh else sh
     else if callReturnsPublic G images codes sums c node stepK deriv then
       [0]
@@ -1684,8 +1826,36 @@ theorem publicCellsPostN_reassign (G : NormalGraph ι) (η : MixedAssignment ι)
     (effect : Option (HeapExpressionRules.StepEvidence ι)) :
     publicCellsPostN (reassign G η) (images.reassign η) codes sums node c stepK deriv pre effect =
       publicCellsPostN G images codes sums node c stepK deriv pre effect := by
-  simp only [publicCellsPostN, publicCellsBoundedWrite_reassign,
+  simp only [publicCellsPostN, publicCellsBoundedWrite_reassign, publicCellsFreshArr_reassign,
     modCallSpecWith_reassign, plainNewPushCall_reassign, callReturnsPublic_reassign]
+
+/-- Post-step `publicSpines` (over `push v ρ`, width `c.context.length + 1`):
+unconditionally preserves every prior slot (spine ownership `owner = none` is a
+monotone world property of the immutable object value), and seeds `0` on
+nullish literals, fresh plain array literals, `PublicValue`-returning calls,
+and `.var` copies of prior `publicSpines` slots. -/
+def publicSpinesPostN (G : NormalGraph ι) (images : InstanceImageCheck G) (codes : CodeEntry ι → Bool)
+    (sums : List (ReadSummary ι)) (node : Node) (c : PointClaim ι)
+    (stepK : HeapKnowledge.Knowledge) (deriv : Option (ProgramCertificates.Evidence ι))
+    (pre : NodeConf) : List Nat :=
+  let sh := pre.publicSpines.map (· + 1)
+  let width := c.context.length
+  let add0 :=
+    callReturnsPublic G images codes sums c node stepK deriv ||
+    publicCellsFreshArr G images codes sums c node stepK deriv ||
+    (Purity.inspectTerm node.expression && checkScope width node.expression &&
+      (isNullishTerm node.expression || match node.expression with
+        | .var i => i < width && pre.publicSpines.contains i
+        | _ => false))
+  if add0 then 0 :: sh else sh
+
+theorem publicSpinesPostN_reassign (G : NormalGraph ι) (η : MixedAssignment ι)
+    (images : InstanceImageCheck G) (codes : CodeEntry ι → Bool) (sums : List (ReadSummary ι))
+    (node : Node) (c : PointClaim ι) (stepK : HeapKnowledge.Knowledge)
+    (deriv : Option (ProgramCertificates.Evidence ι)) (pre : NodeConf) :
+    publicSpinesPostN (reassign G η) (images.reassign η) codes sums node c stepK deriv pre =
+      publicSpinesPostN G images codes sums node c stepK deriv pre := by
+  simp only [publicSpinesPostN, callReturnsPublic_reassign, publicCellsFreshArr_reassign]
 
 /-- The post-step normal `NodeConf` (over `push v ρ`, width `c.context.length + 1`)
 determined by the checked rule at node `l`. -/
@@ -1710,7 +1880,8 @@ def nodePostN (G : NormalGraph ι) (images : InstanceImageCheck G) (codes : Code
     modConfined := modConfinedPostN c.context.length node.expression pre
     publicCells := publicCellsPostN G images codes sums node c stepK deriv pre effect
     modCells := modCellsPostN c.context.length node.expression pre
-    modClosure := modClosurePostN c.context.length node.expression pre }
+    modClosure := modClosurePostN c.context.length node.expression pre
+    publicSpines := publicSpinesPostN G images codes sums node c stepK deriv pre }
 
 /-- The post-step exceptional `NodeConf`: resets `Priv` to empty on handler
 edges, matching the single pass's `dropHeap`. -/
@@ -1733,7 +1904,8 @@ def edgeOk (post : NodeConf) (srcWidth : Nat) (pushed : Bool) (mapping : Mapping
   (dst.modConfined.all (fun j => j < dstWidth && post.modConfined.contains (idx (slot mapping j))) &&
    (dst.modCells.all (fun j => j < dstWidth && post.modCells.contains (idx (slot mapping j))) &&
     dst.modClosure.all (fun j => j < dstWidth && post.modClosure.contains (idx (slot mapping j))))) &&
-  dst.publicCells.all (fun j => j < dstWidth && post.publicCells.contains (idx (slot mapping j)))
+  (dst.publicCells.all (fun j => j < dstWidth && post.publicCells.contains (idx (slot mapping j))) &&
+   dst.publicSpines.all (fun j => j < dstWidth && post.publicSpines.contains (idx (slot mapping j))))
 
 /-- Normal exits of a node, matching `SinglePass.Exit.ofNode`. -/
 def normalExits (node : Node) : List (Target × Bool) :=
@@ -1773,7 +1945,8 @@ def checkNode (G : NormalGraph ι) (images : InstanceImageCheck G) (codes : Code
     (!conf.callFrameNodes.any (·.1 == l) ||
       conf.callFrameNodes.all fun p =>
         p.1 != l || callNormalFrame G images codes sums c node stepK deriv == some p.2) &&
-    pre.publicCells.all (fun x => x < width && nonViewTy G (c.context.getD x []))
+    (pre.publicCells.all (fun x => x < width && nonViewTy G (c.context.getD x [])) &&
+     pre.publicSpines.all (fun x => x < width && nonViewTy G (c.context.getD x [])))
   let forceNc := conf.preservesPublicParams.isSome
   let ncOpt := noConfinedPostNOpt G images codes sums node c stepK deriv pre forceNc effect
   let postN := nodePostN G images codes sums node c stepK deriv pre (conf.allocPriv.contains l) extraSpec extraConf forceNc effect conf.flatPriv
@@ -1791,7 +1964,7 @@ def checkNode (G : NormalGraph ι) (images : InstanceImageCheck G) (codes : Code
     | some t =>
         let dst := conf.at t.label
         (!forceNc || conf.throwOnly.contains t.label) &&
-        dst.owned.isEmpty && dst.ownedArr.isEmpty && dst.ownedSpines.isEmpty && dst.publicSlots.isEmpty && dst.freshFields.isEmpty && dst.directPublic.isEmpty && dst.noConfined.isEmpty && (dst.modConfined.isEmpty && (dst.modCells.isEmpty && dst.modClosure.isEmpty)) && dst.publicCells.isEmpty
+        dst.owned.isEmpty && dst.ownedArr.isEmpty && dst.ownedSpines.isEmpty && dst.publicSlots.isEmpty && dst.freshFields.isEmpty && dst.directPublic.isEmpty && dst.noConfined.isEmpty && (dst.modConfined.isEmpty && (dst.modCells.isEmpty && dst.modClosure.isEmpty)) && (dst.publicCells.isEmpty && dst.publicSpines.isEmpty)
   let needRes := match conf.preservesPublicParams with
     | some (_, nr) => nr
     | none => false
@@ -1814,7 +1987,7 @@ def checkNodeBody (G : NormalGraph ι) (claims : List (PointClaim ι)) (conf : T
     (extraSpec : Option CallEffects.EffectSpec) (extraConf : Bool)
     (cFrame : Option Footprint) (mSpec : Option CallEffects.EffectSpec)
     (confCall freshArrCall oldPubCall : Bool) (retAlias : Option Nat)
-    (pubRes cpHeap pushCall cpCall plainAlloc bwNc bwPc : Bool) : Bool :=
+    (pubRes cpHeap pushCall cpCall plainAlloc bwNc bwPc freshArrPc : Bool) : Bool :=
   let pre := conf.at l
   let width := c.context.length
   let isInspect := Purity.inspectTerm node.expression && checkScope width node.expression
@@ -1835,7 +2008,8 @@ def checkNodeBody (G : NormalGraph ι) (claims : List (PointClaim ι)) (conf : T
           pathAllStable (HeapExpressionRules.stableAtOf G c.context) x [] p)) &&
     (!conf.callFrameNodes.any (·.1 == l) ||
       conf.callFrameNodes.all fun p => p.1 != l || cFrame == some p.2) &&
-    pre.publicCells.all (fun x => x < width && nonViewTy G (c.context.getD x []))
+    (pre.publicCells.all (fun x => x < width && nonViewTy G (c.context.getD x [])) &&
+     pre.publicSpines.all (fun x => x < width && nonViewTy G (c.context.getD x [])))
   let forceNc := conf.preservesPublicParams.isSome
   let ncOpt : Option (List Nat) :=
     if !forceNc && pre.noConfined.isEmpty then
@@ -1860,7 +2034,7 @@ def checkNodeBody (G : NormalGraph ι) (claims : List (PointClaim ι)) (conf : T
       else
         match mSpec with
         | some sp =>
-            if specKeepsClosedPublic pre.modConfined sp then
+            if specKeepsClosedPublic G c.context pre.modConfined sp then
               let aliasOk := match retAlias with | some a => pre.noConfined.contains a | none => false
               some (if isInert || aliasOk || pubRes then 0 :: sh else sh)
             else none
@@ -1882,20 +2056,29 @@ def checkNodeBody (G : NormalGraph ι) (claims : List (PointClaim ι)) (conf : T
       if add0 then 0 :: sh else sh
   let pcPost :=
     if pre.publicCells.isEmpty then
-      if pubRes then [0] else []
+      if pubRes || freshArrPc then [0] else []
     else
       let sh := pre.publicCells.map (· + 1)
       if isInspect then
-        if isNullishTerm node.expression then 0 :: sh
+        if isNullishTerm node.expression || freshArrPc then 0 :: sh
         else match node.expression with
         | .var i => if i < width && pre.publicCells.contains i then 0 :: sh else sh
         | _ => sh
       else if publicCellsWriteField width node.expression then sh
       else if bwPc then sh
-      else if mSpec.any specKeepsPublicSpines || pushCall then
+      else if pushCall then
+        if pubRes then 0 :: sh else sh
+      else if mSpec.any specKeepsPublicSpines then
         if pubRes then 0 :: sh else sh
       else if pubRes then [0]
       else []
+  let psPost :=
+    let sh := pre.publicSpines.map (· + 1)
+    let add0 := pubRes || freshArrPc ||
+      (isInspect && (isNullishTerm node.expression || match node.expression with
+        | .var i => i < width && pre.publicSpines.contains i
+        | _ => false))
+    if add0 then 0 :: sh else sh
   let basePost := nodePostNCore width node.expression isInert
     (confCall || (extraConf && extraSpec.any (specConfined pre.owned pre.ownedArr)))
     pre (conf.allocPriv.contains l) freshArrCall conf.flatPriv
@@ -1908,7 +2091,8 @@ def checkNodeBody (G : NormalGraph ι) (claims : List (PointClaim ι)) (conf : T
       modConfined := modConfinedPostN width node.expression pre
       publicCells := pcPost
       modCells := modCellsPostN width node.expression pre
-      modClosure := modClosurePostN width node.expression pre }
+      modClosure := modClosurePostN width node.expression pre
+      publicSpines := psPost }
   let dstW := fun lbl => ((claims[lbl]?).map (·.context.length)).getD 0
   let normOk := (normalExits node).all fun (t, pushed) =>
     edgeOk postN width pushed t.mapping (dstW t.label) (conf.at t.label)
@@ -1923,7 +2107,7 @@ def checkNodeBody (G : NormalGraph ι) (claims : List (PointClaim ι)) (conf : T
     | some t =>
         let dst := conf.at t.label
         (!forceNc || conf.throwOnly.contains t.label) &&
-        dst.owned.isEmpty && dst.ownedArr.isEmpty && dst.ownedSpines.isEmpty && dst.publicSlots.isEmpty && dst.freshFields.isEmpty && dst.directPublic.isEmpty && dst.noConfined.isEmpty && (dst.modConfined.isEmpty && (dst.modCells.isEmpty && dst.modClosure.isEmpty)) && dst.publicCells.isEmpty
+        dst.owned.isEmpty && dst.ownedArr.isEmpty && dst.ownedSpines.isEmpty && dst.publicSlots.isEmpty && dst.freshFields.isEmpty && dst.directPublic.isEmpty && dst.noConfined.isEmpty && (dst.modConfined.isEmpty && (dst.modCells.isEmpty && dst.modClosure.isEmpty)) && (dst.publicCells.isEmpty && dst.publicSpines.isEmpty)
   let needRes := match conf.preservesPublicParams with
     | some (_, nr) => nr
     | none => false
@@ -1990,7 +2174,8 @@ def checkNodeFast (G : NormalGraph ι) (images : InstanceImageCheck G) (codes : 
           if lk.value > 0 && lk.value - 1 < width then some (lk.value - 1) else none
     | none => none
   let pubRes : Bool := isCallExpr && tyEq && noProm && match effOpt with
-    | some eff => eff.publicResult
+    | some eff => eff.publicResult ||
+        (eff.preservesClosedPublic && callOperandsInNc width (fun i => inertTy G (c.context.getD i [])) node.expression)
     | none => false
   let cpHeap : Bool := isCallExpr && tyEq && noProm && match effOpt with
     | some eff => eff.preservesClosedPublicHeap
@@ -2020,8 +2205,16 @@ def checkNodeFast (G : NormalGraph ι) (images : InstanceImageCheck G) (codes : 
   let bwPc : Bool := match effect with
     | some (.boundedWrite a _ v _) => decide (a < width) && decide (v < width) && bwChecked
     | _ => false
+  let freshArrPc : Bool :=
+    isFreshPlainArrLit width node.expression &&
+    match deriv with
+    | some d =>
+        tyEq && (ProgramCertificates.claim d).term == node.expression &&
+        PromiseCalls.intRefines G c.context (ProgramCertificates.claim d).context stepK.indices &&
+        ProgramCertificates.checkTreeUsing G images d codes sums
+    | none => false
   checkNodeBody G claims conf l node c extraSpec extraConf
-    cFrame mSpec confCall freshArrCall oldPubCall retAlias pubRes cpHeap pushCall cpCall plainAlloc bwNc bwPc
+    cFrame mSpec confCall freshArrCall oldPubCall retAlias pubRes cpHeap pushCall cpCall plainAlloc bwNc bwPc freshArrPc
 
 theorem checkNodeFast_eq (G : NormalGraph ι) (images : InstanceImageCheck G) (codes : CodeEntry ι → Bool)
     (sums : List (ReadSummary ι)) (claims : List (PointClaim ι)) (conf : Table) (l : Nat)
@@ -2152,7 +2345,8 @@ theorem checkNodeFast_eq (G : NormalGraph ι) (images : InstanceImageCheck G) (c
         · simp [h1, h2]
       · simp [h1]
   have h_pubRes : (isCallExpr && tyEq && noProm && match (generalizing := false) effOpt with
-      | some eff => eff.publicResult
+      | some eff => eff.publicResult ||
+          (eff.preservesClosedPublic && callOperandsInNc width (fun i => inertTy G (c.context.getD i [])) node.expression)
       | none => false) =
       callReturnsPublic G images codes sums c node stepK deriv := by
     cases deriv with
@@ -2222,6 +2416,15 @@ theorem checkNodeFast_eq (G : NormalGraph ι) (images : InstanceImageCheck G) (c
     | none => cases effect with
       | none => rfl
       | some ef => cases ef <;> rfl
+  have h_freshArrPc : (isFreshPlainArrLit width node.expression &&
+      match deriv with
+      | some d =>
+          tyEq && (ProgramCertificates.claim d).term == node.expression &&
+          PromiseCalls.intRefines G c.context (ProgramCertificates.claim d).context stepK.indices &&
+          ProgramCertificates.checkTreeUsing G images d codes sums
+      | none => false) =
+      publicCellsFreshArr G images codes sums c node stepK deriv := by
+    cases deriv <;> rfl
   have h_rhs : checkNode G images codes sums claims conf l node c stepK deriv extraSpec extraConf effect =
       checkNodeBody G claims conf l node c extraSpec extraConf
         (callNormalFrame G images codes sums c node stepK deriv)
@@ -2236,12 +2439,13 @@ theorem checkNodeFast_eq (G : NormalGraph ι) (images : InstanceImageCheck G) (c
         (noConfinedCallPreserves G images codes sums c node stepK deriv pre)
         (noConfinedPlainAlloc G images codes sums c node stepK deriv pre effect)
         (noConfinedBoundedWrite G images c node stepK deriv pre effect)
-        (publicCellsBoundedWrite G images c node stepK deriv effect) := rfl
+        (publicCellsBoundedWrite G images c node stepK deriv effect)
+        (publicCellsFreshArr G images codes sums c node stepK deriv) := rfl
   rw [h_rhs]
-  exact congr (congr (congr (congr (congr (congr (congr (congr (congr (congr (congr (congr (congrArg
+  exact congr (congr (congr (congr (congr (congr (congr (congr (congr (congr (congr (congr (congr (congrArg
     (checkNodeBody G claims conf l node c extraSpec extraConf)
     h_cFrame) h_mSpec) h_confCall) h_freshArr) h_oldPub) h_retAlias)
-    h_pubRes) h_cpHeap) h_pushCall) h_cpCall) h_plainAlloc) h_bwNc) h_bwPc
+    h_pubRes) h_cpHeap) h_pushCall) h_cpCall) h_plainAlloc) h_bwNc) h_bwPc) h_freshArrPc
 
 theorem nodePostN_reassign (G : NormalGraph ι) (η : MixedAssignment ι) (images : InstanceImageCheck G)
     (codes : CodeEntry ι → Bool) (sums : List (ReadSummary ι)) (node : Node) (c : PointClaim ι)
@@ -2253,7 +2457,7 @@ theorem nodePostN_reassign (G : NormalGraph ι) (η : MixedAssignment ι) (image
     (flatPriv : Bool := false) :
     nodePostN (reassign G η) (images.reassign η) codes sums node c stepK deriv pre allocIntoPriv extraSpec extraConf forceNc effect flatPriv =
       nodePostN G images codes sums node c stepK deriv pre allocIntoPriv extraSpec extraConf forceNc effect flatPriv := by
-  simp only [nodePostN, inertTy_reassign, confinedCallNormal_reassign, freshArrCallNormal_reassign, publicPostN_reassign, directPublicPostN_reassign, noConfinedPostN_reassign, publicCellsPostN_reassign]
+  simp only [nodePostN, inertTy_reassign, confinedCallNormal_reassign, freshArrCallNormal_reassign, publicPostN_reassign, directPublicPostN_reassign, noConfinedPostN_reassign, publicCellsPostN_reassign, publicSpinesPostN_reassign]
 
 theorem checkNode_reassign (G : NormalGraph ι) (η : MixedAssignment ι) (images : InstanceImageCheck G)
     (codes : CodeEntry ι → Bool) (sums : List (ReadSummary ι)) (claims : List (PointClaim ι))
@@ -5233,7 +5437,7 @@ theorem checkNode_sound_directPublic_mod {k₀ : Nat} {G : NormalGraph ι} {imag
             have hge := localRegion_mem_ge (fun l' hp => (hbd l' hp).1) hof hoa hff hlr hrm'
             exact absurd hlt0 (Nat.not_lt.mpr hge))
         (fun _ _ _ h => by simp at h)
-        (fun r _ h => by cases r with | pathCells _ p => cases p <;> simp [publicCellsRegion] at h | _ => simp [publicCellsRegion] at h)
+        (fun r _ h => by cases r with | pathCells _ p => cases p <;> simp [publicCellsRegion, publicSpinesRegion] at h | spine _ p => cases p <;> simp [publicCellsRegion, publicSpinesRegion] at h | path _ p _ => cases p <;> simp [publicCellsRegion, publicSpinesRegion] at h | _ => simp [publicCellsRegion, publicSpinesRegion] at h)
 
 /-- **Normal-exit propagation of `DirectPublicAt`**, generalized over optional
 `extraSpec`/`extraConf` and unmasked environments (`TolerantFramesPoly`). -/
@@ -5780,14 +5984,62 @@ theorem publicCellsAt_edge {n : Nat} {conf : Table} {post : NodeConf} {srcWidth 
     (hpost : ∀ x ∈ post.publicCells, PublicCellsVal W h (push v ρ x)) :
     PublicCellsAt conf t (mapEnv mapping (if pushed then push v ρ else ρ)) W h := by
   simp only [edgeOk, Bool.and_eq_true, List.all_eq_true, List.contains_iff_mem] at he
-  have hPC := he.2
+  have hPC := he.2.1
   have hpush : ∀ k, (if pushed then push v ρ else ρ) k = push v ρ (if pushed then k else k + 1) := by
     intro k; cases pushed <;> rfl
   intro x hx
   simp only [mapEnv, hpush]
   exact hpost _ (hPC x hx).2
 
-/-- **`modOutsideNodes` soundness with `directPathsAt`, `noConfined`, and `publicCells`**,
+/-- Monotone world property for `publicSpines`: if `v` has an own array spine
+at `s`, then `isConfined W s = false`. -/
+def PublicSpinesVal {n : Nat} (W : WorldT n) (v : Val) : Prop :=
+  ∀ s, (fieldsOf v).lookup arraySpineKey = some s → isConfined W s = false
+
+/-- Per-node invariant for `publicSpines`. -/
+def PublicSpinesAt {n : Nat} (conf : Table) (l : Nat) (ρ : Env) (W : WorldT n) : Prop :=
+  ∀ x ∈ (conf.at l).publicSpines, PublicSpinesVal W (ρ x)
+
+theorem publicSpinesAt_empty {n : Nat} {conf : Table} {l : Nat} {ρ : Env} {W : WorldT n}
+    (he : (conf.at l).publicSpines = []) : PublicSpinesAt conf l ρ W := by
+  intro x hx; rw [he] at hx; cases hx
+
+theorem publicSpinesVal_of_publicCells {n : Nat} {W : WorldT n} {h : Heap} {v : Val}
+    (hp : PublicCellsVal W h v) : PublicSpinesVal W v :=
+  fun sp hlk => (hp sp hlk).1
+
+theorem publicSpinesAt_transfer {conf : Table} {l : Nat} {ρ : Env}
+    {s s' : TolerantFrames.IndexedHeap}
+    (ha : TolerantFrames.Admissible s s') (hh : s'.h = s.h)
+    (hp : PublicSpinesAt conf l ρ s.W) : PublicSpinesAt conf l ρ s'.W := by
+  intro x hx sp hsp
+  have hsp_nc := hp x hx sp hsp
+  by_cases hlt : sp < s.h.length
+  · have hlenW : (entries s.W).length = s.h.length := by
+      have := s.ok.1.1; simp only [toList, List.length_map] at this; exact this.symm
+    have htr : isConfined (trunc s'.n ha.1 s.W) sp = false := by simpa [isConfined_trunc] using hsp_nc
+    rw [WExt_isConfined ha.2 (by simp [hlenW, hlt]), htr]
+  · have hlenW : (entries s'.W).length = s'.h.length := by
+      have := s'.ok.1.1; simp only [toList, List.length_map] at this; exact this.symm
+    rw [hh] at hlenW
+    have hnone : roleAt s'.W sp = none := List.getElem?_eq_none (by rw [roles_length, hlenW]; omega)
+    simp [isConfined, hnone]
+
+theorem publicSpinesAt_edge {n : Nat} {conf : Table} {post : NodeConf} {srcWidth : Nat}
+    {pushed : Bool} {mapping : Mapping} {t : Nat} {dstWidth : Nat} {ρ : Env} {v : Val}
+    {W : WorldT n}
+    (he : edgeOk post srcWidth pushed mapping dstWidth (conf.at t) = true)
+    (hpost : ∀ x ∈ post.publicSpines, PublicSpinesVal W (push v ρ x)) :
+    PublicSpinesAt conf t (mapEnv mapping (if pushed then push v ρ else ρ)) W := by
+  simp only [edgeOk, Bool.and_eq_true, List.all_eq_true, List.contains_iff_mem] at he
+  have hPS := he.2.2
+  have hpush : ∀ k, (if pushed then push v ρ else ρ) k = push v ρ (if pushed then k else k + 1) := by
+    intro k; cases pushed <;> rfl
+  intro x hx
+  simp only [mapEnv, hpush]
+  exact hpost _ (hPS x hx).2
+
+/-- **`modOutsideNodes` soundness with `directPathsAt`, `noConfined`, `publicCells`, and `publicSpines`**,
 for non-polymorphic confined runs (`Table.framedFull`). -/
 theorem checkNode_sound_mod_nc {k₀ : Nat} {Cl₀ : Nat → Prop} {G : NormalGraph ι} {images : InstanceImageCheck G}
     {codes : CodeEntry ι → Bool} {sums : List (ReadSummary ι)} {claims : List (PointClaim ι)}
@@ -5811,19 +6063,20 @@ theorem checkNode_sound_mod_nc {k₀ : Nat} {Cl₀ : Nat → Prop} {G : NormalGr
     (hncAt : conf.modHolders.isSome = true → conf.modConfinedEntry.isEmpty = true →
       NoConfinedAt Cl₀ conf l ρ s.W s.h)
     (hpcells : PublicCellsAt conf l ρ s.W s.h)
+    (hpspines : PublicSpinesAt conf l ρ s.W)
     (hmcl : ModClosureAt conf l ρ s.W s.h)
     (hval : isVal v = true)
     (href : RefsOk s.W (instantiate 0 ρ node.expression))
     (hsteps : Steps k s.h (instantiate 0 ρ node.expression) s'.h v) (hkn : k < s.n) :
     ∀ sp, (l, sp) ∈ conf.modOutsideNodes →
       let ncList := if conf.modHolders.isSome && conf.modConfinedEntry.isEmpty then (conf.at l).noConfined else []
-      ((conf.at l).publicSlots ≠ [] ∨ conf.directPathsAt l ≠ [] ∨ ncList ≠ [] ∨ (conf.at l).publicCells ≠ []) →
+      ((conf.at l).publicSlots ≠ [] ∨ conf.directPathsAt l ≠ [] ∨ ncList ≠ [] ∨ (conf.at l).publicCells ≠ [] ∨ (conf.at l).publicSpines ≠ []) →
       (FrameSpec.modSpec sp (conf.at l).publicSlots (conf.at l).owned (conf.at l).ownedArr
-        (conf.at l).freshFields (conf.directPathsAt l) ncList (conf.at l).publicCells).SupportedIn
+        (conf.at l).freshFields (conf.directPathsAt l) ncList (conf.at l).publicCells (conf.at l).publicSpines).SupportedIn
         stepK ρ s.h s'.h := by
   let pre := conf.at l
   simp only [checkNode, Bool.and_eq_true] at hchk
-  obtain ⟨⟨⟨⟨⟨⟨_, _⟩, hmodOk⟩, ⟨⟨hpathsOk, _⟩, hpcNv⟩⟩, _⟩, _⟩, ⟨hthrowOk, _⟩⟩ := hchk
+  obtain ⟨⟨⟨⟨⟨⟨_, _⟩, hmodOk⟩, ⟨⟨hpathsOk, _⟩, ⟨hpcNv, hpsNv⟩⟩⟩, _⟩, _⟩, ⟨hthrowOk, _⟩⟩ := hchk
   obtain ⟨Priv, hbd, _, hof, hoa, _, _⟩ := hconf
   obtain ⟨hold_pub, hff⟩ := hold
   intro sp hmem
@@ -5924,37 +6177,109 @@ theorem checkNode_sound_mod_nc {k₀ : Nat} {Cl₀ : Nat → Prop} {G : NormalGr
                 cases r <;> first | exact hr | simp [regionRootOf, ModuleOwnership.rootOf] at hr
               exact ModuleOwnership.closedPublic_region_disjoint hcl (hnc x hxm) r hr' hm)
         (fun r loc hpc _ hm => by
-          have hmem_cells : ∃ x ∈ pre.publicCells, some loc ∈ spineCells s.h (ρ x) := by
-            cases r with
-            | cells x =>
-              simp only [publicCellsRegion, List.contains_iff_mem] at hpc
-              simp only [Region.mem, List.contains_iff_mem] at hm
-              exact ⟨x, hpc, hm⟩
-            | pathCells x p =>
-              cases p with
-              | nil =>
+          have hcase :
+              (∃ x, (x ∈ pre.publicCells ∨ x ∈ pre.publicSpines) ∧ (fieldsOf (ρ x)).lookup arraySpineKey = some loc) ∨
+              (∃ x, (x ∈ pre.publicCells ∨ x ∈ pre.publicSpines) ∧ HeapKnowledge.elementsOf (ρ x) = some loc) ∨
+              (∃ x ∈ pre.publicCells, some loc ∈ spineCells s.h (ρ x)) := by
+            simp only [Bool.or_eq_true] at hpc
+            rcases hpc with hpc | hps
+            · cases r with
+              | field x k =>
+                simp only [publicCellsRegion, Bool.and_eq_true, beq_iff_eq, List.contains_iff_mem] at hpc
+                obtain ⟨rfl, hx⟩ := hpc
+                simp only [Region.mem, beq_iff_eq] at hm
+                exact .inl ⟨x, .inl hx, hm⟩
+              | path x p k =>
+                cases p with
+                | nil =>
+                  simp only [publicCellsRegion, Bool.and_eq_true, beq_iff_eq, List.contains_iff_mem] at hpc
+                  obtain ⟨rfl, hx⟩ := hpc
+                  simp only [Region.mem, HeapKnowledge.readPath, beq_iff_eq] at hm
+                  exact .inl ⟨x, .inl hx, hm⟩
+                | cons _ _ => simp [publicCellsRegion] at hpc
+              | spine x p =>
+                cases p with
+                | nil =>
+                  simp only [publicCellsRegion, List.contains_iff_mem] at hpc
+                  simp only [Region.mem, HeapKnowledge.readPath, beq_iff_eq] at hm
+                  exact .inr (.inl ⟨x, .inl hpc, hm⟩)
+                | cons _ _ => simp [publicCellsRegion] at hpc
+              | cells x =>
                 simp only [publicCellsRegion, List.contains_iff_mem] at hpc
-                simp only [Region.mem, HeapKnowledge.readPath, List.contains_iff_mem] at hm
-                exact ⟨x, hpc, hm⟩
-              | cons _ _ => simp [publicCellsRegion] at hpc
-            | _ => simp [publicCellsRegion] at hpc
-          obtain ⟨x, hx, hsc⟩ := hmem_cells
-          have hnv := List.all_eq_true.mp hpcNv x hx
-          simp only [Bool.and_eq_true, decide_eq_true_eq] at hnv
-          obtain ⟨A, hA⟩ : ∃ A, c.context[x]? = some A := ⟨c.context[x], List.getElem?_eq_getElem hnv.1⟩
-          have hA' : c.context.getD x [] = A := by simp [List.getD_eq_getElem?_getD, hA]
-          have hds := nonViewTy_sound (hA' ▸ hnv.2) (he.2 x A hA)
-          simp only [spineCells, hds, entriesAt, List.append_nil] at hsc
-          cases hlk : (fieldsOf (ρ x)).lookup arraySpineKey with
-          | none => rw [hlk] at hsc; simp at hsc
-          | some sp =>
-            rw [hlk] at hsc
-            dsimp only at hsc
-            cases hget : s.h[sp]?.bind spineEntries with
-            | none => rw [hget] at hsc; cases hsc
-            | some ls =>
-              rw [hget] at hsc
-              exact (hpcells x hx sp hlk).2 ls loc hget hsc)
+                simp only [Region.mem, List.contains_iff_mem] at hm
+                exact .inr (.inr ⟨x, hpc, hm⟩)
+              | pathCells x p =>
+                cases p with
+                | nil =>
+                  simp only [publicCellsRegion, List.contains_iff_mem] at hpc
+                  simp only [Region.mem, HeapKnowledge.readPath, List.contains_iff_mem] at hm
+                  exact .inr (.inr ⟨x, hpc, hm⟩)
+                | cons _ _ => simp [publicCellsRegion] at hpc
+              | _ => simp [publicCellsRegion] at hpc
+            · cases r with
+              | field x k =>
+                simp only [publicSpinesRegion, Bool.and_eq_true, beq_iff_eq, List.contains_iff_mem] at hps
+                obtain ⟨rfl, hx⟩ := hps
+                simp only [Region.mem, beq_iff_eq] at hm
+                exact .inl ⟨x, .inr hx, hm⟩
+              | path x p k =>
+                cases p with
+                | nil =>
+                  simp only [publicSpinesRegion, Bool.and_eq_true, beq_iff_eq, List.contains_iff_mem] at hps
+                  obtain ⟨rfl, hx⟩ := hps
+                  simp only [Region.mem, HeapKnowledge.readPath, beq_iff_eq] at hm
+                  exact .inl ⟨x, .inr hx, hm⟩
+                | cons _ _ => simp [publicSpinesRegion] at hps
+              | spine x p =>
+                cases p with
+                | nil =>
+                  simp only [publicSpinesRegion, List.contains_iff_mem] at hps
+                  simp only [Region.mem, HeapKnowledge.readPath, beq_iff_eq] at hm
+                  exact .inr (.inl ⟨x, .inr hps, hm⟩)
+                | cons _ _ => simp [publicSpinesRegion] at hps
+              | _ => simp [publicSpinesRegion] at hps
+          rcases hcase with ⟨x, hx, hlk⟩ | ⟨x, hx, hel⟩ | ⟨x, hx, hsc⟩
+          · rcases hx with hx | hx
+            · exact (hpcells x hx loc hlk).1
+            · exact hpspines x hx loc hlk
+          · have hnv : x < c.context.length ∧ nonViewTy G (c.context.getD x []) = true := by
+              rcases hx with hx | hx
+              · simpa [Bool.and_eq_true, decide_eq_true_eq] using List.all_eq_true.mp hpcNv x hx
+              · simpa [Bool.and_eq_true, decide_eq_true_eq] using List.all_eq_true.mp hpsNv x hx
+            obtain ⟨A, hA⟩ : ∃ A, c.context[x]? = some A := ⟨c.context[x], List.getElem?_eq_getElem hnv.1⟩
+            have hA' : c.context.getD x [] = A := by simp [List.getD_eq_getElem?_getD, hA]
+            have hds := nonViewTy_sound (hA' ▸ hnv.2) (he.2 x A hA)
+            cases hvx : ρ x with
+            | objAt fs cd oid =>
+              rw [hvx] at hel hds
+              cases hlk : fs.lookup arraySpineKey with
+              | some sp =>
+                simp only [HeapKnowledge.elementsOf, hlk, Option.some.injEq] at hel
+                subst hel
+                rcases hx with hx | hx
+                · exact (hpcells x hx sp (by simpa [hvx, fieldsOf] using hlk)).1
+                · exact hpspines x hx sp (by simpa [hvx, fieldsOf] using hlk)
+              | none =>
+                cases cd with
+                | view _ _ _ => simp [HeapKnowledge.descriptorSpine] at hds
+                | _ => simp [HeapKnowledge.elementsOf, hlk] at hel
+            | _ => rw [hvx] at hel; simp [HeapKnowledge.elementsOf] at hel
+          · have hnv := List.all_eq_true.mp hpcNv x hx
+            simp only [Bool.and_eq_true, decide_eq_true_eq] at hnv
+            obtain ⟨A, hA⟩ : ∃ A, c.context[x]? = some A := ⟨c.context[x], List.getElem?_eq_getElem hnv.1⟩
+            have hA' : c.context.getD x [] = A := by simp [List.getD_eq_getElem?_getD, hA]
+            have hds := nonViewTy_sound (hA' ▸ hnv.2) (he.2 x A hA)
+            simp only [spineCells, hds, entriesAt, List.append_nil] at hsc
+            cases hlk : (fieldsOf (ρ x)).lookup arraySpineKey with
+            | none => rw [hlk] at hsc; simp at hsc
+            | some sp =>
+              rw [hlk] at hsc
+              dsimp only at hsc
+              cases hget : s.h[sp]?.bind spineEntries with
+              | none => rw [hget] at hsc; cases hsc
+              | some ls =>
+                rw [hget] at hsc
+                exact (hpcells x hx sp hlk).2 ls loc hget hsc)
 
 theorem plainValInNc_isPlainValTerm {width d : Nat} {inNc : Nat → Bool} {t : Tm}
     (h : plainValInNc width inNc d t = true) : ProgramTyping.isPlainValTerm t = true := by
@@ -6367,65 +6692,89 @@ private theorem steps_plainClosed {n : Nat} {W : WorldT n} {Cl : Nat → Prop} {
         | refl => exact absurd hv (by simp [raises_not_val hr])
         | next st2 _ => exact absurd st2 (raises_no_step hr)
 
-/-- Soundness of `specKeepsClosedPublic`: every `Cl` location keeps its contents
-across a call meeting `sp.Holds (WorldPreds.ofWorld s.W)`. -/
-private theorem specKeepsClosedPublic_keep {n : Nat} {W : WorldT n} {h h' : Heap} {ρ : Env}
+/-- Soundness of `specKeepsClosedPublic`: every `Cl` location either keeps its
+prior value or holds an `Inert allC` value after a call meeting
+`sp.Holds (WorldPreds.ofWorld s.W)`. -/
+private theorem specKeepsClosedPublic_closed {G : NormalGraph ι} {Γ : List (Ty ι)}
+    {s s' : TolerantFrames.IndexedHeap} {ρ : Env}
     {Cl : Nat → Prop} {mc : List Nat} {sp : CallEffects.EffectSpec}
-    (hcl : ModuleOwnership.ClosedPublic W h Cl)
-    (hmc : ∀ x ∈ mc, ∀ k loc, (k, loc) ∈ fieldsOf (ρ x) → isConfined W loc = true)
-    (hkcp : specKeepsClosedPublic mc sp = true)
-    (hsp : sp.Holds (CallEffects.WorldPreds.ofWorld W) ρ h h') :
-    ∀ l, Cl l → h'[l]? = h[l]? := by
+    (hcl : ModuleOwnership.ClosedPublic s.W s.h Cl)
+    (hmc : ∀ x ∈ mc, ∀ k loc, (k, loc) ∈ fieldsOf (ρ x) → isConfined s.W loc = true)
+    (he' : EnvOk G Γ ρ s'.n s'.W)
+    (hkcp : specKeepsClosedPublic G Γ mc sp = true)
+    (hsp : sp.Holds (CallEffects.WorldPreds.ofWorld s.W) ρ s.h s'.h) :
+    ∀ l, Cl l → ∀ u', s'.h[l]? = some u' → s.h[l]? = some u' ∨ Inert allC u' := by
   simp only [specKeepsClosedPublic, Bool.and_eq_true, beq_iff_eq, List.all_eq_true, Bool.or_eq_true] at hkcp
   obtain ⟨hdflt, hall⟩ := hkcp
-  intro l hl
+  intro l hl u' hu'
   have hlt := hcl.2.1 l hl
-  obtain ⟨u, hu⟩ : ∃ u, h[l]? = some u := ⟨h[l], List.getElem?_eq_getElem hlt⟩
-  have hnc : (CallEffects.WorldPreds.ofWorld W).modLoc l = false := by
+  obtain ⟨u, hu⟩ : ∃ u, s.h[l]? = some u := ⟨s.h[l], List.getElem?_eq_getElem hlt⟩
+  have hnc : (CallEffects.WorldPreds.ofWorld s.W).modLoc l = false := by
     obtain ⟨r, hr, ho⟩ := hcl.1 l hl
     simp [CallEffects.WorldPreds.ofWorld, isConfined, hr, ho]
-  have hnc' : isConfined W l = false := hnc
-  have hcov_keep : ∀ c ∈ sp.cov (CallEffects.WorldPreds.ofWorld W) ρ h l, c = .keep := by
-    intro c hc
-    simp only [CallEffects.EffectSpec.cov, List.mem_map, List.mem_filter] at hc
-    obtain ⟨⟨R, c'⟩, ⟨hmem, hrm⟩, rfl⟩ := hc
-    rcases hall (R, c') hmem with (hk | rfl) | hmcR
-    · exact hk
-    · simp only [CallEffects.EffectRegion.mem, hnc] at hrm; cases hrm
-    · cases R with
-      | base r =>
-        cases r with
-        | field x k =>
-          have hx : x ∈ mc := List.contains_iff_mem.mp hmcR
-          simp only [CallEffects.EffectRegion.mem, Region.mem, beq_iff_eq] at hrm
-          have hmem_kl : (k, l) ∈ fieldsOf (ρ x) := by
-            obtain ⟨l₁, l₂, hEq, _⟩ := List.lookup_eq_some_iff.mp hrm
-            rw [hEq]; simp
-          have hcf := hmc x hx k l hmem_kl
-          rw [hnc'] at hcf; cases hcf
-        | fields x =>
-          have hx : x ∈ mc := List.contains_iff_mem.mp hmcR
-          simp only [CallEffects.EffectRegion.mem, Region.mem, fieldLocs, List.contains_iff_mem,
-            List.mem_map, List.mem_filter] at hrm
-          obtain ⟨⟨k, loc⟩, ⟨hkl, _⟩, rfl⟩ := hrm
-          have hcf := hmc x hx k loc hkl
-          rw [hnc'] at hcf; cases hcf
+  have hnc' : isConfined s.W l = false := hnc
+  by_cases hhas_inert : ∃ x k, fieldInertAt G Γ x k = true ∧ (fieldsOf (ρ x)).lookup k = some l
+  · obtain ⟨x, k, hfi, hlk⟩ := hhas_inert
+    exact .inr (fieldInertAt_sound hfi he' hlk hu')
+  · have hcov_keep : ∀ c ∈ sp.cov (CallEffects.WorldPreds.ofWorld s.W) ρ s.h l, c = .keep := by
+      intro c hc
+      simp only [CallEffects.EffectSpec.cov, List.mem_map, List.mem_filter] at hc
+      obtain ⟨⟨R, c'⟩, ⟨hmem, hrm⟩, rfl⟩ := hc
+      rcases hall (R, c') hmem with (hk | rfl) | hmcR
+      · exact hk
+      · simp only [CallEffects.EffectRegion.mem, hnc] at hrm; cases hrm
+      · cases R with
+        | base r =>
+          cases r with
+          | field x k =>
+            simp only [Bool.or_eq_true] at hmcR
+            simp only [CallEffects.EffectRegion.mem, Region.mem, beq_iff_eq] at hrm
+            rcases hmcR with hmx | hfi
+            · have hx : x ∈ mc := List.contains_iff_mem.mp hmx
+              have hmem_kl : (k, l) ∈ fieldsOf (ρ x) := by
+                obtain ⟨l₁, l₂, hEq, _⟩ := List.lookup_eq_some_iff.mp hrm
+                rw [hEq]; simp
+              have hcf := hmc x hx k l hmem_kl
+              rw [hnc'] at hcf; cases hcf
+            · exact absurd ⟨x, k, hfi, hrm⟩ hhas_inert
+          | path x p k =>
+            cases p with
+            | nil =>
+              simp only [Bool.or_eq_true] at hmcR
+              simp only [CallEffects.EffectRegion.mem, Region.mem, HeapKnowledge.readPath, beq_iff_eq] at hrm
+              rcases hmcR with hmx | hfi
+              · have hx : x ∈ mc := List.contains_iff_mem.mp hmx
+                have hmem_kl : (k, l) ∈ fieldsOf (ρ x) := by
+                  obtain ⟨l₁, l₂, hEq, _⟩ := List.lookup_eq_some_iff.mp hrm
+                  rw [hEq]; simp
+                have hcf := hmc x hx k l hmem_kl
+                rw [hnc'] at hcf; cases hcf
+              · exact absurd ⟨x, k, hfi, hrm⟩ hhas_inert
+            | cons _ _ => simp at hmcR
+          | fields x =>
+            have hx : x ∈ mc := List.contains_iff_mem.mp hmcR
+            simp only [CallEffects.EffectRegion.mem, Region.mem, fieldLocs, List.contains_iff_mem,
+              List.mem_map, List.mem_filter] at hrm
+            obtain ⟨⟨k, loc⟩, ⟨hkl, _⟩, rfl⟩ := hrm
+            have hcf := hmc x hx k loc hkl
+            rw [hnc'] at hcf; cases hcf
+          | _ => simp at hmcR
         | _ => simp at hmcR
-      | _ => simp at hmcR
-  have hbnd : sp.bnd (CallEffects.WorldPreds.ofWorld W) ρ h l = .keep := by
-    unfold CallEffects.EffectSpec.bnd
-    cases hcs : sp.cov (CallEffects.WorldPreds.ofWorld W) ρ h l with
-    | nil => exact hdflt
-    | cons c cs =>
-      have hmax : CallEffects.maxChanges (c :: cs) ∈ sp.cov (CallEffects.WorldPreds.ofWorld W) ρ h l := by
-        rw [hcs]; exact CallEffects.maxChanges_mem_of_ne_nil (by simp)
-      exact hcov_keep _ hmax
-  obtain ⟨u', hu', hch⟩ := hsp.2 l u hu
-  rw [hbnd] at hch
-  simp only [Change.Holds] at hch
-  rw [hu', hch, hu]
+    have hbnd : sp.bnd (CallEffects.WorldPreds.ofWorld s.W) ρ s.h l = .keep := by
+      unfold CallEffects.EffectSpec.bnd
+      cases hcs : sp.cov (CallEffects.WorldPreds.ofWorld s.W) ρ s.h l with
+      | nil => exact hdflt
+      | cons c cs =>
+        have hmax : CallEffects.maxChanges (c :: cs) ∈ sp.cov (CallEffects.WorldPreds.ofWorld s.W) ρ s.h l := by
+          rw [hcs]; exact CallEffects.maxChanges_mem_of_ne_nil (by simp)
+        exact hcov_keep _ hmax
+    obtain ⟨u'', hu'', hch⟩ := hsp.2 l u hu
+    rw [hbnd] at hch
+    simp only [Change.Holds] at hch
+    rw [hu', Option.some.injEq] at hu''; subst hu''
+    exact .inl (hch ▸ hu)
 
-private theorem callOperandsInNc_directIn {width : Nat} {inNc : Nat → Bool} {Cl : Nat → Prop}
+theorem callOperandsInNc_directIn {width : Nat} {inNc : Nat → Bool} {Cl : Nat → Prop}
     {ρ : Env} {e : Tm}
     (hcall : (match e with | .invoke .. | .construct .. => true | _ => false) = true)
     (hop : callOperandsInNc width inNc e = true)
@@ -7274,11 +7623,19 @@ theorem checkNode_sound_noConfined {Cl₀ : Nat → Prop} {G : NormalGraph ι} {
                     | none => simp only [hms] at hopt; cases hopt
                     | some sp =>
                       simp only [hms] at hopt
-                      by_cases hkcp : specKeepsClosedPublic pre.modConfined sp = true
+                      by_cases hkcp : specKeepsClosedPublic G c.context pre.modConfined sp = true
                       · simp only [hkcp, ↓reduceIte, Option.some.injEq] at hopt; subst hopt
                         obtain ⟨_, hsp⟩ := modCallSpecWith_sound hms hcodes hsums he hkS hmcl hval href hsteps hkn
-                        have hcl' : ModuleOwnership.ClosedPublic s'.W s'.h Cl :=
-                          hcl_keep hcl (specKeepsClosedPublic_keep hcl hmcAt hkcp hsp)
+                        have he'_pre : EnvOk G c.context ρ s'.n s'.W := ⟨fun i => he'.1 (i + 1), fun i A hA => he'.2 (i + 1) A hA⟩
+                        have hcl' : ModuleOwnership.ClosedPublic s'.W s'.h Cl := by
+                          refine ⟨fun m hm => ?_, fun m hm => Nat.lt_of_lt_of_le (hcl.2.1 m hm) hadm.length_le,
+                            fun m hm u hu => ?_⟩
+                          · obtain ⟨r, hr, ho⟩ := hcl.1 m hm
+                            have htr : roleAt (trunc s'.n hadm.1 s.W) m = some r := by simp [roleAt_trunc, hr]
+                            exact ⟨r, WExt_roleAt hadm.2 htr, ho⟩
+                          · rcases specKeepsClosedPublic_closed hcl hmcAt he'_pre hkcp hsp m hm u hu with hold | hin
+                            · exact hcl.2.2 m hm u hold
+                            · exact ModuleOwnership.DirectIn.of_inert hin
                         by_cases hadd0 : ((inertTy G c.type || match callRetAliasSlot G images codes sums c node stepK deriv with
                             | some a => pre.noConfined.contains a
                             | none => false) || callReturnsPublic G images codes sums c node stepK deriv) = true
@@ -7376,7 +7733,19 @@ theorem checkNode_sound_publicCells_handler {n : Nat} {G : NormalGraph ι} {imag
     (hh : node.handler = some t) :
     PublicCellsAt conf t.label ρ W h := by
   simp only [checkNode, hh, Bool.and_eq_true, List.isEmpty_iff] at hchk
-  exact publicCellsAt_empty hchk.1.2.2
+  exact publicCellsAt_empty hchk.1.2.2.1
+
+theorem checkNode_sound_publicSpines_handler {n : Nat} {G : NormalGraph ι} {images : InstanceImageCheck G}
+    {codes : CodeEntry ι → Bool} {sums : List (ReadSummary ι)} {claims : List (PointClaim ι)}
+    {conf : Table} {l : Nat} {node : Node} {c : PointClaim ι} {stepK : HeapKnowledge.Knowledge}
+    {deriv : Option (ProgramCertificates.Evidence ι)} {extraSpec : Option CallEffects.EffectSpec}
+    {extraConf : Bool} {effect : Option (HeapExpressionRules.StepEvidence ι)}
+    {t : Target} {ρ : Env} {W : WorldT n}
+    (hchk : checkNode G images codes sums claims conf l node c stepK deriv extraSpec extraConf effect = true)
+    (hh : node.handler = some t) :
+    PublicSpinesAt conf t.label ρ W := by
+  simp only [checkNode, hh, Bool.and_eq_true, List.isEmpty_iff] at hchk
+  exact publicSpinesAt_empty hchk.1.2.2.2
 
 private theorem publicCellsVal_preserve_spine {s s' : TolerantFrames.IndexedHeap} {v : Val}
     (hadm : TolerantFrames.Admissible s s')
@@ -7561,7 +7930,8 @@ theorem checkNode_sound_publicCells {G : NormalGraph ι} {images : InstanceImage
     (href : RefsOk s.W (instantiate 0 ρ node.expression))
     (hsteps : Steps k s.h (instantiate 0 ρ node.expression) s'.h v) (hkn : k < s.n)
     (hplain_pc : (publicCellsBoundedWrite G images c node stepK deriv effect = true ∨
-        plainNewPushCall G images codes sums c node stepK deriv = true) →
+        plainNewPushCall G images codes sums c node stepK deriv = true ∨
+        publicCellsFreshArr G images codes sums c node stepK deriv = true) →
       ProgramTyping.PlainNew s.h.length s'.W)
     (hpubRet_pc : callReturnsPublic G images codes sums c node stepK deriv = true →
       ModuleOwnership.PublicValue s'.W s'.h v) :
@@ -7573,6 +7943,41 @@ theorem checkNode_sound_publicCells {G : NormalGraph ι} {images : InstanceImage
   have hval_lt : ∀ i, i < c.context.length → isVal (ρ i) = true := fun i hi => by
     obtain ⟨A, hA⟩ : ∃ A, c.context[i]? = some A := ⟨c.context[i], List.getElem?_eq_getElem hi⟩
     exact (meaning_value (he.2 i A hA)).1
+  have hfreshArr_pc : publicCellsFreshArr G images codes sums c node stepK deriv = true →
+      PublicCellsVal s'.W s'.h v := by
+    intro hfpa
+    have hpn := hplain_pc (.inr (.inr hfpa))
+    have hlit : isFreshPlainArrLit c.context.length node.expression = true := by
+      simp only [publicCellsFreshArr, Bool.and_eq_true] at hfpa; exact hfpa.1
+    unfold isFreshPlainArrLit at hlit
+    split at hlit
+    · rename_i args k1 k2 pi hex
+      rw [hex] at hsteps
+      simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at hlit
+      obtain ⟨⟨⟨⟨rfl, rfl⟩, hpos⟩, hpi⟩, _⟩ := hlit
+      have hpi_not_lt : ¬(pi < 1) := by omega
+      simp only [instantiate, instantiateArgs, ↓reduceIte,
+        show (0 : Nat) < 1 by omega, hpi_not_lt] at hsteps
+      obtain ⟨_, hfe, hfc⟩ := steps_letArrObj_fresh (hval_lt (pi - 1) hpi) (he.1 (pi - 1)) hval hsteps
+      intro sp hlk
+      have hel : HeapKnowledge.elementsOf v = some sp := by
+        cases hv' : v with
+        | objAt fs cd oid =>
+          rw [hv'] at hlk
+          simp only [fieldsOf] at hlk
+          simp [HeapKnowledge.elementsOf, hlk]
+        | _ => rw [hv'] at hlk; simp [fieldsOf] at hlk
+      have hsp_ge : s.h.length ≤ sp := (hfe sp hel).1
+      have hnc_of_ge : ∀ loc, s.h.length ≤ loc → isConfined s'.W loc = false := fun loc hge => by
+        cases hrl : roleAt s'.W loc with
+        | none => simp [isConfined, hrl]
+        | some ro => simp [isConfined, hrl, hpn loc hge ro hrl]
+      refine ⟨hnc_of_ge sp hsp_ge, fun ls loc hget hmem => ?_⟩
+      have hsc : some loc ∈ spineCells s'.h v := by
+        simp only [spineCells, entriesAt, hlk, hget, List.mem_append]
+        exact .inl hmem
+      exact hnc_of_ge loc (hfc loc hsc).1
+    · cases hlit
   have hhv_s : HeapVals s.h := fun loc u hu => by
     have hlt : loc < (toList s.W).length := by
       have := (List.getElem?_eq_some_iff.mp hu).1
@@ -7617,7 +8022,10 @@ theorem checkNode_sound_publicCells {G : NormalGraph ι} {images : InstanceImage
       split
       · rename_i hpr
         intro x hx; simp only [List.mem_singleton] at hx; subst hx
-        exact publicCellsVal_of_publicValue (hpubRet_pc hpr)
+        simp only [Bool.or_eq_true] at hpr
+        rcases hpr with hcrp | hfpa
+        · exact publicCellsVal_of_publicValue (hpubRet_pc hcrp)
+        · exact hfreshArr_pc hfpa
       · intro x hx; cases hx
     · simp only [hemp, Bool.false_eq_true, ↓reduceIte]
       have hkeep_all : (∀ x ∈ pre.publicCells, PublicCellsVal s'.W s'.h (ρ x)) →
@@ -7635,17 +8043,20 @@ theorem checkNode_sound_publicCells {G : NormalGraph ι} {images : InstanceImage
             have hlt := (hsp_role_of x sp hlk).1
             rw [(prefix_keep hpref).2 sp hlt] at hget'
             exact .inl ⟨ls', hget', hmem'⟩
-        by_cases hnul : isNullishTerm node.expression = true
+        by_cases hnul : (isNullishTerm node.expression || publicCellsFreshArr G images codes sums c node stepK deriv) = true
         · simp only [hnul, ↓reduceIte]
           intro x hx
           rcases List.mem_cons.mp hx with rfl | htl
-          · cases hex : node.expression <;> rw [hex] at hnul <;> simp [isNullishTerm] at hnul
-            all_goals
-              rw [hex] at hsteps; simp only [instantiate] at hsteps
-              have hveq : v = .nul ∨ v = .undef := by
-                first | exact .inl (PromiseCalls.steps_value rfl hsteps) | exact .inr (PromiseCalls.steps_value rfl hsteps)
-              intro sp hlk
-              rcases hveq with rfl | rfl <;> simp [push, fieldsOf] at hlk
+          · simp only [Bool.or_eq_true] at hnul
+            rcases hnul with hnul' | hfpa
+            · cases hex : node.expression <;> rw [hex] at hnul' <;> simp [isNullishTerm] at hnul'
+              all_goals
+                rw [hex] at hsteps; simp only [instantiate] at hsteps
+                have hveq : v = .nul ∨ v = .undef := by
+                  first | exact .inl (PromiseCalls.steps_value rfl hsteps) | exact .inr (PromiseCalls.steps_value rfl hsteps)
+                intro sp hlk
+                rcases hveq with rfl | rfl <;> simp [push, fieldsOf] at hlk
+            · simpa [push] using hfreshArr_pc hfpa
           · exact hkeep_all hall x htl
         · simp only [hnul, Bool.false_eq_true, ↓reduceIte]
           cases hex : node.expression with
@@ -7721,25 +8132,88 @@ theorem checkNode_sound_publicCells {G : NormalGraph ι} {images : InstanceImage
                 exact hkeep_all hall
               | _ => rw [heff] at hbw; simp [publicCellsBoundedWrite] at hbw
           · simp only [hbw, Bool.false_eq_true, ↓reduceIte]
-            by_cases hcall : ((modCallSpecWith G images codes sums c node stepK deriv pre).any specKeepsPublicSpines ||
-                plainNewPushCall G images codes sums c node stepK deriv) = true
-            · simp only [hcall, ↓reduceIte]
+            by_cases hpush_c : plainNewPushCall G images codes sums c node stepK deriv = true
+            · simp only [hpush_c, ↓reduceIte]
               have hall : ∀ x ∈ pre.publicCells, PublicCellsVal s'.W s'.h (ρ x) := by
-                simp only [Bool.or_eq_true] at hcall
-                rcases hcall with hsp_k | hpush_c
-                · cases hms : modCallSpecWith G images codes sums c node stepK deriv pre with
-                  | none => rw [hms] at hsp_k; simp at hsp_k
-                  | some sp =>
-                    rw [hms] at hsp_k; simp only [Option.any_some] at hsp_k
-                    cases k with
-                    | zero =>
-                      have hheq : s'.h = s.h := by generalize hh' : s'.h = h' at hsteps; cases hsteps; rfl
-                      exact fun x hx => publicCellsVal_preserve_spine hadm (hρ_ok x) (hpcells x hx) fun s0 _ _ ls' loc hget' hmem' =>
-                        .inl ⟨ls', by rwa [← hheq], hmem'⟩
-                    | succ k' =>
+                have hpn := hplain_pc (.inr (.inl hpush_c))
+                cases k with
+                | zero =>
+                  have hheq : s'.h = s.h := by generalize hh' : s'.h = h' at hsteps; cases hsteps; rfl
+                  exact fun x hx => publicCellsVal_preserve_spine hadm (hρ_ok x) (hpcells x hx) fun s0 _ _ ls' loc hget' hmem' =>
+                    .inl ⟨ls', by rwa [← hheq], hmem'⟩
+                | succ k' =>
+                  have hfr_ex : ∃ fr, callNormalFrame G images codes sums c node stepK deriv = some fr ∧
+                      frameSpinesExtendOnly fr = true := by
+                    simp only [plainNewPushCall, Bool.and_eq_true] at hpush_c
+                    cases hd : deriv with
+                    | none => rw [hd] at hpush_c; simp at hpush_c
+                    | some d =>
+                      simp only [hd] at hpush_c
+                      cases hse : ExpressionEffects.selectedEffect d with
+                      | none => simp only [hse] at hpush_c; simp at hpush_c
+                      | some eff =>
+                        simp only [hse, Bool.and_eq_true] at hpush_c
+                        refine ⟨PromiseCalls.callerFrame eff node.expression, ?_, hpush_c.2.2.2⟩
+                        simp [callNormalFrame, hse, hpush_c.2.1.1.1.2, hpush_c.2.1.1.2]
+                  obtain ⟨fr, hcf, hfext⟩ := hfr_ex
+                  have hpost_fr := callNormalFrame_sound hcf hcodes hsums he hkS hval href hsteps hkn
+                  simp only [frameSpinesExtendOnly, List.all_eq_true, Bool.or_eq_true, beq_iff_eq] at hfext
+                  exact fun x hx => publicCellsVal_preserve_spine hadm (hρ_ok x) (hpcells x hx) fun s0 hlk _ ls' loc hget' hmem' => by
+                    obtain ⟨hlt, o, hro⟩ := hsp_role_of x s0 hlk
+                    obtain ⟨u0, hu0, hsh0⟩ := s.ok.2 s0 _ hro
+                    obtain ⟨ls0, rfl⟩ := hsh0.1
+                    obtain ⟨u', hu', hal⟩ := hpost_fr.2 s0 (.arr ls0) hu0
+                    rw [hu'] at hget'
+                    simp only [Option.bind_some] at hget'
+                    rcases hal with rfl | ⟨⟨r', d'⟩, hfr_m, hrm', hch⟩
+                    · simp only [spineEntries, Option.some.injEq] at hget'; subst hget'
+                      exact .inl ⟨ls0, by rw [hu0]; rfl, hmem'⟩
+                    · rcases hfext (r', d') hfr_m with (rfl | rfl) | hemp_k
+                      · simp only [Change.Holds] at hch; subst hch
+                        simp only [spineEntries, Option.some.injEq] at hget'; subst hget'
+                        exact .inl ⟨ls0, by rw [hu0]; rfl, hmem'⟩
+                      · rcases hch with rfl | hsc | ⟨ls1, more, heq1, rfl, hmore, _⟩
+                        · simp only [spineEntries, Option.some.injEq] at hget'; subst hget'
+                          exact .inl ⟨ls0, by rw [hu0]; rfl, hmem'⟩
+                        · exact absurd hsc.2.1 (by simp [isArr])
+                        · cases heq1
+                          simp only [spineEntries, Option.some.injEq] at hget'; subst hget'
+                          rcases List.mem_append.mp hmem' with hold | hnew
+                          · exact .inl ⟨ls0, by rw [hu0]; rfl, hold⟩
+                          · have hge := hmore loc hnew
+                            right
+                            refine ⟨hge, ?_⟩
+                            cases hrl : roleAt s'.W loc with
+                            | none => simp [isConfined, hrl]
+                            | some ro => simp [isConfined, hrl, hpn loc hge ro hrl]
+                      · obtain ⟨ro', hro', hcont⟩ := Region.bound_sound s.ok hρ_ok r' hlt hrm'
+                        rw [hro] at hro'; cases hro'
+                        simp [KindSet.isEmpty, KindSet.inter, Footprints.KindSet.arraySpine,
+                          KindSet.contains, Role.kind, BaseRole.kind] at hemp_k hcont
+                        rw [hcont] at hemp_k; cases hemp_k
+              split
+              · rename_i hpr
+                intro x hx
+                rcases List.mem_cons.mp hx with rfl | htl
+                · exact publicCellsVal_of_publicValue (hpubRet_pc hpr)
+                · exact hkeep_all hall x htl
+              · exact hkeep_all hall
+            · simp only [hpush_c, Bool.false_eq_true, ↓reduceIte]
+              by_cases hsp_c : (modCallSpecWith G images codes sums c node stepK deriv pre).any specKeepsPublicSpines = true
+              · simp only [hsp_c, ↓reduceIte]
+                have hall : ∀ x ∈ pre.publicCells, PublicCellsVal s'.W s'.h (ρ x) := by
+                  cases k with
+                  | zero =>
+                    have hheq : s'.h = s.h := by generalize hh' : s'.h = h' at hsteps; cases hsteps; rfl
+                    exact fun x hx => publicCellsVal_preserve_spine hadm (hρ_ok x) (hpcells x hx) fun s0 _ _ ls' loc hget' hmem' =>
+                      .inl ⟨ls', by rwa [← hheq], hmem'⟩
+                  | succ k' =>
+                    cases hms : modCallSpecWith G images codes sums c node stepK deriv pre with
+                    | none => rw [hms] at hsp_c; simp at hsp_c
+                    | some sp =>
+                      rw [hms] at hsp_c
+                      simp only [Option.any_some] at hsp_c
                       obtain ⟨hwf_sp, hsp_holds⟩ := modCallSpecWith_sound hms hcodes hsums he hkS hmcl hval href hsteps hkn
-                      simp only [specKeepsPublicSpines, Bool.and_eq_true, beq_iff_eq, List.all_eq_true, Bool.or_eq_true] at hsp_k
-                      obtain ⟨hdflt, hentries⟩ := hsp_k
                       exact fun x hx => publicCellsVal_preserve_spine hadm (hρ_ok x) (hpcells x hx) fun s0 hlk hnc ls' loc hget' hmem' => by
                         obtain ⟨hlt, o, hro⟩ := hsp_role_of x s0 hlk
                         obtain ⟨u0, hu0, hsh0⟩ := s.ok.2 s0 _ hro
@@ -7748,13 +8222,17 @@ theorem checkNode_sound_publicCells {G : NormalGraph ι} {images : InstanceImage
                           obtain ⟨ls0, rfl⟩ := hsh0.1
                           rfl
                         have hbnd : sp.bnd (CallEffects.WorldPreds.ofWorld s.W) ρ s.h s0 = .keep := by
+                          simp only [specKeepsPublicSpines, Bool.and_eq_true, beq_iff_eq, List.all_eq_true, Bool.or_eq_true] at hsp_c
+                          obtain ⟨hdflt, hentries⟩ := hsp_c
                           have hall_k : ∀ c' ∈ sp.cov (CallEffects.WorldPreds.ofWorld s.W) ρ s.h s0, c' = .keep := by
                             intro c' hc'
                             simp only [CallEffects.EffectSpec.cov, List.mem_map, List.mem_filter] at hc'
                             obtain ⟨⟨R', c''⟩, ⟨hm', hrm'⟩, rfl⟩ := hc'
-                            rcases hentries (R', c'') hm' with (rfl | rfl) | hdisj
+                            rcases hentries (R', c'') hm' with ((rfl | rfl) | rfl) | hdisj
                             · rfl
                             · simp only [CallEffects.EffectRegion.mem, CallEffects.WorldPreds.ofWorld, hnc] at hrm'
+                              cases hrm'
+                            · simp only [CallEffects.EffectRegion.mem, CallEffects.WorldPreds.ofWorld, isFieldLoc, hro] at hrm'
                               cases hrm'
                             · have hwf' : R'.wf = true := List.all_eq_true.mp hwf_sp (R', c'') hm'
                               exact False.elim (CallEffects.EffectRegion.disjointBase_sound s.ok hρ_ok hρ_ok
@@ -7770,78 +8248,145 @@ theorem checkNode_sound_publicCells {G : NormalGraph ι} {images : InstanceImage
                         have heq_u : s'.h[s0]? = s.h[s0]? := by rw [hu', hu0, hch]
                         rw [heq_u] at hget'
                         exact .inl ⟨ls', hget', hmem'⟩
-                · have hpn := hplain_pc (.inr hpush_c)
-                  cases k with
-                  | zero =>
-                    have hheq : s'.h = s.h := by generalize hh' : s'.h = h' at hsteps; cases hsteps; rfl
-                    exact fun x hx => publicCellsVal_preserve_spine hadm (hρ_ok x) (hpcells x hx) fun s0 _ _ ls' loc hget' hmem' =>
-                      .inl ⟨ls', by rwa [← hheq], hmem'⟩
-                  | succ k' =>
-                    have hfr_ex : ∃ fr, callNormalFrame G images codes sums c node stepK deriv = some fr ∧
-                        frameSpinesExtendOnly fr = true := by
-                      simp only [plainNewPushCall, Bool.and_eq_true] at hpush_c
-                      cases hd : deriv with
-                      | none => rw [hd] at hpush_c; simp at hpush_c
-                      | some d =>
-                        simp only [hd] at hpush_c
-                        cases hse : ExpressionEffects.selectedEffect d with
-                        | none => simp only [hse] at hpush_c; simp at hpush_c
-                        | some eff =>
-                          simp only [hse, Bool.and_eq_true] at hpush_c
-                          refine ⟨PromiseCalls.callerFrame eff node.expression, ?_, hpush_c.2.2.2⟩
-                          simp [callNormalFrame, hse, hpush_c.2.1.1.1.2, hpush_c.2.1.1.2]
-                    obtain ⟨fr, hcf, hfext⟩ := hfr_ex
-                    have hpost_fr := callNormalFrame_sound hcf hcodes hsums he hkS hval href hsteps hkn
-                    simp only [frameSpinesExtendOnly, List.all_eq_true, Bool.or_eq_true, beq_iff_eq] at hfext
-                    exact fun x hx => publicCellsVal_preserve_spine hadm (hρ_ok x) (hpcells x hx) fun s0 hlk _ ls' loc hget' hmem' => by
-                      obtain ⟨hlt, o, hro⟩ := hsp_role_of x s0 hlk
-                      obtain ⟨u0, hu0, hsh0⟩ := s.ok.2 s0 _ hro
-                      obtain ⟨ls0, rfl⟩ := hsh0.1
-                      obtain ⟨u', hu', hal⟩ := hpost_fr.2 s0 (.arr ls0) hu0
-                      rw [hu'] at hget'
-                      simp only [Option.bind_some] at hget'
-                      rcases hal with rfl | ⟨⟨r', d'⟩, hfr_m, hrm', hch⟩
-                      · simp only [spineEntries, Option.some.injEq] at hget'; subst hget'
-                        exact .inl ⟨ls0, by rw [hu0]; rfl, hmem'⟩
-                      · rcases hfext (r', d') hfr_m with (rfl | rfl) | hemp_k
-                        · simp only [Change.Holds] at hch; subst hch
-                          simp only [spineEntries, Option.some.injEq] at hget'; subst hget'
-                          exact .inl ⟨ls0, by rw [hu0]; rfl, hmem'⟩
-                        · rcases hch with rfl | hsc | ⟨ls1, more, heq1, rfl, hmore, _⟩
-                          · simp only [spineEntries, Option.some.injEq] at hget'; subst hget'
-                            exact .inl ⟨ls0, by rw [hu0]; rfl, hmem'⟩
-                          · exact absurd hsc.2.1 (by simp [isArr])
-                          · cases heq1
-                            simp only [spineEntries, Option.some.injEq] at hget'; subst hget'
-                            rcases List.mem_append.mp hmem' with hold | hnew
-                            · exact .inl ⟨ls0, by rw [hu0]; rfl, hold⟩
-                            · have hge := hmore loc hnew
-                              right
-                              refine ⟨hge, ?_⟩
-                              cases hrl : roleAt s'.W loc with
-                              | none => simp [isConfined, hrl]
-                              | some ro => simp [isConfined, hrl, hpn loc hge ro hrl]
-                        · obtain ⟨ro', hro', hcont⟩ := Region.bound_sound s.ok hρ_ok r' hlt hrm'
-                          rw [hro] at hro'; cases hro'
-                          simp [KindSet.isEmpty, KindSet.inter, Footprints.KindSet.arraySpine,
-                            KindSet.contains, Role.kind, BaseRole.kind] at hemp_k hcont
-                          rw [hcont] at hemp_k; cases hemp_k
-              split
-              · rename_i hpr
-                intro x hx
-                rcases List.mem_cons.mp hx with rfl | htl
-                · exact publicCellsVal_of_publicValue (hpubRet_pc hpr)
-                · exact hkeep_all hall x htl
-              · exact hkeep_all hall
-            · simp only [hcall, Bool.false_eq_true, ↓reduceIte]
-              split
-              · rename_i hpr
-                intro x hx; simp only [List.mem_singleton] at hx; subst hx
-                exact publicCellsVal_of_publicValue (hpubRet_pc hpr)
-              · intro x hx; cases hx
+                split
+                · rename_i hpr
+                  intro x hx
+                  rcases List.mem_cons.mp hx with rfl | htl
+                  · exact publicCellsVal_of_publicValue (hpubRet_pc hpr)
+                  · exact hkeep_all hall x htl
+                · exact hkeep_all hall
+              · simp only [hsp_c, Bool.false_eq_true, ↓reduceIte]
+                split
+                · rename_i hpr
+                  intro x hx; simp only [List.mem_singleton] at hx; subst hx
+                  exact publicCellsVal_of_publicValue (hpubRet_pc hpr)
+                · intro x hx; cases hx
   intro t pushed hmem
   have hedge := List.all_eq_true.mp hnormOk (t, pushed) hmem
   exact publicCellsAt_edge hedge hpost
+
+private theorem publicSpinesVal_preserve {s s' : TolerantFrames.IndexedHeap} {v : Val}
+    (hadm : TolerantFrames.Admissible s s') (href : RefsOk s.W v)
+    (hp : PublicSpinesVal s.W v) : PublicSpinesVal s'.W v := by
+  have hlenW : (entries s.W).length = s.h.length := by
+    have := s.ok.1.1; simp only [toList, List.length_map] at this; exact this.symm
+  intro sp hlk
+  have hsp_nc := hp sp hlk
+  have hsp_lt : sp < s.h.length := by
+    cases v with
+    | objAt fs cd oid =>
+      have hsr : RefOk s.W (.slot arraySpineKey sp) := href _ (by
+        rw [Kinds.refs_objAt]; exact List.mem_append_left _
+          (by simp only [objRefs, List.mem_cons, List.mem_map]; exact .inr ⟨(arraySpineKey, sp), lookup_mem_pair hlk, rfl⟩))
+      simp only [RefOk] at hsr
+      cases hro : roleAt s.W sp with
+      | none => rw [hro] at hsr; cases hsr
+      | some r => have := roleAt_lt hro; omega
+    | _ => simp [fieldsOf] at hlk
+  have htr : isConfined (trunc s'.n hadm.1 s.W) sp = false := by simpa [isConfined_trunc] using hsp_nc
+  rw [WExt_isConfined hadm.2 (by simp [hlenW, hsp_lt]), htr]
+
+/-- Normal-exit soundness of `PublicSpinesAt`. -/
+theorem checkNode_sound_publicSpines {G : NormalGraph ι} {images : InstanceImageCheck G}
+    {codes : CodeEntry ι → Bool} {sums : List (ReadSummary ι)} {claims : List (PointClaim ι)}
+    {conf : Table} {l : Nat} {node : Node} {c : PointClaim ι}
+    {stepK : HeapKnowledge.Knowledge} {deriv : Option (ProgramCertificates.Evidence ι)}
+    {extraSpec : Option CallEffects.EffectSpec} {extraConf : Bool}
+    {effect : Option (HeapExpressionRules.StepEvidence ι)}
+    {ρ : Env} {s s' : TolerantFrames.IndexedHeap} {k : Nat} {v : Val}
+    (hchk : checkNode G images codes sums claims conf l node c stepK deriv extraSpec extraConf effect = true)
+    (hadm : TolerantFrames.Admissible s s')
+    (he : EnvOk G c.context ρ s.n s.W)
+    (hρ_ok : ∀ i, RefsOk s.W (ρ i))
+    (hpspines : PublicSpinesAt conf l ρ s.W)
+    (hval : isVal v = true)
+    (hsteps : Steps k s.h (instantiate 0 ρ node.expression) s'.h v)
+    (hplain_pc : (publicCellsBoundedWrite G images c node stepK deriv effect = true ∨
+        plainNewPushCall G images codes sums c node stepK deriv = true ∨
+        publicCellsFreshArr G images codes sums c node stepK deriv = true) →
+      ProgramTyping.PlainNew s.h.length s'.W)
+    (hpubRet_pc : callReturnsPublic G images codes sums c node stepK deriv = true →
+      ModuleOwnership.PublicValue s'.W s'.h v) :
+    ∀ t pushed, (t, pushed) ∈ normalExits node →
+      PublicSpinesAt conf t.label (mapEnv t.mapping (if pushed then push v ρ else ρ)) s'.W := by
+  let pre := conf.at l
+  simp only [checkNode, Bool.and_eq_true] at hchk
+  obtain ⟨⟨⟨⟨⟨⟨_, _⟩, _⟩, _⟩, hnormOk⟩, _⟩, _⟩ := hchk
+  have hval_lt : ∀ i, i < c.context.length → isVal (ρ i) = true := fun i hi => by
+    obtain ⟨A, hA⟩ : ∃ A, c.context[i]? = some A := ⟨c.context[i], List.getElem?_eq_getElem hi⟩
+    exact (meaning_value (he.2 i A hA)).1
+  have hkeep_all : ∀ x ∈ pre.publicSpines.map (· + 1), PublicSpinesVal s'.W (push v ρ x) := by
+    intro x hx
+    obtain ⟨y, hy, rfl⟩ := List.mem_map.mp hx
+    exact publicSpinesVal_preserve hadm (hρ_ok y) (hpspines y hy)
+  have hfreshArr_ps : publicCellsFreshArr G images codes sums c node stepK deriv = true →
+      PublicSpinesVal s'.W v := by
+    intro hfpa
+    have hpn := hplain_pc (.inr (.inr hfpa))
+    have hlit : isFreshPlainArrLit c.context.length node.expression = true := by
+      simp only [publicCellsFreshArr, Bool.and_eq_true] at hfpa; exact hfpa.1
+    unfold isFreshPlainArrLit at hlit
+    split at hlit
+    · rename_i args k1 k2 pi hex
+      rw [hex] at hsteps
+      simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at hlit
+      obtain ⟨⟨⟨⟨rfl, rfl⟩, hpos⟩, hpi⟩, _⟩ := hlit
+      have hpi_not_lt : ¬(pi < 1) := by omega
+      simp only [instantiate, instantiateArgs, ↓reduceIte,
+        show (0 : Nat) < 1 by omega, hpi_not_lt] at hsteps
+      obtain ⟨_, hfe, _⟩ := steps_letArrObj_fresh (hval_lt (pi - 1) hpi) (he.1 (pi - 1)) hval hsteps
+      intro sp hlk
+      have hel : HeapKnowledge.elementsOf v = some sp := by
+        cases hv' : v with
+        | objAt fs cd oid =>
+          rw [hv'] at hlk; simp only [fieldsOf] at hlk; simp [HeapKnowledge.elementsOf, hlk]
+        | _ => rw [hv'] at hlk; simp [fieldsOf] at hlk
+      have hsp_ge : s.h.length ≤ sp := (hfe sp hel).1
+      cases hrl : roleAt s'.W sp with
+      | none => simp [isConfined, hrl]
+      | some ro => simp [isConfined, hrl, hpn sp hsp_ge ro hrl]
+    · cases hlit
+  have hpost : ∀ x ∈ (nodePostN G images codes sums node c stepK deriv pre (conf.allocPriv.contains l) extraSpec extraConf conf.preservesPublicParams.isSome effect conf.flatPriv).publicSpines,
+      PublicSpinesVal s'.W (push v ρ x) := by
+    intro x hx
+    simp only [nodePostN, publicSpinesPostN] at hx
+    have hmem_if : ∀ (b : Bool), x ∈ (if b = true then 0 :: pre.publicSpines.map (· + 1) else pre.publicSpines.map (· + 1)) →
+        (b = true ∧ x = 0) ∨ x ∈ pre.publicSpines.map (· + 1) := by
+      intro b hb; cases b <;> simpa using hb
+    rcases hmem_if _ hx with ⟨hadd0, rfl⟩ | htl
+    · simp only [push]
+      simp only [Bool.or_eq_true, Bool.and_eq_true] at hadd0
+      rcases hadd0 with (hpr | hfa) | ⟨⟨_, _⟩, hnul | hvar⟩
+      · exact publicSpinesVal_of_publicCells (publicCellsVal_of_publicValue (hpubRet_pc hpr))
+      · exact hfreshArr_ps hfa
+      · cases hex : node.expression with
+        | nul =>
+          rw [hex] at hsteps; simp only [instantiate] at hsteps
+          generalize hh' : s'.h = h' at hsteps
+          cases hsteps with
+          | refl => intro s0 hs0; simp [fieldsOf] at hs0
+          | next st _ => exact absurd st (value_no_step rfl)
+        | undef =>
+          rw [hex] at hsteps; simp only [instantiate] at hsteps
+          generalize hh' : s'.h = h' at hsteps
+          cases hsteps with
+          | refl => intro s0 hs0; simp [fieldsOf] at hs0
+          | next st _ => exact absurd st (value_no_step rfl)
+        | _ => rw [hex] at hnul; simp [isNullishTerm] at hnul
+      · cases hex : node.expression with
+        | var i =>
+          rw [hex] at hvar hsteps
+          simp only [Bool.and_eq_true, decide_eq_true_eq, List.contains_iff_mem] at hvar
+          simp only [instantiate] at hsteps
+          generalize hh' : s'.h = h' at hsteps
+          cases hsteps with
+          | refl => exact publicSpinesVal_preserve hadm (hρ_ok i) (hpspines i hvar.2)
+          | next st _ => exact absurd st (value_no_step (hval_lt i hvar.1))
+        | _ => rw [hex] at hvar; simp at hvar
+    · exact hkeep_all x htl
+  intro t pushed hmem
+  have hedge := List.all_eq_true.mp hnormOk (t, pushed) hmem
+  exact publicSpinesAt_edge hedge hpost
 
 end Check
 
@@ -7912,6 +8457,7 @@ def mapOutFast (post : NodeConf) (srcWidth : Nat) (srcIdx : Array Nat) : NodeCon
   if !post.publicCells.isEmpty then bits := markBits bits post.publicCells 512
   if !post.modCells.isEmpty then bits := markBits bits post.modCells 1024
   if !post.modClosure.isEmpty then bits := markBits bits post.modClosure 2048
+  if !post.publicSpines.isEmpty then bits := markBits bits post.publicSpines 4096
   let mut owned : List Nat := []
   let mut ownedArr : List Nat := []
   let mut ownedSpines : List Nat := []
@@ -7924,6 +8470,7 @@ def mapOutFast (post : NodeConf) (srcWidth : Nat) (srcIdx : Array Nat) : NodeCon
   let mut publicCells : List Nat := []
   let mut modCells : List Nat := []
   let mut modClosure : List Nat := []
+  let mut publicSpines : List Nat := []
   for k in [:dstWidth] do
     let j := dstWidth - 1 - k
     let s := srcIdx[j]!
@@ -7941,7 +8488,8 @@ def mapOutFast (post : NodeConf) (srcWidth : Nat) (srcIdx : Array Nat) : NodeCon
       if (b &&& 512) != 0 then publicCells := j :: publicCells
       if (b &&& 1024) != 0 then modCells := j :: modCells
       if (b &&& 2048) != 0 then modClosure := j :: modClosure
-  return NodeConf.mk owned ownedArr ownedSpines holders publicSlots freshFields directPublic noConfined modConfined publicCells modCells modClosure
+      if (b &&& 4096) != 0 then publicSpines := j :: publicSpines
+  return NodeConf.mk owned ownedArr ownedSpines holders publicSlots freshFields directPublic noConfined modConfined publicCells modCells modClosure publicSpines
 
 def mapOut (post : NodeConf) (srcWidth : Nat) (pushed : Bool) (mapping : Mapping) (dstWidth : Nat) : NodeConf :=
   mapOutFast post srcWidth (edgeSrcIndices pushed mapping dstWidth)
@@ -7960,7 +8508,8 @@ def mergeConf (a b : NodeConf) : NodeConf :=
     modConfined := listInter a.modConfined b.modConfined
     publicCells := listInter a.publicCells b.publicCells
     modCells := listInter a.modCells b.modCells
-    modClosure := listInter a.modClosure b.modClosure }
+    modClosure := listInter a.modClosure b.modClosure
+    publicSpines := listInter a.publicSpines b.publicSpines }
 
 /-- Untrusted helper collecting candidate `CallEffects.Effect`s of a call node
 (direct invoke, construct, or method invoke `.invoke (.readAt k (.var obj)) _ _`),
@@ -8136,6 +8685,7 @@ structure ProposeNodeMeta where
   boundedWriteVal : Option Nat := none
   callPlainNewPush : Bool := false
   callKeepsPublicSpines : Bool := false
+  enablePubSpines : Bool := false
   deriving Inhabited
 
 def buildProposeNodeMeta (G : NormalGraph ι) (node : Node) (c : PointClaim ι)
@@ -8179,14 +8729,19 @@ def buildProposeNodeMeta (G : NormalGraph ι) (node : Node) (c : PointClaim ι)
     effs.any fun eff => eff.preservesClosedPublicHeap && eff.promise.isNone
   let slotInert : Array Bool :=
     if isPlainAlloc || callPreservesCp || boundedWriteVal.isSome ||
-        (enableNoConfined && (match node.expression with | .writeAt _ (.var _) _ => true | _ => false)) then
+        (enableNoConfined && (match node.expression with | .writeAt _ (.var _) _ => true | _ => false)) ||
+        ((enableNoConfined || enableDirectPublic) && !effs.isEmpty &&
+          (match node.expression with | .invoke .. | .construct .. => true | _ => false)) then
       c.context.toArray.map (inertTy G)
     else #[]
   let callPublicResult := (enableNoConfined || enableDirectPublic) && !effs.isEmpty &&
     (match node.expression with | .invoke .. | .construct .. => true | _ => false) &&
-    effs.all fun eff => eff.publicResult && eff.promise.isNone
+    effs.all fun eff => eff.promise.isNone &&
+      (eff.publicResult ||
+        (eff.preservesClosedPublic && callOperandsInNc width (fun i => slotInert.getD i false) node.expression))
   let callKeepsClosed := enableNoConfined &&
-    (likelySpec.any (specKeepsClosedPublic []) || callNoSpecFrames.any fun fr => fr.all (·.2 == .keep))
+    (likelySpec.any (specKeepsClosedPublic G c.context []) ||
+     callNoSpecFrames.any fun fr => specKeepsClosedPublic G c.context [] (CallEffects.EffectSpec.ofFootprint fr))
   let callPlainNewPush := enableDirectPublic && !effs.isEmpty &&
     (match node.expression with | .invoke .. | .construct .. => true | _ => false) &&
     effs.all fun eff => eff.plainNewPush && eff.promise.isNone &&
@@ -8199,7 +8754,8 @@ def buildProposeNodeMeta (G : NormalGraph ι) (node : Node) (c : PointClaim ι)
   { width, inspect, isInert, writeRhsInert, readStableFrom, isFreshArr,
     likelySpec, likelySpecFrame, retAliasSlot, callFrames, callNoSpecFrames, callSpecs,
     exits := normalExits node, slotInert, isPlainAlloc, callPreservesCp, callPreservesCpHeap,
-    callPublicResult, callKeepsClosed, boundedWriteVal, callPlainNewPush, callKeepsPublicSpines }
+    callPublicResult, callKeepsClosed, boundedWriteVal, callPlainNewPush, callKeepsPublicSpines,
+    enablePubSpines := enableDirectPublic }
 
 /-- Untrusted per-node post-state mirror of `nodePostN` using precomputed `ProposeNodeMeta`.
 When `privOnly = true`, computes only the four private-confinement fields (`owned`,
@@ -8320,8 +8876,12 @@ def proposePostNMeta (node : Node) (m : ProposeNodeMeta)
         else if m.callPreservesCp && callOperandsInNc width inNc node.expression then
           0 :: shNc
         else if m.callPreservesCpHeap || m.callKeepsClosed || isModClos ||
-            m.likelySpec.any (specKeepsClosedPublic pre.modConfined) ||
-            m.callNoSpecFrames.any (fun fr => specKeepsClosedPublic pre.modConfined (CallEffects.EffectSpec.ofFootprint fr)) then
+            m.likelySpec.any (fun sp => sp.dflt == .keep && sp.entries.all fun (R, ch) =>
+              ch == .keep || R == .modState ||
+              match R with | .base (.field x _) | .base (.path x [] _) | .base (.fields x) => pre.modConfined.contains x | _ => false) ||
+            m.callNoSpecFrames.any (fun fr => let sp := CallEffects.EffectSpec.ofFootprint fr; sp.dflt == .keep && sp.entries.all fun (R, ch) =>
+              ch == .keep || R == .modState ||
+              match R with | .base (.field x _) | .base (.path x [] _) | .base (.fields x) => pre.modConfined.contains x | _ => false) then
           let aliasOk := match m.retAliasSlot with
             | some a => pre.noConfined.contains a
             | none => false
@@ -8329,11 +8889,11 @@ def proposePostNMeta (node : Node) (m : ProposeNodeMeta)
         else []
     let pcPost :=
       if pre.publicCells.isEmpty then
-        if m.callPublicResult then [0] else []
+        if m.callPublicResult || isFreshPlainArrLit width node.expression then [0] else []
       else
         let shPc := pre.publicCells.map (· + 1)
         if m.inspect then
-          if isNullishTerm node.expression then 0 :: shPc
+          if isNullishTerm node.expression || isFreshPlainArrLit width node.expression then 0 :: shPc
           else match node.expression with
           | .var i => if i < width && pre.publicCells.contains i then 0 :: shPc else shPc
           | _ => shPc
@@ -8341,12 +8901,21 @@ def proposePostNMeta (node : Node) (m : ProposeNodeMeta)
           shPc
         else if m.boundedWriteVal.isSome then
           shPc
-        else if isModClos || m.callKeepsPublicSpines || m.callPlainNewPush then
+        else if m.callPlainNewPush || isModClos || m.callKeepsPublicSpines then
           if m.callPublicResult then 0 :: shPc else shPc
         else if m.callPublicResult then
           [0]
         else []
-    ({ base with publicSlots := pub, freshFields := freshFieldsPostN width node.expression pre, directPublic := dpub, noConfined := ncPost, modConfined := modConfinedPostN width node.expression pre, publicCells := pcPost, modCells := modCellsPostN width node.expression pre, modClosure := modClosurePostN width node.expression pre }, esc)
+    let psPost :=
+      if !m.enablePubSpines then []
+      else
+        let shPs := pre.publicSpines.map (· + 1)
+        let add0 := m.callPublicResult || isFreshPlainArrLit width node.expression ||
+          (m.inspect && (isNullishTerm node.expression || match node.expression with
+            | .var i => i < width && pre.publicSpines.contains i
+            | _ => false))
+        if add0 then 0 :: shPs else shPs
+    ({ base with publicSlots := pub, freshFields := freshFieldsPostN width node.expression pre, directPublic := dpub, noConfined := ncPost, modConfined := modConfinedPostN width node.expression pre, publicCells := pcPost, modCells := modCellsPostN width node.expression pre, modClosure := modClosurePostN width node.expression pre, publicSpines := psPost }, esc)
 
 /-- Run one fixed-point pass for a chosen `allocPriv` set using precomputed
 `metas`; returns the converged node table and whether any non-empty confined
@@ -8395,7 +8964,8 @@ def runFixedPointMeta (nodes : Array Node) (metas : Array ProposeNodeMeta)
       modConfined := sortDedup startModConfined
       publicCells := sortDedup startPublicCells
       modCells := sortDedup startModCells
-      modClosure := sortDedup startModClosure })
+      modClosure := sortDedup startModClosure
+      publicSpines := sortDedup startPublicCells })
   let maxSteps := n * 16 + 64
   for _ in [:maxSteps] do
     if qHead >= queue.size then break
@@ -8410,7 +8980,7 @@ def runFixedPointMeta (nodes : Array Node) (metas : Array ProposeNodeMeta)
     for (dst, srcIdx) in edgeSrcs.getD l #[] do
       let out0 := mapOutFast postN m.width srcIdx
       let out ←
-        if privOnly || out0.publicCells.isEmpty then pure out0
+        if privOnly || (out0.publicCells.isEmpty && out0.publicSpines.isEmpty) then pure out0
         else match nonViewAt with
           | none => pure out0
           | some f => do
@@ -8420,7 +8990,9 @@ def runFixedPointMeta (nodes : Array Node) (metas : Array ProposeNodeMeta)
                 let arr := f dst
                 nvCache := nvCache.set! dst (some arr)
                 pure arr
-            pure { out0 with publicCells := out0.publicCells.filter fun j => nv.getD j false }
+            pure { out0 with
+              publicCells := out0.publicCells.filter fun j => nv.getD j false
+              publicSpines := out0.publicSpines.filter fun j => nv.getD j false }
       if !reached[dst]! then
         reached := reached.set! dst true
         tbl := tbl.set! dst out
@@ -8476,7 +9048,7 @@ def propose (G : NormalGraph ι) (P : Program) (claims : List (PointClaim ι)) (
     (enableDirectPublic : Bool := false) (enableNoConfined : Bool := false)
     (preservesPublicParams : Option (Nat × Bool) := none)
     (modConfinedEntry : List Nat := []) (escapedBase : Bool := false)
-    (skipParams : Nat := 0) (skipAllocs : Bool := false)
+    (skipAllocs : Bool := false)
     (modCellsEntry : List Nat := []) (modClosureEntry : List Nat := []) : Table := Id.run do
   let nodes := P.toArray
   let cls := claims.toArray
@@ -8536,7 +9108,6 @@ def propose (G : NormalGraph ι) (P : Program) (claims : List (PointClaim ι)) (
     else []
   let startNc : List Nat :=
     match preservesPublicParams, publicEntry with
-    | some (0, _), some mh => (List.range startWidth).filter fun i => skipParams ≤ i && !mh.contains i
     | some _, some mh => (List.range startWidth).filter (!mh.contains ·)
     | some (np, _), none => List.range (min np startWidth)
     | none, _ => if enableNoConfined then startPub else []
@@ -8581,7 +9152,7 @@ def propose (G : NormalGraph ι) (P : Program) (claims : List (PointClaim ι)) (
               isConfArrElemWrite width nc node.expression then
             out := out ++ [(l, width)]
         if hasModCall && (!nc.publicSlots.isEmpty || (enableDirectPublic && !nc.directPublic.isEmpty) ||
-            (enableDirectPublic && !nc.publicCells.isEmpty) ||
+            (enableDirectPublic && (!nc.publicCells.isEmpty || !nc.publicSpines.isEmpty)) ||
             (useNc && !nc.noConfined.isEmpty)) then
           let isModClos := isModClosureCallTerm width nc.modClosure node.expression
           let spOpt := if isModClos then some modClosureSpec else
@@ -8726,7 +9297,7 @@ def propose (G : NormalGraph ι) (P : Program) (claims : List (PointClaim ι)) (
   let tblFinal :=
     let base :=
       if mhOpt.isNone && !forcePublic then
-        tbl.map (fun nc => { nc with publicSlots := [], freshFields := [], directPublic := [], publicCells := [], noConfined := if forceNc then nc.noConfined else [], modConfined := if keepMc then nc.modConfined else [], modClosure := if keepMc then nc.modClosure else [] })
+        tbl.map (fun nc => { nc with publicSlots := [], freshFields := [], directPublic := [], publicCells := [], publicSpines := [], noConfined := if forceNc then nc.noConfined else [], modConfined := if keepMc then nc.modConfined else [], modClosure := if keepMc then nc.modClosure else [] })
       else tbl
     if throwOnlyList.isEmpty then base
     else base.mapIdx fun l nc => if throwMask.getD l false then { nc with noConfined := [] } else nc
@@ -8740,7 +9311,7 @@ parameter slots (`needRes = true` for `preservesPublic`, `needRes = false` for
 `preservesPublicHeap`). -/
 def proposePreservesPublicOk (G : NormalGraph ι) (P : Program) (claims : List (PointClaim ι))
     (start np : Nat) (publicEntry : Option (List Nat) := none) (modConfinedEntry : List Nat := [])
-    (needRes : Bool := true) (skipParams : Nat := 0) (modCellsEntry : List Nat := [])
+    (needRes : Bool := true) (modCellsEntry : List Nat := [])
     (modClosureEntry : List Nat := []) : Bool := Id.run do
   let nodes := P.toArray
   let cls := claims.toArray
@@ -8778,7 +9349,7 @@ def proposePreservesPublicOk (G : NormalGraph ι) (P : Program) (claims : List (
     | some node, some c => buildProposeNodeMeta G node c false true
     | _, _ => {}
   let startNc := match publicEntry with
-    | some mh => (List.range startWidth).filter fun i => (np != 0 || skipParams ≤ i) && !mh.contains i
+    | some mh => (List.range startWidth).filter (!mh.contains ·)
     | none => List.range np
   let startMc := modConfinedEntry.filter (· < startWidth)
   let startMCells := modCellsEntry.filter (· < startWidth)
@@ -8818,8 +9389,8 @@ def proposePreservesPublicOk (G : NormalGraph ι) (P : Program) (claims : List (
         m.callPreservesCpHeap ||
         m.callKeepsClosed ||
         isModClosureCallTerm m.width pre.modClosure node.expression ||
-        m.likelySpec.any (specKeepsClosedPublic pre.modConfined) ||
-        m.callNoSpecFrames.any (fun fr => specKeepsClosedPublic pre.modConfined (CallEffects.EffectSpec.ofFootprint fr))
+        m.likelySpec.any (specKeepsClosedPublic G ((cls[l]?).map (·.context) |>.getD []) pre.modConfined) ||
+        m.callNoSpecFrames.any (fun fr => specKeepsClosedPublic G ((cls[l]?).map (·.context) |>.getD []) pre.modConfined (CallEffects.EffectSpec.ofFootprint fr))
       if !okStep then return false
       if needRes && (node.continuation matches .ret) then
         let (postN, _) := proposePostNMeta node m pre false none false true

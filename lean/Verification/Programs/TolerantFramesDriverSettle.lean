@@ -61,6 +61,7 @@ theorem returnOk_check {env : SinglePass.WalkEnv ι G I} {l : Nat} {entry : Sing
     (hr : (env.nodes[l]!).continuation = .ret) :
     (SinglePass.returnCheck G I env.goal env.ensures env.claimed[l]! l entry
       (SinglePass.keptStep (HeapExpressionRules.framedReadContext G (env.claimed[l]!).context)
+        (HeapExpressionRules.directTypeSpineQuery G (env.claimed[l]!).context)
         (SinglePass.framedAt env.framed l) entry st).store st.result env.start
       env.startNames env.argName ys env.debugNode a).1 = none := by
   unfold SinglePass.returnOk SinglePass.returnRun at h

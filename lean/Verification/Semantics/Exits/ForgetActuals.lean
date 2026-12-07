@@ -248,7 +248,7 @@ def Effect.withoutActuals (e : Effect) : Effect :=
     spec := none
     preservesPublic := false
     publicResult := false
-    preservesPublicHeap := false }
+    preservesPublicHeap := e.preservesClosedPublicHeap }
 
 theorem Effect.withoutActuals_preservesClosedPublic (e : Effect) :
     e.withoutActuals.preservesClosedPublic = false := by
@@ -269,7 +269,9 @@ theorem Effect.withoutActuals_exitPost {e : Effect} {c : Completion} {r : Tm} {a
     (fun _ _ hsp => by simp [Effect.withoutActuals] at hsp),
     (fun _ h => by rw [Effect.withoutActuals_preservesClosedPublic] at h; cases h),
     (fun _ h => by simp [Effect.withoutActuals] at h),
-    (fun _ h => by simp [Effect.withoutActuals, Effect.preservesClosedPublicHeap] at h),
+    (fun hc h => hp.2.2.2.2.1 hc (by
+      simp only [Effect.withoutActuals, Effect.preservesClosedPublicHeap, Bool.and_eq_true] at h ⊢
+      exact h.2)),
     fun _ h => by
       have hf := Effect.plainNewPush_false_of_preservesClosedPublic (Effect.withoutActuals_preservesClosedPublic e)
       rw [hf] at h; cases h⟩

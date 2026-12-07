@@ -698,6 +698,9 @@ theorem typeSpineQuery_reassign (Γ : List (List ι)) :
   congr 1; funext r s
   simp [typesPathSpinesApart_reassign, typesElemSpinesApart_reassign, typesPathCellsApart_reassign]
 
+theorem directTypeSpineQuery_reassign (Γ : List (List ι)) :
+    HeapExpressionRules.directTypeSpineQuery (reassign G η) Γ = HeapExpressionRules.directTypeSpineQuery G Γ := rfl
+
 theorem callQuery_reassign (Γ : List (List ι)) (k : HeapKnowledge.Knowledge) :
     PromiseCalls.callQuery (reassign G η) Γ k = PromiseCalls.callQuery G Γ k := by
   unfold PromiseCalls.callQuery

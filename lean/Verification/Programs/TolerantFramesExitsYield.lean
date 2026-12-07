@@ -234,12 +234,14 @@ theorem exitsYield_of_checks (checks : ExitChecks.Extraction ι) : ExitsYield ι
   obtain ⟨s⟩ := ExitChecks.site_of_trace (hnodes l hl).2
   obtain ⟨hc, hf⟩ := checks G I c after admits hp r ⟨dead, hnodes, hgiven, hmerging, hrecord⟩ η ha l hl s
   have hK : s.sdK.st = SinglePass.keptStep (HeapExpressionRules.framedReadContext (reassign G η) (r.node l hl).c.context)
+      (HeapExpressionRules.directTypeSpineQuery (reassign G η) (r.node l hl).c.context)
       (SinglePass.framedAt c.framed l) (r.node l hl).entry (r.node l hl).st := by
     obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, hrc, hentry, hst, _⟩ := s.facts
     have hfr := s.facts.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2
     show SinglePass.keptStep (HeapExpressionRules.framedReadContext G (s.env.claimed[l]!).context)
+      (HeapExpressionRules.directTypeSpineQuery G (s.env.claimed[l]!).context)
       (SinglePass.framedAt s.env.framed l) s.en.entry s.sd.st = _
-    rw [hfr, hentry, hst, ← hrc, Parametricity.framedReadContext_reassign]
+    rw [hfr, hentry, hst, ← hrc, Parametricity.framedReadContext_reassign, Parametricity.directTypeSpineQuery_reassign]
   rw [hK] at hc
   have hsums := (r.node l hl).hstep.summaries (r.node l hl).sums
   have hcodes := codesSound_reassign hp.2.2.1 η

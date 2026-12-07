@@ -7888,7 +7888,7 @@ function mergedClass(instance: TypeTerm, interfaces: TypeTerm[], fail: (at: Node
  * region instead of binding and closing it (`Effect.drop`). */
 function effectUsesReceiver(effect: CallEffect | undefined): boolean {
   if (!effect) return false;
-  if (effect.preservesPublic === true || effect.publicResult === true || effect.preservesPublicHeap === true) return true;
+  if (effect.preservesPublic === true || effect.publicResult === true) return true;
   const ensures = effect.exits.normal.ensures;
   for (const f of ensures) {
     if (typeof f === "object" && f.operation !== undefined) {

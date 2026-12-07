@@ -129,21 +129,29 @@ structure ClosedParts where
   tree : Bool
   empty : Bool
   emptyEntry : Bool
+  initWrite : Bool
+  denseWrite : Bool
 
 def closedParts (G : NormalGraph ι) (images : InstanceImageCheck G) (sums : List (ReadSummary ι))
     (c : NodeEvidence ι) (t : Tm) : ClosedParts :=
-  { scope := ProgramCertificates.checkScope (ControlFlow.entry c).length t
-    inspect := ExpressionEffects.check G (ControlFlow.entry c) t
+  let Γ := ControlFlow.entry c
+  let k := ControlFlow.entryFacts G c
+  { scope := ProgramCertificates.checkScope Γ.length t
+    inspect := ExpressionEffects.check G Γ t
     tree := decide ((ProgramCertificates.claim c.expression).term = t) &&
       (ProgramCertificates.checkTreeUsing G images c.expression (sums := sums) ||
-        PromiseCalls.requiresTree G images (ControlFlow.entryFacts G c) (fun _ => false) sums c.expression)
+        PromiseCalls.requiresTree G images k (fun _ => false) sums c.expression)
     empty := ExpressionEffects.emptyType G (ControlFlow.result c)
-    emptyEntry := (ControlFlow.entry c).any (fun A => ExpressionEffects.emptyType G A) }
+    emptyEntry := Γ.any (fun A => ExpressionEffects.emptyType G A)
+    initWrite := ExpressionEffects.initWriteWithin G Γ k ⟨.init, .keep, .keep⟩ t
+    denseWrite := ExpressionEffects.denseWriteStep G Γ k t }
 
 /-- The closed check at `Φ` from its parts. -/
 def ClosedParts.at (p : ClosedParts) (G : NormalGraph ι) (Φ : Closed) (c : NodeEvidence ι) (t : Tm) (thr : Bool) :
     Bool :=
-  let w := GraphCode.writeWithinAt G Φ c t
+  let w := ExpressionEffects.writeWithin G (ControlFlow.entry c) Φ t ||
+    (Footprints.Closed.le ⟨.init, .keep, .keep⟩ Φ && p.initWrite) ||
+    (p.denseWrite && Footprints.Closed.le ⟨.any, .keep, .keep⟩ Φ)
   let sel := GraphCode.selectedWithinAt Φ [] c.expression
   let selT := GraphCode.selectedThrowsWithinAt Φ [] c.expression
   p.scope && (!thr || ((p.inspect || w) || (p.tree && selT) || p.emptyEntry)) &&
@@ -155,8 +163,17 @@ theorem closedParts_at (G : NormalGraph ι) (images : InstanceImageCheck G) (sum
     (Φ : Closed) (c : NodeEvidence ι) (t : Tm) (thr : Bool) :
     (closedParts G images sums c t).at G Φ c t thr =
       GraphCode.ArgumentRegionGraph.checkClosedNode G images sums Φ c t thr := by
+  have hinit : (Footprints.Closed.le ⟨.init, .keep, .keep⟩ Φ &&
+      ExpressionEffects.initWriteWithin G (ControlFlow.entry c) (ControlFlow.entryFacts G c) ⟨.init, .keep, .keep⟩ t) =
+      ExpressionEffects.initWriteWithin G (ControlFlow.entry c) (ControlFlow.entryFacts G c) Φ t := by
+    unfold ExpressionEffects.initWriteWithin
+    cases HeapExpressionRules.writeSlots t with
+    | none => simp
+    | some s =>
+      have hrefl : Footprints.Closed.le ⟨.init, .keep, .keep⟩ ⟨.init, .keep, .keep⟩ = true := by decide
+      simp [hrefl, Bool.and_assoc]
   simp only [closedParts, ClosedParts.at, GraphCode.ArgumentRegionGraph.checkClosedNode, GraphCode.throwsWithin,
-    Bool.and_assoc]
+    GraphCode.writeWithinAt, ExpressionEffects.denseWriteWithin, hinit, Bool.and_assoc]
 
 /-- A step's local effect on the regional route, its throw bounded where
 `thr`: the least of its alternatives, each rebased to the entry through the
@@ -181,12 +198,26 @@ def regional (G : NormalGraph ι) (images : InstanceImageCheck G) (sums : List (
 
 /-- A step's local effects on the regional route with its throw bounded
 where `handled` and with it bounded (`regional` at both, the bound-free
-parts checked once): the same where `handled`. -/
+parts and step rebasing computed once): the same where `handled`. -/
 def regionalBoth (G : NormalGraph ι) (images : InstanceImageCheck G) (sums : List (ReadSummary ι))
     (rs : SinglePass.RegionState) (cEv : NodeEvidence ι) (t : Tm) (handled : Bool) : Option Closed × Option Closed :=
   let parts := closedParts G images sums cEv t
-  let raised := regional G images sums rs cEv t true parts
-  (if handled then raised else regional G images sums rs cEv t false parts, raised)
+  let rebased := fun (se : GraphCode.ArgumentRegionGraph.StepEffect) =>
+    let ev := GraphCode.ArgumentRegionGraph.nodeRebase .empty [] rs.facts rs.values rs.fields se
+    let n := ofFrame (Footprints.rebaseAll ev se.normal)
+    (n, joinOpt n (ofFrame (Footprints.rebaseAll ev se.raised)))
+  let call := (GraphCode.ArgumentRegionGraph.callStep G images sums cEv t).map rebased
+  let write := (ExpressionEffects.elemWriteStep G (ControlFlow.entry cEv) t).map fun w =>
+    rebased (GraphCode.ArgumentRegionGraph.writeStepEffect w)
+  let field := (ExpressionEffects.fieldWriteStep G (ControlFlow.entry cEv) t).map fun w =>
+    rebased (GraphCode.ArgumentRegionGraph.fieldStepEffect w)
+  let pick (thr : Bool) : Option Closed :=
+    let closed := leastAccepted fun Φ => parts.at G Φ cEv t thr
+    let get (x : Option (Option Closed × Option Closed)) : Option Closed :=
+      x.bind fun p => if thr then p.2 else p.1
+    ascending.find? fun Φ => [closed, get call, get write, get field].any fun a => a.any (·.le Φ)
+  let raised := pick true
+  (if handled then raised else pick false, raised)
 end
 
 /-! ## A member's interface -/
@@ -345,6 +376,26 @@ transport across `hF : g.F = f.F` is a single rewrite. -/
 abbrev DirectWalkCache (F : EquationStore.Frozen) :=
   (SinglePass.WalkState (EquationStore.CheckedLabel F.equations F.primitive) (StoreView.graph F.store) × Nat) ×
     (CodeEntry (EquationStore.CheckedLabel F.equations F.primitive) → Bool)
+
+/-- Whether every `return` statement directly in `stmts` (outside nested
+functions) returns a direct non-generic, non-rest, non-async lambda literal
+without explicit effect or guard annotations, so contextual return-type
+strengthening (`Synthesis.retypeUnitWith`) reaches every returned closure. -/
+private partial def allReturnsDirectLambda : List Fragment.Stmt → Bool
+  | [] => true
+  | s :: rest =>
+    let ok := match s with
+      | .ret _ e => match e with
+        | .lambda _ none [] _ _ false _ none none false [] _ => true
+        | _ => false
+      | .ite _ _ t e => allReturnsDirectLambda t && allReturnsDirectLambda (e.getD [])
+      | .loop _ _ b u _ => allReturnsDirectLambda b && allReturnsDirectLambda u
+      | .block _ _ b | .forOf _ _ _ _ _ b => allReturnsDirectLambda b
+      | .tryStmt _ b h f => allReturnsDirectLambda b &&
+          allReturnsDirectLambda ((h.map (·.2)).getD []) && allReturnsDirectLambda (f.getD [])
+      | .closing _ c b => allReturnsDirectLambda c && allReturnsDirectLambda b
+      | _ => true
+    ok && allReturnsDirectLambda rest
 
 /-- **A member's interface from its own steps**, given its plans and given
 lines settled with its footprint open (`settledInterface`) and, where its
@@ -589,24 +640,24 @@ def interface (f : FilePlans) (fuel : Nat) (i : Nat) («given» : Option (Std.Ha
   let needsPreservesPublic : Bool :=
     match r.effectSpec with
     | some (sp, _) => !sp.isModStateOnly || !retAllInert
-    | none => r.regional.isSome || (!retAllInert && (S.normal == some keepAll || r.stated.any (·.closed == keepAll))) || (retAllInert && S.normal != some keepAll)
+    | none => r.regional.isSome || !retAllInert || S.normal != some keepAll
   let (preservesPublic, preservesPublicHeap) : Bool × Bool :=
     if needsPreservesPublic && !r.async && r.poly.isNone && r.qualification.isNone then
       let np := r.inputs.length - r.siblings.length
       let pubForNc : Option (List Nat) := r.publicEntry <|> some r.confinedEntry.allSlots
       let tryMode (p : Nat × Bool) (pub : Option (List Nat)) : Bool :=
         let mclos := r.confinedEntry.modClosure
-        if LocalConfinement.proposePreservesPublicOk G r.program r.claims r.start p.1 pub r.confinedEntry.modOwned p.2 np r.confinedEntry.modCells mclos then
+        if LocalConfinement.proposePreservesPublicOk G r.program r.claims r.start p.1 pub r.confinedEntry.modOwned p.2 r.confinedEntry.modCells mclos then
           match validWalk.get with
           | none => false
           | some ((σ, _), codes, _) =>
-            let mc := SourceClaimJson.preferredModConfined G r.program r.claims r.start pub (some p) r.confinedEntry.modOwned np
+            let mc := SourceClaimJson.preferredModConfined G r.program r.claims r.start pub (some p) r.confinedEntry.modOwned
             let conf := LocalConfinement.propose G r.program r.claims r.start pub
               (forcePublic := r.effectSpec.isSome && r.publicEntry.isSome)
               (enableDirectPublic := true) (enableNoConfined := true)
               (preservesPublicParams := some p)
               (modConfinedEntry := mc)
-              (escapedBase := true) (skipParams := np) (skipAllocs := true)
+              (escapedBase := true) (skipAllocs := true)
               (modCellsEntry := if mc.isEmpty then [] else r.confinedEntry.modCells)
               (modClosureEntry := mclos)
             (conf.modHolders.isNone || conf.modHolders == pub) &&
@@ -627,14 +678,16 @@ def interface (f : FilePlans) (fuel : Nat) (i : Nat) («given» : Option (Std.Ha
     else if r.codes.isEmpty then false
     else
       let canRetPph := match f.fr.units[i]? with
-        | some (fn, _, none) => (resultWithFootprint f.fr.d.types fn.ret .top true).isOk
+        | some (fn, _, none) =>
+          (resultWithFootprint f.fr.d.types fn.ret .top true).isOk &&
+            allReturnsDirectLambda fn.body
         | _ => false
       if !canRetPph then false
       else
         let eligibleCodes := r.codes.zipIdx.filter fun (q, _) => q.entry.spine.isNone && !q.async
         !eligibleCodes.isEmpty && eligibleCodes.all fun (q, ci) =>
           let rq := q.asRequest r.toRequest
-          if !LocalConfinement.proposePreservesPublicOk G rq.program rq.claims rq.start 0 none [] false 0 [] then false
+          if !LocalConfinement.proposePreservesPublicOk G rq.program rq.claims rq.start 0 none [] false [] then false
           else
             let cf := LocalConfinement.propose G rq.program rq.claims rq.start none
               (enableNoConfined := true) (preservesPublicParams := some (0, false)) (skipAllocs := true)
