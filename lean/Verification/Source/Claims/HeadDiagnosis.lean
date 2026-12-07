@@ -25,8 +25,7 @@ def anyCodeFailed {ι α : Type} (runs : List (CodeRun ι α)) : Bool :=
   runs.any fun c => !outcomeIsAccepted c.outcome
 
 def lackingMain (f : FilePlans) (fuel i : Nat) («given» : Option (Std.HashMap String Json))
-    (droppable : Nat → List HeapKnowledge.Candidate) (layer : Option SinglePass.PassLayer)
-    (name : String)
+    (droppable : Nat → List HeapKnowledge.Candidate)
     (r : SourceRequest (EquationStore.Checked f.F.equations f.F.primitive)
       (EquationStore.CheckedLabel f.F.equations f.F.primitive))
     (pool : List (Ty (EquationStore.CheckedLabel f.F.equations f.F.primitive)))
@@ -57,7 +56,7 @@ def lackingMain (f : FilePlans) (fuel i : Nat) («given» : Option (Std.HashMap 
     (runDigests r line "main" (boundText bound regional)) (fun _ => 0) fun _ =>
   SinglePass.lackingFacts G I droppable true pool fuel r.program r.claims r.start r.inputs r.goal r.assertions r.cuts
     r.candidates r.entryIndices [] known (GraphCode.admits table) r.aliases
-    (SinglePass.PassChecker.ofLayer layer name r.inputs.length (layerSites r.program r.claims r.sourceMap)) sumsAnswers bound
+    .ordinary sumsAnswers bound
     main.implies main.args r.ensures main.inputs r.entrySeparation regional framed givenFresh allowPoly
 
 /-- **Member `i`'s lacking proposals**, by head (facts, or one of the
@@ -67,13 +66,13 @@ run, `droppable` the facts at a head that may be left out; none where the
 member has no main run (a qualified body, a code request not accepted, a
 request refused before its run). -/
 def FilePlans.lackingAt (f : FilePlans) (fuel : Nat) (i : Nat) («given» : Option (Std.HashMap String Json))
-    (droppable : Nat → List HeapKnowledge.Candidate) (layer : Option SinglePass.PassLayer := none) :
+    (droppable : Nat → List HeapKnowledge.Candidate) :
     List (Nat × SinglePass.LeftOut) :=
   let G : NormalGraph (EquationStore.CheckedLabel f.F.equations f.F.primitive) := StoreView.graph f.F.store
   let I : PositiveCertificates.InstanceImageCheck G := StoreView.images f.F.store
   let answers : CertificateProducer.Answered G := {}
   match f.plans[i]? with
-  | some (.ok (.graph name _ r)) =>
+  | some (.ok (.graph _ _ r)) =>
     if r.qualification.isSome then [] else
     let labels := r.searchLabels
     match ExpressionClaims.produceUsing G I labels (StoreView.valid r.types)
@@ -114,23 +113,23 @@ def FilePlans.lackingAt (f : FilePlans) (fuel : Nat) (i : Nat) («given» : Opti
       let nParams := r.inputs.length - r.siblings.length
       let (gPoly, confPoly) := PolyCalls.proposePolyGoal G r.program r.claims r.start
         r.poly (!r.receiver) r.confinedEntry r.publicEntry [] none nParams
-      lackingMain f fuel i given droppable layer name r pool (e ++ rendered) table sumsAnswers
+      lackingMain f fuel i given droppable r pool (e ++ rendered) table sumsAnswers
         (SinglePass.combinedFramed confPoly (some gPoly)) true
     else
-      lackingMain f fuel i given droppable layer name r pool (e ++ rendered) table sumsAnswers
+      lackingMain f fuel i given droppable r pool (e ++ rendered) table sumsAnswers
         (((proposeConfinement (f.fr.isInitialization i) G r.program r.claims r.start [] r.publicEntry (r.effectSpec.isSome && r.publicEntry.isSome) (preservesPublicTarget r) r.confinedEntry.modOwned r.confinedEntry.modCells r.confinedEntry.modClosure).map (·.framedFull)).getD [])
   | _ => []
 
-/-- `lackingAt` at `layer := none` reusing a precomputed `MemberPrep`. -/
+/-- `lackingAt` reusing a precomputed `MemberPrep`. -/
 def FilePlans.lackingAtPrepared (f : FilePlans) (fuel : Nat) (i : Nat)
     («given» : Option (Std.HashMap String Json))
     (droppable : Nat → List HeapKnowledge.Candidate) (prep : MemberPrep f.F) :
     List (Nat × SinglePass.LeftOut) :=
   match f.plans[i]? with
-  | some (.ok (.graph name _ r)) =>
+  | some (.ok (.graph _ _ r)) =>
     if r.qualification.isSome then [] else
     if anyCodeFailed prep.codeRuns then [] else
-    lackingMain f fuel i given droppable none name r prep.pool (prep.e ++ prep.rendered) prep.table prep.sumsAnswers
+    lackingMain f fuel i given droppable r prep.pool (prep.e ++ prep.rendered) prep.table prep.sumsAnswers
       ((prep.confinement.map (·.framedFull)).getD [])
   | _ => []
 
@@ -183,7 +182,7 @@ theorem lackingAtPrepared_eq {f g : FilePlans} {fuel i : Nat}
     (hsame : SameMemberPrep f g i)
     (hcodes : codesOfLine (f.fr.unitId i) gv = codesOfLine (f.fr.unitId i) given₀) :
     g.lackingAtPrepared fuel i gv droppable (hF ▸ prep) =
-      g.lackingAt fuel i gv droppable none := by
+      g.lackingAt fuel i gv droppable := by
   rcases f with ⟨pf, frf, Ff, plansf, slotsf, prf, pdf⟩
   rcases g with ⟨pg, frg, Fg, plansg, slotsg, prg, pdg⟩
   dsimp only at hF
@@ -248,7 +247,7 @@ theorem lackingAtPrepared_eq {f g : FilePlans} {fuel i : Nat}
     simp only [hnp, Bool.false_eq_true, ↓reduceIte]
     apply if_eq_of_outcome (r₁ := (prep.codeRuns, prep.table, prep.sumsAnswers))
       (fun table sumsAnswers =>
-        lackingMain ⟨pg, frg, Fg, plansg, slotsg, prg, pdg⟩ fuel i gv droppable none n₁
+        lackingMain ⟨pg, frg, Fg, plansg, slotsg, prg, pdg⟩ fuel i gv droppable
           { r₁ with qualification := none, candidates := cs }
           (CertificateProducer.vocabulary (StoreView.graph Fg.store) r₁.searchLabels r₁.claims r₁.inputs)
           (en.1 ++ (ExpressionClaims.renderKnownUsing (StoreView.graph Fg.store) (StoreView.images Fg.store)

@@ -16,8 +16,8 @@ and how to resume it from nothing, in
 [the parity skill](.claude/skills/parity/SKILL.md); its state is one row of
 [WORK.md](WORK.md#status).
 
-The work on the effect language, its rules in Lean and the paper-rules
-prototype applied to Pretext's walkers is described in
+The work on the effect language, its rules in Lean and its application to
+Pretext's walkers is described in
 [the paper-rules skill](.claude/skills/paper-rules/SKILL.md); its state is
 the row "Pretext's walkers across their visitors" of
 [WORK.md](WORK.md#status).
@@ -265,49 +265,6 @@ is shown on a concrete program, run through the mechanism as it is and
 as it would be, with what each step decides and why, before or beside
 any abstract statement. A decision put to the owner states what each
 choice does to that program.
-
-### Experimental rules: a lighter process
-
-The rules of [An effect language for TScert](docs/drafts/effect-languages.md)
-and the verifier's experimental mode that applies them
-([the mode's draft](docs/drafts/paper-rules-mode.md)) are experiments:
-rules change as applying them to verifying patterns shows what the
-patterns need. Work on them follows a lighter process than the one above.
-For that work this section takes precedence over the previous one and over
-every rule of this file that asks for a design draft or a review; every
-other rule still applies, among them Lean without `sorry`, axioms or
-warnings, commit records, an entry in ANNOTATIONS.md for each annotation the
-mode reads, and the tests the change touches.
-
-- **No design draft and no Astra or Fable review** for adding, changing or
-  dropping a rule, or for the mode's checks that apply it.
-- **One commit keeps four things in step:** the rule's statement in
-  `lean/Verification/Paper/EffectLanguage/Rules.lean`, its proof in the
-  idealised model (`Model.lean`), the prototype's check, and the paper. A
-  rule the model cannot prove does not reach the prototype.
-- **The prototype and the paper never disagree.** A commit that changes
-  what the prototype accepts or refuses states in the paper the rule it
-  applies; where the prototype decides less than the paper's rule (a safe
-  approximation), the paper says so. Before a push, check the prototype's
-  recent changes against the paper's rules for drift.
-- **The mode's verdict stays its own.** It never prints the ordinary
-  accepted verdict, its soundness theorem takes the rules as a premise,
-  and no change to the mode changes `mode8Accepted_sound` or its premise.
-  Work that reaches the ordinary verdict follows the process above.
-- **A rule changed by a pattern is a result**, recorded in the commit's
-  record with the program that showed the need.
-- **The prototype may assume what the proved mode would prove.** The
-  prototype executable, outside the `Verification` library and its axiom
-  checks, may declare one named axiom: that the facts its checker layer
-  keeps at a call survive the call. Every verdict it supports names the
-  axiom, and no theorem of the library depends on it.
-- **Keep the prototype ready to unify with the proved pass.** Follow the
-  [unification guardrails](.claude/skills/paper-rules/SKILL.md#unification-guardrails):
-  keep `lean/PaperRulesPrototype.lean` a thin `SinglePass.PassLayer` for the
-  four paper rules and `paperAssume`, land general reasoning fixes in the
-  proved `SinglePass` pass, introduce new region forms in
-  `Footprints.Region` and `Model.lean` first, and keep declared reach
-  `Acc(T)` purely type-directed.
 
 ### Engineering trade-offs
 

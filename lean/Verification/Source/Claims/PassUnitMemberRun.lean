@@ -431,7 +431,7 @@ private theorem passPolyMember_accepted {σ ι : Type} [Labels ι] [StoreView σ
     (givenFresh : Array (List Nat)) (counting : Bool)
     (fr : List (Nat × List Confinement.FrameSpec)) (fb : Bool)
     (hacc : (SourceClaimJson.passPolyMember G I name r vocabBase pool fuel debugNode e rendered codeRuns
-      codes sumsAnswers reference givenImplies givenArgs givenInputs givenFresh counting false none).accepted = true) :
+      codes sumsAnswers reference givenImplies givenArgs givenInputs givenFresh counting false).accepted = true) :
     r.regional = none ∧ MainAcceptedAt G I r codes fr fb sumsAnswers := by
   unfold SourceClaimJson.passPolyMember at hacc
   split at hacc
@@ -490,7 +490,7 @@ private theorem passPolyMember_accepted {σ ι : Type} [Labels ι] [StoreView σ
          let specG := if r.poly.isNone then SourceClaimJson.buildSpecGoal G r (skipNodes := fun l => gPoly.callInsts.any (·.node == l)) (polyMode := true) else none
          let (o, counts, after, trace) := SinglePass.run G I pool fuel r.program r.claims r.start r.inputs
            r.goal r.assertions r.cuts r.candidates r.entryIndices [] (e ++ rendered) codes r.aliases
-           (SinglePass.PassChecker.ofLayer none name r.inputs.length (SourceClaimJson.layerSites r.program r.claims r.sourceMap))
+           .ordinary
            polyAnswers reference debugNode none givenImplies givenArgs r.ensures givenInputs r.entrySeparation
            none false false none false
            (SinglePass.combinedFramed confPoly (some gPoly)) (some confPoly) givenFresh specG (some gPoly) polyCodes
@@ -510,7 +510,7 @@ private theorem passPolyMember_accepted {σ ι : Type} [Labels ι] [StoreView σ
   dsimp only at hacc
   generalize hrun : SinglePass.run G I pool fuel r.program r.claims r.start r.inputs
       r.goal r.assertions r.cuts r.candidates r.entryIndices [] (e ++ rendered) codes r.aliases
-      (SinglePass.PassChecker.ofLayer none name r.inputs.length (SourceClaimJson.layerSites r.program r.claims r.sourceMap))
+      .ordinary
       polyAnswers reference debugNode none givenImplies givenArgs r.ensures givenInputs r.entrySeparation
       none false false none false
       (SinglePass.combinedFramed confPoly (some gPoly)) (some confPoly) givenFresh
@@ -603,7 +603,6 @@ private theorem passPolyMember_accepted {σ ι : Type} [Labels ι] [StoreView σ
     ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, hpubSub.1, (fun _ hi => by rw [hpubSub.2] at hi; cases hi), fun h => by rcases h with h | h <;> simp [hppFalse, hpphFalse] at h⟩
     rfl rfl rfl rfl hmatchProp hpcAcc ⟨counts, trace, ?_⟩ hsok⟩
   unfold RunCall.result
-  dsimp only [SinglePass.PassChecker.ofLayer] at hrun ⊢
   exact hrun
 
 /-- **What an accepted graph run establishes** (proved): `passMemberGraph`,
@@ -911,7 +910,7 @@ theorem passMemberGraph_accepted (f : FilePlans) (fuel : Nat) (compare : Bool) (
         have hwalk_eq : walk k bnd rg sg = SourceClaimJson.runWithConfinement
             (fun fr' conf' => (mkCall fr' conf').result) fr [] confProp (r.preservesPublic || r.preservesPublicHeap) := by
           simp only [walk, SinglePass.work, SinglePass.runRecorded, probeTrace_nil, mkCall, RunCall.result,
-            SinglePass.PassChecker.ofLayer, freshPair]
+            freshPair]
         rw [hwalk_eq] at hwalkAcc ⊢
         unfold SourceClaimJson.runWithConfinement at hwalkAcc ⊢
         cases hcf : confProp with

@@ -1,7 +1,7 @@
 # Build, then the fast checks and controls (`make test-checks`), the tests of
 # the test infrastructure where their code changed (`make test-infra`) and the
 # pipeline cases (`make test-cases`), on pull requests and pushes to main.
-# The paper-rules suite checks the copy of pretext in dev/paper-rules/pretext.
+# The pretext suite checks the copy of pretext in dev/paper-rules/pretext under the proved verifier.
 name: CI
 
 on:
@@ -40,9 +40,7 @@ jobs:
       - uses: actions/upload-artifact@v6
         with:
           name: verifier-linux-x64
-          path: |
-            lean/.lake/build/bin/verifier
-            lean/.lake/build/bin/paper-rules-prototype
+          path: lean/.lake/build/bin/verifier
           if-no-files-found: error
           retention-days: 7
 
@@ -79,7 +77,7 @@ jobs:
           path: lean/.lake/build/bin
 
       - name: Restore the verifier executable bits
-        run: chmod +x lean/.lake/build/bin/verifier lean/.lake/build/bin/paper-rules-prototype
+        run: chmod +x lean/.lake/build/bin/verifier
 
       - uses: ./.github/actions/package-cli
         with:
@@ -152,8 +150,6 @@ jobs:
           printf '{"private":true}\n' > package.json
           npm install --ignore-scripts --no-audit --no-fund --save-dev "$url"
           ./node_modules/.bin/tscert --help
-          ./node_modules/.bin/tscert-paper --help
-          ./node_modules/.bin/tscert --paper --help
           printf 'Install this preview with `npm install --save-dev %s`\n' "$url" >> "$GITHUB_STEP_SUMMARY"
 
   # The fast checks, the infrastructure tests and the compiler-API shapes,
@@ -291,9 +287,8 @@ jobs:
           echo "$RESULTS"
           for r in $RESULTS; do [ "$r" = success ] || exit 1; done
 
-  # The paper-rules suite over the copy of pretext in dev/paper-rules/pretext
-  # (`dev/paper-rules.mts --check`): every unit recorded accepted there must
-  # stay accepted.
+  # The Pretext suite over the copy in dev/paper-rules/pretext under the proved
+  # verifier: all 12 source files must verify at 100%.
   pretext:
     needs: lean-build
     runs-on: ubuntu-latest
@@ -332,30 +327,25 @@ jobs:
       - name: Install the node dependencies
         run: make setup
 
-      # The stage runner the ordinary check runs its process stages under.
+      # The stage runner the verifier runs its process stages under.
       - name: Build the stage runner
         run: make build-runner
 
-      - name: Build paper-rules prototype
-        run: (cd lean && lake build paper-rules-prototype)
-
-      - name: Pretext paper-rules suite (100% required)
+      - name: Pretext proved verification suite (12/12 files, 100% required)
         env:
           TSCERT_STEP_LIMIT: "180"
         run: |
-          node -e '
-            const fs = require("node:fs");
-            const exp = JSON.parse(fs.readFileSync("dev/paper-rules/pretext/expected.json", "utf8"));
-            const bad = [];
-            for (const [file, entry] of Object.entries(exp)) {
-              for (const [unit, verdict] of Object.entries(entry.units ?? {})) {
-                if (verdict !== "accepted") bad.push(`${file}#${unit}: ${verdict}`);
-              }
-            }
-            if (bad.length > 0) {
-              console.error("dev/paper-rules/pretext/expected.json is below 100% accepted:\n" + bad.join("\n"));
-              process.exit(1);
-            }
-          '
-          node dev/paper-rules.mts --check dev/paper-rules/pretext/expected.json
-          node dev/paper-rules.mts --check dev/paper-rules/expected.json
+          node pipeline/verify-source.mts --batch \
+            dev/paper-rules/pretext/src/checked.ts \
+            dev/paper-rules/pretext/src/graphemes.ts \
+            dev/paper-rules/pretext/src/line-text.ts \
+            dev/paper-rules/pretext/src/han-kerning.ts \
+            dev/paper-rules/pretext/src/analysis.ts \
+            dev/paper-rules/pretext/src/line-breaks.ts \
+            dev/paper-rules/pretext/src/gecko-line-breaks.ts \
+            dev/paper-rules/pretext/src/measurement.ts \
+            dev/paper-rules/pretext/src/prepare.ts \
+            dev/paper-rules/pretext/src/line-break.ts \
+            dev/paper-rules/pretext/src/layout.ts \
+            dev/paper-rules/pretext/src/rich-inline.ts \
+            --project dev/paper-rules/pretext

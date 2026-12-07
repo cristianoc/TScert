@@ -365,7 +365,7 @@ theorem passGroupMode8_safe
     intro j hj
     have ha := withFreshApart_recandidated f (force.contains "head-apart") (f.fr.group i)
     have hpre : Recandidated (f.withFreshApart (force.contains "head-apart") (f.fr.group i))
-        (if (!force.any (·.startsWith "head-") && (none : Option SinglePass.PassLayer).isNone) = true then
+        (if (!force.any (·.startsWith "head-")) = true then
           (f.withFreshApart (force.contains "head-apart") (f.fr.group i)).applyProposalDropped keep (f.fr.group i)
         else f.withFreshApart (force.contains "head-apart") (f.fr.group i)) := by
       split

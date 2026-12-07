@@ -1,6 +1,6 @@
 # Build, verify, and publish versioned `@cristianoc/tscert` releases to npm
 # (Linux x64 + macOS arm64 native platform packages plus the CLI wrapper,
-# including both ordinary `tscert` and paper-rules `tscert --paper` / `tscert-paper`).
+# unified `tscert` CLI).
 name: Release
 
 on:
@@ -145,8 +145,6 @@ jobs:
             ../split-tarballs/cristianoc-tscert-linux-x64-*.tgz \
             ../split-tarballs/cristianoc-tscert-[0-9]*.tgz
           ./node_modules/.bin/tscert --help
-          ./node_modules/.bin/tscert-paper --help
-          ./node_modules/.bin/tscert --paper --help
 
       - name: Publish packages to npm
         if: needs.resolve.outputs.dry_run != 'true'

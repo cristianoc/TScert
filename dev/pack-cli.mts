@@ -36,7 +36,6 @@ try {
     include: [],
     files: [
       join(repo, "pipeline/verify-source.mts"),
-      join(repo, "dev/paper-rules.mts"),
       join(repo, "dev/tscert-cli.mts"),
       join(repo, "tools/resolvable.d.ts"),
     ],
@@ -45,13 +44,10 @@ try {
 
   mkdirSync(join(artifact, "native"));
   copyFileSync(join(repo, "lean/.lake/build/bin/verifier"), join(artifact, "native/verifier"));
-  copyFileSync(join(repo, "lean/.lake/build/bin/paper-rules-prototype"), join(artifact, "native/paper-rules-prototype"));
   copyFileSync(join(repo, "pipeline/runner/_build/stage-runner"), join(artifact, "native/stage-runner"));
   chmodSync(join(artifact, "dev/tscert-cli.mjs"), 0o755);
-  chmodSync(join(artifact, "dev/paper-rules.mjs"), 0o755);
   chmodSync(join(artifact, "pipeline/verify-source.mjs"), 0o755);
   copyFileSync(join(repo, "tools/resolvable.d.ts"), join(artifact, "tools/resolvable.d.ts"));
-  copyFileSync(join(repo, "dev/paper.d.ts"), join(artifact, "dev/paper.d.ts"));
   copyFileSync(join(repo, "LICENSE"), join(artifact, "LICENSE"));
   copyFileSync(join(repo, "README.md"), join(artifact, "README.md"));
   copyFileSync(join(repo, "docs/AGENT-GUIDE.md"), join(artifact, "AGENT-GUIDE.md"));
@@ -59,7 +55,7 @@ try {
   writeFileSync(join(artifact, "package.json"), JSON.stringify({
     name: "@cristianoc/tscert",
     version,
-    description: "Verify TypeScript type and effect claims with TScert (ordinary and paper-rules CLI)",
+    description: "Verify TypeScript type and effect claims with TScert",
     license: "SEE LICENSE IN LICENSE",
     repository: { type: "git", url: "git+https://github.com/cristianoc/TScert.git" },
     homepage: "https://github.com/cristianoc/TScert#readme",
@@ -67,7 +63,6 @@ try {
     keywords: ["typescript", "verification", "lean", "soundness", "effects", "tscert"],
     bin: {
       tscert: "dev/tscert-cli.mjs",
-      "tscert-paper": "dev/paper-rules.mjs",
     },
     os: [process.platform],
     cpu: [process.arch],
@@ -75,7 +70,6 @@ try {
     dependencies: { typescript: manifestField("tools/package.json", "dependencies", "typescript") },
     exports: {
       "./effects": { types: "./tools/resolvable.d.ts" },
-      "./paper": { types: "./dev/paper.d.ts" },
       "./agent-guide": "./AGENT-GUIDE.md",
     },
   }, null, 2) + "\n");

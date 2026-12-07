@@ -1,53 +1,17 @@
-# The paper-rules prototype
+# Effect-language examples and Pretext benchmark
 
-> **PROTOTYPE ONLY — SCHEDULED FOR DELETION UPON UNIFICATION.**
-> The scripts (`dev/paper-annotations.mts`, `dev/paper-rules.mts`) and
-> executable (`lean/PaperRulesPrototype.lean`) in this prototype are isolated
-> from `tools/`, `pipeline/`, and `lean/Verification/` (enforced by
-> `tests/prototype-isolation.mts`) and will be removed once the paper rules
-> are proved inside `SinglePass`.
-
-The prototype applies the rules of
-[An effect language for TScert](../../docs/drafts/effect-languages.md) to
-TypeScript sources, on top of the ordinary verifier. Its design and why it
-is a prototype are in [the mode's draft](../../docs/drafts/paper-rules-mode.md);
-the process it follows is AGENTS.md, "Experimental rules: a lighter process".
-
-## What runs
-
-- `dev/paper-annotations.mts` reads a source's paper annotations into a side
-  file: each function's effect variables and bounds (`AtMost<{…}>`), each
-  call's instance (`f<{…}>(…)`), each callback's effect read from its
-  body, and the `paperAssume` statements.
-- The ordinary stages build the request, as `make check` does.
-- `lean/PaperRulesPrototype.lean`, the `paper-rules-prototype` executable,
-  runs the ordinary pass with one extra checker layer (Bound, Anch, the
-  meet, Inst's conclusion at walker calls). At every step but a call of a
-  slot, the layer's step and its normal effect are the ordinary checker's,
-  so such a step keeps the facts it does not name as in the ordinary pass.
-  Its soundness is the axiom `paperKeptFactsSurvive`; every verdict it
-  supports names it.
-- `dev/paper-rules.mts` drives the three and prints the ordinary verdict and
-  the prototype's per unit.
-
-## Commands
+The effect-language rules of
+[An effect language for TScert](../../docs/drafts/effect-languages.md) are
+proved inside `SinglePass` and checked directly by the proved `verifier` under
+`mode8Accepted_sound`. The standalone prototype scripts and executable have
+been retired; all 12 Pretext modules under `dev/paper-rules/pretext/src/`
+verify directly with `pipeline/verify-source.mts`:
 
 ```bash
-node dev/paper-rules.mts dev/paper-rules/walk.ts --project dev/paper-rules
+node pipeline/verify-source.mts --batch dev/paper-rules/pretext/src/*.ts --project dev/paper-rules/pretext
 ```
 
-```bash
-node dev/paper-rules.mts --check dev/paper-rules/expected.json
-```
-
-```bash
-node dev/paper-rules.mts --check dev/paper-rules/pretext/expected.json
-```
-
-`--check` runs every file an expectation set names and fails on any
-verdict that differs from the recorded one. Both sets pass on every commit.
-Build first: `(cd lean && lake build verifier paper-rules-prototype)` and
-`make build-runner`.
+Build first: `make build`.
 
 ## The examples
 

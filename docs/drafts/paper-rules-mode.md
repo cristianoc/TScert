@@ -157,74 +157,17 @@ respects the bound `{xs.spine: keep}`: the fresh `visited` is apart from
 call is refused. `sumAndAlias` is safe under Node (its `push` throws at the
 maximal length), so it is a refusal of a safe program, not a negative case.
 
-## The prototype
+## Integration into the proved pass
 
-A proved mode needs an arrow whose effect is a variable, and the frame
-cannot state "within the bound and no change to storage allocated since
-entry": that needs a region the entry state reads (`Region.mem` has 266
-uses in 33 files) or a bound in the exit schema (199 uses in 22 files). So
-the rules run first in a prototype, which reuses the whole pass:
-
-- **The hook.** `SinglePass.PassChecker.extended` runs a checker a caller
-  supplies, threaded as `layer : Option PassLayer := none` through
-  `passGroupMode8`. The ordinary verifier passes none; `CheckerScope` has no
-  case for it, so `mode8Accepted_sound` and its premise are unchanged.
-- **The layer**, in `lean/PaperRulesPrototype.lean`, the root of the
-  `paper-rules-prototype` executable outside the `Verification` library. At
-  a call of a parameter bound by an effect variable it adds back each fact
-  the ordinary layers dropped whose support's every pair is kept by the
-  bound or lies in an object the body allocated (read from the separation
-  fact the allocation records). At every other step its step and its
-  normal effect are the ordinary checker's (`run_eq_base`), so such a step
-  keeps the facts it does not name as in the ordinary pass. Its soundness
-  is the one axiom `paperKeptFactsSurvive`.
-- **The side file.** `dev/paper-annotations.mts` reads the bounds and the
-  instances from the source, written as the paper writes them:
-  `AtMost<{ "xs[*]": "keep"; else: "any" }>`,
-  `walk<{ "visited[*]": "extend" }>`, and a callback's effect as its type's
-  result `Modifies<E, T>`. The ordinary reader reads that result as changing
-  every location and the bound's and instance's arguments as arguments
-  without type meaning
-  ([SOURCE-CONTRACTS.md](../SOURCE-CONTRACTS.md#arguments-without-type-meaning)).
-- **Inst** is decided by the side script: an instance's root is a caller's
-  local, which a checker does not see by name. A `const` local initialised
-  by an object or array literal is apart from the bound's root where no
-  reference able to run before the call (one preceding it, in its
-  arguments, in a nested function, or in a loop enclosing the call and not
-  the declaration) stores, passes or returns it. The pass's separation
-  facts state an allocated object's own locations apart from older ones,
-  and nothing about the reach of a parameter after a store, which
-  `"p.**"` needs. This decision is outside Lean.
-
-- **Module interfaces under the paper's rules.** When an imported module's
-  exports rely on the paper's rules (leaving an export unestablished under the
-  ordinary interface pass), `dev/paper-rules.mts` runs
-  `paper-rules-prototype --module-interface` with each member module's checked
-  side file (refusing any module carrying `paperAssume`), establishing its
-  exports under `layerOf` so importers receive its verified contracts and
-  postconditions.
-- **Class region keys in `Effects<P, T>`.** Besides parameter-rooted paths and
-  `"@state"`, `Effects<P, T>` accepts `"fields"` (named non-spine object fields,
-  `Role.field`, disjoint from array spines, array element cells, element spines,
-  and typed-array views) and `"views"` (typed-array view contents, `Role.view`),
-  and `dev/paper-annotations.mts` tracks fresh allocations through `new Array(n).fill(v)`,
-  conditional fresh/path expressions, and pass-through/fresh-field helper returns.
-
-`node dev/paper-rules.mts dev/paper-rules/walk.ts --project dev/paper-rules`
-prints, on the walk of the paper:
-
-```text
-ordinary: unverified: reject: … evidence search failed …
-prototype: walk: accepted under the paper's rules (assumes paperKeptFactsSurvive)
-prototype: sumAndTrace: accepted
-prototype: sumAndAlias: refused: the instance changes visited[*] by extend; the bound allows xs[*]: keep
-```
-
-With an empty side file the prototype refuses `walk` as the ordinary
-verifier does. Declared reach (`"x.**"`), confined module state
-(`"@state"`), `"fields"`, `"views"`, and `Join<E, P>` are read and
-exercised across all 105/105 units of Pretext's four core modules with
-zero `paperAssume`s.
+The effect-language rules (`AtMost<P>`, `Effects<P, T>`, `Join<E, P>`,
+`"@state"`, `"fields"`, `"views"`, and `@callbackRequires`) are proved inside
+`SinglePass` (`EffectSpecCheck`, `LocalConfinement`, `PolyCalls`,
+`ScopedCallbacks`, `TolerantFramesConfined`, `TolerantFramesPoly`) and checked
+directly by `verifier` under `mode8Accepted_sound` with zero project axioms.
+The standalone prototype (`paper-rules-prototype`, `SinglePass.PassLayer`,
+`dev/paper-annotations.mts`, `dev/paper-rules.mts`, and `paperKeptFactsSurvive`)
+has been retired; all 12 Pretext modules (`dev/paper-rules/pretext/src/*.ts`,
+410 units) verify directly via `pipeline/verify-source.mts`.
 
 ## What this duplicates
 

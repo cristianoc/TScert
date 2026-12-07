@@ -551,27 +551,168 @@ def prepare [DecidableEq V] [Hashable V] [LT V] [DecidableRel (α := V) (· < ·
     | (.le F b, j) => some { form := normalize F, bound := b, mult := [(j, 1)], goal := 0 }
     | (.ne _ _, _) => none }
 
+/-- Internal `Nat`-indexed row for `proveFrom` (avoids `V` equality/order/hashing
+inside Fourier–Motzkin elimination). `form` and `mult` are strictly sorted by `Nat`. -/
+structure NatRow where
+  form : List (Nat × Int)
+  bound : Int
+  mult : List (Nat × Nat)
+  goal : Nat
+  deriving Inhabited
+
+def insertNatTerm (x : Nat) (c : Int) : List (Nat × Int) → List (Nat × Int)
+  | [] => if c == 0 then [] else [(x, c)]
+  | (y, d) :: rest =>
+    if x < y then if c == 0 then (y, d) :: rest else (x, c) :: (y, d) :: rest
+    else if x == y then if c + d == 0 then rest else (y, c + d) :: rest
+    else (y, d) :: insertNatTerm x c rest
+
+def takeNatVar (x : Nat) : List (Nat × Int) → Int × List (Nat × Int)
+  | [] => (0, [])
+  | (y, c) :: rest =>
+    if y < x then
+      let (cx, rest') := takeNatVar x rest
+      (cx, (y, c) :: rest')
+    else if y == x then (c, rest)
+    else (0, (y, c) :: rest)
+
+def mergeScaledNatForm (ka kb : Int) : List (Nat × Int) → List (Nat × Int) → List (Nat × Int)
+  | [], bs => bs.filterMap fun (x, c) => let v := kb * c; if v == 0 then none else some (x, v)
+  | as, [] => as.filterMap fun (x, c) => let v := ka * c; if v == 0 then none else some (x, v)
+  | (xa, ca) :: as, (xb, cb) :: bs =>
+    if xa < xb then
+      let v := ka * ca
+      if v == 0 then mergeScaledNatForm ka kb as ((xb, cb) :: bs)
+      else (xa, v) :: mergeScaledNatForm ka kb as ((xb, cb) :: bs)
+    else if xb < xa then
+      let v := kb * cb
+      if v == 0 then mergeScaledNatForm ka kb ((xa, ca) :: as) bs
+      else (xb, v) :: mergeScaledNatForm ka kb ((xa, ca) :: as) bs
+    else
+      let v := ka * ca + kb * cb
+      if v == 0 then mergeScaledNatForm ka kb as bs
+      else (xa, v) :: mergeScaledNatForm ka kb as bs
+
+def mergeScaledNatMult (ka kb : Nat) : List (Nat × Nat) → List (Nat × Nat) → List (Nat × Nat)
+  | [], bs => bs.map fun (j, l) => (j, kb * l)
+  | as, [] => as.map fun (j, l) => (j, ka * l)
+  | (ja, la) :: as, (jb, lb) :: bs =>
+    if ja < jb then (ja, ka * la) :: mergeScaledNatMult ka kb as ((jb, lb) :: bs)
+    else if jb < ja then (jb, kb * lb) :: mergeScaledNatMult ka kb ((ja, la) :: as) bs
+    else (ja, ka * la + kb * lb) :: mergeScaledNatMult ka kb as bs
+
+def subsumeNat (rows : List NatRow) : List NatRow := Id.run do
+  let mut best : Std.HashMap (List (Nat × Int) × Nat) Nat := {}
+  let mut kept : Array NatRow := #[]
+  for r in rows do
+    if r.form.isEmpty && 0 ≤ r.bound then continue
+    match best[(r.form, r.goal)]? with
+    | some i => if r.bound < kept[i]!.bound then kept := kept.set! i r
+    | none =>
+      best := best.insert (r.form, r.goal) kept.size
+      kept := kept.push r
+  return kept.toList
+
 /-- The steps establishing `c·x ≤ d` from prepared facts, where the search
 finds them, within `limit` rows at every stage, each stage's subsumed rows
-left out (`subsume`). -/
+left out (`subsumeNat`). Indexes distinct variables to dense `Nat`s once,
+batch-prunes one-sided variables, and exits on the first contradiction. -/
 def proveFrom [DecidableEq V] [Hashable V] [LT V] [DecidableRel (α := V) (· < ·)] (P : Prepared V) (c : Form V) (d : Int) (limit : Nat := 400) : Option (List (Step V)) := Id.run do
-  let negGoal : Row V := { form := normalize (c.scale (-1)), bound := -d - 1, mult := [], goal := 1 }
-  let mut rows := negGoal :: P.rows
-  for _ in [0:rowVarCount rows] do
-    if rows.any fun r => r.form.isEmpty && r.bound < 0 then break
-    match cheapestVar rows with
-    | some x =>
-      rows := subsume (eliminate x rows)
-      if rows.length > limit then return none
+  let negForm := normalize (c.scale (-1))
+  let negBound := -d - 1
+  if negForm.isEmpty && negBound < 0 then
+    return some (P.pre ++ [.combine [] 1 c d])
+  let mut varIds : Std.HashMap V Nat := {}
+  let mut numVars : Nat := 0
+  let mut initRows : Array NatRow := #[]
+  let mut negNatForm : List (Nat × Int) := []
+  for (v, coef) in negForm do
+    let id ← match varIds[v]? with
+      | some id => pure id
+      | none =>
+        let id := numVars
+        varIds := varIds.insert v id
+        numVars := numVars + 1
+        pure id
+    negNatForm := insertNatTerm id coef negNatForm
+  initRows := initRows.push { form := negNatForm, bound := negBound, mult := [], goal := 1 }
+  for r in P.rows do
+    if r.form.isEmpty && r.bound < 0 then
+      return some (P.pre ++ [.combine r.mult 1 [] r.bound, .absurd P.facts.length (.le c d)])
+    if r.form.isEmpty then continue
+    let mut nf : List (Nat × Int) := []
+    for (v, coef) in r.form do
+      let id ← match varIds[v]? with
+        | some id => pure id
+        | none =>
+          let id := numVars
+          varIds := varIds.insert v id
+          numVars := numVars + 1
+          pure id
+      nf := insertNatTerm id coef nf
+    initRows := initRows.push { form := nf, bound := r.bound, mult := r.mult, goal := 0 }
+  let mut rows := initRows.toList
+  for _ in [0:numVars] do
+    let mut posCount : Array Nat := Array.replicate numVars 0
+    let mut negCount : Array Nat := Array.replicate numVars 0
+    for r in rows do
+      for (x, coef) in r.form do
+        if 0 < coef then posCount := posCount.set! x (posCount[x]! + 1)
+        else if coef < 0 then negCount := negCount.set! x (negCount[x]! + 1)
+    let mut hasPure := false
+    let mut bestVar : Option (Nat × Nat) := none
+    for x in [0:numVars] do
+      let p := posCount[x]!
+      let n := negCount[x]!
+      if p + n > 0 then
+        if p == 0 || n == 0 then
+          hasPure := true
+        else
+          let cost := p * n
+          match bestVar with
+          | some (_, bc) => if cost < bc then bestVar := some (x, cost)
+          | none => bestVar := some (x, cost)
+    if hasPure then
+      rows := rows.filter fun r =>
+        r.form.all fun (x, _) => posCount[x]! > 0 && negCount[x]! > 0
+      continue
+    match bestVar with
     | none => break
-  match rows.find? fun r => r.form.isEmpty && r.bound < 0 && 0 < r.goal with
-  | some r => return some (P.pre ++ [.combine r.mult r.goal c d])
-  | none =>
-    -- The held facts alone meet no valuation: their sum `0 ≤ b`, `b < 0`,
-    -- concludes the goal (`absurd`).
-    match rows.find? fun r => r.form.isEmpty && r.bound < 0 && r.goal = 0 with
-    | some r => return some (P.pre ++ [.combine r.mult 1 [] r.bound, .absurd P.facts.length (.le c d)])
-    | none => return none
+    | some (x, _) =>
+      let mut pos : Array (NatRow × Nat) := #[]
+      let mut neg : Array (NatRow × Nat) := #[]
+      let mut zero : Array NatRow := #[]
+      for r in rows do
+        let (cx, rest) := takeNatVar x r.form
+        if 0 < cx then
+          pos := pos.push ({ r with form := rest }, cx.natAbs)
+        else if cx < 0 then
+          neg := neg.push ({ r with form := rest }, cx.natAbs)
+        else
+          zero := zero.push r
+      let mut next := zero
+      for (p, cp) in pos do
+        for (n, cn) in neg do
+          let g := Nat.gcd cp cn
+          let kp := cn / g
+          let kn := cp / g
+          let nf := mergeScaledNatForm (kp : Int) (kn : Int) p.form n.form
+          let nb := (kp : Int) * p.bound + (kn : Int) * n.bound
+          if nf.isEmpty then
+            if nb < 0 then
+              let nm := mergeScaledNatMult kp kn p.mult n.mult
+              let ng := kp * p.goal + kn * n.goal
+              if 0 < ng then
+                return some (P.pre ++ [.combine nm ng c d])
+              else
+                return some (P.pre ++ [.combine nm 1 [] nb, .absurd P.facts.length (.le c d)])
+          else
+            let nm := mergeScaledNatMult kp kn p.mult n.mult
+            let ng := kp * p.goal + kn * n.goal
+            next := next.push { form := nf, bound := nb, mult := nm, goal := ng }
+      rows := subsumeNat next.toList
+      if rows.length > limit then return none
+  return none
 
 /-- The steps establishing `c·x ≤ d` from the held facts (`proveFrom`). -/
 def prove [DecidableEq V] [Hashable V] [LT V] [DecidableRel (α := V) (· < ·)] (known : List (Fact V)) (c : Form V) (d : Int) (limit : Nat := 400) : Option (List (Step V)) :=
@@ -950,12 +1091,25 @@ theorem direct_sound {K : Known V} {v : V → Int} {goal : Fact V} (hK : K.Holds
 /-- Whether the facts `near`, prepared as `P`, entail `goal`, alone or with
 the strict bounds their inequalities give. When `goal` names a variable,
 `near` is already every disequality's relevant subset, so each bound reuses `P`
-instead of re-preparing `near`; when no disequality tightens, the second search
-is skipped. -/
+instead of re-preparing `near`; bounds already present in `P` (including those
+produced by `preSteps`) are skipped so no redundant strengthening or second
+search runs. -/
 def entailsNearFrom (nearOf : Fact V → List (Fact V)) (near : List (Fact V)) (P : Prepared V) (goal : Fact V) : Bool :=
   searchInFrom near P goal ||
     (near.any (fun | .ne _ _ => true | .le _ _ => false) &&
-      let s := if goal.vars.isEmpty then strengthenWith nearOf near else strengthenBy (fun g => searchInFrom near P g) near
+      let bestBound : Std.HashMap (Form V) Int := P.rows.foldl (init := {}) fun m r =>
+        match m[r.form]? with
+        | some b => if r.bound < b then m.insert r.form r.bound else m
+        | none => m.insert r.form r.bound
+      let needStrict (g : Fact V) : Bool := match g with
+        | .le F d => match bestBound[normalize F]? with
+          | some b => !decide (b ≤ d - 1)
+          | none => true
+        | .ne _ _ => true
+      let s := if goal.vars.isEmpty then
+          strengthenBy (fun g => needStrict g && searchIn (nearOf g) g) near
+        else
+          strengthenBy (fun g => needStrict g && searchInFrom near P g) near
       s.length != near.length && searchIn s goal)
 
 theorem entailsNearFrom_sound {v : V → Int} {nearOf : Fact V → List (Fact V)} {near : List (Fact V)}
@@ -968,8 +1122,8 @@ theorem entailsNearFrom_sound {v : V → Int} {nearOf : Fact V → List (Fact V)
   · have h2 := (Bool.and_eq_true_iff.mp (Bool.and_eq_true_iff.mp h).2).2
     refine searchIn_sound h2 ?_
     split
-    · exact strengthenWith_holds hn hk
-    · exact strengthenBy_holds (fun G he => searchInFrom_sound he hk) hk
+    · exact strengthenBy_holds (fun G he => searchIn_sound (Bool.and_eq_true_iff.mp he).2 (hn G)) hk
+    · exact strengthenBy_holds (fun G he => searchInFrom_sound (Bool.and_eq_true_iff.mp he).2 hk) hk
 
 /-- Whether the facts `near` entail `goal`, alone or with the strict bounds
 their inequalities give, each searched over the facts `nearOf` gives. -/

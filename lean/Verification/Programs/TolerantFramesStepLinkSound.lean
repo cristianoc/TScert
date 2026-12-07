@@ -379,7 +379,6 @@ theorem stepChecked_of_step {G : NormalGraph ι} {images : InstanceImageCheck G}
       cases pc with
       | ordinary => exact .inr ⟨ans.images images, ans.images_knownExt images, hacc⟩
       | qualified _ _ => exact .inl hacc
-      | extended _ => exact .inl hacc
     refine .inr ⟨hc, effect, a0, hacc', fun hsum => ?_⟩
     have hs0 : SummariesSound G images a0.summaries.toList := by
       rcases ha0 with rfl | ⟨adm, rfl⟩

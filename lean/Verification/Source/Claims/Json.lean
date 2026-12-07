@@ -662,13 +662,6 @@ def probeTrace (probe : Option Nat) (report : Nat → String) : List (Nat × Lis
 theorem probeTrace_nil (probe : Option Nat) (report : Nat → String) : probeTrace probe report = [] := by
   cases probe <;> rfl
 
-/-- The sites a supplied layer reads (`SinglePass.LayerSite`): each node's
-expression, its claim's context width and its source span. -/
-def layerSites {ι : Type} (program : ControlFlow.Program) (claims : List (CertificateProducer.PointClaim ι))
-    (sourceMap : RequestJson.SourceMap) : List SinglePass.LayerSite :=
-  program.zipIdx.map fun (node, l) =>
-    (node.expression, ((claims[l]?).map (·.context.length)).getD 0, ((sourceMap[l]?).bind id).bind (Span.offsets? ∘ SourceMapEntry.pos))
-
 /-- Locate the unique creation node `l_mk` (`Tm.makeFn (.graph ...)`) of `entry`
 and follow straight-line `.bind` / `.effect` edges to the enclosing call node
 `l_call` (`Tm.invoke (.var _) _ args`) receiving the closure directly as an
@@ -749,49 +742,6 @@ def codeConfinement {σ ι : Type} [LabelStore.Labels ι]
        cf.modConfinedEntry.isEmpty && cf.modCellsEntry.isEmpty && cf.modClosureEntry.isEmpty then
       some (some cf)
     else none
-
-/-- Extra entry facts for a closure code request from a supplied layer
-(`PassLayer.closureFacts`), reducing definitionally to `base` when `layer` is
-`none` (so the ordinary verifier and `mode8Accepted_sound` are unchanged). -/
-@[nospecialize] def codeEntryWithLayer {σ ι : Type} [LabelStore.Labels ι] [LabelStore.StoreView σ ι]
-    (layer : Option SinglePass.PassLayer) (G : NormalGraph ι) (I : PositiveCertificates.InstanceImageCheck G)
-    (pool : List (Ty ι)) (fuel : Nat) (name : String) (r : SourceElaboration.SourceRequest σ ι)
-    (known : List (ProgramCertificates.Evidence ι)) (table : List (ProgramTyping.CodeEntry ι))
-    (sumsAnswers : CertificateProducer.Answered G) (givenImplies : Array (List (PromiseCalls.Implication ι)))
-    (givenArgs : Array (List Nat)) (givenInputs : Array (List (Nat × Nat)))
-    (entry : ProgramTyping.CodeEntry ι) (base : List HeapKnowledge.IndexAtom) :
-    List HeapKnowledge.IndexAtom :=
-  match layer with
-  | none => base
-  | some L =>
-    match findClosureCall r.program entry with
-    | none => base
-    | some (l_mk, l_call, argIndex, captureSlots) =>
-      let closureSpan := ((r.sourceMap[l_mk]?).bind id).bind (Span.offsets? ∘ SourceMapEntry.pos)
-      let callSpan := ((r.sourceMap[l_call]?).bind id).bind (Span.offsets? ∘ SourceMapEntry.pos)
-      if !L.wantsClosure name closureSpan callSpan then base else
-      let sites := layerSites r.program r.claims r.sourceMap
-      let (o, _, _, _) := SinglePass.run G I pool fuel r.program r.claims r.start r.inputs r.goal
-        r.assertions r.cuts r.candidates r.entryIndices [] known (GraphCode.admits (table ++ r.codes.map (·.entry)))
-        r.aliases (SinglePass.PassChecker.ofLayer (some L) name r.inputs.length sites) sumsAnswers
-        #[] 1000000000 none givenImplies givenArgs r.ensures givenInputs r.entrySeparation
-        (some l_call) false true
-      match o, r.program[l_call]?, r.claims[l_call]? with
-      | .observed ob, some callNode, some callClaim =>
-        let site : SinglePass.ClosureSite ι := {
-          unitName := name
-          unitInputs := r.inputs.length
-          closureSpan
-          callSpan
-          callTerm := callNode.expression
-          callContext := callClaim.context
-          callKnowledge := ob.before
-          captureSlots
-          argIndex
-          captureOffset := ProgramTyping.frameOffset entry.spine + entry.arity
-        }
-        base ++ L.closureFacts G site
-      | _, _, _ => base
 
 /-- Propose a local-confinement table when no explicit `framed` list is given
 and the unit's inputs hold none of its allocations in the module's execution
@@ -1348,8 +1298,7 @@ def passPolyMember {σ ι : Type} [LabelStore.Labels ι] [LabelStore.StoreView �
     (reference : Array HeapKnowledge.Knowledge)
     (givenImplies : Array (List (PromiseCalls.Implication ι)))
     (givenArgs : Array (List Nat)) (givenInputs : Array (List (Nat × Nat)))
-    (givenFresh : Array (List Nat)) (counting grading : Bool)
-    (layer : Option SinglePass.PassLayer := none) :
+    (givenFresh : Array (List Nat)) (counting grading : Bool) :
     MemberRun ι (CertificateProducer.Answered G) :=
   if !(r.footprint == .top && !r.onThrow && !r.fresh && r.regional.isNone && !r.preservesPublic && !r.preservesPublicHeap) then
     { name, codes := codeRuns, outcome := .refused "effect polymorphism" }
@@ -1388,7 +1337,7 @@ def passPolyMember {σ ι : Type} [LabelStore.Labels ι] [LabelStore.StoreView �
         let provScoped := ScopedCallbacks.proposeScopedTable r.program r.claims r.start baseScopedSlots provMkNodes
         let provWalk := SinglePass.runWalk G I pool fuel r.program r.claims r.start r.inputs
           r.goal r.assertions r.cuts r.candidates r.entryIndices [] (e ++ rendered) codes r.aliases
-          (SinglePass.PassChecker.ofLayer layer name r.inputs.length (layerSites r.program r.claims r.sourceMap))
+          .ordinary
           sumsAnswers #[] 1000000000 none givenImplies givenArgs [] givenInputs r.entrySeparation
           none false false none false (SinglePass.combinedFramed confProv (some gProv)) givenFresh true
         match provWalk with
@@ -1441,7 +1390,7 @@ def passPolyMember {σ ι : Type} [LabelStore.Labels ι] [LabelStore.StoreView �
       let specG := if r.poly.isNone then buildSpecGoal G r (skipNodes := fun l => gPoly.callInsts.any (·.node == l)) (polyMode := true) else none
       let (o, counts, after, trace) := SinglePass.run G I pool fuel r.program r.claims r.start r.inputs
         r.goal r.assertions r.cuts r.candidates r.entryIndices [] (e ++ rendered) codes r.aliases
-        (SinglePass.PassChecker.ofLayer layer name r.inputs.length (layerSites r.program r.claims r.sourceMap))
+        .ordinary
         polyAnswers reference debugNode none givenImplies givenArgs r.ensures givenInputs r.entrySeparation
         none false false none grading
         (SinglePass.combinedFramed confPoly (some gPoly)) (some confPoly) givenFresh specG
@@ -1509,8 +1458,7 @@ without `fallback`, a walk leaving its footprint's bound is refused. -/
 def FilePlans.passMemberGraph (f : FilePlans) (fuel : Nat) (i : Nat) (compare : Bool := false)
     (debugNode : Nat := 1000000000) (repeats : Nat := 1) («given» : Option (Std.HashMap String Json) := none)
     (observe : Option String := none) (counting : Bool := false) (grading : Bool := false)
-    (framed : List (Nat × List Confinement.FrameSpec) := []) (fallback : Bool := true)
-    (layer : Option SinglePass.PassLayer := none) :
+    (framed : List (Nat × List Confinement.FrameSpec) := []) (fallback : Bool := true) :
     Except String (MemberRun (EquationStore.CheckedLabel f.F.equations f.F.primitive)
       (CertificateProducer.Answered (StoreView.graph f.F.store))) := do
   let G : NormalGraph (EquationStore.CheckedLabel f.F.equations f.F.primitive) := StoreView.graph f.F.store
@@ -1622,8 +1570,7 @@ def FilePlans.passMemberGraph (f : FilePlans) (fuel : Nat) (i : Nat) (compare : 
     let (o, _, a, _) := SinglePass.runRecorded "code" "direct"
         (runDigests r line s!"code {ci}" (boundText codeBound none)) (fun x => x.2.1.visited) fun _ =>
       SinglePass.run G I codePool fuel rq.program rq.claims rq.start rq.inputs q.entry.goal hints.requirements
-      hints.cuts hints.candidates
-      (codeEntryWithLayer layer G I pool fuel name r (e ++ rendered) table sumsAnswers givenImplies givenArgs givenInputs q.entry rq.entryIndices)
+      hints.cuts hints.candidates rq.entryIndices
       [] (e ++ rendered) (GraphCode.admits table) r.aliases
       .ordinary sumsAnswers #[] 1000000000 codeBound codeImplies codeArgs (framed := codeFramed) (confinement := codeConf)
     -- A code run makes no observation (it is given none): any outcome
@@ -1636,8 +1583,7 @@ def FilePlans.passMemberGraph (f : FilePlans) (fuel : Nat) (i : Nat) (compare : 
       -- over its names and those it lacks, as for the unit's own graph.
       let record := if observe.map observedWhat != some "refusal" then "" else
         let (_, _, _, trace) := SinglePass.run G I codePool fuel rq.program rq.claims rq.start rq.inputs q.entry.goal hints.requirements
-          hints.cuts hints.candidates
-          (codeEntryWithLayer layer G I pool fuel name r (e ++ rendered) table sumsAnswers givenImplies givenArgs givenInputs q.entry rq.entryIndices)
+          hints.cuts hints.candidates rq.entryIndices
           [] (e ++ rendered) (GraphCode.admits table) r.aliases
           .ordinary a #[] 1000000000 codeBound codeImplies codeArgs [] #[] {}
           (some 1000000000) true
@@ -1689,12 +1635,12 @@ def FilePlans.passMemberGraph (f : FilePlans) (fuel : Nat) (i : Nat) (compare : 
   -- Profiling: the pass run `repeats` times, the last run's result kept.
   for k in List.range (repeats - 1) do
     let (o, _, _, _) := SinglePass.run G I pool fuel r.program r.claims r.start r.inputs r.goal r.assertions r.cuts r.candidates
-      r.entryIndices [] (e ++ rendered) codes r.aliases (SinglePass.PassChecker.ofLayer layer name r.inputs.length (layerSites r.program r.claims r.sourceMap)) sumsAnswers #[] (debugNode + k)
+      r.entryIndices [] (e ++ rendered) codes r.aliases .ordinary sumsAnswers #[] (debugNode + k)
     if let .notHandled w := o then throw w
   let tracing := observe.map observedWhat == some "refusal"
   if isPolyUnit G r then
     return passPolyMember G I name r vocabBase pool fuel debugNode e rendered codeRuns codes sumsAnswers
-      reference givenImplies givenArgs givenInputs givenFresh counting grading layer
+      reference givenImplies givenArgs givenInputs givenFresh counting grading
   -- The regional checks (`regionalChecked`), made in the walk: the
   -- unit's spine regions, and its footprint's regional fallback
   -- (`effectResult`); each loop head's given regional facts read from
@@ -1725,20 +1671,20 @@ def FilePlans.passMemberGraph (f : FilePlans) (fuel : Nat) (i : Nat) (compare : 
     runWithConfinement
       (fun fr conf =>
         SinglePass.run G I pool fuel r.program r.claims r.start r.inputs r.goal r.assertions r.cuts r.candidates
-          r.entryIndices [] (e ++ rendered) codes r.aliases (SinglePass.PassChecker.ofLayer layer name r.inputs.length (layerSites r.program r.claims r.sourceMap)) freshPair.2 reference debugNode bound
+          r.entryIndices [] (e ++ rendered) codes r.aliases .ordinary freshPair.2 reference debugNode bound
           givenImplies givenArgs r.ensures givenInputs r.entrySeparation (observedIn observe k observed) tracing false regional grading
           fr conf givenFresh specG none [] freshPair.1)
       framed
       (probeTrace (framedProbeOf observe) fun L =>
         let framedAt := fun (cands : List (Nat × List HeapKnowledge.Candidate)) =>
           match (SinglePass.run G I pool fuel r.program r.claims r.start r.inputs r.goal r.assertions r.cuts
-            cands r.entryIndices [] (e ++ rendered) codes r.aliases (SinglePass.PassChecker.ofLayer layer name r.inputs.length (layerSites r.program r.claims r.sourceMap)) freshPair.2 reference debugNode bound
+            cands r.entryIndices [] (e ++ rendered) codes r.aliases .ordinary freshPair.2 reference debugNode bound
             givenImplies givenArgs r.ensures givenInputs r.entrySeparation (some L) false false regional false [] none givenFresh specG none [] freshPair.1).1 with
           | .observed o => [(L, o.before.indices.filterMap fun a => (a.fact.support? {}).map Confinement.FrameSpec.footprint)]
           | _ => []
         let runAt := fun (cands : List (Nat × List HeapKnowledge.Candidate)) (fr : List (Nat × List Confinement.FrameSpec))
             (ob : Option Nat) => (SinglePass.run G I pool fuel r.program r.claims r.start r.inputs r.goal r.assertions r.cuts
-            cands r.entryIndices [] (e ++ rendered) codes r.aliases (SinglePass.PassChecker.ofLayer layer name r.inputs.length (layerSites r.program r.claims r.sourceMap)) freshPair.2 reference debugNode bound
+            cands r.entryIndices [] (e ++ rendered) codes r.aliases .ordinary freshPair.2 reference debugNode bound
             givenImplies givenArgs r.ensures givenInputs r.entrySeparation ob false false regional false fr none givenFresh specG none [] freshPair.1).1
         framedProbeReport runAt framedAt r.candidates L observed)
       confProp (r.preservesPublic || r.preservesPublicHeap)
@@ -1788,7 +1734,7 @@ def FilePlans.passMemberGraph (f : FilePlans) (fuel : Nat) (i : Nat) (compare : 
         | .fallback => (none, some (regionalOf "footprintRegional" r.footprint [] r.onThrow))
         | .fallbackThenRegions => (none, regional)
       match (SinglePass.run G I pool fuel r.program r.claims r.start r.inputs r.goal r.assertions r.cuts r.candidates
-        r.entryIndices [] (e ++ rendered) codes r.aliases (SinglePass.PassChecker.ofLayer layer name r.inputs.length (layerSites r.program r.claims r.sourceMap)) sumsAnswers #[] debugNode bound'
+        r.entryIndices [] (e ++ rendered) codes r.aliases .ordinary sumsAnswers #[] debugNode bound'
         givenImplies givenArgs r.ensures givenInputs r.entrySeparation (observedIn observe mainRun.route.lastWalk observed)
         false true regional' false framed).1.asRefusal with
       | .accepted => o
@@ -1873,11 +1819,10 @@ def FilePlans.withPlan (f : FilePlans) (i : Nat)
 /-- **One member's single pass**: its graph plan's (`passMemberGraph`). -/
 def FilePlans.passMember (f : FilePlans) (fuel : Nat) (i : Nat) (compare : Bool := false)
     (debugNode : Nat := 1000000000) (repeats : Nat := 1) («given» : Option (Std.HashMap String Json) := none)
-    (observe : Option String := none) (counting : Bool := false) (grading : Bool := false)
-    (layer : Option SinglePass.PassLayer := none) :
+    (observe : Option String := none) (counting : Bool := false) (grading : Bool := false) :
     Except String (MemberRun (EquationStore.CheckedLabel f.F.equations f.F.primitive)
       (CertificateProducer.Answered (StoreView.graph f.F.store))) :=
-  f.passMemberGraph fuel i compare debugNode repeats given observe counting grading (layer := layer)
+  f.passMemberGraph fuel i compare debugNode repeats given observe counting grading
 
 /-- Loop-invariant preparation of an unqualified member across settling rounds:
 its expression obligations, rendered node plans, vocabulary, proposed fresh
@@ -2198,7 +2143,7 @@ theorem passMemberGraphPrepared_eq {f g : FilePlans} {fuel i : Nat}
     (hsame : SameMemberPrep f g i)
     (hcodes : codesOfLine (f.fr.unitId i) gv = codesOfLine (f.fr.unitId i) given₀) :
     g.passMemberGraphPrepared fuel i gv counting grading (hF ▸ prep) =
-      g.passMemberGraph fuel i false 1000000000 1 gv none counting grading [] true none := by
+      g.passMemberGraph fuel i false 1000000000 1 gv none counting grading [] true := by
   rcases f with ⟨pf, frf, Ff, plansf, slotsf, prf, pdf⟩
   rcases g with ⟨pg, frg, Fg, plansg, slotsg, prg, pdg⟩
   dsimp only at hF
@@ -2258,7 +2203,7 @@ theorem passMemberGraphPrepared_eq {f g : FilePlans} {fuel i : Nat}
         codeGivenAt (frg.unitId i) given₀ n ci := codeGivenAt_eq hcodes
     suffices ∀ res₁ res₂,
         ({ p := pg, fr := frg, F := Fg, plans := plansg, slots := slotsg, proposalRefused := prg, proposalDropped := pdg } : FilePlans).passMemberGraph
-          fuel i false 1000000000 1 gv none counting grading [] true none = res₁ →
+          fuel i false 1000000000 1 gv none counting grading [] true = res₁ →
         ({ p := pg, fr := frg, F := Fg, plans := plansg, slots := slotsg, proposalRefused := prg, proposalDropped := pdg } : FilePlans).passMemberGraphPrepared
           fuel i gv counting grading prep = res₂ →
         res₂ = res₁ from this _ _ rfl rfl
@@ -2308,7 +2253,7 @@ theorem passMemberGraphPrepared_eq {f g : FilePlans} {fuel i : Nat}
         (ExpressionClaims.renderKnownUsing (StoreView.graph Fg.store) (StoreView.images Fg.store) r₁.searchLabels
           (StoreView.valid r₁.types) r₁.nodePlans en.2).2 r₁.codes.zipIdx)
       funext table sumsAnswers ⟨q, ci⟩
-      simp only [codeStep, vocabBase, SinglePass.timedKind, SinglePass.runRecorded, codeEntryWithLayer, Option.map_none, hne, ↓reduceIte, hcg,
+      simp only [codeStep, vocabBase, SinglePass.timedKind, SinglePass.runRecorded, Option.map_none, hne, ↓reduceIte, hcg,
         hlabels, hch, hal, hpe, G, I]
       rw [hr]
       simp only [hpr]
@@ -2398,7 +2343,7 @@ theorem passMemberGraphPrepared_eq {f g : FilePlans} {fuel i : Nat}
         unfold fallback fallbackp; rw [hregOf_eq]
       have hwalk_eq : ∀ k bnd rg' sg', walk k bnd rg' sg' = walkp k bnd rg' sg' := by
         intro k bnd rg' sg'
-        simp only [walk, walkp, SinglePass.work, SinglePass.runRecorded, SinglePass.PassChecker.ofLayer,
+        simp only [walk, walkp, SinglePass.work, SinglePass.runRecorded,
           probeTrace, framedProbeOf, observedIn, hobs, htr, Option.bind_none, Bool.not_false, ↓reduceIte,
           hpool, hpe, hrend, hcodes_eq, hfc1, hfc2, reference, givenImplies, givenArgs, givenInputs, hfresh, hconf,
           codesp, hmain_eq]

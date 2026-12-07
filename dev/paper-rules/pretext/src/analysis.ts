@@ -366,7 +366,7 @@ function isControlSegmentCode(code: number): Effects<{}, boolean> {
  *  @ensures result.normalized.length === normalized.length
  *  @ensures result.sourceOffsets.length === sourceOffsets.length
  *  @ensures forall k in result.starts: safeInteger(result.starts[k]) && 0 <= result.starts[k] && k <= result.starts[k] && result.starts[k] < result.normalized.length */
-function segmentAtLineBreaks(normalized: string, spaceSources: Uint16Array | null, breaks: Uint8Array, whiteSpace: WhiteSpaceMode, scan: AnalysisProfile['lineBreakScan'], hangTabs: boolean, dropsBidiControl: boolean, sourceOffsets: Int32Array): Effects<{ "breaks[*]": "grow"; "breaks[#]": "any" }, TextAnalysisWithOffsets> {
+function segmentAtLineBreaks(normalized: string, spaceSources: Uint16Array | null, breaks: Uint8Array, whiteSpace: WhiteSpaceMode, scan: AnalysisProfile['lineBreakScan'], hangTabs: boolean, dropsBidiControl: boolean, sourceOffsets: Int32Array): Effects<{ "breaks[*]": "grow" }, TextAnalysisWithOffsets> {
   const oneCluster = scan === 'gecko' ? ONE_CLUSTER : 0
   const starts: Dense<number[]> = []
   // A plain array, which measurement copies into the prepared handle's bytes: a Uint8Array for
@@ -802,7 +802,7 @@ export function alignSegmentInSource(
 // after one and breaks before one that doesn't fit (nsLineLayout.cpp:1057-1068, 1339-1340).
 /** @requires normalized.length < breaks.length
  *  @ensures result.length === normalized.length */
-function markItemStarts(text: string, normalized: string, breaks: Uint8Array, paragraph: ParagraphItems, scan: AnalysisProfile['lineBreakScan']): Effects<{ "paragraph.sourceOffsets": "any"; "breaks[*]": "grow"; "breaks[#]": "any" }, Int32Array> {
+function markItemStarts(text: string, normalized: string, breaks: Uint8Array, paragraph: ParagraphItems, scan: AnalysisProfile['lineBreakScan']): Effects<{ "paragraph.sourceOffsets": "any"; "breaks[*]": "grow" }, Int32Array> {
   const offsets = paragraph.sourceOffsets = alignToSource(text, normalized, scan)
   const { starts, atomic } = paragraph
   /** @invariant safeInteger(j) && 0 <= j && j <= normalized.length && offsets.length === normalized.length */

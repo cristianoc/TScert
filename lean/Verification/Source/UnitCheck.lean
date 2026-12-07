@@ -1280,12 +1280,12 @@ private def inspectPreparedModule (pm : PreparedModule) (location : String) (has
         | some s => ({ s with poly := polyOpt }, .top, false)
         | none => QualifiedEffect.ofClosed .top false .top (poly := polyOpt)
       -- Parallel-eligible iff PassProposals skips tightening (`PassProposals.proposeOne`):
-      -- explicit closed `stated` at `keepAll` (no regions or closed `EffectSpec`
-      -- that still need `preservesPublic` / `preservesPublicHeap` certification)
-      -- with a primitive result and a return type that cannot expand to a callable
+      -- explicit closed `stated` at `keepAll` (no closed `EffectSpec` that still
+      -- needs `preservesPublic` / `preservesPublicHeap` certification) with a
+      -- primitive result and a return type that cannot expand to a callable
       -- (`isNonCallableReturn`).
       let statedTight := fn.stated.any fun s =>
-        s.closed == ⟨.keep, .keep, .keep⟩ && s.regions.isEmpty && s.spec.isNone && !s.fresh && isPrimitiveReturn fn.ret
+        s.closed == ⟨.keep, .keep, .keep⟩ && s.spec.isNone && !s.fresh && isPrimitiveReturn fn.ret
       let parallelEligible := tps.isEmpty && !fn.async && !fn.params.any (·.rest) &&
         fn.effectParams.isEmpty && statedTight && isNonCallableReturn fn.ret
       Json.mkObj [
