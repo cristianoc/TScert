@@ -57,25 +57,117 @@ changes (`Supported`). -/
 def framedRet (S : Nat → List Confinement.FrameSpec) : Nat → Env → Heap → Heap → Prop :=
   fun l ρ h h' => ∀ T ∈ S l, T.Supported ρ h h'
 
+private theorem framedKeepIndex_holds {rc : Footprints.ReadContext} {extraQ : Footprints.SepQuery}
+    {Ss : List Confinement.FrameSpec} {k : HeapKnowledge.Knowledge}
+    {ρ : Env} {n : Nat} {W : WorldT n} {h h' : Heap}
+    (hrc : rc.Holds ρ h h') (hk : HeapKnowledge.Holds k ε ρ h)
+    (hok : HeapOk n W h) (hρ : RootsOk W ρ)
+    (hS : ∀ S ∈ Ss, S.SupportedIn k ρ h h')
+    (hq : h' = h ∨ extraQ.Sound ρ h) :
+    ∀ (F : HeapKnowledge.IndexFact) (gs : List (Nat × HeapKnowledge.GuardTag)),
+      (∀ g ∈ gs, ¬g.2.holds (ρ g.1)) →
+      SinglePass.framedKeepIndex rc (Thunk.mk fun _ => Footprints.KeepsUnderCtx.ofKnowledge k) extraQ
+        (Confinement.FrameSpec.compilePairs Ss k) k
+        (Confinement.FrameSpec.coversCompiled (Confinement.FrameSpec.compilePairs Ss k) k ⟨fun r s => (Thunk.mk fun _ => Footprints.KeepsUnderCtx.ofKnowledge k).get.baseQ.disjoint r s || extraQ.disjoint r s⟩) gs F = true →
+      F.HoldsAt ε ρ h → F.HoldsAt ε ρ h' := by
+  have hbaseEq : (⟨fun r s => (Thunk.mk fun _ => Footprints.KeepsUnderCtx.ofKnowledge k).get.baseQ.disjoint r s || extraQ.disjoint r s⟩ : Footprints.SepQuery) =
+      (Footprints.KeepsUnderCtx.ofKnowledge k).baseQ.or extraQ := rfl
+  intro F
+  induction F with
+  | guarded s p t B ih =>
+    cases p with
+    | nil =>
+      intro gs hgs hkeep hF
+      simp only [HeapKnowledge.IndexFact.HoldsAt, HeapKnowledge.readGuard] at hF ⊢
+      obtain ⟨_, hv, ht | hB⟩ := hF
+      · cases hv; exact ⟨_, rfl, .inl ht⟩
+      · cases hv
+        by_cases htg : t.holds (ρ s)
+        · exact ⟨_, rfl, .inl htg⟩
+        · have hgs' : ∀ g ∈ (s, t) :: gs, ¬g.2.holds (ρ g.1) := fun g hm => by
+            rcases List.mem_cons.mp hm with rfl | htl
+            · exact htg
+            · exact hgs g htl
+          exact ⟨_, rfl, .inr (ih ((s, t) :: gs) hgs' hkeep hB)⟩
+    | cons _ _ =>
+      intro gs hgs hkeep hF
+      simp only [SinglePass.framedKeepIndex] at hkeep
+      cases hsup : (HeapKnowledge.IndexFact.guarded s _ t B).support? rc with
+      | none => rw [hsup] at hkeep; cases hkeep
+      | some T =>
+        rw [hsup] at hkeep
+        have hT : Footprints.Supported T ρ h h' := by
+          rcases hq with rfl | hex
+          · intro _ _ _ _ _ hv; exact ⟨_, hv, Footprints.Change.Holds.refl _ _ _⟩
+          · simp only [Bool.or_eq_true] at hkeep
+            rcases hkeep with hbase | hby
+            · rw [hbaseEq, Confinement.FrameSpec.coversCompiled_compilePairs_eq (q := (Footprints.KeepsUnderCtx.ofKnowledge k).baseQ.or extraQ)] at hbase
+              exact Confinement.FrameSpec.coversUnion_supported hS hbase
+                (Footprints.SepQuery.or_sound (Footprints.KeepsUnderCtx.baseQ_sound hk hok hρ) hex)
+            · split at hby
+              · cases hby
+              · cases htq : (Footprints.KeepsUnderCtx.ofKnowledge k).queryByGs[gs]? with
+                | none => simp only [Thunk.get, htq] at hby; cases hby
+                | some tq =>
+                  simp only [Thunk.get, htq] at hby
+                  rw [Confinement.FrameSpec.coversCompiled_compilePairs_eq (q := (tq.fn ()).or extraQ)] at hby
+                  exact Confinement.FrameSpec.coversUnion_supported hS hby
+                    (Footprints.SepQuery.or_sound (Footprints.queryByGs_sound hk hok hρ hgs htq) hex)
+        exact Footprints.Supports.apply (Footprints.IndexFact.support?_supports rc _ hsup) hrc hF hT
+  | _ =>
+    intro gs hgs hkeep hF
+    simp only [SinglePass.framedKeepIndex] at hkeep
+    split at hkeep
+    · rename_i T hsup
+      have hT : Footprints.Supported T ρ h h' := by
+        rcases hq with rfl | hex
+        · intro _ _ _ _ _ hv; exact ⟨_, hv, Footprints.Change.Holds.refl _ _ _⟩
+        · simp only [Bool.or_eq_true] at hkeep
+          rcases hkeep with hbase | hby
+          · rw [hbaseEq, Confinement.FrameSpec.coversCompiled_compilePairs_eq (q := (Footprints.KeepsUnderCtx.ofKnowledge k).baseQ.or extraQ)] at hbase
+            exact Confinement.FrameSpec.coversUnion_supported hS hbase
+              (Footprints.SepQuery.or_sound (Footprints.KeepsUnderCtx.baseQ_sound hk hok hρ) hex)
+          · split at hby
+            · cases hby
+            · cases htq : (Footprints.KeepsUnderCtx.ofKnowledge k).queryByGs[gs]? with
+              | none => simp only [Thunk.get, htq] at hby; cases hby
+              | some tq =>
+                simp only [Thunk.get, htq] at hby
+                rw [Confinement.FrameSpec.coversCompiled_compilePairs_eq (q := (tq.fn ()).or extraQ)] at hby
+                exact Confinement.FrameSpec.coversUnion_supported hS hby
+                  (Footprints.SepQuery.or_sound (Footprints.queryByGs_sound hk hok hρ hgs htq) hex)
+      exact Footprints.Supports.apply (Footprints.IndexFact.support?_supports rc _ hsup) hrc hF hT
+    · cases hkeep
+
 /-- **A framed node's return keeps the facts its supports support** (the
 note's Definition "Support"): where each support of `Ss` holds of the
-transition from `h` to `h'` at `ρ`, each index atom of the entry's
-knowledge whose produced support lies in one of them holds after it, past
-the result (`IndexFact.support?_supports`, `supported_sub`). -/
-theorem framedKept_holds {rc : Footprints.ReadContext} {Ss : List Confinement.FrameSpec}
-    {k : HeapKnowledge.Knowledge} {ρ : Env} {h h' : Heap}
-    {v : Tm} (hrc : rc.Holds ρ h h') (hk : HeapKnowledge.Holds k ε ρ h) (hS : ∀ S ∈ Ss, S.SupportedIn k ρ h h') :
-    ∀ a ∈ framedKept rc Ss k, AtomHolds ε a (push v ρ) h' := by
-  have hcov : ∀ {T : Footprints.Footprint}, SinglePass.footprintSupportedIn Ss k T = true →
-      Footprints.Supported T ρ h h' := fun hT =>
-    Confinement.FrameSpec.coversUnion_supported hS hT (Footprints.SepQuery.empty_sound ρ h)
+transition from `h` to `h'` at `ρ`, each atom of the entry's knowledge whose
+produced support lies in one of them under `k`'s (guarded) separation query
+combined with `extraQ` holds after it, past the result (`IndexFact.support?_supports`). -/
+theorem framedKept_holds {rc : Footprints.ReadContext} {extraQ : Footprints.SepQuery}
+    {Ss : List Confinement.FrameSpec} {k : HeapKnowledge.Knowledge}
+    {ρ : Env} {n : Nat} {W : WorldT n} {h h' : Heap}
+    {v : Tm} (hrc : rc.Holds ρ h h') (hk : HeapKnowledge.Holds k ε ρ h)
+    (hok : HeapOk n W h) (hρ : RootsOk W ρ)
+    (hS : ∀ S ∈ Ss, S.SupportedIn k ρ h h')
+    (hq : h' = h ∨ extraQ.Sound ρ h) :
+    ∀ a ∈ framedKept rc extraQ Ss k, AtomHolds ε a (push v ρ) h' := by
+  have hcov : ∀ {T : Footprints.Footprint},
+      Confinement.FrameSpec.coversUnion Ss k T ((Footprints.KeepsUnderCtx.ofKnowledge k).baseQ.or extraQ) = true →
+      Footprints.Supported T ρ h h' := fun hT => by
+    rcases hq with rfl | hex
+    · intro _ _ _ _ _ hv; exact ⟨_, hv, Footprints.Change.Holds.refl _ _ _⟩
+    · exact Confinement.FrameSpec.coversUnion_supported hS hT
+        (Footprints.SepQuery.or_sound (Footprints.KeepsUnderCtx.baseQ_sound hk hok hρ) hex)
   intro a ha
-  simp only [SinglePass.framedKept, Confinement.FrameSpec.compileFor_eq, List.mem_append, List.mem_map] at ha
+  simp only [SinglePass.framedKept, List.mem_append, List.mem_map] at ha
   rcases ha with ((⟨f, hf, rfl⟩ | ⟨g, hg, rfl⟩) | ⟨e, he, rfl⟩) | ⟨idx, hidx, rfl⟩
   · have hcells : HeapFacts.Holds (k.cells.filter fun f =>
-        Confinement.FrameSpec.coversUnion Ss k ((Footprints.FactKind.cell f).supportIn rc)) ρ h' := by
+        Confinement.FrameSpec.coversCompiled (Confinement.FrameSpec.compilePairs Ss k) k ((Footprints.KeepsUnderCtx.ofKnowledge k).baseQ.or extraQ)
+          ((Footprints.FactKind.cell f).supportIn rc)) ρ h' := by
       intro f₀ hf₀
       obtain ⟨hf₀, hsup⟩ := List.mem_filter.mp hf₀
+      rw [Confinement.FrameSpec.coversCompiled_compilePairs_eq (q := (Footprints.KeepsUnderCtx.ofKnowledge k).baseQ.or extraQ)] at hsup
       have := Footprints.Supports.apply (Footprints.FactKind.supportsIn rc (.cell f₀)) hrc
         (fun x hx => by rw [List.mem_singleton.mp hx]; exact hk.1 f₀ hf₀) (hcov hsup)
       exact this f₀ (List.mem_singleton.mpr rfl)
@@ -83,9 +175,11 @@ theorem framedKept_holds {rc : Footprints.ReadContext} {Ss : List Confinement.Fr
     rw [List.mem_singleton.mp hx]
     exact HeapFacts.shift_holds hcells f hf
   · have hlinks : HeapLinks.Holds (k.links.filter fun g =>
-        Confinement.FrameSpec.coversUnion Ss k ((Footprints.FactKind.link g).supportIn rc)) ρ h' := by
+        Confinement.FrameSpec.coversCompiled (Confinement.FrameSpec.compilePairs Ss k) k ((Footprints.KeepsUnderCtx.ofKnowledge k).baseQ.or extraQ)
+          ((Footprints.FactKind.link g).supportIn rc)) ρ h' := by
       intro g₀ hg₀
       obtain ⟨hg₀, hsup⟩ := List.mem_filter.mp hg₀
+      rw [Confinement.FrameSpec.coversCompiled_compilePairs_eq (q := (Footprints.KeepsUnderCtx.ofKnowledge k).baseQ.or extraQ)] at hsup
       have := Footprints.Supports.apply (Footprints.FactKind.supportsIn rc (.link g₀)) hrc
         (fun x hx => by rw [List.mem_singleton.mp hx]; exact hk.2.2.1 g₀ hg₀) (hcov hsup)
       exact this g₀ (List.mem_singleton.mpr rfl)
@@ -94,36 +188,34 @@ theorem framedKept_holds {rc : Footprints.ReadContext} {Ss : List Confinement.Fr
     exact HeapLinks.pull_holds (pre := fun i => [i + 1]) hlinks
       (fun i j hj => by rw [List.mem_singleton.mp hj]; rfl) g hg
   · have helems : HeapKnowledge.ElemsHolds (k.elems.filter fun a =>
-        Confinement.FrameSpec.coversUnion Ss k ((Footprints.FactKind.elems a.slot a.pred).supportIn rc)) ρ h' := by
+        Confinement.FrameSpec.coversCompiled (Confinement.FrameSpec.compilePairs Ss k) k ((Footprints.KeepsUnderCtx.ofKnowledge k).baseQ.or extraQ)
+          ((Footprints.FactKind.elems a.slot a.pred).supportIn rc)) ρ h' := by
       intro e₀ he₀ hcd
       obtain ⟨he₀, hsup⟩ := List.mem_filter.mp he₀
+      rw [Confinement.FrameSpec.coversCompiled_compilePairs_eq (q := (Footprints.KeepsUnderCtx.ofKnowledge k).baseQ.or extraQ)] at hsup
       exact Footprints.Supports.apply (Footprints.FactKind.supportsIn rc (.elems e₀.slot e₀.pred)) hrc
         (hk.2.2.2.2.1 e₀ he₀ hcd) (hcov hsup)
     intro x hx
     rw [List.mem_singleton.mp hx]
     exact HeapKnowledge.shiftElems_holds helems e he
   · have hind : HeapKnowledge.IndexHolds ε (k.indices.filter fun a =>
-        match a.fact.support? rc with
-        | some T => Confinement.FrameSpec.coversUnion Ss k T
-        | none => false) ρ h' := by
+        SinglePass.framedKeepIndex rc (Thunk.mk fun _ => Footprints.KeepsUnderCtx.ofKnowledge k) extraQ
+          (Confinement.FrameSpec.compilePairs Ss k) k
+          (Confinement.FrameSpec.coversCompiled (Confinement.FrameSpec.compilePairs Ss k) k ⟨fun r s => (Thunk.mk fun _ => Footprints.KeepsUnderCtx.ofKnowledge k).get.baseQ.disjoint r s || extraQ.disjoint r s⟩) [] a.fact) ρ h' := by
       intro a₀ ha₀ hcd
       obtain ⟨ha₀, hin⟩ := List.mem_filter.mp ha₀
-      have hF := hk.2.2.2.2.2 a₀ ha₀ hcd
-      split at hin
-      · rename_i T hT
-        exact Footprints.Supports.apply (Footprints.IndexFact.support?_supports rc a₀.fact hT)
-          hrc hF (hcov hin)
-      · cases hin
+      exact framedKeepIndex_holds hrc hk hok hρ hS hq a₀.fact [] (by simp) hin (hk.2.2.2.2.2 a₀ ha₀ hcd)
     intro x hx
     rw [List.mem_singleton.mp hx]
     exact HeapKnowledge.shiftIndices_holds hind idx hidx
 
 /-- **What a framed node's exits read beside the step's output**: at a
 framed node `l`, the facts of the step's input `st.stepK` its supports
-keep (`framedKept` under `rc`); nothing at another node. -/
-def framedK (rc : Footprints.ReadContext) (F : Nat → Bool) (S : Nat → List Confinement.FrameSpec) (l : Nat) (stepK : HeapKnowledge.Knowledge) :
+keep (`framedKept` under `rc` and `extraQ`); nothing at another node. -/
+def framedK (rc : Footprints.ReadContext) (extraQ : Footprints.SepQuery)
+    (F : Nat → Bool) (S : Nat → List Confinement.FrameSpec) (l : Nat) (stepK : HeapKnowledge.Knowledge) :
     Env → Heap → Prop :=
-  fun ρ' h' => F l = true → ∀ a ∈ framedKept rc (S l) stepK, AtomHolds ε a ρ' h'
+  fun ρ' h' => F l = true → ∀ a ∈ framedKept rc extraQ (S l) stepK, AtomHolds ε a ρ' h'
 
 /-- The framed nodes of the list `fr` (`SinglePass.framedAt`). -/
 def framedFOf (fr : List (Nat × List Confinement.FrameSpec)) : Nat → Bool := fun l => (SinglePass.framedAt fr l).isSome
@@ -135,10 +227,11 @@ def framedSOf (fr : List (Nat × List Confinement.FrameSpec)) : Nat → List Con
 /-- **What a framed node's exits read holds the facts its store keeps**:
 where `framedK` holds at the node `l` of the list `fr`, the atoms
 `SinglePass.keptStep` adds to the store after the step hold. -/
-theorem keptHolds_of_framedK {rc : Footprints.ReadContext} {fr : List (Nat × List Confinement.FrameSpec)} {l : Nat}
+theorem keptHolds_of_framedK {rc : Footprints.ReadContext} {extraQ : Footprints.SepQuery}
+    {fr : List (Nat × List Confinement.FrameSpec)} {l : Nat}
     {stepK : HeapKnowledge.Knowledge} {ρ : Env} {h : Heap}
-    (hK : framedK (ε := ε) rc (framedFOf fr) (framedSOf fr) l stepK ρ h) :
-    ∀ a ∈ (((SinglePass.framedAt fr l).map (fun Ss => SinglePass.framedKept rc Ss stepK)).getD []),
+    (hK : framedK (ε := ε) rc extraQ (framedFOf fr) (framedSOf fr) l stepK ρ h) :
+    ∀ a ∈ (((SinglePass.framedAt fr l).map (fun Ss => SinglePass.framedKept rc extraQ Ss stepK)).getD []),
       AtomHolds ε a ρ h := by
   unfold framedK framedFOf framedSOf at hK
   cases hf : SinglePass.framedAt fr l with
@@ -244,7 +337,7 @@ theorem stepEdgesSound_of_yieldsR {G : NormalGraph ι} {images : InstanceImageCh
     {RetE : Nat → Env → Heap → Heap → Prop}
     (hacc : ∀ l, w.visited l → ∃ r : NodeChecked G images codes pc P w startNames ctx l,
       ∃ ys, NodeYieldedR G w startNames ε ctx stated given edgesIn Tres m l r.node r.c r.entry r.st ys
-        (framedK (ε := ε) (HeapExpressionRules.framedReadContext G r.c.context) F S l r.st.stepK))
+        (framedK (ε := ε) (HeapExpressionRules.framedReadContext G r.c.context) (HeapExpressionRules.directTypeSpineQuery G r.c.context) F S l r.st.stepK))
     (hcodes : CodesSound G codes) :
     StepEdgesSoundMarkedR (edgePreAJ G w startNames ε ctx stated given edgesIn) P G w startNames ε ctx F
       (framedRet S) RetE (excOf G) Tres (fun _ => True) (fun _ => True) m := by
@@ -262,10 +355,12 @@ theorem stepEdgesSound_of_yieldsR {G : NormalGraph ι} {images : InstanceImageCh
     (fun _ _ _ hv => nodeShape_of na.hshape hv)
     (fun s' v hadm hv hF hy he' hout hrun hR => by
       have hshape := nodeShape_of na.hshape (he'.2 0 _ rfl)
-      have hK : framedK (ε := ε) (HeapExpressionRules.framedReadContext G na.c.context) F S l na.st.stepK (push v ρ) s'.h := fun hFl => by
+      have hK : framedK (ε := ε) (HeapExpressionRules.framedReadContext G na.c.context) (HeapExpressionRules.directTypeSpineQuery G na.c.context) F S l na.st.stepK (push v ρ) s'.h := fun hFl => by
         have hR' : framedRet S l ρ s.h s'.h := by
           simpa only [RetP, enterPend, hFl, Bool.cond_true] using hR
-        exact framedKept_holds (HeapExpressionRules.framedReadContext_holds he hρ hadm) hkS (fun S hSm => hR' S hSm _)
+        obtain ⟨k, hkn, hst⟩ := hrun
+        exact framedKept_holds (HeapExpressionRules.framedReadContext_holds he hρ hadm) hkS s.ok hρ (fun S hSm => hR' S hSm _)
+          (HeapExpressionRules.directTypeSpineQuery_sound_or_eq he s.ok hρ hst hkn)
       by_cases hk : na.node.continuation = .ret
       · rw [hk]
         exact ⟨hY.ret hk ρ s' v hv hF hK he' hy, trivial⟩
@@ -274,7 +369,7 @@ theorem stepEdgesSound_of_yieldsR {G : NormalGraph ι} {images : InstanceImageCh
             PromiseCalls.YieldsOk G ys ρ s''.n s''.W (ρ' 0) ∧ HeapKnowledge.Holds na.st.stepOut ε ρ' s''.h ∧
               ((∃ k, k < s.n ∧ Steps k s.h (instantiate 0 ρ na.node.expression) s''.h (ρ' 0)) ∨
                 StepNonFresh na.node na.entry na.st)) ∧
-            framedK (ε := ε) (HeapExpressionRules.framedReadContext G na.c.context) F S l na.st.stepK ρ' s''.h)
+            framedK (ε := ε) (HeapExpressionRules.framedReadContext G na.c.context) (HeapExpressionRules.directTypeSpineQuery G na.c.context) F S l na.st.stepK ρ' s''.h)
           (fun t p o q hmem => hY.exits t p o q hmem ρ s hS he hkS hm hr) (fun h => absurd h hk)
           (fun _ => trivial) s' v hv ⟨⟨hF, hy, hout, .inl hrun⟩, hK⟩ he' hshape)
     (fun s' e _ hFe he' hsc hx _ => by
@@ -595,9 +690,9 @@ theorem nodeYieldedR_of_checks {G : NormalGraph ι} {images : InstanceImageCheck
     (hc : NodeYieldChecks G images codes sums w startNames goal ensures l node c entry st ys (SinglePass.framedAt fr l))
     (hcodes : CodesSound G codes) (hsums : SummariesSound G images sums) (hsub : SubtypeAnswersSound G images)
     (hx : NodeExitsY G w startNames ε ctx stated given edgesIn m l node c entry
-      (SinglePass.keptStep (HeapExpressionRules.framedReadContext G c.context) (SinglePass.framedAt fr l) entry st) ys) :
+      (SinglePass.keptStep (HeapExpressionRules.framedReadContext G c.context) (HeapExpressionRules.directTypeSpineQuery G c.context) (SinglePass.framedAt fr l) entry st) ys) :
     NodeYieldedR G w startNames ε ctx stated given edgesIn (GoalHolds G goal (goal.argument ε.env)) m l node c entry
-      st ys (framedK (ε := ε) (HeapExpressionRules.framedReadContext G c.context) (framedFOf fr) (framedSOf fr) l st.stepK) where
+      st ys (framedK (ε := ε) (HeapExpressionRules.framedReadContext G c.context) (HeapExpressionRules.directTypeSpineQuery G c.context) (framedFOf fr) (framedSOf fr) l st.stepK) where
   judged := by
     rcases hc.kept with rfl | ⟨xs, deriv, ys0, sums', hsub, hss, _, rfl⟩
     · exact yieldsJudged_nil
@@ -632,7 +727,7 @@ def NodesYield : Prop :=
       ∃ ys, NodeYieldedR (reassign G η) r.w (List.range c.inputs.length) ε r.ctx r.stated r.given r.edgesIn
         (GoalHolds (reassign G η) c.goal (c.goal.argument ε.env)) m l (r.node l hl).node (r.node l hl).c
         (r.node l hl).entry (r.node l hl).st ys
-        (framedK (ε := ε) (HeapExpressionRules.framedReadContext (reassign G η) (r.node l hl).c.context) (framedFOf c.framed) (framedSOf c.framed) l (r.node l hl).st.stepK)
+        (framedK (ε := ε) (HeapExpressionRules.framedReadContext (reassign G η) (r.node l hl).c.context) (HeapExpressionRules.directTypeSpineQuery (reassign G η) (r.node l hl).c.context) (framedFOf c.framed) (framedSOf c.framed) l (r.node l hl).st.stepK)
 
 variable (ι) in
 /-- **The answered subtype requests are
@@ -655,6 +750,7 @@ def ExitsYield : Prop :=
       NodeExitsY (reassign G η) r.w (List.range c.inputs.length) ε r.ctx r.stated r.given r.edgesIn m l
         (r.node l hl).node (r.node l hl).c (r.node l hl).entry
         (SinglePass.keptStep (HeapExpressionRules.framedReadContext (reassign G η) (r.node l hl).c.context)
+          (HeapExpressionRules.directTypeSpineQuery (reassign G η) (r.node l hl).c.context)
           (SinglePass.framedAt c.framed l) (r.node l hl).entry (r.node l hl).st) (r.node l hl).ys
 
 /-- **(`nodesYield_of`) Each checked node delivers with its kept yields**
@@ -747,14 +843,17 @@ theorem returnsEnsuredR_of_walk {G : NormalGraph ι} {I : InstanceImageCheck G} 
     obtain ⟨start, argName, yields, debugNode, answers, hretOk⟩ := hrc hret
     have he' := envOk_admissible ha.1 he
     have hK : framedK (ε := ε) (HeapExpressionRules.framedReadContext (reassign G η) na.c.context)
+        (HeapExpressionRules.directTypeSpineQuery (reassign G η) na.c.context)
         (framedFOf c.framed) (framedSOf c.framed) l na.st.stepK (push t' ρ) s'.h := by
       intro hFl
       have hR' : framedRet (framedSOf c.framed) l ρ s.h s'.h := by
         rw [hh]
         simpa only [RetP, enterPend, hFl, Bool.cond_true] using hR
-      exact framedKept_holds (HeapExpressionRules.framedReadContext_holds he hρ ha.1) hkS (fun S hSm => hR' S hSm _)
+      exact framedKept_holds (HeapExpressionRules.framedReadContext_holds he hρ ha.1) hkS s.ok hρ (fun S hSm => hR' S hSm _)
+        (HeapExpressionRules.directTypeSpineQuery_sound_or_eq he s.ok hρ (hh ▸ hst) hk)
     have hFk : StateHolds (reassign G η)
         ⟨na.st.result :: na.entry.names, (SinglePass.keptStep (HeapExpressionRules.framedReadContext (reassign G η) na.c.context)
+          (HeapExpressionRules.directTypeSpineQuery (reassign G η) na.c.context)
           (SinglePass.framedAt c.framed l) na.entry na.st).store,
           na.entry.fresh⟩ (r.w.implies l) (List.range c.inputs.length) ε (push t' ρ) m s' :=
       stateHolds_keep hF (keptHolds_of_framedK hK)
@@ -869,7 +968,7 @@ def _root_.Verification.TolerantFrames.Target.RunCall.AcceptsFramed {G : NormalG
       ∀ ε m l (hl : r.w.visited l),
         ∃ ys, NodeYieldedR (reassign G η) r.w (List.range c.inputs.length) ε r.ctx r.stated r.given r.edgesIn
           (GoalHolds (reassign G η) c.goal (c.goal.argument ε.env)) m l (r.node l hl).node (r.node l hl).c
-          (r.node l hl).entry (r.node l hl).st ys (framedK (ε := ε) (HeapExpressionRules.framedReadContext (reassign G η) (r.node l hl).c.context) F S l (r.node l hl).st.stepK))
+          (r.node l hl).entry (r.node l hl).st ys (framedK (ε := ε) (HeapExpressionRules.framedReadContext (reassign G η) (r.node l hl).c.context) (HeapExpressionRules.directTypeSpineQuery (reassign G η) (r.node l hl).c.context) F S l (r.node l hl).st.stepK))
 
 /-- **A call whose walk accepted is accepted in the framed mode at its
 framed nodes** (`framedFOf c.framed`, keeping `framedSOf c.framed`), where

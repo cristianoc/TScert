@@ -118,7 +118,7 @@ def FilePlans.lackingAt (f : FilePlans) (fuel : Nat) (i : Nat) («given» : Opti
         (SinglePass.combinedFramed confPoly (some gPoly)) true
     else
       lackingMain f fuel i given droppable layer name r pool (e ++ rendered) table sumsAnswers
-        (((proposeConfinement (f.fr.isInitialization i) G r.program r.claims r.start [] r.publicEntry (r.effectSpec.isSome && r.publicEntry.isSome) (preservesPublicTarget r) r.confinedEntry.modOwned (r.inputs.length - r.siblings.length) r.confinedEntry.modCells r.confinedEntry.modClosure).map (·.framedFull)).getD [])
+        (((proposeConfinement (f.fr.isInitialization i) G r.program r.claims r.start [] r.publicEntry (r.effectSpec.isSome && r.publicEntry.isSome) (preservesPublicTarget r) r.confinedEntry.modOwned r.confinedEntry.modCells r.confinedEntry.modClosure).map (·.framedFull)).getD [])
   | _ => []
 
 /-- `lackingAt` at `layer := none` reusing a precomputed `MemberPrep`. -/
@@ -254,7 +254,7 @@ theorem lackingAtPrepared_eq {f g : FilePlans} {fuel i : Nat}
           (en.1 ++ (ExpressionClaims.renderKnownUsing (StoreView.graph Fg.store) (StoreView.images Fg.store)
             r₁.searchLabels (StoreView.valid r₁.types) r₁.nodePlans en.2).1)
           table sumsAnswers
-          (((proposeConfinement (frg.isInitialization i) (StoreView.graph Fg.store) r₁.program r₁.claims r₁.start [] r₁.publicEntry (r₁.effectSpec.isSome && r₁.publicEntry.isSome) (preservesPublicTarget r₁) r₁.confinedEntry.modOwned (r₁.inputs.length - r₁.siblings.length) r₁.confinedEntry.modCells r₁.confinedEntry.modClosure).map (·.framedFull)).getD []))
+          (((proposeConfinement (frg.isInitialization i) (StoreView.graph Fg.store) r₁.program r₁.claims r₁.start [] r₁.publicEntry (r₁.effectSpec.isSome && r₁.publicEntry.isSome) (preservesPublicTarget r₁) r₁.confinedEntry.modOwned r₁.confinedEntry.modCells r₁.confinedEntry.modClosure).map (·.framedFull)).getD []))
     dsimp only
     rw [← hpcr, ← hpt, ← hps]
     apply codesInOrder_outcome_eq

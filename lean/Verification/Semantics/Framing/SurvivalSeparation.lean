@@ -565,7 +565,7 @@ private theorem sepAtoms_seps_holds {k : Knowledge} {gs : List (Nat × GuardTag)
     exact factSepsUnder_holds hk.2.2.1 hgs a.fact (hk.2.2.2.2.2 a ha fun b hb => by rw [hcond.1] at hb; cases hb) e he
   · cases hfa
 
-private theorem keepsUnderCtx_query_sound {k : Knowledge} {gs : List (Nat × GuardTag)} {ρ : Env} {h : Heap}
+theorem keepsUnderCtx_query_sound {k : Knowledge} {gs : List (Nat × GuardTag)} {ρ : Env} {h : Heap}
     {n : Nat} {W : WorldT n} (hk : HeapKnowledge.Holds k ε ρ h) (hok : HeapOk n W h) (hρ : RootsOk W ρ)
     (hgs : ∀ g ∈ gs, ¬g.2.holds (ρ g.1)) :
     (({ links := k.links,
@@ -580,7 +580,12 @@ private theorem keepsUnderCtx_query_sound {k : Knowledge} {gs : List (Nat × Gua
   · exact sepAtoms_seps_holds hk hgs e he
   · exact separationFacts_holds hk.2.2.2.1 e he
 
-private theorem queryByGs_sound {k : Knowledge} {ρ : Env} {h : Heap} {n : Nat} {W : WorldT n}
+theorem KeepsUnderCtx.baseQ_sound {k : Knowledge} {ρ : Env} {h : Heap} {n : Nat} {W : WorldT n}
+    (hk : HeapKnowledge.Holds k ε ρ h) (hok : HeapOk n W h) (hρ : RootsOk W ρ) :
+    (KeepsUnderCtx.ofKnowledge k).baseQ.Sound ρ h :=
+  keepsUnderCtx_query_sound hk hok hρ (by simp)
+
+theorem queryByGs_sound {k : Knowledge} {ρ : Env} {h : Heap} {n : Nat} {W : WorldT n}
     (hk : HeapKnowledge.Holds k ε ρ h) (hok : HeapOk n W h) (hρ : RootsOk W ρ)
     {gs : List (Nat × GuardTag)} {tq : Thunk SepQuery}
     (hgs : ∀ g ∈ gs, ¬g.2.holds (ρ g.1))

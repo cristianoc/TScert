@@ -1125,7 +1125,10 @@ theorem PromiseWith.bound {effect : Effect} {Acc Rest : ArgFam} {Rt R Rc : Fam}
           (fun _ _ hsp => by simp [Effect.drop] at hsp),
           (fun _ hpcp => by rw [Effect.drop_preservesClosedPublic] at hpcp; cases hpcp),
           (fun _ hpr => by simp [Effect.drop] at hpr),
-          (fun _ hpch => by simp [Effect.drop, Effect.preservesClosedPublicHeap] at hpch),
+          (fun hc hpch => by
+            have hh := hdrop.2.2.2.2.1 hc hpch
+            intro Cl hcl
+            exact hh Cl (by simpa [ModuleOwnership.ClosedPublic, roleAt_trunc] using hcl)),
           fun _ hpnp => by
             have hf := Effect.plainNewPush_false_of_preservesClosedPublic (Effect.drop_preservesClosedPublic pre.length effect)
             rw [hf] at hpnp; cases hpnp⟩

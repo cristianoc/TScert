@@ -817,24 +817,23 @@ def modConfinedFor (preservesPublicParams : Option (Nat × Bool)) (modConfinedEn
 (`modConfinedFor`), or none where the preservation check passes without them
 (`LocalConfinement.proposePreservesPublicOk` at no module-confined slot): a
 table tracking none frames calls by its closed-public slots
-(`Table.specsAtFull`). `skipParams` slots below it are no closed-public seed
-of a heap-only preservation. An untrusted choice: the table is checked. -/
+(`Table.specsAtFull`). An untrusted choice: the table is checked. -/
 def preferredModConfined {ι : Type} [DecidableEq ι] (G : NormalGraph ι)
     (P : ControlFlow.Program) (claims : List (CertificateProducer.PointClaim ι)) (start : Nat)
     (publicEntry : Option (List Nat)) (preservesPublicParams : Option (Nat × Bool))
-    (modConfinedEntry : List Nat) (skipParams : Nat) : List Nat :=
+    (modConfinedEntry : List Nat) : List Nat :=
   let mcFull := modConfinedFor preservesPublicParams modConfinedEntry
   match preservesPublicParams with
   | some (np, nr) =>
-    if !mcFull.isEmpty && LocalConfinement.proposePreservesPublicOk G P claims start np publicEntry [] nr skipParams
+    if !mcFull.isEmpty && LocalConfinement.proposePreservesPublicOk G P claims start np publicEntry [] nr
     then [] else mcFull
   | none => mcFull
 
 theorem preferredModConfined_sub {ι : Type} [DecidableEq ι] {G : NormalGraph ι}
     {P : ControlFlow.Program} {claims : List (CertificateProducer.PointClaim ι)} {start : Nat}
     {publicEntry : Option (List Nat)} {preservesPublicParams : Option (Nat × Bool)}
-    {modConfinedEntry : List Nat} {skipParams i : Nat}
-    (h : i ∈ preferredModConfined G P claims start publicEntry preservesPublicParams modConfinedEntry skipParams) :
+    {modConfinedEntry : List Nat} {i : Nat}
+    (h : i ∈ preferredModConfined G P claims start publicEntry preservesPublicParams modConfinedEntry) :
     i ∈ modConfinedFor preservesPublicParams modConfinedEntry := by
   unfold preferredModConfined at h
   rcases preservesPublicParams with _ | ⟨np, nr⟩
@@ -861,17 +860,17 @@ def proposeConfinement {ι : Type} [DecidableEq ι] (inputsHoldAllocations : Boo
     (publicEntry : Option (List Nat) := none)
     (needPublic : Bool := false)
     (preservesPublicParams : Option (Nat × Bool) := none)
-    (modConfinedEntry : List Nat := []) (skipParams : Nat := 0)
+    (modConfinedEntry : List Nat := [])
     (modCellsEntry : List Nat := []) (modClosureEntry : List Nat := []) : Option LocalConfinement.Table :=
   if framed.isEmpty && !inputsHoldAllocations then
     let fp := needPublic && publicEntry.isSome
-    let mc := preferredModConfined G P claims start publicEntry preservesPublicParams modConfinedEntry skipParams
+    let mc := preferredModConfined G P claims start publicEntry preservesPublicParams modConfinedEntry
     let mcells := modCellsFor mc preservesPublicParams modCellsEntry
     let mclos := modClosureEntry
     let conf := LocalConfinement.propose G P claims start publicEntry (forcePublic := fp)
       (enableDirectPublic := true) (enableNoConfined := true)
       (preservesPublicParams := preservesPublicParams) (modConfinedEntry := mc) (escapedBase := true)
-      (skipParams := skipParams) (modCellsEntry := mcells) (modClosureEntry := mclos)
+      (modCellsEntry := mcells) (modClosureEntry := mclos)
     if !fp && preservesPublicParams.isNone && conf.framedNodes.isEmpty && conf.outsideNodes.isEmpty && conf.modOutsideNodes.isEmpty then none
     else if (conf.modHolders.isNone || conf.modHolders == publicEntry) &&
         conf.preservesPublicParams == preservesPublicParams &&
@@ -884,8 +883,8 @@ def proposeConfinement {ι : Type} [DecidableEq ι] (inputsHoldAllocations : Boo
 theorem proposeConfinement_modHolders {ι : Type} [DecidableEq ι] {inputsHoldAllocations : Bool}
     {G : NormalGraph ι} {P : ControlFlow.Program} {claims : List (CertificateProducer.PointClaim ι)}
     {start : Nat} {framed : List (Nat × List Confinement.FrameSpec)} {publicEntry : Option (List Nat)}
-    {needPublic : Bool} {preservesPublicParams : Option (Nat × Bool)} {modConfinedEntry : List Nat} {skipParams : Nat} {modCellsEntry modClosureEntry : List Nat} {conf : LocalConfinement.Table}
-    (h : proposeConfinement inputsHoldAllocations G P claims start framed publicEntry needPublic preservesPublicParams modConfinedEntry skipParams modCellsEntry modClosureEntry = some conf) :
+    {needPublic : Bool} {preservesPublicParams : Option (Nat × Bool)} {modConfinedEntry : List Nat} {modCellsEntry modClosureEntry : List Nat} {conf : LocalConfinement.Table}
+    (h : proposeConfinement inputsHoldAllocations G P claims start framed publicEntry needPublic preservesPublicParams modConfinedEntry modCellsEntry modClosureEntry = some conf) :
     conf.modHolders = none ∨ conf.modHolders = publicEntry := by
   unfold proposeConfinement at h
   split at h
@@ -903,8 +902,8 @@ theorem proposeConfinement_modHolders {ι : Type} [DecidableEq ι] {inputsHoldAl
 theorem proposeConfinement_preservesPublicParams {ι : Type} [DecidableEq ι] {inputsHoldAllocations : Bool}
     {G : NormalGraph ι} {P : ControlFlow.Program} {claims : List (CertificateProducer.PointClaim ι)}
     {start : Nat} {framed : List (Nat × List Confinement.FrameSpec)} {publicEntry : Option (List Nat)}
-    {needPublic : Bool} {preservesPublicParams : Option (Nat × Bool)} {modConfinedEntry : List Nat} {skipParams : Nat} {modCellsEntry modClosureEntry : List Nat} {conf : LocalConfinement.Table}
-    (h : proposeConfinement inputsHoldAllocations G P claims start framed publicEntry needPublic preservesPublicParams modConfinedEntry skipParams modCellsEntry modClosureEntry = some conf) :
+    {needPublic : Bool} {preservesPublicParams : Option (Nat × Bool)} {modConfinedEntry : List Nat} {modCellsEntry modClosureEntry : List Nat} {conf : LocalConfinement.Table}
+    (h : proposeConfinement inputsHoldAllocations G P claims start framed publicEntry needPublic preservesPublicParams modConfinedEntry modCellsEntry modClosureEntry = some conf) :
     conf.preservesPublicParams = preservesPublicParams := by
   unfold proposeConfinement at h
   split at h
@@ -922,8 +921,8 @@ theorem proposeConfinement_preservesPublicParams {ι : Type} [DecidableEq ι] {i
 theorem proposeConfinement_modConfinedEntry {ι : Type} [DecidableEq ι] {inputsHoldAllocations : Bool}
     {G : NormalGraph ι} {P : ControlFlow.Program} {claims : List (CertificateProducer.PointClaim ι)}
     {start : Nat} {framed : List (Nat × List Confinement.FrameSpec)} {publicEntry : Option (List Nat)}
-    {needPublic : Bool} {preservesPublicParams : Option (Nat × Bool)} {modConfinedEntry : List Nat} {skipParams : Nat} {modCellsEntry modClosureEntry : List Nat} {conf : LocalConfinement.Table}
-    (h : proposeConfinement inputsHoldAllocations G P claims start framed publicEntry needPublic preservesPublicParams modConfinedEntry skipParams modCellsEntry modClosureEntry = some conf) :
+    {needPublic : Bool} {preservesPublicParams : Option (Nat × Bool)} {modConfinedEntry : List Nat} {modCellsEntry modClosureEntry : List Nat} {conf : LocalConfinement.Table}
+    (h : proposeConfinement inputsHoldAllocations G P claims start framed publicEntry needPublic preservesPublicParams modConfinedEntry modCellsEntry modClosureEntry = some conf) :
     ∀ i ∈ conf.modConfinedEntry, i ∈ (if preservesPublicParams.isSome then modConfinedEntry else []) := by
   unfold proposeConfinement at h
   split at h
@@ -941,8 +940,8 @@ theorem proposeConfinement_modConfinedEntry {ι : Type} [DecidableEq ι] {inputs
 theorem proposeConfinement_modCellsEntry {ι : Type} [DecidableEq ι] {inputsHoldAllocations : Bool}
     {G : NormalGraph ι} {P : ControlFlow.Program} {claims : List (CertificateProducer.PointClaim ι)}
     {start : Nat} {framed : List (Nat × List Confinement.FrameSpec)} {publicEntry : Option (List Nat)}
-    {needPublic : Bool} {preservesPublicParams : Option (Nat × Bool)} {modConfinedEntry : List Nat} {skipParams : Nat} {modCellsEntry modClosureEntry : List Nat} {conf : LocalConfinement.Table}
-    (h : proposeConfinement inputsHoldAllocations G P claims start framed publicEntry needPublic preservesPublicParams modConfinedEntry skipParams modCellsEntry modClosureEntry = some conf) :
+    {needPublic : Bool} {preservesPublicParams : Option (Nat × Bool)} {modConfinedEntry : List Nat} {modCellsEntry modClosureEntry : List Nat} {conf : LocalConfinement.Table}
+    (h : proposeConfinement inputsHoldAllocations G P claims start framed publicEntry needPublic preservesPublicParams modConfinedEntry modCellsEntry modClosureEntry = some conf) :
     ∀ i ∈ conf.modCellsEntry, i ∈ (if preservesPublicParams.isSome then modCellsEntry else []) := by
   unfold proposeConfinement at h
   split at h
@@ -961,8 +960,8 @@ theorem proposeConfinement_modCellsEntry {ι : Type} [DecidableEq ι] {inputsHol
 theorem proposeConfinement_modClosureEntry {ι : Type} [DecidableEq ι] {inputsHoldAllocations : Bool}
     {G : NormalGraph ι} {P : ControlFlow.Program} {claims : List (CertificateProducer.PointClaim ι)}
     {start : Nat} {framed : List (Nat × List Confinement.FrameSpec)} {publicEntry : Option (List Nat)}
-    {needPublic : Bool} {preservesPublicParams : Option (Nat × Bool)} {modConfinedEntry : List Nat} {skipParams : Nat} {modCellsEntry modClosureEntry : List Nat} {conf : LocalConfinement.Table}
-    (h : proposeConfinement inputsHoldAllocations G P claims start framed publicEntry needPublic preservesPublicParams modConfinedEntry skipParams modCellsEntry modClosureEntry = some conf) :
+    {needPublic : Bool} {preservesPublicParams : Option (Nat × Bool)} {modConfinedEntry : List Nat} {modCellsEntry modClosureEntry : List Nat} {conf : LocalConfinement.Table}
+    (h : proposeConfinement inputsHoldAllocations G P claims start framed publicEntry needPublic preservesPublicParams modConfinedEntry modCellsEntry modClosureEntry = some conf) :
     ∀ i ∈ conf.modClosureEntry, i ∈ modClosureEntry := by
   unfold proposeConfinement at h
   split at h
@@ -1711,7 +1710,7 @@ def FilePlans.passMemberGraph (f : FilePlans) (fuel : Nat) (i : Nat) (compare : 
     if r.async || r.fresh || !GraphCode.ArgumentPathTracking.checkEntryFields (RequestJson.graph r.toRequest) r.inputs regions then
       return { name, codes := codeRuns, outcome := .refused "spine regions" }
   let freshPair := computeFreshCodes G I r vocabBase fuel (e ++ rendered) codes sumsAnswers
-  let confProp := proposeConfinement (f.fr.isInitialization i) G r.program r.claims r.start framed r.publicEntry (r.effectSpec.isSome && r.publicEntry.isSome) (preservesPublicTarget r) r.confinedEntry.modOwned (r.inputs.length - r.siblings.length) r.confinedEntry.modCells r.confinedEntry.modClosure
+  let confProp := proposeConfinement (f.fr.isInitialization i) G r.program r.claims r.start framed r.publicEntry (r.effectSpec.isSome && r.publicEntry.isSome) (preservesPublicTarget r) r.confinedEntry.modOwned r.confinedEntry.modCells r.confinedEntry.modClosure
   let confOwned := confOwnedOf confProp
   let confOwnedArr := confOwnedArrOf confProp
   let walk := fun (k : WalkKind) (bound : Option RunBound) (regional : Option SinglePass.Regional)
@@ -1957,7 +1956,7 @@ def FilePlans.prepareMember (f : FilePlans) (fuel : Nat) (i : Nat)
         | .refused w lacks pre => { index := ci, outcome := .refused s!"code {ci}: {w}" lacks pre, answers := a, line := "" }
         | o => { index := ci, outcome := .refused s!"code {ci}: {o}", answers := a, line := "" }
       let (codeRuns, table, sumsAnswers) := codesInOrder (·.1.entry) codeStep [] next r.codes.zipIdx
-      let confinement := proposeConfinement (f.fr.isInitialization i) G r.program r.claims r.start [] r.publicEntry (r.effectSpec.isSome && r.publicEntry.isSome) (preservesPublicTarget r) r.confinedEntry.modOwned (r.inputs.length - r.siblings.length) r.confinedEntry.modCells r.confinedEntry.modClosure
+      let confinement := proposeConfinement (f.fr.isInitialization i) G r.program r.claims r.start [] r.publicEntry (r.effectSpec.isSome && r.publicEntry.isSome) (preservesPublicTarget r) r.confinedEntry.modOwned r.confinedEntry.modCells r.confinedEntry.modClosure
       let (freshCodes, freshAnswers) := computeFreshCodes G I r vocabBase fuel (e ++ rendered) (GraphCode.admits table) sumsAnswers
       some ⟨e, rendered, pool, givenFresh, codeRuns, table, sumsAnswers, confinement, freshCodes, freshAnswers⟩
   | _ => none

@@ -3122,22 +3122,45 @@ def supportedIn (rc : Footprints.ReadContext) (Ss : List Confinement.FrameSpec) 
   | some T => footprintSupportedIn Ss k T
   | none => false
 
+/-- Guarded survival check for an index fact at a framed node: peels leading
+slot guards `(s, t)` into `gs`, then checks its support under `rc` against
+`covers` (built from `baseQ.or extraQ`) or, when `gs` unlocks guarded
+separation facts in `sepCtx`, against `tq.get.or extraQ`. -/
+def framedKeepIndex (rc : Footprints.ReadContext) (sepCtx : Thunk Footprints.KeepsUnderCtx)
+    (extraQ : Footprints.SepQuery)
+    (compiled : List (Confinement.FrameSpec × List (Nat × List CallEffects.AccPath × List String)))
+    (k : Knowledge)
+    (covers : Footprints.Footprint → Bool) (gs : List (Nat × HeapKnowledge.GuardTag)) :
+    HeapKnowledge.IndexFact → Bool
+  | .guarded s [] t B => framedKeepIndex rc sepCtx extraQ compiled k covers ((s, t) :: gs) B
+  | F =>
+      match F.support? rc with
+      | some T =>
+          covers T ||
+          if gs.isEmpty then false
+          else match sepCtx.get.queryByGs[gs]? with
+            | some tq => Confinement.FrameSpec.coversCompiled compiled k (tq.get.or extraQ) T
+            | none => false
+      | none => false
+
 /-- **The facts a framed node's return keeps** (the draft "Framed
 acceptance", "The graph at framed returns"): the heap facts of its entry's
 knowledge (cells, links, elements, and index atoms) whose support under `rc`
-is covered by a support spec it keeps (`footprintSupportedIn`, `supportedIn`),
-renamed past the node's result. -/
-def framedKept (rc : Footprints.ReadContext) (Ss : List Confinement.FrameSpec) (k : Knowledge) : List Atom :=
-  let covers := Confinement.FrameSpec.compileFor Ss k
+is covered by a support spec it keeps under `k`'s (guarded) separation query
+combined with `extraQ`, renamed past the node's result. -/
+def framedKept (rc : Footprints.ReadContext) (extraQ : Footprints.SepQuery)
+    (Ss : List Confinement.FrameSpec) (k : Knowledge) : List Atom :=
+  let sepCtx : Thunk Footprints.KeepsUnderCtx := Thunk.mk fun _ => Footprints.KeepsUnderCtx.ofKnowledge k
+  let baseQ : Footprints.SepQuery := ⟨fun r s => sepCtx.get.baseQ.disjoint r s || extraQ.disjoint r s⟩
+  let compiled := Confinement.FrameSpec.compilePairs Ss k
+  let covers := Confinement.FrameSpec.coversCompiled compiled k baseQ
   (HeapFacts.shift (k.cells.filter fun f => covers ((Footprints.FactKind.cell f).supportIn rc))).map Atom.cell ++
   (HeapLinks.pull (k.links.filter fun g => covers ((Footprints.FactKind.link g).supportIn rc))
     (fun i => [i + 1])).map Atom.link ++
   (HeapKnowledge.shiftElems (k.elems.filter fun a =>
     covers ((Footprints.FactKind.elems a.slot a.pred).supportIn rc))).map Atom.elem ++
   (HeapKnowledge.shiftIndices (k.indices.filter fun a =>
-    match a.fact.support? rc with
-    | some T => covers T
-    | none => false)).map Atom.index
+    framedKeepIndex rc sepCtx extraQ compiled k covers [] a.fact)).map Atom.index
 
 /-- The support specs a framed node keeps, among the framed nodes `framed`
 with their support specs; none at a node no entry names. -/
@@ -3153,10 +3176,12 @@ def keepStore (names : List Nat) (kept : List Atom) (s : Store) : Store :=
 
 /-- **The step a framed node's exits read**: the step `st` from the entry
 `entry`, its store holding, at a framed node keeping the support specs `kept`
-under read context `rc`, the facts of the step's input those support specs keep
-(`framedKept`) over the names after the step; the step itself at another node. -/
-def keptStep (rc : Footprints.ReadContext) (kept : Option (List Confinement.FrameSpec)) (entry : State) (st : Stepped ι) : Stepped ι :=
-  let keep := (kept.map (fun Ss => framedKept rc Ss st.stepK)).getD []
+under read context `rc` and separation query `extraQ`, the facts of the step's
+input those support specs keep (`framedKept`) over the names after the step;
+the step itself at another node. -/
+def keptStep (rc : Footprints.ReadContext) (extraQ : Footprints.SepQuery)
+    (kept : Option (List Confinement.FrameSpec)) (entry : State) (st : Stepped ι) : Stepped ι :=
+  let keep := (kept.map (fun Ss => framedKept rc extraQ Ss st.stepK)).getD []
   { st with store := keepStore (st.result :: entry.names) keep st.store }
 
 /-- `b`'s answers with `a`'s read-summary table as their table's prefix:
@@ -4279,7 +4304,7 @@ def returnRun (G : NormalGraph ι) (images : InstanceImageCheck G) (env : WalkEn
     Option (Option String × Answered G × Option Nat) :=
   match (env.nodes[l]!).continuation with
   | .ret =>
-    let stK := keptStep (HeapExpressionRules.framedReadContext G (env.claimed[l]!).context) (framedAt env.framed l) entry st
+    let stK := keptStep (HeapExpressionRules.framedReadContext G (env.claimed[l]!).context) (HeapExpressionRules.directTypeSpineQuery G (env.claimed[l]!).context) (framedAt env.framed l) entry st
     let (refusal, a, queried) := returnCheck G images env.goal env.ensures env.claimed[l]! l entry stK.store st.result
       env.start env.startNames env.argName yields env.debugNode answers
     some (refusal, keepSummaries answers a, queried)
@@ -4410,7 +4435,7 @@ def visitStep (G : NormalGraph ι) (images : InstanceImageCheck G) (env : WalkEn
             match refusal with
             | some why => .error (WalkStop.mk (.refused why none (if env.ensures.isEmpty then none else
                 some (Thunk.mk fun _ => some (.postcondition (returnFactsAt G env.ensures env.claimed[l]! entry
-                  (keptStep (HeapExpressionRules.framedReadContext G (env.claimed[l]!).context) (framedAt env.framed l) entry st).store st.result env.startNames)))))
+                  (keptStep (HeapExpressionRules.framedReadContext G (env.claimed[l]!).context) (HeapExpressionRules.directTypeSpineQuery G (env.claimed[l]!).context) (framedAt env.framed l) entry st).store st.result env.startNames)))))
                 counts a2 trace)
             | none =>
               .ok { stepAnswers := σ.answers, steppedAnswers := a, yieldAnswers := a1, answers := a2, counts, trace,
@@ -5009,7 +5034,7 @@ def pushRecord (visits : Array VisitRecord) : Option VisitRecord → Array Visit
 holds the facts its return keeps. -/
 def keptDone {G : NormalGraph ι} {images : InstanceImageCheck G} (env : WalkEnv ι G images) (l : Nat) (en : Entered ι)
     (sd : StepDone ι G) : StepDone ι G :=
-  { sd with st := keptStep (HeapExpressionRules.framedReadContext G (env.claimed[l]!).context) (framedAt env.framed l) en.entry sd.st }
+  { sd with st := keptStep (HeapExpressionRules.framedReadContext G (env.claimed[l]!).context) (HeapExpressionRules.directTypeSpineQuery G (env.claimed[l]!).context) (framedAt env.framed l) en.entry sd.st }
 
 omit [Instantiates ι] in
 /-- The step the exits read differs from the step in its store alone. -/
@@ -5244,9 +5269,10 @@ def checkWalkConfinement (G : NormalGraph ι) (images : InstanceImageCheck G)
 def checkStartDirectPublic (inputsLen start : Nat) (conf : LocalConfinement.Table) : Bool :=
   let st := conf.at start
   match conf.modHolders with
-  | none => st.directPublic.isEmpty && conf.modOutsidePaths.isEmpty && st.publicCells.isEmpty
+  | none => st.directPublic.isEmpty && conf.modOutsidePaths.isEmpty && st.publicCells.isEmpty && st.publicSpines.isEmpty
   | some mh => (st.directPublic.all fun i => i < inputsLen && !mh.contains i) &&
-      (st.publicCells.all fun i => i < inputsLen && !mh.contains i)
+      (st.publicCells.all fun i => i < inputsLen && !mh.contains i) &&
+      (st.publicSpines.all fun i => i < inputsLen && !mh.contains i)
 
 /-- Check the start node's `noConfined` list: when `modHolders = some mh`, every
 start slot is a non-holder entry slot `< inputsLen` (discharged by `EntryPublic`,

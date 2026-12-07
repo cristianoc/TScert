@@ -413,14 +413,14 @@ private theorem directPublicAt_of_start_poly {k₀ inputsLen start : Nat} {conf 
   | none =>
     rw [hm] at hst
     simp only [Bool.and_eq_true, List.isEmpty_iff] at hst
-    exact LocalConfinement.directPublicAt_empty hst.1.1
+    exact LocalConfinement.directPublicAt_empty hst.1.1.1
   | some mh =>
     rw [hm] at hst hpub
     simp only [Bool.and_eq_true] at hst
     obtain ⟨hcl, hdir⟩ := ModuleOwnership.oldPublic_of_entryPublic hok hpub
     intro _
     refine ⟨hcl, fun x hx => ?_⟩
-    have h1 := List.all_eq_true.mp hst.1 x hx
+    have h1 := List.all_eq_true.mp hst.1.1 x hx
     simp only [Bool.and_eq_true, decide_eq_true_eq, Bool.not_eq_true'] at h1
     exact hdir x h1.1 (fun hm' => by rw [List.contains_iff_mem.mpr hm'] at h1; cases h1.2)
 
@@ -8606,7 +8606,7 @@ private theorem nodesChecked_poly {k₀ : Nat} {G : NormalGraph ι} {images : In
     (hacc : ∀ l, w.visited l → ∃ r : NodeChecked G images codes pc P w startNames ctx l true,
       ∃ ys,
         NodeYieldedR G w startNames ε ctx stated given edgesIn Tres m l r.node r.c r.entry r.st ys
-          (framedK (ε := ε) (HeapExpressionRules.framedReadContext G r.c.context) (framedFOf (SinglePass.combinedFramed conf (some g)))
+          (framedK (ε := ε) (HeapExpressionRules.framedReadContext G r.c.context) (HeapExpressionRules.directTypeSpineQuery G r.c.context) (framedFOf (SinglePass.combinedFramed conf (some g)))
             (framedSOf (SinglePass.combinedFramed conf (some g))) l r.st.stepK) ∧
         claims[l]? = some r.c ∧
         LocalConfinement.checkNode G images codes sums claims conf l r.node r.c r.st.stepK r.st.stepDeriv
@@ -9125,7 +9125,7 @@ private theorem nodesChecked_poly {k₀ : Nat} {G : NormalGraph ι} {images : In
           (hρm_i.symm ▸ hdir_p i hidir) hv (hex ▸ hinst_eq.symm ▸ hsteps)
       have hexits_dir := LocalConfinement.checkNode_sound_directPublic_exits_gen hchk_conf
         hρ_val_lt hinert_v hold hdir hv hsteps hretAliasPub_gen hreadStable_gen
-      have hK : framedK (ε := ε) (HeapExpressionRules.framedReadContext G na.c.context) (framedFOf fr) (framedSOf fr) l na.st.stepK (push v_m ρm) s'.h := by
+      have hK : framedK (ε := ε) (HeapExpressionRules.framedReadContext G na.c.context) (HeapExpressionRules.directTypeSpineQuery G na.c.context) (framedFOf fr) (framedSOf fr) l na.st.stepK (push v_m ρm) s'.h := by
         intro hFl
         unfold framedFOf at hFl
         cases hfa : SinglePass.framedAt fr l with
@@ -9241,7 +9241,8 @@ private theorem nodesChecked_poly {k₀ : Nat} {G : NormalGraph ι} {images : In
               have hsp_bm : cb0.boundAtNode.Holds (CallEffects.WorldPreds.ofWorld W₀) ρm s.h s'.h :=
                 (specMentionsNone_holds_maskScoped hcb_ns_sp _ _ _).mpr hsp_b
               exact modSpec_supportedIn_of_holds hwf_b hsp_bm (fun _ _ => rfl) (worldPreds_fieldOk_of_roles_eq hok₀ hroles) hpub_b hkS hρ_m hcf_m hold_m
-          exact framedKept_holds (HeapExpressionRules.framedReadContext_holds he hρ_m hadm) hkS hsupp
+          exact framedKept_holds (HeapExpressionRules.framedReadContext_holds he hρ_m hadm) hkS s.ok hρ_m hsupp
+            (HeapExpressionRules.directTypeSpineQuery_sound_or_eq he s.ok hρ_m hsteps hkn)
       have hm' : m ≤ s'.h.length := Nat.le_trans hm hadm.length_le
       have hm₀' : ε.heap.length ≤ s'.h.length := Nat.le_trans hm₀ hadm.length_le
       have hroles' := roles_transfer_poly hadm hm₀ hroles
@@ -10836,7 +10837,7 @@ private theorem returnsEnsured_poly [Instantiates ι] {k₀ : Nat} {G : NormalGr
       hρ hρ' hm₀ htb hcf hv hsteps hCallKeep_gen
       (fun _ sp_ex hsp => by obtain ⟨modLoc, _, hholds⟩ := hsp_ex sp_ex hsp; exact ⟨modLoc, hholds⟩)
       hFreshArr_gen
-  have hK : framedK (ε := ε) (HeapExpressionRules.framedReadContext G na.c.context) (framedFOf fr) (framedSOf fr) l na.st.stepK (push t' ρm) s'.h := by
+  have hK : framedK (ε := ε) (HeapExpressionRules.framedReadContext G na.c.context) (HeapExpressionRules.directTypeSpineQuery G na.c.context) (framedFOf fr) (framedSOf fr) l na.st.stepK (push t' ρm) s'.h := by
     intro hFl
     unfold framedFOf at hFl
     cases hfa : SinglePass.framedAt fr l with
@@ -10896,9 +10897,11 @@ private theorem returnsEnsured_poly [Instantiates ι] {k₀ : Nat} {G : NormalGr
               | _ => rw [hx] at hself_ok; cases hself_ok
           have hsp_bm := (specMentionsNone_holds_maskScoped hcb_ns_sp _ _ _).mpr hsp_b
           exact modSpec_supportedIn_of_holds hwf_b hsp_bm (fun _ _ => rfl) (worldPreds_fieldOk_of_roles_eq hok₀ hroles) hpub_b hkS hρ_m hcf_m hold_m
-      exact framedKept_holds (HeapExpressionRules.framedReadContext_holds he hρ_m hadm) hkS hsupp
+      exact framedKept_holds (HeapExpressionRules.framedReadContext_holds he hρ_m hadm) hkS s.ok hρ_m hsupp
+        (HeapExpressionRules.directTypeSpineQuery_sound_or_eq he s.ok hρ_m hsteps hk)
   have hF_kept : StateHolds G ⟨na.st.result :: na.entry.names,
       (SinglePass.keptStep (HeapExpressionRules.framedReadContext G na.c.context)
+        (HeapExpressionRules.directTypeSpineQuery G na.c.context)
         (SinglePass.framedAt fr l) na.entry na.st).store, na.entry.fresh⟩
       (w.implies l) startNames ε (push t' ρm) m s' :=
     stateHolds_keep hF (keptHolds_of_framedK hK)
