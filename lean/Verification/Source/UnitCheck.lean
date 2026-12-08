@@ -162,6 +162,7 @@ def encodeQualifiedEffect (q : QualifiedEffect) : Json :=
     ++ (match q.1.poly with | some pe => [("poly", EffectCodec.polyEffectJ pe)] | none => [])
     ++ (if q.1.preservesPublic then [("preservesPublic", toJson true)] else [])
     ++ (if q.1.preservesPublicHeap then [("preservesPublicHeap", toJson true)] else [])
+    ++ (if q.1.noPrivLeak then [("noPrivLeak", toJson true)] else [])
     ++ (if q.2.2 then [("resultPreservesPublicHeap", toJson true)] else []))
 
 def decodeQualifiedEffect (j : Json) : Except String QualifiedEffect := do
@@ -169,11 +170,13 @@ def decodeQualifiedEffect (j : Json) : Except String QualifiedEffect := do
   let hasPoly := (j.getObjVal? "poly").isOk
   let hasPreservesPublic := (j.getObjVal? "preservesPublic").isOk
   let hasPreservesPublicHeap := (j.getObjVal? "preservesPublicHeap").isOk
+  let hasNoPrivLeak := (j.getObjVal? "noPrivLeak").isOk
   let hasResultPreservesPublicHeap := (j.getObjVal? "resultPreservesPublicHeap").isOk
   fieldsExactly j (["exits", "resultExits"] ++
     (if hasSpec then ["spec"] else []) ++ (if hasPoly then ["poly"] else []) ++
     (if hasPreservesPublic then ["preservesPublic"] else []) ++
     (if hasPreservesPublicHeap then ["preservesPublicHeap"] else []) ++
+    (if hasNoPrivLeak then ["noPrivLeak"] else []) ++
     (if hasResultPreservesPublicHeap then ["resultPreservesPublicHeap"] else []))
   let s ← EffectJson.StatedEffect.ofExits (← fromJson? (← jField j "exits"))
   let spec ← if hasSpec then some <$> EffectCodec.decodeSpec (← jField j "spec") else pure none
@@ -188,12 +191,17 @@ def decodeQualifiedEffect (j : Json) : Except String QualifiedEffect := do
       if !b then throw "preservesPublicHeap: must be true when present"
       pure b
     else pure false
+  let noPrivLeak ← if hasNoPrivLeak then do
+      let b ← (fromJson? (← jField j "noPrivLeak") : Except String Bool)
+      if !b then throw "noPrivLeak: must be true when present"
+      pure b
+    else pure false
   let resultPreservesPublicHeap ← if hasResultPreservesPublicHeap then do
       let b ← (fromJson? (← jField j "resultPreservesPublicHeap") : Except String Bool)
       if !b then throw "resultPreservesPublicHeap: must be true when present"
       pure b
     else pure false
-  let s := { s with spec, poly, preservesPublic, preservesPublicHeap }
+  let s := { s with spec, poly, preservesPublic, preservesPublicHeap, noPrivLeak }
   let (ret, rt, ra, rf, rfr, rfo, rfaf) ← EffectJson.classOfExits (← fromJson? (← jField j "resultExits"))
   if rt || ra.isSome || rf || rfr || rfo || rfaf then throw "a returned function's exits bound no throw"
   return (s, ret, resultPreservesPublicHeap)
@@ -578,8 +586,8 @@ theorem unitPlan_overStore {u : UnitInput} {imports : GroupImports} {est : Estab
   exact PassUnit.refuseCalleeRows_overStore (PassUnit.groupImportsPlan_overStore h1)
 
 private def standInOfEffect (name : String) (eff : QualifiedEffect) : Option StandIn :=
-  if eff.1.regions.isEmpty || eff.1.spec.isSome || eff.1.closed != .top || eff.1.poly.isSome || eff.1.freshRegion || eff.1.freshObj || eff.1.freshArrFields || eff.1.preservesPublic || eff.1.preservesPublicHeap || eff.2.2 then
-    some (StandIn.ofFormat name eff.1.closed eff.1.onThrow eff.2.1 eff.1.retAlias eff.1.fresh eff.1.freshRegion eff.1.freshObj eff.1.poly eff.1.preservesPublic eff.1.preservesPublicHeap eff.2.2 eff.1.freshArrFields eff.1.spec)
+  if eff.1.regions.isEmpty || eff.1.spec.isSome || eff.1.closed != .top || eff.1.poly.isSome || eff.1.freshRegion || eff.1.freshObj || eff.1.freshArrFields || eff.1.preservesPublic || eff.1.preservesPublicHeap || eff.1.noPrivLeak || eff.2.2 then
+    some (StandIn.ofFormat name eff.1.closed eff.1.onThrow eff.2.1 eff.1.retAlias eff.1.fresh eff.1.freshRegion eff.1.freshObj eff.1.poly eff.1.preservesPublic eff.1.preservesPublicHeap eff.2.2 eff.1.freshArrFields eff.1.spec eff.1.noPrivLeak)
   else none
 
 /-- Partitioned callee inputs computed from `u.callees` and `fr`. -/

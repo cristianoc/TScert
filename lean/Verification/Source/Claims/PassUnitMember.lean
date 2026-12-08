@@ -65,10 +65,12 @@ def MainCall {G : NormalGraph ι} {I : InstanceImageCheck G} (r : SourceRequest 
     ((Verification.TolerantFrames.Target.publicEntryOf c.confinement = none ∨
       Verification.TolerantFrames.Target.publicEntryOf c.confinement = r.publicEntry) ∧
      (∀ i ∈ Verification.TolerantFrames.Target.modClosureOf c.confinement, i ∈ r.confinedEntry.modClosure) ∧
-     ((r.preservesPublic = true ∨ r.preservesPublicHeap = true) →
+     (((r.preservesPublic = true ∨ r.preservesPublicHeap = true) →
       Verification.TolerantFrames.Target.preservesPublicOf c.confinement = SourceClaimJson.preservesPublicTarget r ∧
       (∀ i ∈ Verification.TolerantFrames.Target.modConfinedOf c.confinement, i ∈ r.confinedEntry.modOwned) ∧
-      (∀ i ∈ Verification.TolerantFrames.Target.modCellsOf c.confinement, i ∈ r.confinedEntry.modCells)))
+      (∀ i ∈ Verification.TolerantFrames.Target.modCellsOf c.confinement, i ∈ r.confinedEntry.modCells)) ∧
+     (r.noPrivLeak = true →
+      Verification.TolerantFrames.Target.noPrivLeakOf c.confinement = some (r.inputs.length - r.siblings.length))))
 
 /-- **A run accepted at framed nodes `fr`**: its walk accepted, framing
 those nodes, with no polymorphic effect goal. -/
@@ -123,7 +125,7 @@ inductive MainAcceptedAt (G : NormalGraph ι) (I : InstanceImageCheck G) (r : So
       MainAcceptedAt G I r codes fr fb a
   | poly (g : PolyCalls.Goal) (conf : LocalConfinement.Table) (c : RunCall G I)
       (after a₁ : Answered G) :
-      r.footprint = .top → r.onThrow = false → r.fresh = false → r.regional = none → r.preservesPublic = false → r.preservesPublicHeap = false →
+      r.footprint = .top → r.onThrow = false → r.fresh = false → r.regional = none → r.preservesPublic = false → r.preservesPublicHeap = false → r.noPrivLeak = false →
       MainCall r c codes .ordinary a₁ →
       c.bound = none → c.regional = none →
       c.poly = some g → c.confinement = some conf →
@@ -173,7 +175,7 @@ inductive GraphAccepted (f : FilePlans) (i : Nat) (fr : List (Nat × List Confin
       (a₀ after : Answered (RequestJson.graph r.toRequest)) :
       PlanAt f i name pos r → r.qualification = some q → declaredEffect r = true →
       r.footprint = .top → r.onThrow = false → r.fresh = false → r.ensures = [] → r.regional = none →
-      r.effectSpec = none → r.freshRegion = false → r.freshObj = false → r.freshArrFields = false → r.preservesPublic = false → r.preservesPublicHeap = false → r.poly = none →
+      r.effectSpec = none → r.freshRegion = false → r.freshObj = false → r.freshArrFields = false → r.preservesPublic = false → r.preservesPublicHeap = false → r.noPrivLeak = false → r.poly = none →
       r.codes = [] → MainCall r c (GraphCode.admits []) (.qualified q.body q.ordinary) a₀ → c.bound = none → c.regional = none →
       c.effectSpec = none → c.freshCodes = [] →
       c.Accepts after → summariesChecked r after.summaries.toList = true → GraphAccepted f i fr fb
@@ -204,7 +206,7 @@ inductive MemberAccepted (f : FilePlans) (i : Nat) : Prop where
       (a₀ after : Answered (RequestJson.graph r.toRequest)) :
       PlanAt f i name pos r → r.qualification = some q → declaredEffect r = true →
       r.footprint = .top → r.onThrow = false → r.fresh = false → r.ensures = [] → r.regional = none →
-      r.effectSpec = none → r.freshRegion = false → r.freshObj = false → r.freshArrFields = false → r.preservesPublic = false → r.preservesPublicHeap = false → r.poly = none →
+      r.effectSpec = none → r.freshRegion = false → r.freshObj = false → r.freshArrFields = false → r.preservesPublic = false → r.preservesPublicHeap = false → r.noPrivLeak = false → r.poly = none →
       r.codes = [] → MainCall r c (GraphCode.admits []) (.qualified q.body q.ordinary) a₀ → c.bound = none → c.regional = none →
       c.effectSpec = none → c.freshCodes = [] →
       c.Accepts after → summariesChecked r after.summaries.toList = true → MemberAccepted f i

@@ -3139,6 +3139,67 @@ theorem requiresTree_sound_exc {G : NormalGraph ι} {images : InstanceImageCheck
     obtain ⟨eff, hsel⟩ := requiresApp_selected p happ
     exact ⟨eff, hsel, fun he hk hw hh href => requiresApp_sound_exc hcodes hsums p happ hsel he hk hw hh href⟩
 
+theorem requiresApp_noPrivLeak_sound {G : NormalGraph ι} {images : InstanceImageCheck G}
+    {k : HeapKnowledge.Knowledge} {codes : CodeEntry ι → Bool} {sums : List (ReadSummary ι)}
+    (hcodes : CodesSound G codes) (hsums : SummariesSound G images sums)
+    (p : Evidence ι) (hc : requiresApp G images k codes sums p = true)
+    {eff : CallEffects.Effect} (hsel : ExpressionEffects.selectedAppEffect p = some eff)
+    {ρ n W h} (he : EnvOk G (claim p).context ρ n W) (hk : HeapKnowledge.Holds k ε ρ h)
+    (hw : WorldAdm W) (hh : HeapOk n W h) (href : RefsOk W (instantiate 0 ρ (claim p).term)) :
+    SafePost (excOf G) (meaning G (claim p).type)
+      (fun h' v => eff.noPrivLeakPost (ExpressionEffects.calleeOf (instantiate 0 ρ (claim p).term)) h h' v)
+      n W h (instantiate 0 ρ (claim p).term) := by
+  obtain ⟨j, r, ps⟩ := p
+  cases r with
+  | app eff' =>
+      simp only [ExpressionEffects.selectedAppEffect, Option.some.injEq] at hsel
+      subst hsel
+      simp only [requiresApp, Bool.and_eq_true, decide_eq_true_eq] at hc
+      obtain ⟨⟨⟨hvals, hl⟩, ht⟩, hreq⟩ := hc
+      simp only [claim] at he href ⊢
+      have hq := preconditionHolds_sound hreq (HeapKnowledge.unguardedByTypes_holds he hk) (ρ := ρ)
+      have typed : ∀ p ∈ ps.map claim, HasTyUsing G images p.context p.term p.type := by
+        intro p hm
+        obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hm
+        exact checkTreeUsing_sound q (List.all_eq_true.mp ht ⟨q, hq⟩ (List.mem_attach _ _)) hcodes hsums
+      have values : ∀ p ∈ ps.map claim, ExpressionEffects.valueTerm p.term = true ∧
+          checkScope p.context.length p.term = true := by
+        intro p hm
+        obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hm
+        simpa only [Bool.and_eq_true] using List.all_eq_true.mp hvals q hq
+      exact ExpressionEffects.call_local_noPrivLeak hl typed values he hw hh hq href
+  | sub _ => simp [requiresApp] at hc
+  | _ => simp [ExpressionEffects.selectedAppEffect] at hsel
+
+theorem requiresTree_noPrivLeak_sound {G : NormalGraph ι} {images : InstanceImageCheck G}
+    {k : HeapKnowledge.Knowledge} {codes : CodeEntry ι → Bool} {sums : List (ReadSummary ι)}
+    (hcodes : CodesSound G codes) (hsums : SummariesSound G images sums)
+    (p : Evidence ι) (hc : requiresTree G images k codes sums p = true)
+    {eff : CallEffects.Effect} (hsel : ExpressionEffects.selectedAppEffect p = some eff)
+    {ρ n W h} (he : EnvOk G (claim p).context ρ n W) (hk : HeapKnowledge.Holds k ε ρ h)
+    (hw : WorldAdm W) (hh : HeapOk n W h) (href : RefsOk W (instantiate 0 ρ (claim p).term)) :
+    SafePost (excOf G) (meaning G (claim p).type)
+      (fun h' v => eff.noPrivLeakPost (ExpressionEffects.calleeOf (instantiate 0 ρ (claim p).term)) h h' v)
+      n W h (instantiate 0 ρ (claim p).term) := by
+  by_cases hs : ∃ j c q, p = .node j (.sub c) [q]
+  · obtain ⟨j, c, q, rfl⟩ := hs
+    simp only [requiresTree, Bool.and_eq_true, decide_eq_true_eq] at hc
+    obtain ⟨hl, hc⟩ := hc
+    simp only [ExpressionEffects.selectedAppEffect] at hsel
+    obtain ⟨hctx, hterm, hsub⟩ := hl
+    have ih := requiresApp_noPrivLeak_sound hcodes hsums q hc hsel (ρ := ρ) (n := n) (W := W) (h := h)
+      (by rw [hctx]; exact he) hk hw hh (by simp only [claim] at href; rw [hterm]; exact href)
+    rw [hterm] at ih
+    exact consequence (fun j W v hv => PositiveCertificates.acceptedUsing hsub j W v hv) (fun _ _ hp => hp) ih
+  · have happ : requiresApp G images k codes sums p = true := by
+      obtain ⟨j, r, ps⟩ := p
+      cases r <;> try (simpa [requiresTree] using hc)
+      rcases ps with _ | ⟨q, _ | ⟨q', qs⟩⟩
+      · simpa [requiresTree] using hc
+      · exact absurd ⟨j, _, q, rfl⟩ hs
+      · simpa [requiresTree] using hc
+    exact requiresApp_noPrivLeak_sound hcodes hsums p happ hsel he hk hw hh href
+
 /-- Whether an ordinary step's evidence is a call `call-requires` applies to. -/
 @[nospecialize] def requiresCall (G : NormalGraph ι) (images : InstanceImageCheck G) (j : Sequent ι)
     (k : HeapKnowledge.Knowledge) (e : HeapExpressionRules.StepEvidence ι) (codes : CodeEntry ι → Bool)

@@ -383,6 +383,7 @@ gives of the names it read. -/
     freshArrFields := fc.freshArrFields
     preservesPublic := fc.preservesPublic
     preservesPublicHeap := fc.preservesPublicHeap
+    noPrivLeak := fc.noPrivLeak
     confinedEntry := confinedEntry
     poly := poly
     polyCallArgs := source.polyCallArgs

@@ -119,6 +119,7 @@ structure StatedEffect where
   poly : Option CallEffects.PolyEffect := none
   preservesPublic : Bool := false
   preservesPublicHeap : Bool := false
+  noPrivLeak : Bool := false
   deriving Repr, DecidableEq
 
 /-- **The exits a statement states** (`Exits.ofStated`), with any return-alias
@@ -142,7 +143,7 @@ its optional polymorphic `PolyEffect`, and no promise. -/
 def StatedEffect.effect (s : StatedEffect) (pre : List HeapKnowledge.IndexFact := []) : Effect :=
   { Effect.ofStated s.closed none s.onThrow s.fresh pre [] s.regions with
     exits := s.exits, spec := s.spec, poly := s.poly, preservesPublic := s.preservesPublic,
-    preservesPublicHeap := s.preservesPublicHeap }
+    preservesPublicHeap := s.preservesPublicHeap, noPrivLeak := s.noPrivLeak }
 
 theorem StatedEffect.effect_exits (s : StatedEffect) (pre : List HeapKnowledge.IndexFact) :
     (s.effect pre).exits = s.exits := rfl
@@ -173,7 +174,7 @@ def StatedEffect.ofExits (x : Exits ExitSchema) : Except String StatedEffect :=
   let freshArrFields := decide (Parity.FormulaF.operation (.freshArrFields 0) ∈ x.normal.ensures)
   let s : StatedEffect := ⟨Φ.classBound, decide (x.exceptional = ⟨Φ, []⟩) && !decide (Φ = Parity.topEffect),
     decide (Parity.FormulaF.operation (.freshSpine 0) ∈ x.normal.ensures), Φ.filterMap spineRegionOf, retAlias, none,
-    freshRegion, freshObj, freshArrFields, none, false, false⟩
+    freshRegion, freshObj, freshArrFields, none, false, false, false⟩
   if s.exits = x then .ok s
   else .error "a statement states a closed frame with spine regions, a throw within it or none, and a fresh result"
 

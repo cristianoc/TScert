@@ -408,7 +408,7 @@ def classifyNode (G : NormalGraph ι) (skip : Bool) (c : PointClaim ι) (node : 
 
 def proposeStepHint (G : NormalGraph ι) (spec : CallEffects.EffectSpec) (pub : Option (List Nat)) (inWidth : Nat)
     (ce : ConfinedEntry) (owned : List Nat) (freshCodes : List (CodeEntry ι)) (inTys : List (Ty ι))
-    (c : PointClaim ι) (node : Node) (hint : NodeHint) (pre : SpecNode) (ownedArr : List Nat := []) : SpecNode :=
+    (c : PointClaim ι) (node : Node) (hint : NodeHint) (pre : SpecNode) (usePlainFresh : Bool := false) : SpecNode :=
   let width := c.context.length
   let sh := pre.shift
   let t := node.expression
@@ -694,17 +694,19 @@ def proposeStepHint (G : NormalGraph ι) (spec : CallEffects.EffectSpec) (pub : 
       let nonempty := !effs'.isEmpty
       let extOk := nonempty && effs'.all fun e => stepSpinesExtend e.schema.normal.frame || e.spec.any specStepSpinesExtend
       let withinOk := nonempty && effs'.all fun e => stepSpinesWithin e.schema.normal.frame e.schema.normal.ensures || e.spec.any specStepSpinesWithin
+      let keepNonConf := usePlainFresh && nonempty && effs'.all fun e => e.spec.any specStepSpinesKeepNonConfined
+      let withinNonConf := withinOk || keepNonConf
       let keepsCK := nonempty && effs'.all fun e => stepKeepsCellKey e.schema.normal.frame || e.spec.any specStepKeepsCellKey
       let keepsLazy := withinOk && keepsCK
       let keepsF := nonempty && effs'.all fun e => stepKeepsFields e.schema.normal.frame || e.spec.any specStepKeepsFields
       let keepsOwnF := nonempty && effs'.all fun e => stepKeepsOwnFields e.schema.normal.frame || e.spec.any specStepKeepsOwnFields
       let keepsAll := nonempty && effs'.all fun e => e.schema.normal.frame.all (·.2 == .keep) || e.spec.any specStepKeepsAll
       let keepsObjArr := keepsAll || (nonempty && effs'.all fun e => isFreshObjAppendCall width pre t e)
-      let freshRes := nonempty && effs'.all fun e => e.schema.normal.freshRegionResult
-      let freshObj := nonempty && effs'.all fun e => e.schema.normal.freshObjectResult
-      let freshAF := nonempty && effs'.all fun e => e.schema.normal.freshArrFieldsResult
+      let freshRes := nonempty && effs'.all fun e => e.poly.isNone && e.schema.normal.freshRegionResult
+      let freshObj := nonempty && effs'.all fun e => e.poly.isNone && e.schema.normal.freshObjectResult
+      let freshAF := nonempty && effs'.all fun e => e.poly.isNone && e.schema.normal.freshArrFieldsResult
       let freshObjElem := keepsAll && effs'.any fun e => isFreshObjElemReadCall width pre.freshObjArr t e
-      let freshView := nonempty && effs'.all fun e => e.schema.normal.freshBufferResult
+      let freshView := nonempty && effs'.all fun e => e.poly.isNone && e.schema.normal.freshBufferResult
       let returnsRecv := nonempty && effs'.all fun e => e.schema.normal.returnsReceiver
       let isNestedGet := match t with
         | .invoke (.var fi) (.var ri) _ => pre.modGetFn.contains (fi, ri)
@@ -718,8 +720,8 @@ def proposeStepHint (G : NormalGraph ι) (spec : CallEffects.EffectSpec) (pub : 
       let basePost : SpecNode := {
         links := sh.links
         freshSpines := sh.freshSpines
-        freshArr := (if freshRes then [0] else []) ++ (if withinOk then sh.freshArr else (pre.freshArr.filter ownedArr.contains).map (· + 1))
-        freshArrNull := if withinOk then sh.freshArrNull else (pre.freshArrNull.filter ownedArr.contains).map (· + 1)
+        freshArr := (if freshRes then [0] else []) ++ (if withinNonConf then sh.freshArr else [])
+        freshArrNull := if withinNonConf then sh.freshArrNull else []
         freshObj := (if freshObj || freshObjElem then [0] else []) ++ sh.freshObj
         freshObjExact := (if freshObj then [0] else []) ++ sh.freshObjExact
         freshArrFields := (if freshAF then [0] else []) ++ (if withinOk && keepsF then sh.freshArrFields else [])
@@ -728,7 +730,7 @@ def proposeStepHint (G : NormalGraph ι) (spec : CallEffects.EffectSpec) (pub : 
           (if keepsF then sh.freshView else sh.freshView.filter (·.2.isEmpty))
         freshViewCells := (if freshView then [(0, [])] else []) ++
           (if withinOk then (if keepsF then sh.freshViewCells else sh.freshViewCells.filter (·.2.isEmpty))
-           else (pre.freshViewCells.filter fun p => p.2.isEmpty && ownedArr.contains p.1).map fun (j, _) => (j + 1, []))
+           else if keepNonConf then sh.freshViewCells.filter (·.2.isEmpty) else [])
         orFresh := if withinOk then sh.orFresh else []
         orFreshCell := keptOFC
         modOwned := (if freshObj || isNestedGet then [0] else []) ++ sh.modOwned
@@ -797,8 +799,7 @@ def proposeTable (G : NormalGraph ι) (P : Program) (claims : List (PointClaim �
     (confOwned : Nat → List Nat := fun _ => [])
     (freshCodes : List (CodeEntry ι) := [])
     (allowThrowOnly : Bool := false)
-    (inTys : List (Ty ι) := [])
-    (confOwnedArr : Nat → List Nat := fun _ => []) : Table := Id.run do
+    (inTys : List (Ty ι) := []) : Table := Id.run do
   let pArr := P.toArray
   let cArr := claims.toArray
   let n := pArr.size
@@ -847,7 +848,7 @@ def proposeTable (G : NormalGraph ι) (P : Program) (claims : List (PointClaim �
         if (hints.getD l none).isNone then
           hints := hints.set! l (some hint)
         let pre := nodes.getD l {}
-        let post := proposeStepHint G spec pub inWidth ce (confOwned l) freshCodes inTys cl node hint pre (confOwnedArr l)
+        let post := proposeStepHint G spec pub inWidth ce (confOwned l) freshCodes inTys cl node hint pre allowThrowOnly
         for (dst, srcIdx) in edgeSrcs.getD l #[] do
           let cand := mapOutSpecFast post srcIdx
           if !reached.getD dst false then
@@ -898,7 +899,7 @@ def diagnoseNode (G : NormalGraph ι) (images : InstanceImageCheck G) (codes : C
     (pub : Option (List Nat) := none) (inWidth : Nat := 0)
     (ce : ConfinedEntry := {}) (owned : List Nat := [])
     (freshCodes : List (CodeEntry ι) := []) (useThrowOnly : Bool := false)
-    (inTys : List (Ty ι) := []) (ownedArr : List Nat := [])
+    (inTys : List (Ty ι) := [])
     (freshObj : Bool := false) (freshArrFields : Bool := false) : String :=
   let pre := tbl.at l
   if useThrowOnly && !onThrow && pre.throwOnly then s!"effect spec at node {l}: throwOnly"
@@ -913,7 +914,7 @@ def diagnoseNode (G : NormalGraph ι) (images : InstanceImageCheck G) (codes : C
     if !extraFitsSpec spec pub inWidth needExc pre csp then s!"effect spec at node {l}: extraSpec"
     else s!"effect spec at node {l}: extra-edge"
   | none =>
-    match stepCheck G images codes sums spec needExc c node stepK deriv pre pub inWidth ce owned freshCodes inTys ownedArr with
+    match stepCheck G images codes sums spec needExc c node stepK deriv pre pub inWidth ce owned freshCodes inTys useThrowOnly with
     | some post =>
       let retOk := match node.continuation with
         | .ret => (!freshRegion || post.freshArr.contains 0) && (!freshObj || post.freshObjExact.contains 0) && (!freshArrFields || post.freshArrFields.contains 0)

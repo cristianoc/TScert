@@ -92,6 +92,8 @@ structure Effect where
   preservesPublic : Bool := false
   publicResult : Bool := false
   preservesPublicHeap : Bool := false
+  noPrivLeak : Bool := false
+  modOwner : ComponentTag := none
   deriving Repr, DecidableEq
 
 /-- **A signature's specification schema**: its exits. -/
@@ -100,7 +102,7 @@ abbrev Effect.schema (e : Effect) : Exits ExitSchema := e.exits
 /-- A signature with a closed frame on a normal return, `⊤` on a throw, and
 no promise. -/
 def Effect.ofFootprint (c : Footprints.Closed) : Effect :=
-  ⟨⟨⟨c.fp, []⟩, ⟨Parity.topEffect, []⟩⟩, none, none, [], none, none, false, false, false⟩
+  ⟨⟨⟨c.fp, []⟩, ⟨Parity.topEffect, []⟩⟩, none, none, [], none, none, false, false, false, false, none⟩
 
 /-- What a signature's optional closed `EffectSpec` states of a normal return:
 when `spec = some sp`, the entry and exit heaps meet `sp.Holds wp` at `callEnv`. -/

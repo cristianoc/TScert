@@ -55,13 +55,13 @@ theorem GraphGuarantee.toTarget {G : NormalGraph ι} {admits : MixedAssignment �
       ModuleOwnership.PublicEntryHolds none inputs.length (envOf L d) W h →
       ce.HoldsAlways h W (envOf L d) →
       RefsOk W (.goto E K start L d comp) →
-      HeapObservations.SafePostExc (excOf (reassign G η))
+      HeapObservations.SafePostExcV (excOf (reassign G η))
         (GoalHolds (reassign G η) goal (goal.argument (envOf L d)))
-        (fun h' v => sp.Holds (CallEffects.WorldPreds.ofWorld W) (envOf L d) h h' ∧
-          (freshRegion = true → Footprints.FreshRegionAt h.length h' v) ∧
-          (freshObj = true → Footprints.FreshObjectAt h.length v) ∧
-          (freshArrFields = true → Footprints.FreshArrFieldsAt h.length h' v))
-        (fun h' => onThrow = true → sp.Holds (CallEffects.WorldPreds.ofWorld W) (envOf L d) h h')
+        (fun _ V h' v => sp.Holds (CallEffects.WorldPreds.ofWorld W) (envOf L d) h h' ∧
+          (freshRegion = true → ModuleOwnership.PlainFreshRegionAt V h.length h' v) ∧
+          (freshObj = true → ModuleOwnership.PlainFreshObjectAt V h.length v) ∧
+          (freshArrFields = true → ModuleOwnership.PlainFreshArrFieldsAt V h.length h' v))
+        (fun _ _ h' _ => onThrow = true → sp.Holds (CallEffects.WorldPreds.ofWorld W) (envOf L d) h h')
         n W h (.goto E K start L d comp)) :
     Target.GraphGuarantee G admits P start goal inputs sep idx assertions bound ensures regional effectSpec none none where
   source := hsrc
@@ -74,6 +74,7 @@ theorem GraphGuarantee.toTarget {G : NormalGraph ι} {admits : MixedAssignment �
   asserted η hη n W h ρ he _ _ hPn hρ l k hl j h' ρ' hj hr := g.asserted η hη n W h ρ he hPn hρ l k hl j h' ρ' hj
     (transitions_of_reachesIn hr)
   preservesPub _ _ h := by cases h
+  noPrivLeak _ h := by cases h
 
 /-- **A checker's scope gives the checker at each admitted assignment**:
 the ordinary checker at every assignment (`passCheckerReassign_ordinary`);

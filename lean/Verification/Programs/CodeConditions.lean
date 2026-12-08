@@ -2,6 +2,7 @@ module
 
 public import Verification.Programs.TypingBasics
 public import Verification.Semantics.Safety.ExceptionalPosts
+public import Verification.Semantics.Reach.ModuleOwnership
 
 @[expose] public section
 
@@ -152,40 +153,46 @@ theorem exportsEstablished_frame_spec_soundV {e : Effect} {facts : List HeapKnow
         (e.preservesClosedPublic = true → ModuleOwnership.PreservesClosedPublic U heap r args V h' v) ∧
         (e.preservesClosedPublicHeap = true → ModuleOwnership.PreservesClosedPublicHeap U heap V h') ∧
         (e.publicResult = true → ModuleOwnership.PublicValue V h' v) ∧
+        (∀ m, e.modOwner = some m → e.specHolds (CallEffects.WorldPreds.ofWorldFor (some m) U) r args heap h') ∧
         (e.schema.normal.freshResult = true → Footprints.FreshAt heap.length v) ∧
-        (e.schema.normal.freshRegionResult = true → Footprints.FreshRegionAt heap.length h' v) ∧
-        (e.schema.normal.freshObjectResult = true → Footprints.FreshObjectAt heap.length v) ∧
-        (e.schema.normal.freshArrFieldsResult = true → Footprints.FreshArrFieldsAt heap.length h' v) ∧
+        (e.schema.normal.freshRegionResult = true → ModuleOwnership.PlainFreshRegionAt V heap.length h' v) ∧
+        (e.schema.normal.freshObjectResult = true → ModuleOwnership.PlainFreshObjectAt V heap.length v) ∧
+        (e.schema.normal.freshArrFieldsResult = true → ModuleOwnership.PlainFreshArrFieldsAt V heap.length h' v) ∧
         ∀ F ∈ facts, F.HoldsAt ⟨callEnv r args, heap⟩ (ensuresEnv v r args) h')
       (fun _ _ h' _ => Footprints.Post e.schema.exceptional.frame (callEnv r args) heap h') j U heap t) :
     HeapObservations.SafePostExcV Ξ T (e.exitPostW .normal r args U heap)
       (e.exitPostW .exceptional r args U heap) j U heap t := by
   simp only [exportsEstablished, Bool.and_eq_true] at hx
   obtain ⟨⟨hn, hexc⟩, _⟩ := hx
-  have hpnp : e.plainNewPush = false := by
-    simp only [Effect.plainNewPush, Bool.and_eq_false_iff, List.any_eq_false]
-    right
-    intro F hF
-    have hm : F ∈ codeEstablished e.schema.normal.freshResult facts e.schema.normal.freshRegionResult e.schema.normal.freshObjectResult e.schema.normal.freshArrFieldsResult :=
-      of_decide_eq_true (List.all_eq_true.mp hn F hF)
+  have hnoBuf : e.schema.normal.freshBufferResult = false := by
+    simp only [ExitSchema.freshBufferResult, decide_eq_false_iff_not]
+    intro hmem
+    have hm : FormulaF.operation (.freshBuffer 0) ∈ codeEstablished e.schema.normal.freshResult facts e.schema.normal.freshRegionResult e.schema.normal.freshObjectResult e.schema.normal.freshArrFieldsResult :=
+      of_decide_eq_true (List.all_eq_true.mp hn _ hmem)
     simp only [codeEstablished, List.mem_append, List.mem_map] at hm
-    rcases hm with (((h1 | h2) | h3) | h4) | ⟨_, _, rfl⟩
-    · split at h1 <;> simp at h1; subst h1; simp
-    · split at h2 <;> simp at h2; subst h2; simp
-    · split at h3 <;> simp at h3; subst h3; simp
-    · split at h4 <;> simp at h4; subst h4; simp
-    · simp
+    rcases hm with (((h1 | h2) | h3) | h4) | ⟨_, _, h5⟩
+    · split at h1 <;> simp at h1
+    · split at h2 <;> simp at h2
+    · split at h3 <;> simp at h3
+    · split at h4 <;> simp at h4
+    · cases h5
   refine SafePostExcV.weaken_reached hu hh ?_ ?_ hs <;>
     rintro s s' v rfl hW rfl hadm hp <;> cases eq_of_heq hW <;> rw [Effect.exitPostW_iff]
-  · exact ⟨Exits.exitPost_of_frame hadm hp.1 hn hp.2.2.2.2.2.1 hp.2.2.2.2.2.2.1 hp.2.2.2.2.2.2.2.1 hp.2.2.2.2.2.2.2.2.1 hp.2.2.2.2.2.2.2.2.2,
-      (fun _ => hp.2.1), (fun _ => hp.2.2.1), (fun _ => hp.2.2.2.2.1), (fun _ => hp.2.2.2.1),
-      fun _ h => by rw [hpnp] at h; cases h⟩
+  · obtain ⟨hframe, hspec, hpcp, hpch, hpr, hmod, hfresh, hfr, hfo, hfaf, hfacts⟩ := hp
+    exact ⟨Exits.exitPost_of_frame hadm hframe hn hfresh (fun h => (hfr h).1) (fun h => (hfo h).1) (fun h => (hfaf h).1) hfacts,
+      (fun _ => hspec), (fun _ => hpcp), (fun _ => hpr), (fun _ => hpch),
+      ⟨(fun _ _ => ⟨fun h => (hfr h).2, fun h => (hfo h).2, fun h => (hfaf h).2, fun h => by rw [hnoBuf] at h; cases h⟩),
+       (fun _ => hmod)⟩⟩
   · exact ⟨Exits.exitPost_of_frame (fresh := false) (freshRegion := false) (freshObj := false) (freshArrFields := false) (facts := [])
-      hadm hp hexc (by simp) (by simp) (by simp) (by simp) (by simp), (fun hc => by cases hc), (fun hc => by cases hc), (fun hc => by cases hc), (fun hc => by cases hc), (fun hc => by cases hc)⟩
+      hadm hp hexc (by simp) (by simp) (by simp) (by simp) (by simp), (fun hc => by cases hc), (fun hc => by cases hc), (fun hc => by cases hc), (fun hc => by cases hc), ⟨(fun hc => by cases hc), (fun hc => by cases hc)⟩⟩
 
 theorem exportsEstablished_frame_spec_sound {e : Effect} {facts : List HeapKnowledge.IndexFact}
     (hx : exportsEstablished e facts = true) (hpcp : e.preservesClosedPublic = false)
     (hpch : e.preservesClosedPublicHeap = false := by rfl)
+    (hfr : e.schema.normal.freshRegionResult = false := by rfl)
+    (hfo : e.schema.normal.freshObjectResult = false := by rfl)
+    (hfaf : e.schema.normal.freshArrFieldsResult = false := by rfl)
+    (hmo : e.modOwner = none := by rfl)
     {Ξ T : Fam} {r : Tm} {args : List Tm} {j : Nat} {U : WorldT j}
     {heap : Heap} {t : Tm} (hu : WorldAdm U) (hh : HeapOk j U heap)
     (hs : HeapObservations.SafePostExc Ξ T
@@ -206,7 +213,9 @@ theorem exportsEstablished_frame_spec_sound {e : Effect} {facts : List HeapKnowl
     · simp [Effect.preservesClosedPublicHeap, hpph, hpn] at hpch
   exact exportsEstablished_frame_spec_soundV hx hu hh
     (HeapObservations.SafePostExcV.weaken
-      (fun _ _ _ _ hp => ⟨hp.1, hp.2.1, (fun h => by rw [hpcp] at h; cases h), (fun h => by rw [hpch] at h; cases h), (fun h => by rw [hpr] at h; cases h), hp.2.2⟩)
+      (fun _ _ _ _ hp => ⟨hp.1, hp.2.1, (fun h => by rw [hpcp] at h; cases h), (fun h => by rw [hpch] at h; cases h), (fun h => by rw [hpr] at h; cases h),
+        (fun _ hm => by rw [hmo] at hm; cases hm),
+        hp.2.2.1, (fun h => by rw [hfr] at h; cases h), (fun h => by rw [hfo] at h; cases h), (fun h => by rw [hfaf] at h; cases h), hp.2.2.2.2.2.2⟩)
       (fun _ _ _ _ h => h) (HeapObservations.SafePostExcV.iff_lift.mpr hs))
 
 theorem preservesClosedPublic_false_of_established {e : Effect} {facts : List HeapKnowledge.IndexFact}
@@ -240,12 +249,23 @@ theorem exportsEstablished_frame_sound {e : Effect} {facts : List HeapKnowledge.
         ∀ F ∈ facts, F.HoldsAt ⟨callEnv r args, heap⟩ (ensuresEnv v r args) h')
       (fun h' => Footprints.Post e.schema.exceptional.frame (callEnv r args) heap h') j U heap t) :
     HeapObservations.SafePostExcV Ξ T (e.exitPostW .normal r args U heap)
-      (e.exitPostW .exceptional r args U heap) j U heap t :=
-  exportsEstablished_frame_spec_sound hx (preservesClosedPublic_false_of_established hx hpp)
-    (by simp [Effect.preservesClosedPublicHeap, hpph]) hu hh
-    (HeapObservations.SafePostExc.weaken
-      (fun _ _ hp => ⟨hp.1, Effect.specHolds_none hsp _ _ _ _ _, hp.2.1, fun h => by simp [hfr] at h, fun h => by simp [hfo] at h, fun h => by simp [hfaf] at h, hp.2.2⟩)
-      (fun _ h => h) hs)
+      (e.exitPostW .exceptional r args U heap) j U heap t := by
+  have hpcp := preservesClosedPublic_false_of_established hx hpp
+  have hpch : e.preservesClosedPublicHeap = false := by simp [Effect.preservesClosedPublicHeap, hpph]
+  have hpr : e.publicResult = false := by
+    simp only [exportsEstablished, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true'] at hx
+    rcases hx.2 with h | ⟨⟨_, hpph'⟩, hpn⟩
+    · exact h
+    · simp [Effect.preservesClosedPublicHeap, hpph', hpn] at hpch
+  exact exportsEstablished_frame_spec_soundV hx hu hh
+    (HeapObservations.SafePostExcV.weaken
+      (fun _ _ _ _ hp => ⟨hp.1, Effect.specHolds_none hsp _ _ _ _ _,
+        (fun h => by rw [hpcp] at h; cases h), (fun h => by rw [hpch] at h; cases h),
+        (fun h => by rw [hpr] at h; cases h),
+        (fun _ _ => Effect.specHolds_none hsp _ _ _ _ _),
+        hp.2.1, (fun h => by rw [hfr] at h; cases h), (fun h => by rw [hfo] at h; cases h),
+        (fun h => by rw [hfaf] at h; cases h), hp.2.2⟩)
+      (fun _ _ _ _ h => h) (HeapObservations.SafePostExcV.iff_lift.mpr hs))
 
 theorem exportsEstablished_sound {e : Effect} {facts : List HeapKnowledge.IndexFact}
     (hx : exportsEstablished e facts = true) (hsp : e.spec = none)
@@ -346,7 +366,7 @@ def codeObligations (c : CodeEntry ι) : Option CodeObligations :=
       c.row.effect.spec.isNone && c.row.effect.poly.isNone &&
       !c.row.effect.schema.normal.freshRegionResult && !c.row.effect.schema.normal.freshObjectResult &&
       !c.row.effect.schema.normal.freshArrFieldsResult &&
-      !c.row.effect.preservesPublic &&
+      !c.row.effect.preservesPublic && !c.row.effect.noPrivLeak &&
       exportsEstablished c.row.effect [] &&
       (c.spine.isNone || framesAtLocation c.row.effect) then
     some ⟨runBounds c, c.row.effect.schema.normal.freshResult⟩
@@ -374,16 +394,16 @@ every exported postcondition established by the run, and, where it
 allocates a rest spine, the frames read at each location alone. -/
 theorem codeConditions_spec {c : CodeEntry ι} (h : codeConditions c = true) :
     c.arity ≤ c.row.arguments.length ∧ c.row.effect.belowRow c.arity = true ∧ c.row.effect.requires = none ∧
-      c.row.effect.poly = none ∧ exportsEstablished c.row.effect [] = true ∧
+      c.row.effect.poly = none ∧ c.row.effect.noPrivLeak = false ∧ exportsEstablished c.row.effect [] = true ∧
       (c.spine.isSome → framesAtLocation c.row.effect = true) := by
   unfold codeConditions at h
   obtain ⟨o, ho⟩ := Option.isSome_iff_exists.mp h
   unfold codeObligations at ho
   split at ho
   · rename_i hc
-    simp only [Bool.and_eq_true, decide_eq_true_eq] at hc
-    refine ⟨hc.1.1.1.1.1.1.1.1.1.1, hc.1.1.1.1.1.1.1.1.1.2, Option.isNone_iff_eq_none.mp hc.1.1.1.1.1.1.1.1.2,
-      Option.isNone_iff_eq_none.mp hc.1.1.1.1.1.1.2, hc.1.2, fun hs => ?_⟩
+    simp only [Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq] at hc
+    refine ⟨hc.1.1.1.1.1.1.1.1.1.1.1, hc.1.1.1.1.1.1.1.1.1.1.2, Option.isNone_iff_eq_none.mp hc.1.1.1.1.1.1.1.1.1.2,
+      Option.isNone_iff_eq_none.mp hc.1.1.1.1.1.1.1.2, hc.1.1.2, hc.1.2, fun hs => ?_⟩
     have h2 := hc.2
     rw [Option.isNone_eq_false_iff.mpr hs] at h2
     simpa using h2
@@ -443,11 +463,11 @@ theorem codeObligations_sound {c : CodeEntry ι} {o : CodeObligations} (hc : cod
   · rename_i hx
     cases hc'
     simp only [Bool.and_eq_true, Bool.not_eq_true'] at hx
-    have hsp : c.row.effect.spec = none := Option.isNone_iff_eq_none.mp hx.1.1.1.1.1.1.1.2
-    have hfr : c.row.effect.schema.normal.freshRegionResult = false := hx.1.1.1.1.1.2
-    have hfo : c.row.effect.schema.normal.freshObjectResult = false := hx.1.1.1.1.2
-    have hfaf : c.row.effect.schema.normal.freshArrFieldsResult = false := hx.1.1.1.2
-    have hpp : c.row.effect.preservesPublic = false := hx.1.1.2
+    have hsp : c.row.effect.spec = none := Option.isNone_iff_eq_none.mp hx.1.1.1.1.1.1.1.1.2
+    have hfr : c.row.effect.schema.normal.freshRegionResult = false := hx.1.1.1.1.1.1.2
+    have hfo : c.row.effect.schema.normal.freshObjectResult = false := hx.1.1.1.1.1.2
+    have hfaf : c.row.effect.schema.normal.freshArrFieldsResult = false := hx.1.1.1.1.2
+    have hpp : c.row.effect.preservesPublic = false := hx.1.1.1.2
     have hex : exportsEstablished c.row.effect [] = true := hx.1.2
     have hpcp : c.row.effect.preservesClosedPublic = false :=
       preservesClosedPublic_false_of_established hex hpp
@@ -470,6 +490,7 @@ theorem codeObligations_sound {c : CodeEntry ι} {o : CodeObligations} (hc : cod
             (fun h => by rw [hpcp] at h; cases h),
             (fun h => by simp [Effect.preservesClosedPublicHeap, hpph] at h),
             (fun h => by rw [hpr] at h; cases h),
+            (fun _ _ => Effect.specHolds_none hsp _ _ _ _ _),
             hq.2, (fun h => by rw [hfr] at h; cases h), (fun h => by rw [hfo] at h; cases h), (fun h => by rw [hfaf] at h; cases h), by simp⟩)
           (fun _ _ _ _ h => h) (HeapObservations.SafePostExcV.iff_lift.mpr hsF))
     | true =>
@@ -479,6 +500,7 @@ theorem codeObligations_sound {c : CodeEntry ι} {o : CodeObligations} (hc : cod
             (fun h => by rw [hpcp] at h; cases h),
             (fun _ => hp),
             (fun h => by rw [hpr] at h; cases h),
+            (fun _ _ => Effect.specHolds_none hsp _ _ _ _ _),
             hq.2, (fun h => by rw [hfr] at h; cases h), (fun h => by rw [hfo] at h; cases h), (fun h => by rw [hfaf] at h; cases h), by simp⟩)
           (fun _ _ _ _ ⟨_, hre⟩ => hre) (safePostExcV_conj_exc (hpubH hpph) hsF))
   · cases hc'
@@ -491,7 +513,7 @@ established by a run returning with the signature's own facts
 (`exportsEstablished`). -/
 def rowConditions (c : CodeEntry ι) : Bool :=
   decide (c.arity ≤ c.row.arguments.length) && c.row.effect.belowRow c.arity && c.row.effect.requires.isNone &&
-    c.row.effect.spec.all (·.wf) && c.row.effect.polyWf &&
+    c.row.effect.spec.all (·.wf) && c.row.effect.polyWf && c.row.effect.modOwner.isNone &&
     exportsEstablished c.row.effect c.row.effect.schema.normal.facts
 
 end

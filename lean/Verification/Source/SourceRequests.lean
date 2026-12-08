@@ -147,6 +147,10 @@ structure SourceRequest (σ ι : Type) [Labels ι] [StoreView σ ι] extends Req
   /-- Whether the pass proposes unconditional heap-only closed public partition
   preservation (`Effect.preservesPublicHeap`), certified via `LocalConfinement`. -/
   preservesPublicHeap : Bool := false
+  /-- Whether the pass proposes that every call leaks no private argument
+  reference outside the private set (`Effect.noPrivLeak`), certified via
+  `LocalConfinement`. -/
+  noPrivLeak : Bool := false
   /-- Module-confined entry slots seeded from whole-module `ModuleConfinement.classifyModule`,
   mapping captured sibling slots to `EffectSpecCheck.ConfinedEntry`. -/
   confinedEntry : EffectSpecCheck.ConfinedEntry := {}
@@ -578,7 +582,7 @@ def SourceRequest.over (F : Frozen) (r : SourceRequest EquationStore.State Tree)
   return { toRequest := request, sourceScheme, qualification, obligations := obligations, sourceMap := r.sourceMap,
            assertions := r.assertions, candidates := r.candidates, cuts := r.cuts, hints := hints, codeSources := r.codeSources,
            nodePlans := nodePlans, footprint := r.footprint, onThrow := r.onThrow, fresh := r.fresh, regional := r.regional,
-           effectSpec := r.effectSpec, freshRegion := r.freshRegion, freshObj := r.freshObj, freshArrFields := r.freshArrFields, preservesPublic := r.preservesPublic, preservesPublicHeap := r.preservesPublicHeap, confinedEntry := r.confinedEntry,
+           effectSpec := r.effectSpec, freshRegion := r.freshRegion, freshObj := r.freshObj, freshArrFields := r.freshArrFields, preservesPublic := r.preservesPublic, preservesPublicHeap := r.preservesPublicHeap, noPrivLeak := r.noPrivLeak, confinedEntry := r.confinedEntry,
            publicEntry := publicEntry, poly := r.poly, polyCallArgs := r.polyCallArgs, ensures := r.ensures,
            async := r.async, stated := r.stated, contractReads := r.contractReads, comp := r.comp, siblings := r.siblings, receiver := r.receiver,
            restParam := r.restParam }

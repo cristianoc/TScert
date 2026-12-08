@@ -753,6 +753,377 @@ private theorem steps_writeAt_allHeapNoPriv {k : Nat} {h h' : Heap} {f : PropKey
           exact hall m u hu
       | next hs2 _ => exact absurd hs2 (value_no_step (by rfl : isVal .nul = true))
 
+/-! ## Bridge between `CallEffects.NoPrivRef`/`ClosedOutRef` and `Confinement.NoPriv`/`ClosedOut` -/
+
+mutual
+theorem tmVals_eq_vals (t : Tm) :
+    CallEffects.tmVals t = vals allC Realm.all true true t := by
+  cases t with
+  | objAt fs cc i =>
+    cases cc with
+    | absent => rfl
+    | view s f n => rfl
+    | bound t r pre =>
+      simp [CallEffects.tmVals, vals, tmVals_eq_vals t, tmVals_eq_vals r, tmValsArgs_eq_valsArgs pre]
+    | graph ar E K st caps k rest comp =>
+      simp [CallEffects.tmVals, vals, allC, tmValsArgs_eq_valsArgs E, tmValsArgs_eq_valsArgs caps]
+  | makeAt cc ns xs =>
+    cases cc with
+    | absent => simp [CallEffects.tmVals, vals, tmValsArgs_eq_valsArgs xs]
+    | view s f n => simp [CallEffects.tmVals, vals, tmValsArgs_eq_valsArgs xs]
+    | bound t r pre =>
+      simp [CallEffects.tmVals, vals, tmVals_eq_vals t, tmVals_eq_vals r,
+        tmValsArgs_eq_valsArgs pre, tmValsArgs_eq_valsArgs xs]
+    | graph ar E K st caps k rest comp =>
+      simp [CallEffects.tmVals, vals, allC, tmValsArgs_eq_valsArgs E,
+        tmValsArgs_eq_valsArgs caps, tmValsArgs_eq_valsArgs xs]
+  | invoke f r args =>
+    simp [CallEffects.tmVals, vals, tmVals_eq_vals f, tmVals_eq_vals r, tmValsArgs_eq_valsArgs args]
+  | construct f args =>
+    simp [CallEffects.tmVals, vals, tmVals_eq_vals f, tmValsArgs_eq_valsArgs args]
+  | letE a b => simp [CallEffects.tmVals, vals, tmVals_eq_vals a, tmVals_eq_vals b]
+  | readAt _ a => simp [CallEffects.tmVals, vals, tmVals_eq_vals a]
+  | indexAt a b => simp [CallEffects.tmVals, vals, tmVals_eq_vals a, tmVals_eq_vals b]
+  | writeAt _ a b => simp [CallEffects.tmVals, vals, tmVals_eq_vals a, tmVals_eq_vals b]
+  | test _ a => simp [CallEffects.tmVals, vals, tmVals_eq_vals a]
+  | ite c a b => simp [CallEffects.tmVals, vals, tmVals_eq_vals c, tmVals_eq_vals a, tmVals_eq_vals b]
+  | arith _ a b => simp [CallEffects.tmVals, vals, tmVals_eq_vals a, tmVals_eq_vals b]
+  | arrLit xs => simp [CallEffects.tmVals, vals, tmValsArgs_eq_valsArgs xs]
+  | elemAt a i => simp [CallEffects.tmVals, vals, tmVals_eq_vals a, tmVals_eq_vals i]
+  | setElem a i v => simp [CallEffects.tmVals, vals, tmVals_eq_vals a, tmVals_eq_vals i, tmVals_eq_vals v]
+  | lenOf a => simp [CallEffects.tmVals, vals, tmVals_eq_vals a]
+  | spread a => simp [CallEffects.tmVals, vals, tmVals_eq_vals a]
+  | throw a => simp [CallEffects.tmVals, vals, tmVals_eq_vals a]
+  | merge _ a b => simp [CallEffects.tmVals, vals, tmVals_eq_vals a, tmVals_eq_vals b]
+  | makeKey k a => simp [CallEffects.tmVals, vals, tmVals_eq_vals k, tmVals_eq_vals a]
+  | goto E _ _ L d _ =>
+    simp [CallEffects.tmVals, vals, Realm.flag, allC,
+      tmValsArgs_eq_valsArgs E, tmValsArgs_eq_valsArgs L, tmVals_eq_vals d]
+  | frame E _ t L d _ _ _ =>
+    simp [CallEffects.tmVals, vals, Realm.flag, allC,
+      tmValsArgs_eq_valsArgs E, tmValsArgs_eq_valsArgs L, tmVals_eq_vals d, tmVals_eq_vals t]
+  | _ => rfl
+termination_by structural t
+
+theorem tmValsArgs_eq_valsArgs (xs : List Tm) :
+    CallEffects.tmValsArgs xs = valsArgs allC Realm.all true true xs := by
+  cases xs with
+  | nil => rfl
+  | cons x xs =>
+    simp [CallEffects.tmValsArgs, valsArgs, tmVals_eq_vals x, tmValsArgs_eq_valsArgs xs]
+termination_by structural xs
+end
+
+theorem valDirectLoc_iff_next {v : Val} {l : Nat} :
+    CallEffects.valDirectLoc v l ↔ ∃ a, next v a = some l := by
+  constructor
+  · rintro (⟨fs, c, i, k, rfl, hlk⟩ | ⟨fs, f, n, i, rfl⟩ | ⟨ls, rfl, hm⟩ | ⟨f, buf, cs, rfl, hm⟩)
+    · exact ⟨.key k, by simpa [next, fieldsOf] using hlk⟩
+    · exact ⟨.view, rfl⟩
+    · obtain ⟨idx, hi⟩ := List.mem_iff_getElem?.mp hm
+      exact ⟨.cell idx, by simp [next, spineEntries, hi]⟩
+    · obtain ⟨idx, hi⟩ := List.mem_iff_getElem?.mp hm
+      exact ⟨.cell idx, by simp [next, spineEntries, hi]⟩
+  · rintro ⟨a, ha⟩
+    cases a with
+    | key k =>
+      cases v <;> simp [next, fieldsOf] at ha
+      case objAt fs c i => exact .inl ⟨fs, c, i, k, rfl, ha⟩
+    | view =>
+      cases v <;> simp [next, HeapKnowledge.descriptorSpine] at ha
+      case objAt fs cc i =>
+        cases cc <;> simp at ha
+        case view s f n => subst ha; exact .inr (.inl ⟨fs, f, n, i, rfl⟩)
+    | cell idx =>
+      cases v <;> simp [next, spineEntries] at ha
+      case arr ls =>
+        cases hg : ls[idx]? with
+        | none => rw [hg] at ha; cases ha
+        | some o =>
+          rw [hg] at ha
+          cases o with
+          | none => cases ha
+          | some l' =>
+            simp at ha; subst ha
+            exact .inr (.inr (.inl ⟨ls, rfl, List.mem_of_getElem? hg⟩))
+      case viewSpine f buf cs =>
+        cases hg : cs[idx]? with
+        | none => rw [hg] at ha; cases ha
+        | some l' =>
+          simp [hg] at ha; subst ha
+          exact .inr (.inr (.inr ⟨f, buf, cs, rfl, List.mem_of_getElem? hg⟩))
+    | code _ => simp [next] at ha
+
+mutual
+theorem tmVals_trans (t : Tm) : ∀ {a b : Val}, a ∈ CallEffects.tmVals t →
+    b ∈ CallEffects.tmVals a → b ∈ CallEffects.tmVals t := by
+  cases t with
+  | objAt fs cc i =>
+    cases cc with
+    | absent =>
+      intro a b ha hb
+      simp only [CallEffects.tmVals, List.mem_singleton] at ha; subst ha; exact hb
+    | view s f n =>
+      intro a b ha hb
+      simp only [CallEffects.tmVals, List.mem_singleton] at ha; subst ha; exact hb
+    | bound t r pre =>
+      intro a b ha hb
+      simp only [CallEffects.tmVals, List.mem_cons, List.mem_append] at ha ⊢
+      rcases ha with rfl | ((ht | hr) | hp)
+      · simp only [CallEffects.tmVals, List.mem_cons, List.mem_append] at hb; exact hb
+      · exact .inr (.inl (.inl (tmVals_trans t ht hb)))
+      · exact .inr (.inl (.inr (tmVals_trans r hr hb)))
+      · exact .inr (.inr (tmValsArgs_trans pre hp hb))
+    | graph ar E K st caps k rest comp =>
+      intro a b ha hb
+      simp only [CallEffects.tmVals, List.mem_cons, List.mem_append] at ha ⊢
+      rcases ha with rfl | (hE | hC)
+      · simp only [CallEffects.tmVals, List.mem_cons, List.mem_append] at hb; exact hb
+      · exact .inr (.inl (tmValsArgs_trans E hE hb))
+      · exact .inr (.inr (tmValsArgs_trans caps hC hb))
+  | arr ls =>
+    intro a b ha hb
+    simp only [CallEffects.tmVals, List.mem_singleton] at ha; subst ha; exact hb
+  | viewSpine f buf cs =>
+    intro a b ha hb
+    simp only [CallEffects.tmVals, List.mem_singleton] at ha; subst ha; exact hb
+  | makeAt cc ns xs =>
+    cases cc with
+    | absent => intro a b ha hb; exact tmValsArgs_trans xs ha hb
+    | view s f n =>
+      intro a b ha hb
+      simp only [CallEffects.tmVals, List.mem_cons] at ha ⊢
+      rcases ha with rfl | hx
+      · simp only [CallEffects.tmVals, List.mem_singleton] at hb; exact .inl hb
+      · exact .inr (tmValsArgs_trans xs hx hb)
+    | bound t r pre =>
+      intro a b ha hb
+      simp only [CallEffects.tmVals, List.mem_append] at ha ⊢
+      rcases ha with ((ht | hr) | hp) | hx
+      · exact .inl (.inl (.inl (tmVals_trans t ht hb)))
+      · exact .inl (.inl (.inr (tmVals_trans r hr hb)))
+      · exact .inl (.inr (tmValsArgs_trans pre hp hb))
+      · exact .inr (tmValsArgs_trans xs hx hb)
+    | graph _ E _ _ caps _ _ _ =>
+      intro a b ha hb
+      simp only [CallEffects.tmVals, List.mem_append] at ha ⊢
+      rcases ha with (hE | hC) | hx
+      · exact .inl (.inl (tmValsArgs_trans E hE hb))
+      · exact .inl (.inr (tmValsArgs_trans caps hC hb))
+      · exact .inr (tmValsArgs_trans xs hx hb)
+  | invoke f r args =>
+    intro a b ha hb
+    simp only [CallEffects.tmVals, List.mem_append] at ha ⊢
+    rcases ha with (hf | hr) | hargs
+    · exact .inl (.inl (tmVals_trans f hf hb))
+    · exact .inl (.inr (tmVals_trans r hr hb))
+    · exact .inr (tmValsArgs_trans args hargs hb)
+  | construct f args =>
+    intro a b ha hb
+    simp only [CallEffects.tmVals, List.mem_append] at ha ⊢
+    rcases ha with hf | hargs
+    · exact .inl (tmVals_trans f hf hb)
+    · exact .inr (tmValsArgs_trans args hargs hb)
+  | letE x y =>
+    intro a b ha hb
+    simp only [CallEffects.tmVals, List.mem_append] at ha ⊢
+    exact ha.imp (fun h => tmVals_trans x h hb) (fun h => tmVals_trans y h hb)
+  | readAt _ x => intro a b ha hb; exact tmVals_trans x ha hb
+  | indexAt x y =>
+    intro a b ha hb
+    simp only [CallEffects.tmVals, List.mem_append] at ha ⊢
+    exact ha.imp (fun h => tmVals_trans x h hb) (fun h => tmVals_trans y h hb)
+  | writeAt _ x y =>
+    intro a b ha hb
+    simp only [CallEffects.tmVals, List.mem_append] at ha ⊢
+    exact ha.imp (fun h => tmVals_trans x h hb) (fun h => tmVals_trans y h hb)
+  | test _ x => intro a b ha hb; exact tmVals_trans x ha hb
+  | ite c x y =>
+    intro a b ha hb
+    simp only [CallEffects.tmVals, List.mem_append] at ha ⊢
+    rcases ha with (hc | hx) | hy
+    · exact .inl (.inl (tmVals_trans c hc hb))
+    · exact .inl (.inr (tmVals_trans x hx hb))
+    · exact .inr (tmVals_trans y hy hb)
+  | arith _ x y =>
+    intro a b ha hb
+    simp only [CallEffects.tmVals, List.mem_append] at ha ⊢
+    exact ha.imp (fun h => tmVals_trans x h hb) (fun h => tmVals_trans y h hb)
+  | arrLit xs => intro a b ha hb; exact tmValsArgs_trans xs ha hb
+  | elemAt x y =>
+    intro a b ha hb
+    simp only [CallEffects.tmVals, List.mem_append] at ha ⊢
+    exact ha.imp (fun h => tmVals_trans x h hb) (fun h => tmVals_trans y h hb)
+  | setElem x y z =>
+    intro a b ha hb
+    simp only [CallEffects.tmVals, List.mem_append] at ha ⊢
+    rcases ha with (hx | hy) | hz
+    · exact .inl (.inl (tmVals_trans x hx hb))
+    · exact .inl (.inr (tmVals_trans y hy hb))
+    · exact .inr (tmVals_trans z hz hb)
+  | lenOf x => intro a b ha hb; exact tmVals_trans x ha hb
+  | spread x => intro a b ha hb; exact tmVals_trans x ha hb
+  | throw x => intro a b ha hb; exact tmVals_trans x ha hb
+  | merge _ x y =>
+    intro a b ha hb
+    simp only [CallEffects.tmVals, List.mem_append] at ha ⊢
+    exact ha.imp (fun h => tmVals_trans x h hb) (fun h => tmVals_trans y h hb)
+  | makeKey x y =>
+    intro a b ha hb
+    simp only [CallEffects.tmVals, List.mem_append] at ha ⊢
+    exact ha.imp (fun h => tmVals_trans x h hb) (fun h => tmVals_trans y h hb)
+  | goto E _ _ L d _ =>
+    intro a b ha hb
+    simp only [CallEffects.tmVals, List.mem_append] at ha ⊢
+    rcases ha with (hE | hL) | hd
+    · exact .inl (.inl (tmValsArgs_trans E hE hb))
+    · exact .inl (.inr (tmValsArgs_trans L hL hb))
+    · exact .inr (tmVals_trans d hd hb)
+  | frame E _ x L d _ _ _ =>
+    intro a b ha hb
+    simp only [CallEffects.tmVals, List.mem_append] at ha ⊢
+    rcases ha with ((hE | hL) | hd) | hx
+    · exact .inl (.inl (.inl (tmValsArgs_trans E hE hb)))
+    · exact .inl (.inl (.inr (tmValsArgs_trans L hL hb)))
+    · exact .inl (.inr (tmVals_trans d hd hb))
+    · exact .inr (tmVals_trans x hx hb)
+  | _ => intro _ _ ha; simp [CallEffects.tmVals] at ha
+termination_by structural t
+
+theorem tmValsArgs_trans (xs : List Tm) : ∀ {a b : Val}, a ∈ CallEffects.tmValsArgs xs →
+    b ∈ CallEffects.tmVals a → b ∈ CallEffects.tmValsArgs xs := by
+  cases xs with
+  | nil => intro _ _ ha; simp [CallEffects.tmValsArgs] at ha
+  | cons x xs =>
+    intro a b ha hb
+    simp only [CallEffects.tmValsArgs, List.mem_append] at ha ⊢
+    exact ha.imp (fun h => tmVals_trans x h hb) (fun h => tmValsArgs_trans xs h hb)
+termination_by structural xs
+end
+
+private theorem mem_tmVals_of_codeVals {u x : Val} (h : x ∈ codeVals allC u) :
+    x ∈ CallEffects.tmVals u := by
+  rw [tmVals_eq_vals]
+  cases u with
+  | objAt fs cc i => rw [vals_objAt]; exact List.mem_cons_of_mem _ h
+  | _ => simp [codeVals] at h
+
+private theorem mem_tmVals_of_codeReach {u x : Val} (h : CodeReach allC u x) :
+    x = u ∨ x ∈ CallEffects.tmVals u := by
+  induction h with
+  | refl => exact .inl rfl
+  | @step v y w hxy _ ih =>
+    right
+    have hy : y ∈ CallEffects.tmVals v := mem_tmVals_of_codeVals hxy
+    rcases ih with rfl | hwy
+    · exact hy
+    · exact tmVals_trans v hy hwy
+
+private theorem codeReach_of_mem_tmVals {u x : Val} (hu : isVal u = true)
+    (hx : x ∈ CallEffects.tmVals u) : CodeReach allC u x := by
+  cases u with
+  | objAt fs cc i =>
+    rw [tmVals_eq_vals, vals_objAt] at hx
+    rcases List.mem_cons.mp hx with rfl | hc
+    · exact .refl _
+    · exact .step hc (.refl _)
+  | arr ls =>
+    simp only [CallEffects.tmVals, List.mem_singleton] at hx
+    subst hx; exact .refl _
+  | viewSpine f buf cs =>
+    simp only [CallEffects.tmVals, List.mem_singleton] at hx
+    subst hx; exact .refl _
+  | nul | undef | tru | fls | num _ | str _ | bigint _ | sym _ =>
+    simp only [CallEffects.tmVals, List.not_mem_nil] at hx
+  | _ => simp [isVal] at hu
+
+theorem noPrivRef_iff_noPriv {Priv : Nat → Prop} {v : Val} (hv : isVal v = true) :
+    CallEffects.NoPrivRef Priv v ↔ Confinement.NoPriv Priv v := by
+  constructor
+  · intro h l ⟨x, hcr, a, hnx⟩
+    have hdl : CallEffects.valDirectLoc x l := valDirectLoc_iff_next.mpr ⟨a, hnx⟩
+    rcases mem_tmVals_of_codeReach hcr with rfl | hm
+    · have hxv : x ∈ CallEffects.tmVals x := by
+        rcases hdl with ⟨fs, c, i, k, rfl, _⟩ | ⟨fs, f, n, i, rfl⟩ | ⟨ls, rfl, _⟩ | ⟨f, buf, cs, rfl, _⟩
+        · cases c <;> simp [CallEffects.tmVals]
+        · simp [CallEffects.tmVals]
+        · simp [CallEffects.tmVals]
+        · simp [CallEffects.tmVals]
+      exact h x hxv l hdl
+    · exact h x hm l hdl
+  · intro h x hx l hdl
+    obtain ⟨a, hnx⟩ := valDirectLoc_iff_next.mp hdl
+    exact h l ⟨x, codeReach_of_mem_tmVals hv hx, a, hnx⟩
+
+theorem closedOutRef_iff_closedOut {h : Heap} (hh : HeapVals h) {Priv : Nat → Prop} :
+    CallEffects.ClosedOutRef h Priv ↔ Confinement.ClosedOut h Priv := by
+  constructor
+  · intro hcl m hlt hnp v hv
+    exact (noPrivRef_iff_noPriv (hh m v hv)).mp (hcl m hlt hnp v hv)
+  · intro hcl m hlt hnp v hv
+    exact (noPrivRef_iff_noPriv (hh m v hv)).mpr (hcl m hlt hnp v hv)
+
+/-- Soundness of `noPrivLeakCall`: a checked direct call `.invoke (.var f) _ _`
+with `f ∉ pre.holders` and `eff.preservesClosedOut = true` preserves `ClosedOut`
+for the exact same `Priv` and returns a `NoPriv Priv` value. -/
+theorem noPrivLeakCall_sound {G : NormalGraph ι} {images : InstanceImageCheck G} {codes : CodeEntry ι → Bool}
+    {sums : List (ReadSummary ι)} {c : PointClaim ι} {node : Node} {stepK : HeapKnowledge.Knowledge}
+    {deriv : Option (ProgramCertificates.Evidence ι)} {pre : NodeConf}
+    {ε : HeapKnowledge.EntryState} {ρ : Env} {s s' : TolerantFrames.IndexedHeap}
+    {k : Nat} {v : Val} {Priv : Nat → Prop}
+    (hnpl : noPrivLeakCall G images codes sums c node stepK deriv pre = true)
+    (hcodes : CodesSound G codes) (hsums : SummariesSound G images sums)
+    (he : EnvOk G c.context ρ s.n s.W)
+    (hkS : HeapKnowledge.Holds stepK ε ρ s.h)
+    (hlt : ∀ loc, Priv loc → loc < s.h.length)
+    (hcl : ClosedOut s.h Priv)
+    (hhl : HoldersCoverB c.context.length ρ pre.holders Priv)
+    (hval : isVal v = true)
+    (href : RefsOk s.W (instantiate 0 ρ node.expression))
+    (hsteps : Steps k s.h (instantiate 0 ρ node.expression) s'.h v) (hkn : k < s.n) :
+    ClosedOut s'.h Priv := by
+  unfold noPrivLeakCall at hnpl
+  cases hex : node.expression with
+  | invoke fn r args =>
+    rw [hex] at hnpl
+    cases fn with
+    | var f =>
+      cases hd : deriv with
+      | none => rw [hd] at hnpl; cases hnpl
+      | some d =>
+        rw [hd] at hnpl
+        simp only [Bool.and_eq_true, decide_eq_true_eq, Bool.not_eq_true'] at hnpl
+        obtain ⟨⟨⟨⟨hflt, hfnh⟩, hdc⟩, hops⟩, heffOk⟩ := hnpl
+        cases heff : ExpressionEffects.selectedAppEffect d with
+        | none => rw [heff] at heffOk; cases heffOk
+        | some eff =>
+          rw [heff] at heffOk
+          simp only [derivChecked, Bool.and_eq_true, beq_iff_eq] at hdc
+          obtain ⟨⟨hterm, hctx⟩, htree⟩ := hdc
+          have hsafe : SafePost (excOf G) (meaning G (claim d).type)
+              (fun h' v => eff.noPrivLeakPost (ExpressionEffects.calleeOf (instantiate 0 ρ (claim d).term)) s.h h' v)
+              s.n s.W s.h (instantiate 0 ρ (claim d).term) := by
+            rcases Bool.or_eq_true_iff.mp htree with htree | hreq
+            · exact ExpressionEffects.selected_noPrivLeak_sound d htree hops heff hcodes hsums
+                (PromiseCalls.envOk_intRefines hctx he hkS.2.2.2.2.2) s.adm s.ok (by rw [hterm]; exact href)
+            · exact PromiseCalls.requiresTree_noPrivLeak_sound hcodes hsums d hreq heff
+                (PromiseCalls.envOk_intRefines hctx he hkS.2.2.2.2.2) hkS s.adm s.ok (by rw [hterm]; exact href)
+          rw [hterm] at hsafe
+          have hpost := GraphCode.returnsPost_of_safePost hsafe k s'.h v hkn hsteps hval
+          have hcallee : ExpressionEffects.calleeOf (instantiate 0 ρ node.expression) = ρ f := by
+            simp [hex, ExpressionEffects.calleeOf, instantiate]
+          rw [hcallee] at hpost
+          have hfval : isVal (ρ f) = true :=
+            (meaning_value (he.2 f (c.context[f]'hflt) (List.getElem?_eq_getElem hflt))).1
+          have hfn_np : NoPriv Priv (ρ f) :=
+            hhl f hflt (fun hm => by rw [List.contains_iff_mem.mpr hm] at hfnh; cases hfnh)
+          have hcl' := hpost heffOk Priv hlt
+            ((closedOutRef_iff_closedOut (heapVals_of_indexed s)).mpr hcl)
+            ((noPrivRef_iff_noPriv hfval).mpr hfn_np)
+          exact (closedOutRef_iff_closedOut (heapVals_of_indexed s')).mp hcl'
+    | _ => cases hnpl
+  | _ => rw [hex] at hnpl; cases hnpl
+
 /-- **Witnessed single-node soundness of `checkNode`** (normal exits and framed
 return): tracks the exact private location set `Priv ↦ Priv'`, abstracting the
 typing assumptions on `ρ` (`hval_lt`, `hscoped`, `hinert_v`, `hCallKeep`) so
@@ -782,7 +1153,9 @@ theorem checkNode_sound_normal_with_gen {G : NormalGraph ι} {images : InstanceI
       (∀ loc, loc < s.h.length → ¬ Priv loc → s'.h[loc]? = s.h[loc]?) ∧
       OwnedArrays s'.h ρ (conf.at l).ownedArr (fun loc => Priv loc ∨ (s.h.length ≤ loc ∧ loc < s'.h.length)) ∧
       (∀ loc, HeapKnowledge.elementsOf v = some loc → s.h.length ≤ loc ∧ loc < s'.h.length) ∧
-      (∀ loc, some loc ∈ spineCells s'.h v → s.h.length ≤ loc ∧ loc < s'.h.length)) :
+      (∀ loc, some loc ∈ spineCells s'.h v → s.h.length ≤ loc ∧ loc < s'.h.length))
+    (hNoPrivLeak : noPrivLeakCall G images codes sums c node stepK deriv (conf.at l) = true →
+      ClosedOut s'.h Priv) :
     (l ∈ conf.framedNodes →
       Supported (confinedFootprint (conf.at l).owned (conf.at l).ownedArr) ρ s.h s'.h) ∧
     (∀ w, (l, w) ∈ conf.outsideNodes →
@@ -1329,6 +1702,29 @@ theorem checkNode_sound_normal_with_gen {G : NormalGraph ι} {images : InstanceI
           · simp only [hinert, Bool.false_eq_true, ↓reduceIte]
             exact ⟨PrivExt, hsub_ext hce_cc, hbd_ext, hcl_c, hof_ext, hoa_sh, hos_ext,
               shift_holdersCoverB_add0 hhl_ext, fun h => by rw [h] at hfpF; cases hfpF⟩
+        have hNplCase : (!conf.flatPriv && noPrivLeakCall G images codes sums c node stepK deriv pre) = true →
+            ∃ Priv' : Nat → Prop,
+              (∀ loc, Priv' loc → Priv loc ∨ canExtend = true ∧ s.h.length ≤ loc ∧ loc < s'.h.length) ∧
+              (∀ loc, Priv' loc → m₀ ≤ loc ∧ loc < s'.h.length) ∧
+              ClosedOut s'.h Priv' ∧
+              OwnedFields (push v ρ) (if inertTy G c.type then { pre.shift with ownedArr := [] } else { pre.shift with ownedArr := [], holders := 0 :: pre.shift.holders }).owned Priv' ∧
+              OwnedArrays s'.h (push v ρ) (if inertTy G c.type then { pre.shift with ownedArr := [] } else { pre.shift with ownedArr := [], holders := 0 :: pre.shift.holders }).ownedArr Priv' ∧
+              OwnedSpines (push v ρ) (if inertTy G c.type then { pre.shift with ownedArr := [] } else { pre.shift with ownedArr := [], holders := 0 :: pre.shift.holders }).ownedSpines Priv' ∧
+              HoldersCoverB (c.context.length + 1) (push v ρ) (if inertTy G c.type then { pre.shift with ownedArr := [] } else { pre.shift with ownedArr := [], holders := 0 :: pre.shift.holders }).holders Priv' ∧
+              (conf.flatPriv = true → AllHeapNoPriv s'.h Priv') := by
+          intro hnpl0
+          simp only [Bool.and_eq_true, Bool.not_eq_true'] at hnpl0
+          obtain ⟨hfpF, hnplc⟩ := hnpl0
+          have hcl' := hNoPrivLeak hnplc
+          by_cases hinert : inertTy G c.type = true
+          · simp only [hinert, ↓reduceIte]
+            exact ⟨Priv, hsub_priv, fun loc hp => ⟨(hbd loc hp).1, Nat.lt_of_lt_of_le (hbd loc hp).2 hlen⟩, hcl',
+              shift_ownedFields hof, (fun _ hx => by cases hx),
+              shift_ownedSpines hos, shift_holdersCoverB (NoPriv.of_inert (hinert_v hinert)) hhl, fun h => by rw [h] at hfpF; cases hfpF⟩
+          · simp only [hinert, Bool.false_eq_true, ↓reduceIte]
+            exact ⟨Priv, hsub_priv, fun loc hp => ⟨(hbd loc hp).1, Nat.lt_of_lt_of_le (hbd loc hp).2 hlen⟩, hcl',
+              shift_ownedFields hof, (fun _ hx => by cases hx),
+              shift_ownedSpines hos, shift_holdersCoverB_add0 hhl, fun h => by rw [h] at hfpF; cases hfpF⟩
         cases hex : node.expression with
         | writeAt f a b =>
           cases a with
@@ -1382,19 +1778,25 @@ theorem checkNode_sound_normal_with_gen {G : NormalGraph ι} {images : InstanceI
               · simp only [hwc, Bool.false_eq_true, ↓reduceIte]; exact hEmpty
             | _ =>
               by_cases hcc : (!conf.flatPriv && (confinedCallNormal G images codes sums c node stepK deriv pre ||
-                  (extraConf && extraSpec.any (specConfined pre.owned pre.ownedArr)))) = true
+                    (extraConf && extraSpec.any (specConfined pre.owned pre.ownedArr)))) = true
               · simpa only [hex, hcc, ↓reduceIte] using hCallCase hcc
-              · simpa only [hex, hcc, Bool.false_eq_true, ↓reduceIte] using hEmpty
+              · by_cases hnpl : (!conf.flatPriv && noPrivLeakCall G images codes sums c node stepK deriv pre) = true
+                · simpa only [hex, hcc, hnpl, Bool.false_eq_true, ↓reduceIte] using hNplCase hnpl
+                · simpa only [hex, hcc, hnpl, Bool.false_eq_true, ↓reduceIte] using hEmpty
           | _ =>
             by_cases hcc : (!conf.flatPriv && (confinedCallNormal G images codes sums c node stepK deriv pre ||
-                (extraConf && extraSpec.any (specConfined pre.owned pre.ownedArr)))) = true
+                  (extraConf && extraSpec.any (specConfined pre.owned pre.ownedArr)))) = true
             · simpa only [hex, hcc, ↓reduceIte] using hCallCase hcc
-            · simpa only [hex, hcc, Bool.false_eq_true, ↓reduceIte] using hEmpty
+            · by_cases hnpl : (!conf.flatPriv && noPrivLeakCall G images codes sums c node stepK deriv pre) = true
+              · simpa only [hex, hcc, hnpl, Bool.false_eq_true, ↓reduceIte] using hNplCase hnpl
+              · simpa only [hex, hcc, hnpl, Bool.false_eq_true, ↓reduceIte] using hEmpty
         | _ =>
           by_cases hcc : (!conf.flatPriv && (confinedCallNormal G images codes sums c node stepK deriv pre ||
-              (extraConf && extraSpec.any (specConfined pre.owned pre.ownedArr)))) = true
+                (extraConf && extraSpec.any (specConfined pre.owned pre.ownedArr)))) = true
           · simpa only [hex, hcc, ↓reduceIte] using hCallCase hcc
-          · simpa only [hex, hcc, Bool.false_eq_true, ↓reduceIte] using hEmpty
+          · by_cases hnpl : (!conf.flatPriv && noPrivLeakCall G images codes sums c node stepK deriv pre) = true
+            · simpa only [hex, hcc, hnpl, Bool.false_eq_true, ↓reduceIte] using hNplCase hnpl
+            · simpa only [hex, hcc, hnpl, Bool.false_eq_true, ↓reduceIte] using hEmpty
 
 theorem checkNode_sound_normal_with {G : NormalGraph ι} {images : InstanceImageCheck G} {codes : CodeEntry ι → Bool}
     {sums : List (ReadSummary ι)} {claims : List (PointClaim ι)} {conf : Table} {l : Nat}
@@ -1513,6 +1915,10 @@ theorem checkNode_sound_normal_with {G : NormalGraph ι} {images : InstanceImage
           obtain ⟨hkeep_out, hoa_c⟩ := frameConfined_sound hfc hpf s.ok s'.ok hconf.2.2.1 hconf.2.2.2.1 hρ_ok hρ'_ok
           obtain ⟨hel_v, hcells_v⟩ := freshArrResult_owned hfr hsafe hsteps hval hkn
           exact ⟨hkeep_out, hoa_c, hel_v, hcells_v⟩)
+    (fun hnpl =>
+      noPrivLeakCall_sound hnpl hcodes hsums he hkS
+        (fun loc hp => (hconf.1 loc hp).2) hconf.2.1 (by have := hconf.2.2.2.2.2.1; dsimp only at this; rwa [hwl] at this)
+        hval href hsteps hkn)
 
 /-- **Single-node soundness of `checkNode`** (normal exits and framed return):
 wrapper over `checkNode_sound_normal_with`. -/
@@ -2981,7 +3387,7 @@ theorem checkNode_sound_directPublic_mod {k₀ : Nat} {G : NormalGraph ι} {imag
             have hge := localRegion_mem_ge (fun l' hp => (hbd l' hp).1) hof hoa hff hlr hrm'
             exact absurd hlt0 (Nat.not_lt.mpr hge))
         (fun _ _ _ h => by simp at h)
-        (fun r _ h => by cases r with | pathCells _ p => cases p <;> simp [publicCellsRegion, publicSpinesRegion] at h | spine _ p => cases p <;> simp [publicCellsRegion, publicSpinesRegion] at h | path _ p _ => cases p <;> simp [publicCellsRegion, publicSpinesRegion] at h | _ => simp [publicCellsRegion, publicSpinesRegion] at h)
+        (fun r _ h => by cases r with | spine _ p => cases p <;> simp [publicSpinesRegion] at h | path _ p _ => cases p <;> simp [publicSpinesRegion] at h | _ => simp [publicSpinesRegion] at h)
 
 /-- **Normal-exit propagation of `DirectPublicAt`**, generalized over optional
 `extraSpec`/`extraConf` and unmasked environments (`TolerantFramesPoly`). -/
@@ -3320,6 +3726,363 @@ theorem checkNode_sound_directPublic_handler {k₀ : Nat} {G : NormalGraph ι} {
     DirectPublicAt conf t.label ρ W₀ h₀ := by
   simp only [checkNode, hh, Bool.and_eq_true, List.isEmpty_iff] at hchk
   exact directPublicAt_empty hchk.1.2.1.1.1.2
+
+/-! ## Callee-side `ClosedOut` / `NoPriv` preservation (`noPrivLeakParams`) -/
+
+private theorem noAllocInspect_value {v : Tm} (hv : isVal v = true) : noAllocInspect v = true := by
+  cases v <;> simp_all [noAllocInspect, isVal]
+
+private theorem noAllocInspect_subst {t a : Tm} {j : Nat}
+    (ht : noAllocInspect t = true) (ha : isVal a = true) :
+    noAllocInspect (subst j a t) = true := by
+  induction t using Tm.induct generalizing j
+  case var i =>
+    simp only [subst]
+    split
+    · exact noAllocInspect_value ha
+    · split <;> simp [noAllocInspect]
+  all_goals
+    simp only [noAllocInspect, subst, Bool.and_eq_true] at ht ⊢
+  all_goals first
+    | (simp_all; done)
+    | (simp [isVal] at ht ⊢; done)
+
+private theorem noAllocInspect_instantiate_vals {w : Nat} {t : Tm} {ρ : Env} {d : Nat}
+    (hp : noAllocInspect t = true) (hc : ProgramCertificates.checkScope (w + d) t = true)
+    (hvals : ∀ i, i < w → isVal (ρ i) = true) : noAllocInspect (instantiate d ρ t) = true := by
+  induction t using Tm.induct generalizing d
+  case var i =>
+    simp only [instantiate]
+    split
+    · rfl
+    · have hi : i - d < w := by simp [ProgramCertificates.checkScope] at hc; omega
+      exact noAllocInspect_value (hvals (i - d) hi)
+  all_goals
+    simp only [noAllocInspect, instantiate, Bool.and_eq_true, ProgramCertificates.checkScope] at hp hc ⊢
+  all_goals first
+    | (simp [isVal] at hp ⊢; done)
+    | (simp_all [Nat.add_assoc]; done)
+
+private theorem closedOut_append_nul {h : Heap} {Priv : Nat → Prop} (hcl : ClosedOut h Priv) :
+    ClosedOut (h ++ [.nul]) Priv := by
+  intro m hm hnp v hv
+  by_cases hlt : m < h.length
+  · rw [List.getElem?_append_left hlt] at hv; exact hcl m hlt hnp v hv
+  · rw [List.getElem?_append_right (Nat.le_of_not_lt hlt)] at hv
+    have hm0 : m - h.length = 0 := by simp at hm; omega
+    rw [hm0] at hv
+    simp only [List.getElem?_cons_zero, Option.some.injEq] at hv
+    subst hv; exact NoPriv.of_inert inert_nul
+
+private theorem noAllocInspect_step {h t h' t'} {Priv : Nat → Prop}
+    (hs : Step h t h' t') (hp : noAllocInspect t = true) (hh : HeapVals h) (hcl : ClosedOut h Priv) :
+    ClosedOut h' Priv ∧ noAllocInspect t' = true := by
+  induction hs
+  case letV hval => exact ⟨hcl, noAllocInspect_subst (by simp_all [noAllocInspect]) hval⟩
+  case readField _ hl => exact ⟨hcl, noAllocInspect_value (hh _ _ hl)⟩
+  case readProto _ _ hl => exact ⟨hcl, by simpa [noAllocInspect] using noAllocInspect_value (hh _ _ hl)⟩
+  case indexField _ _ hl => exact ⟨hcl, noAllocInspect_value (hh _ _ hl)⟩
+  case indexProto _ _ _ hl => exact ⟨hcl, by simp_all [noAllocInspect, noAllocInspect_value (hh _ _ hl)]⟩
+  case elemRead _ hl => exact ⟨hcl, noAllocInspect_value (hh _ _ hl)⟩
+  case elemStr => exact ⟨hcl, by unfold codeUnitAt; split <;> simp [noAllocInspect, isVal]⟩
+  case testV => exact ⟨hcl, by split <;> simp [noAllocInspect, isVal]⟩
+  case arithV hb =>
+    refine ⟨hcl, ?_⟩
+    rcases (binop_result hb).2.2 with rfl | rfl | ⟨_, rfl⟩ | ⟨_, rfl⟩ | ⟨_, rfl⟩ <;> simp [noAllocInspect, isVal]
+  case arithThrow => exact ⟨closedOut_append_nul hcl, by simp [noAllocInspect, thrownError, isVal]⟩
+  case lenStrThrow => exact ⟨closedOut_append_nul hcl, by simp [noAllocInspect, thrownError, isVal]⟩
+  all_goals first
+    | (simp only [noAllocInspect, Bool.and_eq_true] at hp ⊢; done)
+    | (simp only [noAllocInspect, isVal, Bool.false_eq_true] at hp; done)
+    | exact ⟨hcl, by simp [noAllocInspect, isVal]⟩
+    | (refine ⟨hcl, ?_⟩; simp_all [noAllocInspect, isVal]; done)
+    | (rename_i ih; simp only [noAllocInspect, Bool.and_eq_true] at hp ⊢
+       obtain ⟨hcl', hq⟩ := ih (by simp_all) hh hcl
+       exact ⟨hcl', by simp_all⟩)
+
+private theorem noAllocInspect_steps {Priv : Nat → Prop} : ∀ {k : Nat} {h h' : Heap} {t t' : Tm},
+    Steps k h t h' t' → noAllocInspect t = true → HeapVals h → ClosedOut h Priv → ClosedOut h' Priv
+  | 0, _, _, _, _, .refl, _, _, hcl => hcl
+  | _ + 1, _, _, _, _, .next hs hr, hp, hh, hcl =>
+    let ⟨hcl₁, hp₁⟩ := noAllocInspect_step hs hp hh hcl
+    noAllocInspect_steps hr hp₁ (step_heapVals hs hh) hcl₁
+
+/-- Callee-side non-leaking invariant at node `l` for an arbitrary caller-chosen
+private location set `Priv ⊆ [0, h.length)`. Holds vacuously at `throwOnly`
+nodes (which can never reach `.ret`). -/
+def NoPrivLeakAt (conf : Table) (width : Nat → Nat) (l : Nat) (ρ : Env) (h : Heap)
+    (Priv : Nat → Prop) : Prop :=
+  l ∉ conf.throwOnly →
+    (∀ loc, Priv loc → loc < h.length) ∧
+    ClosedOut h Priv ∧
+    HoldersCoverB (width l) ρ (conf.at l).holders Priv
+
+theorem noPrivLeakAt_edge {conf : Table} {width : Nat → Nat} {post : NodeConf} {srcWidth : Nat}
+    {pushed : Bool} {mapping : Mapping} {t : Nat} {ρ : Env} {v : Val} {h : Heap}
+    {Priv : Nat → Prop}
+    (he : edgeOk post srcWidth pushed mapping (width t) (conf.at t) = true)
+    (hlt : ∀ loc, Priv loc → loc < h.length)
+    (hcl : ClosedOut h Priv)
+    (hhl : HoldersCoverB (srcWidth + 1) (push v ρ) post.holders Priv) :
+    NoPrivLeakAt conf width t (mapEnv mapping (if pushed then push v ρ else ρ)) h Priv := by
+  intro _
+  simp only [edgeOk, Bool.and_eq_true, List.all_eq_true, List.mem_range, Bool.or_eq_true,
+    Bool.not_eq_true', List.contains_iff_mem, decide_eq_true_eq] at he
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨_, _⟩, _⟩, hH⟩, _⟩, _⟩, _⟩, _⟩, _⟩, _⟩ := he
+  have hpush : ∀ k, (if pushed then push v ρ else ρ) k = push v ρ (if pushed then k else k + 1) := by
+    intro k; cases pushed <;> rfl
+  refine ⟨hlt, hcl, fun y hy hnm => ?_⟩
+  rcases hH y hy with hm | ⟨hlts, hnp⟩
+  · exact absurd hm hnm
+  · simp only [mapEnv, hpush]
+    exact hhl _ hlts (fun hm => by rw [List.contains_iff_mem.mpr hm] at hnp; cases hnp)
+
+/-- **Callee-side `NoPrivLeakAt` single-node soundness**: when
+`conf.noPrivLeakParams.isSome = true`, every checked node preserves `NoPrivLeakAt`
+across normal exits and guarantees `ClosedOut s'.h Priv ∧ NoPriv Priv v` on `.ret`. -/
+theorem checkNode_sound_noPrivLeak {G : NormalGraph ι} {images : InstanceImageCheck G} {codes : CodeEntry ι → Bool}
+    {sums : List (ReadSummary ι)} {claims : List (PointClaim ι)} {conf : Table} {l : Nat}
+    {node : Node} {c : PointClaim ι} {stepK : HeapKnowledge.Knowledge}
+    {deriv : Option (ProgramCertificates.Evidence ι)} {extraSpec : Option CallEffects.EffectSpec}
+    {extraConf : Bool} {effect : Option (HeapExpressionRules.StepEvidence ι)}
+    {ε : HeapKnowledge.EntryState}
+    {ρ : Env} {s s' : TolerantFrames.IndexedHeap} {k : Nat} {v : Val} {Priv : Nat → Prop}
+    (hchk : checkNode G images codes sums claims conf l node c stepK deriv extraSpec extraConf effect = true)
+    (hnpl_on : conf.noPrivLeakParams.isSome = true)
+    (hcodes : CodesSound G codes) (hsums : SummariesSound G images sums)
+    (hwl : ((claims[l]?).map (·.context.length)).getD 0 = c.context.length)
+    (he : EnvOk G c.context ρ s.n s.W) (he' : EnvOk G (c.type :: c.context) (push v ρ) s'.n s'.W)
+    (hρ_ok : ∀ i, RefsOk s.W (ρ i))
+    (hkS : HeapKnowledge.Holds stepK ε ρ s.h)
+    (htb0 : TmRefsBelow 0 node.expression)
+    (hnpl : NoPrivLeakAt conf (fun lbl => ((claims[lbl]?).map (·.context.length)).getD 0) l ρ s.h Priv)
+    (hval : isVal v = true)
+    (href : RefsOk s.W (instantiate 0 ρ node.expression))
+    (hsteps : Steps k s.h (instantiate 0 ρ node.expression) s'.h v) (hkn : k < s.n) :
+    (∀ t pushed, (t, pushed) ∈ normalExits node →
+      NoPrivLeakAt conf (fun lbl => ((claims[lbl]?).map (·.context.length)).getD 0)
+        t.label (mapEnv t.mapping (if pushed then push v ρ else ρ)) s'.h Priv) ∧
+    (node.continuation = .ret → ClosedOut s'.h Priv) := by
+  let widthFn : Nat → Nat := fun (lbl : Nat) => ((claims[lbl]?).map fun (pc : PointClaim ι) => pc.context.length).getD 0
+  let pre := conf.at l
+  simp only [checkNode, Bool.and_eq_true] at hchk
+  obtain ⟨⟨⟨⟨⟨⟨_, _⟩, _⟩, _⟩, hnormOk⟩, _⟩, ⟨⟨hthrowOk, _⟩, hnplOk⟩⟩ := hchk
+  have hval_lt : ∀ i, i < c.context.length → isVal (ρ i) = true :=
+    fun i hi => (meaning_value (he.2 i (c.context[i]'hi) (List.getElem?_eq_getElem hi))).1
+  have hlen : s.h.length ≤ s'.h.length := by
+    have key : ∀ {j h₁ h₂ t₁ t₂}, Steps j h₁ t₁ h₂ t₂ → h₁.length ≤ h₂.length := by
+      intro j h₁ h₂ t₁ t₂ hst
+      induction hst with
+      | refl => exact Nat.le_refl _
+      | next hs _ ih => exact Nat.le_trans (Footprints.step_length_le hs) ih
+    exact key hsteps
+  by_cases htl : conf.throwOnly.contains l = true
+  · simp only [htl, Bool.not_true, Bool.false_or, Bool.and_eq_true, Bool.or_eq_true,
+      Bool.not_eq_true', List.all_eq_true, List.contains_iff_mem] at hthrowOk
+    obtain ⟨⟨_, hth_expr⟩, _⟩ := hthrowOk
+    have hno_norm : ∀ t, node.expression = .throw t → False := by
+      intro t hex
+      rw [hex] at hsteps; simp only [instantiate] at hsteps
+      have hbad : ∀ {j h₁ t₁ h₂}, Steps j h₁ (.throw t₁) h₂ v → False := by
+        intro j; induction j with
+        | zero => intro _ _ _ hst; cases hst; simp [isVal] at hval
+        | succ j ih =>
+          intro _ _ _ hst
+          cases hst with
+          | next hs hr => cases hs with | throwC _ => exact ih hr
+      exact hbad hsteps
+    rcases hth_expr with hte | ⟨hnotRet, hallTh⟩
+    · cases hex : node.expression <;> rw [hex] at hte <;> simp at hte
+      exact (hno_norm _ hex).elim
+    · refine ⟨fun t pushed hmem hnot => absurd (hallTh (t, pushed) hmem) hnot, fun hret => ?_⟩
+      rw [hret] at hnotRet; simp at hnotRet
+  · have hl_not_th : l ∉ conf.throwOnly := fun hm => htl (List.contains_iff_mem.mpr hm)
+    have htlF : conf.throwOnly.contains l = false := Bool.eq_false_iff.mpr htl
+    obtain ⟨hlt, hcl, hhl⟩ := hnpl hl_not_th
+    dsimp only at hhl; rw [hwl] at hhl
+    have hlt' : ∀ loc, Priv loc → loc < s'.h.length := fun loc hp => Nat.lt_of_lt_of_le (hlt loc hp) hlen
+    simp only [hnpl_on, Bool.not_true, Bool.false_or, htlF, Bool.and_eq_true,
+      Bool.not_eq_true'] at hnplOk
+    obtain ⟨hfpF, hstepOk, _⟩ := hnplOk
+    let postN := nodePostN G images codes sums node c stepK deriv pre (conf.allocPriv.contains l) extraSpec extraConf conf.preservesPublicParams.isSome effect conf.flatPriv
+    suffices hstep : ClosedOut s'.h Priv ∧ HoldersCoverB (c.context.length + 1) (push v ρ) postN.holders Priv by
+      obtain ⟨hcl', hhl'⟩ := hstep
+      exact ⟨fun t pushed hmem =>
+        noPrivLeakAt_edge (width := widthFn) (List.all_eq_true.mp hnormOk (t, pushed) hmem) hlt' hcl' hhl',
+        fun _ => hcl'⟩
+    have hhl_of_unreach : freeSlotsNotIn c.context.length 0 pre.holders node.expression = true →
+        ClosedOut s'.h Priv ∧ HoldersCoverB (c.context.length + 1) (push v ρ) postN.holders Priv := by
+      intro hun
+      have hhlv : ∀ y, y < c.context.length → y ∉ pre.holders → isVal (ρ y) = true ∧ NoPriv Priv (ρ y) :=
+        fun y hy hnm => ⟨hval_lt y hy, hhl y hy hnm⟩
+      have hf := freeSlotsNotIn_sound hhlv node.expression 0 hun
+      have hroots := instantiate_noPriv_empty (m := 0) (fun _ _ => Nat.zero_le _) htb0 hf
+      obtain ⟨_, hcl', hr'⟩ := steps_confined_unreachable (heapVals_of_indexed s) hsteps hlt hcl hroots
+      have hnov : NoPriv Priv v := noPriv_of_val hr'
+      refine ⟨hcl', ?_⟩
+      dsimp only [postN, nodePostN, nodePostNCore]
+      simp only [hun, hfpF, Bool.not_false, Bool.true_and, ↓reduceIte]
+      split
+      · split
+        · split
+          · exact shift_holdersCoverB_add0 hhl
+          · exact shift_holdersCoverB hnov hhl
+        · split
+          · split
+            · exact shift_holdersCoverB_add0 hhl
+            · exact shift_holdersCoverB hnov hhl
+          · split
+            · split
+              · exact shift_holdersCoverB_add0 hhl
+              · exact shift_holdersCoverB hnov hhl
+            · split
+              · exact shift_holdersCoverB hnov hhl
+              · cases hex : node.expression with
+                | var i =>
+                  rw [hex] at hun
+                  simp only [freeSlotsNotIn, Nat.not_lt_zero, decide_false, Bool.false_or,
+                    Bool.and_eq_true, decide_eq_true_eq, Bool.not_eq_true', Nat.sub_zero] at hun
+                  simp only [hun.1, hun.2, Bool.false_eq_true, ↓reduceIte]
+                  exact shift_holdersCoverB hnov hhl
+                | _ => exact shift_holdersCoverB hnov hhl
+      · split
+        · exact shift_holdersCoverB_add0 hhl
+        · exact shift_holdersCoverB hnov hhl
+    by_cases hun : freeSlotsNotIn c.context.length 0 pre.holders node.expression = true
+    · exact hhl_of_unreach hun
+    · have hunF : freeSlotsNotIn c.context.length 0 pre.holders node.expression = false := Bool.eq_false_iff.mpr hun
+      have hunF' : freeSlotsNotIn c.context.length 0 (conf.at l).holders node.expression = false := hunF
+      simp only [hunF', Bool.false_or, Bool.or_eq_true, Bool.and_eq_true] at hstepOk
+      rcases hstepOk with (⟨hna, hsc⟩ | hwr) | hnplc
+      · have hinsp : Purity.inspectTerm node.expression = true := noAllocInspect_inspectTerm hna
+        have hna_inst : noAllocInspect (instantiate 0 ρ node.expression) = true :=
+          noAllocInspect_instantiate_vals (d := 0) hna (by simpa using hsc) hval_lt
+        have hcl' : ClosedOut s'.h Priv := noAllocInspect_steps hsteps hna_inst (heapVals_of_indexed s) hcl
+        refine ⟨hcl', ?_⟩
+        dsimp only [postN, nodePostN, nodePostNCore]
+        have hnoFao : isFreshArrObjTerm c.context.length pre.ownedSpines node.expression = false := by
+          cases hex : node.expression <;> rw [hex] at hna <;> simp [isFreshArrObjTerm, noAllocInspect, isVal] at hna ⊢
+          case letE a b => cases a <;> simp [noAllocInspect, isVal] at hna ⊢
+        have hnoFo : isFreshObjectTerm node.expression = false := by
+          cases hex : node.expression <;> rw [hex] at hna <;> simp [isFreshObjectTerm, noAllocInspect, isVal] at hna ⊢
+        have hnoAl : isArrLitTerm node.expression = false := by
+          cases hex : node.expression <;> rw [hex] at hna <;> simp [isArrLitTerm, noAllocInspect, isVal] at hna ⊢
+        simp only [hinsp, hsc, Bool.and_self, ↓reduceIte, hnoFao, hnoFo, hnoAl,
+          Bool.and_false, Bool.false_and, Bool.false_eq_true, hfpF, Bool.not_false, Bool.true_and, hunF]
+        by_cases hnu : (isNullishTerm node.expression && conf.allocPriv.contains l) = true
+        · simp only [hnu, ↓reduceIte]
+          have hv_nu : v = .nul ∨ v = .undef := by
+            simp only [Bool.and_eq_true] at hnu
+            cases hex : node.expression <;> rw [hex] at hnu hsteps <;> simp [isNullishTerm] at hnu
+            · exact .inl (PromiseCalls.steps_value rfl hsteps)
+            · exact .inr (PromiseCalls.steps_value rfl hsteps)
+          have hni : Inert allC v := by rcases hv_nu with rfl | rfl <;> exact ⟨fun a => by cases a <;> rfl, rfl⟩
+          exact shift_holdersCoverB (NoPriv.of_inert hni) hhl
+        · simp only [hnu, Bool.false_eq_true, ↓reduceIte]
+          cases hex : node.expression with
+          | var i =>
+            rw [hex] at hsc hsteps
+            have hilt : i < c.context.length := by simpa [ProgramCertificates.checkScope] using hsc
+            simp only [hilt, ↓reduceIte]
+            by_cases hi : pre.holders.contains i = true
+            · simp only [hi, ↓reduceIte]; exact shift_holdersCoverB_add0 hhl
+            · simp only [hi, Bool.false_eq_true, ↓reduceIte]
+              have hveq : v = ρ i := PromiseCalls.steps_value (hval_lt i hilt) (by simpa [instantiate] using hsteps)
+              subst hveq
+              exact shift_holdersCoverB (hhl i hilt (fun hm => hi (List.contains_iff_mem.mpr hm))) hhl
+          | _ =>
+            by_cases hin : inertTy G c.type = true
+            · simp only [hin, ↓reduceIte]
+              exact shift_holdersCoverB (NoPriv.of_inert (inertTy_sound hin (he'.2 0 c.type rfl))) hhl
+            · simp only [hin, Bool.false_eq_true, ↓reduceIte]
+              exact shift_holdersCoverB_add0 hhl
+      · cases hex : node.expression <;> rw [hex] at hwr <;> try cases hwr
+        rename_i f a b
+        cases a <;> try cases hwr
+        rename_i x
+        cases b <;> try cases hwr
+        rename_i y
+        simp only [Bool.and_eq_true, bne_iff_ne, decide_eq_true_eq, Bool.not_eq_true'] at hwr
+        obtain ⟨⟨⟨hfne, hxlt⟩, hylt⟩, hynh⟩ := hwr
+        rw [hex] at hsteps; simp only [instantiate, Nat.not_lt_zero, ↓reduceIte, Nat.sub_zero] at hsteps
+        have hnoy : NoPriv Priv (ρ y) := hhl y hylt (fun hm => by rw [List.contains_iff_mem.mpr hm] at hynh; cases hynh)
+        obtain ⟨_, hcl', -, -⟩ := steps_writeAt_val_confined (hval_lt x hxlt) (hval_lt y hylt) hval hfne (hρ_ok x) hcl (.inl hnoy) hsteps
+        have hvnul : v = .nul := by
+          have hvx := hval_lt x hxlt; have hvy := hval_lt y hylt
+          generalize hh' : s'.h = h' at hsteps
+          generalize hx' : ρ x = rx at hsteps hvx
+          generalize hy' : ρ y = ry at hsteps hvy
+          cases hsteps with
+          | refl => simp [isVal] at hval
+          | next hs hr =>
+            cases hs with
+            | writeC1 hs' => exact absurd hs' (value_no_step hvx)
+            | writeC2 _ hs' => exact absurd hs' (value_no_step hvy)
+            | writeField _ _ _ =>
+              cases hr with
+              | refl => rfl
+              | next hs2 _ => exact absurd hs2 (value_no_step (by rfl : isVal .nul = true))
+        subst hvnul
+        refine ⟨hcl', ?_⟩
+        dsimp only [postN, nodePostN, nodePostNCore]
+        have hinspF : Purity.inspectTerm (.writeAt f (.var x) (.var y)) = false := rfl
+        have hcwF : isConfArrElemWrite c.context.length pre (.writeAt f (.var x) (.var y)) = false := rfl
+        have hfbne : (f != arraySpineKey) = true := bne_iff_ne.mpr hfne
+        have hynh' : pre.holders.contains y = false := hynh
+        simp only [hex, hinspF, Bool.false_and, Bool.false_eq_true, ↓reduceIte,
+          show freeSlotsNotIn c.context.length 0 pre.holders (.writeAt f (.var x) (.var y)) = false from by
+            rw [← hex]; cases hf0 : freeSlotsNotIn c.context.length 0 pre.holders node.expression <;> simp_all,
+          hcwF, Bool.and_false, hfbne, hxlt, hylt, decide_true, hynh', Bool.not_false, Bool.true_or, Bool.and_self]
+        exact shift_holdersCoverB (NoPriv.of_inert inert_nul) hhl
+      · have hcl' := noPrivLeakCall_sound hnplc hcodes hsums he hkS hlt hcl hhl hval href hsteps hkn
+        refine ⟨hcl', ?_⟩
+        have hinv : ∃ fn r args, node.expression = .invoke (.var fn) r args := by
+          unfold noPrivLeakCall at hnplc
+          cases hex : node.expression <;> rw [hex] at hnplc <;> try cases hnplc
+          rename_i fn r args
+          cases fn <;> try cases hnplc
+          exact ⟨_, r, args, rfl⟩
+        obtain ⟨fn, r, args, hex⟩ := hinv
+        dsimp only [postN, nodePostN, nodePostNCore]
+        have hinspF : Purity.inspectTerm (.invoke (.var fn) r args) = false := rfl
+        have hcwF : isConfArrElemWrite c.context.length pre (.invoke (.var fn) r args) = false := rfl
+        simp only [hex, hinspF, Bool.false_and, Bool.false_eq_true, ↓reduceIte,
+          show freeSlotsNotIn c.context.length 0 pre.holders (.invoke (.var fn) r args) = false from by
+            rw [← hex]; cases hf0 : freeSlotsNotIn c.context.length 0 pre.holders node.expression <;> simp_all,
+          hcwF, Bool.and_false, hfpF, Bool.not_false,
+          show noPrivLeakCall G images codes sums c node stepK deriv pre = true from hnplc, Bool.and_self]
+        split
+        · by_cases hin : inertTy G c.type = true
+          · simp only [hin, ↓reduceIte]
+            exact shift_holdersCoverB (NoPriv.of_inert (inertTy_sound hin (he'.2 0 c.type rfl))) hhl
+          · simp only [hin, Bool.false_eq_true, ↓reduceIte]
+            exact shift_holdersCoverB_add0 hhl
+        · by_cases hin : inertTy G c.type = true
+          · simp only [hin, ↓reduceIte]
+            exact shift_holdersCoverB (NoPriv.of_inert (inertTy_sound hin (he'.2 0 c.type rfl))) hhl
+          · simp only [hin, Bool.false_eq_true, ↓reduceIte]
+            exact shift_holdersCoverB_add0 hhl
+
+theorem checkNode_sound_noPrivLeak_handler {G : NormalGraph ι} {images : InstanceImageCheck G}
+    {codes : CodeEntry ι → Bool} {sums : List (ReadSummary ι)} {claims : List (PointClaim ι)}
+    {conf : Table} {l : Nat} {node : Node} {c : PointClaim ι} {stepK : HeapKnowledge.Knowledge}
+    {deriv : Option (ProgramCertificates.Evidence ι)} {extraSpec : Option CallEffects.EffectSpec}
+    {extraConf : Bool} {effect : Option (HeapExpressionRules.StepEvidence ι)}
+    {t : Target} {ρ : Env} {h' : Heap} {Priv : Nat → Prop}
+    (hchk : checkNode G images codes sums claims conf l node c stepK deriv extraSpec extraConf effect = true)
+    (hnpl_on : conf.noPrivLeakParams.isSome = true)
+    (hh : node.handler = some t) :
+    NoPrivLeakAt conf (fun lbl => ((claims[lbl]?).map (·.context.length)).getD 0) t.label ρ h' Priv := by
+  simp only [checkNode, hh, Bool.and_eq_true] at hchk
+  obtain ⟨⟨⟨⟨⟨⟨_, _⟩, _⟩, _⟩, _⟩, _⟩, ⟨⟨hthrowOk, _⟩, hnplOk⟩⟩ := hchk
+  intro hnot
+  by_cases htl : conf.throwOnly.contains l = true
+  · simp only [htl, Bool.not_true, Bool.false_or, Bool.and_eq_true, List.contains_iff_mem] at hthrowOk
+    exact absurd hthrowOk.2 hnot
+  · have htlF : conf.throwOnly.contains l = false := Bool.eq_false_iff.mpr htl
+    simp only [hnpl_on, Bool.not_true, Bool.false_or, htlF, Bool.and_eq_true,
+      List.contains_iff_mem] at hnplOk
+    exact absurd hnplOk.2.2 hnot
 
 
 end Check

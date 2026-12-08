@@ -150,7 +150,8 @@ theorem ordinary_requestSafe {f : FilePlans} {r : Req f}
           (Verification.TolerantFrames.Target.preservesPublicOf c'.confinement)
           (Verification.TolerantFrames.Target.modConfinedOf c'.confinement)
           (Verification.TolerantFrames.Target.modCellsOf c'.confinement)
-          (Verification.TolerantFrames.Target.modClosureOf c'.confinement) := by
+          (Verification.TolerantFrames.Target.modClosureOf c'.confinement)
+          (Verification.TolerantFrames.Target.noPrivLeakOf c'.confinement) := by
       intro c' after' a_fc' hfc' hm' hacc' hs' hreg'
       have hsums' := summaries_of_checked htypes hs'
       have hsub' : ∀ s ∈ a_fc'.summaries.toList, s ∈ after'.summaries.toList := by
@@ -185,22 +186,50 @@ theorem ordinary_requestSafe {f : FilePlans} {r : Req f}
     have hprimary : ∃ (bound : Option RunBound)
         (regional : Option (Footprints.Closed × List Footprints.ArgumentSpineRegion × Bool))
         (es : Option (CallEffects.EffectSpec × Bool × Bool × Bool × Bool × EffectSpecCheck.ConfinedEntry))
-        (pub : Option (List Nat)) (pp : Option (Nat × Bool)) (mc : List Nat) (mcells : List Nat) (mclos : List Nat),
+        (pub : Option (List Nat)) (pp : Option (Nat × Bool)) (mc : List Nat) (mcells : List Nat) (mclos : List Nat) (npl : Option Nat),
         (pub = none ∨ pub = r.publicEntry) ∧
         (∀ i ∈ mclos, i ∈ r.confinedEntry.modClosure) ∧
         ((r.preservesPublic = true ∨ r.preservesPublicHeap = true) →
           pp = preservesPublicTarget r ∧ (∀ i ∈ mc, i ∈ r.confinedEntry.modOwned) ∧
           (∀ i ∈ mcells, i ∈ r.confinedEntry.modCells)) ∧
+        (r.noPrivLeak = true → npl = some (r.inputs.length - r.siblings.length)) ∧
+        ((r.freshRegion = true ∨ r.freshObj = true ∨ r.freshArrFields = true) →
+          ∃ sp ot ce, es = some (sp, ot, r.freshRegion, r.freshObj, r.freshArrFields, ce) ∧
+            (∀ {n} {W : WorldT n} {h ρ}, r.confinedEntry.HoldsAlways h W ρ → ce.HoldsAlways h W ρ)) ∧
         GraphGuarantee (StoreView.graph f.F.store) (fun _ => True) r.program
-          r.start r.goal r.inputs r.entrySeparation r.entryIndices r.assertions bound r.ensures regional es pub pp mc mcells mclos := by
+          r.start r.goal r.inputs r.entrySeparation r.entryIndices r.assertions bound r.ensures regional es pub pp mc mcells mclos npl := by
+      have hfresh_of_sg : ∀ {es' : Option (CallEffects.EffectSpec × Bool × Bool × Bool × Bool × EffectSpecCheck.ConfinedEntry)},
+          es' = specGoalOf r →
+          (r.freshRegion = true ∨ r.freshObj = true ∨ r.freshArrFields = true) →
+          ∃ sp ot ce, es' = some (sp, ot, r.freshRegion, r.freshObj, r.freshArrFields, ce) ∧
+            (∀ {n} {W : WorldT n} {h ρ}, r.confinedEntry.HoldsAlways h W ρ → ce.HoldsAlways h W ρ) := by
+        intro es' heq hfr
+        cases hsp : r.effectSpec with
+        | some p =>
+          obtain ⟨sp, ot⟩ := p
+          exact ⟨sp, ot, r.confinedEntry, by rw [heq]; simp [specGoalOf, hsp], fun h => h⟩
+        | none =>
+          have hb : (r.freshRegion || r.freshObj || r.freshArrFields) = true := by
+            rcases hfr with h | h | h <;> simp [h]
+          exact ⟨{ entries := [], dflt := .any }, false, r.confinedEntry, by rw [heq]; simp [specGoalOf, hsp, hb], fun h => h⟩
       cases hnpm with
-      | direct c after a_fc _ hfc hm _ hreg _ hacc hs => exact ⟨_, _, _, _, _, _, _, _, hm.2.2.2.2.2.2.2.2.2.2.2.2.1, hm.2.2.2.2.2.2.2.2.2.2.2.2.2.1, hm.2.2.2.2.2.2.2.2.2.2.2.2.2.2, guarantee c after a_fc hfc hm hacc hs (stated c hreg)⟩
-      | fallback c₁ a₂ a_fc _ _ hfc hm _ hreg _ hacc hs _ => exact ⟨_, _, _, _, _, _, _, _, hm.2.2.2.2.2.2.2.2.2.2.2.2.1, hm.2.2.2.2.2.2.2.2.2.2.2.2.2.1, hm.2.2.2.2.2.2.2.2.2.2.2.2.2.2, guarantee c₁ a₂ a_fc hfc hm hacc hs (fallbackRegions c₁ hreg)⟩
-      | regionalSpec _ _ c after a_fc _ _ _ _ _ _ _ _ _ hfc hm _ hreg _ hacc hs =>
-        exact ⟨_, _, _, _, _, _, _, _, hm.2.2.2.2.2.2.2.2.2.2.2.2.1, hm.2.2.2.2.2.2.2.2.2.2.2.2.2.1, hm.2.2.2.2.2.2.2.2.2.2.2.2.2.2, guarantee c after a_fc hfc hm hacc hs (noRegions c hreg)⟩
-      | closedSpec c after a_fc _ _ _ _ _ hfc hm _ hreg _ hacc hs =>
-        exact ⟨_, _, _, _, _, _, _, _, hm.2.2.2.2.2.2.2.2.2.2.2.2.1, hm.2.2.2.2.2.2.2.2.2.2.2.2.2.1, hm.2.2.2.2.2.2.2.2.2.2.2.2.2.2, guarantee c after a_fc hfc hm hacc hs (noRegions c hreg)⟩
-    obtain ⟨bound, regional, es, pub, pp, mc, mcells, mclos, hpubSub, hmclosSub, hppSub, g⟩ := hprimary
+      | direct c after a_fc _ hfc hm _ hreg hsp hacc hs =>
+        exact ⟨_, _, _, _, _, _, _, _, _, hm.2.2.2.2.2.2.2.2.2.2.2.2.1, hm.2.2.2.2.2.2.2.2.2.2.2.2.2.1,
+          hm.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1, hm.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2, hfresh_of_sg hsp, guarantee c after a_fc hfc hm hacc hs (stated c hreg)⟩
+      | fallback c₁ a₂ a_fc _ _ hfc hm _ hreg hsp hacc hs _ =>
+        exact ⟨_, _, _, _, _, _, _, _, _, hm.2.2.2.2.2.2.2.2.2.2.2.2.1, hm.2.2.2.2.2.2.2.2.2.2.2.2.2.1,
+          hm.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1, hm.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2, hfresh_of_sg hsp, guarantee c₁ a₂ a_fc hfc hm hacc hs (fallbackRegions c₁ hreg)⟩
+      | regionalSpec _ _ c after a_fc _ _ _ hfrReg hfrObj hfrAF _ _ _ hfc hm _ hreg _ hacc hs =>
+        exact ⟨_, _, _, _, _, _, _, _, _, hm.2.2.2.2.2.2.2.2.2.2.2.2.1, hm.2.2.2.2.2.2.2.2.2.2.2.2.2.1,
+          hm.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1, hm.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2,
+          (fun hor => by rcases hor with h | h | h <;> simp [hfrReg, hfrObj, hfrAF] at h),
+          guarantee c after a_fc hfc hm hacc hs (noRegions c hreg)⟩
+      | closedSpec c after a_fc _ _ _ _ _ hfc hm _ hreg hsp hacc hs =>
+        exact ⟨_, _, _, _, _, _, _, _, _, hm.2.2.2.2.2.2.2.2.2.2.2.2.1, hm.2.2.2.2.2.2.2.2.2.2.2.2.2.1,
+          hm.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1, hm.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2,
+          (fun _ => ⟨_, _, {}, hsp, fun _ => EffectSpecCheck.ConfinedEntry.holdsAlways_empty _ _ _⟩),
+          guarantee c after a_fc hfc hm hacc hs (noRegions c hreg)⟩
+    obtain ⟨bound, regional, es, pub, pp, mc, mcells, mclos, npl, hpubSub, hmclosSub, hppSub, hnplSub, hfreshSub, g⟩ := hprimary
     have hmcOf : ∀ {η n W h L d},
         EntryHolds (reassign (RequestJson.graph r.toRequest) η) r.inputs r.entrySeparation r.entryIndices (envOf L d) n W h →
         r.confinedEntry.Holds h W (envOf L d) → RootsOk W (envOf L d) →
@@ -241,25 +270,42 @@ theorem ordinary_requestSafe {f : FilePlans} {r : Req f}
           fun i hi {_} hk' W' h' hw' hok' => (hce.2 hk' W' h' hw' hok').2.2.2.2.2 i (hmcellsSub i hi)
         have hmclos : ∀ i ∈ mclos, ModuleOwnership.ConfinedClosure h.length W (envOf L d i) :=
           fun i hi => hce.1.2.2.2.2.1 i (hmclosSub i hi)
+        have hpf_of : ∀ {kV} {V : WorldT kV} {h' : Heap} {v : Val},
+            (∀ sp ot fr fo faf ce, es = some (sp, ot, fr, fo, faf, ce) → ce.HoldsAlways h W (envOf L d) →
+              (fr = true → ModuleOwnership.PlainFreshRegionAt V h.length h' v) ∧
+              (fo = true → ModuleOwnership.PlainFreshObjectAt V h.length v) ∧
+              (faf = true → ModuleOwnership.PlainFreshArrFieldsAt V h.length h' v)) →
+            (r.freshRegion = true → ModuleOwnership.PlainFreshRegionAt V h.length h' v) ∧
+            (r.freshObj = true → ModuleOwnership.PlainFreshObjectAt V h.length v) ∧
+            (r.freshArrFields = true → ModuleOwnership.PlainFreshArrFieldsAt V h.length h' v) := fun hpf =>
+          ⟨fun hfr => let ⟨sp, ot, ce, hes, hce'⟩ := hfreshSub (.inl hfr); (hpf sp ot _ _ _ ce hes (hce' hce)).1 hfr,
+           fun hfo => let ⟨sp, ot, ce, hes, hce'⟩ := hfreshSub (.inr (.inl hfo)); (hpf sp ot _ _ _ ce hes (hce' hce)).2.1 hfo,
+           fun hfaf => let ⟨sp, ot, ce, hes, hce'⟩ := hfreshSub (.inr (.inr hfaf)); (hpf sp ot _ _ _ ce hes (hce' hce)).2.2 hfaf⟩
         cases hpph : r.preservesPublicHeap with
         | true =>
           have hrunPub := g.preservesPub 0 r.preservesPublic (by simpa [preservesPublicTarget, hpph] using hppEq) _ _ (program_nodes r.program)
             η trivial n W h L d r.comp he (ModuleOwnership.PublicEntryHolds.of_sub hpubSub hpub) hmc hmcCells hmclos (gotoOf_refsOk g.source href)
           exact HeapObservations.SafePostExcV.weaken
-            (fun _ _ _ _ hq =>
+            (fun _ _ _ _ ⟨hq, hpf⟩ =>
               ⟨fun hpp Cl₀ hcl₀ _ => let ⟨Cl', hs, hc, hd⟩ := hq Cl₀ hcl₀ (fun _ hi => by omega); ⟨Cl', hs, hc, hd hpp⟩,
                fun _ => ⟨fun Cl₀ hcl₀ => let ⟨Cl', hs, hc, _⟩ := hq Cl₀ hcl₀ (fun _ hi => by omega); ⟨Cl', hs, hc⟩,
-                 fun hpp => let ⟨Cl', _, hc, hd⟩ := hq (fun _ => False) ⟨fun _ h => False.elim h, fun _ h => False.elim h, fun _ h => False.elim h⟩ (fun _ hi => by omega); ⟨Cl', hc, hd hpp⟩⟩⟩)
+                 fun hpp => let ⟨Cl', _, hc, hd⟩ := hq (fun _ => False) ⟨fun _ h => False.elim h, fun _ h => False.elim h, fun _ h => False.elim h⟩ (fun _ hi => by omega); ⟨Cl', hc, hd hpp⟩⟩,
+               hpf_of hpf⟩)
             (fun _ _ _ _ h => h) hrunPub
         | false =>
           have hpp : r.preservesPublic = true := by rcases hor with h | h; exact h; rw [hpph] at h; cases h
           have hrunPub := g.preservesPub (r.inputs.length - r.siblings.length) true (by simpa [preservesPublicTarget, hpph, hpp] using hppEq) _ _ (program_nodes r.program)
             η trivial n W h L d r.comp he (ModuleOwnership.PublicEntryHolds.of_sub hpubSub hpub) hmc hmcCells hmclos (gotoOf_refsOk g.source href)
           exact HeapObservations.SafePostExcV.weaken
-            (fun _ _ _ _ hq =>
+            (fun _ _ _ _ ⟨hq, hpf⟩ =>
               ⟨fun _ Cl₀ hcl₀ hargs => let ⟨Cl', hs, hc, hd⟩ := hq Cl₀ hcl₀ hargs; ⟨Cl', hs, hc, hd rfl⟩,
-               fun h => by cases h⟩)
-            (fun _ _ _ _ h => h) hrunPub⟩
+               (fun h => by cases h),
+               hpf_of hpf⟩)
+            (fun _ _ _ _ h => h) hrunPub,
+      fun hnpl η n W h L d he hpub hce href =>
+        g.noPrivLeak (r.inputs.length - r.siblings.length) (hnplSub hnpl) _ _ (program_nodes r.program)
+          η trivial n W h L d r.comp he (ModuleOwnership.PublicEntryHolds.of_sub hpubSub hpub)
+          (fun i hi => hce.1.2.2.2.2.1 i (hmclosSub i hi)) (gotoOf_refsOk g.source href)⟩
     · intro heffect η n W h L d he hpub hmcl href hvalues hd
       cases hnpm with
       | direct c after a_fc _ hfc hm hb hreg _ hacc hs =>
@@ -281,9 +327,11 @@ theorem ordinary_requestSafe {f : FilePlans} {r : Req f}
           (ModuleOwnership.PublicEntryHolds.of_sub hm.2.2.2.2.2.2.2.2.2.2.2.2.1 hpub)
           (EffectSpecCheck.ConfinedEntry.holdsAlways_empty h W (envOf L d))
           (fun i hi => hmcl i (hm.2.2.2.2.2.2.2.2.2.2.2.2.2.1 i hi)) (gotoOf_refsOk g'.source href)
-        refine HeapObservations.SafePostExc.weaken (fun h' _ hq => ?_) (fun h' hq hot => ?_) hsd
+        refine HeapObservations.SafePostExc.weaken (fun h' _ hq => ?_) (fun h' hq hot => ?_)
+          (HeapObservations.SafePostExcV.iff_lift.mp
+            (HeapObservations.SafePostExcV.weaken (fun _ _ _ _ hq => hq.1) (fun _ _ _ _ hq => hq) hsd))
         · exact ⟨Footprints.Closed.holds_iff.mpr (Footprints.Closed.post_iff.mp
-            ((CallEffects.EffectSpec.holds_base_keep_iff r.footprint.fp (CallEffects.WorldPreds.ofWorld W) (envOf L d) h h').mp hq.1)),
+            ((CallEffects.EffectSpec.holds_base_keep_iff r.footprint.fp (CallEffects.WorldPreds.ofWorld W) (envOf L d) h h').mp hq)),
             fun hf => by rw [hfr] at hf; cases hf⟩
         · exact Footprints.Closed.holds_iff.mpr (Footprints.Closed.post_iff.mp
             ((CallEffects.EffectSpec.holds_base_keep_iff r.footprint.fp (CallEffects.WorldPreds.ofWorld W) (envOf L d) h h').mp (hq hot)))
@@ -311,9 +359,11 @@ theorem ordinary_requestSafe {f : FilePlans} {r : Req f}
           (ModuleOwnership.PublicEntryHolds.of_sub hm.2.2.2.2.2.2.2.2.2.2.2.2.1 hpub)
           (EffectSpecCheck.ConfinedEntry.holdsAlways_empty h W (envOf L d))
           (fun i hi => hmcl i (hm.2.2.2.2.2.2.2.2.2.2.2.2.2.1 i hi)) (gotoOf_refsOk g'.source href)
-        refine HeapObservations.SafePostExc.weaken (fun h' _ hq => ?_) (fun h' hq hot => ?_) hsd
+        refine HeapObservations.SafePostExc.weaken (fun h' _ hq => ?_) (fun h' hq hot => ?_)
+          (HeapObservations.SafePostExcV.iff_lift.mp
+            (HeapObservations.SafePostExcV.weaken (fun _ _ _ _ hq => hq.1) (fun _ _ _ _ hq => hq) hsd))
         · exact Footprints.ArgumentSpineRegionsWithin.iff_post.mpr
-            ((CallEffects.EffectSpec.holds_base_keep_iff _ (CallEffects.WorldPreds.ofWorld W) (envOf L d) h h').mp hq.1)
+            ((CallEffects.EffectSpec.holds_base_keep_iff _ (CallEffects.WorldPreds.ofWorld W) (envOf L d) h h').mp hq)
         · exact Footprints.ArgumentSpineRegionsWithin.iff_post.mpr
             ((CallEffects.EffectSpec.holds_base_keep_iff _ (CallEffects.WorldPreds.ofWorld W) (envOf L d) h h').mp (hq hot))
       | closedSpec _ _ _ _ hregNone _ _ _ _ _ _ _ _ _ _ =>
@@ -321,7 +371,7 @@ theorem ordinary_requestSafe {f : FilePlans} {r : Req f}
     · intro ci q hci η n W h ρ he hρ l k hk j h' ρ' hj hreach
       have hmem : (q, ci) ∈ r.codes.zipIdx := List.mk_mem_zipIdx_iff_getElem?.mpr hci
       rcases hcov (q, ci) hmem with hacc_c | ⟨hreq_nil, _⟩
-      · obtain ⟨_, _, _, hcg⟩ := hcodeG (q, ci) hacc_c
+      · obtain ⟨_, _, _, _, hcg⟩ := hcodeG (q, ci) hacc_c
         exact hcg.asserted η trivial n W h ρ he trivial (fun _ hi => by cases hi)
           (program_source_refsOk hcg.source W) hρ l k hk j h' ρ' hj hreach
       · simp only [hreq_nil] at hk; cases hk
@@ -333,13 +383,13 @@ theorem ordinary_requestSafe {f : FilePlans} {r : Req f}
             ce.HoldsAlways h W (envOf L d) →
             (∀ i ∈ r.confinedEntry.modClosure, ModuleOwnership.ConfinedClosure h.length W (envOf L d i)) →
             RootsOk W (envOf L d) →
-            HeapObservations.SafePostExc (excOf (reassign (RequestJson.graph r.toRequest) η))
+            HeapObservations.SafePostExcV (excOf (reassign (RequestJson.graph r.toRequest) η))
               (GoalHolds (reassign (RequestJson.graph r.toRequest) η) r.goal (r.goal.argument (envOf L d)))
-              (fun h' v => sp.Holds (CallEffects.WorldPreds.ofWorld W) (envOf L d) h h' ∧
-                (fr = true → Footprints.FreshRegionAt h.length h' v) ∧
-                (fo = true → Footprints.FreshObjectAt h.length v) ∧
-                (faf = true → Footprints.FreshArrFieldsAt h.length h' v))
-              (fun h' => ot = true → sp.Holds (CallEffects.WorldPreds.ofWorld W) (envOf L d) h h')
+              (fun _ V h' v => sp.Holds (CallEffects.WorldPreds.ofWorld W) (envOf L d) h h' ∧
+                (fr = true → ModuleOwnership.PlainFreshRegionAt V h.length h' v) ∧
+                (fo = true → ModuleOwnership.PlainFreshObjectAt V h.length v) ∧
+                (faf = true → ModuleOwnership.PlainFreshArrFieldsAt V h.length h' v))
+              (fun _ _ h' _ => ot = true → sp.Holds (CallEffects.WorldPreds.ofWorld W) (envOf L d) h h')
               n W h (gotoOf r.program r.start L d r.comp) := by
         intro sp ot fr fo faf ce hsg η n W h L d he hpub hce hmcl href
         cases hnpm with
@@ -367,51 +417,28 @@ theorem ordinary_requestSafe {f : FilePlans} {r : Req f}
               (ModuleOwnership.PublicEntryHolds.of_sub hm.2.2.2.2.2.2.2.2.2.2.2.2.1 hpub)
               (EffectSpecCheck.ConfinedEntry.holdsAlways_empty h W (envOf L d))
               (fun i hi => hmcl i (hm.2.2.2.2.2.2.2.2.2.2.2.2.2.1 i hi)) (gotoOf_refsOk g'.source href)
-            refine HeapObservations.SafePostExc.weaken (fun h' _ hq => ?_) (fun _ _ hot => by cases hot) hsd
+            refine HeapObservations.SafePostExcV.weaken (fun _ _ h' _ hq => ?_) (fun _ _ _ _ _ hf => by cases hf) hsd
             refine ⟨⟨hq.1.1, fun l v hv => ?_⟩, hq.2.1, hq.2.2.1, hq.2.2.2⟩
             have hlt : l < h'.length := Nat.lt_of_lt_of_le (List.getElem?_eq_some_iff.mp hv).1 hq.1.1
             exact ⟨h'[l]'hlt, List.getElem?_eq_getElem hlt, by simp [CallEffects.EffectSpec.bnd, CallEffects.EffectSpec.cov, Footprints.Change.Holds]⟩
           · cases hsg
       refine ⟨fun sp ot hsp η n W h L d he hpub hce href => ?_,
-              fun hfr η n W h L d he hpub hce href => ?_,
-              fun hfo η n W h L d he hpub hce href => ?_,
-              fun hfaf η n W h L d he hpub hce href => ?_⟩
+              fun hor η n W h L d he hpub hce href => ?_⟩
       · have hsg : specGoalOf r = some (sp, ot, r.freshRegion, r.freshObj, r.freshArrFields, r.confinedEntry) := by simp [specGoalOf, hsp]
-        exact HeapObservations.SafePostExc.weaken (fun _ _ hq => hq.1) (fun _ h => h)
-          (hspecRun sp ot r.freshRegion r.freshObj r.freshArrFields r.confinedEntry hsg η n W h L d he hpub hce hce.1.2.2.2.2.1 href)
+        exact hspecRun sp ot r.freshRegion r.freshObj r.freshArrFields r.confinedEntry hsg η n W h L d he hpub hce hce.1.2.2.2.2.1 href
       · cases hsp : r.effectSpec with
         | some p =>
           obtain ⟨sp, ot⟩ := p
-          have hsg : specGoalOf r = some (sp, ot, true, r.freshObj, r.freshArrFields, r.confinedEntry) := by simp [specGoalOf, hsp, hfr]
-          exact HeapObservations.SafePostExc.weaken (fun _ _ hq => hq.2.1 rfl) (fun _ _ => trivial)
-            (hspecRun sp ot true r.freshObj r.freshArrFields r.confinedEntry hsg η n W h L d he hpub hce hce.1.2.2.2.2.1 href)
+          have hsg : specGoalOf r = some (sp, ot, r.freshRegion, r.freshObj, r.freshArrFields, r.confinedEntry) := by simp [specGoalOf, hsp]
+          exact HeapObservations.SafePostExcV.weaken (fun _ _ _ _ hq => hq.2) (fun _ _ _ _ _ => trivial)
+            (hspecRun sp ot r.freshRegion r.freshObj r.freshArrFields r.confinedEntry hsg η n W h L d he hpub hce hce.1.2.2.2.2.1 href)
         | none =>
-          have hsg : specGoalOf r = some ({ entries := [], dflt := .any }, false, true, r.freshObj, r.freshArrFields, r.confinedEntry) := by
-            simp [specGoalOf, hsp, hfr]
-          exact HeapObservations.SafePostExc.weaken (fun _ _ hq => hq.2.1 rfl) (fun _ _ => trivial)
-            (hspecRun { entries := [], dflt := .any } false true r.freshObj r.freshArrFields r.confinedEntry hsg η n W h L d he hpub hce hce.1.2.2.2.2.1 href)
-      · cases hsp : r.effectSpec with
-        | some p =>
-          obtain ⟨sp, ot⟩ := p
-          have hsg : specGoalOf r = some (sp, ot, r.freshRegion, true, r.freshArrFields, r.confinedEntry) := by simp [specGoalOf, hsp, hfo]
-          exact HeapObservations.SafePostExc.weaken (fun _ _ hq => hq.2.2.1 rfl) (fun _ _ => trivial)
-            (hspecRun sp ot r.freshRegion true r.freshArrFields r.confinedEntry hsg η n W h L d he hpub hce hce.1.2.2.2.2.1 href)
-        | none =>
-          have hsg : specGoalOf r = some ({ entries := [], dflt := .any }, false, r.freshRegion, true, r.freshArrFields, r.confinedEntry) := by
-            simp [specGoalOf, hsp, hfo]
-          exact HeapObservations.SafePostExc.weaken (fun _ _ hq => hq.2.2.1 rfl) (fun _ _ => trivial)
-            (hspecRun { entries := [], dflt := .any } false r.freshRegion true r.freshArrFields r.confinedEntry hsg η n W h L d he hpub hce hce.1.2.2.2.2.1 href)
-      · cases hsp : r.effectSpec with
-        | some p =>
-          obtain ⟨sp, ot⟩ := p
-          have hsg : specGoalOf r = some (sp, ot, r.freshRegion, r.freshObj, true, r.confinedEntry) := by simp [specGoalOf, hsp, hfaf]
-          exact HeapObservations.SafePostExc.weaken (fun _ _ hq => hq.2.2.2 rfl) (fun _ _ => trivial)
-            (hspecRun sp ot r.freshRegion r.freshObj true r.confinedEntry hsg η n W h L d he hpub hce hce.1.2.2.2.2.1 href)
-        | none =>
-          have hsg : specGoalOf r = some ({ entries := [], dflt := .any }, false, r.freshRegion, r.freshObj, true, r.confinedEntry) := by
-            simp [specGoalOf, hsp, hfaf]
-          exact HeapObservations.SafePostExc.weaken (fun _ _ hq => hq.2.2.2 rfl) (fun _ _ => trivial)
-            (hspecRun { entries := [], dflt := .any } false r.freshRegion r.freshObj true r.confinedEntry hsg η n W h L d he hpub hce hce.1.2.2.2.2.1 href)
+          have hb : (r.freshRegion || r.freshObj || r.freshArrFields) = true := by
+            rcases hor with h | h | h <;> simp [h]
+          have hsg : specGoalOf r = some ({ entries := [], dflt := .any }, false, r.freshRegion, r.freshObj, r.freshArrFields, r.confinedEntry) := by
+            simp [specGoalOf, hsp, hb]
+          exact HeapObservations.SafePostExcV.weaken (fun _ _ _ _ hq => hq.2) (fun _ _ _ _ _ => trivial)
+            (hspecRun { entries := [], dflt := .any } false r.freshRegion r.freshObj r.freshArrFields r.confinedEntry hsg η n W h L d he hpub hce hce.1.2.2.2.2.1 href)
   -- Dispatch `hmain` into polymorphic vs non-polymorphic cases.
   cases hmain with
   | direct c after a_fc hp hfc hm hb hreg hsp hacc hs =>
@@ -422,7 +449,7 @@ theorem ordinary_requestSafe {f : FilePlans} {r : Req f}
     exact hnonpoly_req (.regionalSpec Φ regions c after a_fc hp hr hfr hfrReg hfrObj hfrAF hspNone hfp hot hfc hm hb hc_reg hsp hacc hs)
   | closedSpec c after a_fc _ hp hr hfr hceEmpty hspNone hfc hm hb hc_reg hsp hacc hs =>
     exact hnonpoly_req (.closedSpec c after a_fc hp hr hfr hceEmpty hspNone hfc hm hb hc_reg hsp hacc hs)
-  | poly g conf c after a_pc hfp hot hfr hreg hppFalse hpphFalse hm hb hc_reg hpoly hconf hmatch hpcAcc hacc hs =>
+  | poly g conf c after a_pc hfp hot hfr hreg hppFalse hpphFalse hnplFalse hm hb hc_reg hpoly hconf hmatch hpcAcc hacc hs =>
     have hsums := summaries_of_checked htypes hs
     obtain ⟨hP, -, hst, hin, hgoal, has, hidx, hc_cd, hchk, hans, hens, hsep, hpubSub, _⟩ := hm
     have hsub_pc : ∀ s ∈ a_pc.summaries.toList, s ∈ after.summaries.toList := by
@@ -451,7 +478,7 @@ theorem ordinary_requestSafe {f : FilePlans} {r : Req f}
       intro ci q hci η n W h ρ he hρ l k hk j h' ρ' hj hreach
       have hmem : (q, ci) ∈ r.codes.zipIdx := List.mk_mem_zipIdx_iff_getElem?.mpr hci
       rcases hcov (q, ci) hmem with hacc_c | ⟨hreq_nil, _⟩
-      · obtain ⟨_, _, _, hcg⟩ := hcodeG (q, ci) hacc_c
+      · obtain ⟨_, _, _, _, hcg⟩ := hcodeG (q, ci) hacc_c
         exact hcg.asserted η trivial n W h ρ he trivial (fun _ hi => by cases hi)
           (program_source_refsOk hcg.source W) hρ l k hk j h' ρ' hj hreach
       · simp only [hreq_nil] at hk; cases hk
@@ -483,59 +510,30 @@ theorem ordinary_requestSafe {f : FilePlans} {r : Req f}
           fun _ η _ n W h ρ he hpub _ hρ =>
             hres.asserted η trivial n W h ρ (hGeq ▸ he) (ModuleOwnership.PublicEntryHolds.of_sub hpubSub' hpub) (fun _ hi => by cases hi)
               (program_source_refsOk hres.source W) hρ,
-          hcodeA, ?_, (fun pe hp => by rw [hrp] at hp; cases hp), fun h => by rcases h with h | h <;> simp [hppFalse, hpphFalse] at h⟩
+          hcodeA, ?_, (fun pe hp => by rw [hrp] at hp; cases hp),
+          (fun h => by rcases h with h | h <;> simp [hppFalse, hpphFalse] at h),
+          (fun h => by rw [hnplFalse] at h; cases h)⟩
         refine ⟨fun sp ot hsp' η n W h L d he hpub hce href => ?_,
-                fun hfr' η n W h L d he hpub hce href => ?_,
-                fun hfo' η n W h L d he hpub hce href => ?_,
-                fun hfaf' η n W h L d he hpub hce href => ?_⟩
+                fun hor η n W h L d he hpub hce href => ?_⟩
         · have hsg : specGoalOf r = some (sp, ot, r.freshRegion, r.freshObj, r.freshArrFields, r.confinedEntry) := by simp [specGoalOf, hsp']
-          exact HeapObservations.SafePostExc.weaken (fun _ _ hq => hq.1) (fun _ h => h)
-            (hres.specd sp ot r.freshRegion r.freshObj r.freshArrFields r.confinedEntry (hmatch.trans hsg) _ _ (program_nodes r.program)
-              η trivial n W h L d r.comp (hGeq ▸ he)
-              (ModuleOwnership.PublicEntryHolds.of_sub hpubSub' hpub) hce (fun _ hi => by cases hi) (gotoOf_refsOk hres.source href))
+          exact hres.specd sp ot r.freshRegion r.freshObj r.freshArrFields r.confinedEntry (hmatch.trans hsg) _ _ (program_nodes r.program)
+            η trivial n W h L d r.comp (hGeq ▸ he)
+            (ModuleOwnership.PublicEntryHolds.of_sub hpubSub' hpub) hce (fun _ hi => by cases hi) (gotoOf_refsOk hres.source href)
         · cases hsp' : r.effectSpec with
           | some p =>
             obtain ⟨sp, ot⟩ := p
-            have hsg : specGoalOf r = some (sp, ot, true, r.freshObj, r.freshArrFields, r.confinedEntry) := by simp [specGoalOf, hsp', hfr']
-            exact HeapObservations.SafePostExc.weaken (fun _ _ hq => hq.2.1 rfl) (fun _ _ => trivial)
-              (hres.specd sp ot true r.freshObj r.freshArrFields r.confinedEntry (hmatch.trans hsg) _ _ (program_nodes r.program)
+            have hsg : specGoalOf r = some (sp, ot, r.freshRegion, r.freshObj, r.freshArrFields, r.confinedEntry) := by simp [specGoalOf, hsp']
+            exact HeapObservations.SafePostExcV.weaken (fun _ _ _ _ hq => hq.2) (fun _ _ _ _ _ => trivial)
+              (hres.specd sp ot r.freshRegion r.freshObj r.freshArrFields r.confinedEntry (hmatch.trans hsg) _ _ (program_nodes r.program)
                 η trivial n W h L d r.comp (hGeq ▸ he)
                 (ModuleOwnership.PublicEntryHolds.of_sub hpubSub' hpub) hce (fun _ hi => by cases hi) (gotoOf_refsOk hres.source href))
           | none =>
-            have hsg : specGoalOf r = some ({ entries := [], dflt := .any }, false, true, r.freshObj, r.freshArrFields, r.confinedEntry) := by
-              simp [specGoalOf, hsp', hfr']
-            exact HeapObservations.SafePostExc.weaken (fun _ _ hq => hq.2.1 rfl) (fun _ _ => trivial)
-              (hres.specd { entries := [], dflt := .any } false true r.freshObj r.freshArrFields r.confinedEntry (hmatch.trans hsg) _ _
-                (program_nodes r.program) η trivial n W h L d r.comp (hGeq ▸ he)
-                (ModuleOwnership.PublicEntryHolds.of_sub hpubSub' hpub) hce (fun _ hi => by cases hi) (gotoOf_refsOk hres.source href))
-        · cases hsp' : r.effectSpec with
-          | some p =>
-            obtain ⟨sp, ot⟩ := p
-            have hsg : specGoalOf r = some (sp, ot, r.freshRegion, true, r.freshArrFields, r.confinedEntry) := by simp [specGoalOf, hsp', hfo']
-            exact HeapObservations.SafePostExc.weaken (fun _ _ hq => hq.2.2.1 rfl) (fun _ _ => trivial)
-              (hres.specd sp ot r.freshRegion true r.freshArrFields r.confinedEntry (hmatch.trans hsg) _ _ (program_nodes r.program)
-                η trivial n W h L d r.comp (hGeq ▸ he)
-                (ModuleOwnership.PublicEntryHolds.of_sub hpubSub' hpub) hce (fun _ hi => by cases hi) (gotoOf_refsOk hres.source href))
-          | none =>
-            have hsg : specGoalOf r = some ({ entries := [], dflt := .any }, false, r.freshRegion, true, r.freshArrFields, r.confinedEntry) := by
-              simp [specGoalOf, hsp', hfo']
-            exact HeapObservations.SafePostExc.weaken (fun _ _ hq => hq.2.2.1 rfl) (fun _ _ => trivial)
-              (hres.specd { entries := [], dflt := .any } false r.freshRegion true r.freshArrFields r.confinedEntry (hmatch.trans hsg) _ _
-                (program_nodes r.program) η trivial n W h L d r.comp (hGeq ▸ he)
-                (ModuleOwnership.PublicEntryHolds.of_sub hpubSub' hpub) hce (fun _ hi => by cases hi) (gotoOf_refsOk hres.source href))
-        · cases hsp' : r.effectSpec with
-          | some p =>
-            obtain ⟨sp, ot⟩ := p
-            have hsg : specGoalOf r = some (sp, ot, r.freshRegion, r.freshObj, true, r.confinedEntry) := by simp [specGoalOf, hsp', hfaf']
-            exact HeapObservations.SafePostExc.weaken (fun _ _ hq => hq.2.2.2 rfl) (fun _ _ => trivial)
-              (hres.specd sp ot r.freshRegion r.freshObj true r.confinedEntry (hmatch.trans hsg) _ _ (program_nodes r.program)
-                η trivial n W h L d r.comp (hGeq ▸ he)
-                (ModuleOwnership.PublicEntryHolds.of_sub hpubSub' hpub) hce (fun _ hi => by cases hi) (gotoOf_refsOk hres.source href))
-          | none =>
-            have hsg : specGoalOf r = some ({ entries := [], dflt := .any }, false, r.freshRegion, r.freshObj, true, r.confinedEntry) := by
-              simp [specGoalOf, hsp', hfaf']
-            exact HeapObservations.SafePostExc.weaken (fun _ _ hq => hq.2.2.2 rfl) (fun _ _ => trivial)
-              (hres.specd { entries := [], dflt := .any } false r.freshRegion r.freshObj true r.confinedEntry (hmatch.trans hsg) _ _
+            have hb : (r.freshRegion || r.freshObj || r.freshArrFields) = true := by
+              rcases hor with h | h | h <;> simp [h]
+            have hsg : specGoalOf r = some ({ entries := [], dflt := .any }, false, r.freshRegion, r.freshObj, r.freshArrFields, r.confinedEntry) := by
+              simp [specGoalOf, hsp', hb]
+            exact HeapObservations.SafePostExcV.weaken (fun _ _ _ _ hq => hq.2) (fun _ _ _ _ _ => trivial)
+              (hres.specd { entries := [], dflt := .any } false r.freshRegion r.freshObj r.freshArrFields r.confinedEntry (hmatch.trans hsg) _ _
                 (program_nodes r.program) η trivial n W h L d r.comp (hGeq ▸ he)
                 (ModuleOwnership.PublicEntryHolds.of_sub hpubSub' hpub) hce (fun _ hi => by cases hi) (gotoOf_refsOk hres.source href))
     | some pe =>
@@ -553,8 +551,10 @@ theorem ordinary_requestSafe {f : FilePlans} {r : Req f}
           hregC,
           (fun h => by rw [hrp] at h; cases h),
           hcodeA,
-          ⟨(fun _ _ h => by rw [hspNone] at h; cases h), (fun h => by rw [hfrReg] at h; cases h), (fun h => by rw [hfrObj] at h; cases h), (fun h => by rw [hfrAF] at h; cases h)⟩,
-          fun pe' hpe' => ?_, fun h => by rcases h with h | h <;> simp [hppFalse, hpphFalse] at h⟩
+          ⟨(fun _ _ h => by rw [hspNone] at h; cases h), (fun hor => by rcases hor with h | h | h <;> simp [hfrReg, hfrObj, hfrAF] at h)⟩,
+          fun pe' hpe' => ?_,
+          (fun h => by rcases h with h | h <;> simp [hppFalse, hpphFalse] at h),
+          (fun h => by rw [hnplFalse] at h; cases h)⟩
         rw [hrp] at hpe'; cases hpe'
         refine ⟨sp, hpe, hce, hrecv, hnp, hcbs, ?_⟩
         refine ⟨hres.source, fun E K hPK η _ n W h L d comp he hpub hceH hgo cbSigs hcbSigs I hanch hbd hcbOk => ?_⟩
@@ -575,6 +575,7 @@ theorem qualified_requestSafe {f : FilePlans} {r : Req f}
     (hfrObj : r.freshObj = false) (hfrAF : r.freshArrFields = false)
     (hpp : r.preservesPublic = false)
     (hpph : r.preservesPublicHeap = false)
+    (hnpl : r.noPrivLeak = false)
     (hpoly : r.poly = none)
     (hcodes : r.codes = [])
     (hm : MainCall r c (GraphCode.admits []) (.qualified q.body q.ordinary) a₀) (hregc : c.regional = none)
@@ -592,7 +593,9 @@ theorem qualified_requestSafe {f : FilePlans} {r : Req f}
   refine ⟨fun _ η ha n W h ρ he hpub hmcl hρ => g.safe η (hadm η ha) n W h ρ he (ModuleOwnership.PublicEntryHolds.of_sub hm.2.2.2.2.2.2.2.2.2.2.2.2.1 hpub) (fun i hi => hmcl i (hm.2.2.2.2.2.2.2.2.2.2.2.2.2.1 i hi)) (program_source_refsOk g.source W) hρ,
     ?_, ?_, ?_,
     fun _ η ha n W h ρ he hpub hmcl hρ => g.asserted η (hadm η ha) n W h ρ he (ModuleOwnership.PublicEntryHolds.of_sub hm.2.2.2.2.2.2.2.2.2.2.2.2.1 hpub) (fun i hi => hmcl i (hm.2.2.2.2.2.2.2.2.2.2.2.2.2.1 i hi)) (program_source_refsOk g.source W) hρ,
-    ?_, ?_, (fun _ hp => by rw [hpoly] at hp; cases hp), fun h => by rcases h with h | h <;> simp [hpp, hpph] at h⟩
+    ?_, ?_, (fun _ hp => by rw [hpoly] at hp; cases hp),
+    (fun h => by rcases h with h | h <;> simp [hpp, hpph] at h),
+    (fun h => by rw [hnpl] at h; cases h)⟩
   · intro heffect
     rcases heffect with h | h | h
     · exact absurd hfp h
@@ -601,7 +604,7 @@ theorem qualified_requestSafe {f : FilePlans} {r : Req f}
   · intro _ hne; exact absurd hens hne
   · intro Φ regions h; rw [hreg] at h; cases h
   · intro ci q' hci; rw [hcodes] at hci; cases hci
-  · exact ⟨fun _ _ h => (by rw [hsp] at h; cases h), fun h => (by rw [hfrReg] at h; cases h), fun h => (by rw [hfrObj] at h; cases h), fun h => (by rw [hfrAF] at h; cases h)⟩
+  · exact ⟨fun _ _ h => (by rw [hsp] at h; cases h), fun hor => by rcases hor with h | h | h <;> simp [hfrReg, hfrObj, hfrAF] at h⟩
 
 section
 variable {σ ι : Type} [Labels ι] [StoreView σ ι]
@@ -615,9 +618,9 @@ theorem admits_recandidated (r : SourceRequest σ ι) c η :
 no candidate. -/
 theorem requestSafe_recandidated (r : SourceRequest σ ι) c :
     RequestSafe { r with candidates := c } → RequestSafe r := by
-  intro ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9⟩
+  intro ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9, h10⟩
   refine ⟨fun hp η hη => h1 hp η ((admits_recandidated r c η).2 hη), h2, h3, h4,
-    fun hp η hη => h5 hp η ((admits_recandidated r c η).2 hη), h6, h7, ?_, h9⟩
+    fun hp η hη => h5 hp η ((admits_recandidated r c η).2 hη), h6, h7, ?_, h9, h10⟩
   intro pe hpe
   obtain ⟨sp, h1', h2', h3', h4', h5', hpg⟩ := h8 pe hpe
   exact ⟨sp, h1', h2', h3', h4', h5', ⟨hpg.source, fun E K hPK η hη => hpg.polySafe E K hPK η ((admits_recandidated r c η).2 hη)⟩⟩
@@ -634,7 +637,7 @@ theorem member_safe {f : FilePlans} {j : Nat}
   | ordinary name pos r acceptedCodes a₀ a₁ hplan hq _ hregs hcov hcodes hmain =>
     exact ⟨_, _, hplan, rfl, ordinary_requestSafe hrun hkeep (hover.graph hplan) hq hregs
       hcov hcodes hmain⟩
-  | qualified name pos r q c a₀ after hplan hq _ hfp hot hfr hens hreg hsp hfrReg hfrObj hfrAF hpp hpph hpoly hcodes hm _ hregc _ hfc_nil hacc hs =>
-    exact ⟨_, _, hplan, rfl, qualified_requestSafe hrun hq hfp hot hfr hens hreg hsp hfrReg hfrObj hfrAF hpp hpph hpoly hcodes hm hregc hfc_nil hacc hs⟩
+  | qualified name pos r q c a₀ after hplan hq _ hfp hot hfr hens hreg hsp hfrReg hfrObj hfrAF hpp hpph hnpl hpoly hcodes hm _ hregc _ hfc_nil hacc hs =>
+    exact ⟨_, _, hplan, rfl, qualified_requestSafe hrun hq hfp hot hfr hens hreg hsp hfrReg hfrObj hfrAF hpp hpph hnpl hpoly hcodes hm hregc hfc_nil hacc hs⟩
 
 end Verification.SourceClaimJson.PassUnit

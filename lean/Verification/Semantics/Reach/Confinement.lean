@@ -961,14 +961,6 @@ def directPublicRegion (directPub : List (Nat × List String)) : Region → Bool
   | .path x p _ | .pathFields x p | .spine x p => directPub.contains (x, p)
   | _ => false
 
-/-- Whether concrete region `r` reads only the array element cells of a slot
-`x` in `pubCells` (whose array spine and all its element cells have
-`owner = none`, so every location `r` selects is disjoint from `.modState`). -/
-def publicCellsRegion (pubCells : List Nat) : Region → Bool
-  | .cells x | .pathCells x [] | .spine x [] => pubCells.contains x
-  | .field x k | .path x [] k => k == arraySpineKey && pubCells.contains x
-  | _ => false
-
 /-- Whether concrete region `r` reads only the array spine of a slot `x` in
 `pubSpines` (whose array spine has `owner = none`, a monotone world property
 preserved across all steps, so every location `r` selects is disjoint from
@@ -983,9 +975,8 @@ either because `r` lies inside a kept reach region (`inReachPairs`, where `.keep
 or because every entry of `sp` exceeding `δ` is disjoint from `r` (including `.modState`
 and local-confined `.base r'` when `r` is rooted at a slot with `publicSlot x = true`
 or selected by `directPublicRegion directPub`, `.modState` when `r` is selected by
-`noConfined`, `publicCellsRegion pubCells`, or `publicSpinesRegion pubSpines`, and
-`.base r'` separated from `r` by `q`) and either `sp.dflt ≤ δ` or some entry of `sp`
-within `δ` covers `r`. -/
+`noConfined` or `publicSpinesRegion pubSpines`, and `.base r'` separated from `r` by
+`q`) and either `sp.dflt ≤ δ` or some entry of `sp` within `δ` covers `r`. -/
 def specBoundsRegion (sp : CallEffects.EffectSpec)
     (pairs : List (Nat × List CallEffects.AccPath × List String)) (r : Region) (δ : Change)
     (publicSlot : Nat → Bool := fun _ => false)
@@ -993,11 +984,12 @@ def specBoundsRegion (sp : CallEffects.EffectSpec)
     (localFresh : List Nat := []) (q : SepQuery := .empty)
     (directPub : List (Nat × List String) := [])
     (noConfined : List Nat := [])
-    (pubCells : List Nat := [])
-    (pubSpines : List Nat := []) : Bool :=
-  let pubReg := (regionRootOf r).any publicSlot || directPublicRegion directPub r
+    (pubSpines : List Nat := [])
+    (keptPairs : List (Nat × List CallEffects.AccPath × List String) := []) : Bool :=
+  let pubReg := (regionRootOf r).any publicSlot || directPublicRegion directPub r ||
+    CallEffects.inReachPairs keptPairs r
   let ncReg := (regionRootOf r).any (fun x => noConfined.contains x) ||
-    (publicCellsRegion pubCells r || publicSpinesRegion pubSpines r)
+    publicSpinesRegion pubSpines r
   CallEffects.inReachPairs pairs r ||
   ((sp.entries.all fun (R', c') =>
       c'.le δ || R'.disjointBase r ||
@@ -1017,9 +1009,9 @@ def specKeepsRegion (sp : CallEffects.EffectSpec)
     (localFresh : List Nat := []) (q : SepQuery := .empty)
     (directPub : List (Nat × List String) := [])
     (noConfined : List Nat := [])
-    (pubCells : List Nat := [])
-    (pubSpines : List Nat := []) : Bool :=
-  specBoundsRegion sp pairs r .keep publicSlot localOwned localOwnedArr localFresh q directPub noConfined pubCells pubSpines
+    (pubSpines : List Nat := [])
+    (keptPairs : List (Nat × List CallEffects.AccPath × List String) := []) : Bool :=
+  specBoundsRegion sp pairs r .keep publicSlot localOwned localOwnedArr localFresh q directPub noConfined pubSpines keptPairs
 
 /-- The root slot of any slot-rooted concrete `Region` (including `.viewBuffer`). -/
 def regionSlotOf : Region → Option Nat
@@ -1089,13 +1081,13 @@ def specBoundsEntry (sp : CallEffects.EffectSpec)
     (localFresh : List Nat := []) (q : SepQuery := .empty)
     (directPub : List (Nat × List String) := [])
     (noConfined : List Nat := [])
-    (pubCells : List Nat := [])
-    (pubSpines : List Nat := []) : Bool :=
-  specBoundsRegion sp pairs r δ publicSlot localOwned localOwnedArr localFresh q directPub noConfined pubCells pubSpines ||
+    (pubSpines : List Nat := [])
+    (keptPairs : List (Nat × List CallEffects.AccPath × List String) := []) : Bool :=
+  specBoundsRegion sp pairs r δ publicSlot localOwned localOwnedArr localFresh q directPub noConfined pubSpines keptPairs ||
   match regionSlotOf r with
   | some x =>
     (knowledgeAliases k x).any fun y =>
-      specBoundsRegion sp pairs (regionWithRoot r y) δ publicSlot localOwned localOwnedArr localFresh q directPub noConfined pubCells pubSpines
+      specBoundsRegion sp pairs (regionWithRoot r y) δ publicSlot localOwned localOwnedArr localFresh q directPub noConfined pubSpines keptPairs
   | none => false
 
 def specKeepsFootprintWithPairs (sp : CallEffects.EffectSpec)
@@ -1106,10 +1098,10 @@ def specKeepsFootprintWithPairs (sp : CallEffects.EffectSpec)
     (localFresh : List Nat := []) (q : SepQuery := .empty)
     (directPub : List (Nat × List String) := [])
     (noConfined : List Nat := [])
-    (pubCells : List Nat := [])
-    (pubSpines : List Nat := []) : Bool :=
+    (pubSpines : List Nat := [])
+    (keptPairs : List (Nat × List CallEffects.AccPath × List String) := []) : Bool :=
   S.all fun (r, δ) =>
-    specBoundsEntry sp pairs k r δ publicSlot localOwned localOwnedArr localFresh q directPub noConfined pubCells pubSpines
+    specBoundsEntry sp pairs k r δ publicSlot localOwned localOwnedArr localFresh q directPub noConfined pubSpines keptPairs
 
 /-- Whether `sp` bounds every entry `(r, δ)` of support `S` within `δ`
 (checking `r` as well as any slot-alias restatement of `r`'s root in `k`). -/
@@ -1119,10 +1111,11 @@ def specKeepsFootprint (sp : CallEffects.EffectSpec) (k : HeapKnowledge.Knowledg
     (localFresh : List Nat := []) (q : SepQuery := .empty)
     (directPub : List (Nat × List String) := [])
     (noConfined : List Nat := [])
-    (pubCells : List Nat := [])
-    (pubSpines : List Nat := []) : Bool :=
+    (pubSpines : List Nat := [])
+    (keptReaches : List (Nat × List CallEffects.AccPath) := []) : Bool :=
   let pairs := knowledgeReachPairs (specKeptReaches sp publicSlot localOwned localOwnedArr localFresh) k
-  specKeepsFootprintWithPairs sp pairs k S publicSlot localOwned localOwnedArr localFresh q directPub noConfined pubCells pubSpines
+  let keptPairs := knowledgeReachPairs keptReaches k
+  specKeepsFootprintWithPairs sp pairs k S publicSlot localOwned localOwnedArr localFresh q directPub noConfined pubSpines keptPairs
 
 theorem specKeptReaches_bnd_gen {sp : CallEffects.EffectSpec} {wp : CallEffects.WorldPreds}
     {publicSlot : Nat → Bool} {localOwned localOwnedArr localFresh : List Nat}
@@ -1179,11 +1172,12 @@ theorem specKeptReaches_bnd_gen {sp : CallEffects.EffectSpec} {wp : CallEffects.
 
 theorem specBoundsRegion_bnd_gen {ε : HeapKnowledge.EntryState} {sp : CallEffects.EffectSpec}
     {wp : CallEffects.WorldPreds} {publicSlot : Nat → Bool} {localOwned localOwnedArr localFresh : List Nat}
-    {q : SepQuery} {directPub : List (Nat × List String)} {noConfined pubCells pubSpines : List Nat}
+    {q : SepQuery} {directPub : List (Nat × List String)} {noConfined pubSpines : List Nat}
+    {keptReaches : List (Nat × List CallEffects.AccPath)}
     {k : HeapKnowledge.Knowledge} {r : Region} {δ : Change}
     (hwf : sp.wf = true)
     (hk_reg : specBoundsRegion sp (knowledgeReachPairs (specKeptReaches sp publicSlot localOwned localOwnedArr localFresh) k)
-      r δ publicSlot localOwned localOwnedArr localFresh q directPub noConfined pubCells pubSpines = true)
+      r δ publicSlot localOwned localOwnedArr localFresh q directPub noConfined pubSpines (knowledgeReachPairs keptReaches k) = true)
     {ρ : Env} {nw : Nat} {W : WorldT nw} {h : Heap}
     (hk : HeapKnowledge.Holds k ε ρ h) (hok : HeapOk nw W h) (hρ : RootsOk W ρ) (hwp : wp.FieldOk W)
     (hdisj_mod_reg : ∀ x r l, publicSlot x = true → regionRootOf r = some x → l < h.length →
@@ -1204,20 +1198,28 @@ theorem specBoundsRegion_bnd_gen {ε : HeapKnowledge.EntryState} {sp : CallEffec
       r.mem ρ h l = true → r'.mem ρ h l = false)
     (hdisj_mod_nc : ∀ x r l, noConfined.contains x = true → regionRootOf r = some x → l < h.length →
       r.mem ρ h l = true → wp.modLoc l = false)
-    (hdisj_mod_pcells : ∀ r l, (publicCellsRegion pubCells r || publicSpinesRegion pubSpines r) = true → l < h.length →
+    (hdisj_mod_pspines : ∀ r l, publicSpinesRegion pubSpines r = true → l < h.length →
       r.mem ρ h l = true → wp.modLoc l = false)
-    {l : Nat} (hl : l < h.length) (hm : r.mem ρ h l = true) :
+    {l : Nat} (hl : l < h.length) (hm : r.mem ρ h l = true)
+    (hdisj_mod_kept : ∀ x acc l, (x, acc) ∈ keptReaches → l < h.length →
+      CallEffects.reachMem acc ρ h x l = true → wp.modLoc l = false)
+    (hdisj_loc_kept : ∀ x acc r' l, (x, acc) ∈ keptReaches →
+      localRegion localOwned localOwnedArr localFresh r' = true → l < h.length →
+      CallEffects.reachMem acc ρ h x l = true → r'.mem ρ h l = false) :
     (sp.bnd wp ρ h l).le δ = true := by
   simp only [specBoundsRegion, Bool.or_eq_true, Bool.and_eq_true, List.all_eq_true, List.any_eq_true,
     beq_iff_eq] at hk_reg
   have hcov_le :
       (∀ x ∈ sp.entries, ((x.2.le δ = true ∨ x.1.disjointBase r = true) ∨
-        (x.1 = .modState ∧ (((regionRootOf r).any publicSlot = true ∨ directPublicRegion directPub r = true) ∨
+        (x.1 = .modState ∧ ((((regionRootOf r).any publicSlot = true ∨ directPublicRegion directPub r = true) ∨
+            CallEffects.inReachPairs (knowledgeReachPairs keptReaches k) r = true) ∨
           ((regionRootOf r).any (fun x => noConfined.contains x) = true ∨
-            (publicCellsRegion pubCells r = true ∨ publicSpinesRegion pubSpines r = true))))) ∨
+            publicSpinesRegion pubSpines r = true)))) ∨
         (match x.1 with
          | .base r' =>
-           (localRegion localOwned localOwnedArr localFresh r' && ((regionRootOf r).any publicSlot || directPublicRegion directPub r)) ||
+           (localRegion localOwned localOwnedArr localFresh r' &&
+             ((regionRootOf r).any publicSlot || directPublicRegion directPub r ||
+               CallEffects.inReachPairs (knowledgeReachPairs keptReaches k) r)) ||
            q.disjoint r r'
          | _ => false) = true) →
       ∀ c' ∈ sp.cov wp ρ h l, c'.le δ = true := by
@@ -1228,7 +1230,7 @@ theorem specBoundsRegion_bnd_gen {ε : HeapKnowledge.EntryState} {sp : CallEffec
     · exact hk'
     · have hwf' : R'.wf = true := List.all_eq_true.mp hwf (R', c'') hmem'
       exact False.elim (CallEffects.EffectRegion.disjointBase_sound hok hρ hρ hwp hwf' hd' hl hm hrm')
-    · rcases hroot with (hroot | hdpub) | (hnc | hpc)
+    · rcases hroot with ((hroot | hdpub) | hkr) | (hnc | hps)
       · cases hr0 : regionRootOf r with
         | none => rw [hr0] at hroot; cases hroot
         | some x =>
@@ -1237,20 +1239,21 @@ theorem specBoundsRegion_bnd_gen {ε : HeapKnowledge.EntryState} {sp : CallEffec
           cases hrm'
       · simp only [CallEffects.EffectRegion.mem, hdisj_mod_dreg r l hdpub hl hm] at hrm'
         cases hrm'
+      · obtain ⟨root, acc, hroot, hrm_k⟩ := inReachPairs_mem_orNull (knowledgeReachPairs_sound hk) hkr hm
+        simp only [CallEffects.EffectRegion.mem, hdisj_mod_kept root acc l hroot hl hrm_k] at hrm'
+        cases hrm'
       · cases hr0 : regionRootOf r with
         | none => rw [hr0] at hnc; cases hnc
         | some x =>
           rw [hr0] at hnc
           simp only [CallEffects.EffectRegion.mem, hdisj_mod_nc x r l hnc hr0 hl hm] at hrm'
           cases hrm'
-      · have hpc' : (publicCellsRegion pubCells r || publicSpinesRegion pubSpines r) = true :=
-          (Bool.or_eq_true _ _).mpr hpc
-        simp only [CallEffects.EffectRegion.mem, hdisj_mod_pcells r l hpc' hl hm] at hrm'
+      · simp only [CallEffects.EffectRegion.mem, hdisj_mod_pspines r l hps hl hm] at hrm'
         cases hrm'
     · cases R' with
       | base r' =>
         simp only [Bool.or_eq_true, Bool.and_eq_true] at hloc
-        rcases hloc with ⟨hlocReg, hpub | hdpub⟩ | hdis
+        rcases hloc with ⟨hlocReg, (hpub | hdpub) | hkr⟩ | hdis
         · cases hr0 : regionRootOf r with
           | none => rw [hr0] at hpub; cases hpub
           | some x =>
@@ -1259,6 +1262,10 @@ theorem specBoundsRegion_bnd_gen {ε : HeapKnowledge.EntryState} {sp : CallEffec
             simp only [CallEffects.EffectRegion.mem, hfalse] at hrm'
             cases hrm'
         · have hfalse := hdisj_loc_dreg r r' l hdpub hlocReg hl hm
+          simp only [CallEffects.EffectRegion.mem, hfalse] at hrm'
+          cases hrm'
+        · obtain ⟨root, acc, hroot, hrm_k⟩ := inReachPairs_mem_orNull (knowledgeReachPairs_sound hk) hkr hm
+          have hfalse := hdisj_loc_kept root acc r' l hroot hlocReg hl hrm_k
           simp only [CallEffects.EffectRegion.mem, hfalse] at hrm'
           cases hrm'
         · exact False.elim (hq r r' l hl hdis hm hrm')
@@ -1319,18 +1326,20 @@ theorem specKeepsRegion_bnd_gen {ε : HeapKnowledge.EntryState} {sp : CallEffect
       r.mem ρ h l = true → wp.modLoc l = false)
     {l : Nat} (hl : l < h.length) (hm : r.mem ρ h l = true) :
     sp.bnd wp ρ h l = .keep := by
-  have hle := specBoundsRegion_bnd_gen hwf hk_reg hk hok hρ hwp
+  have hle := specBoundsRegion_bnd_gen (keptReaches := []) hwf hk_reg hk hok hρ hwp
     hdisj_mod_reg hdisj_mod_reach hdisj_loc_reg hdisj_loc_reach hq hdisj_mod_dreg hdisj_loc_dreg hdisj_mod_nc
-    (fun r _ h => by cases r with | pathCells _ p => cases p <;> simp [publicCellsRegion, publicSpinesRegion] at h | spine _ p => cases p <;> simp [publicCellsRegion, publicSpinesRegion] at h | path _ p _ => cases p <;> simp [publicCellsRegion, publicSpinesRegion] at h | _ => simp [publicCellsRegion, publicSpinesRegion] at h) hl hm
+    (fun r _ h => by cases r with | spine _ p => cases p <;> simp [publicSpinesRegion] at h | path _ p _ => cases p <;> simp [publicSpinesRegion] at h | _ => simp [publicSpinesRegion] at h) hl hm
+    (fun _ _ _ h => by cases h) (fun _ _ _ _ h => by cases h)
   cases hb : sp.bnd wp ρ h l <;> simp [hb, Change.le, Change.rank] at hle ⊢
 
-theorem specKeepsFootprint_supported_gen_direct {ε : HeapKnowledge.EntryState} {sp : CallEffects.EffectSpec}
+theorem specKeepsFootprint_supported_gen_kept {ε : HeapKnowledge.EntryState} {sp : CallEffects.EffectSpec}
     {wp : CallEffects.WorldPreds} {publicSlot : Nat → Bool} {localOwned localOwnedArr localFresh : List Nat}
-    {q : SepQuery} {directPub : List (Nat × List String)} {noConfined pubCells pubSpines : List Nat}
+    {q : SepQuery} {directPub : List (Nat × List String)} {noConfined pubSpines : List Nat}
+    {keptReaches : List (Nat × List CallEffects.AccPath)}
     {k : HeapKnowledge.Knowledge} {S : Footprint}
     {ρ : Env} {nw : Nat} {W : WorldT nw} {h h' : Heap}
     (hwf : sp.wf = true)
-    (hs : specKeepsFootprint sp k S publicSlot localOwned localOwnedArr localFresh q directPub noConfined pubCells pubSpines = true)
+    (hs : specKeepsFootprint sp k S publicSlot localOwned localOwnedArr localFresh q directPub noConfined pubSpines keptReaches = true)
     (hsp : sp.Holds wp ρ h h')
     (hk : HeapKnowledge.Holds k ε ρ h) (hok : HeapOk nw W h) (hρ : RootsOk W ρ) (hwp : wp.FieldOk W)
     (hdisj_mod_reg : ∀ x r l, publicSlot x = true → regionRootOf r = some x → l < h.length →
@@ -1351,8 +1360,13 @@ theorem specKeepsFootprint_supported_gen_direct {ε : HeapKnowledge.EntryState} 
       r.mem ρ h l = true → r'.mem ρ h l = false)
     (hdisj_mod_nc : ∀ x r l, noConfined.contains x = true → regionRootOf r = some x → l < h.length →
       r.mem ρ h l = true → wp.modLoc l = false)
-    (hdisj_mod_pcells : ∀ r l, (publicCellsRegion pubCells r || publicSpinesRegion pubSpines r) = true → l < h.length →
-      r.mem ρ h l = true → wp.modLoc l = false) :
+    (hdisj_mod_pspines : ∀ r l, publicSpinesRegion pubSpines r = true → l < h.length →
+      r.mem ρ h l = true → wp.modLoc l = false)
+    (hdisj_mod_kept : ∀ x acc l, (x, acc) ∈ keptReaches → l < h.length →
+      CallEffects.reachMem acc ρ h x l = true → wp.modLoc l = false)
+    (hdisj_loc_kept : ∀ x acc r' l, (x, acc) ∈ keptReaches →
+      localRegion localOwned localOwnedArr localFresh r' = true → l < h.length →
+      CallEffects.reachMem acc ρ h x l = true → r'.mem ρ h l = false) :
     Footprints.Supported S ρ h h' := by
   intro ⟨r, δ⟩ he l v hm hv
   have hlt : l < h.length := (List.getElem?_eq_some_iff.mp hv).1
@@ -1360,7 +1374,7 @@ theorem specKeepsFootprint_supported_gen_direct {ε : HeapKnowledge.EntryState} 
   simp only [specBoundsEntry, Bool.or_eq_true] at hr
   have hbnd : (sp.bnd wp ρ h l).le δ = true := by
     rcases hr with hr | hal
-    · exact specBoundsRegion_bnd_gen hwf hr hk hok hρ hwp hdisj_mod_reg hdisj_mod_reach hdisj_loc_reg hdisj_loc_reach hq hdisj_mod_dreg hdisj_loc_dreg hdisj_mod_nc hdisj_mod_pcells hlt hm
+    · exact specBoundsRegion_bnd_gen hwf hr hk hok hρ hwp hdisj_mod_reg hdisj_mod_reach hdisj_loc_reg hdisj_loc_reach hq hdisj_mod_dreg hdisj_loc_dreg hdisj_mod_nc hdisj_mod_pspines hlt hm hdisj_mod_kept hdisj_loc_kept
     · cases hslot : regionSlotOf r with
       | none => rw [hslot] at hal; cases hal
       | some x =>
@@ -1369,9 +1383,44 @@ theorem specKeepsFootprint_supported_gen_direct {ε : HeapKnowledge.EntryState} 
         have heq := knowledgeAliases_sound hk hy
         have hm' : (regionWithRoot r y).mem ρ h l = true := by
           rw [regionWithRoot_mem hslot heq]; exact hm
-        exact specBoundsRegion_bnd_gen hwf hby hk hok hρ hwp hdisj_mod_reg hdisj_mod_reach hdisj_loc_reg hdisj_loc_reach hq hdisj_mod_dreg hdisj_loc_dreg hdisj_mod_nc hdisj_mod_pcells hlt hm'
+        exact specBoundsRegion_bnd_gen hwf hby hk hok hρ hwp hdisj_mod_reg hdisj_mod_reach hdisj_loc_reg hdisj_loc_reach hq hdisj_mod_dreg hdisj_loc_dreg hdisj_mod_nc hdisj_mod_pspines hlt hm' hdisj_mod_kept hdisj_loc_kept
   obtain ⟨v', hv', hch⟩ := hsp.2 l v hv
   exact ⟨v', hv', hch.mono hbnd⟩
+
+theorem specKeepsFootprint_supported_gen_direct {ε : HeapKnowledge.EntryState} {sp : CallEffects.EffectSpec}
+    {wp : CallEffects.WorldPreds} {publicSlot : Nat → Bool} {localOwned localOwnedArr localFresh : List Nat}
+    {q : SepQuery} {directPub : List (Nat × List String)} {noConfined pubSpines : List Nat}
+    {k : HeapKnowledge.Knowledge} {S : Footprint}
+    {ρ : Env} {nw : Nat} {W : WorldT nw} {h h' : Heap}
+    (hwf : sp.wf = true)
+    (hs : specKeepsFootprint sp k S publicSlot localOwned localOwnedArr localFresh q directPub noConfined pubSpines = true)
+    (hsp : sp.Holds wp ρ h h')
+    (hk : HeapKnowledge.Holds k ε ρ h) (hok : HeapOk nw W h) (hρ : RootsOk W ρ) (hwp : wp.FieldOk W)
+    (hdisj_mod_reg : ∀ x r l, publicSlot x = true → regionRootOf r = some x → l < h.length →
+      r.mem ρ h l = true → wp.modLoc l = false)
+    (hdisj_mod_reach : ∀ x acc l, publicSlot x = true → l < h.length →
+      CallEffects.reachMem acc ρ h x l = true → wp.modLoc l = false)
+    (hdisj_loc_reg : ∀ x r r' l, publicSlot x = true → regionRootOf r = some x →
+      localRegion localOwned localOwnedArr localFresh r' = true → l < h.length →
+      r.mem ρ h l = true → r'.mem ρ h l = false)
+    (hdisj_loc_reach : ∀ x acc r' l, publicSlot x = true →
+      localRegion localOwned localOwnedArr localFresh r' = true → l < h.length →
+      CallEffects.reachMem acc ρ h x l = true → r'.mem ρ h l = false)
+    (hq : q.Sound ρ h)
+    (hdisj_mod_dreg : ∀ r l, directPublicRegion directPub r = true → l < h.length →
+      r.mem ρ h l = true → wp.modLoc l = false)
+    (hdisj_loc_dreg : ∀ r r' l, directPublicRegion directPub r = true →
+      localRegion localOwned localOwnedArr localFresh r' = true → l < h.length →
+      r.mem ρ h l = true → r'.mem ρ h l = false)
+    (hdisj_mod_nc : ∀ x r l, noConfined.contains x = true → regionRootOf r = some x → l < h.length →
+      r.mem ρ h l = true → wp.modLoc l = false)
+    (hdisj_mod_pspines : ∀ r l, publicSpinesRegion pubSpines r = true → l < h.length →
+      r.mem ρ h l = true → wp.modLoc l = false) :
+    Footprints.Supported S ρ h h' :=
+  specKeepsFootprint_supported_gen_kept (keptReaches := []) hwf hs hsp hk hok hρ hwp
+    hdisj_mod_reg hdisj_mod_reach hdisj_loc_reg hdisj_loc_reach hq
+    hdisj_mod_dreg hdisj_loc_dreg hdisj_mod_nc hdisj_mod_pspines
+    (fun _ _ _ h => by cases h) (fun _ _ _ _ h => by cases h)
 
 theorem specKeepsFootprint_supported_gen {ε : HeapKnowledge.EntryState} {sp : CallEffects.EffectSpec}
     {wp : CallEffects.WorldPreds} {publicSlot : Nat → Bool} {localOwned localOwnedArr localFresh : List Nat}
@@ -1398,7 +1447,7 @@ theorem specKeepsFootprint_supported_gen {ε : HeapKnowledge.EntryState} {sp : C
     (fun r _ h => by cases r <;> simp [directPublicRegion] at h)
     (fun r _ _ h => by cases r <;> simp [directPublicRegion] at h)
     (fun _ _ _ h => by simp at h)
-    (fun r _ h => by cases r with | pathCells _ p => cases p <;> simp [publicCellsRegion, publicSpinesRegion] at h | spine _ p => cases p <;> simp [publicCellsRegion, publicSpinesRegion] at h | path _ p _ => cases p <;> simp [publicCellsRegion, publicSpinesRegion] at h | _ => simp [publicCellsRegion, publicSpinesRegion] at h)
+    (fun r _ h => by cases r with | spine _ p => cases p <;> simp [publicSpinesRegion] at h | path _ p _ => cases p <;> simp [publicSpinesRegion] at h | _ => simp [publicSpinesRegion] at h)
 
 /-- Whether region `r` is rooted at a slot `< width` outside `holders`, so
 under `ClosedOut` and `HoldersCoverB` every location it selects lies outside `Priv`. -/
@@ -1411,8 +1460,8 @@ def outsideRegion (width : Nat) (holders : List Nat) : Region → Bool
 `.keep` footprint (e.g. `confinedFootprint` of owned slots), every region
 rooted at a slot `< width` outside `holders`, or a closed `EffectSpec` with
 public (non-confined, entry-old) slots, locally confined slots, direct-public
-paths, dynamically closed-public (`noConfined`) slots, public-element-cell
-(`pubCells`) array slots, and public-spine (`pubSpines`) array slots. -/
+paths, dynamically closed-public (`noConfined`) slots, and public-spine
+(`pubSpines`) array slots. -/
 inductive FrameSpec where
   | footprint (S : Footprint)
   | outside (width : Nat) (holders : List Nat)
@@ -1420,8 +1469,8 @@ inductive FrameSpec where
       (localOwned : List Nat := []) (localOwnedArr : List Nat := []) (localFresh : List Nat := [])
       (directPub : List (Nat × List String) := [])
       (noConfined : List Nat := [])
-      (pubCells : List Nat := [])
       (pubSpines : List Nat := [])
+      (keptReaches : List (Nat × List CallEffects.AccPath) := [])
   deriving DecidableEq, Repr
 
 /-- Whether a frame specification covers every entry of a fact's support `T`
@@ -1429,8 +1478,8 @@ given the step's entry knowledge `k` and separation query `q`. -/
 def FrameSpec.coversIn (k : HeapKnowledge.Knowledge) (q : SepQuery := .empty) : FrameSpec → Footprint → Bool
   | .footprint S, T => T.all (entryCoveredBy S)
   | .outside width holders, T => T.all (fun e => outsideRegion width holders e.1)
-  | .modSpec sp pub owned ownedArr fresh dpub nc pcells pspines, T =>
-      specKeepsFootprint sp k T (fun x => pub.contains x) owned ownedArr fresh q dpub nc pcells pspines
+  | .modSpec sp pub owned ownedArr fresh dpub nc pspines keptReaches, T =>
+      specKeepsFootprint sp k T (fun x => pub.contains x) owned ownedArr fresh q dpub nc pspines keptReaches
 
 /-- Semantic validity of a frame specification from `h` to `h'` at `ρ` under
 knowledge `k`. -/
@@ -1438,9 +1487,9 @@ def FrameSpec.SupportedIn (k : HeapKnowledge.Knowledge) (ρ : Env) (h h' : Heap)
   | .footprint S => Footprints.Supported S ρ h h'
   | .outside width holders =>
       ∀ T, T.all (fun e => outsideRegion width holders e.1) = true → Footprints.Supported T ρ h h'
-  | .modSpec sp pub owned ownedArr fresh dpub nc pcells pspines =>
+  | .modSpec sp pub owned ownedArr fresh dpub nc pspines keptReaches =>
       ∀ (q : SepQuery), q.Sound ρ h →
-        ∀ T, specKeepsFootprint sp k T (fun x => pub.contains x) owned ownedArr fresh q dpub nc pcells pspines = true →
+        ∀ T, specKeepsFootprint sp k T (fun x => pub.contains x) owned ownedArr fresh q dpub nc pspines keptReaches = true →
           Footprints.Supported T ρ h h'
 
 /-- Knowledge-independent validity of a frame specification from `h` to `h'` at `ρ`. -/
@@ -1454,14 +1503,14 @@ theorem FrameSpec.coversIn_supported {spec : FrameSpec} {k : HeapKnowledge.Knowl
   cases spec with
   | footprint S => exact entryCoveredBy_supported hS hc
   | outside width holders => exact hS T hc
-  | modSpec sp pub owned ownedArr fresh dpub nc pcells pspines => exact hS q hq T hc
+  | modSpec sp pub owned ownedArr fresh dpub nc pspines keptReaches => exact hS q hq T hc
 
 /-- Whether a single frame specification covers one support entry `(r, δ)` given `k` and `q`. -/
 def FrameSpec.coversEntryIn (k : HeapKnowledge.Knowledge) (e : Region × Change) (q : SepQuery := .empty) : FrameSpec → Bool
   | .footprint S => entryCoveredBy S e
   | .outside width holders => outsideRegion width holders e.1
-  | .modSpec sp pub owned ownedArr fresh dpub nc pcells pspines =>
-      specKeepsFootprint sp k [e] (fun x => pub.contains x) owned ownedArr fresh q dpub nc pcells pspines
+  | .modSpec sp pub owned ownedArr fresh dpub nc pspines keptReaches =>
+      specKeepsFootprint sp k [e] (fun x => pub.contains x) owned ownedArr fresh q dpub nc pspines keptReaches
 
 /-- **Rule Meet**: a list of frame specifications covers a footprint `T` when
 each entry `(r, δ) ∈ T` is covered by at least one spec in `Ss` (so e.g.
@@ -1489,8 +1538,8 @@ def FrameSpec.coversCompiled
     match S with
     | .footprint F => entryCoveredBy F e
     | .outside width holders => outsideRegion width holders e.1
-    | .modSpec sp pub owned ownedArr fresh dpub nc pcells pspines =>
-      specBoundsEntry sp pairs k e.1 e.2 (fun x => pub.contains x) owned ownedArr fresh q dpub nc pcells pspines
+    | .modSpec sp pub owned ownedArr fresh dpub nc pspines keptReaches =>
+      specBoundsEntry sp pairs k e.1 e.2 (fun x => pub.contains x) owned ownedArr fresh q dpub nc pspines (knowledgeReachPairs keptReaches k)
 
 /-- Precompile `Ss` against `k` once (computing `knowledgeReachPairs` once per
 `.modSpec` entry) for checking many footprints against the same `(Ss, k)`. -/
@@ -1507,7 +1556,7 @@ theorem FrameSpec.coversCompiled_compilePairs_eq (Ss : List FrameSpec) (k : Heap
   cases S with
   | footprint F => rfl
   | outside width holders => rfl
-  | modSpec sp pub owned ownedArr fresh dpub nc pcells pspines =>
+  | modSpec sp pub owned ownedArr fresh dpub nc pspines keptReaches =>
     simp [FrameSpec.coversEntryIn, specKeepsFootprint, specKeepsFootprintWithPairs, Function.comp]
 
 theorem FrameSpec.compileFor_eq (Ss : List FrameSpec) (k : HeapKnowledge.Knowledge)
@@ -1523,7 +1572,7 @@ theorem FrameSpec.coversEntryIn_supported {spec : FrameSpec} {k : HeapKnowledge.
   cases spec with
   | footprint S => exact entryCoveredBy_supported hS (by simpa [FrameSpec.coversEntryIn] using hc)
   | outside width holders => exact hS [e] (by simpa [FrameSpec.coversEntryIn] using hc)
-  | modSpec sp pub owned ownedArr fresh dpub nc pcells => exact hS q hq [e] hc
+  | modSpec sp pub owned ownedArr fresh dpub nc pspines keptReaches => exact hS q hq [e] hc
 
 theorem FrameSpec.coversUnion_supported {Ss : List FrameSpec} {k : HeapKnowledge.Knowledge} {q : SepQuery}
     {T : Footprint} {ρ : Env} {h h' : Heap}

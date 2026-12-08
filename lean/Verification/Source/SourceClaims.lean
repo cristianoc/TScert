@@ -202,6 +202,10 @@ structure Function (ι : Type) where
   /-- Whether the pass proposes unconditional heap-only closed public partition
   preservation (`Effect.preservesPublicHeap`), certified via `LocalConfinement`. -/
   preservesPublicHeap : Bool := false
+  /-- Whether the pass proposes that every call leaks no private argument
+  reference outside the private set (`Effect.noPrivLeak`), certified via
+  `LocalConfinement`. -/
+  noPrivLeak : Bool := false
   /-- At a flow node's entry, the execution points of the nodes reachable
   from it, computed where first read; `none` where the lowering states none. -/
   reachable : Option (Thunk (List String)) := none

@@ -58,10 +58,6 @@ structure NodeConf where
   /-- Entry slots (and `.var` copies) whose own field locations are module-confined
   (`isConfined W loc = true`), heap-independent across steps and worlds. -/
   modConfined : List Nat := []
-  /-- Slots whose own array spine (if any) and every element cell listed by that
-  spine carry `owner = none` (`isConfined W loc = false`), surviving spine-keeping
-  calls and plain-new array pushes regardless of stored element values. -/
-  publicCells : List Nat := []
   /-- Entry slots (and `.var` copies) holding module-confined `let` binding cells
   (`ConfinedKind.cell`) whose stored `.value` field is always a `PublicValue`. -/
   modCells : List Nat := []
@@ -114,6 +110,10 @@ structure Table where
   of an owned `let` cell never taints `holders` and `let` cells never escape
   when their values are passed to calls or returned. -/
   flatPriv : Bool := false
+  /-- When `some nArgs`, this table additionally certifies callee-side
+  `ClosedOutRef` / `NoPrivRef` preservation (`Effect.noPrivLeak`) for arbitrary
+  private sets unreachable from capture slots `≥ nArgs`. -/
+  noPrivLeakParams : Option Nat := none
   deriving DecidableEq, Repr
 
 def Table.at (t : Table) (l : Nat) : NodeConf :=
@@ -156,8 +156,8 @@ def Table.specsAtPolyBase (t : Table) (l : Nat) : List FrameSpec :=
   s1 ++ s2 ++ s3
 
 /-- Full frame support specs induced by `t` at label `l` for non-polymorphic
-runs, including direct-public `@stable` paths (`modOutsidePaths`) and closed-public
-slots (`noConfined`). -/
+runs, including direct-public `@stable` paths (`modOutsidePaths`), closed-public
+slots (`noConfined`), and public-spine slots (`publicSpines`). -/
 def Table.specsAtFull (t : Table) (l : Nat) : List FrameSpec :=
   let nc := t.at l
   let s1 :=
@@ -170,8 +170,8 @@ def Table.specsAtFull (t : Table) (l : Nat) : List FrameSpec :=
   let dpaths := t.directPathsAt l
   let ncList := if t.modHolders.isSome && t.modConfinedEntry.isEmpty then nc.noConfined else []
   let s3 := (t.modOutsideNodes.filter (·.1 == l)).filterMap fun (_, sp) =>
-    if nc.publicSlots.isEmpty && dpaths.isEmpty && ncList.isEmpty && nc.publicCells.isEmpty && nc.publicSpines.isEmpty then none
-    else some (.modSpec sp nc.publicSlots nc.owned nc.ownedArr nc.freshFields dpaths ncList nc.publicCells nc.publicSpines)
+    if nc.publicSlots.isEmpty && dpaths.isEmpty && ncList.isEmpty && nc.publicSpines.isEmpty then none
+    else some (.modSpec sp nc.publicSlots nc.owned nc.ownedArr nc.freshFields dpaths ncList nc.publicSpines)
   let s4 := (t.callFrameNodes.filter (·.1 == l)).map fun (_, fr) =>
     .modSpec (CallEffects.EffectSpec.ofFootprint fr) []
   s1 ++ s2 ++ s3 ++ s4
@@ -863,6 +863,62 @@ theorem confinedCallNormal_reassign (G : NormalGraph ι) (η : MixedAssignment �
   | none => rfl
   | some d => simp only [confinedCallNormal, derivChecked_reassign]
 
+/-- Pure inspection terms that allocate no object/array cells (only reads,
+arithmetic, tests, branches, throws, and values), so they never store a holder
+reference into a freshly allocated location outside `Priv`. -/
+def noAllocInspect : Tm → Bool
+  | .var _ => true
+  | .letE a b => noAllocInspect a && noAllocInspect b
+  | .test _ a => noAllocInspect a
+  | .ite c t e => noAllocInspect c && noAllocInspect t && noAllocInspect e
+  | .arith _ a b => noAllocInspect a && noAllocInspect b
+  | .throw a => noAllocInspect a
+  | .lenOf a => noAllocInspect a
+  | .readAt _ a => noAllocInspect a
+  | .indexAt a key => noAllocInspect a && noAllocInspect key
+  | .elemAt a i => noAllocInspect a && noAllocInspect i
+  | t => isVal t
+
+theorem noAllocInspect_inspectTerm {t : Tm} (h : noAllocInspect t = true) : Purity.inspectTerm t = true := by
+  induction t using Tm.induct
+  all_goals
+    simp only [noAllocInspect, Purity.inspectTerm, Bool.and_eq_true] at h ⊢
+  all_goals first
+    | (simp_all; done)
+    | (simp [isVal] at h ⊢; done)
+
+/-- Whether a step derivation checks a direct call `.invoke (.var f) _ _` whose
+callee slot `f` lies outside `pre.holders` and whose selected direct-call effect
+certifies `preservesClosedOut` (`poly = none ∧ noPrivLeak = true`). -/
+def noPrivLeakCall (G : NormalGraph ι) (images : InstanceImageCheck G) (codes : CodeEntry ι → Bool)
+    (sums : List (ReadSummary ι)) (c : PointClaim ι) (node : Node) (stepK : HeapKnowledge.Knowledge)
+    (deriv : Option (ProgramCertificates.Evidence ι)) (pre : NodeConf) : Bool :=
+  match node.expression, deriv with
+  | .invoke (.var f) _ _, some d =>
+      f < c.context.length && !pre.holders.contains f &&
+      derivChecked G images codes sums c node stepK d &&
+      ExpressionEffects.selectedOperands d &&
+      match ExpressionEffects.selectedAppEffect d with
+      | some eff => eff.preservesClosedOut
+      | none => false
+  | _, _ => false
+
+theorem noPrivLeakCall_reassign (G : NormalGraph ι) (η : MixedAssignment ι) (images : InstanceImageCheck G)
+    (codes : CodeEntry ι → Bool) (sums : List (ReadSummary ι)) (c : PointClaim ι) (node : Node)
+    (stepK : HeapKnowledge.Knowledge) (deriv : Option (ProgramCertificates.Evidence ι)) (pre : NodeConf) :
+    noPrivLeakCall (reassign G η) (images.reassign η) codes sums c node stepK deriv pre =
+      noPrivLeakCall G images codes sums c node stepK deriv pre := by
+  unfold noPrivLeakCall
+  cases node.expression with
+  | invoke fn _ _ =>
+    cases fn with
+    | var f =>
+      cases deriv with
+      | none => rfl
+      | some d => simp only [derivChecked_reassign]
+    | _ => rfl
+  | _ => rfl
+
 /-- Whether `expr` is an element write `x[i] = y` on an `ownedArr` slot `x`
 (with variable or numeric-literal index). -/
 def isConfArrElemWrite (width : Nat) (pre : NodeConf) : Tm → Bool
@@ -913,10 +969,10 @@ def isFlatMakeAt : Tm → Bool
   | _ => false
 
 /-- Graph-independent core of `nodePostN`, factored over `isInert`, `isConfCall`,
-`isFreshArrCall`, and `flatPriv`. -/
+`isFreshArrCall`, `flatPriv`, and `isNoPrivLeakCall`. -/
 def nodePostNCore (width : Nat) (expr : Tm) (isInert isConfCall : Bool)
     (pre : NodeConf) (allocIntoPriv : Bool) (isFreshArrCall : Bool := false)
-    (flatPriv : Bool := false) : NodeConf :=
+    (flatPriv : Bool := false) (isNoPrivLeakCall : Bool := false) : NodeConf :=
   let sh := pre.shift
   let unreach := freeSlotsNotIn width 0 pre.holders expr
   if Purity.inspectTerm expr && checkScope width expr then
@@ -969,6 +1025,8 @@ def nodePostNCore (width : Nat) (expr : Tm) (isInert isConfCall : Bool)
     | _ =>
         if !flatPriv && isConfCall then
           if isInert then sh else { sh with holders := 0 :: sh.holders }
+        else if !flatPriv && isNoPrivLeakCall then
+          if isInert then { sh with ownedArr := [] } else { sh with ownedArr := [], holders := 0 :: sh.holders }
         else {}
 
 /-- Closed `EffectSpec` for calling a `ConfinedClosure` factory: modifies only
@@ -1672,78 +1730,6 @@ theorem noConfinedPostN_reassign (G : NormalGraph ι) (η : MixedAssignment ι) 
       noConfinedPostN G images codes sums node c stepK deriv pre forceActive effect := by
   simp only [noConfinedPostN, noConfinedPostNOpt_reassign]
 
-/-- Whether `sp` keeps every non-confined array spine (`owner = none`) unchanged. -/
-def specKeepsPublicSpines (sp : CallEffects.EffectSpec) : Bool :=
-  sp.dflt == .keep &&
-  sp.entries.all fun (R, c) =>
-    c == .keep || R == .modState || R == .fields || R.disjointBase (.cls .arrays)
-
-/-- Whether every entry of `fr` that can touch an array spine permits at most
-`.keep` or `.extend` (leaving old element cells in place and appending only
-fresh cells at `≥ s.h.length`). -/
-def frameSpinesExtendOnly (fr : Footprint) : Bool :=
-  fr.all fun (r, δ) =>
-    δ == .keep || δ == .extend || (r.bound.inter Footprints.KindSet.arraySpine).isEmpty
-
-/-- Whether a step derivation establishes a non-promise array `push` call
-(`eff.plainNewPush = true`) whose normal caller frame only extends array spines
-with plain-new (`owner = none`) element cells. -/
-def plainNewPushCall (G : NormalGraph ι) (images : InstanceImageCheck G) (codes : CodeEntry ι → Bool)
-    (sums : List (ReadSummary ι)) (c : PointClaim ι) (node : Node) (stepK : HeapKnowledge.Knowledge)
-    (deriv : Option (ProgramCertificates.Evidence ι)) : Bool :=
-  (match node.expression with | .invoke .. | .construct .. => true | _ => false) &&
-  match deriv with
-  | some d =>
-      (ProgramCertificates.claim d).type == c.type &&
-      derivChecked G images codes sums c node stepK d &&
-      ExpressionEffects.selectedOperands d &&
-      (PromiseCalls.promiseOf G d).isNone &&
-      match ExpressionEffects.selectedEffect d with
-      | some eff => eff.plainNewPush && frameSpinesExtendOnly (PromiseCalls.callerFrame eff node.expression)
-      | none => false
-  | none => false
-
-theorem plainNewPushCall_reassign (G : NormalGraph ι) (η : MixedAssignment ι)
-    (images : InstanceImageCheck G) (codes : CodeEntry ι → Bool) (sums : List (ReadSummary ι))
-    (c : PointClaim ι) (node : Node) (stepK : HeapKnowledge.Knowledge)
-    (deriv : Option (ProgramCertificates.Evidence ι)) :
-    plainNewPushCall (reassign G η) (images.reassign η) codes sums c node stepK deriv =
-      plainNewPushCall G images codes sums c node stepK deriv := by
-  cases deriv with
-  | none => rfl
-  | some d => simp only [plainNewPushCall, derivChecked_reassign, Parametricity.promiseOf_reassign]
-
-/-- Whether a step is a checked bounded array-element write (`StepEvidence.boundedWrite`),
-regardless of the stored value (preserving `PlainNew` and only extending array spines). -/
-def publicCellsBoundedWrite (G : NormalGraph ι) (images : InstanceImageCheck G)
-    (c : PointClaim ι) (node : Node) (stepK : HeapKnowledge.Knowledge)
-    (deriv : Option (ProgramCertificates.Evidence ι))
-    (effect : Option (HeapExpressionRules.StepEvidence ι)) : Bool :=
-  deriv.isNone &&
-  match effect with
-  | some (.boundedWrite a i v sub) =>
-      decide (a < c.context.length) && decide (v < c.context.length) &&
-      IndexWrites.boundedWriteCheck G images ⟨c.context, node.expression, c.type⟩ stepK a i v sub
-  | _ => false
-
-theorem publicCellsBoundedWrite_reassign (G : NormalGraph ι) (η : MixedAssignment ι)
-    (images : InstanceImageCheck G) (c : PointClaim ι) (node : Node)
-    (stepK : HeapKnowledge.Knowledge) (deriv : Option (ProgramCertificates.Evidence ι))
-    (effect : Option (HeapExpressionRules.StepEvidence ι)) :
-    publicCellsBoundedWrite (reassign G η) (images.reassign η) c node stepK deriv effect =
-      publicCellsBoundedWrite G images c node stepK deriv effect := by
-  cases effect with
-  | none => rfl
-  | some eff => cases eff <;> simp only [publicCellsBoundedWrite, Parametricity.boundedWriteCheck_reassign]
-
-/-- Whether a field write targets a non-spine key with a plain-value RHS,
-leaving every array spine unchanged. -/
-def publicCellsWriteField (width : Nat) : Tm → Bool
-  | .writeAt f (.var a) b =>
-      f != arraySpineKey && decide (a < width) &&
-      ProgramTyping.isPlainValTerm b && checkScope width b
-  | _ => false
-
 /-- Whether a term is a lowered array literal
 `.letE (.arrLit args) (.makeAt .absent [arraySpineKey, proto] [.var 0, .var pi])`
 whose element initializers are plain values (`ProgramTyping.isPlainAllocTerm`). -/
@@ -1763,8 +1749,8 @@ theorem isFreshPlainArrLit_isPlainAllocTerm {width : Nat} {t : Tm}
   · cases h
 
 /-- Whether a step is a checked fresh array-literal allocation (`isFreshPlainArrLit`),
-allocating a fresh plain-new (`owner = none`) spine and element cells. -/
-def publicCellsFreshArr (G : NormalGraph ι) (images : InstanceImageCheck G) (codes : CodeEntry ι → Bool)
+allocating a fresh plain-new (`owner = none`) spine. -/
+def publicSpinesFreshArr (G : NormalGraph ι) (images : InstanceImageCheck G) (codes : CodeEntry ι → Bool)
     (sums : List (ReadSummary ι)) (c : PointClaim ι) (node : Node) (stepK : HeapKnowledge.Knowledge)
     (deriv : Option (ProgramCertificates.Evidence ι)) : Bool :=
   isFreshPlainArrLit c.context.length node.expression &&
@@ -1776,58 +1762,16 @@ def publicCellsFreshArr (G : NormalGraph ι) (images : InstanceImageCheck G) (co
       ProgramCertificates.checkTreeUsing G images d codes sums
   | none => false
 
-theorem publicCellsFreshArr_reassign (G : NormalGraph ι) (η : MixedAssignment ι)
+theorem publicSpinesFreshArr_reassign (G : NormalGraph ι) (η : MixedAssignment ι)
     (images : InstanceImageCheck G) (codes : CodeEntry ι → Bool) (sums : List (ReadSummary ι))
     (c : PointClaim ι) (node : Node) (stepK : HeapKnowledge.Knowledge)
     (deriv : Option (ProgramCertificates.Evidence ι)) :
-    publicCellsFreshArr (reassign G η) (images.reassign η) codes sums c node stepK deriv =
-      publicCellsFreshArr G images codes sums c node stepK deriv := by
+    publicSpinesFreshArr (reassign G η) (images.reassign η) codes sums c node stepK deriv =
+      publicSpinesFreshArr G images codes sums c node stepK deriv := by
   cases deriv with
   | none => rfl
   | some d =>
-    simp only [publicCellsFreshArr, Parametricity.intRefines_reassign, Parametricity.checkTree_reassign]
-
-/-- Post-step `publicCells` (over `push v ρ`, width `c.context.length + 1`):
-survives pure steps, non-spine field writes, bounded array writes, calls whose
-`EffectSpec` keeps non-confined array spines, and plain-new array `push` calls;
-seeds `0` on nullish literals, fresh plain array literals, and
-`PublicValue`-returning calls. -/
-def publicCellsPostN (G : NormalGraph ι) (images : InstanceImageCheck G) (codes : CodeEntry ι → Bool)
-    (sums : List (ReadSummary ι)) (node : Node) (c : PointClaim ι)
-    (stepK : HeapKnowledge.Knowledge) (deriv : Option (ProgramCertificates.Evidence ι))
-    (pre : NodeConf) (effect : Option (HeapExpressionRules.StepEvidence ι) := none) : List Nat :=
-  if pre.publicCells.isEmpty then
-    if callReturnsPublic G images codes sums c node stepK deriv ||
-       publicCellsFreshArr G images codes sums c node stepK deriv then [0] else []
-  else
-    let sh := pre.publicCells.map (· + 1)
-    let width := c.context.length
-    if Purity.inspectTerm node.expression && checkScope width node.expression then
-      if isNullishTerm node.expression || publicCellsFreshArr G images codes sums c node stepK deriv then 0 :: sh
-      else match node.expression with
-      | .var i => if i < width && pre.publicCells.contains i then 0 :: sh else sh
-      | _ => sh
-    else if publicCellsWriteField width node.expression then
-      sh
-    else if publicCellsBoundedWrite G images c node stepK deriv effect then
-      sh
-    else if plainNewPushCall G images codes sums c node stepK deriv then
-      if callReturnsPublic G images codes sums c node stepK deriv then 0 :: sh else sh
-    else if (modCallSpecWith G images codes sums c node stepK deriv pre).any specKeepsPublicSpines then
-      if callReturnsPublic G images codes sums c node stepK deriv then 0 :: sh else sh
-    else if callReturnsPublic G images codes sums c node stepK deriv then
-      [0]
-    else []
-
-theorem publicCellsPostN_reassign (G : NormalGraph ι) (η : MixedAssignment ι)
-    (images : InstanceImageCheck G) (codes : CodeEntry ι → Bool) (sums : List (ReadSummary ι))
-    (node : Node) (c : PointClaim ι) (stepK : HeapKnowledge.Knowledge)
-    (deriv : Option (ProgramCertificates.Evidence ι)) (pre : NodeConf)
-    (effect : Option (HeapExpressionRules.StepEvidence ι)) :
-    publicCellsPostN (reassign G η) (images.reassign η) codes sums node c stepK deriv pre effect =
-      publicCellsPostN G images codes sums node c stepK deriv pre effect := by
-  simp only [publicCellsPostN, publicCellsBoundedWrite_reassign, publicCellsFreshArr_reassign,
-    modCallSpecWith_reassign, plainNewPushCall_reassign, callReturnsPublic_reassign]
+    simp only [publicSpinesFreshArr, Parametricity.intRefines_reassign, Parametricity.checkTree_reassign]
 
 /-- Post-step `publicSpines` (over `push v ρ`, width `c.context.length + 1`):
 unconditionally preserves every prior slot (spine ownership `owner = none` is a
@@ -1842,7 +1786,7 @@ def publicSpinesPostN (G : NormalGraph ι) (images : InstanceImageCheck G) (code
   let width := c.context.length
   let add0 :=
     callReturnsPublic G images codes sums c node stepK deriv ||
-    publicCellsFreshArr G images codes sums c node stepK deriv ||
+    publicSpinesFreshArr G images codes sums c node stepK deriv ||
     (Purity.inspectTerm node.expression && checkScope width node.expression &&
       (isNullishTerm node.expression || match node.expression with
         | .var i => i < width && pre.publicSpines.contains i
@@ -1855,7 +1799,7 @@ theorem publicSpinesPostN_reassign (G : NormalGraph ι) (η : MixedAssignment ι
     (deriv : Option (ProgramCertificates.Evidence ι)) (pre : NodeConf) :
     publicSpinesPostN (reassign G η) (images.reassign η) codes sums node c stepK deriv pre =
       publicSpinesPostN G images codes sums node c stepK deriv pre := by
-  simp only [publicSpinesPostN, callReturnsPublic_reassign, publicCellsFreshArr_reassign]
+  simp only [publicSpinesPostN, callReturnsPublic_reassign, publicSpinesFreshArr_reassign]
 
 /-- The post-step normal `NodeConf` (over `push v ρ`, width `c.context.length + 1`)
 determined by the checked rule at node `l`. -/
@@ -1870,7 +1814,8 @@ def nodePostN (G : NormalGraph ι) (images : InstanceImageCheck G) (codes : Code
   let isConf := confinedCallNormal G images codes sums c node stepK deriv pre ||
     (extraConf && extraSpec.any (specConfined pre.owned pre.ownedArr))
   let isFreshArr := freshArrCallNormal G images codes sums c node stepK deriv pre
-  let base := nodePostNCore c.context.length node.expression (inertTy G c.type) isConf pre allocIntoPriv isFreshArr flatPriv
+  let isNplCall := noPrivLeakCall G images codes sums c node stepK deriv pre
+  let base := nodePostNCore c.context.length node.expression (inertTy G c.type) isConf pre allocIntoPriv isFreshArr flatPriv isNplCall
   let pub := publicPostN G images codes sums node c stepK deriv pre extraSpec
   { base with
     publicSlots := pub
@@ -1878,7 +1823,6 @@ def nodePostN (G : NormalGraph ι) (images : InstanceImageCheck G) (codes : Code
     directPublic := directPublicPostN G c node.expression pre pub
     noConfined := noConfinedPostN G images codes sums node c stepK deriv pre forceNc effect
     modConfined := modConfinedPostN c.context.length node.expression pre
-    publicCells := publicCellsPostN G images codes sums node c stepK deriv pre effect
     modCells := modCellsPostN c.context.length node.expression pre
     modClosure := modClosurePostN c.context.length node.expression pre
     publicSpines := publicSpinesPostN G images codes sums node c stepK deriv pre }
@@ -1904,8 +1848,7 @@ def edgeOk (post : NodeConf) (srcWidth : Nat) (pushed : Bool) (mapping : Mapping
   (dst.modConfined.all (fun j => j < dstWidth && post.modConfined.contains (idx (slot mapping j))) &&
    (dst.modCells.all (fun j => j < dstWidth && post.modCells.contains (idx (slot mapping j))) &&
     dst.modClosure.all (fun j => j < dstWidth && post.modClosure.contains (idx (slot mapping j))))) &&
-  (dst.publicCells.all (fun j => j < dstWidth && post.publicCells.contains (idx (slot mapping j))) &&
-   dst.publicSpines.all (fun j => j < dstWidth && post.publicSpines.contains (idx (slot mapping j))))
+  dst.publicSpines.all (fun j => j < dstWidth && post.publicSpines.contains (idx (slot mapping j)))
 
 /-- Normal exits of a node, matching `SinglePass.Exit.ofNode`. -/
 def normalExits (node : Node) : List (Target × Bool) :=
@@ -1945,8 +1888,7 @@ def checkNode (G : NormalGraph ι) (images : InstanceImageCheck G) (codes : Code
     (!conf.callFrameNodes.any (·.1 == l) ||
       conf.callFrameNodes.all fun p =>
         p.1 != l || callNormalFrame G images codes sums c node stepK deriv == some p.2) &&
-    (pre.publicCells.all (fun x => x < width && nonViewTy G (c.context.getD x [])) &&
-     pre.publicSpines.all (fun x => x < width && nonViewTy G (c.context.getD x [])))
+    pre.publicSpines.all (fun x => x < width && nonViewTy G (c.context.getD x []))
   let forceNc := conf.preservesPublicParams.isSome
   let ncOpt := noConfinedPostNOpt G images codes sums node c stepK deriv pre forceNc effect
   let postN := nodePostN G images codes sums node c stepK deriv pre (conf.allocPriv.contains l) extraSpec extraConf forceNc effect conf.flatPriv
@@ -1964,7 +1906,7 @@ def checkNode (G : NormalGraph ι) (images : InstanceImageCheck G) (codes : Code
     | some t =>
         let dst := conf.at t.label
         (!forceNc || conf.throwOnly.contains t.label) &&
-        dst.owned.isEmpty && dst.ownedArr.isEmpty && dst.ownedSpines.isEmpty && dst.publicSlots.isEmpty && dst.freshFields.isEmpty && dst.directPublic.isEmpty && dst.noConfined.isEmpty && (dst.modConfined.isEmpty && (dst.modCells.isEmpty && dst.modClosure.isEmpty)) && (dst.publicCells.isEmpty && dst.publicSpines.isEmpty)
+        dst.owned.isEmpty && dst.ownedArr.isEmpty && dst.ownedSpines.isEmpty && dst.publicSlots.isEmpty && dst.freshFields.isEmpty && dst.directPublic.isEmpty && dst.noConfined.isEmpty && (dst.modConfined.isEmpty && (dst.modCells.isEmpty && dst.modClosure.isEmpty)) && dst.publicSpines.isEmpty
   let needRes := match conf.preservesPublicParams with
     | some (_, nr) => nr
     | none => false
@@ -1978,7 +1920,23 @@ def checkNode (G : NormalGraph ι) (images : InstanceImageCheck G) (codes : Code
           match node.continuation with
           | .ret => !needRes || inertTy G c.type || ncPost.contains 0
           | _ => true
-  framedOk && outsideOk && modOutsideOk && modPathsOk && normOk && handOk && pubCertOk
+  let nplStepOk :=
+    freeSlotsNotIn width 0 pre.holders node.expression ||
+    (noAllocInspect node.expression && checkScope width node.expression) ||
+    (match node.expression with
+     | .writeAt f (.var x) (.var y) =>
+         f != arraySpineKey && x < width && y < width && !pre.holders.contains y
+     | _ => false) ||
+    noPrivLeakCall G images codes sums c node stepK deriv pre
+  let nplOk :=
+    !conf.noPrivLeakParams.isSome ||
+    (!conf.flatPriv &&
+      (isThrowOnly ||
+        (nplStepOk &&
+         (match node.handler with
+          | none => true
+          | some t => conf.throwOnly.contains t.label))))
+  framedOk && outsideOk && modOutsideOk && modPathsOk && normOk && handOk && (pubCertOk && nplOk)
 
 /-- Factored body of `checkNode` taking precomputed per-node call/write summaries
 so `checkNodeFast` evaluates `derivChecked` and `boundedWriteCheck` at most once. -/
@@ -1987,7 +1945,7 @@ def checkNodeBody (G : NormalGraph ι) (claims : List (PointClaim ι)) (conf : T
     (extraSpec : Option CallEffects.EffectSpec) (extraConf : Bool)
     (cFrame : Option Footprint) (mSpec : Option CallEffects.EffectSpec)
     (confCall freshArrCall oldPubCall : Bool) (retAlias : Option Nat)
-    (pubRes cpHeap pushCall cpCall plainAlloc bwNc bwPc freshArrPc : Bool) : Bool :=
+    (pubRes cpHeap cpCall plainAlloc bwNc freshArrPs nplCall : Bool) : Bool :=
   let pre := conf.at l
   let width := c.context.length
   let isInspect := Purity.inspectTerm node.expression && checkScope width node.expression
@@ -2008,8 +1966,7 @@ def checkNodeBody (G : NormalGraph ι) (claims : List (PointClaim ι)) (conf : T
           pathAllStable (HeapExpressionRules.stableAtOf G c.context) x [] p)) &&
     (!conf.callFrameNodes.any (·.1 == l) ||
       conf.callFrameNodes.all fun p => p.1 != l || cFrame == some p.2) &&
-    (pre.publicCells.all (fun x => x < width && nonViewTy G (c.context.getD x [])) &&
-     pre.publicSpines.all (fun x => x < width && nonViewTy G (c.context.getD x [])))
+    pre.publicSpines.all (fun x => x < width && nonViewTy G (c.context.getD x []))
   let forceNc := conf.preservesPublicParams.isSome
   let ncOpt : Option (List Nat) :=
     if !forceNc && pre.noConfined.isEmpty then
@@ -2054,34 +2011,16 @@ def checkNodeBody (G : NormalGraph ι) (claims : List (PointClaim ι)) (conf : T
               i < width && pre.directPublic.contains i && HeapExpressionRules.stableAtOf G c.context i [] f
           | _ => false)
       if add0 then 0 :: sh else sh
-  let pcPost :=
-    if pre.publicCells.isEmpty then
-      if pubRes || freshArrPc then [0] else []
-    else
-      let sh := pre.publicCells.map (· + 1)
-      if isInspect then
-        if isNullishTerm node.expression || freshArrPc then 0 :: sh
-        else match node.expression with
-        | .var i => if i < width && pre.publicCells.contains i then 0 :: sh else sh
-        | _ => sh
-      else if publicCellsWriteField width node.expression then sh
-      else if bwPc then sh
-      else if pushCall then
-        if pubRes then 0 :: sh else sh
-      else if mSpec.any specKeepsPublicSpines then
-        if pubRes then 0 :: sh else sh
-      else if pubRes then [0]
-      else []
   let psPost :=
     let sh := pre.publicSpines.map (· + 1)
-    let add0 := pubRes || freshArrPc ||
+    let add0 := pubRes || freshArrPs ||
       (isInspect && (isNullishTerm node.expression || match node.expression with
         | .var i => i < width && pre.publicSpines.contains i
         | _ => false))
     if add0 then 0 :: sh else sh
   let basePost := nodePostNCore width node.expression isInert
     (confCall || (extraConf && extraSpec.any (specConfined pre.owned pre.ownedArr)))
-    pre (conf.allocPriv.contains l) freshArrCall conf.flatPriv
+    pre (conf.allocPriv.contains l) freshArrCall conf.flatPriv nplCall
   let postN : NodeConf :=
     { basePost with
       publicSlots := pubPost
@@ -2089,7 +2028,6 @@ def checkNodeBody (G : NormalGraph ι) (claims : List (PointClaim ι)) (conf : T
       directPublic := dpubPost
       noConfined := ncOpt.getD []
       modConfined := modConfinedPostN width node.expression pre
-      publicCells := pcPost
       modCells := modCellsPostN width node.expression pre
       modClosure := modClosurePostN width node.expression pre
       publicSpines := psPost }
@@ -2107,7 +2045,7 @@ def checkNodeBody (G : NormalGraph ι) (claims : List (PointClaim ι)) (conf : T
     | some t =>
         let dst := conf.at t.label
         (!forceNc || conf.throwOnly.contains t.label) &&
-        dst.owned.isEmpty && dst.ownedArr.isEmpty && dst.ownedSpines.isEmpty && dst.publicSlots.isEmpty && dst.freshFields.isEmpty && dst.directPublic.isEmpty && dst.noConfined.isEmpty && (dst.modConfined.isEmpty && (dst.modCells.isEmpty && dst.modClosure.isEmpty)) && (dst.publicCells.isEmpty && dst.publicSpines.isEmpty)
+        dst.owned.isEmpty && dst.ownedArr.isEmpty && dst.ownedSpines.isEmpty && dst.publicSlots.isEmpty && dst.freshFields.isEmpty && dst.directPublic.isEmpty && dst.noConfined.isEmpty && (dst.modConfined.isEmpty && (dst.modCells.isEmpty && dst.modClosure.isEmpty)) && dst.publicSpines.isEmpty
   let needRes := match conf.preservesPublicParams with
     | some (_, nr) => nr
     | none => false
@@ -2121,7 +2059,23 @@ def checkNodeBody (G : NormalGraph ι) (claims : List (PointClaim ι)) (conf : T
           match node.continuation with
           | .ret => !needRes || isInert || ncPost.contains 0
           | _ => true
-  framedOk && outsideOk && modOutsideOk && modPathsOk && normOk && handOk && pubCertOk
+  let nplStepOk :=
+    freeSlotsNotIn width 0 pre.holders node.expression ||
+    (noAllocInspect node.expression && checkScope width node.expression) ||
+    (match node.expression with
+     | .writeAt f (.var x) (.var y) =>
+         f != arraySpineKey && x < width && y < width && !pre.holders.contains y
+     | _ => false) ||
+    nplCall
+  let nplOk :=
+    !conf.noPrivLeakParams.isSome ||
+    (!conf.flatPriv &&
+      (isThrowOnly ||
+        (nplStepOk &&
+         (match node.handler with
+          | none => true
+          | some t => conf.throwOnly.contains t.label))))
+  framedOk && outsideOk && modOutsideOk && modPathsOk && normOk && handOk && (pubCertOk && nplOk)
 
 /-- Single-pass equivalent of `checkNode` that evaluates `derivChecked`,
 `selectedOperands`, `selectedEffect`, `modCallSpec`, `callNormalFrame`,
@@ -2180,9 +2134,6 @@ def checkNodeFast (G : NormalGraph ι) (images : InstanceImageCheck G) (codes : 
   let cpHeap : Bool := isCallExpr && tyEq && noProm && match effOpt with
     | some eff => eff.preservesClosedPublicHeap
     | none => false
-  let pushCall : Bool := isCallExpr && tyEq && noProm && match effOpt with
-    | some eff => eff.plainNewPush && frameSpinesExtendOnly (PromiseCalls.callerFrame eff node.expression)
-    | none => false
   let inNc := fun i => pre.noConfined.contains i || inertTy G (c.context.getD i [])
   let cpCall : Bool := isCallExpr && tyEq && noProm && match effOpt with
     | some eff => eff.preservesClosedPublic && callOperandsInNc width inNc node.expression
@@ -2202,10 +2153,7 @@ def checkNodeFast (G : NormalGraph ι) (images : InstanceImageCheck G) (codes : 
   let bwNc : Bool := match effect with
     | some (.boundedWrite a _ v _) => decide (a < width) && decide (v < width) && inNc v && bwChecked
     | _ => false
-  let bwPc : Bool := match effect with
-    | some (.boundedWrite a _ v _) => decide (a < width) && decide (v < width) && bwChecked
-    | _ => false
-  let freshArrPc : Bool :=
+  let freshArrPs : Bool :=
     isFreshPlainArrLit width node.expression &&
     match deriv with
     | some d =>
@@ -2213,8 +2161,16 @@ def checkNodeFast (G : NormalGraph ι) (images : InstanceImageCheck G) (codes : 
         PromiseCalls.intRefines G c.context (ProgramCertificates.claim d).context stepK.indices &&
         ProgramCertificates.checkTreeUsing G images d codes sums
     | none => false
+  let nplCall : Bool :=
+    match node.expression, deriv with
+    | .invoke (.var f) _ _, some d =>
+        f < width && !pre.holders.contains f && dOk && ExpressionEffects.selectedOperands d &&
+        match ExpressionEffects.selectedAppEffect d with
+        | some eff => eff.preservesClosedOut
+        | none => false
+    | _, _ => false
   checkNodeBody G claims conf l node c extraSpec extraConf
-    cFrame mSpec confCall freshArrCall oldPubCall retAlias pubRes cpHeap pushCall cpCall plainAlloc bwNc bwPc freshArrPc
+    cFrame mSpec confCall freshArrCall oldPubCall retAlias pubRes cpHeap cpCall plainAlloc bwNc freshArrPs nplCall
 
 theorem checkNodeFast_eq (G : NormalGraph ι) (images : InstanceImageCheck G) (codes : CodeEntry ι → Bool)
     (sums : List (ReadSummary ι)) (claims : List (PointClaim ι)) (conf : Table) (l : Nat)
@@ -2251,13 +2207,6 @@ theorem checkNodeFast_eq (G : NormalGraph ι) (images : InstanceImageCheck G) (c
     cases deriv <;> cases effect with
     | none => simp [noConfinedBoundedWrite]
     | some ef => cases ef <;> simp [noConfinedBoundedWrite, bwChecked, width, pre]
-  have h_bwPc : (match (generalizing := false) effect with
-      | some (.boundedWrite a _ v _) => decide (a < width) && decide (v < width) && bwChecked
-      | _ => false) =
-      publicCellsBoundedWrite G images c node stepK deriv effect := by
-    cases deriv <;> cases effect with
-    | none => simp [publicCellsBoundedWrite]
-    | some ef => cases ef <;> simp [publicCellsBoundedWrite, bwChecked, width]
   have h_cFrame : (effOpt.map fun eff => PromiseCalls.callerFrame eff node.expression) =
       callNormalFrame G images codes sums c node stepK deriv := by
     cases deriv with
@@ -2373,20 +2322,6 @@ theorem checkNodeFast_eq (G : NormalGraph ι) (images : InstanceImageCheck G) (c
             cases (PromiseCalls.promiseOf G d).isNone <;> simp [h1, h2] <;> rfl
         · simp [h1, h2]
       · simp [h1]
-  have h_pushCall : (isCallExpr && tyEq && noProm && match (generalizing := false) effOpt with
-      | some eff => eff.plainNewPush && frameSpinesExtendOnly (PromiseCalls.callerFrame eff node.expression)
-      | none => false) =
-      plainNewPushCall G images codes sums c node stepK deriv := by
-    cases deriv with
-    | none => simp [plainNewPushCall, tyEq]
-    | some d =>
-      simp only [effOpt, dOk, tyEq, noProm, isCallExpr, plainNewPushCall]
-      by_cases h1 : derivChecked G images codes sums c node stepK d = true
-      · by_cases h2 : ExpressionEffects.selectedOperands d = true
-        · cases ExpressionEffects.selectedEffect d <;> cases ((ProgramCertificates.claim d).type == c.type) <;>
-            cases (PromiseCalls.promiseOf G d).isNone <;> simp [h1, h2] <;> rfl
-        · simp [h1, h2]
-      · simp [h1]
   have h_cpCall : (isCallExpr && tyEq && noProm && match (generalizing := false) effOpt with
       | some eff => eff.preservesClosedPublic &&
           callOperandsInNc width (fun i => pre.noConfined.contains i || inertTy G (c.context.getD i [])) node.expression
@@ -2416,15 +2351,30 @@ theorem checkNodeFast_eq (G : NormalGraph ι) (images : InstanceImageCheck G) (c
     | none => cases effect with
       | none => rfl
       | some ef => cases ef <;> rfl
-  have h_freshArrPc : (isFreshPlainArrLit width node.expression &&
+  have h_freshArrPs : (isFreshPlainArrLit width node.expression &&
       match deriv with
       | some d =>
           tyEq && (ProgramCertificates.claim d).term == node.expression &&
           PromiseCalls.intRefines G c.context (ProgramCertificates.claim d).context stepK.indices &&
           ProgramCertificates.checkTreeUsing G images d codes sums
       | none => false) =
-      publicCellsFreshArr G images codes sums c node stepK deriv := by
+      publicSpinesFreshArr G images codes sums c node stepK deriv := by
     cases deriv <;> rfl
+  have h_nplCall : (match node.expression, deriv with
+      | .invoke (.var f) _ _, some d =>
+          f < width && !pre.holders.contains f && dOk && ExpressionEffects.selectedOperands d &&
+          match ExpressionEffects.selectedAppEffect d with
+          | some eff => eff.preservesClosedOut
+          | none => false
+      | _, _ => false) =
+      noPrivLeakCall G images codes sums c node stepK deriv pre := by
+    unfold noPrivLeakCall
+    cases node.expression with
+    | invoke fn _ _ =>
+      cases fn with
+      | var f => cases deriv <;> rfl
+      | _ => rfl
+    | _ => rfl
   have h_rhs : checkNode G images codes sums claims conf l node c stepK deriv extraSpec extraConf effect =
       checkNodeBody G claims conf l node c extraSpec extraConf
         (callNormalFrame G images codes sums c node stepK deriv)
@@ -2435,17 +2385,16 @@ theorem checkNodeFast_eq (G : NormalGraph ι) (images : InstanceImageCheck G) (c
         (callRetAliasSlot G images codes sums c node stepK deriv)
         (callReturnsPublic G images codes sums c node stepK deriv)
         (noConfinedCallPreservesHeap G images codes sums c node stepK deriv)
-        (plainNewPushCall G images codes sums c node stepK deriv)
         (noConfinedCallPreserves G images codes sums c node stepK deriv pre)
         (noConfinedPlainAlloc G images codes sums c node stepK deriv pre effect)
         (noConfinedBoundedWrite G images c node stepK deriv pre effect)
-        (publicCellsBoundedWrite G images c node stepK deriv effect)
-        (publicCellsFreshArr G images codes sums c node stepK deriv) := rfl
+        (publicSpinesFreshArr G images codes sums c node stepK deriv)
+        (noPrivLeakCall G images codes sums c node stepK deriv pre) := rfl
   rw [h_rhs]
-  exact congr (congr (congr (congr (congr (congr (congr (congr (congr (congr (congr (congr (congr (congrArg
+  exact congr (congr (congr (congr (congr (congr (congr (congr (congr (congr (congr (congr (congrArg
     (checkNodeBody G claims conf l node c extraSpec extraConf)
     h_cFrame) h_mSpec) h_confCall) h_freshArr) h_oldPub) h_retAlias)
-    h_pubRes) h_cpHeap) h_pushCall) h_cpCall) h_plainAlloc) h_bwNc) h_bwPc) h_freshArrPc
+    h_pubRes) h_cpHeap) h_cpCall) h_plainAlloc) h_bwNc) h_freshArrPs) h_nplCall
 
 theorem nodePostN_reassign (G : NormalGraph ι) (η : MixedAssignment ι) (images : InstanceImageCheck G)
     (codes : CodeEntry ι → Bool) (sums : List (ReadSummary ι)) (node : Node) (c : PointClaim ι)
@@ -2457,7 +2406,8 @@ theorem nodePostN_reassign (G : NormalGraph ι) (η : MixedAssignment ι) (image
     (flatPriv : Bool := false) :
     nodePostN (reassign G η) (images.reassign η) codes sums node c stepK deriv pre allocIntoPriv extraSpec extraConf forceNc effect flatPriv =
       nodePostN G images codes sums node c stepK deriv pre allocIntoPriv extraSpec extraConf forceNc effect flatPriv := by
-  simp only [nodePostN, inertTy_reassign, confinedCallNormal_reassign, freshArrCallNormal_reassign, publicPostN_reassign, directPublicPostN_reassign, noConfinedPostN_reassign, publicCellsPostN_reassign, publicSpinesPostN_reassign]
+  simp only [nodePostN, inertTy_reassign, confinedCallNormal_reassign, freshArrCallNormal_reassign, noPrivLeakCall_reassign,
+    publicPostN_reassign, directPublicPostN_reassign, noConfinedPostN_reassign, publicSpinesPostN_reassign]
 
 theorem checkNode_reassign (G : NormalGraph ι) (η : MixedAssignment ι) (images : InstanceImageCheck G)
     (codes : CodeEntry ι → Bool) (sums : List (ReadSummary ι)) (claims : List (PointClaim ι))
@@ -2468,7 +2418,8 @@ theorem checkNode_reassign (G : NormalGraph ι) (η : MixedAssignment ι) (image
     checkNode (reassign G η) (images.reassign η) codes sums claims conf l node c stepK deriv extraSpec extraConf effect =
       checkNode G images codes sums claims conf l node c stepK deriv extraSpec extraConf effect := by
   simp only [checkNode, nodePostN_reassign, noConfinedPostNOpt_reassign, inertTy_reassign, nonViewTy_reassign,
-    confinedCallNormal_reassign, modCallSpecWith_reassign, callNormalFrame_reassign, Parametricity.stableAtOf_reassign]
+    confinedCallNormal_reassign, noPrivLeakCall_reassign, modCallSpecWith_reassign, callNormalFrame_reassign,
+    Parametricity.stableAtOf_reassign]
 
 
 end Check

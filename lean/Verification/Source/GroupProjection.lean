@@ -22,6 +22,7 @@ def answersWire (answers : List (String × Option StandIn)) : Json :=
     ("preservesPublicHeap", toJson v.preservesPublicHeap)] ++
     (if v.freshArrFields then [("freshArrFields", toJson true)] else []) ++
     (if v.resultPreservesPublicHeap then [("resultPreservesPublicHeap", toJson true)] else []) ++
+    (if v.noPrivLeak then [("noPrivLeak", toJson true)] else []) ++
     (match v.spec with | some sp => [("spec", EffectCodec.effectSpecJ sp)] | none => []) ++
     match v.poly with | some pe => [("poly", EffectCodec.polyEffectJ pe)] | none => [])))
 
@@ -49,11 +50,14 @@ def decodeAnswers (wire : Json) : Except String (List (String × Option StandIn)
       let resultPreservesPublicHeap ← match j.getObjVal? "resultPreservesPublicHeap" with
         | .ok b => fromJson? b
         | .error _ => pure false
+      let noPrivLeak ← match j.getObjVal? "noPrivLeak" with
+        | .ok b => fromJson? b
+        | .error _ => pure false
       return (⟨← j.getObjValAs? String "name", ⟨← exit "normal", ← exit "exceptional"⟩,
         ← decodeFootprint (← j.getObjVal? "result"), resultPreservesPublicHeap, ← j.getObjValAs? (Option Nat) "alias",
         ← j.getObjValAs? Bool "fresh", ← j.getObjValAs? Bool "freshRegion", ← j.getObjValAs? Bool "freshObj",
         freshArrFields, spec, poly,
-        ← j.getObjValAs? Bool "preservesPublic", ← j.getObjValAs? Bool "preservesPublicHeap"⟩ : StandIn)
+        ← j.getObjValAs? Bool "preservesPublic", ← j.getObjValAs? Bool "preservesPublicHeap", noPrivLeak⟩ : StandIn)
     return (name, value)
   unless answersWire answers == wire do throw "invalid group proposal encoding"
   return answers

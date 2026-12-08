@@ -2732,8 +2732,9 @@ def checkGoalScopedNode {ι : Type} [DecidableEq ι] (G : NormalGraph ι)
       !LocalConfinement.confinedCallNormal G images codes sums c node stepK deriv nc &&
       !LocalConfinement.oldPublicCallNormal G images codes sums c node stepK deriv nc &&
       conf.modOutsideNodes.all (·.1 != l) &&
-      (LocalConfinement.modCallSpec G images codes sums c node stepK deriv).all
-        (!LocalConfinement.specKeepsOldPublic nc.owned nc.ownedArr nc.freshFields ·)
+      ((LocalConfinement.modCallSpec G images codes sums c node stepK deriv).all
+          (!LocalConfinement.specKeepsOldPublic nc.owned nc.ownedArr nc.freshFields ·) &&
+       !LocalConfinement.noPrivLeakCall G images codes sums c node stepK deriv nc)
   let preOk := match g.selfPoly with
     | some sp => callbackPreCheckOk sp S l c node stepK
     | none => true
@@ -2789,7 +2790,8 @@ theorem checkGoalScopedNode_reassign {ι : Type} [DecidableEq ι] (G : NormalGra
       checkGoalScopedNode G images codes sums claims polyCodes g conf l node c stepK deriv stepEffect := by
   unfold checkGoalScopedNode
   simp only [checkScopedNode_reassign, LocalConfinement.confinedCallNormal_reassign,
-    LocalConfinement.oldPublicCallNormal_reassign, LocalConfinement.modCallSpec_reassign]
+    LocalConfinement.oldPublicCallNormal_reassign, LocalConfinement.modCallSpec_reassign,
+    LocalConfinement.noPrivLeakCall_reassign]
 
 /-- Diagnostic message when `checkGoalScopedNode` refuses node `l`. -/
 def diagnoseScopedNode {ι : Type} [DecidableEq ι] (G : NormalGraph ι)

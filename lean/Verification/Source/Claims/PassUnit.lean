@@ -125,8 +125,9 @@ def CodeAssertionsClause (r : SourceRequest σ ι) : Prop :=
       ReachesIn (codeRequest r q).program j h (.at (codeRequest r q).start ρ) h' (.at l ρ') →
       HeapKnowledge.Holds k ⟨ρ, h⟩ ρ' h'
 
-/-- Within the stated closed `EffectSpec` and returning a fresh array region
-where promised (`EffectSpecCheck`). -/
+/-- Within the stated closed `EffectSpec` and returning a fresh array region,
+fresh object, or fresh array fields where promised (`EffectSpecCheck`),
+with world-monotone `owner = none` (`PlainFresh*`) in the return world `V`. -/
 def SpecClause (r : SourceRequest σ ι) : Prop :=
   (∀ sp ot, r.effectSpec = some (sp, ot) → ∀ η n W h (L : List Tm) (d : Tm),
     EntryHolds (reassign (RequestJson.graph r.toRequest) η) r.inputs r.entrySeparation r.entryIndices
@@ -134,44 +135,30 @@ def SpecClause (r : SourceRequest σ ι) : Prop :=
     ModuleOwnership.PublicEntryHolds r.publicEntry r.inputs.length (envOf L d) W h →
     r.confinedEntry.HoldsAlways h W (envOf L d) →
     RootsOk W (envOf L d) →
-    HeapObservations.SafePostExc (excOf (reassign (RequestJson.graph r.toRequest) η))
+    HeapObservations.SafePostExcV (excOf (reassign (RequestJson.graph r.toRequest) η))
       (GoalHolds (reassign (RequestJson.graph r.toRequest) η) r.goal (r.goal.argument (envOf L d)))
-      (fun h' _ => sp.Holds (CallEffects.WorldPreds.ofWorld W) (envOf L d) h h')
-      (fun h' => ot = true → sp.Holds (CallEffects.WorldPreds.ofWorld W) (envOf L d) h h')
+      (fun _ V h' v =>
+        sp.Holds (CallEffects.WorldPreds.ofWorld W) (envOf L d) h h' ∧
+        (r.freshRegion = true → ModuleOwnership.PlainFreshRegionAt V h.length h' v) ∧
+        (r.freshObj = true → ModuleOwnership.PlainFreshObjectAt V h.length v) ∧
+        (r.freshArrFields = true → ModuleOwnership.PlainFreshArrFieldsAt V h.length h' v))
+      (fun _ _ h' _ => ot = true → sp.Holds (CallEffects.WorldPreds.ofWorld W) (envOf L d) h h')
       n W h (gotoOf r.program r.start L d r.comp)) ∧
-  (r.freshRegion = true → ∀ η n W h (L : List Tm) (d : Tm),
-    EntryHolds (reassign (RequestJson.graph r.toRequest) η) r.inputs r.entrySeparation r.entryIndices
-      (envOf L d) n W h →
-    ModuleOwnership.PublicEntryHolds r.publicEntry r.inputs.length (envOf L d) W h →
-    r.confinedEntry.HoldsAlways h W (envOf L d) →
-    RootsOk W (envOf L d) →
-    HeapObservations.SafePostExc (excOf (reassign (RequestJson.graph r.toRequest) η))
-      (GoalHolds (reassign (RequestJson.graph r.toRequest) η) r.goal (r.goal.argument (envOf L d)))
-      (fun h' v => Footprints.FreshRegionAt h.length h' v)
-      (fun _ => True)
-      n W h (gotoOf r.program r.start L d r.comp)) ∧
-  (r.freshObj = true → ∀ η n W h (L : List Tm) (d : Tm),
-    EntryHolds (reassign (RequestJson.graph r.toRequest) η) r.inputs r.entrySeparation r.entryIndices
-      (envOf L d) n W h →
-    ModuleOwnership.PublicEntryHolds r.publicEntry r.inputs.length (envOf L d) W h →
-    r.confinedEntry.HoldsAlways h W (envOf L d) →
-    RootsOk W (envOf L d) →
-    HeapObservations.SafePostExc (excOf (reassign (RequestJson.graph r.toRequest) η))
-      (GoalHolds (reassign (RequestJson.graph r.toRequest) η) r.goal (r.goal.argument (envOf L d)))
-      (fun _ v => Footprints.FreshObjectAt h.length v)
-      (fun _ => True)
-      n W h (gotoOf r.program r.start L d r.comp)) ∧
-  (r.freshArrFields = true → ∀ η n W h (L : List Tm) (d : Tm),
-    EntryHolds (reassign (RequestJson.graph r.toRequest) η) r.inputs r.entrySeparation r.entryIndices
-      (envOf L d) n W h →
-    ModuleOwnership.PublicEntryHolds r.publicEntry r.inputs.length (envOf L d) W h →
-    r.confinedEntry.HoldsAlways h W (envOf L d) →
-    RootsOk W (envOf L d) →
-    HeapObservations.SafePostExc (excOf (reassign (RequestJson.graph r.toRequest) η))
-      (GoalHolds (reassign (RequestJson.graph r.toRequest) η) r.goal (r.goal.argument (envOf L d)))
-      (fun h' v => Footprints.FreshArrFieldsAt h.length h' v)
-      (fun _ => True)
-      n W h (gotoOf r.program r.start L d r.comp))
+  ((r.freshRegion = true ∨ r.freshObj = true ∨ r.freshArrFields = true) →
+    ∀ η n W h (L : List Tm) (d : Tm),
+      EntryHolds (reassign (RequestJson.graph r.toRequest) η) r.inputs r.entrySeparation r.entryIndices
+        (envOf L d) n W h →
+      ModuleOwnership.PublicEntryHolds r.publicEntry r.inputs.length (envOf L d) W h →
+      r.confinedEntry.HoldsAlways h W (envOf L d) →
+      RootsOk W (envOf L d) →
+      HeapObservations.SafePostExcV (excOf (reassign (RequestJson.graph r.toRequest) η))
+        (GoalHolds (reassign (RequestJson.graph r.toRequest) η) r.goal (r.goal.argument (envOf L d)))
+        (fun _ V h' v =>
+          (r.freshRegion = true → ModuleOwnership.PlainFreshRegionAt V h.length h' v) ∧
+          (r.freshObj = true → ModuleOwnership.PlainFreshObjectAt V h.length v) ∧
+          (r.freshArrFields = true → ModuleOwnership.PlainFreshArrFieldsAt V h.length h' v))
+        (fun _ _ _ _ => True)
+        n W h (gotoOf r.program r.start L d r.comp))
 
 /-- Effect-polymorphic safety and `Interleaved` guarantee where the declaration
 states `E extends AtMost<P>` (`r.poly = some pe`). -/
@@ -187,8 +174,9 @@ def PolyClause (r : SourceRequest σ ι) : Prop :=
         r.inputs r.entrySeparation r.entryIndices r.ensures sp r.publicEntry
 
 /-- Callee-side closed-public partition preservation where promised
-(`r.preservesPublic = true` and/or `r.preservesPublicHeap = true`),
-certified by `LocalConfinement` in one run. -/
+(`r.preservesPublic = true` and/or `r.preservesPublicHeap = true`), together with
+world-monotone `PlainFresh*` in the same return world `V`, certified by
+`LocalConfinement` + `EffectSpecCheck` in one run. -/
 def PreservesPublicClause (r : SourceRequest σ ι) : Prop :=
   (r.preservesPublic = true ∨ r.preservesPublicHeap = true) → ∀ η n W h (L : List Tm) (d : Tm),
     EntryHolds (reassign (RequestJson.graph r.toRequest) η) r.inputs r.entrySeparation r.entryIndices
@@ -206,7 +194,30 @@ def PreservesPublicClause (r : SourceRequest σ ι) : Prop :=
               ModuleOwnership.ClosedPublic V h' Cl' ∧ ModuleOwnership.DirectIn Cl' v) ∧
         (r.preservesPublicHeap = true →
           ModuleOwnership.PreservesClosedPublicHeap W h V h' ∧
-          (r.preservesPublic = true → ModuleOwnership.PublicValue V h' v)))
+          (r.preservesPublic = true → ModuleOwnership.PublicValue V h' v)) ∧
+        (r.freshRegion = true → ModuleOwnership.PlainFreshRegionAt V h.length h' v) ∧
+        (r.freshObj = true → ModuleOwnership.PlainFreshObjectAt V h.length v) ∧
+        (r.freshArrFields = true → ModuleOwnership.PlainFreshArrFieldsAt V h.length h' v))
+      (fun _ _ _ _ => True)
+      n W h (gotoOf r.program r.start L d r.comp)
+
+/-- Callee-side private-argument non-leakage where promised (`r.noPrivLeak = true`),
+certified by `LocalConfinement` (`noPrivLeakParams = some (r.inputs.length - r.siblings.length)`). -/
+def NoPrivLeakClause (r : SourceRequest σ ι) : Prop :=
+  r.noPrivLeak = true → ∀ η n W h (L : List Tm) (d : Tm),
+    EntryHolds (reassign (RequestJson.graph r.toRequest) η) r.inputs r.entrySeparation r.entryIndices
+      (envOf L d) n W h →
+    ModuleOwnership.PublicEntryHolds r.publicEntry r.inputs.length (envOf L d) W h →
+    r.confinedEntry.HoldsAlways h W (envOf L d) →
+    RootsOk W (envOf L d) →
+    HeapObservations.SafePostExcV (excOf (reassign (RequestJson.graph r.toRequest) η))
+      (GoalHolds (reassign (RequestJson.graph r.toRequest) η) r.goal (r.goal.argument (envOf L d)))
+      (fun _ _ h' _ =>
+        ∀ Priv : Nat → Prop,
+          (∀ loc, Priv loc → loc < h.length) →
+          CallEffects.ClosedOutRef h Priv →
+          (∀ i, r.inputs.length - r.siblings.length ≤ i → i < r.inputs.length → CallEffects.NoPrivRef Priv (envOf L d i)) →
+          CallEffects.ClosedOutRef h' Priv)
       (fun _ _ _ _ => True)
       n W h (gotoOf r.program r.start L d r.comp)
 
@@ -216,12 +227,12 @@ entry meeting its inputs, separation and index facts (`EntryHolds`: its
 contracts, an admissible kinded world and a heap that world types) whose
 bindings have valid references (`RootsOk`); it meets its claimed
 footprint, fresh result, postcondition, regional bound, closed effect
-specification, polymorphic effect contract, and closed-public preservation;
-each stated assertion of its graph and of each of its codes holds at every
-state reached at its label within the budget. -/
+specification, polymorphic effect contract, closed-public preservation, and
+private-argument non-leakage; each stated assertion of its graph and of each
+of its codes holds at every state reached at its label within the budget. -/
 def RequestSafe (r : SourceRequest σ ι) : Prop :=
   SafeClause r ∧ FootprintClause r ∧ EnsuresClause r ∧ RegionalClause r ∧ AssertionsClause r ∧
-    CodeAssertionsClause r ∧ SpecClause r ∧ PolyClause r ∧ PreservesPublicClause r
+    CodeAssertionsClause r ∧ SpecClause r ∧ PolyClause r ∧ PreservesPublicClause r ∧ NoPrivLeakClause r
 end
 
 /-! ## Assertions at reached states -/

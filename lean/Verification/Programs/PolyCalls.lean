@@ -1407,9 +1407,165 @@ def specOnlyPrivOwned (owned ownedArr : List Nat) (sp : CallEffects.EffectSpec) 
     | .base (.spine x []) | .base (.cells x) | .base (.pathCells x []) => ownedArr.contains x
     | _ => false
 
+/-- Map a `SelfPoly` row position `pos` (`0` = receiver, `i + 1` = param `i`) to
+an entry slot index (shifting by `- 1` when `receiverless = true`). -/
+def selfEntryPos (receiverless : Bool) (pos : Nat) : Option Nat :=
+  if receiverless then
+    match pos with
+    | 0 => none
+    | i + 1 => some i
+  else some pos
+
+/-- Map a `SelfPoly` row position `pos` to a current CFG slot at node `l` using
+`sp.links`. -/
+def selfNodeSlot (sp : SelfPoly) (l : Nat) (pos : Nat) : Option Nat :=
+  (selfEntryPos sp.receiverless pos).bind (sp.links.at l).slotOf
+
+/-- Whether an `EffectSpec` `S` keeps `.reach p acc` unchanged at entry `h₀`
+when `p` is an entry-public parameter (`OldPublic W₀ h₀ (ρ₀ p)`), so every
+non-`.keep` entry of `S` is either `.modState` (disjoint from `OldPublic`) or
+a `.base r` with `regionDisjointReach r acc`. -/
+def specKeepsEntryReach (S : EffectSpec) (p : Nat) (acc : List CallEffects.AccPath) : Bool :=
+  CallEffects.AccPath.prefixClosed acc &&
+  S.wf &&
+  (S.dflt == .keep || S.entries.any fun (R, c) => c == .keep && R == .reach p acc) &&
+  S.entries.all fun (R, c) =>
+    c == .keep ||
+    match R with
+    | .modState => true
+    | .base r => regionDisjointReach r acc
+    | _ => false
+
+/-- Whether every entry-heap-reading region across `sp.pe.bounds` is a `.reach p acc`
+on an entry-public parameter `p` (under `mh`) kept by `sp.pe.own` and every
+`B ∈ sp.pe.bounds`. Under this condition, induction on `InterleavedAt` keeps
+every location in every such entry reach equal to `h₀` (hence `OldPublic W₀ h₀`)
+across all own steps and callbacks, even after callbacks clear `publicSlots`. -/
+def allBoundsKeptEntryPublic (sp : SelfPoly) (nEntry : Nat) (mh : Option (List Nat)) : Bool :=
+  match mh with
+  | none => false
+  | some m =>
+    sp.pe.bounds.all fun B =>
+      B.wf && B.entries.all fun (R, _) =>
+        regionReadsNoHeap R ||
+        match R with
+        | .reach p acc =>
+          match selfEntryPos sp.receiverless p with
+          | some origPos =>
+            origPos < nEntry && !m.contains origPos &&
+            specKeepsEntryReach sp.pe.own p acc &&
+            sp.pe.bounds.all fun B' => specKeepsEntryReach B' p acc
+          | none => false
+        | _ => false
+
+/-- Whether `(x, acc)` at node `l` is linked to an entry-public parameter `p`
+whose `.reach p acc` is kept unchanged across the entire `InterleavedAt`
+execution (`allBoundsKeptEntryPublic`). -/
+def isKeptPublicReach (sp : SelfPoly) (l nEntry : Nat) (mh : Option (List Nat))
+    (x : Nat) (acc : List CallEffects.AccPath) : Bool :=
+  allBoundsKeptEntryPublic sp nEntry mh &&
+  match mh with
+  | none => false
+  | some m =>
+    (sp.links.at l).links.any fun (s, origPos) =>
+      s == x && origPos < nEntry && !m.contains origPos &&
+      let p := if sp.receiverless then origPos + 1 else origPos
+      specKeepsEntryReach sp.pe.own p acc &&
+      sp.pe.bounds.all fun B' => specKeepsEntryReach B' p acc
+
+theorem allBoundsKeptEntryPublic_mono_nEntry {sp : SelfPoly} {n₁ n₂ : Nat} {mh : Option (List Nat)}
+    (hle : n₁ ≤ n₂) (h : allBoundsKeptEntryPublic sp n₁ mh = true) :
+    allBoundsKeptEntryPublic sp n₂ mh = true := by
+  unfold allBoundsKeptEntryPublic at h ⊢
+  cases mh with
+  | none => cases h
+  | some m =>
+    simp only [List.all_eq_true, Bool.and_eq_true, Bool.or_eq_true] at h ⊢
+    intro B hB
+    refine ⟨(h B hB).1, fun e he => ?_⟩
+    rcases (h B hB).2 e he with hnh | hr
+    · exact .inl hnh
+    · right
+      cases h1 : e.1 with
+      | reach p acc =>
+        rw [h1] at hr
+        dsimp only at hr ⊢
+        cases hse : selfEntryPos sp.receiverless p with
+        | none => rw [hse] at hr; cases hr
+        | some origPos =>
+          rw [hse] at hr
+          simp only [Bool.and_eq_true, decide_eq_true_eq] at hr ⊢
+          exact ⟨⟨⟨Nat.lt_of_lt_of_le hr.1.1.1 hle, hr.1.1.2⟩, hr.1.2⟩, hr.2⟩
+      | _ => rw [h1] at hr; cases hr
+
+theorem isKeptPublicReach_mono_nEntry {sp : SelfPoly} {l n₁ n₂ : Nat} {mh : Option (List Nat)}
+    {x : Nat} {acc : List CallEffects.AccPath} (hle : n₁ ≤ n₂)
+    (h : isKeptPublicReach sp l n₁ mh x acc = true) :
+    isKeptPublicReach sp l n₂ mh x acc = true := by
+  simp only [isKeptPublicReach, Bool.and_eq_true] at h ⊢
+  refine ⟨allBoundsKeptEntryPublic_mono_nEntry hle h.1, ?_⟩
+  cases mh with
+  | none => cases h.2
+  | some m =>
+    obtain ⟨p, hp, hpred⟩ := List.any_eq_true.mp h.2
+    refine List.any_eq_true.mpr ⟨p, hp, ?_⟩
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at hpred ⊢
+    exact ⟨⟨⟨hpred.1.1.1, Nat.lt_of_lt_of_le hpred.1.1.2 hle⟩, hpred.1.2⟩, hpred.2⟩
+
+/-- Region-level lift of `isKeptPublicReach` for `checkWithinBound` / `checkOwnEmbed`. -/
+def isKeptPublicRegion (sp : SelfPoly) (l nEntry : Nat) (mh : Option (List Nat))
+    (R : EffectRegion) : Bool :=
+  match R with
+  | .reach x acc => isKeptPublicReach sp l nEntry mh x acc
+  | _ => false
+
+/-- Entry-public reach regions `(x, acc)` at node `l` kept unchanged across all
+steps of `sp` (even after callbacks clear `publicSlots`). -/
+def SelfPoly.keptPublicReachesAt (sp : SelfPoly) (conf : LocalConfinement.Table) (l : Nat) :
+    List (Nat × List CallEffects.AccPath) :=
+  (sp.pe.bounds.flatMap fun B =>
+    B.entries.filterMap fun (R, c) =>
+      match R, c with
+      | .reach p acc, .keep =>
+        match selfNodeSlot sp l p with
+        | some x =>
+          if !(conf.at l).publicSlots.contains x && isKeptPublicReach sp l sp.nParams conf.modHolders x acc then
+            some (x, acc)
+          else none
+        | none => none
+      | _, _ => none).eraseDups
+
+theorem SelfPoly.keptPublicReachesAt_sound {sp : SelfPoly} {conf : LocalConfinement.Table}
+    {l x : Nat} {acc : List CallEffects.AccPath}
+    (h : (x, acc) ∈ sp.keptPublicReachesAt conf l) :
+    isKeptPublicReach sp l sp.nParams conf.modHolders x acc = true := by
+  unfold SelfPoly.keptPublicReachesAt at h
+  have hm := List.mem_eraseDups.mp h
+  obtain ⟨B, _, hmB⟩ := List.mem_flatMap.mp hm
+  obtain ⟨⟨R, c⟩, _, hres⟩ := List.mem_filterMap.mp hmB
+  cases R with
+  | reach p acc' =>
+    cases c with
+    | keep =>
+      simp only at hres
+      cases hsn : selfNodeSlot sp l p with
+      | none => rw [hsn] at hres; cases hres
+      | some x' =>
+        rw [hsn] at hres
+        dsimp only at hres
+        split at hres
+        · rename_i hk
+          simp only [Option.some.injEq, Prod.mk.injEq] at hres
+          obtain ⟨rfl, rfl⟩ := hres
+          exact (Bool.and_eq_true _ _ |>.mp hk).2
+        · cases hres
+    | _ => simp at hres
+  | _ => simp at hres
+
 /-- Frame specifications (`FrameSpec.modSpec`, plus `FrameSpec.outside` when
 `resultSpec` modifies only `Priv`-owned regions) contributed by `Goal` at each
-bounded-callback node and each polymorphic call node, combined with
+bounded-callback node, each polymorphic call node, and each `SelfPoly` `@state`
+call node with kept entry-public reaches, combined with
 `LocalConfinement.Table.framed` via `FrameSpec.coversUnion` (rule Meet). -/
 def Goal.framedAt (g : Goal) (conf : Option LocalConfinement.Table) (l : Nat) :
     List Confinement.FrameSpec :=
@@ -1428,7 +1584,17 @@ def Goal.framedAt (g : Goal) (conf : Option LocalConfinement.Table) (l : Nat) :
       | some sp =>
           match sp.cbNodes.find? (·.node == l) with
           | some cb => [Confinement.FrameSpec.modSpec cb.boundAtNode cb.pubSlots owned ownedArr fresh []]
-          | none => []
+          | none =>
+              match conf with
+              | none => []
+              | some c =>
+                  let mods := c.modOutsideNodes.filter (·.1 == l)
+                  if mods.isEmpty then []
+                  else
+                    let kr := sp.keptPublicReachesAt c l
+                    if kr.isEmpty then []
+                    else mods.map fun (_, spMod) =>
+                      Confinement.FrameSpec.modSpec spMod (c.at l).publicSlots owned ownedArr fresh (c.directPathsAt l) [] [] kr
 
 def Goal.framed (g : Goal) (conf : Option LocalConfinement.Table) :
     List (Nat × List Confinement.FrameSpec) :=
@@ -1436,7 +1602,10 @@ def Goal.framed (g : Goal) (conf : Option LocalConfinement.Table) :
     | none => []
     | some sp => sp.cbNodes.map (·.node)
   let instLs := g.callInsts.map (·.node)
-  (cbLs ++ instLs).eraseDups.filterMap fun l =>
+  let modLs := match g.selfPoly, conf with
+    | some _, some c => c.modOutsideNodes.map (·.1)
+    | _, _ => []
+  (cbLs ++ instLs ++ modLs).eraseDups.filterMap fun l =>
     let ss := g.framedAt conf l
     if ss.isEmpty then none else some (l, ss)
 
@@ -1461,20 +1630,22 @@ def regionDisjointFromReach (R : EffectRegion) (x : Nat) (acc : List CallEffects
 /-- Whether `sp` keeps every location in `.reach x acc` (`sp.bnd modLoc ρ h l = .keep`
 for every `l ∈ reachMem acc ρ h x`). -/
 def specKeepsReach (sp : EffectSpec) (x : Nat) (acc : List CallEffects.AccPath)
-    (isPublic : Nat → Bool) : Bool :=
+    (isPublic : Nat → Bool)
+    (isKeptPub : Nat → List CallEffects.AccPath → Bool := fun _ _ => false) : Bool :=
   let covered := sp.entries.any fun (R, c) =>
     c == .keep && match R with
       | .reach x' acc' => x' == x && acc' == acc
       | _ => false
   (covered || sp.dflt == .keep) &&
   sp.entries.all fun (R, c) =>
-    c == .keep || regionDisjointFromReach R x acc isPublic
+    c == .keep || regionDisjointFromReach R x acc (fun y => isPublic y || isKeptPub y acc)
 
 theorem specKeepsReach_sound {n : Nat} {W : WorldT n} {h : Heap} {modLoc : CallEffects.WorldPreds} {ρ : Env}
     {sp : EffectSpec} {x : Nat} {acc : List CallEffects.AccPath} {isPublic : Nat → Bool}
+    {isKeptPub : Nat → List CallEffects.AccPath → Bool}
     (hok : HeapOk n W h) (hρ : RootsOk W ρ) (hwf : AccPath.prefixClosed acc = true)
-    (hpub_mod : ∀ y l, isPublic y = true → reachMem acc ρ h y l = true → modLoc.modLoc l = false)
-    (hk : specKeepsReach sp x acc isPublic = true)
+    (hpub_mod : ∀ y l, (isPublic y || isKeptPub y acc) = true → reachMem acc ρ h y l = true → modLoc.modLoc l = false)
+    (hk : specKeepsReach sp x acc isPublic isKeptPub = true)
     {l : Nat} (hm : reachMem acc ρ h x l = true) :
     sp.bnd modLoc ρ h l = .keep := by
   simp only [specKeepsReach, Bool.and_eq_true, Bool.or_eq_true, List.any_eq_true,
@@ -1530,20 +1701,24 @@ theorem specKeepsReach_sound {n : Nat} {W : WorldT n} {h : Heap} {modLoc : CallE
 
 /-- Whether every heap-reading entry of `B` is a prefix-closed `.reach x acc`
 kept by `sp`, so any transition satisfying `sp.Holds` preserves `B.Same`. -/
-def specPreservesSame (sp B : EffectSpec) (isPublic : Nat → Bool) : Bool :=
+def specPreservesSame (sp B : EffectSpec) (isPublic : Nat → Bool)
+    (isKeptPub : Nat → List CallEffects.AccPath → Bool := fun _ _ => false) : Bool :=
   B.wf && B.entries.all fun (R, _) =>
     regionReadsNoHeap R ||
     match R with
-    | .reach x acc => specKeepsReach sp x acc isPublic
+    | .reach x acc => specKeepsReach sp x acc isPublic isKeptPub
     | _ => false
 
 theorem specPreservesSame_sound {n : Nat} {W : WorldT n} {h₀ h₁ h₂ : Heap}
     {modLoc : CallEffects.WorldPreds} {ρ : Env} {sp B : EffectSpec} {isPublic : Nat → Bool}
+    {isKeptPub : Nat → List CallEffects.AccPath → Bool}
     (hok₁ : HeapOk n W h₁) (hρ : RootsOk W ρ)
     (hpub_mod : ∀ y acc l, isPublic y = true → reachMem acc ρ h₁ y l = true → modLoc.modLoc l = false)
-    (hps : specPreservesSame sp B isPublic = true)
+    (hps : specPreservesSame sp B isPublic isKeptPub = true)
     (hsame : B.Same modLoc ρ h₀ h₁)
-    (hstep : sp.Holds modLoc ρ h₁ h₂) :
+    (hstep : sp.Holds modLoc ρ h₁ h₂)
+    (hkept_mod : ∀ y acc l, isKeptPub y acc = true → reachMem acc ρ h₁ y l = true → modLoc.modLoc l = false := by
+      intro _ _ _ h; cases h) :
     B.Same modLoc ρ h₀ h₂ := by
   simp only [specPreservesSame, Bool.and_eq_true, List.all_eq_true] at hps
   obtain ⟨hwfB, hall⟩ := hps
@@ -1566,7 +1741,11 @@ theorem specPreservesSame_sound {n : Nat} {W : WorldT n} {h₀ h₁ h₂ : Heap}
           intro m hm
           have hltm : m < h₁.length := reachMem_lt_length hok₁ hρ hwf_acc hm
           obtain ⟨v, hv⟩ : ∃ v, h₁[m]? = some v := ⟨h₁[m], List.getElem?_eq_getElem hltm⟩
-          have hbnd := specKeepsReach_sound hok₁ hρ hwf_acc (fun y l' hp hr => hpub_mod y acc l' hp hr) hrc hm
+          have hbnd := specKeepsReach_sound hok₁ hρ hwf_acc
+            (fun y l' hp hr => by
+              rcases Bool.or_eq_true_iff.mp hp with hp | hkp
+              · exact hpub_mod y acc l' hp hr
+              · exact hkept_mod y acc l' hkp hr) hrc hm
           obtain ⟨v', hv', hch⟩ := hstep.2 m v hv
           rw [hbnd] at hch
           simp only [Change.Holds] at hch
@@ -2298,9 +2477,10 @@ def effectRegionRoot : EffectRegion → Option Nat
 /-- Sound region-disjointness oracle at a CFG node with `LocalConfinement` state
 `(width, owned, ownedArr, freshF, holders, pub)`. -/
 def regionDisjointAt (width : Nat) (owned ownedArr freshF holders pub : List Nat)
-    (R₁ R₂ : EffectRegion) : Bool :=
+    (R₁ R₂ : EffectRegion)
+    (isKeptPub : EffectRegion → Bool := fun _ => false) : Bool :=
   let isPub (R : EffectRegion) : Bool :=
-    match effectRegionRoot R with | some x => pub.contains x | none => false
+    (match effectRegionRoot R with | some x => pub.contains x | none => false) || isKeptPub R
   let isNonHolder : EffectRegion → Bool
     | .base r => Confinement.outsideRegion width holders r
     | .reach x _ => x < width && !holders.contains x
@@ -2458,33 +2638,39 @@ theorem privOwnedRegion_mem_priv {h : Heap} {ρ : Env} {owned ownedArr : List Na
 
 theorem regionDisjointAt_sound {n k₀ : Nat} {W : WorldT n} {W₀ : WorldT k₀} {h₀ h : Heap}
     {ρ : Env} {conf : LocalConfinement.Table} {width : Nat → Nat} {node : Nat}
+    {isKeptPub : EffectRegion → Bool}
     (hok : HeapOk n W h) (hρ : RootsOk W ρ)
     (hroles : ∀ m, m < h₀.length → roleAt W m = roleAt W₀ m)
     (hconf : LocalConfinement.ConfinedAt conf width node ρ h₀.length h)
     (hold : LocalConfinement.OldPublicAt conf node ρ W₀ h₀ h)
     {R₁ R₂ : EffectRegion}
     (hdj : regionDisjointAt (width node) (conf.at node).owned (conf.at node).ownedArr
-      (conf.at node).freshFields (conf.at node).holders (conf.at node).publicSlots R₁ R₂ = true)
-    {l : Nat} (hlt : l < h.length) (hm₁ : R₁.mem (CallEffects.WorldPreds.ofWorld W) ρ h l = true) :
+      (conf.at node).freshFields (conf.at node).holders (conf.at node).publicSlots R₁ R₂ isKeptPub = true)
+    {l : Nat} (hlt : l < h.length) (hm₁ : R₁.mem (CallEffects.WorldPreds.ofWorld W) ρ h l = true)
+    (hkeptPub : ∀ R l', isKeptPub R = true →
+      R.mem (CallEffects.WorldPreds.ofWorld W) ρ h l' = true → ModuleOwnership.OldPublic W₀ h₀ l' := by
+      intro _ _ h; cases h) :
     R₂.mem (CallEffects.WorldPreds.ofWorld W) ρ h l = false := by
   obtain ⟨Priv, hbd, hcl, hof, hoa, -, hhl, -⟩ := hconf
-  have hpub_mem : ∀ R l', (match effectRegionRoot R with | some x => (conf.at node).publicSlots.contains x | none => false) = true →
+  have hpub_mem : ∀ R l', ((match effectRegionRoot R with | some x => (conf.at node).publicSlots.contains x | none => false) = true ∨ isKeptPub R = true) →
       R.mem (CallEffects.WorldPreds.ofWorld W) ρ h l' = true → ModuleOwnership.OldPublic W₀ h₀ l' := by
     intro R l' hp hRm
-    cases hrt : effectRegionRoot R with
-    | none => rw [hrt] at hp; cases hp
-    | some x =>
-      rw [hrt] at hp
-      have hx_mem : x ∈ (conf.at node).publicSlots := List.contains_iff_mem.mp hp
-      have hne : (conf.at node).publicSlots ≠ [] := fun he => by rw [he] at hx_mem; cases hx_mem
-      obtain ⟨hocl, hox⟩ := hold.1 hne
-      cases R with
-      | base r =>
-        exact ModuleOwnership.oldPublic_region_mem hocl (hox x hx_mem) r hrt hRm
-      | reach y acc =>
-        simp only [effectRegionRoot, Option.some.injEq] at hrt; subst hrt
-        exact ModuleOwnership.oldPublic_reachMem hocl (hox y hx_mem) hRm
-      | modState | fields => cases hrt
+    rcases hp with hp | hkp
+    · cases hrt : effectRegionRoot R with
+      | none => rw [hrt] at hp; cases hp
+      | some x =>
+        rw [hrt] at hp
+        have hx_mem : x ∈ (conf.at node).publicSlots := List.contains_iff_mem.mp hp
+        have hne : (conf.at node).publicSlots ≠ [] := fun he => by rw [he] at hx_mem; cases hx_mem
+        obtain ⟨hocl, hox⟩ := hold.1 hne
+        cases R with
+        | base r =>
+          exact ModuleOwnership.oldPublic_region_mem hocl (hox x hx_mem) r hrt hRm
+        | reach y acc =>
+          simp only [effectRegionRoot, Option.some.injEq] at hrt; subst hrt
+          exact ModuleOwnership.oldPublic_reachMem hocl (hox y hx_mem) hRm
+        | modState | fields => cases hrt
+    · exact hkeptPub R l' hkp hRm
   have hlocal_ge : ∀ R l', isLocalEffectRegion (conf.at node).owned (conf.at node).ownedArr
       (conf.at node).freshFields R = true → R.mem (CallEffects.WorldPreds.ofWorld W) ρ h l' = true → h₀.length ≤ l' := by
     intro R l' hl hRm
@@ -2534,20 +2720,25 @@ def stripPrivKeep (nc : LocalConfinement.NodeConf) (sp : CallEffects.EffectSpec)
       !(ch == .keep && regionReadsNoHeap R && isPrivOwnedRegion nc.owned nc.ownedArr R) }
 
 /-- Check that `sub` is within `sup` at a CFG node with `LocalConfinement` state. -/
-def checkWithinBound (width : Nat) (nc : LocalConfinement.NodeConf) (sub sup : EffectSpec) : Bool :=
-  coversWith (regionDisjointAt width nc.owned nc.ownedArr nc.freshFields nc.holders nc.publicSlots) sub sup
+def checkWithinBound (width : Nat) (nc : LocalConfinement.NodeConf) (sub sup : EffectSpec)
+    (isKeptPub : EffectRegion → Bool := fun _ => false) : Bool :=
+  coversWith (fun R₁ R₂ => regionDisjointAt width nc.owned nc.ownedArr nc.freshFields nc.holders nc.publicSlots R₁ R₂ isKeptPub) sub sup
 
 theorem checkWithinBound_sound {n k₀ : Nat} {W : WorldT n} {W₀ : WorldT k₀} {h₀ h : Heap}
     {ρ : Env} {conf : LocalConfinement.Table} {width : Nat → Nat} {node : Nat}
     {sub sup : EffectSpec}
+    {isKeptPub : EffectRegion → Bool}
     (hok : HeapOk n W h) (hρ : RootsOk W ρ)
     (hroles : ∀ m, m < h₀.length → roleAt W m = roleAt W₀ m)
     (hconf : LocalConfinement.ConfinedAt conf width node ρ h₀.length h)
     (hold : LocalConfinement.OldPublicAt conf node ρ W₀ h₀ h)
-    (hchk : checkWithinBound (width node) (conf.at node) sub sup = true)
-    (l : Nat) (hlt : l < h.length) :
+    (hchk : checkWithinBound (width node) (conf.at node) sub sup isKeptPub = true)
+    (l : Nat) (hlt : l < h.length)
+    (hkeptPub : ∀ R l', isKeptPub R = true →
+      R.mem (CallEffects.WorldPreds.ofWorld W) ρ h l' = true → ModuleOwnership.OldPublic W₀ h₀ l' := by
+      intro _ _ h; cases h) :
     (sub.bnd (CallEffects.WorldPreds.ofWorld W) ρ h l).le (sup.bnd (CallEffects.WorldPreds.ofWorld W) ρ h l) = true :=
-  coversWith_sound hok hρ (fun _ _ _ hlt' hdj hm => regionDisjointAt_sound hok hρ hroles hconf hold hdj hlt' hm) hchk l hlt
+  coversWith_sound hok hρ (fun _ _ _ hlt' hdj hm => regionDisjointAt_sound hok hρ hroles hconf hold hdj hlt' hm hkeptPub) hchk l hlt
 
 /-- Direct own-location `.keep` entries contributed by `freshOwnedSlots` under
 `Anchored` + inert callback parameters. -/
@@ -2819,13 +3010,14 @@ branch is covered by `sp.pe.own` and whose fresh-object branch lies in `owned₁
 def checkOwnEmbed (width : Nat) (nc : LocalConfinement.NodeConf)
     (noCbYet : Bool) (own_inner own_outer : EffectSpec)
     (entryPub : Nat → Bool := fun _ => false)
-    (maybeOwn : EffectRegion → Change → Bool := fun _ _ => false) : Bool :=
+    (maybeOwn : EffectRegion → Change → Bool := fun _ _ => false)
+    (isKeptPub : EffectRegion → Bool := fun _ => false) : Bool :=
   -- Strip direct `Priv`-owned and `maybeOwn`-covered entries of `own_inner`.
   let filtered : EffectSpec :=
     { entries := own_inner.entries.filter fun (R, c) =>
         c != .keep && !isPrivOwnedRegion nc.owned nc.ownedArr R && !maybeOwn R c
       dflt := own_inner.dflt }
-  checkWithinBound width nc filtered own_outer &&
+  checkWithinBound width nc filtered own_outer isKeptPub &&
   (own_outer.dflt != .keep || own_outer.hasModState || !own_inner.hasModState) &&
   -- Obligation `hown_keep`: for `h₀.length ≤ l < h₁.length` with `¬ owned₁ l`
   -- (and either `!own_outer.hasModState` or `isConfined W l = false`), `own_inner.bnd = .keep`.
@@ -3335,6 +3527,7 @@ theorem checkOwnEmbed_sound {n k₀ : Nat} {W : WorldT n} {W₀ : WorldT k₀} {
     {noCbYet : Bool} {own_inner own_outer : EffectSpec} {Priv owned₁ : Nat → Prop}
     {entryPub : Nat → Bool}
     {maybeOwn : EffectRegion → Change → Bool}
+    {isKeptPub : EffectRegion → Bool}
     {outerBnd : Nat → Change}
     (hok : HeapOk n W h₁) (hρ : RootsOk W ρ)
     (hlen01 : h₀.length ≤ h₁.length)
@@ -3345,13 +3538,16 @@ theorem checkOwnEmbed_sound {n k₀ : Nat} {W : WorldT n} {W₀ : WorldT k₀} {
     (hnoCb : noCbYet = true → own_outer.dflt = .keep → own_outer.hasModState = false →
       ∀ l, h₀.length ≤ l → l < h₁.length → owned₁ l)
     (hsame_out : own_outer.Same (CallEffects.WorldPreds.ofWorld W₀) ρ h₀ h₁)
-    (hchk : checkOwnEmbed (width node) (conf.at node) noCbYet own_inner own_outer entryPub maybeOwn = true)
+    (hchk : checkOwnEmbed (width node) (conf.at node) noCbYet own_inner own_outer entryPub maybeOwn isKeptPub = true)
     (hentryPub : ∀ x, entryPub x = true → ModuleOwnership.DirectOldPublic W₀ h₀ (ρ x) := by intro _ h; cases h)
     (houterLe : ∀ l, l < h₀.length → (own_outer.bnd (CallEffects.WorldPreds.ofWorld W₀) ρ h₀ l).le (outerBnd l) = true)
     (hmaybeLe : ∀ R c, maybeOwn R c = true → ∀ l, l < h₀.length →
       R.mem (CallEffects.WorldPreds.ofWorld W) ρ h₁ l = true → c.le (outerBnd l) = true := by intro _ _ h; cases h)
     (hmaybeGe : ∀ R c, maybeOwn R c = true → ∀ l, h₀.length ≤ l → l < h₁.length → ¬ owned₁ l →
-      R.mem (CallEffects.WorldPreds.ofWorld W) ρ h₁ l = false := by intro _ _ h; cases h) :
+      R.mem (CallEffects.WorldPreds.ofWorld W) ρ h₁ l = false := by intro _ _ h; cases h)
+    (hkeptPub : ∀ R l', isKeptPub R = true →
+      R.mem (CallEffects.WorldPreds.ofWorld W) ρ h₁ l' = true → ModuleOwnership.OldPublic W₀ h₀ l' := by
+      intro _ _ h; cases h) :
     (∀ l, l < h₀.length →
       (own_inner.bnd (CallEffects.WorldPreds.ofWorld W) ρ h₁ l).le (outerBnd l) = true) ∧
     (∀ l, h₀.length ≤ l → l < h₁.length → ¬ owned₁ l →
@@ -3371,7 +3567,7 @@ theorem checkOwnEmbed_sound {n k₀ : Nat} {W : WorldT n} {W₀ : WorldT k₀} {
   constructor
   · intro l hlt0
     have hlt1 : l < h₁.length := Nat.lt_of_lt_of_le hlt0 hlen01
-    have hle_filt := checkWithinBound_sound hok hρ hroles hconf' hold hcov l hlt1
+    have hle_filt := checkWithinBound_sound hok hρ hroles hconf' hold hcov l hlt1 hkeptPub
     have hout_eq : own_outer.bnd (CallEffects.WorldPreds.ofWorld W) ρ h₁ l = own_outer.bnd (CallEffects.WorldPreds.ofWorld W₀) ρ h₀ l := by
       rw [← hsame_out.2 l hlt0]
       have hcov_eq : own_outer.cov (CallEffects.WorldPreds.ofWorld W) ρ h₁ l = own_outer.cov (CallEffects.WorldPreds.ofWorld W₀) ρ h₁ l := by
@@ -3601,6 +3797,7 @@ theorem checkOwnEmbed_canon_sound {n k₀ : Nat} {W : WorldT n} {W₀ : WorldT k
     {noCbYet : Bool} {own_inner own_outer : EffectSpec} {Priv owned₁ : Nat → Prop}
     {entryPub : Nat → Bool}
     {maybeOwn : EffectRegion → Change → Bool}
+    {isKeptPub : EffectRegion → Bool}
     {outerBnd : Nat → Change}
     (hok : HeapOk n W h₁) (hρ : RootsOk W ρ)
     (hlen01 : h₀.length ≤ h₁.length)
@@ -3612,14 +3809,17 @@ theorem checkOwnEmbed_canon_sound {n k₀ : Nat} {W : WorldT n} {W₀ : WorldT k
     (hnoCb : noCbYet = true → own_outer.dflt = .keep → own_outer.hasModState = false →
       ∀ l, h₀.length ≤ l → l < h₁.length → owned₁ l)
     (hsame_out : own_outer.Same (CallEffects.WorldPreds.ofWorld W₀) ρ h₀ h₁)
-    (hchk : (checkOwnEmbed (width node) (conf.at node) noCbYet own_inner own_outer entryPub maybeOwn ||
-             checkOwnEmbed (width node) (conf.at node) noCbYet (canonEffectSpec (tbl.at node) own_inner) own_outer entryPub maybeOwn) = true)
+    (hchk : (checkOwnEmbed (width node) (conf.at node) noCbYet own_inner own_outer entryPub maybeOwn isKeptPub ||
+             checkOwnEmbed (width node) (conf.at node) noCbYet (canonEffectSpec (tbl.at node) own_inner) own_outer entryPub maybeOwn isKeptPub) = true)
     (hentryPub : ∀ x, entryPub x = true → ModuleOwnership.DirectOldPublic W₀ h₀ (ρ x) := by intro _ h; cases h)
     (houterLe : ∀ l, l < h₀.length → (own_outer.bnd (CallEffects.WorldPreds.ofWorld W₀) ρ h₀ l).le (outerBnd l) = true)
     (hmaybeLe : ∀ R c, maybeOwn R c = true → ∀ l, l < h₀.length →
       R.mem (CallEffects.WorldPreds.ofWorld W) ρ h₁ l = true → c.le (outerBnd l) = true := by intro _ _ h; cases h)
     (hmaybeGe : ∀ R c, maybeOwn R c = true → ∀ l, h₀.length ≤ l → l < h₁.length → ¬ owned₁ l →
-      R.mem (CallEffects.WorldPreds.ofWorld W) ρ h₁ l = false := by intro _ _ h; cases h) :
+      R.mem (CallEffects.WorldPreds.ofWorld W) ρ h₁ l = false := by intro _ _ h; cases h)
+    (hkeptPub : ∀ R l', isKeptPub R = true →
+      R.mem (CallEffects.WorldPreds.ofWorld W) ρ h₁ l' = true → ModuleOwnership.OldPublic W₀ h₀ l' := by
+      intro _ _ h; cases h) :
     (∀ l, l < h₀.length →
       (own_inner.bnd (CallEffects.WorldPreds.ofWorld W) ρ h₁ l).le (outerBnd l) = true) ∧
     (∀ l, h₀.length ≤ l → l < h₁.length → ¬ owned₁ l →
@@ -3628,8 +3828,8 @@ theorem checkOwnEmbed_canon_sound {n k₀ : Nat} {W : WorldT n} {W₀ : WorldT k
     (own_outer.dflt = .keep → own_outer.hasModState = false →
       own_inner.dflt = .keep ∧ own_inner.hasModState = false) := by
   rcases Bool.or_eq_true_iff.mp hchk with h1 | h2
-  · exact checkOwnEmbed_sound hok hρ hlen01 hroles hconf hpriv_sub hold hnoCb hsame_out h1 hentryPub houterLe hmaybeLe hmaybeGe
-  · obtain ⟨ha, hb, hc⟩ := checkOwnEmbed_sound hok hρ hlen01 hroles hconf hpriv_sub hold hnoCb hsame_out h2 hentryPub houterLe hmaybeLe hmaybeGe
+  · exact checkOwnEmbed_sound hok hρ hlen01 hroles hconf hpriv_sub hold hnoCb hsame_out h1 hentryPub houterLe hmaybeLe hmaybeGe hkeptPub
+  · obtain ⟨ha, hb, hc⟩ := checkOwnEmbed_sound hok hρ hlen01 hroles hconf hpriv_sub hold hnoCb hsame_out h2 hentryPub houterLe hmaybeLe hmaybeGe hkeptPub
     refine ⟨fun l hlt => ?_, fun l hge hlt hno hmo => ?_, fun hd hm => ?_⟩
     · rw [← canonEffectSpec_bnd_eq hlk own_inner]; exact ha l hlt
     · rw [← canonEffectSpec_bnd_eq hlk own_inner]; exact hb l hge hlt hno hmo
@@ -4297,20 +4497,6 @@ theorem callArgIsEmpty_mem_false {ι : Type} [DecidableEq ι] {G : NormalGraph �
           simp [hget]
         simpa [CallEffects.callEnv, List.getD_eq_getElem?_getD, hgetm] using hcheck t hempty
   exact rootedRegion_mem_false_of_nullish hrt hnull modLoc h l
-
-/-- Map a `SelfPoly` row position `pos` (`0` = receiver, `i + 1` = param `i`) to
-an entry slot index (shifting by `- 1` when `receiverless = true`). -/
-def selfEntryPos (receiverless : Bool) (pos : Nat) : Option Nat :=
-  if receiverless then
-    match pos with
-    | 0 => none
-    | i + 1 => some i
-  else some pos
-
-/-- Map a `SelfPoly` row position `pos` to a current CFG slot at node `l` using
-`sp.links`. -/
-def selfNodeSlot (sp : SelfPoly) (l : Nat) (pos : Nat) : Option Nat :=
-  (selfEntryPos sp.receiverless pos).bind (sp.links.at l).slotOf
 
 /-- Map `sp.pe.own` to current CFG slots at node `l`, dropping any entry whose
 root is not in `sp.links` (a sound under-approximation of `sp.pe.own` that
@@ -5067,6 +5253,54 @@ theorem invokeNoLeak_reassign {ι : Type} [DecidableEq ι] (G : NormalGraph ι)
     funext S; simp only [isInertTy, Parametricity.expand_reassign]; rfl
   simp only [invokeNoLeak, hi]
 
+/-- Direct call `.invoke (.var fn) _ _` whose callee `fn` is linked to an own capture
+slot of `sp` and whose selected effect carries `noPrivLeak = true` (`eff.poly = none`).
+Such a call preserves `ClosedOutRef` for any `Priv` disjoint from `fn` (including
+`PrivE ∨ owned ∨ Extra`), regardless of whether its arguments hold private/owned refs. -/
+def invokeNoPrivLeak {ι : Type} [DecidableEq ι] (G : NormalGraph ι)
+    (images : InstanceImageCheck G) (codes : CodeEntry ι → Bool)
+    (sums : List (ReadSummary ι)) (c : PointClaim ι) (node : Node)
+    (stepK : HeapKnowledge.Knowledge) (deriv : Option (ProgramCertificates.Evidence ι))
+    (links : List (Nat × Nat)) (sp : SelfPoly) (nEntry : Nat) : Bool :=
+  match node.expression, deriv with
+  | .invoke (.var fn) _ _, some d =>
+    links.any (fun (s', origPos) => s' == fn && isOwnCaptureSlot sp nEntry origPos) &&
+    LocalConfinement.derivChecked G images codes sums c node stepK d &&
+    ExpressionEffects.selectedOperands d &&
+    match ExpressionEffects.selectedAppEffect d with
+    | some eff => eff.preservesClosedOut
+    | none => false
+  | _, _ => false
+
+theorem invokeNoPrivLeak_reassign {ι : Type} [DecidableEq ι] (G : NormalGraph ι)
+    (η : MixedAssignment ι) (images : InstanceImageCheck G) (codes : CodeEntry ι → Bool)
+    (sums : List (ReadSummary ι)) (c : PointClaim ι) (node : Node)
+    (stepK : HeapKnowledge.Knowledge) (deriv : Option (ProgramCertificates.Evidence ι))
+    (links : List (Nat × Nat)) (sp : SelfPoly) (nEntry : Nat) :
+    invokeNoPrivLeak (reassign G η) (images.reassign η) codes sums c node stepK deriv links sp nEntry =
+      invokeNoPrivLeak G images codes sums c node stepK deriv links sp nEntry := by
+  unfold invokeNoPrivLeak
+  cases node.expression with
+  | invoke fn r args =>
+    cases fn with
+    | var f =>
+      cases deriv with
+      | none => rfl
+      | some d =>
+        simp only [LocalConfinement.derivChecked_reassign]
+    | _ => rfl
+  | _ => rfl
+
+/-- Untrusted heuristic mirror of `invokeNoPrivLeak` for `proposeOwnConfined`. -/
+def invokeLikelyNoPrivLeak {ι : Type} [DecidableEq ι] (G : NormalGraph ι)
+    (c : PointClaim ι) (node : Node) (links : List (Nat × Nat)) (sp : SelfPoly)
+    (nEntry : Nat) : Bool :=
+  match node.expression with
+  | .invoke (.var fn) _ _ =>
+    links.any (fun (s', origPos) => s' == fn && isOwnCaptureSlot sp nEntry origPos) &&
+    (LocalConfinement.callEffectsOfNode G c node).any (fun eff => eff.poly.isNone && eff.noPrivLeak)
+  | _ => false
+
 /-- Check one non-callback, non-poly-call own-step node inside `SelfPoly`. -/
 def checkOwnStep {ι : Type} [DecidableEq ι] (G : NormalGraph ι)
     (images : InstanceImageCheck G) (codes : CodeEntry ι → Bool)
@@ -5076,12 +5310,14 @@ def checkOwnStep {ι : Type} [DecidableEq ι] (G : NormalGraph ι)
   let nc := conf.at l
   let width := c.context.length
   let noCbYet := sp.isBeforeCb l
+  let keptPub := isKeptPublicReach sp l nEntry conf.modHolders
+  let keptPubReg := isKeptPublicRegion sp l nEntry conf.modHolders
   let keepsBounds := fun (stepSpec : CallEffects.EffectSpec) =>
     sp.pe.bounds.all fun B_j =>
       specReadsNoHeap B_j ||
       match mapEffectSpec (selfNodeSlot sp l) B_j with
       | none => false
-      | some B_jAt => specPreservesSame stepSpec B_jAt (fun x => nc.publicSlots.contains x)
+      | some B_jAt => specPreservesSame stepSpec B_jAt (fun x => nc.publicSlots.contains x) keptPub
   -- Pure / allocating steps extend the heap by a prefix; every region except the
   -- global-heap-scanning `.allFields` (`isSpineCell`) is prefix-invariant.
   if Purity.inspectTerm node.expression && checkScope width node.expression then
@@ -5166,14 +5402,15 @@ def checkOwnStep {ι : Type} [DecidableEq ι] (G : NormalGraph ι)
           let entryPub := isEntryPublicSlot conf.modHolders nEntry (sp.links.at l).links
           let maybeOwn := isMaybeOwnedCovered sp l nEntry conf.modHolders
           let callWidened := widenPublicNonKeep nc callSpec
-          (checkOwnEmbed width nc noCbYet callSpec ownAtNode entryPub maybeOwn ||
-           checkOwnEmbed width nc noCbYet (canonEffectSpec (sp.links.at l) callSpec) ownAtNode entryPub maybeOwn) &&
+          (checkOwnEmbed width nc noCbYet callSpec ownAtNode entryPub maybeOwn keptPubReg ||
+           checkOwnEmbed width nc noCbYet (canonEffectSpec (sp.links.at l) callSpec) ownAtNode entryPub maybeOwn keptPubReg) &&
           (!sp.pe.ownConfined ||
            (specOnlyPublicOrPriv nc callSpec entryPub &&
-             (checkOwnEmbed width nc noCbYet callWidened ownAtNode entryPub maybeOwn ||
-              checkOwnEmbed width nc noCbYet (canonEffectSpec (sp.links.at l) callWidened) ownAtNode entryPub maybeOwn)) ||
+             (checkOwnEmbed width nc noCbYet callWidened ownAtNode entryPub maybeOwn keptPubReg ||
+              checkOwnEmbed width nc noCbYet (canonEffectSpec (sp.links.at l) callWidened) ownAtNode entryPub maybeOwn keptPubReg)) ||
            ((ownAtNode.hasModState || ownAtNode.dflt != .keep) &&
-            invokeNoLeak G c.context (sp.links.at l).links sp nEntry node.expression)) &&
+            (invokeNoLeak G c.context (sp.links.at l).links sp nEntry node.expression ||
+             invokeNoPrivLeak G images codes sums c node stepK deriv (sp.links.at l).links sp nEntry))) &&
           keepsBounds callSpec
         | _, _ => false
 
@@ -5214,7 +5451,8 @@ def checkGoalNode {ι : Type} [DecidableEq ι] (G : NormalGraph ι)
     if LocalConfinement.freeSlotsNotIn c.context.length 0 (g.scopedSlots.at l) node.expression then
       LocalConfinement.callRetAliasSlot G images codes sums c node stepK deriv
     else none
-  checkClosureNode g.closures l node &&
+  (checkClosureNode g.closures l node &&
+   match g.selfPoly with | none => true | some sp => decide (sp.nParams ≤ inputs.length)) &&
   (match g.selfPoly with
    | none => true
    | some sp => checkEntryLinksNode sp.links c.context.length l node retAliasAt (conf.at l).owned && checkBeforeCbNode g sp l node) &&
@@ -5331,7 +5569,7 @@ theorem checkOwnStep_reassign {ι : Type} [DecidableEq ι] (G : NormalGraph ι)
     simp only [isInertTy, Parametricity.expand_reassign]; rfl
   unfold checkOwnStep
   simp only [LocalConfinement.confinedCallNormal_reassign, LocalConfinement.modCallSpec_reassign,
-    invokeNoLeak_reassign, fieldIsInert_reassign, hi]
+    invokeNoLeak_reassign, invokeNoPrivLeak_reassign, fieldIsInert_reassign, hi]
 
 theorem checkGoalNode_reassign {ι : Type} [DecidableEq ι] (G : NormalGraph ι)
     (η : MixedAssignment ι) (images : InstanceImageCheck G) (codes : CodeEntry ι → Bool)
@@ -5430,7 +5668,7 @@ def proposeClosureTable {ι : Type} (P : Program) (claims : List (PointClaim ι)
 def proposeEntryLinks {ι : Type} [DecidableEq ι] (G : NormalGraph ι)
     (P : Program) (claims : List (PointClaim ι))
     (start : Nat) (ce : EffectSpecCheck.ConfinedEntry := {})
-    (conf : LocalConfinement.Table := ⟨#[], [], [], [], none, [], [], none, [], [], [], [], [], false⟩) : EntryLinkTable := Id.run do
+    (conf : LocalConfinement.Table := ⟨#[], [], [], [], none, [], [], none, [], [], [], [], [], false, none⟩) : EntryLinkTable := Id.run do
   let n := P.length
   let nodes := P.toArray
   let cls := claims.toArray
@@ -5444,20 +5682,35 @@ def proposeEntryLinks {ι : Type} [DecidableEq ι] (G : NormalGraph ι)
   let ownedArr : Array (List Nat) := (List.range n).toArray.map fun l =>
     let nc := conf.at l
     nc.owned.filter nc.holders.contains
+  let allEntry : List Nat := List.range sw
   let mut reached : Array Bool := Array.replicate n false
   let mut dirty : Array Bool := Array.replicate n false
   let mut tbl : Array EntryLinkNode := Array.replicate n {}
   if start < n then
     reached := reached.set! start true
     dirty := dirty.set! start true
-    let idPairs := (List.range sw).map fun i => (i, i)
+    let idPairs := allEntry.map fun i => (i, i)
     tbl := tbl.set! start {
       links := idPairs
       modOwned := ce.modOwned
       maybeOwned := idPairs
     }
+  let bucketPairs (sz : Nat) (ps : List (Nat × Nat)) : Array (List Nat) := Id.run do
+    let mut b : Array (List Nat) := Array.replicate sz []
+    for (s, e) in ps do
+      if s < sz then
+        b := b.modify s (e :: ·)
+    return b
   let mapOut (srcW : Nat) (expr : Tm) (retAlias : Option Nat) (preOwned : List Nat) (pre : EntryLinkNode)
       (t : Target) (pushed : Bool) (dstW : Nat) : EntryLinkNode := Id.run do
+    let linksBySrc := bucketPairs srcW pre.links
+    let maybeBySrc := bucketPairs srcW pre.maybeOwned
+    let mut modFlags : Array Bool := Array.replicate srcW false
+    for s in pre.modOwned do
+      if s < srcW then modFlags := modFlags.set! s true
+    let mut ownedFlags : Array Bool := Array.replicate srcW false
+    for s in preOwned do
+      if s < srcW then ownedFlags := ownedFlags.set! s true
     let mut links' : List (Nat × Nat) := []
     let mut mod' : List Nat := []
     let mut maybe' : List (Nat × Nat) := []
@@ -5466,33 +5719,41 @@ def proposeEntryLinks {ι : Type} [DecidableEq ι] (G : NormalGraph ι)
       let src := slot t.mapping s'
       if pushed && src == 0 then
         if freshObj then
-          for e in List.range sw do
-            if !maybe'.contains (s', e) then maybe' := (s', e) :: maybe'
+          for e in allEntry do
+            maybe' := (s', e) :: maybe'
         let srcSlot? : Option Nat := match expr with
           | .var i => some i
           | _ => retAlias
         if let some i := srcSlot? then
-          for (s, e) in pre.links do
-            if s == i && !links'.contains (s', e) then links' := (s', e) :: links'
-          if pre.modOwned.contains i && !mod'.contains s' then mod' := s' :: mod'
-          if preOwned.contains i then
-            for e in List.range sw do
-              if !maybe'.contains (s', e) then maybe' := (s', e) :: maybe'
-          else
-            for (s, e) in pre.maybeOwned do
-              if s == i && !maybe'.contains (s', e) then maybe' := (s', e) :: maybe'
+          for e in linksBySrc.getD i [] do
+            links' := (s', e) :: links'
+          if modFlags.getD i false then mod' := s' :: mod'
+          if !freshObj then
+            if ownedFlags.getD i false then
+              for e in allEntry do
+                maybe' := (s', e) :: maybe'
+            else
+              for e in maybeBySrc.getD i [] do
+                maybe' := (s', e) :: maybe'
       else
         let oldSlot := if pushed then src - 1 else src
-        for (s, e) in pre.links do
-          if s == oldSlot && !links'.contains (s', e) then links' := (s', e) :: links'
-        if pre.modOwned.contains oldSlot && !mod'.contains s' then mod' := s' :: mod'
-        if preOwned.contains oldSlot then
-          for e in List.range sw do
-            if !maybe'.contains (s', e) then maybe' := (s', e) :: maybe'
+        for e in linksBySrc.getD oldSlot [] do
+          links' := (s', e) :: links'
+        if modFlags.getD oldSlot false then mod' := s' :: mod'
+        if ownedFlags.getD oldSlot false then
+          for e in allEntry do
+            maybe' := (s', e) :: maybe'
         else
-          for (s, e) in pre.maybeOwned do
-            if s == oldSlot && !maybe'.contains (s', e) then maybe' := (s', e) :: maybe'
+          for e in maybeBySrc.getD oldSlot [] do
+            maybe' := (s', e) :: maybe'
     return ⟨links'.reverse, mod'.reverse, maybe'.reverse⟩
+  let interPairs (dstW : Nat) (old cand : List (Nat × Nat)) : List (Nat × Nat) :=
+    if old.isEmpty || cand.isEmpty then []
+    else if old.length ≤ 8 && cand.length ≤ 8 then
+      old.filter cand.contains
+    else
+      let cb := bucketPairs dstW cand
+      old.filter fun (s, e) => (cb.getD s []).contains e
   let maxIters := n * 4 + 8
   for _ in List.range maxIters do
     let mut changed := false
@@ -5505,7 +5766,8 @@ def proposeEntryLinks {ι : Type} [DecidableEq ι] (G : NormalGraph ι)
         let retAlias := retAliasArr.getD l none
         for (t, pushed) in exitsArr.getD l [] do
           if t.label < n then
-            let cand := mapOut (widthAt l) node.expression retAlias preOwned pre t pushed (widthAt t.label)
+            let dstW := widthAt t.label
+            let cand := mapOut (widthAt l) node.expression retAlias preOwned pre t pushed dstW
             if !reached.getD t.label false then
               reached := reached.set! t.label true
               tbl := tbl.set! t.label cand
@@ -5513,9 +5775,9 @@ def proposeEntryLinks {ι : Type} [DecidableEq ι] (G : NormalGraph ι)
               changed := true
             else
               let old := tbl.getD t.label {}
-              let interL := old.links.filter cand.links.contains
+              let interL := interPairs dstW old.links cand.links
               let interM := old.modOwned.filter cand.modOwned.contains
-              let interMO := old.maybeOwned.filter cand.maybeOwned.contains
+              let interMO := interPairs dstW old.maybeOwned cand.maybeOwned
               if interL.length != old.links.length || interM.length != old.modOwned.length ||
                   interMO.length != old.maybeOwned.length then
                 tbl := tbl.set! t.label ⟨interL, interM, interMO⟩
@@ -5606,7 +5868,8 @@ def diagnoseGoalNode {ι : Type} [DecidableEq ι] (G : NormalGraph ι)
               let oc := !sp.pe.ownConfined ||
                 specOnlyPublicOrPriv nc callSpec entryPub ||
                 ((ownAtNode.hasModState || ownAtNode.dflt != .keep) &&
-                 invokeNoLeak G c.context (sp.links.at l).links sp inputs.length node.expression)
+                 (invokeNoLeak G c.context (sp.links.at l).links sp inputs.length node.expression ||
+                  invokeNoPrivLeak G images codes sums c node stepK deriv (sp.links.at l).links sp inputs.length))
               let kb := sp.pe.bounds.all fun B_j =>
                 specReadsNoHeap B_j ||
                 match mapEffectSpec (selfNodeSlot sp l) B_j with
@@ -5758,7 +6021,7 @@ every non-callback node of `(P, claims)`. -/
 def proposeOwnSpec {ι : Type} [DecidableEq ι] (G : NormalGraph ι) (P : Program)
     (claims : List (PointClaim ι)) (start : Nat) (pe : CallEffects.PolyEffect)
     (receiverless : Bool) (ce : EffectSpecCheck.ConfinedEntry := {})
-    (conf : LocalConfinement.Table := ⟨#[], [], [], [], none, [], [], none, [], [], [], [], [], false⟩)
+    (conf : LocalConfinement.Table := ⟨#[], [], [], [], none, [], [], none, [], [], [], [], [], false, none⟩)
     (extraSpecs : List (Nat × List CallEffects.EffectSpec) := []) : CallEffects.EffectSpec := Id.run do
   let links := proposeEntryLinks G P claims start ce conf
   let cbEntrySlots : List Nat := pe.callbacks.map fun c =>
@@ -5775,8 +6038,9 @@ def proposeOwnSpec {ι : Type} [DecidableEq ι] (G : NormalGraph ι) (P : Progra
     | none =>
       let ms := ln.maybeOwned.filter (·.1 == s)
       if ms.length == 1 then ms.head?.map (·.2) else none
+  let cls := claims.toArray
   for (node, l) in P.zipIdx do
-    let some c := claims[l]? | continue
+    let some c := cls[l]? | continue
     let nc := conf.at l
     let width := c.context.length
     let ln := links.at l
@@ -5850,7 +6114,7 @@ def proposeOwnConfined {ι : Type} [DecidableEq ι] (G : NormalGraph ι) (P : Pr
     (claims : List (PointClaim ι)) (start : Nat) (pe : CallEffects.PolyEffect)
     (receiverless : Bool) (nParams : Nat) (nEntry : Nat)
     (ce : EffectSpecCheck.ConfinedEntry := {})
-    (conf : LocalConfinement.Table := ⟨#[], [], [], [], none, [], [], none, [], [], [], [], [], false⟩)
+    (conf : LocalConfinement.Table := ⟨#[], [], [], [], none, [], [], none, [], [], [], [], [], false, none⟩)
     (extraSpecs : List (Nat × List CallEffects.EffectSpec) := []) : Bool := Id.run do
   if !pe.own.hasModState && pe.own.dflt == .keep then
     return true
@@ -5866,8 +6130,9 @@ def proposeOwnConfined {ι : Type} [DecidableEq ι] (G : NormalGraph ι) (P : Pr
     confined := ce
     nParams := nParams
   }
+  let cls := claims.toArray
   for (node, l) in P.zipIdx do
-    let some c := claims[l]? | continue
+    let some c := cls[l]? | continue
     let nc := conf.at l
     let width := c.context.length
     let ln := links.at l
@@ -5904,7 +6169,9 @@ def proposeOwnConfined {ι : Type} [DecidableEq ι] (G : NormalGraph ι) (P : Pr
       if LocalConfinement.callLikelyConfined G c node nc then continue
       if let some sp := LocalConfinement.callLikelyModSpec G c node then
         let entryPub := isEntryPublicSlot conf.modHolders nEntry ln.links
-        if !specOnlyPublicOrPriv nc sp entryPub && !invokeNoLeak G c.context ln.links sp0 nEntry node.expression then
+        if !specOnlyPublicOrPriv nc sp entryPub &&
+           !invokeNoLeak G c.context ln.links sp0 nEntry node.expression &&
+           !invokeLikelyNoPrivLeak G c node ln.links sp0 nEntry then
           return false
   return true
 
@@ -5920,6 +6187,9 @@ def proposePolyGoal {ι : Type} [DecidableEq ι] (G : NormalGraph ι) (P : Progr
     (explicitCbEntrySlots? : Option (List (Nat × Nat)) := none)
     (nParams : Nat := 0) :
     Goal × LocalConfinement.Table := Id.run do
+  let nodes := P.toArray
+  let cls := claims.toArray
+  let exitsArr : Array (List (Target × Bool)) := nodes.map LocalConfinement.normalExits
   let closures := proposeClosureTable P claims start
   -- Pass 1: initial confinement table (to inspect owned/ownedArr/holders at each call)
   let conf0 := LocalConfinement.propose G P claims start publicEntry (forcePublic := true) (enableDirectPublic := true)
@@ -5958,7 +6228,7 @@ def proposePolyGoal {ι : Type} [DecidableEq ι] (G : NormalGraph ι) (P : Progr
       return { sp0 with cbNodes := cbNodes }
     let mut callInsts : List CallInst := []
     for (node, l) in P.zipIdx do
-      let some c := claims[l]? | continue
+      let some c := cls[l]? | continue
       let some (arrow, calleePe) := polyCallSignatureAt G c node.expression | continue
       let .invoke (.var _) _ argTms := node.expression | continue
       let some ownAtCaller := mapCallEffectSpec G c.context node.expression calleePe.own | continue
@@ -6068,23 +6338,26 @@ def proposePolyGoal {ι : Type} [DecidableEq ι] (G : NormalGraph ι) (P : Progr
     let selfPolyFinal? := selfPoly?.map fun sp => Id.run do
       -- Fixed-point computation of `beforeCb`: start = true, join = &&, handler = false,
       -- cleared after any cbNode or forwarding/joinInline callInst.
-      let mut arr : Array Bool := Array.replicate P.length true
+      let n := nodes.size
+      let mut mayRunArr : Array Bool := Array.replicate n false
+      for cb in sp.cbNodes do
+        if cb.node < n then mayRunArr := mayRunArr.set! cb.node true
+      for ci in callInsts do
+        if ci.node < n && ci.insts.any (fun | .forwardVar .. | .joinInline .. => true | .empty | .closed .. => false) then
+          mayRunArr := mayRunArr.set! ci.node true
+      let mut arr : Array Bool := Array.replicate n true
       let mut changed := true
-      for _ in [0 : P.length + 2] do
+      for _ in [0 : n + 2] do
         if !changed then break
         changed := false
-        for l in [0 : P.length] do
-          if let some node := P[l]? then
-            let mayRunCb :=
-              sp.cbNodes.any (·.node == l) ||
-              callInsts.any (fun ci => ci.node == l && ci.insts.any fun
-                | .forwardVar .. | .joinInline .. => true
-                | .empty | .closed .. => false)
-            let outVal := arr.getD l false && !mayRunCb
-            for (t, _) in LocalConfinement.normalExits node do
-              if t.label < arr.size && arr.getD t.label false && !outVal then
-                arr := arr.set! t.label false
-                changed := true
+        for l in [0 : n] do
+          if let some node := nodes[l]? then
+            let outVal := arr.getD l false && !mayRunArr.getD l false
+            if !outVal then
+              for (t, _) in exitsArr.getD l [] do
+                if t.label < arr.size && arr.getD t.label false then
+                  arr := arr.set! t.label false
+                  changed := true
             if let some h := node.handler then
               if h.label < arr.size && arr.getD h.label false then
                 arr := arr.set! h.label false
@@ -6092,6 +6365,8 @@ def proposePolyGoal {ι : Type} [DecidableEq ι] (G : NormalGraph ι) (P : Progr
       return { sp with beforeCb := arr }
     return { selfPoly := selfPolyFinal?, callInsts := callInsts, closures := closures }
   let g0 := buildGoal conf0
+  if g0.callInsts.isEmpty then
+    return (g0, conf0)
   -- Pass 2: re-run confinement with `g0.extraCallSpecAt` so `publicSlots` (and `owned`/`ownedArr`
   -- when `selfPoly = none`) survive poly calls whose `resultSpec` touches only local/confined storage.
   let conf1 := LocalConfinement.propose G P claims start publicEntry

@@ -5292,6 +5292,23 @@ def keptDone {G : NormalGraph ι} {images : InstanceImageCheck G} (env : WalkEnv
     (sd : StepDone ι G) : StepDone ι G :=
   { sd with st := keptStep (HeapExpressionRules.framedReadContext G (env.claimed[l]!).context) (HeapExpressionRules.directTypeSpineQuery G (env.claimed[l]!).context) (framedAt env.framed l) en.entry sd.st }
 
+/-- Fast `@[csimp]` implementation of `keptDone`: checks `framedAt env.framed l`
+before constructing `framedReadContext` and `directTypeSpineQuery`, so unframed
+nodes skip both closures completely. -/
+def keptDoneFast {G : NormalGraph ι} {images : InstanceImageCheck G} (env : WalkEnv ι G images) (l : Nat) (en : Entered ι)
+    (sd : StepDone ι G) : StepDone ι G :=
+  match framedAt env.framed l with
+  | none => sd
+  | some Ss =>
+    { sd with st := keptStep (HeapExpressionRules.framedReadContext G (env.claimed[l]!).context) (HeapExpressionRules.directTypeSpineQuery G (env.claimed[l]!).context) (some Ss) en.entry sd.st }
+
+@[csimp] theorem keptDone_eq_fast : @keptDone = @keptDoneFast := by
+  funext ι _ _ G images env l en sd
+  unfold keptDone keptDoneFast
+  cases framedAt env.framed l with
+  | none => rfl
+  | some Ss => rfl
+
 omit [Instantiates ι] in
 /-- The step the exits read differs from the step in its store alone. -/
 theorem keptDone_answers {G : NormalGraph ι} {images : InstanceImageCheck G} (env : WalkEnv ι G images) (l : Nat)
@@ -5490,7 +5507,8 @@ empty, and `publicSlots` is empty when `modHolders = none` or consists only of
 non-holder entry slots `< inputsLen` when `modHolders = some mh`. -/
 def checkStartConfinement (inputsLen : Nat) (start : Nat) (conf : LocalConfinement.Table) : Bool :=
   let st := conf.at start
-  st.owned.isEmpty && st.ownedArr.isEmpty && st.ownedSpines.isEmpty && st.holders.isEmpty && st.freshFields.isEmpty &&
+  st.owned.isEmpty && st.ownedArr.isEmpty && st.ownedSpines.isEmpty &&
+  (conf.noPrivLeakParams.isSome || st.holders.isEmpty) && st.freshFields.isEmpty &&
   st.modClosure.all (fun i => i < inputsLen && conf.modClosureEntry.contains i) &&
   match conf.modHolders with
   | none => st.publicSlots.isEmpty && conf.modOutsideNodes.isEmpty
@@ -5519,15 +5537,40 @@ def checkWalkConfinement (G : NormalGraph ι) (images : InstanceImageCheck G)
         else true
     | none => true
 
+def checkWalkConfinementFast (G : NormalGraph ι) (images : InstanceImageCheck G)
+    (codes : CodeEntry ι → Bool) (sums : List (ProgramCertificates.ReadSummary ι))
+    (P : Program) (claims : List (PointClaim ι)) (start inputsLen : Nat)
+    (conf : LocalConfinement.Table) (w : Walk ι)
+    (extraCallSpec : Nat → Option CallEffects.EffectSpec := fun _ => none)
+    (extraConf : Bool := false) : Bool :=
+  let pArr := P.toArray
+  let cArr := claims.toArray
+  checkStartConfinement inputsLen start conf &&
+  conf.framedNodes.all (· < pArr.size) &&
+  (List.range pArr.size).all fun l =>
+    match w.labels[l]? with
+    | some lw =>
+        if lw.visited then
+          match pArr[l]?, cArr[l]?, lw.stepped with
+          | some node, some c, some st =>
+              LocalConfinement.checkNodeFast G images codes sums claims conf l node c st.stepK st.stepDeriv (extraCallSpec l) extraConf st.stepEffect
+          | _, _, _ => false
+        else true
+    | none => true
+
+@[csimp] theorem checkWalkConfinement_eq_fast : @checkWalkConfinement = @checkWalkConfinementFast := by
+  funext ι _ G images codes sums P claims start inputsLen conf w extraCallSpec extraConf
+  unfold checkWalkConfinement checkWalkConfinementFast
+  simp only [List.size_toArray, List.getElem?_toArray]
+
 /-- Check the start node's `directPublic` list: empty when `modHolders = none`
 (and `modOutsidePaths` empty), or consists only of non-holder entry slots
 `< inputsLen` when `modHolders = some mh`. -/
 def checkStartDirectPublic (inputsLen start : Nat) (conf : LocalConfinement.Table) : Bool :=
   let st := conf.at start
   match conf.modHolders with
-  | none => st.directPublic.isEmpty && conf.modOutsidePaths.isEmpty && st.publicCells.isEmpty && st.publicSpines.isEmpty
+  | none => st.directPublic.isEmpty && conf.modOutsidePaths.isEmpty && st.publicSpines.isEmpty
   | some mh => (st.directPublic.all fun i => i < inputsLen && !mh.contains i) &&
-      (st.publicCells.all fun i => i < inputsLen && !mh.contains i) &&
       (st.publicSpines.all fun i => i < inputsLen && !mh.contains i)
 
 /-- Check the start node's `noConfined` list: when `modHolders = some mh`, every
@@ -5555,6 +5598,29 @@ def checkStartNoConfined (inputsLen start : Nat) (conf : LocalConfinement.Table)
       match conf.modHolders with
       | none => st.noConfined.isEmpty
       | some mh => st.noConfined.all fun i => i < inputsLen && !mh.contains i
+
+/-- Check the start node's `holders` list for callee-side `noPrivLeak`:
+when `noPrivLeakParams = some nArgs`, `nArgs ≤ inputs.length` and every non-inert
+entry slot `< nArgs` lies in `st.holders`. -/
+def checkStartNoPrivLeak (G : NormalGraph ι) (inputs : List (Ty ι)) (start : Nat)
+    (conf : LocalConfinement.Table) : Bool :=
+  let st := conf.at start
+  match conf.noPrivLeakParams with
+  | none => true
+  | some nArgs =>
+      decide (nArgs ≤ inputs.length) &&
+      (List.range nArgs).all fun i =>
+        st.holders.contains i || LocalConfinement.inertTy G (inputs.getD i [])
+
+omit [Hashable ι] [Instantiates ι] in
+theorem checkStartNoPrivLeak_reassign (G : NormalGraph ι) (η : MixedAssignment ι)
+    (inputs : List (Ty ι)) (start : Nat) (conf : LocalConfinement.Table) :
+    checkStartNoPrivLeak (PositiveRules.reassign G η) inputs start conf =
+      checkStartNoPrivLeak G inputs start conf := by
+  unfold checkStartNoPrivLeak
+  cases conf.noPrivLeakParams with
+  | none => rfl
+  | some nArgs => simp only [LocalConfinement.inertTy_reassign]
 
 /-- Combined per-node `FrameSpec` list from `conf` and an optional `PolyCalls.Goal`.
 Reduces to `conf.framedFull` when `poly = none`. -/
@@ -5595,6 +5661,36 @@ def checkWalkPoly (G : NormalGraph ι) (images : InstanceImageCheck G)
         else true
     | none => true
 
+def checkWalkPolyFast (G : NormalGraph ι) (images : InstanceImageCheck G)
+    (codes : CodeEntry ι → Bool) (sums : List (ProgramCertificates.ReadSummary ι))
+    (P : Program) (claims : List (PointClaim ι)) (start : Nat) (inputs : List (Ty ι))
+    (polyCodes : List (PolyCalls.PolyCodeEntry ι))
+    (g : PolyCalls.Goal) (conf : LocalConfinement.Table) (w : Walk ι)
+    (entryIndices : List HeapKnowledge.IndexAtom := [])
+    (ens : List HeapKnowledge.IndexFact := [])
+    (goalSlot : Option Nat := none) : Bool :=
+  let pArr := P.toArray
+  let cArr := claims.toArray
+  PolyCalls.checkGoalStart g start &&
+  ScopedCallbacks.checkScopedStart G g start ((cArr[start]?).map (·.context) |>.getD []) entryIndices ens goalSlot &&
+  conf.nodes.all (·.modClosure.isEmpty) &&
+  (List.range pArr.size).all fun l =>
+    match w.labels[l]? with
+    | some lw =>
+        if lw.visited then
+          match pArr[l]?, cArr[l]?, lw.stepped with
+          | some node, some c, some st =>
+              PolyCalls.checkGoalNode G images codes sums inputs polyCodes g conf l node c st.stepK st.stepDeriv &&
+              ScopedCallbacks.checkGoalScopedNode G images codes sums claims polyCodes g conf l node c st.stepK st.stepDeriv st.stepEffect
+          | _, _, _ => false
+        else true
+    | none => true
+
+@[csimp] theorem checkWalkPoly_eq_fast : @checkWalkPoly = @checkWalkPolyFast := by
+  funext ι _ G images codes sums P claims start inputs polyCodes g conf w entryIndices ens goalSlot
+  unfold checkWalkPoly checkWalkPolyFast
+  simp only [List.size_toArray, List.getElem?_toArray]
+
 /-- Format the refusal message for a failed `checkWalkPoly`, naming the first
 visited node that refused `PolyCalls.checkGoalNode` or `ScopedCallbacks.checkGoalScopedNode` when present. -/
 def polyRefusalMsg (G : NormalGraph ι) (images : InstanceImageCheck G)
@@ -5625,27 +5721,6 @@ def polyRefusalMsg (G : NormalGraph ι) (images : InstanceImageCheck G)
       | none => none
     bad.getD "poly effect"
 
-/-- Whether `sp` keeps every array spine outside module state unchanged (so any
-non-confined slot in `noConfined` retains its array spine across a call with
-spec `sp`). -/
-def specSpinesKeepNonConfined (sp : CallEffects.EffectSpec) : Bool :=
-  sp.dflt == .keep &&
-  sp.entries.all fun (R, ch) =>
-    ch == .keep || R == .modState || R.disjointBase (.spine 0 [])
-
-/-- The local-confinement slots whose array spine is known preserved at label `l`:
-either `ownedArr` at a `framedNodes` step, or `noConfined` at a `modOutsideNodes`
-step whose spec keeps all non-confined array spines. -/
-def specConfOwnedArr (conf : Option LocalConfinement.Table) : Nat → List Nat :=
-  match conf with
-  | some tbl => fun l =>
-      (if tbl.framedNodes.contains l then (tbl.at l).ownedArr else []) ++
-      (if tbl.modHolders.isSome && tbl.modConfinedEntry.isEmpty &&
-          tbl.modOutsideNodes.any (fun p => p.1 == l && specSpinesKeepNonConfined p.2) then
-        (tbl.at l).noConfined
-      else [])
-  | none => fun _ => []
-
 /-- Check a closed effect-spec goal `g` (and optional `freshRegion` return
 obligation) against a completed walk `w`: `g.spec` is well-formed, the start
 entry holds trivially, and every visited node passes `EffectSpecCheck.checkNode`
@@ -5660,8 +5735,7 @@ def checkWalkEffectSpec (G : NormalGraph ι) (images : InstanceImageCheck G)
     (confOwned : Nat → List Nat := fun _ => [])
     (freshCodes : List (CodeEntry ι) := [])
     (useThrowOnly : Bool := false)
-    (inTys : List (Ty ι) := [])
-    (confOwnedArr : Nat → List Nat := fun _ => []) : Bool :=
+    (inTys : List (Ty ι) := []) : Bool :=
   g.spec.wf &&
   EffectSpecCheck.checkStartEntry g.table start g.confined &&
   (List.range P.length).all fun l =>
@@ -5671,10 +5745,42 @@ def checkWalkEffectSpec (G : NormalGraph ι) (images : InstanceImageCheck G)
           match P[l]?, claims[l]?, lw.stepped with
           | some node, some c, some st =>
               EffectSpecCheck.checkNode G images codes sums g.spec g.onThrow g.freshRegion g.table l node c st.stepK st.stepDeriv
-                (fun _ => false) (extraSpec l) pub inWidth ce (confOwned l) freshCodes useThrowOnly inTys (confOwnedArr l) g.freshObj g.freshArrFields
+                (fun _ => false) (extraSpec l) pub inWidth ce (confOwned l) freshCodes useThrowOnly inTys g.freshObj g.freshArrFields
           | _, _, _ => false
         else true
     | none => true
+
+def checkWalkEffectSpecFast (G : NormalGraph ι) (images : InstanceImageCheck G)
+    (codes : CodeEntry ι → Bool) (sums : List (ProgramCertificates.ReadSummary ι))
+    (P : Program) (claims : List (PointClaim ι)) (start : Nat)
+    (g : EffectSpecCheck.Goal) (w : Walk ι)
+    (extraSpec : Nat → Option CallEffects.EffectSpec := fun _ => none)
+    (pub : Option (List Nat) := none) (inWidth : Nat := 0)
+    (ce : EffectSpecCheck.ConfinedEntry := {})
+    (confOwned : Nat → List Nat := fun _ => [])
+    (freshCodes : List (CodeEntry ι) := [])
+    (useThrowOnly : Bool := false)
+    (inTys : List (Ty ι) := []) : Bool :=
+  let pArr := P.toArray
+  let cArr := claims.toArray
+  g.spec.wf &&
+  EffectSpecCheck.checkStartEntry g.table start g.confined &&
+  (List.range pArr.size).all fun l =>
+    match w.labels[l]? with
+    | some lw =>
+        if lw.visited then
+          match pArr[l]?, cArr[l]?, lw.stepped with
+          | some node, some c, some st =>
+              EffectSpecCheck.checkNode G images codes sums g.spec g.onThrow g.freshRegion g.table l node c st.stepK st.stepDeriv
+                (fun _ => false) (extraSpec l) pub inWidth ce (confOwned l) freshCodes useThrowOnly inTys g.freshObj g.freshArrFields
+          | _, _, _ => false
+        else true
+    | none => true
+
+@[csimp] theorem checkWalkEffectSpec_eq_fast : @checkWalkEffectSpec = @checkWalkEffectSpecFast := by
+  funext ι _ G images codes sums P claims start g w extraSpec pub inWidth ce confOwned freshCodes useThrowOnly inTys
+  unfold checkWalkEffectSpec checkWalkEffectSpecFast
+  simp only [List.size_toArray, List.getElem?_toArray]
 
 /-- Format the refusal message for a failed `checkWalkEffectSpec`, naming the
 first visited node that refused `EffectSpecCheck.checkNode` when present. -/
@@ -5688,8 +5794,7 @@ def effectSpecRefusalMsg (G : NormalGraph ι) (images : InstanceImageCheck G)
     (confOwned : Nat → List Nat := fun _ => [])
     (freshCodes : List (CodeEntry ι) := [])
     (useThrowOnly : Bool := false)
-    (inTys : List (Ty ι) := [])
-    (confOwnedArr : Nat → List Nat := fun _ => []) : String :=
+    (inTys : List (Ty ι) := []) : String :=
   let bad := (List.range P.length).findSome? fun l =>
     match w.labels[l]? with
     | some lw =>
@@ -5698,10 +5803,10 @@ def effectSpecRefusalMsg (G : NormalGraph ι) (images : InstanceImageCheck G)
         | some node, some cl, some st =>
           if EffectSpecCheck.checkNode G images codes sums
               g.spec g.onThrow g.freshRegion g.table l node cl st.stepK st.stepDeriv
-              (fun _ => false) (extraSpec l) pub inWidth ce (confOwned l) freshCodes useThrowOnly inTys (confOwnedArr l) g.freshObj g.freshArrFields then none
+              (fun _ => false) (extraSpec l) pub inWidth ce (confOwned l) freshCodes useThrowOnly inTys g.freshObj g.freshArrFields then none
           else some (EffectSpecCheck.diagnoseNode G images codes sums
               g.spec g.onThrow g.freshRegion g.table l node cl st.stepK st.stepDeriv
-              (fun _ => false) (extraSpec l) pub inWidth ce (confOwned l) freshCodes useThrowOnly inTys (confOwnedArr l) g.freshObj g.freshArrFields)
+              (fun _ => false) (extraSpec l) pub inWidth ce (confOwned l) freshCodes useThrowOnly inTys g.freshObj g.freshArrFields)
         | _, _, _ => some s!"effect spec at node {l}: unstepped"
       else none
     | none => none
@@ -5752,7 +5857,7 @@ def run (G : NormalGraph ι) (images : InstanceImageCheck G) (pool : List (Ty ι
           if framed == combinedFramed conf poly &&
              checkWalkConfinement G confImages codes σ.answers.summaries.toList P claims start inputs.length conf σ.walk extraSpec extraConf &&
              checkStartDirectPublic inputs.length start conf &&
-             checkStartNoConfined inputs.length start conf then
+             (checkStartNoConfined inputs.length start conf && checkStartNoPrivLeak G inputs start conf) then
             σ.walk.outcome reachable
           else .refused "local confinement"
     let specPub : Option (List Nat) := if poly.isSome then none else confinement.bind (·.modHolders)
@@ -5761,17 +5866,16 @@ def run (G : NormalGraph ι) (images : InstanceImageCheck G) (pool : List (Ty ι
       match confinement with
       | some conf => fun l => if conf.framedNodes.contains l then (conf.at l).owned else []
       | none => fun _ => []
-    let specOwnedArr : Nat → List Nat := if poly.isSome then fun _ => [] else specConfOwnedArr confinement
     let specFreshCodes : List (CodeEntry ι) := if poly.isSome then [] else freshCodes
     let specUseThrowOnly : Bool := !poly.isSome
     let specInTys : List (Ty ι) := if poly.isSome then [] else inputs
     let out : Outcome ι := match out, effectSpec with
       | .accepted, some g =>
           let specCe := if poly.isSome then {} else g.confined
-          if checkWalkEffectSpec G (σ.answers.images images) codes σ.answers.summaries.toList P claims start g σ.walk extraSpec specPub specInWidth specCe specOwned specFreshCodes specUseThrowOnly specInTys specOwnedArr then
+          if checkWalkEffectSpec G (σ.answers.images images) codes σ.answers.summaries.toList P claims start g σ.walk extraSpec specPub specInWidth specCe specOwned specFreshCodes specUseThrowOnly specInTys then
             .accepted
           else
-            .refused (effectSpecRefusalMsg G (σ.answers.images images) codes σ.answers.summaries.toList P claims g σ.walk extraSpec specPub specInWidth specCe specOwned specFreshCodes specUseThrowOnly specInTys specOwnedArr)
+            .refused (effectSpecRefusalMsg G (σ.answers.images images) codes σ.answers.summaries.toList P claims g σ.walk extraSpec specPub specInWidth specCe specOwned specFreshCodes specUseThrowOnly specInTys)
       | out, _ => out
     let out : Outcome ι := match out, poly, confinement with
       | .accepted, some g, some conf =>

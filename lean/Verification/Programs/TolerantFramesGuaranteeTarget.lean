@@ -87,7 +87,8 @@ structure GraphGuarantee (G : NormalGraph ι) (admits : MixedAssignment ι → P
     (preservesPublic : Option (Nat × Bool) := none)
     (modConfinedEntry : List Nat := [])
     (modCellsEntry : List Nat := [])
-    (modClosureEntry : List Nat := []) : Prop where
+    (modClosureEntry : List Nat := [])
+    (noPrivLeakParams : Option Nat := none) : Prop where
   /-- The graph's node expressions mention no location
   (`ObjectCoherence.sourceTerm`): their references are valid in every world
   (`ControlFlow.program_source_refsOk`). -/
@@ -134,13 +135,13 @@ structure GraphGuarantee (G : NormalGraph ι) (admits : MixedAssignment ι → P
     ce.HoldsAlways h W (envOf L d) →
     (∀ i ∈ modClosureEntry, ModuleOwnership.ConfinedClosure h.length W (envOf L d i)) →
     RefsOk W (.goto E K start L d comp) →
-    HeapObservations.SafePostExc (excOf (reassign G η))
+    HeapObservations.SafePostExcV (excOf (reassign G η))
       (GoalHolds (reassign G η) goal (goal.argument (envOf L d)))
-      (fun h' v => sp.Holds (CallEffects.WorldPreds.ofWorld W) (envOf L d) h h' ∧
-        (freshRegion = true → Footprints.FreshRegionAt h.length h' v) ∧
-        (freshObj = true → Footprints.FreshObjectAt h.length v) ∧
-        (freshArrFields = true → Footprints.FreshArrFieldsAt h.length h' v))
-      (fun h' => onThrow = true → sp.Holds (CallEffects.WorldPreds.ofWorld W) (envOf L d) h h')
+      (fun _ V h' v => sp.Holds (CallEffects.WorldPreds.ofWorld W) (envOf L d) h h' ∧
+        (freshRegion = true → ModuleOwnership.PlainFreshRegionAt V h.length h' v) ∧
+        (freshObj = true → ModuleOwnership.PlainFreshObjectAt V h.length v) ∧
+        (freshArrFields = true → ModuleOwnership.PlainFreshArrFieldsAt V h.length h' v))
+      (fun _ _ h' _ => onThrow = true → sp.Holds (CallEffects.WorldPreds.ofWorld W) (envOf L d) h h')
       n W h (.goto E K start L d comp)
   asserted : ∀ η, admits η → ∀ n W h ρ, EntryHolds (reassign G η) inputs sep idx ρ n W h →
     ModuleOwnership.PublicEntryHolds publicEntry inputs.length ρ W h →
@@ -162,11 +163,32 @@ structure GraphGuarantee (G : NormalGraph ι) (admits : MixedAssignment ι → P
     RefsOk W (.goto E K start L d comp) →
     HeapObservations.SafePostExcV (excOf (reassign G η))
       (GoalHolds (reassign G η) goal (goal.argument (envOf L d)))
-      (fun _ V h' v => ∀ Cl₀ : Nat → Prop, ModuleOwnership.ClosedPublic W h Cl₀ →
-        (∀ i, i < np → ModuleOwnership.DirectIn Cl₀ (envOf L d i)) →
-        ∃ Cl' : Nat → Prop, (∀ m, Cl₀ m → Cl' m) ∧
-          ModuleOwnership.ClosedPublic V h' Cl' ∧
-          (needRes = true → ModuleOwnership.DirectIn Cl' v))
+      (fun _ V h' v =>
+        (∀ Cl₀ : Nat → Prop, ModuleOwnership.ClosedPublic W h Cl₀ →
+          (∀ i, i < np → ModuleOwnership.DirectIn Cl₀ (envOf L d i)) →
+          ∃ Cl' : Nat → Prop, (∀ m, Cl₀ m → Cl' m) ∧
+            ModuleOwnership.ClosedPublic V h' Cl' ∧
+            (needRes = true → ModuleOwnership.DirectIn Cl' v)) ∧
+        (∀ sp ot fr fo faf ce, effectSpec = some (sp, ot, fr, fo, faf, ce) →
+          ce.HoldsAlways h W (envOf L d) →
+          (fr = true → ModuleOwnership.PlainFreshRegionAt V h.length h' v) ∧
+          (fo = true → ModuleOwnership.PlainFreshObjectAt V h.length v) ∧
+          (faf = true → ModuleOwnership.PlainFreshArrFieldsAt V h.length h' v)))
+      (fun _ _ _ _ => True) n W h (.goto E K start L d comp)
+  noPrivLeak : ∀ nArgs, noPrivLeakParams = some nArgs →
+    ∀ E K, GraphCode.program E K = P → ∀ η, admits η → ∀ n W h L d comp,
+    EntryHolds (reassign G η) inputs sep idx (envOf L d) n W h →
+    ModuleOwnership.PublicEntryHolds publicEntry inputs.length (envOf L d) W h →
+    (∀ i ∈ modClosureEntry, ModuleOwnership.ConfinedClosure h.length W (envOf L d i)) →
+    RefsOk W (.goto E K start L d comp) →
+    HeapObservations.SafePostExcV (excOf (reassign G η))
+      (GoalHolds (reassign G η) goal (goal.argument (envOf L d)))
+      (fun _ _ h' _ =>
+        ∀ Priv : Nat → Prop,
+          (∀ loc, Priv loc → loc < h.length) →
+          CallEffects.ClosedOutRef h Priv →
+          (∀ i, nArgs ≤ i → i < inputs.length → CallEffects.NoPrivRef Priv (envOf L d i)) →
+          CallEffects.ClosedOutRef h' Priv)
       (fun _ _ _ _ => True) n W h (.goto E K start L d comp)
 
 /-- The assignments a pass checker's acceptance covers: every one for the
@@ -289,6 +311,10 @@ def modCellsOf (cf : Option LocalConfinement.Table) : List Nat :=
 def modClosureOf (cf : Option LocalConfinement.Table) : List Nat :=
   (cf.map (·.modClosureEntry)).getD []
 
+/-- The callee-side `noPrivLeak` parameter count of a confinement table. -/
+def noPrivLeakOf (cf : Option LocalConfinement.Table) : Option Nat :=
+  cf.bind (·.noPrivLeakParams)
+
 /-- **The graph-level hypothesis** (the tolerant-frames lane's target): an
 accepted call of the pass, whose checker covers `admits`, run with sound
 codes and with the read summaries it leaves sound, and with each region's
@@ -309,7 +335,7 @@ def RunSound (ι : Type) [Labels ι] : Prop :=
     GraphGuarantee G admits c.P c.start c.goal c.inputs c.entrySeparation c.entryIndices c.assertions c.bound
       c.ensures (regionOf c.regional) (specOf c.effectSpec) (publicEntryOf c.confinement)
       (preservesPublicOf c.confinement) (modConfinedOf c.confinement) (modCellsOf c.confinement)
-      (modClosureOf c.confinement)
+      (modClosureOf c.confinement) (noPrivLeakOf c.confinement)
 
 /-- The call environment viewed in callee row positions (`0` = receiver, `i + 1` = param `i`)
 for a `SelfPoly` unit: shifts `L` by 1 when `receiverless = true`, or uses `envOf L d` directly. -/

@@ -175,7 +175,11 @@ theorem framedAt_combined {conf : LocalConfinement.Table} {g : PolyCalls.Goal}
           S = .outside ci.width (conf.at l).holders))) ∨
       (∃ sp cb, g.callInsts.find? (·.node == l) = none ∧ g.selfPoly = some sp ∧
         sp.cbNodes.find? (·.node == l) = some cb ∧
-        S = .modSpec cb.boundAtNode cb.pubSlots (conf.at l).owned (conf.at l).ownedArr (conf.at l).freshFields []) := by
+        S = .modSpec cb.boundAtNode cb.pubSlots (conf.at l).owned (conf.at l).ownedArr (conf.at l).freshFields []) ∨
+      (∃ sp spMod, g.callInsts.find? (·.node == l) = none ∧ g.selfPoly = some sp ∧
+        sp.cbNodes.find? (·.node == l) = none ∧
+        (l, spMod) ∈ conf.modOutsideNodes ∧
+        S = .modSpec spMod (conf.at l).publicSlots (conf.at l).owned (conf.at l).ownedArr (conf.at l).freshFields (conf.directPathsAt l) [] [] (sp.keptPublicReachesAt conf l)) := by
   simp only [SinglePass.framedAt, Option.map_eq_some_iff] at h
   obtain ⟨⟨l', Ss'⟩, hfind, hSs⟩ := h
   simp only at hSs
@@ -277,10 +281,18 @@ theorem framedAt_combined {conf : LocalConfinement.Table} {g : PolyCalls.Goal}
             | some sp =>
               simp only [hsp] at hpoly
               cases hcb : sp.cbNodes.find? (·.node == l₁) with
-              | none => simp only [hcb] at hpoly; cases hpoly
+              | none =>
+                simp only [hcb] at hpoly
+                split at hpoly
+                · cases hpoly
+                · split at hpoly
+                  · cases hpoly
+                  · simp only [List.mem_map, List.mem_filter, beq_iff_eq] at hpoly
+                    obtain ⟨⟨l₂, spMod⟩, ⟨hm_mod, rfl⟩, rfl⟩ := hpoly
+                    exact .inr (.inr (.inr (.inr (.inr ⟨sp, spMod, rfl, rfl, hcb, hm_mod, rfl⟩))))
               | some cb =>
                 simp only [hcb, List.mem_singleton] at hpoly
-                exact .inr (.inr (.inr (.inr ⟨sp, cb, rfl, rfl, hcb, hpoly⟩)))
+                exact .inr (.inr (.inr (.inr (.inl ⟨sp, cb, rfl, rfl, hcb, hpoly⟩))))
 
 /-- Unpack `checkWalkConfinement` with `extraSpec` at a visited node. -/
 theorem checkNode_of_walkConfinement_extra {G : NormalGraph ι} {I : InstanceImageCheck G}
@@ -413,14 +425,14 @@ theorem directPublicAt_of_start_poly {k₀ inputsLen start : Nat} {conf : LocalC
   | none =>
     rw [hm] at hst
     simp only [Bool.and_eq_true, List.isEmpty_iff] at hst
-    exact LocalConfinement.directPublicAt_empty hst.1.1.1
+    exact LocalConfinement.directPublicAt_empty hst.1.1
   | some mh =>
     rw [hm] at hst hpub
     simp only [Bool.and_eq_true] at hst
     obtain ⟨hcl, hdir⟩ := ModuleOwnership.oldPublic_of_entryPublic hok hpub
     intro _
     refine ⟨hcl, fun x hx => ?_⟩
-    have h1 := List.all_eq_true.mp hst.1.1 x hx
+    have h1 := List.all_eq_true.mp hst.1 x hx
     simp only [Bool.and_eq_true, decide_eq_true_eq, Bool.not_eq_true'] at h1
     exact hdir x h1.1 (fun hm' => by rw [List.contains_iff_mem.mpr hm'] at h1; cases h1.2)
 
@@ -2231,7 +2243,7 @@ theorem cbCall_stepOut_safePost {G : NormalGraph ι} {c : PointClaim ι} {node :
           (fun _ hp => by cases hp),
           (fun _ hp => by cases hp),
           (fun _ hp => by cases hp),
-          fun _ hp => by cases hp⟩
+          ⟨(fun _ hp => absurd hp (by decide)), (fun _ _ hm => by cases hm)⟩⟩
       exact PromiseCalls.withEnsures_holds
         (fun i hi => (meaning_value (he_j.2 i _ (List.getElem?_eq_getElem hi))).1)
         hout he_j hk_whole sok hρ_m (CallEffects.WorldPreds.fieldOk_ofWorld sW)

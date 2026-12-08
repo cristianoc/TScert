@@ -331,4 +331,187 @@ theorem reached_pre {P : Program} {pre : Nat → Assertion} {Ξres Tres : Fam} {
 
 end Keeps
 
+/-! ## World-indexed graph safety (`SafePostExcV`) -/
+
+section WorldIndexed
+open ControlFlow PointClaims
+
+def NormalTargetV (pre : Nat → Assertion) (Tres : Fam) (Qret : WPost) (ρ : Env) (m : Nat)
+    (s : IndexedHeap) (v : Val) : Continuation → Prop
+  | .ret => Tres s.n s.W v ∧ Qret s.n s.W s.h v
+  | k => NormalTarget pre Tres (fun _ => True) ρ m s v k
+
+def RaiseTargetV (pre : Nat → Assertion) (Ξres : Fam) (Rret : WExcV) (ρ : Env) (m : Nat)
+    (s : IndexedHeap) (e : Val) : Option Target → Prop
+  | none => Ξres s.n s.W e ∧ Rret s.n s.W s.h e
+  | some l => pre l.label (mapEnv l.mapping (push e ρ)) m s
+
+structure NodeObligationsV (pre : Nat → Assertion) (Ξres Tres : Fam) (Qret : WPost) (Rret : WExcV) (Ξ T : Fam)
+    (cn ce : Footprints.Closed) (Qn : Post) (Qe : Heap → Prop) (ρ : Env) (m : Nat)
+    (s₀ : IndexedHeap) (k : Continuation) (x : Option Target) : Prop where
+  shape : ∀ (j : Nat) (U : WorldT (j + 1)) (h : Heap) (v : Tm), isVal v = true → T (j + 1) U v →
+    cn.Holds s₀.h h → Qn h v → ShapeOk v k
+  normal : ∀ (s : IndexedHeap) (v : Tm), Action cn.fp ρ s₀ s → isVal v = true → Above T s v → Qn s.h v →
+    NormalTargetV pre Tres Qret ρ m s v k
+  raise : ∀ (s : IndexedHeap) (e : Tm), Action ce.fp ρ s₀ s → Scoped 0 e → Above Ξ s e → Qe s.h →
+    RaiseTargetV pre Ξres Rret ρ m s e x
+
+def NodesCheckedV (P : Program) (pre : Nat → Assertion) (Ξres Tres : Fam) (Qret : WPost)
+    (Rret : WExcV := fun _ _ _ _ => True) (m : Nat) : Prop :=
+  ∀ l ρ (s : IndexedHeap), pre l ρ m s → ∃ node, P[l]? = some node ∧
+    (RefsOk s.W (instantiate 0 ρ node.expression) → RootsOk s.W ρ →
+    ∃ (Ξ T : Fam) (cn ce : Footprints.Closed) (Qn : Post) (Qe : Heap → Prop),
+      SafePostExc Ξ T (fun h' v => cn.Holds s.h h' ∧ Qn h' v) (fun h' => ce.Holds s.h h' ∧ Qe h')
+        s.n s.W s.h (instantiate 0 ρ node.expression) ∧
+      NodeObligationsV pre Ξres Tres Qret Rret Ξ T cn ce Qn Qe ρ m s node.continuation node.handler)
+
+def EvalOkV (pre : Nat → Assertion) (Ξres Tres : Fam) (Qret : WPost) (Rret : WExcV) (m n : Nat) (W : WorldT n)
+    (h : Heap) (t : Tm) (ρ : Env) (k : Continuation) (x : Option Target) : Prop :=
+  ∃ (s₀ : IndexedHeap) (Ξ T : Fam) (cn ce : Footprints.Closed) (Qn : Post) (Qe : Heap → Prop),
+    Reach s₀ n W ∧
+    SafePostExc Ξ T (fun h' v => cn.Holds s₀.h h' ∧ Qn h' v) (fun h' => ce.Holds s₀.h h' ∧ Qe h') n W h t ∧
+    NodeObligationsV pre Ξres Tres Qret Rret Ξ T cn ce Qn Qe ρ m s₀ k x
+
+def GraphInvV (pre : Nat → Assertion) (Ξres Tres : Fam) (Qret : WPost) (Rret : WExcV) (m n : Nat) (W : WorldT n)
+    (h : Heap) : ControlFlow.State → Prop
+  | .at l ρ => ∀ (hp : 0 < n) (ha : WorldAdm W) (ho : HeapOk n W h), pre l ρ m ⟨n, W, h, hp, ha, ho⟩
+  | .eval t ρ k x => 0 < n → EvalOkV pre Ξres Tres Qret Rret m n W h t ρ k x
+  | .done v => 0 < n → isVal v = true ∧ Tres n W v ∧ Qret n W h v
+  | .raised v => 0 < n → Scoped 0 v ∧ Ξres n W v ∧ Rret n W h v
+
+private theorem graph_stepV {P : Program} {pre : Nat → Assertion} {Ξres Tres : Fam}
+    {Qret : WPost} {Rret : WExcV} {m : Nat}
+    (hnodes : NodesCheckedV P pre Ξres Tres Qret Rret m) (hdown : AdminClosed pre m)
+    {n : Nat} {W : WorldT (n + 1)} {h : Heap} {st : ControlFlow.State}
+    (ha : WorldAdm W) (ho : HeapOk (n + 1) W h) (hPr : ∀ node ∈ P, RefsOk W node.expression)
+    (hsr : StateRefs W st) (hinv : GraphInvV pre Ξres Tres Qret Rret m (n + 1) W h st) :
+    ((∃ v, st = .done v ∧ isVal v = true ∧ Tres (n + 1) W v ∧ Qret (n + 1) W h v) ∨
+      (∃ v, st = .raised v ∧ Scoped 0 v ∧ Ξres (n + 1) W v ∧ Rret (n + 1) W h v)) ∨
+    ∃ (U : WorldT n) (h' : Heap) (st' : ControlFlow.State),
+      WExt (trunc n (Nat.le_succ n) W) U ∧ WorldAdm U ∧ Transition P h st h' st' ∧ HeapOk n U h' ∧
+      StateRefs U st' ∧ GraphInvV pre Ξres Tres Qret Rret m n U h' st' := by
+  cases st with
+  | done v =>
+    obtain ⟨hv, hT, hQ⟩ := hinv (Nat.zero_lt_succ n)
+    exact .inl (.inl ⟨v, rfl, hv, hT, hQ⟩)
+  | raised v =>
+    obtain ⟨hsc, hΞ, hR⟩ := hinv (Nat.zero_lt_succ n)
+    exact .inl (.inr ⟨v, rfl, hsc, hΞ, hR⟩)
+  | «at» l ρ =>
+    have hpre := hinv (Nat.zero_lt_succ n) ha ho
+    obtain ⟨node, hP, -⟩ := hnodes l ρ ⟨n + 1, W, h, Nat.zero_lt_succ n, ha, ho⟩ hpre
+    have hnr : RefsOk (trunc n (Nat.le_succ n) W) (instantiate 0 ρ node.expression) :=
+      RefsOk_trunc _ (node_refs (hPr node (List.mem_of_getElem? hP)) hsr)
+    refine .inr ⟨trunc n (Nat.le_succ n) W, h, .eval (instantiate 0 ρ node.expression) ρ node.continuation node.handler,
+      WExt_refl _, WorldAdm_trunc _ ha, .enter hP, HeapOk_trunc n W h ho,
+      ⟨hnr, fun i => RefsOk_trunc _ (hsr i)⟩, fun hp => ?_⟩
+    let s₀ : IndexedHeap := ⟨n, trunc n (Nat.le_succ n) W, h, hp, WorldAdm_trunc _ ha, HeapOk_trunc n W h ho⟩
+    have hpre₀ := hdown l ρ ⟨n + 1, W, h, Nat.zero_lt_succ n, ha, ho⟩ s₀ ⟨Nat.le_succ n, WExt_refl _⟩ rfl hpre
+    obtain ⟨node', hP', hck⟩ := hnodes l ρ s₀ hpre₀
+    rw [hP] at hP'; cases hP'
+    obtain ⟨Ξ, T, cn, ce, Qn, Qe, hsafe, hobl⟩ := hck hnr (fun i => RefsOk_trunc _ (hsr i))
+    exact ⟨s₀, Ξ, T, cn, ce, Qn, Qe, ⟨Nat.le_refl _, by rw [trunc_id]; exact WExt_refl _⟩, hsafe, hobl⟩
+  | eval t ρ k x =>
+    obtain ⟨s₀, Ξ, T, cn, ce, Qn, Qe, hreach, hsaf, hob⟩ := hinv (Nat.zero_lt_succ n)
+    obtain ⟨_, hstep⟩ := hsaf
+    rcases hstep with (⟨hv, hT, hcn, hQn⟩ | ⟨⟨e, hre, hsc, hΞ⟩, hce, hQe⟩) | ⟨U, h', t', hW, haU, hst, hoU, hsaf'⟩
+    · have hsh := hob.shape n W h t hv hT hcn hQn
+      have hact : ∀ (hp : 0 < n), Action cn.fp ρ s₀ (below n W h hp ha ho) := fun hp => below_action hreach hcn
+      have hnorm : ∀ (hp : 0 < n), NormalTargetV pre Tres Qret ρ m (below n W h hp ha ho) t k := fun hp =>
+        hob.normal (below n W h hp ha ho) t (hact hp) hv ⟨W, rfl, hT⟩ hQn
+      have ht_tr : RefsOk (trunc n (Nat.le_succ n) W) t := RefsOk_trunc _ hsr.1
+      have hρ_tr : ∀ i, RefsOk (trunc n (Nat.le_succ n) W) (ρ i) := fun i => RefsOk_trunc _ (hsr.2 i)
+      cases k with
+      | ret =>
+        refine .inr ⟨trunc n (Nat.le_succ n) W, h, .done t, WExt_refl _, WorldAdm_trunc _ ha, .ret hv,
+          HeapOk_trunc n W h ho, ht_tr, fun hp => ⟨hv, (hnorm hp).1, (hnorm hp).2⟩⟩
+      | bind l =>
+        refine .inr ⟨trunc n (Nat.le_succ n) W, h, .at l.label (PointClaims.mapEnv l.mapping (push t ρ)),
+          WExt_refl _, WorldAdm_trunc _ ha, .bind hv, HeapOk_trunc n W h ho,
+          mapEnv_refs _ (push_refs ht_tr hρ_tr), fun hp _ _ => hnorm hp⟩
+      | effect l =>
+        refine .inr ⟨trunc n (Nat.le_succ n) W, h, .at l.label (PointClaims.mapEnv l.mapping ρ),
+          WExt_refl _, WorldAdm_trunc _ ha, .effect hv, HeapOk_trunc n W h ho,
+          mapEnv_refs _ hρ_tr, fun hp _ _ => hnorm hp⟩
+      | branch y n' =>
+        rcases hsh with rfl | rfl
+        · refine .inr ⟨trunc n (Nat.le_succ n) W, h, .at y.label (PointClaims.mapEnv y.mapping ρ),
+            WExt_refl _, WorldAdm_trunc _ ha, .yes, HeapOk_trunc n W h ho,
+            mapEnv_refs _ hρ_tr, fun hp _ _ => ?_⟩
+          rcases hnorm hp with ⟨-, hy⟩ | ⟨he, -⟩
+          · exact hy
+          · cases he
+        · refine .inr ⟨trunc n (Nat.le_succ n) W, h, .at n'.label (PointClaims.mapEnv n'.mapping ρ),
+            WExt_refl _, WorldAdm_trunc _ ha, .no, HeapOk_trunc n W h ho,
+            mapEnv_refs _ hρ_tr, fun hp _ _ => ?_⟩
+          rcases hnorm hp with ⟨he, -⟩ | ⟨-, hn⟩
+          · cases he
+          · exact hn
+      | branchBind y n' =>
+        rcases hsh with rfl | rfl
+        · refine .inr ⟨trunc n (Nat.le_succ n) W, h, .at y.label (PointClaims.mapEnv y.mapping (push .tru ρ)),
+            WExt_refl _, WorldAdm_trunc _ ha, .yesBind, HeapOk_trunc n W h ho,
+            mapEnv_refs _ (push_refs ht_tr hρ_tr), fun hp _ _ => ?_⟩
+          rcases hnorm hp with ⟨-, hy⟩ | ⟨he, -⟩
+          · exact hy
+          · cases he
+        · refine .inr ⟨trunc n (Nat.le_succ n) W, h, .at n'.label (PointClaims.mapEnv n'.mapping (push .fls ρ)),
+            WExt_refl _, WorldAdm_trunc _ ha, .noBind, HeapOk_trunc n W h ho,
+            mapEnv_refs _ (push_refs ht_tr hρ_tr), fun hp _ _ => ?_⟩
+          rcases hnorm hp with ⟨he, -⟩ | ⟨-, hn⟩
+          · cases he
+          · exact hn
+      | tagBind tag y n' =>
+        refine .inr ⟨trunc n (Nat.le_succ n) W, h,
+          .at (if tagHoldsIn h tag t then y else n').label (PointClaims.mapEnv (if tagHoldsIn h tag t then y else n').mapping (push t ρ)),
+          WExt_refl _, WorldAdm_trunc _ ha, .tagBind hv, HeapOk_trunc n W h ho,
+          mapEnv_refs _ (push_refs ht_tr hρ_tr), fun hp _ _ => ?_⟩
+        rcases hnorm hp with ⟨hq, hy⟩ | ⟨hq, hn⟩
+        · simp only [below] at hq
+          simp only [hq, ite_true]
+          exact hy
+        · simp only [below] at hq
+          simp only [hq, Bool.false_eq_true, ite_false]
+          exact hn
+    · have hraise : ∀ (hp : 0 < n), RaiseTargetV pre Ξres Rret ρ m (below n W h hp ha ho) e x := fun hp =>
+        hob.raise (below n W h hp ha ho) e (below_action hreach hce) hsc ⟨W, rfl, hΞ⟩ hQe
+      have ht_tr : RefsOk (trunc n (Nat.le_succ n) W) t := RefsOk_trunc _ hsr.1
+      have he_tr : RefsOk (trunc n (Nat.le_succ n) W) e := fun r' hr' => ht_tr r' (Kinds.raises_refs hre r' hr')
+      have hρ_tr : ∀ i, RefsOk (trunc n (Nat.le_succ n) W) (ρ i) := fun i => RefsOk_trunc _ (hsr.2 i)
+      cases x with
+      | none =>
+        refine .inr ⟨trunc n (Nat.le_succ n) W, h, .raised e, WExt_refl _, WorldAdm_trunc _ ha, .raise hre,
+          HeapOk_trunc n W h ho, he_tr, fun hp => ⟨hsc, (hraise hp).1, (hraise hp).2⟩⟩
+      | some l =>
+        refine .inr ⟨trunc n (Nat.le_succ n) W, h, .at l.label (PointClaims.mapEnv l.mapping (push e ρ)),
+          WExt_refl _, WorldAdm_trunc _ ha, .handle hre, HeapOk_trunc n W h ho,
+          mapEnv_refs _ (push_refs he_tr hρ_tr), fun hp _ _ => hraise hp⟩
+    · refine .inr ⟨U, h', .eval t' ρ k x, hW, haU, .expr hst, hoU,
+        ⟨SafePostExcW.refs hsaf', fun i => RefsOk_mono hW (RefsOk_trunc _ (hsr.2 i))⟩,
+        fun _ => ⟨s₀, Ξ, T, cn, ce, Qn, Qe, hreach.step hW, hsaf', hob⟩⟩
+
+theorem graph_safeV {E : List Tm} {K : List (Continuation × Option Target)} {pre : Nat → Assertion}
+    {Ξres Tres : Fam} {Qret : WPost} {Rret : WExcV} {m : Nat}
+    (hnodes : NodesCheckedV (GraphCode.program E K) pre Ξres Tres Qret Rret m) (hdown : AdminClosed pre m) :
+    ∀ n (W : WorldT n) h ts st, GraphCode.Sim E K ts st → WorldAdm W → HeapOk n W h →
+      (∀ e ∈ E, RefsOk W e) → StateRefs W st →
+      GraphInvV pre Ξres Tres Qret Rret m n W h st →
+      SafePostExcV Ξres Tres Qret Rret n W h ts := by
+  intro n
+  induction n with
+  | zero => intro W h ts st sim _ _ hE hr _; exact GraphCode.sim_refs sim hE hr
+  | succ n ih =>
+    intro W h ts st sim ha ho hE hr hinv
+    refine ⟨GraphCode.sim_refs sim hE hr, ?_⟩
+    rcases graph_stepV hnodes hdown ha ho (GraphCode.program_refs hE) hr hinv with
+      (⟨v, rfl, hv, hTv, hQv⟩ | ⟨v, rfl, hsc, hΞ, hRv⟩) | ⟨U, h', st', hx, hu, tr, hh, hrs, hi⟩
+    · cases sim; exact .inl (.inl ⟨hv, hTv, hQv⟩)
+    · cases sim with
+      | raised hv hj => exact .inl (.inr ⟨v, .throwV hv hj, hsc, hΞ, hRv⟩)
+    · obtain ⟨ts', step, sim'⟩ := GraphCode.sim_step sim tr
+      exact .inr ⟨U, h', ts', hx, hu, step, hh,
+        ih U h' ts' st' sim' hu hh (fun e he => RefsOk_mono hx (RefsOk_trunc _ (hE e he))) hrs hi⟩
+
+end WorldIndexed
+
 end Verification.TolerantFrames

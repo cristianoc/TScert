@@ -1459,6 +1459,13 @@ def specStepSpinesExtend (csp : CallEffects.EffectSpec) : Bool :=
 def specStepSpinesWithin (csp : CallEffects.EffectSpec) : Bool :=
   csp.wf && specSpinesGrow csp
 
+/-- Whether a callee `EffectSpec` leaves every non-confined (`owner = none`)
+array or view spine unchanged (e.g. `Effects<{ "@state": "any" }>`). -/
+def specStepSpinesKeepNonConfined (csp : CallEffects.EffectSpec) : Bool :=
+  csp.wf && csp.dflt == .keep &&
+  csp.entries.all fun (R, δ) =>
+    δ == .keep || R == .modState || (!R.bound.arraySpine && !R.bound.viewSpine)
+
 /-- Whether a callee `EffectSpec` leaves every `cellKey` (`"value"`) location unchanged. -/
 def specStepKeepsCellKey (csp : CallEffects.EffectSpec) : Bool :=
   csp.wf && csp.dflt == .keep &&
@@ -1587,6 +1594,76 @@ theorem post_of_specStepSpinesWithin {n : Nat} {W : WorldT n} {σ : Env}
   simp only [specStepSpinesWithin, specSpinesGrow, Bool.and_eq_true, List.all_eq_true, Bool.or_eq_true,
     Bool.not_eq_true'] at hsw
   exact post_of_specStepSpines hok hσ hsw.1 hsw.2.1 hsw.2.2 hsp
+
+/-- A callee `EffectSpec` satisfying `specStepSpinesKeepNonConfined` leaves every
+allocated non-confined (`isConfined W loc = false`) array or view spine unchanged. -/
+theorem specStepSpinesKeepNonConfined_sound {n : Nat} {W : WorldT n} {σ : Env}
+    {h h' : Heap} {csp : CallEffects.EffectSpec} {loc : Nat} {w : Tm}
+    (hsk : specStepSpinesKeepNonConfined csp = true)
+    (hok : HeapOk n W h) (hσ : RootsOk W σ)
+    (hsp : csp.Holds (WorldPreds.ofWorld W) σ h h')
+    (hw : h[loc]? = some w) (hisa : isArr w = true) (hnc : isConfined W loc = false) :
+    h'[loc]? = some w := by
+  simp only [specStepSpinesKeepNonConfined, Bool.and_eq_true, List.all_eq_true,
+    Bool.or_eq_true, beq_iff_eq, Bool.not_eq_true'] at hsk
+  obtain ⟨⟨hwf, hdflt⟩, hentries⟩ := hsk
+  have hlt : loc < h.length := (List.getElem?_eq_some_iff.mp hw).1
+  have hlenW : h.length = (entries W).length := by simpa using hok.1.1
+  obtain ⟨role, hrole⟩ : ∃ role, roleAt W loc = some role :=
+    ⟨(roles W)[loc]'(by simp [roles]; omega), List.getElem?_eq_getElem (by simp [roles]; omega)⟩
+  obtain ⟨v1, hv1, hshape, -⟩ := hok.2 loc role hrole
+  rw [hw] at hv1; cases hv1
+  have hsp_kind : role.kind = .arraySpine ∨ role.kind = .viewSpine := by
+    cases hb : role.base with
+    | spine sf =>
+      cases sf with
+      | array => exact .inl (by simp [Role.kind, hb, BaseRole.kind])
+      | view _ _ _ => exact .inr (by simp [Role.kind, hb, BaseRole.kind])
+    | field _ | cell _ | elem =>
+      rw [Cat, hb] at hshape
+      cases w <;> simp [isSourceVal, isArr] at hshape hisa
+    | identity =>
+      rw [Cat, hb] at hshape
+      subst hshape; simp [isArr] at hisa
+  have hcov : ∀ c ∈ csp.cov (WorldPreds.ofWorld W) σ h loc, c.le .keep = true := by
+    intro c hc
+    obtain ⟨R, hmem, hme⟩ : ∃ R, (R, c) ∈ csp.entries ∧ R.mem (WorldPreds.ofWorld W) σ h loc = true := by
+      simpa [EffectSpec.cov] using hc
+    rcases hentries (R, c) hmem with (h1 | hms) | ⟨hna, hnv⟩
+    · simp only at h1; simp [h1, Change.le, Change.rank]
+    · subst hms
+      simp only [EffectRegion.mem, WorldPreds.ofWorld] at hme
+      rw [hnc] at hme; cases hme
+    · cases hr : R with
+      | base r =>
+        obtain ⟨role', hrole', hbd⟩ := Region.bound_sound hok hσ r hlt (by simpa [EffectRegion.mem, hr] using hme)
+        rw [hrole] at hrole'; cases hrole'
+        simp only [hr, EffectRegion.bound] at hna hnv
+        rcases hsp_kind with hk | hk <;> simp [KindSet.contains, hk, hna, hnv] at hbd
+      | reach x acc =>
+        have hwfE : (EffectRegion.reach x acc).wf = true := by
+          have := List.all_eq_true.mp hwf (R, c) hmem; rwa [hr] at this
+        obtain ⟨-, role', hrole', hbd, -⟩ := reachMem_role hok hσ hwfE (by simpa [EffectRegion.mem, hr] using hme)
+        rw [hrole] at hrole'; cases hrole'
+        simp only [hr, EffectRegion.bound] at hna hnv
+        rcases hsp_kind with hk | hk <;> simp [KindSet.contains, hk, hna, hnv] at hbd
+      | modState =>
+        simp only [hr, EffectRegion.mem, WorldPreds.ofWorld] at hme
+        rw [hnc] at hme; cases hme
+      | fields =>
+        obtain ⟨role', hrole', hbd⟩ := isFieldLoc_role (by simpa [hr, EffectRegion.mem, WorldPreds.ofWorld] using hme)
+        rw [hrole] at hrole'; cases hrole'
+        simp only [hr, EffectRegion.bound] at hna hnv
+        rcases hsp_kind with hk | hk <;> simp [KindSet.contains, hk, hna, hnv] at hbd
+  have hle : (csp.bnd (WorldPreds.ofWorld W) σ h loc).le .keep = true := by
+    unfold EffectSpec.bnd
+    cases hc : csp.cov (WorldPreds.ofWorld W) σ h loc with
+    | nil => simp [hdflt, Change.le, Change.rank]
+    | cons x xs => exact maxChanges_le_of_all fun c hcm => hcov c (by rw [hc]; exact hcm)
+  obtain ⟨w', hw', hch⟩ := hsp.2 loc w hw
+  have hkeep := hch.mono hle
+  rw [hkeep] at hw'
+  exact hw'
 
 theorem isSpineCell_of_stepSpinesExtend {n : Nat} {W : WorldT n} {σ : Env}
     {h h' : Heap} {Φ : Footprint}

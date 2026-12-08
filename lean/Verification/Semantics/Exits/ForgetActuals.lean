@@ -248,7 +248,9 @@ def Effect.withoutActuals (e : Effect) : Effect :=
     spec := none
     preservesPublic := false
     publicResult := false
-    preservesPublicHeap := e.preservesClosedPublicHeap }
+    preservesPublicHeap := e.preservesClosedPublicHeap
+    noPrivLeak := false
+    modOwner := none }
 
 theorem Effect.withoutActuals_preservesClosedPublic (e : Effect) :
     e.withoutActuals.preservesClosedPublic = false := by
@@ -262,6 +264,17 @@ theorem Effect.withoutActuals_preservesClosedPublic (e : Effect) :
   | operation p => cases p <;> simp_all
   | _ => simp
 
+theorem Effect.withoutActuals_plainFreshResult (e : Effect) :
+    e.withoutActuals.plainFreshResult = false := by
+  simp only [Effect.plainFreshResult, Effect.withoutActuals, Effect.schema,
+    Bool.and_eq_false_iff, Bool.or_eq_false_iff,
+    ExitSchema.freshRegionResult, ExitSchema.freshObjectResult,
+    ExitSchema.freshArrFieldsResult, ExitSchema.freshBufferResult,
+    decide_eq_false_iff_not, Exits.forgetActuals, Exits.map, ExitSchema.forgetActuals,
+    dropClosedPublicOps, List.mem_filter]
+  right
+  refine ⟨⟨⟨fun h => by simp at h, fun h => by simp at h⟩, fun h => by simp at h⟩, fun h => by simp at h⟩
+
 theorem Effect.withoutActuals_exitPost {e : Effect} {c : Completion} {r : Tm} {args other : List Tm}
     {s s' : IndexedHeap} {v : Tm} (hp : e.exitPost c r args s s' v) :
     e.withoutActuals.exitPost c r other s s' v :=
@@ -272,8 +285,7 @@ theorem Effect.withoutActuals_exitPost {e : Effect} {c : Completion} {r : Tm} {a
     (fun hc h => hp.2.2.2.2.1 hc (by
       simp only [Effect.withoutActuals, Effect.preservesClosedPublicHeap, Bool.and_eq_true] at h ⊢
       exact h.2)),
-    fun _ h => by
-      have hf := Effect.plainNewPush_false_of_preservesClosedPublic (Effect.withoutActuals_preservesClosedPublic e)
-      rw [hf] at h; cases h⟩
+    ⟨(fun _ h => by rw [Effect.withoutActuals_plainFreshResult] at h; cases h),
+     (fun _ _ hm => by simp [Effect.withoutActuals] at hm)⟩⟩
 
 end Verification.CallEffects

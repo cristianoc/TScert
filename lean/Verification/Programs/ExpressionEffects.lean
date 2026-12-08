@@ -3023,4 +3023,139 @@ theorem denseWriteWithin_eq_grades (G : NormalGraph ι) (Γ : List (Ty ι)) (k :
   unfold denseWriteWithin denseWriteGrades
   rw [grantIf_any]
 
+/-- The callee expression of an invocation, or `undefined` for non-invocations. -/
+def calleeOf : Tm → Tm
+  | .invoke f _ _ => f
+  | _ => .undef
+
+/-- Direct invocation at a selected signature gives `e.noPrivLeakPost` at the
+evaluated callee value `calleeOf (instantiate 0 ρ j.term)`. -/
+theorem call_local_noPrivLeak [DecidableEq ι] {G : NormalGraph ι}
+    {images : PositiveCertificates.InstanceImageCheck G}
+    {j : Sequent ι} {ps : List (Sequent ι)} {codes : CodeEntry ι → Bool} {sums : List (ReadSummary ι)}
+    {allow : Bool}
+    {e : CallEffects.Effect} (hl : LocalUsing G images j (.app e) ps codes (sums := sums) (allowRequires := allow))
+    (ht : ∀ p ∈ ps, HasTyUsing G images p.context p.term p.type)
+    (hv : ∀ p ∈ ps, valueTerm p.term = true ∧ checkScope p.context.length p.term = true)
+    {ρ n W h} (he : EnvOk G j.context ρ n W) (hw : WorldAdm W) (hh : HeapOk n W h)
+    (hq : e.Requires (receiverOf (instantiate 0 ρ j.term)) (actualsOf (instantiate 0 ρ j.term)) h)
+    (href : RefsOk W (instantiate 0 ρ j.term)) :
+    SafePost (excOf G) (meaning G j.type)
+      (fun h' v => e.noPrivLeakPost (calleeOf (instantiate 0 ρ j.term)) h h' v)
+      n W h (instantiate 0 ρ j.term) := by
+  rcases j with ⟨Γ, t, A⟩
+  cases t <;> try exact (hl : False).elim
+  rename_i f r args
+  rcases ps with _ | ⟨jf, _ | ⟨jr, jas⟩⟩
+  · exact (hl : False).elim
+  · exact (hl : False).elim
+  obtain ⟨hΓf, htf, hΓr, htr, hargs, hundef, hcontexts, hL⟩ := hl
+  have context : ∀ p ∈ jf :: jr :: jas, p.context = Γ := by
+    intro p hp; simp only [List.mem_cons] at hp
+    rcases hp with rfl | rfl | hp
+    · exact hΓf
+    · exact hΓr
+    · exact hcontexts p hp
+  have typed : ∀ p ∈ jf :: jr :: jas, HasTyUsing G images Γ p.term p.type := by
+    intro p hp; simpa only [context p hp] using ht p hp
+  have values : ∀ p ∈ jf :: jr :: jas, isVal (instantiate 0 ρ p.term) = true := by
+    intro p hp; exact valueTerm_instantiate (hv p hp).1 (hv p hp).2 (by simpa [context p hp] using he)
+  have refsOf := invoke_refs htf htr hargs hundef href
+  cases n with
+  | zero => exact href
+  | succ n =>
+    have member : ∀ p ∈ jf :: jr :: jas, meaning G p.type (n + 1) W (instantiate 0 ρ p.term) := fun p hp =>
+      safe_value_mem (values p hp) ((typed p hp).sound _ _ h ρ he hw hh (refsOf p hp))
+    split at hL
+    · rename_i L S hF
+      have hf := ((represents_raw hF (n + 1) W _) (member jf (by simp))).1
+      have hp := hf.2 _ hL.1
+      simp only [List.map_map, Function.comp_def] at hp
+      have hArgs := argument_values (ps := jas)
+        (fun p hp => typed p (by simp [hp])) (fun p hp => values p (by simp [hp])) he hw hh
+        (fun p hp => refsOf p (by simp [hp]))
+      have actual : (jas.take args.length).map (fun p => instantiate 0 ρ p.term) = args.map (instantiate 0 ρ) := by
+        simpa only [List.map_map, Function.comp_def] using congrArg (List.map (instantiate 0 ρ)) hargs
+      have ha : ArgsShort (jas.map (fun p => meaning G p.type)) (n + 1) W (args.map (instantiate 0 ρ)) := by
+        rw [← actual]
+        apply ArgsShort_of_pad (pad := (jas.drop args.length).map (fun p => instantiate 0 ρ p.term))
+        · intro v hv'; obtain ⟨p, hp, rfl⟩ := List.mem_map.mp hv'; simp [hundef p hp, instantiate]
+        · simpa [← List.map_append, List.take_append_drop] using hArgs
+      have hvals : CallArguments.Values (args.map (instantiate 0 ρ)) := by
+        rw [← actual]; intro v hv'; obtain ⟨p, hp, rfl⟩ := List.mem_map.mp hv'
+        exact values p (by simp [List.mem_of_mem_take hp])
+      have hr := member jr (by simp)
+      have hrval := values jr (by simp)
+      have hres : e.promise = none := hL.2.1
+      have hpoly : e.poly = none := hL.2.2.1.resolve_left (by simp)
+      rw [CallEffects.PolyArgsShort.eq_none hpoly] at hp
+      have hq' : e.Requires (instantiate 0 ρ jr.term) (args.map (instantiate 0 ρ)) h := by
+        simpa [receiverOf, actualsOf, instantiate, htr, instantiateArgs_eq_map] using hq
+      have hs := CallEffects.call_noPrivLeak_exact (effect := e) hpoly
+        (P := ArgsShort (jas.map (fun p => meaning G p.type)))
+        (Adm.of_transfer (fun ha j hj U hx => ArgsShort_transfer (fun T hm => by
+          obtain ⟨p, hp, rfl⟩ := List.mem_map.mp hm; exact meaning_adm G p.type) ha j hj U hx))
+        (meaning_adm G jr.type) hp hr hrval hvals ha hw hh hq'
+        (by simpa [htf, htr, instantiate, instantiateArgs_eq_map] using href)
+      rw [CallEffects.Effect.result_none hres] at hs
+      have hs' : SafePost (excOf G) (meaning G A)
+          (fun h' v => e.noPrivLeakPost (instantiate 0 ρ jf.term) h h' v)
+          (n + 1) W h (.invoke (instantiate 0 ρ jf.term) (instantiate 0 ρ jr.term) (args.map (instantiate 0 ρ))) :=
+        HeapObservations.SafePostExcV.post
+          (HeapObservations.SafePostExcV.weaken (fun _ _ _ _ hq => hq.2) (fun _ _ _ _ _ => trivial) hs)
+      simpa [CallEffects.Arrow.map, CallEffects.Contract.map, htf, htr, calleeOf,
+        instantiate, instantiateArgs_eq_map, List.map_map, Function.comp_def] using hs'
+    · contradiction
+
+/-- The selected effect of a direct `.app` call derivation (possibly wrapped in `.sub`). -/
+def selectedAppEffect : Evidence ι → Option CallEffects.Effect
+  | .node _ (.app e) _ => some e
+  | .node _ (.sub _) [c] => selectedAppEffect c
+  | _ => none
+
+/-- A checked `.app` (possibly wrapped in `.sub`) call satisfies `eff.noPrivLeakPost`
+at its evaluated callee `calleeOf (instantiate 0 ρ (claim e).term)`. -/
+theorem selected_noPrivLeak_sound [DecidableEq ι] {G : NormalGraph ι}
+    {images : PositiveCertificates.InstanceImageCheck G} (e : Evidence ι)
+    {codes : CodeEntry ι → Bool} {sums : List (ReadSummary ι)} (ht : checkTreeUsing G images e codes sums = true)
+    (hp : selectedOperands e = true) {eff : CallEffects.Effect} (hsel : selectedAppEffect e = some eff)
+    (hcodes : CodesSound G codes) (hsums : SummariesSound G images sums)
+    {ρ n W h} (he : EnvOk G (claim e).context ρ n W)
+    (hw : WorldAdm W) (hh : HeapOk n W h) (href : RefsOk W (instantiate 0 ρ (claim e).term)) :
+    SafePost (excOf G) (meaning G (claim e).type)
+      (fun h' v => eff.noPrivLeakPost (calleeOf (instantiate 0 ρ (claim e).term)) h h' v)
+      n W h (instantiate 0 ρ (claim e).term) := by
+  cases e with
+  | node j r ps =>
+    simp only [claim] at he href ⊢
+    simp only [checkTreeUsing_eq, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true] at ht
+    cases r <;> try simp only [selectedAppEffect, reduceCtorEq] at hsel
+    case app effect =>
+      cases hsel
+      simp only [selectedOperands] at hp
+      exact call_local_noPrivLeak ht.1 (fun p hm => by
+          obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hm
+          exact checkTreeUsing_sound q (ht.2 ⟨q, hq⟩ (by simp)) hcodes hsums)
+        (fun p hm => by
+          obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hm
+          exact by simpa only [Bool.and_eq_true] using List.all_eq_true.mp hp q hq) he hw hh
+        (CallEffects.Effect.requires_none (app_requires_none ht.1).1 (app_requires_none ht.1).2 _ _ _) href
+    case sub proof =>
+      cases ps with
+      | nil => simp [selectedAppEffect] at hsel
+      | cons child rest =>
+        cases rest with
+        | cons _ _ => simp [selectedAppEffect] at hsel
+        | nil =>
+          simp only [selectedAppEffect] at hsel
+          simp only [selectedOperands] at hp
+          obtain ⟨hctx, hterm, hsub⟩ := ht.1
+          have ih := selected_noPrivLeak_sound child (ht.2 ⟨child, by simp⟩ (by simp)) hp hsel
+            hcodes hsums (ρ := ρ) (n := n) (W := W) (h := h) (by rw [hctx]; exact he) hw hh
+            (by rw [hterm]; exact href)
+          rw [hterm] at ih
+          exact HeapObservations.consequence (fun j W v hv => PositiveCertificates.acceptedUsing hsub j W v hv)
+            (fun _ _ hp => hp) ih
+termination_by sizeOf e
+
 end Verification.ExpressionEffects

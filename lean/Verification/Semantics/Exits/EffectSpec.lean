@@ -1629,4 +1629,202 @@ theorem EffectSpec.holds_modStateOnly_keeps_public {spec : EffectSpec} {wp : Wor
   simp only [Change.Holds] at hch
   rw [hv', hv, hch]
 
+/-! ## Per-module `@state` ownership (`WorldPreds.ofWorldFor`) -/
+
+/-- World-derived per-location predicates scoped to a module owner tag `owner`:
+when `owner = none`, `modLoc` is global `isConfined W`; when `owner = some m`,
+`modLoc` selects only locations owned by module `m` (`ownedBy (some m) W`). -/
+def WorldPreds.ofWorldFor {k : Nat} (owner : ComponentTag) (W : WorldT k) : WorldPreds :=
+  ⟨ownedBy owner W, isFieldLoc W⟩
+
+@[simp] theorem WorldPreds.ofWorldFor_none {k : Nat} (W : WorldT k) :
+    WorldPreds.ofWorldFor none W = WorldPreds.ofWorld W := rfl
+
+@[simp] theorem WorldPreds.ofWorldFor_trunc {k j : Nat} (h : j ≤ k) (owner : ComponentTag) (W : WorldT k) :
+    WorldPreds.ofWorldFor owner (trunc j h W) = WorldPreds.ofWorldFor owner W := by
+  unfold WorldPreds.ofWorldFor
+  congr 1 <;> funext l <;> simp
+
+theorem WorldPreds.fieldOk_ofWorldFor {k : Nat} (owner : ComponentTag) (W : WorldT k) :
+    (WorldPreds.ofWorldFor owner W).FieldOk W :=
+  fun _ h => h
+
+theorem ownedBy_disjoint_ne {k : Nat} {W : WorldT k} {m₁ m₂ l : Nat}
+    (hne : m₁ ≠ m₂) (h1 : ownedBy (some m₁) W l = true) :
+    ownedBy (some m₂) W l = false := by
+  simp only [ownedBy, Option.any_eq_true, beq_iff_eq] at h1
+  obtain ⟨r, hr, ho⟩ := h1
+  simp [ownedBy, hr, ho, hne]
+
+/-- Whether widening `wp.modLoc` can only raise (never lower) `spec.bnd`: every
+`.modState` entry's change is at least `spec.dflt`. -/
+def EffectSpec.modStateMonotone (spec : EffectSpec) : Bool :=
+  spec.entries.all fun (R, c) => R != .modState || spec.dflt.le c
+
+theorem EffectRegion.mem_mono_modLoc {wp₁ wp₂ : WorldPreds} {ρ : Env} {h : Heap} {R : EffectRegion} {l : Nat}
+    (hmod : ∀ m, wp₁.modLoc m = true → wp₂.modLoc m = true)
+    (hfld : wp₁.fieldLoc = wp₂.fieldLoc)
+    (hm : R.mem wp₁ ρ h l = true) : R.mem wp₂ ρ h l = true := by
+  cases R with
+  | base _ | reach _ _ => exact hm
+  | modState => exact hmod l hm
+  | fields => simp only [EffectRegion.mem] at hm ⊢; rwa [← hfld]
+
+theorem EffectSpec.bnd_mono_modLoc {spec : EffectSpec} {wp₁ wp₂ : WorldPreds} {ρ : Env} {h : Heap} {l : Nat}
+    (hmono : spec.modStateMonotone = true)
+    (hmod : ∀ m, wp₁.modLoc m = true → wp₂.modLoc m = true)
+    (hfld : wp₁.fieldLoc = wp₂.fieldLoc) :
+    (spec.bnd wp₁ ρ h l).le (spec.bnd wp₂ ρ h l) = true := by
+  have hsub : ∀ c ∈ spec.cov wp₁ ρ h l, c ∈ spec.cov wp₂ ρ h l := by
+    intro c hc
+    obtain ⟨⟨R, c'⟩, hmem, rfl⟩ := List.mem_map.mp hc
+    obtain ⟨heS, hm1⟩ := List.mem_filter.mp hmem
+    exact List.mem_map.mpr ⟨(R, c'), List.mem_filter.mpr ⟨heS, EffectRegion.mem_mono_modLoc hmod hfld hm1⟩, rfl⟩
+  unfold EffectSpec.bnd
+  cases h1 : spec.cov wp₁ ρ h l with
+  | nil =>
+    cases h2 : spec.cov wp₂ ρ h l with
+    | nil => cases spec.dflt <;> rfl
+    | cons c cs =>
+      dsimp only
+      have hmem2 : c ∈ spec.cov wp₂ ρ h l := by rw [h2]; exact List.mem_cons_self
+      obtain ⟨⟨R, c'⟩, hf2, rfl⟩ := List.mem_map.mp hmem2
+      obtain ⟨heS, hm2⟩ := List.mem_filter.mp hf2
+      dsimp only at hm2
+      have hnot1 : R.mem wp₁ ρ h l = false := by
+        cases hm1 : R.mem wp₁ ρ h l with
+        | false => rfl
+        | true =>
+          have : c' ∈ spec.cov wp₁ ρ h l := List.mem_map.mpr ⟨(R, c'), List.mem_filter.mpr ⟨heS, hm1⟩, rfl⟩
+          rw [h1] at this; cases this
+      have hRmod : R = .modState := by
+        cases R with
+        | modState => rfl
+        | base _ | reach _ _ =>
+          simp only [EffectRegion.mem] at hnot1 hm2
+          rw [hnot1] at hm2; cases hm2
+        | fields =>
+          simp only [EffectRegion.mem] at hnot1 hm2
+          rw [hfld, hm2] at hnot1; cases hnot1
+      have hle : spec.dflt.le c' = true := by
+        have := List.all_eq_true.mp hmono (R, c') heS
+        simp [hRmod] at this
+        exact this
+      have hge := maxChanges_ge_mem (cs := c' :: cs) List.mem_cons_self
+      simp only [Change.le, decide_eq_true_eq] at hle hge ⊢
+      omega
+  | cons c₁ cs₁ =>
+    cases h2 : spec.cov wp₂ ρ h l with
+    | nil =>
+      have : c₁ ∈ spec.cov wp₂ ρ h l := hsub c₁ (by rw [h1]; exact List.mem_cons_self)
+      rw [h2] at this; cases this
+    | cons c₂ cs₂ =>
+      dsimp only
+      exact maxChanges_le_of_all fun c hc =>
+        maxChanges_ge_mem (by rw [← h2]; exact hsub c (by rw [h1]; exact hc))
+
+theorem EffectSpec.Holds.widen_modLoc {spec : EffectSpec} {wp₁ wp₂ : WorldPreds} {ρ : Env} {h₀ h : Heap}
+    (hmono : spec.modStateMonotone = true)
+    (hmod : ∀ m, wp₁.modLoc m = true → wp₂.modLoc m = true)
+    (hfld : wp₁.fieldLoc = wp₂.fieldLoc)
+    (hs : spec.Holds wp₁ ρ h₀ h) : spec.Holds wp₂ ρ h₀ h :=
+  ⟨hs.1, fun l v hv =>
+    let ⟨v', hv', hch⟩ := hs.2 l v hv
+    ⟨v', hv', Change.Holds.mono (EffectSpec.bnd_mono_modLoc hmono hmod hfld) hch⟩⟩
+
+theorem EffectSpec.Holds.of_owner_to_global {k : Nat} {owner : ComponentTag} {W : WorldT k}
+    {spec : EffectSpec} {ρ : Env} {h₀ h : Heap}
+    (hmono : spec.modStateMonotone = true)
+    (hs : spec.Holds (WorldPreds.ofWorldFor owner W) ρ h₀ h) :
+    spec.Holds (WorldPreds.ofWorld W) ρ h₀ h :=
+  EffectSpec.Holds.widen_modLoc (wp₁ := WorldPreds.ofWorldFor owner W) (wp₂ := WorldPreds.ofWorld W)
+    hmono (fun _ h => ownedBy_sub_isConfined h) rfl hs
+
+/-! ## Non-leaking private heap sets (`NoPrivRef`, `ClosedOutRef`, `mutatedSlots`) -/
+
+mutual
+/-- All non-inert heap-bearing values syntactically held in a term (identical to
+`Reach.vals Reach.allC Reach.Realm.all true true`). -/
+def tmVals : Tm → List Val
+  | .objAt fs .absent i => [.objAt fs .absent i]
+  | .objAt fs (.view s f n) i => [.objAt fs (.view s f n) i]
+  | .objAt fs (.bound t r pre) i =>
+      .objAt fs (.bound t r pre) i :: (tmVals t ++ tmVals r ++ tmValsArgs pre)
+  | .objAt fs (.graph ar E K st caps k rest comp) i =>
+      .objAt fs (.graph ar E K st caps k rest comp) i :: (tmValsArgs E ++ tmValsArgs caps)
+  | .arr ls => [.arr ls]
+  | .viewSpine f buf cs => [.viewSpine f buf cs]
+  | .invoke f r args => tmVals f ++ tmVals r ++ tmValsArgs args
+  | .construct f args => tmVals f ++ tmValsArgs args
+  | .letE a b => tmVals a ++ tmVals b
+  | .makeAt .absent _ xs => tmValsArgs xs
+  | .makeAt (.view s f n) _ xs => .objAt [] (.view s f n) 0 :: tmValsArgs xs
+  | .makeAt (.bound t r pre) _ xs => (tmVals t ++ tmVals r ++ tmValsArgs pre) ++ tmValsArgs xs
+  | .makeAt (.graph _ E _ _ caps _ _ _) _ xs => (tmValsArgs E ++ tmValsArgs caps) ++ tmValsArgs xs
+  | .readAt _ a => tmVals a
+  | .indexAt a b => tmVals a ++ tmVals b
+  | .writeAt _ a b => tmVals a ++ tmVals b
+  | .test _ a => tmVals a
+  | .ite c a b => tmVals c ++ tmVals a ++ tmVals b
+  | .arith _ a b => tmVals a ++ tmVals b
+  | .arrLit xs => tmValsArgs xs
+  | .elemAt a i => tmVals a ++ tmVals i
+  | .setElem a i v => tmVals a ++ tmVals i ++ tmVals v
+  | .lenOf a => tmVals a
+  | .spread a => tmVals a
+  | .throw a => tmVals a
+  | .merge _ a b => tmVals a ++ tmVals b
+  | .makeKey k a => tmVals k ++ tmVals a
+  | .goto E _ _ L d _ => tmValsArgs E ++ tmValsArgs L ++ tmVals d
+  | .frame E _ t L d _ _ _ => (tmValsArgs E ++ tmValsArgs L ++ tmVals d) ++ tmVals t
+  | _ => []
+termination_by structural t => t
+
+def tmValsArgs : List Tm → List Val
+  | [] => []
+  | x :: xs => tmVals x ++ tmValsArgs xs
+termination_by structural xs => xs
+end
+
+/-- Direct heap location step from a single value (`fieldsOf.lookup`, view spine,
+or array spine element cell; identical to `Reach.next`). -/
+def valDirectLoc (v : Val) (l : Nat) : Prop :=
+  (∃ fs c i k, v = .objAt fs c i ∧ fs.lookup k = some l) ∨
+  (∃ fs f n i, v = .objAt fs (.view l f n) i) ∨
+  (∃ ls, v = .arr ls ∧ some l ∈ ls) ∨
+  (∃ f buf cs, v = .viewSpine f buf cs ∧ l ∈ cs)
+
+/-- A value holds no direct heap reference (including through closure captures
+and bound functions) into `Priv` (equivalent to `Confinement.NoPriv`). -/
+def NoPrivRef (Priv : Nat → Prop) (v : Val) : Prop :=
+  ∀ x ∈ tmVals v, ∀ l, valDirectLoc x l → ¬ Priv l
+
+/-- Every allocated location outside `Priv` holds a value with `NoPrivRef Priv`
+(equivalent to `Confinement.ClosedOut`). -/
+def ClosedOutRef (h : Heap) (Priv : Nat → Prop) : Prop :=
+  ∀ m, m < h.length → ¬ Priv m → ∀ v, h[m]? = some v → NoPrivRef Priv v
+
+/-- The root slot of a slot-anchored `EffectRegion`, or `none` for global
+regions (`.modState`, `.fields`, `.cls`, `.all`, `.allFields`). -/
+def EffectRegion.rootSlot : EffectRegion → Option Nat
+  | .base (.field x _) | .base (.fields x) | .base (.cells x) | .base (.viewBuffer x _)
+  | .base (.path x _ _) | .base (.pathFields x _) | .base (.pathCells x _)
+  | .base (.spine x _) | .base (.elemSpines x _) | .reach x _ => some x
+  | .base (.cls _) | .base .all | .base .allFields | .modState | .fields => none
+
+/-- The call-position slots mutated outside `.modState` by a `.keep`-default
+`EffectSpec`, or `none` if the spec has non-`.keep` default or mutates a
+non-slot-rooted global region (other than `.modState`). -/
+def EffectSpec.mutatedSlots (sp : EffectSpec) : Option (List Nat) :=
+  if sp.dflt != .keep then none
+  else
+    sp.entries.foldr (fun (R, c) acc =>
+      match acc with
+      | none => none
+      | some xs =>
+        if c == .keep || R == .modState then some xs
+        else match R.rootSlot with
+          | some x => some (if xs.contains x then xs else x :: xs)
+          | none => none) (some [])
+
 end Verification.CallEffects

@@ -1936,7 +1936,7 @@ theorem inst_covers_sound [DecidableEq ι] {G : NormalGraph ι} (η : MixedAssig
     obtain ⟨p, hps, prs, hprs, hle⟩ := hL q hqL
     obtain ⟨hlen', heffect, hqpoly, ps, r, h2, h3, hsub, hrecv⟩ := sigPremises_some hprs
     have hqpoly' : q.effect.poly = none := Option.isNone_iff_eq_none.mp hqpoly
-    have hppoly' : p.effect.poly = none := (Effect.covers_sound heffect).2.2.2.trans hqpoly'
+    have hppoly' : p.effect.poly = none := (Effect.covers_sound heffect).2.2.2.1.trans hqpoly'
     have hpr := hc.1.2 _ (List.mem_map_of_mem hps)
     change PromiseWith (excOf G) p.effect (CallEffects.PolyArgsShort p.effect (p.arguments.map (mixedValues G (assign η s.binders As))))
       (mixedValues G (assign η s.binders As) p.receiver)
