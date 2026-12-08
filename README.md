@@ -160,7 +160,7 @@ verifies two nontrivial TypeScript codebases:
   with every array read (`a[i]`) left bare—proved in bounds statically, without
   runtime bounds checks
   ([chenglou/pretext#538](https://github.com/chenglou/pretext/pull/538),
-  mirrored in [`dev/paper-rules/pretext/`](dev/paper-rules/pretext/)). Explicit
+  mirrored in [`tests/pretext/`](tests/pretext/)). Explicit
   API and domain runtime checks remain and are audited separately
   ([guard audit](dev/pretext-guard-audit.mts)). Verifying Pretext uncovered
   two upstream out-of-bounds bugs

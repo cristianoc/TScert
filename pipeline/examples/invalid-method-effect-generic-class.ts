@@ -5,7 +5,7 @@ export class Box<T> {
   constructor(value: T) {
     this.value = value;
   }
-  get(): Modifies<{}, T> {
+  get(): Effects<{}, T> {
     return this.value;
   }
 }

@@ -4,7 +4,7 @@
 // declares it), so it is outside row (b) of the trust rows on standard
 // natives and is read as outside code (SOURCE-CONTRACTS.md, "A built-in's
 // trust fields"). No contract states it, so the call is refused.
-type Visitor = (w: number) => Modifies<{ values: "any"; spines: "grow" }, void>;
+type Visitor = (w: number) => Effects<{ values: "any"; spines: "grow" }, void>;
 type Cursor = { i: number };
 
 export function walk(xs: number[], visit: Visitor): number {

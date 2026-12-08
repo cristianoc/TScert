@@ -8,7 +8,7 @@ code so it verifies without weakening soundness.
 ### Project configuration
 
 TScert requires a `tsconfig.json` with `"strict": true`. To write effect or
-arithmetic type annotations (`Modifies`, `Effects`, `Footprint`, `AtMost`,
+arithmetic type annotations (`Effects`, `Footprint`, `AtMost`,
 `Join`, `Fresh`, `SafeInt`, `Dense`, `Resolvable`, `Awaitable`), include
 `@cristianoc/tscert/effects` in `compilerOptions.types`:
 
@@ -195,7 +195,7 @@ helper calls (for example `const pName = p.name; if (ts.isIdentifier(pName)) ...
 
 In TScert's standard library contract, `Array.prototype.map`, `flatMap`,
 `filter`, `some`, `every`, `find`, `forEach`, and `reduce` require their
-callback to preserve array spines (`Modifies<{ values: "any"; spines: "grow" }>`).
+callback to preserve array spines (`Effects<{ values: "any"; spines: "grow" }>`).
 If the callback calls a function with an unrestricted effect (I/O, compiler
 queries, general hooks), replace the HOF with a `for` loop (or a small local
 helper):
@@ -214,18 +214,18 @@ for (const a of node.arguments) args.push(gate.expr(a));
 Method syntax (`foo(x: A): B;`) on an object or interface type lowers to a
 mutable field (`readonly: false`) with a `self` receiver. Mutable fields are
 invariant, so passing an arrow function (`receiver: unknown`) or a narrower
-`Modifies`-annotated implementation fails subtyping.
+`Effects`-annotated implementation fails subtyping.
 
 - Write callback fields as arrow properties: `readonly foo: (x: A) => B;`.
 - Mark fields `readonly` when a subtype with stronger effect annotations
-  (`Modifies<...>`) must be passed where a wider unrestricted record type is
+  (`Effects<...>`) must be passed where a wider unrestricted record type is
   expected:
 
 ```ts
 // Covariant: NamedRecords is a subtype of SettleRecords
 export type NamedRecords = {
-  readonly definition: (id: Id) => Modifies<{ values: "any"; spines: "grow" }, Def | undefined>;
-  readonly record: (id: Id) => Modifies<{}, boolean>;
+  readonly definition: (id: Id) => Effects<{ values: "any"; spines: "grow" }, Def | undefined>;
+  readonly record: (id: Id) => Effects<{}, boolean>;
 };
 export type SettleRecords = {
   readonly definition: (id: Id) => Def | undefined;
@@ -244,17 +244,17 @@ type Reader = <R>(body: string, read: (decl: Decl) => R) => R;
 type Reader = (body: string, read: (decl: Decl) => void) => void;
 ```
 
-### 2.6 Do not over-claim `Modifies`
+### 2.6 Do not over-claim `Effects`
 
-`Modifies<P, T>` is a checked promise, not a hint. Claiming
-`Modifies<{ values: "any"; spines: "grow" }, T>` on a shared interface or
+`Effects<P, T>` is a checked promise, not a hint. Claiming
+`Effects<{ values: "any"; spines: "grow" }, T>` on a shared interface or
 function whose implementation calls an unrestricted operation (file I/O, host
 RPC, external error hooks) causes an effect refusal.
 
-- Keep `Modifies<{}, T>` and `Modifies<{ values: "any"; spines: "grow" }, T>`
+- Keep `Effects<{}, T>` and `Effects<{ values: "any"; spines: "grow" }, T>`
   on pure/spine-growing helpers that genuinely meet them (especially helpers
   passed to `.map`/`.filter`/`.some`).
-- Drop `Modifies` from functions and hook records that can invoke unrestricted
+- Drop `Effects` from functions and hook records that can invoke unrestricted
   operations, and call them from `for` loops instead of array HOFs.
 
 ### 2.7 Collections, arrays, object literals, and narrowing hygiene

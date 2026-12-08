@@ -13,7 +13,7 @@ function use(n: number, a: string[]): number {
   return a.length + n;
 }
 
-export function reset(runs: Runs, xs: string[]): Modifies<{ values: "any"; "runs.open[*]": "any" }, number> {
+export function reset(runs: Runs, xs: string[]): Effects<{ values: "any"; "runs.open[*]": "any" }, number> {
   let acc: string[] = xs;
   const fresh: string[] = [];
   try {

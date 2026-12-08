@@ -39,10 +39,10 @@ import { useFamiliesForTests } from "../tools/family-activation.mts";
 import { deferredIdentity } from "../tools/type-term.mts";
 import { cases } from "../pipeline/cases.mts";
 import { takeShard } from "../pipeline/run-cases.mts";
-import type { Ast, Expr, FunctionAst } from "../tools/fragment.mts";
-import type { TypeDefinition, TypeTerm } from "../tools/declaration-types.mts";
-import type { StatedFrame, SpineRegion } from "../tools/type-graph.mts";
-import { emptyEffect, ordinaryEffect, statedExits } from "../tools/type-graph.mts";
+import type { Ast, Expr, FunctionAst, RawEffectEntry, RawEffectSpec } from "../tools/fragment.mts";
+import type { Change, Frame, TypeDefinition, TypeTerm } from "../tools/declaration-types.mts";
+import type { StatedFrame } from "../tools/type-graph.mts";
+import { classFrame, emptyEffect, exitSchema, ordinaryEffect, statedExits, topFrame } from "../tools/type-graph.mts";
 import { checkCalleeWithRowTable, entryRowControl, forcedProposals, interfaceControls, runUnitWorker } from "./single-pass-control-inputs.mts";
 
 const root = resolve(import.meta.dirname, "..");
@@ -787,18 +787,30 @@ control("forged fragment: a closure's written precondition removed", async (): P
 
 /** A function's statement forged in the fragment: `stated` replaced by the
  * exits of a written frame (`statedExits`). */
-type Stated = NonNullable<Ast["functions"][number]["stated"]>;
-/** The spine regions a statement's normal frame states. */
-const statedRegions = (stated: Stated): SpineRegion[] => stated.normal.frame.flatMap(({ region, change }) =>
-  typeof region === "object" && region.path !== undefined && region.path.key === "[]" && change === "any"
-    ? [{ position: region.path.x, path: [...region.path.fields], key: "[]", change: "any" as const }] : []);
-function forgedStatement(artifacts: string, name: string, document: string, stated: StatedFrame,
-    expected?: SpineRegion[]): Pass {
+function forgedStatement(artifacts: string, name: string, document: string, stated: StatedFrame): Pass {
   const ast = fragmentAst(artifacts);
   const fn = must(ast.functions.find((f) => f.name === name), name);
-  if (expected === undefined) assert.equal(fn.stated, null, `${name} states nothing`);
-  else assert.deepEqual(fn.stated === null ? null : statedRegions(fn.stated), expected, `${name}'s regions`);
+  assert.equal(fn.stated, null, `${name} states nothing`);
   fn.stated = statedExits(stated);
+  return pass(forged(artifacts, document, ast));
+}
+
+type SpecSpine = { root: string; path: readonly string[] };
+/** The spine entries a raw effect specification states. */
+const statedSpecSpines = (spec: RawEffectSpec): SpecSpine[] => spec.entries.flatMap(({ region, change }) =>
+  typeof region === "object" && region.kind === "spine" && change === "any"
+    ? [{ root: region.root, path: [...region.path] }] : []);
+function forgedSpecSpines(artifacts: string, name: string, document: string,
+    spines: readonly SpecSpine[], expected: readonly SpecSpine[]): Pass {
+  const ast = fragmentAst(artifacts);
+  const fn = must(ast.functions.find((f) => f.name === name), name);
+  const spec = must(fn.statedSpec, `${name}'s statedSpec`);
+  assert.deepEqual(statedSpecSpines(spec), expected, `${name}'s spine entries`);
+  const pos = must(spec.entries.find(({ region }) => typeof region === "object" && region.kind === "spine"), `${name}'s spine entry`).pos;
+  const nonSpine = spec.entries.filter(({ region }) => typeof region === "string" || region.kind !== "spine");
+  const forgedEntries: RawEffectEntry[] = spines.map(({ root, path }) =>
+    ({ region: { root, path, kind: "spine" }, change: "any", pos }));
+  fn.statedSpec = { ...spec, entries: [...nonSpine, ...forgedEntries] };
   return pass(forged(artifacts, document, ast));
 }
 
@@ -807,7 +819,7 @@ control("forged fragment: a fresh result stated of an identity function", async 
   const unit = unitOf(fragmentAst(artifacts), "same");
   honest("stated-fresh", unit);
   refused(forgedStatement(artifacts, "same", "forged-fresh-fragment",
-    { footprint: { value: "any", spine: "any" }, onThrow: false, fresh: true, regions: [] }), unit, "forged");
+    { footprint: { value: "any", spine: "any" }, onThrow: false, fresh: true }), unit, "forged");
   say("forged fresh result: an identity function's statement forged to promise a fresh result, refused at its unit");
 });
 
@@ -875,13 +887,10 @@ control("forged fragment: spine regions moved", async (): Promise<void> => {
   const unforced = pass(fragmentOf(artifacts));
   honest("stated-argument-store", trim, unforced);
   honest("stated-argument-store", shrink, unforced);
-  refused(forgedStatement(artifacts, "trim", "forged-region-fragment",
-    { footprint: { value: "any", spine: "keep" }, onThrow: false, fresh: false, regions: [{ position: 1, path: [], key: "[]", change: "any" }] },
-    [{ position: 2, path: [], key: "[]", change: "any" }]), trim, "trim's region at n");
-  const ownAst = fragmentAst(artifacts);
-  must(ownAst.functions.find((f) => f.name === "shrink"), "shrink").stated =
-    statedExits({ footprint: { value: "any", spine: "keep" }, onThrow: false, fresh: false, regions: [{ position: 0, path: [], key: "[]", change: "any" }] });
-  refused(pass(forged(artifacts, "forged-receiver-region-fragment", ownAst)), shrink, "shrink's region at the receiver");
+  refused(forgedSpecSpines(artifacts, "trim", "forged-region-fragment",
+    [{ root: "n", path: [] }], [{ root: "xs", path: [] }]), trim, "trim's region at n");
+  refused(forgedSpecSpines(artifacts, "shrink", "forged-receiver-region-fragment",
+    [{ root: "this", path: [] }], [{ root: "xs", path: [] }]), shrink, "shrink's region at the receiver");
   say("forged spine regions: a region moved to another parameter, and one at an undeclared receiver, each refused at its unit");
 });
 
@@ -892,9 +901,8 @@ control("forged fragment: path regions moved", async (): Promise<void> => {
   const moved: { document: string; path: string[] }[] = [{ document: "forged-path-region-fragment", path: [] },
     { document: "forged-path-field-fragment", path: ["closed"] }];
   for (const { document, path } of moved)
-    refused(forgedStatement(artifacts, "readRuns", document,
-      { footprint: { value: "any", spine: "keep" }, onThrow: false, fresh: false, regions: [{ position: 1, path, key: "[]", change: "any" }] },
-      [{ position: 1, path: ["openBrackets"], key: "[]", change: "any" }]), unit, document);
+    refused(forgedSpecSpines(artifacts, "readRuns", document,
+      [{ root: "runs", path }], [{ root: "runs", path: ["openBrackets"] }]), unit, document);
   say("forged path regions: a path region moved to its record's own spine, and one through a field the type does not state, refused at the unit");
 });
 
@@ -902,15 +910,13 @@ control("forged fragment: rebased regions", async (): Promise<void> => {
   const steps = run("stated-region-steps");
   const scan = unitOf(fragmentAst(steps), "scan");
   honest("stated-region-steps", scan);
-  refused(forgedStatement(steps, "scan", "forged-rebased-fragment",
-    { footprint: { value: "any", spine: "keep" }, onThrow: false, fresh: false, regions: [{ position: 1, path: [], key: "[]", change: "any" }] },
-    [{ position: 1, path: ["open"], key: "[]", change: "any" }]), scan, "scan's region at its record");
+  refused(forgedSpecSpines(steps, "scan", "forged-rebased-fragment",
+    [{ root: "runs", path: [] }], [{ root: "runs", path: ["open"] }]), scan, "scan's region at its record");
   const nullable = run("stated-region-nullable-write");
   const mark = unitOf(fragmentAst(nullable), "mark");
   honest("stated-region-nullable-write", mark);
-  refused(forgedStatement(nullable, "mark", "forged-witness-fragment",
-    { footprint: { value: "any", spine: "keep" }, onThrow: false, fresh: false, regions: [{ position: 2, path: ["open"], key: "[]", change: "any" }] },
-    [{ position: 1, path: ["open"], key: "[]", change: "any" }]), mark, "mark's region through a number");
+  refused(forgedSpecSpines(nullable, "mark", "forged-witness-fragment",
+    [{ root: "k", path: ["open"] }], [{ root: "runs", path: ["open"] }]), mark, "mark's region through a number");
   say("forged rebasing: a caller's region moved from the field's array to its record, and a region through a number parameter, each refused at its unit");
 });
 
@@ -919,7 +925,7 @@ control("forged fragment: a fresh result whose spine a caller pops", async (): P
   const unit = unitOf(fragmentAst(artifacts), "same");
   honest("invalid-stated-region-fresh-call", unit);
   refused(forgedStatement(artifacts, "same", "forged-fresh-call-fragment",
-    { footprint: { value: "any", spine: "any" }, onThrow: false, fresh: true, regions: [] }), unit, "forged");
+    { footprint: { value: "any", spine: "any" }, onThrow: false, fresh: true }), unit, "forged");
   say("forged fresh spine: a fresh result forged onto a function returning its parameter refused at the function's unit");
 });
 
@@ -1574,8 +1580,8 @@ control("forged fragment: an array owning toJSON", async (): Promise<void> => {
   say("an array owning toJSON, forged past the parser: refused at the empty intersection");
 });
 
-/** A statement keeping every location, on a throw too: `Modifies<{}, T>`. */
-const emptyStatement: StatedFrame = { footprint: { value: "keep", spine: "keep" }, onThrow: false, fresh: false, regions: [] };
+/** A statement keeping every location, on a throw too: `Effects<{}, T>`. */
+const emptyStatement: StatedFrame = { footprint: { value: "keep", spine: "keep" }, onThrow: false, fresh: false };
 
 control("forged fragment: a generic closure's statement", async (): Promise<void> => {
   const artifacts = run("generic-function-type-annotation");
@@ -2366,7 +2372,7 @@ control("forged effect: documents outside the grammar", async (): Promise<void> 
   const functions = Array.isArray(statedDocument.functions) ? statedDocument.functions : [];
   const same: unknown = functions.find((f: unknown) => isObject(f) && f.name === "same");
   assert.ok(isObject(same) && isObject(same.stated) === false, "same states nothing");
-  same.stated = statedExits({ footprint: { value: "any", spine: "any" }, onThrow: false, fresh: false, regions: [] });
+  same.stated = statedExits({ footprint: { value: "any", spine: "any" }, onThrow: false, fresh: false });
   const exits: unknown = same.stated;
   assert.ok(isObject(exits) && isObject(exits.normal) && Array.isArray(exits.normal.ensures));
   exits.normal.ensures.push("truth");
@@ -2427,7 +2433,7 @@ control("forged effect: a rest closure's statement past its scope or through a p
   }));
   writeFileSync(srcPath, [
     "export function counts(): number {",
-    "  const sum = (...ns: number[]): Modifies<{}, number> => ns.length;",
+    "  const sum = (...ns: number[]): Effects<{}, number> => ns.length;",
     "  return sum(1, 2);",
     "}",
   ].join("\n") + "\n");
@@ -2435,12 +2441,14 @@ control("forged effect: a rest closure's statement past its scope or through a p
   assert.equal(outcome.status, "verified", `rest-closure verified: ${outcome.status === "verified" ? "" : outcome.detail}`);
   const artifacts = outcome.artifacts;
   const countsUnit = unitOf(fragmentAst(artifacts), "counts");
-  const restate = (regions: SpineRegion[]): Record<string, unknown> => {
+  const restate = (regions: readonly { position: number; path: readonly string[]; key: string; change: Change }[]): Record<string, unknown> => {
     const document = fragmentJson(artifacts);
     let stated = 0;
+    const frame: Frame = [...classFrame({ value: "keep", spine: "keep" }),
+      ...regions.map((r): Frame[number] => ({ region: { path: { x: r.position, fields: r.path, key: r.key } }, change: r.change }))];
     visitAll(document, (node) => {
       if (node.k !== "lambda" || !isObject(node.stated)) return;
-      node.stated = statedExits({ footprint: { value: "keep", spine: "keep" }, onThrow: false, fresh: false, regions });
+      node.stated = { normal: exitSchema(frame), exceptional: exitSchema(topFrame) };
       stated++;
     });
     assert.equal(stated, 1, "sum's statement");

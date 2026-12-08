@@ -1,4 +1,4 @@
-type IndexVisitor<E extends Footprint> = (i: number) => Modifies<E, void>;
+type IndexVisitor<E extends Footprint> = (i: number) => Effects<E, void>;
 
 type LineVisitor<E extends Footprint> = (
   width: number,
@@ -6,7 +6,7 @@ type LineVisitor<E extends Footprint> = (
   startGraphemeIndex: number,
   endSegmentIndex: number,
   endGraphemeIndex: number,
-) => Modifies<E, void>;
+) => Effects<E, void>;
 
 /** @invariant this.breakableFitAdvances.length === this.widths.length */
 export type PreparedData = {
@@ -112,7 +112,7 @@ function createLineLike(
 
 export function walkRichRanges<
   E extends AtMost<{ "prepared.**": "keep"; else: "any" }>,
->(prepared: RichFlow, onOut: (v: number) => Modifies<E, void>): number {
+>(prepared: RichFlow, onOut: (v: number) => Effects<E, void>): number {
   const flow = unsealFlow(prepared);
   return walkPreparedForward<Join<E, { "@state": "any" }>>(
     flow.data,

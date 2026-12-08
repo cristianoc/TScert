@@ -2,7 +2,7 @@
 // Census functions:
 // host-families.mts#familyTable
 type Graph = {
-  constantName: (t: number) => Modifies<{}, string | null>;
+  constantName: (t: number) => Effects<{}, string | null>;
 };
 export function find(
   graph: Graph,
@@ -17,7 +17,7 @@ export function lookupGraph(
   constants: readonly { value: number; name: string }[],
 ): Graph {
   return {
-    constantName: (value): Modifies<{}, string> =>
+    constantName: (value): Effects<{}, string> =>
       constants.find((c) => c.value === value)?.name ?? String(value),
   };
 }

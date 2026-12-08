@@ -1,7 +1,7 @@
 // Upper bounds on element lengths (`rows[i].length < out.length`) are NOT
-// monotone under `Modifies<{ spines: "extend" }, void>` because `push` increases
+// monotone under `Effects<{ spines: "extend" }, void>` because `push` increases
 // `rows[i].length`.
-function extendAll(rows: number[][]): Modifies<{ spines: "extend" }, void> {
+function extendAll(rows: number[][]): Effects<{ spines: "extend" }, void> {
   for (let i = 0; i < rows.length; i++) {
     rows[i]!.push(0);
   }

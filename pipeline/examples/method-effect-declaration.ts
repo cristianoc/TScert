@@ -1,11 +1,11 @@
 // Function declarations stating the empty footprint: each unit is certified
 // at its statement, whether or not any code calls it, and a `map` callback
 // calling one is within it.
-function half(n: number): Modifies<{}, number> {
+function half(n: number): Effects<{}, number> {
   return n / 2;
 }
 
-export function third(n: number): Modifies<{}, number> {
+export function third(n: number): Effects<{}, number> {
   return n / 3;
 }
 

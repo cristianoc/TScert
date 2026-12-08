@@ -2874,7 +2874,8 @@ private theorem checkNode_of_walkEffectSpec_extra {G : NormalGraph ι} {I : Inst
     EffectSpecCheck.checkStartEntry es.table start es.confined = true ∧
     ∃ cl, claims[l]? = some cl ∧
       EffectSpecCheck.checkNode G I codes sums es.spec es.onThrow es.freshRegion es.table l
-        node cl st.stepK st.stepDeriv (fun _ => false) (extraSpec l) (freshObj := es.freshObj) (freshArrFields := es.freshArrFields) = true := by
+        node cl st.stepK st.stepDeriv (fun _ => false) (extraSpec l) (freshObj := es.freshObj) (freshArrFields := es.freshArrFields)
+        (extraInert := SinglePass.entrySlotInert (lw.entry.getD { names := [] })) = true := by
   simp only [SinglePass.checkWalkEffectSpec, Bool.and_eq_true] at h
   obtain ⟨⟨hwf, hstart⟩, hall⟩ := h
   have hlt : l < P.length := by
@@ -2919,7 +2920,8 @@ private theorem effectSpecCheckedV_poly {k₀ : Nat} {G : NormalGraph ι} {image
       PolyCalls.checkGoalNode G images codes sums inputs polyCodes g conf l r.node r.c r.st.stepK r.st.stepDeriv = true ∧
       ScopedCallbacks.checkGoalScopedNode G images codes sums claims polyCodes g conf l r.node r.c r.st.stepK r.st.stepDeriv r.st.stepEffect = true ∧
       EffectSpecCheck.checkNode G images_es codes sums es.spec es.onThrow es.freshRegion es.table l
-        r.node r.c r.st.stepK r.st.stepDeriv (fun _ => false) (g.extraCallSpecAt l) (freshObj := es.freshObj) (freshArrFields := es.freshArrFields) = true) :
+        r.node r.c r.st.stepK r.st.stepDeriv (fun _ => false) (g.extraCallSpecAt l) (freshObj := es.freshObj) (freshArrFields := es.freshArrFields)
+        (extraInert := SinglePass.entrySlotInert r.entry) = true) :
     NodesCheckedV P
       (fun l ρ m s =>
         polyPreA G w startNames W₀ inputs [] .nul ε ctx stated g conf
@@ -3360,6 +3362,74 @@ private theorem effectSpecCheckedV_poly {k₀ : Nat} {G : NormalGraph ι} {image
     rw [hx] at hnot_m
     simp only [ScopedCallbacks.tmMentionsAny, Nat.zero_le, decide_true, Nat.sub_zero, Bool.true_and] at hnot_m
     exact ScopedCallbacks.maskScoped_not_mem hnot_m
+  have hff_m : ∀ j0 f0, (HeapExpressionRules.stableFirst G na.c.context j0 f0 || ArgumentRegionFresh.nullishSlot G na.c.context j0) = true → ρm j0 = ρ j0 := by
+    intro j0 f0 hk
+    have hrm_eq : ∀ {v0 : Val}, (v0 = .nul ∨ v0 = .undef ∨ ∃ fs oid, v0 = .objAt fs .absent oid) → ρm j0 = v0 → ρm j0 = ρ j0 := by
+      intro v0 hv0 heq
+      simp only [ρm, ScopedCallbacks.maskScoped] at heq ⊢
+      cases hct : S.contains j0 with
+      | false => rfl
+      | true =>
+        rw [hct] at heq
+        simp only [↓reduceIte] at heq ⊢
+        cases hr : ρ j0 with
+        | objAt fs cd oid =>
+          cases cd with
+          | absent => rfl
+          | _ =>
+            rw [hr] at heq
+            simp only [ScopedCallbacks.maskVal, ScopedCallbacks.loopFnAt] at heq
+            rcases hv0 with rfl | rfl | ⟨_, _, rfl⟩ <;> cases heq
+        | _ => rfl
+    rcases Bool.or_eq_true_iff.mp hk with hsf | hnl
+    · unfold HeapExpressionRules.stableFirst at hsf
+      cases hA : na.c.context[j0]? with
+      | none => rw [hA] at hsf; cases hsf
+      | some A =>
+        rw [hA] at hsf
+        obtain hv0 | hv0 | ⟨flds, oid, hv0, _⟩ := HeapExpressionRules.stableFieldPresent_at hsf (he.2 j0 A hA)
+        · exact hrm_eq (.inl rfl) hv0
+        · exact hrm_eq (.inr (.inl rfl)) hv0
+        · exact hrm_eq (.inr (.inr ⟨flds, oid, rfl⟩)) hv0
+    · rcases ArgumentRegionFresh.nullishSlot_at hnl he with h0 | h0
+      · exact hrm_eq (.inl rfl) h0
+      · exact hrm_eq (.inr (.inl rfl)) h0
+  have hinert_m : ∀ j0, EffectSpecCheck.isInertSlot G na.c.context na.st.stepK (SinglePass.entrySlotInert na.entry) j0 = true →
+      fieldsOf (ρ j0) = [] ∧ HeapKnowledge.descriptorSpine (ρ j0) = none := by
+    have hunmask_vs : ∀ (j0 : Nat) {V : ValueSets.ValueSet}, V.arr = false → V.obj = none → V.mem (ρm j0) = true →
+        fieldsOf (ρ j0) = [] ∧ HeapKnowledge.descriptorSpine (ρ j0) = none := by
+      intro j0 V harr hobj hmem
+      have heq : ρm j0 = ρ j0 := by
+        simp only [ρm, ScopedCallbacks.maskScoped] at hmem ⊢
+        cases hct : S.contains j0 with
+        | false => rfl
+        | true =>
+          rw [hct] at hmem; simp only [↓reduceIte] at hmem ⊢
+          cases hr : ρ j0 with
+          | objAt fs cd oid =>
+            cases cd with
+            | absent => rfl
+            | _ =>
+              rw [hr] at hmem
+              simp [ScopedCallbacks.maskVal, ScopedCallbacks.loopFnAt, ValueSets.ValueSet.mem, ValueSets.Obj.mem, hobj] at hmem
+          | _ => rfl
+      exact EffectSpecCheck.valueSet_inert_sound harr hobj (heq ▸ hmem)
+    intro j0 hin
+    simp only [EffectSpecCheck.isInertSlot, Bool.and_eq_true, decide_eq_true_eq, Bool.or_eq_true] at hin
+    obtain ⟨hlt, (hty | hex) | hvs⟩ := hin
+    · rw [List.getElem?_eq_getElem hlt] at hty
+      simp only [Option.any_some] at hty
+      have hm := he.2 j0 na.c.context[j0] (List.getElem?_eq_getElem hlt)
+      simp only [ρm, ScopedCallbacks.maskScoped] at hm
+      split at hm
+      · exact EffectSpecCheck.inert_fields_view (ScopedCallbacks.inertTy_maskVal hty hm).1
+      · exact EffectSpecCheck.inert_fields_view (LocalConfinement.inertTy_sound hty hm)
+    · obtain ⟨V, harr, hobj, hmem⟩ := entrySlotInert_sound hS hex
+      exact hunmask_vs j0 harr hobj hmem
+    · obtain ⟨f, hfm, hpred⟩ := List.any_eq_true.mp hvs
+      simp only [Bool.and_eq_true, beq_iff_eq, Bool.not_eq_true', Option.isNone_iff_eq_none] at hpred
+      obtain ⟨⟨rfl, harr⟩, hobj⟩ := hpred
+      exact hunmask_vs f.slot harr hobj (hkS.2.1 f hfm)
   have hsaf_st := safePostExc_with_steps_both hsaf0
   refine ⟨fun j U e => Ξ0 j U e ∧ RefsOk U e ∧ ∃ k h' t', k < s.n ∧ Steps k s.h (instantiate 0 ρ na.node.expression) h' t' ∧ Raises t' e,
     fun j U u => T0 j U u ∧ RefsOk U u,
@@ -3383,7 +3453,7 @@ private theorem effectSpecCheckedV_poly {k₀ : Nat} {G : NormalGraph ι} {image
       fun _ _ hr0 i => hr0 _
     have hpush_r : RootsOk s'.W (push v ρ) := fun i => by cases i with | zero => exact hvref' | succ k' => exact hρ' k'
     obtain ⟨hholds', hret', hexits'⟩ := EffectSpecCheck.checkNode_sound_normal_extra_gen
-      hchk_es hwf hcodes hsums_es hok₀ hρ₀ hroles he hρ hkS hρ_val_lt hscoped_ρ hnonPure_normal (fun _ => hread_m) hsat
+      hchk_es hwf hcodes hsums_es hok₀ hρ₀ hroles ⟨hle_n, hwext⟩ he hρ hkS hinert_m hρ_val_lt hscoped_ρ hnonPure_normal (fun _ => hread_m) hff_m hsat
       (fun {mU U' w} hTw hin => by
         cases resScoped with
         | false => exact EffectSpecCheck.inert_fields_view (LocalConfinement.inertTy_sound hin hTw)
@@ -3401,7 +3471,7 @@ private theorem effectSpecCheckedV_poly {k₀ : Nat} {G : NormalGraph ι} {image
     obtain ⟨_, hpf_ok⟩ := EffectSpecCheck.checkNode_sound_plainFresh_gen
       (G := G) (images := images_es) (codes := codes) (sums := sums)
       (mU := s'.n) (hmU := hact.1.1) (U := s'.W) (T := fun _ _ _ => True)
-      hchk_es hcodes hsums_es hok₀ he hρ hkS hρ_val_lt hnonPure_normal hread_m hsat hpf hT_inert'
+      hchk_es hcodes hsums_es hok₀ he hρ hkS hρ_val_lt hinert_m hnonPure_normal hread_m hsat hpf hT_inert'
       hs_triv href hv hsteps hjn hact.1.2 s'.ok trivial
       (fun hex => (hstep_pf hex).1) (fun hex => (hstep_pf hex).2)
     obtain ⟨hret_pf, hexits_pf⟩ := hpf_ok (fun h => by cases h.1)
@@ -3462,7 +3532,7 @@ private theorem effectSpecCheckedV_poly {k₀ : Nat} {G : NormalGraph ι} {image
     have href_e' : RefsOk s'.W e' := hU ▸ RefsOk_trunc (Nat.le_succ _) href_eU
     have hpush_e : RootsOk s'.W (push e' ρ) := fun i => by cases i with | zero => exact href_e' | succ k' => exact hρ' k'
     obtain ⟨hexc', hhand'⟩ := EffectSpecCheck.checkNode_sound_handler_extra_gen
-      hchk_es hwf hcodes hsums_es hok₀ hρ₀ hroles he hρ hkS hρ_val_lt hnonPure_handler hsat hsafe href hraise hsteps hjn
+      hchk_es hwf hcodes hsums_es hok₀ hρ₀ hroles he hρ hkS hinert_m hρ_val_lt hnonPure_handler hff_m hsat hsafe href hraise hsteps hjn
     cases hh : na.node.handler with
     | none =>
       rw [hh] at hraise0
@@ -3787,9 +3857,13 @@ theorem run_sound_checked_poly (hrun : RunTraversedC ι) (hyield : NodesYield ι
                     (r.node l hl).node (r.node l hl).c (r.node l hl).st.stepK (r.node l hl).st.stepDeriv).trans hchk_g
                 · exact (ScopedCallbacks.checkGoalScopedNode_reassign G η I c.codes after.summaries.toList c.claims c.polyCodes g conf l
                     (r.node l hl).node (r.node l hl).c (r.node l hl).st.stepK (r.node l hl).st.stepDeriv (r.node l hl).st.stepEffect).trans hchk_s
-                · exact (EffectSpecCheck.checkNode_reassign G η (after.images I) c.codes after.summaries.toList
+                · have hlw_entry : lw.entry.getD { names := [] } = (r.node l hl).entry := by
+                    have h1 : (r.node l hl).entry = r.w.entry l := (r.node l hl).hentry
+                    rw [h1, hweq]; simp [ofPass, hlw]
+                  exact (EffectSpecCheck.checkNode_reassign G η (after.images I) c.codes after.summaries.toList
                     es.spec es.onThrow es.freshRegion es.table l (r.node l hl).node (r.node l hl).c
-                    (r.node l hl).st.stepK (r.node l hl).st.stepDeriv (fun _ => false) (g.extraCallSpecAt l) (freshObj := es.freshObj) (freshArrFields := es.freshArrFields)).trans hchk_es)
+                    (r.node l hl).st.stepK (r.node l hl).st.stepDeriv (fun _ => false) (g.extraCallSpecAt l) (freshObj := es.freshObj) (freshArrFields := es.freshArrFields)
+                    (extraInert := SinglePass.entrySlotInert (r.node l hl).entry)).trans (hlw_entry ▸ hchk_es))
             have hdown_es : AdminClosed (fun l ρ m s =>
                 polyPreA (reassign G η) r.w (List.range c.inputs.length) W c.inputs [] .nul ⟨envOf L d, h⟩
                   r.ctx r.stated g conf widthFn (sctx0 W h) l ρ m s ∧

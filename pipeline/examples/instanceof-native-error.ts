@@ -1,7 +1,7 @@
 // `e instanceof C` for each standard `NativeError` constructor and
 // `AggregateError` walks `e`'s prototype chain for `C.prototype`, writing
 // nothing (`emptyEffect`).
-export function isNativeError(e: unknown): Modifies<{}, boolean> {
+export function isNativeError(e: unknown): Effects<{}, boolean> {
   return (
     e instanceof RangeError ||
     e instanceof TypeError ||

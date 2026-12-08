@@ -157,7 +157,7 @@ const stableForDensity = closedFootprints.filter((f) => f.spine !== "any");
  * callback within `ε`, the member is within `ε`, since besides the callback
  * it reads the receiver and allocates only its result. */
 function atEachFootprint(signature: (effect: CallEffect, footprint: ClosedFootprint) =>
-    Modifies<{}, { params: TypeTerm[]; result: TypeTerm }>, fresh: boolean = false): StatedSignature[] {
+    Effects<{}, { params: TypeTerm[]; result: TypeTerm }>, fresh: boolean = false): StatedSignature[] {
   const out: StatedSignature[] = [];
   for (const footprint of closedFootprints) {
     const effect = footprintEffect(footprint);

@@ -262,7 +262,7 @@ Closed footprints frame index facts via `HeapKnowledge.Changes.ofClosed` (`ofClo
 
 ## Argument-path spine regions
 
-Argument-path spine regions extend closed footprints with exceptions naming array spines reached from call positions along `@stable` field paths (`"x[*]"` and `"x.f[*]"` in `Modifies<P, T>`). A region $`(i, p)`$ selects the optional spine location $`R_{i,p}(h_0, \rho_0)`$ reached from position $`i`$ along path $`p`$ in entry heap $`h_0`$:
+Argument-path spine regions extend closed footprints with exceptions naming array spines reached from call positions along `@stable` field paths (`"x[*]"` and `"x.f[*]"` in `Effects<P, T>`). A region $`(i, p)`$ selects the optional spine location $`R_{i,p}(h_0, \rho_0)`$ reached from position $`i`$ along path $`p`$ in entry heap $`h_0`$:
 
 ```math
 \mathrm{within}(h_0, h') \iff |h_0| \le |h'| \land \forall l < |h_0|.\;\bigl(\forall (i,p)\in S.\; R_{i,p}(h_0,\rho_0) \ne l\bigr) \Rightarrow \Phi_{\mathrm{class}(h_0[l])}(h_0[l], h'[l]).

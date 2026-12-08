@@ -2,7 +2,7 @@
 // `onThrow`: a location's change is a change or a class map.
 let cache: number | null = null;
 
-export function cached(): Modifies<{ "cell(cache)": true }, number> {
+export function cached(): Effects<{ "cell(cache)": true }, number> {
   cache ??= 1;
   return cache;
 }

@@ -2,13 +2,13 @@
 // A recursive visitor inside map must preserve the receiver's array spines.
 import * as ts from "typescript/unstable/ast";
 type Gate = {
-  local: (n: ts.Identifier) => Modifies<{}, string>;
+  local: (n: ts.Identifier) => Effects<{}, string>;
 };
 export function bindings(nodes: ts.Node[], gate: Gate): number[] {
   const found: number[] = nodes.map((node) => {
     const reads = (
       n: ts.Node,
-    ): Modifies<{ values: "any"; spines: "grow" }, ts.Node | undefined> => {
+    ): Effects<{ values: "any"; spines: "grow" }, ts.Node | undefined> => {
       if (ts.isIdentifier(n) && gate.local(n) === "self") return n;
       return n.forEachChild(reads);
     };

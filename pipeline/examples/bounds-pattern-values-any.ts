@@ -4,7 +4,7 @@
 // Pretext: the measuring caches of measurement.ts.
 type Cache = { value: number | null };
 
-function warm(c: Cache): Modifies<{ values: "init"; spines: "keep" }, void> {
+function warm(c: Cache): Effects<{ values: "init"; spines: "keep" }, void> {
   c.value ??= 5;
 }
 

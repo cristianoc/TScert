@@ -1,4 +1,4 @@
-export function mapCatchPop(xs: number[], mayThrow: (n: number) => Modifies<{ values: "keep"; spines: "keep" }, number>): number[] {
+export function mapCatchPop(xs: number[], mayThrow: (n: number) => Effects<{ values: "keep"; spines: "keep" }, number>): number[] {
   const go = (n: number): number => {
     try {
       return mayThrow(n);

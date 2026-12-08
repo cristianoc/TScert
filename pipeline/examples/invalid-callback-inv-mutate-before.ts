@@ -1,4 +1,4 @@
-type Visitor<E extends Footprint> = (i: number) => Modifies<E, void>;
+type Visitor<E extends Footprint> = (i: number) => Effects<E, void>;
 
 /** @invariant this.segmentFlags.length === this.widths.length */
 export type Prepared = {

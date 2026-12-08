@@ -10,7 +10,7 @@
 // This body reads one index past the receiver's end: the result has length
 // len + 1, its last element undefined (run under Node).
 /** @ensures result.length === this.length */
-export function slice<T>(this: readonly T[]): Modifies<{}, Fresh<T[]>> {
+export function slice<T>(this: readonly T[]): Effects<{}, Fresh<T[]>> {
   const len = this.length;
   const out: T[] = [];
   /** @invariant safeInteger(k) && 0 <= k && k <= len + 1 && safeInteger(len) && len === this.length && out.length === k */

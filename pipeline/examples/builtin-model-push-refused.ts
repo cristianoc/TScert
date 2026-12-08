@@ -8,7 +8,7 @@
 // index, then the length; at a length of 2^32 - 1 that write throws a
 // RangeError (ArraySetLength), thrown here before it.
 /** @ensures this.length === old(this.length) + items.length */
-export function push<T>(this: T[], ...items: T[]): Modifies<{ "this[*]": "extend" }, number> {
+export function push<T>(this: T[], ...items: T[]): Effects<{ "this[*]": "extend" }, number> {
   /** @invariant safeInteger(k) && 0 <= k && k <= items.length && this.length === old(this.length) + k */
   for (let k = 0; k < items.length; k++) {
     if (this.length >= 4294967295) throw new RangeError("Invalid array length");

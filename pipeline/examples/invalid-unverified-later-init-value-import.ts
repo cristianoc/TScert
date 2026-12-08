@@ -1,6 +1,6 @@
 // Importing a function that reads an earlier verified `const` from a module
 // with a later refused top-level `const` statement must not certify its
-// `Modifies<{}>` footprint: at module load, the later statement mutates the
+// `Effects<{}>` footprint: at module load, the later statement mutates the
 // tuple element to `undefined`, and `crash([1])` throws `TypeError` under Node.
 import { getNum } from "@fixture/unverified-later-init";
 

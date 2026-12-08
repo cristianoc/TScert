@@ -2,7 +2,7 @@ type Cursor = { i: number };
 
 /** @requires safeInteger(c.i) && 0 <= c.i && c.i < xs.length
  *  @ensures safeInteger(c.i) && 0 <= c.i */
-function step(xs: number[], c: Cursor): Modifies<{ "c.*": "scalar" }, number> {
+function step(xs: number[], c: Cursor): Effects<{ "c.*": "scalar" }, number> {
   const x = xs[c.i]!;
   c.i = c.i + 1;
   return x;

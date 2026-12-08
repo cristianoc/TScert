@@ -19,7 +19,7 @@ type Index = { readonly: boolean; value: TypeTerm; span: Span };
 type Fail = (message: string) => never;
 
 /** A definition's key: its full declaration identity. */
-export const definitionKey = (id: DeclarationIdentity): Modifies<{}, string> =>
+export const definitionKey = (id: DeclarationIdentity): Effects<{}, string> =>
   JSON.stringify([id.module, id.span, id.name]);
 
 /** The complete definitions a shape is read from: each by its identity,
@@ -31,8 +31,8 @@ export const definitionKey = (id: DeclarationIdentity): Modifies<{}, string> =>
 // Classification preserves the definition being inspected; definition lookup
 // can settle and cache definitions under its separate growth contract.
 export type NamedRecords = {
-  readonly definition: (id: DeclarationIdentity, fail: Fail) => Modifies<{ values: "any"; spines: "grow" }, TypeDefinition | undefined>;
-  readonly record: (id: DeclarationIdentity) => Modifies<{}, boolean>;
+  readonly definition: (id: DeclarationIdentity, fail: Fail) => Effects<{ values: "any"; spines: "grow" }, TypeDefinition | undefined>;
+  readonly record: (id: DeclarationIdentity) => Effects<{}, boolean>;
   readonly transform?: (id: string) => MappedTransform | undefined;
 };
 
@@ -53,7 +53,7 @@ const PREFIX = "a mapped type's value names its key, over a named type";
  * absent optional field left out: a kind added to `TypeTerm` fails the
  * compilation of the `switch`, and a field added to a kind is written only
  * once `termText` names it. */
-export function termText(t: TypeTerm): Modifies<{}, string> {
+export function termText(t: TypeTerm): Effects<{}, string> {
   const k = `{"k":${JSON.stringify(t.k)}`;
   switch (t.k) {
     case "atom": return `${k},"name":${JSON.stringify(t.name)}}`;
@@ -96,44 +96,44 @@ export function termText(t: TypeTerm): Modifies<{}, string> {
 }
 
 /** A list of terms as text, each by `termText`. */
-export function termsText(ts: readonly TypeTerm[]): Modifies<{}, string> {
+export function termsText(ts: readonly TypeTerm[]): Effects<{}, string> {
   return `[${ts.map(termText).join(",")}]`;
 }
 
 /** A declaration identity as text, its span included. */
-export function identityText(id: DeclarationIdentity): Modifies<{}, string> {
+export function identityText(id: DeclarationIdentity): Effects<{}, string> {
   return `{"module":${JSON.stringify(id.module)},"name":${JSON.stringify(id.name)},"span":[${JSON.stringify(id.span[0])},${JSON.stringify(id.span[1])}]}`;
 }
 
-function optionalTermText(t: TypeTerm | null): Modifies<{}, string> {
+function optionalTermText(t: TypeTerm | null): Effects<{}, string> {
   return t === null ? "null" : termText(t);
 }
 
-function propertyKeyText(name: PropertyKey): Modifies<{}, string> {
+function propertyKeyText(name: PropertyKey): Effects<{}, string> {
   return typeof name === "string" ? JSON.stringify(name) : `{"symbol":${JSON.stringify(name.symbol)}}`;
 }
 
 /** An object type's field as text, its span aside. */
-function fieldText(f: ObjectTerm["fields"][number]): Modifies<{}, string> {
+function fieldText(f: ObjectTerm["fields"][number]): Effects<{}, string> {
   return `{"name":${propertyKeyText(f.name)},"optional":${JSON.stringify(f.optional)},"readonly":${JSON.stringify(f.readonly)},"type":${termText(f.type)}}`;
 }
 
 /** An index signature as text, its span aside. */
-function indexText(i: Index): Modifies<{}, string> {
+function indexText(i: Index): Effects<{}, string> {
   return `{"readonly":${JSON.stringify(i.readonly)},"value":${termText(i.value)}}`;
 }
 
-function staticText(s: { name: PropertyKey; type: TypeTerm; readonly?: true }): Modifies<{}, string> {
+function staticText(s: { name: PropertyKey; type: TypeTerm; readonly?: true }): Effects<{}, string> {
   return `{"name":${propertyKeyText(s.name)},"type":${termText(s.type)}${s.readonly ? `,"readonly":true` : ""}}`;
 }
 
-function binderText(b: Extract<TypeTerm, { k: "scheme" }>["binders"][number]): Modifies<{}, string> {
+function binderText(b: Extract<TypeTerm, { k: "scheme" }>["binders"][number]): Effects<{}, string> {
   const resolution = b.resolution === null ? "null"
     : `{"observation":${JSON.stringify(b.resolution.observation)},"result":${b.resolution.result === null ? "null" : JSON.stringify(b.resolution.result)}}`;
   return `{"name":${JSON.stringify(b.name)},"bound":${optionalTermText(b.bound)},"resolution":${resolution},"default":${optionalTermText(b.default)}}`;
 }
 
-const keyText = (name: PropertyKey): Modifies<{ values: "any"; spines: "grow" }, string> =>
+const keyText = (name: PropertyKey): Effects<{ values: "any"; spines: "grow" }, string> =>
   typeof name === "string" ? name : `[symbol ${name.symbol}]`;
 
 /** What `reference` denotes (`AliasHook`, type-term.mts): `"record"` for a
@@ -357,31 +357,31 @@ export function settleTerm(term: TypeTerm, records: SettleRecords, where: string
 /* Whether a document holds a deferred mapped type (`deferredIdentity`):
  * none may reach a serialized document, where it would name no
  * declaration. A declaration of its module is one, wherever it is named. */
-const deferredTerm = (t: TypeTerm): Modifies<{ values: "any"; spines: "grow" }, boolean> =>
+const deferredTerm = (t: TypeTerm): Effects<{ values: "any"; spines: "grow" }, boolean> =>
   t.k === "reference" && t.reference.target.module === DEFERRED_MODULE;
-const deferredDeclaration = (id: DeclarationIdentity): Modifies<{ values: "any"; spines: "grow" }, boolean> =>
+const deferredDeclaration = (id: DeclarationIdentity): Effects<{ values: "any"; spines: "grow" }, boolean> =>
   id.module === DEFERRED_MODULE;
 
 /** Whether a declaration document holds a deferred mapped type. */
-export function deferredInDocument(doc: DeclarationDocument): Modifies<{ values: "any"; spines: "grow" }, boolean> {
+export function deferredInDocument(doc: DeclarationDocument): Effects<{ values: "any"; spines: "grow" }, boolean> {
   return documentHolds(doc, deferredTerm, deferredDeclaration);
 }
 
 /** Whether a lowered file, its documents and code, holds a deferred mapped
  * type. */
-export function deferredInAst(ast: Ast): Modifies<{ values: "any"; spines: "grow" }, boolean> {
+export function deferredInAst(ast: Ast): Effects<{ values: "any"; spines: "grow" }, boolean> {
   return astHolds(ast, deferredTerm, deferredDeclaration);
 }
 
 /** Whether an imported module's entry, its documents and code, holds a
  * deferred mapped type. */
-export function deferredInModule(module: ModuleAst): Modifies<{ values: "any"; spines: "grow" }, boolean> {
+export function deferredInModule(module: ModuleAst): Effects<{ values: "any"; spines: "grow" }, boolean> {
   return moduleHolds(module, deferredTerm, deferredDeclaration);
 }
 
 class UnresolvedClauseField extends Error {}
 
-export function tryAliasMeaning(reference: Reference, records: NamedRecords): Modifies<{ values: "any"; spines: "grow" }, TypeTerm | "record" | null> {
+export function tryAliasMeaning(reference: Reference, records: NamedRecords): Effects<{ values: "any"; spines: "grow" }, TypeTerm | "record" | null> {
   const target = reference.reference.target;
   const definition = records.definition(target, () => { throw new UnresolvedClauseField(); });
   if (!definition || definition.parameters.length !== reference.args.length || !definition.expression) return null;
@@ -389,8 +389,8 @@ export function tryAliasMeaning(reference: Reference, records: NamedRecords): Mo
   return substitute(definition.expression, reference.args);
 }
 
-function tryRecordShape(reference: Reference, records: NamedRecords): Modifies<{ values: "any"; spines: "grow" }, ObjectTerm | null> {
-  const inherit = (own: ObjectTerm, base: ObjectTerm): Modifies<{ values: "any"; spines: "grow" }, ObjectTerm | null> => {
+function tryRecordShape(reference: Reference, records: NamedRecords): Effects<{ values: "any"; spines: "grow" }, ObjectTerm | null> {
+  const inherit = (own: ObjectTerm, base: ObjectTerm): Effects<{ values: "any"; spines: "grow" }, ObjectTerm | null> => {
     const fields = [...own.fields];
     for (const field of base.fields) {
       const k = keyText(field.name);
@@ -399,7 +399,7 @@ function tryRecordShape(reference: Reference, records: NamedRecords): Modifies<{
       if (!declared) fields.push(field);
       else if (fieldText(declared) !== fieldText(field)) return null;
     }
-    const mergeIndex = (mine: Index | null | undefined, theirs: Index | null | undefined): Modifies<{}, Index | null | "conflict"> => {
+    const mergeIndex = (mine: Index | null | undefined, theirs: Index | null | undefined): Effects<{}, Index | null | "conflict"> => {
       if (!theirs) return mine ?? null;
       if (!mine) return theirs;
       if (indexText(mine) !== indexText(theirs)) return "conflict";
@@ -414,7 +414,7 @@ function tryRecordShape(reference: Reference, records: NamedRecords): Modifies<{
     if (symbolIndex) return { ...own, fields, stringIndex, symbolIndex };
     return { ...own, fields, stringIndex };
   };
-  const outer = (term: TypeTerm, path: readonly string[]): Modifies<{ values: "any"; spines: "grow" }, ObjectTerm | null> => {
+  const outer = (term: TypeTerm, path: readonly string[]): Effects<{ values: "any"; spines: "grow" }, ObjectTerm | null> => {
     if (term.k === "reference") {
       if (deferredOf(term)) return null;
       return named(term, path);
@@ -423,7 +423,7 @@ function tryRecordShape(reference: Reference, records: NamedRecords): Modifies<{
     if (term.calls.length || term.prototype || term.host || term.view) return null;
     return term;
   };
-  const named = (ref: Reference, path: readonly string[]): Modifies<{ values: "any"; spines: "grow" }, ObjectTerm | null> => {
+  const named = (ref: Reference, path: readonly string[]): Effects<{ values: "any"; spines: "grow" }, ObjectTerm | null> => {
     const target = ref.reference.target;
     const key = definitionKey(target);
     if (path.includes(key) || !records.record(target)) return null;
@@ -445,13 +445,13 @@ function tryRecordShape(reference: Reference, records: NamedRecords): Modifies<{
   return named(reference, []);
 }
 
-function unwrapClauseAlias(records: NamedRecords | null, t: TypeTerm, depth: number = 0): Modifies<{ values: "any"; spines: "grow" }, TypeTerm> {
+function unwrapClauseAlias(records: NamedRecords | null, t: TypeTerm, depth: number = 0): Effects<{ values: "any"; spines: "grow" }, TypeTerm> {
   if (depth > 16 || t.k !== "reference" || namesView(t) || records === null) return t;
   const meaning = tryAliasMeaning(t, records);
   return meaning === null || meaning === "record" ? t : unwrapClauseAlias(records, meaning, depth + 1);
 }
 
-function clauseWithoutTags(t: TypeTerm, tags: readonly GuardTag[]): Modifies<{ values: "any"; spines: "grow" }, TypeTerm> {
+function clauseWithoutTags(t: TypeTerm, tags: readonly GuardTag[]): Effects<{ values: "any"; spines: "grow" }, TypeTerm> {
   if (tags.length === 0 || t.k !== "union") return t;
   const parts: TypeTerm[] = [];
   for (const p of t.parts) {
@@ -462,7 +462,7 @@ function clauseWithoutTags(t: TypeTerm, tags: readonly GuardTag[]): Modifies<{ v
   return parts.length === 1 ? parts[0] ?? t : { ...t, parts };
 }
 
-function clauseIntegral(records: NamedRecords | null, t: TypeTerm, depth: number = 0): Modifies<{ values: "any"; spines: "grow" }, boolean> {
+function clauseIntegral(records: NamedRecords | null, t: TypeTerm, depth: number = 0): Effects<{ values: "any"; spines: "grow" }, boolean> {
   if (depth > 16) return false;
   if (t.k === "atom") return t.name === "safeInt";
   if (t.k === "literal") return t.name === "number" && Number.isSafeInteger(Number(t.text));
@@ -478,7 +478,7 @@ function clauseIntegral(records: NamedRecords | null, t: TypeTerm, depth: number
   return false;
 }
 
-function clauseFieldType(records: NamedRecords | null, t: TypeTerm, f: string, depth: number = 0, optional: boolean = false): Modifies<{ values: "any"; spines: "grow" }, TypeTerm | null> {
+function clauseFieldType(records: NamedRecords | null, t: TypeTerm, f: string, depth: number = 0, optional: boolean = false): Effects<{ values: "any"; spines: "grow" }, TypeTerm | null> {
   if (records === null || depth > 16) return null;
   if (f === "[]" && t.k === "array") return t.element;
   if (t.k === "object") {
@@ -505,11 +505,11 @@ function clauseFieldType(records: NamedRecords | null, t: TypeTerm, f: string, d
 }
 
 /** A clause parameter whose field paths resolve through `records`. */
-export function clauseParameterWithRecords(records: NamedRecords | null, name: string, position: number, type: TypeTerm | undefined): Modifies<{ values: "any"; spines: "grow" }, ClauseParameter> {
+export function clauseParameterWithRecords(records: NamedRecords | null, name: string, position: number, type: TypeTerm | undefined): Effects<{ values: "any"; spines: "grow" }, ClauseParameter> {
   return {
     name,
     position,
-    at: (path, excluded = () => [], optionalLast = false): Modifies<{ values: "any"; spines: "grow" }, PathType> => {
+    at: (path, excluded = () => [], optionalLast = false): Effects<{ values: "any"; spines: "grow" }, PathType> => {
       let t: TypeTerm | null = type === undefined ? null : clauseWithoutTags(unwrapClauseAlias(records, type), excluded(0));
       for (let i = 0; i < path.length; i++) {
         if (t === null) break;
@@ -530,7 +530,7 @@ export function clauseParameterWithRecords(records: NamedRecords | null, name: s
  * (`0` for `this` when `receiver` holds, `1..` for ordinary parameters), using
  * `records` to resolve record field paths and type aliases. */
 export function elaboratePreconditionWithRecords(records: NamedRecords | null, clauses: readonly string[],
-    parameters: readonly { name: string; type: TypeTerm | undefined }[], receiver: boolean): Modifies<{ values: "any"; spines: "grow" }, IndexFact[] | string> {
+    parameters: readonly { name: string; type: TypeTerm | undefined }[], receiver: boolean): Effects<{ values: "any"; spines: "grow" }, IndexFact[] | string> {
   const named: ClauseParameter[] = [];
   for (let i = 0; i < parameters.length; i++) {
     const param = parameters[i];
@@ -556,7 +556,7 @@ function callbackParamTypes(
   records: NamedRecords | null,
   t: TypeTerm,
   depth: number = 0,
-): Modifies<{ values: "any"; spines: "grow" }, readonly TypeTerm[] | null> {
+): Effects<{ values: "any"; spines: "grow" }, readonly TypeTerm[] | null> {
   if (depth > 16) return null;
   const unwrapped = unwrapClauseAlias(records, clauseWithoutTags(unwrapClauseAlias(records, t), ["undefined", "null"]));
   if (unwrapped.k === "function") return unwrapped.rest === null ? unwrapped.params : null;
@@ -581,7 +581,7 @@ export function elaborateCallbackRequiresWithRecords(
   rawTags: readonly string[],
   parameters: readonly { name: string; type: TypeTerm | undefined; kept: boolean }[],
   receiver: boolean,
-): Modifies<{ values: "any"; spines: "grow" }, { param: number; arity: number; facts: IndexFact[] }[] | string> {
+): Effects<{ values: "any"; spines: "grow" }, { param: number; arity: number; facts: IndexFact[] }[] | string> {
   if (rawTags.length === 0) return [];
   if (receiver) return "`@callbackRequires` is not supported on functions with an explicit `this` parameter";
   const byCb = new Map<string, { cbParams: readonly string[]; clauses: string[] }>();

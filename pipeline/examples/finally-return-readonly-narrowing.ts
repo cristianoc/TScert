@@ -9,7 +9,7 @@ type Gate = {
   guardBody: boolean;
   strict: boolean;
   headerTypes<T>(read: () => T): T;
-  leave(): Modifies<{ values: "any"; spines: "grow" }, void>;
+  leave(): Effects<{ values: "any"; spines: "grow" }, void>;
 };
 
 export function lowerDecl(

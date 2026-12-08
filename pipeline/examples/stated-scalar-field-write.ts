@@ -5,6 +5,6 @@ type Cursor = { i: number };
 
 /** @requires safeInteger(j)
  * @ensures safeInteger(c.i) && c.i === j */
-export function moveTo(c: Cursor, j: number): Modifies<{ values: "scalar" }, void> {
+export function moveTo(c: Cursor, j: number): Effects<{ values: "scalar" }, void> {
   c.i = j;
 }

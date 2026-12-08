@@ -608,4 +608,29 @@ theorem cellsOfDropped_ok {s : Store} {dset : Std.HashSet Nat} {atoms : List Ato
         · exact hs
     · exact hs
 
+/-- A slot marked inert by `SinglePass.entrySlotInert` under a valid
+`StateHolds` holds a value belonging to an inert `ValueSet` (`arr = false`,
+`obj = none`). -/
+theorem entrySlotInert_sound {ι : Type} [DecidableEq ι] {G : PositiveGraphs.NormalGraph ι}
+    {st : State} {implies : List (PromiseCalls.Implication ι)} {start : List Nat}
+    {ε : HeapKnowledge.EntryState} {ρ : Env} {m : Nat} {s : IndexedHeap}
+    (hS : StateHolds G st implies start ε ρ m s)
+    {j : Nat} (hi : SinglePass.entrySlotInert st j = true) :
+    ∃ V : ValueSets.ValueSet, V.arr = false ∧ V.obj = none ∧ V.mem (ρ j) = true := by
+  obtain ⟨η, hslots, hnamed, -, -, -⟩ := hS
+  unfold SinglePass.entrySlotInert at hi
+  cases hnm : st.names[j]? with
+  | none => rw [hnm] at hi; cases hi
+  | some nm =>
+    rw [hnm] at hi
+    obtain ⟨a, ha, hpred⟩ := List.any_eq_true.mp hi
+    cases a with
+    | value f =>
+      simp only [Bool.and_eq_true, beq_iff_eq, Bool.not_eq_true', Option.isNone_iff_eq_none] at hpred
+      obtain ⟨⟨rfl, harr⟩, hobj⟩ := hpred
+      have hholds : HeapKnowledge.ValueHolds [f] η := hnamed (.value f) (about_storeAll ha)
+      have hmem := hholds f (List.mem_singleton_self _)
+      exact ⟨f.contents, harr, hobj, by rw [hslots j f.slot hnm]; exact hmem⟩
+    | _ => simp at hpred
+
 end Verification.TolerantFrames

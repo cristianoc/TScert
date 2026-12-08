@@ -9,7 +9,7 @@ export type H = { readonly widths: readonly number[]; extras: number[] | null };
 
 /** @requires safeInteger(j)
  * @ensures safeInteger(c.i) && c.i === j */
-function moveTo(c: Cursor, j: number): Modifies<{ "c.i": "scalar" }, void> {
+function moveTo(c: Cursor, j: number): Effects<{ "c.i": "scalar" }, void> {
   c.i = j;
 }
 

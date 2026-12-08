@@ -69,7 +69,7 @@ export type ParagraphSegmentData = {
 }
 
 
-function consumesAtLineStart(flags: number): Modifies<{}, boolean> {
+function consumesAtLineStart(flags: number): Effects<{}, boolean> {
   const SPACE = 1
   const SOFT_HYPHEN = 3
   const KIND_BITS = 0x0F
@@ -83,7 +83,7 @@ function consumesAtLineStart(flags: number): Modifies<{}, boolean> {
 export function normalizePreparedLineStart(
   prepared: PreparedLineData,
   cursor: LayoutCursor,
-): Modifies<{ "cursor.*": "scalar"; "prepared.lineStartExtras": "any" }, boolean> {
+): Effects<{ "cursor.*": "scalar"; "prepared.lineStartExtras": "any" }, boolean> {
   const HARD_BREAK = 8
   const KIND_BITS = 0x0F
   const { segmentFlags } = prepared

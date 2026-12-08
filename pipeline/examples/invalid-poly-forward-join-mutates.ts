@@ -1,7 +1,7 @@
 type CursorVisitor<E extends Footprint> = (
   v: number,
   seg: number,
-) => Modifies<E, void>;
+) => Effects<E, void>;
 /** @invariant this.ys.length === this.xs.length */
 type Handle = { xs: number[]; ys: Uint8Array };
 type Cursor = { segmentIndex: number };
@@ -18,7 +18,7 @@ function getProfile(): Effects<{ "@state": "any" }, Profile> {
 function normalizeCursor(
   h: Handle,
   cursor: Cursor,
-): Modifies<{ "cursor.segmentIndex": "scalar" }, boolean> {
+): Effects<{ "cursor.segmentIndex": "scalar" }, boolean> {
   if (cursor.segmentIndex >= h.xs.length) return false;
   return true;
 }

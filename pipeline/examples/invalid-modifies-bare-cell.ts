@@ -2,7 +2,7 @@
 // `"cell(scriptClasses)"`, so the reader refuses the bare key.
 let scriptClasses: number[] | null = null;
 
-export function classes(): Modifies<
+export function classes(): Effects<
   { values: "any"; scriptClasses: "init" },
   number[]
 > {

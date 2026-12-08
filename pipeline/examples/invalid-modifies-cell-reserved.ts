@@ -3,7 +3,7 @@
 // the regions it names.
 let values: number[] | null = null;
 
-export function cached(): Modifies<{ "cell(values)": "init" }, number[]> {
+export function cached(): Effects<{ "cell(values)": "init" }, number[]> {
   values ??= [];
   return values;
 }

@@ -1,7 +1,7 @@
 // An unescaped local `const view = new DataView(new ArrayBuffer(8))` lowers to
 // `PrivateDataView`, whose `set*` writes only its unshared buffer, preserving
-// `Modifies<{}, number>` and typed-array bounds across the write.
-export function numberOfBits(bits: bigint): Modifies<{}, number> {
+// `Effects<{}, number>` and typed-array bounds across the write.
+export function numberOfBits(bits: bigint): Effects<{}, number> {
   const view = new DataView(new ArrayBuffer(8));
   view.setBigUint64(0, bits, false);
   return view.getFloat64(0, false);
@@ -11,7 +11,7 @@ export function numberOfBits(bits: bigint): Modifies<{}, number> {
 export function privateViewBounds(
   u8: Uint8Array,
   xs: number[],
-): Modifies<{}, number> {
+): Effects<{}, number> {
   const view = new DataView(new ArrayBuffer(8), 0, 8);
   view.setFloat64(0, 1.5, true);
   const hi = view.getUint32(4, true);
@@ -20,7 +20,7 @@ export function privateViewBounds(
 
 // A general `DataView` over a separate `ArrayBuffer` or passed as a parameter
 // carries `{ views: "grow" }` on `set*`, preserving ordinary values and spines.
-export function writeGeneralView(dv: DataView, n: number): Modifies<{ values: "keep"; spines: "keep"; views: "grow" }, number> {
+export function writeGeneralView(dv: DataView, n: number): Effects<{ values: "keep"; spines: "keep"; views: "grow" }, number> {
   const ab = new ArrayBuffer(8);
   const local = new DataView(ab, 0, 8);
   local.setUint8(0, n);

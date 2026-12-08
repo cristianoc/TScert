@@ -1,6 +1,6 @@
 // A quantified invariant on a typed-array view `w` does NOT survive
-// `Modifies<{ views: "grow" }, void>`: `v` and `w` may alias (e.g. `subarray`).
-function overwriteView(v: Uint8Array): Modifies<{ views: "grow" }, void> {
+// `Effects<{ views: "grow" }, void>`: `v` and `w` may alias (e.g. `subarray`).
+function overwriteView(v: Uint8Array): Effects<{ views: "grow" }, void> {
   if (v.length > 0) v[0] = 99;
 }
 

@@ -2,7 +2,7 @@ type LineVisitor<E extends Footprint> = (
   width: number,
   start: number,
   end: number,
-) => Modifies<E, void>;
+) => Effects<E, void>;
 type Prepared = { widths: number[]; flags: number[] };
 type Cursor = { segmentIndex: number };
 type Holder = { v: number[] };

@@ -1,4 +1,4 @@
-type Visitor<E extends Footprint> = (i: number) => Modifies<E, void>;
+type Visitor<E extends Footprint> = (i: number) => Effects<E, void>;
 
 /** @invariant this.segmentFlags.length === this.widths.length */
 export type Prepared = {
@@ -105,7 +105,7 @@ export function collectWithLines(p: Prepared): number[] {
 
 export function walkRichRanges<
   E extends AtMost<{ "flow.**": "keep"; else: "any" }>,
->(flow: RichHandle, onLine: (v: number) => Modifies<E, void>): number {
+>(flow: RichHandle, onLine: (v: number) => Effects<E, void>): number {
   const local = idRich(flow);
   const data = local.data;
   return walkPreparedForward<Join<E, { "@state": "any" }>>(data, (i) => {

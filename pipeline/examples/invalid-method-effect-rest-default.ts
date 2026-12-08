@@ -5,4 +5,4 @@ export const bad = (
   xs: number[],
   x: number = xs.pop() ?? 0,
   ...more: number[]
-): Modifies<{}, number> => x + more.length;
+): Effects<{}, number> => x + more.length;

@@ -3,6 +3,6 @@
 // reader refuses `value` as a key of no location.
 export function size(
   xs: number[],
-): Modifies<{ value: "keep"; store: "keep" }, number> {
+): Effects<{ value: "keep"; store: "keep" }, number> {
   return xs.length;
 }

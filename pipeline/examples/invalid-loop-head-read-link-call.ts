@@ -6,7 +6,7 @@
 
 function replaceWithLonger(h: {
   xs: number[];
-}): Modifies<{ values: "any" }, void> {
+}): Effects<{ values: "any" }, void> {
   if (h.xs.length < 2) h.xs = [...h.xs, 0];
 }
 

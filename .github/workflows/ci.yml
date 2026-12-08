@@ -1,7 +1,7 @@
 # Build, then the fast checks and controls (`make test-checks`), the tests of
 # the test infrastructure where their code changed (`make test-infra`) and the
 # pipeline cases (`make test-cases`), on pull requests and pushes to main.
-# The pretext suite checks the copy of pretext in dev/paper-rules/pretext under the proved verifier.
+# The pretext suite checks the copy of pretext in tests/pretext under the proved verifier.
 name: CI
 
 on:
@@ -287,7 +287,7 @@ jobs:
           echo "$RESULTS"
           for r in $RESULTS; do [ "$r" = success ] || exit 1; done
 
-  # The Pretext suite over the copy in dev/paper-rules/pretext under the proved
+  # The Pretext suite over the copy in tests/pretext under the proved
   # verifier: all 12 source files must verify at 100%.
   pretext:
     needs: lean-build
@@ -334,16 +334,16 @@ jobs:
       - name: Pretext proved verification suite (12/12 files, 100% required)
         run: |
           node pipeline/verify-source.mts --batch \
-            dev/paper-rules/pretext/src/checked.ts \
-            dev/paper-rules/pretext/src/graphemes.ts \
-            dev/paper-rules/pretext/src/line-text.ts \
-            dev/paper-rules/pretext/src/han-kerning.ts \
-            dev/paper-rules/pretext/src/analysis.ts \
-            dev/paper-rules/pretext/src/line-breaks.ts \
-            dev/paper-rules/pretext/src/gecko-line-breaks.ts \
-            dev/paper-rules/pretext/src/measurement.ts \
-            dev/paper-rules/pretext/src/prepare.ts \
-            dev/paper-rules/pretext/src/line-break.ts \
-            dev/paper-rules/pretext/src/layout.ts \
-            dev/paper-rules/pretext/src/rich-inline.ts \
-            --project dev/paper-rules/pretext
+            tests/pretext/src/checked.ts \
+            tests/pretext/src/graphemes.ts \
+            tests/pretext/src/line-text.ts \
+            tests/pretext/src/han-kerning.ts \
+            tests/pretext/src/analysis.ts \
+            tests/pretext/src/line-breaks.ts \
+            tests/pretext/src/gecko-line-breaks.ts \
+            tests/pretext/src/measurement.ts \
+            tests/pretext/src/prepare.ts \
+            tests/pretext/src/line-break.ts \
+            tests/pretext/src/layout.ts \
+            tests/pretext/src/rich-inline.ts \
+            --project tests/pretext

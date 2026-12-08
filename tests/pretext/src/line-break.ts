@@ -144,16 +144,16 @@ type InternalLineVisitor<E extends Footprint> = (
   startGraphemeIndex: number,
   endSegmentIndex: number,
   endGraphemeIndex: number,
-) => Modifies<E, void>
+) => Effects<E, void>
 
-function breaksAfterKind(kind: number): Modifies<{}, boolean> {
+function breaksAfterKind(kind: number): Effects<{}, boolean> {
   return (1 << kind & BREAK_AFTER_KINDS) !== 0
 }
 
 // REFACTOR (cfg-scaling): extracted from walkPreparedComplexLines to avoid nested-loop Houdini candidates over 40+ outer locals
 /** @requires safeInteger(index) && safeInteger(segmentCount) && 0 <= index && index <= segmentCount && segmentCount <= segmentFlags.length
  *  @ensures safeInteger(result) && 0 <= result && result <= segmentCount */
-function skipZeroWidthBreaks(segmentFlags: Uint8Array, segmentCount: number, index: number): Modifies<{}, number> {
+function skipZeroWidthBreaks(segmentFlags: Uint8Array, segmentCount: number, index: number): Effects<{}, number> {
   /** @invariant safeInteger(index) && safeInteger(segmentCount) && 0 <= index && index <= segmentCount && segmentCount <= segmentFlags.length */
   while (index < segmentCount && ((segmentFlags[index]!) & KIND_BITS) === ZERO_WIDTH_BREAK) index++
   return index
@@ -186,7 +186,7 @@ export function isDiscretionaryLineEnd(
 // tall, though nothing else is on it: where nothing follows it, where a hard break does, and
 // where the word after it doesn't fit beside it and goes down whole, as from any line that has a
 // break (walkPreparedComplexLines has where a line ends before one).
-function consumesAtLineStart(flags: number): Modifies<{}, boolean> {
+function consumesAtLineStart(flags: number): Effects<{}, boolean> {
   const kind = flags & KIND_BITS
   return kind === SPACE || kind === SOFT_HYPHEN || (flags & DROPPED) !== 0
 }
@@ -200,7 +200,7 @@ function consumesAtLineStart(flags: number): Modifies<{}, boolean> {
 // whole app units (EngineProfile's tabsInAppUnits), so a tab exactly the minimum from its
 // stop takes it, as many do: in Arial and Helvetica a space is half a `0`. Canvas sums come
 // within float error of such a tie.
-function getTabAdvance(position: number, tabStopAdvance: number, minimumAdvance: number, appUnits: boolean): Modifies<{}, number> {
+function getTabAdvance(position: number, tabStopAdvance: number, minimumAdvance: number, appUnits: boolean): Effects<{}, number> {
   if (appUnits) {
     const stop = Math.round(tabStopAdvance * 60)
     if (stop <= 0) return 0
@@ -230,7 +230,7 @@ function getTabAdvance(position: number, tabStopAdvance: number, minimumAdvance:
  *  @requires items.tabStopAdvances === null || prepared.widths.length <= items.tabStopAdvances.length
  *  @requires items.minimumTabAdvances === null || prepared.widths.length <= items.minimumTabAdvances.length
  *  @requires items.insideExtras === null || prepared.widths.length <= items.insideExtras.length */
-export function getItemTabAdvance(prepared: PreparedLineData, items: ParagraphSegmentData, index: number, lineWidth: number, appUnits: boolean): Modifies<{}, number> {
+export function getItemTabAdvance(prepared: PreparedLineData, items: ParagraphSegmentData, index: number, lineWidth: number, appUnits: boolean): Effects<{}, number> {
   const stopAdvance = items.tabStopAdvances === null ? prepared.tabStopAdvance : (items.tabStopAdvances[index]!)
   const minimumAdvance = items.minimumTabAdvances === null ? prepared.minimumTabAdvance : (items.minimumTabAdvances[index]!)
   const endEdge = items.insideExtras === null ? 0 : (items.insideExtras[index]!) / 2
@@ -250,7 +250,7 @@ function getTerminalLetterSpacing(
   startGraphemeIndex: number,
   endSegmentIndex: number,
   endGraphemeIndex: number,
-): Modifies<{}, number> {
+): Effects<{}, number> {
   const { letterSpacing, segmentFlags } = prepared
   if (letterSpacing === 0) return 0
 
@@ -494,7 +494,7 @@ function countSteppedLines(prepared: PreparedLineData, maxWidth: number): Effect
 // runs into a tab, Firefox moves all of it to the next line with the tab. The walker asks once
 // per run, so a long run costs one pass.
 /** @requires safeInteger(start) && 0 <= start && safeInteger(segmentCount) && start < segmentCount && segmentCount <= segmentFlags.length */
-function staysAfterObject(segmentFlags: Uint8Array, segmentCount: number, start: number, hangingKinds: number): Modifies<{}, boolean> {
+function staysAfterObject(segmentFlags: Uint8Array, segmentCount: number, start: number, hangingKinds: number): Effects<{}, boolean> {
   let after = start + 1
   while (after < segmentCount && (1 << ((segmentFlags[after]!) & KIND_BITS) & hangingKinds) !== 0) after++
   return after === segmentCount || ((segmentFlags[after]!) & KIND_BITS) !== TAB
@@ -516,7 +516,7 @@ function returnsFromUnfitHyphen(
   breakWidth: number,
   fitLimit: number,
   endKeepsJoin: boolean,
-): Modifies<{}, boolean> {
+): Effects<{}, boolean> {
   const { discretionaryHyphenContexts, segmentFlags } = prepared
   const softHyphenIndex = breakSegmentIndex - 1
   if (softHyphenIndex < lineStartSegmentIndex || ((segmentFlags[softHyphenIndex]!) & KIND_BITS) !== SOFT_HYPHEN || breakWidth <= fitLimit) return false

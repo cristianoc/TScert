@@ -3,7 +3,7 @@
 function bump(
   xs: Dense<number[]>,
   i: number,
-): Modifies<{ values: "any" }, void> {
+): Effects<{ values: "any" }, void> {
   if ((i & 0x7fffffff) !== i || i >= xs.length) throw new RangeError("index");
   xs[i] = 1;
 }

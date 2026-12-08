@@ -712,7 +712,7 @@ lists the locations it may write.
 [dafny.org/latest/DafnyRef/DafnyRef](https://dafny.org/latest/DafnyRef/DafnyRef).
 
 **Used for** a relation between a call's entry heap and a later one, the
-kind of relation each entry's change of `Modifies` is (§6.3.4); and the
+kind of relation each entry's change of `Effects` is (§6.3.4); and the
 two readings of a frame condition, Dafny's and JML's as a write permission,
 ACSL's as a relation between the pre-state and the post-state (§7.1.6).
 **Discussed in** [stated effects](drafts/stated-effects.md#2-the-written-form).
@@ -737,7 +737,7 @@ simple function contracts, its part on the semantics of frame conditions.
 [frama-c.com/download/acsl-1.22.pdf](https://www.frama-c.com/download/acsl-1.22.pdf).
 
 **Used for** ACSL's `assigns` clause, a frame condition read as a relation
-between the pre-state and the post-state, the reading of `Modifies`.
+between the pre-state and the post-state, the reading of `Effects`.
 **Discussed in** [stated effects](drafts/stated-effects.md#2-the-written-form).
 
 ### Barnett et al. 2006

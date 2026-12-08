@@ -118,7 +118,7 @@ callback.
 /** @callbackRequires onItem: (i) => safeInteger(i) && 0 <= i && i < xs.length */
 export function forEachIndex<E extends AtMost<{ "xs[*]": "keep"; else: "any" }>>(
   xs: number[],
-  onItem: (i: number) => Modifies<E, void>,
+  onItem: (i: number) => Effects<E, void>,
 ): void {
   for (let i = 0; i < xs.length; i++) onItem(i);
 }
@@ -218,7 +218,7 @@ type Runs = {
 Aliases of [`tools/resolvable.d.ts`](../tools/resolvable.d.ts), recognized
 by the declaration TypeScript binds the name to.
 
-### `Modifies<P, T>`
+### `Effects<P, T>`
 
 As a written signature's result type, or a type guard's promised type. The
 call returns a `T`; on a normal return every previously allocated location
@@ -230,11 +230,12 @@ value, `fields` (or `"fields"`) bounds non-spine object fields and module cells
 (disjoint from array spines, view spines, and array element cells), `spines`
 bounds array spines (and view spines when `views` is omitted), `"extend"`
 appending fresh cells at a spine's end, as `push` does, `views` (or `"views"`)
-bounds typed-array view spines independently of array spines, `else` (default
-`"keep"`) bounds every location outside all listed regions, and `onThrow: true`
-makes the bound hold on a throw too;
+bounds typed-array view spines independently of array spines, `"@state"` bounds
+the confined module-private state of the defining module and its confined
+callees, `else` (default `"keep"`) bounds every location outside all listed
+regions, and `onThrow: true` makes the bound hold on a throw too;
 `{}` states that nothing previously allocated changes. `P` may instead be
-a type parameter in scope, `Modifies<E, T>`, which the verifier reads as
+a type parameter in scope, `Effects<E, T>`, which the verifier reads as
 letting every location change, at every instance of `E`; an application
 of an alias stating its parameter's frame admits there a type parameter
 only ([arguments without type meaning](SOURCE-CONTRACTS.md#arguments-without-type-meaning)). On a function
@@ -243,38 +244,26 @@ call at change `c`, `"x[#]": c` its element cells (keeping the spine fixed,
 certified for in-bounds writes on `Dense<T[]>`), and `"x.f[*]"` / `"x.f[#]"`
 the spine or element cells its `@stable` field `f` holds; the declared type at
 the region's path is an array type, each member an array, `null` or
-`undefined`. A field region `"x.g": c` (or `"x.f.g": c`) lets the field `g`
+`undefined`. For a `TypedArray` parameter or `@stable` field path, `"x[*]"` and
+`"x[#]"` select views sharing `x`'s backing `ArrayBuffer` (writes to a freshly
+constructed `new TypedArray(…)` are absorbed locally, whereas `.subarray(…)`
+shares its source's backing buffer). A non-reassigned parameter with a default
+initializer may serve as a region root `x`, naming the parameter's entry value.
+A field region `"x.g": c` (or `"x.f.g": c`) lets the field `g`
 of the object `x` (or its `@stable` field `f`) holds at the call change
 within the change `c`, and `"x.*": c` (or `"x.f.*": c`) every field of it.
 A declared-reach region `"x.**": c` (or `"x.f.**": c`) selects every
 location reachable from `x` (or `x.f`) along the finite prefix-closed access
 tree `Acc(T)` determined purely by `x`'s declared type (refused for open,
-index-signature, or recursive types). TypeScript reads it as `T`; the
-verifier certifies it from the function's code.
-[Stated effects](SOURCE-ELABORATION.md#stated-effects).
-
-### `Effects<P, T>`
-
-Synonym for `Modifies<P, T>` in `tools/resolvable.d.ts`, stating a closed
-effect over class keys (`values`, `fields`, `spines`, `views`), parameter
-regions (`"x[*]"`, `"x[#]"`, `"x.f"`, `"x.*"`), declared reach (`"x.**"`),
-module-private confined state (`"@state"`), and optional default `else`
-(omitted means `"keep"`). The class key `"fields"` selects named non-spine
-object fields (`Role.field`), disjoint from array spines, array element cells,
-and typed-array views. For a `TypedArray` parameter or `@stable` field path,
-`"x[*]"` and `"x[#]"` select views sharing `x`'s backing `ArrayBuffer`
-(writes to a freshly constructed `new TypedArray(…)` are absorbed locally,
-whereas `.subarray(…)` shares its source's backing buffer). A non-reassigned
-parameter with a default initializer may serve as a region root `x`, naming
-the parameter's entry value. TypeScript reads `Effects<P, T>` as `T`; the
-verifier certifies it from the function's code and the defining module's
+index-signature, or recursive types). TypeScript reads `Effects<P, T>` as `T`;
+the verifier certifies it from the function's code and the defining module's
 confinement classification. [Stated effects](SOURCE-ELABORATION.md#stated-effects).
 
 ### `Footprint`
 
 Declared in `tools/resolvable.d.ts`. Type-level constraint for effect
 parameters of callback type aliases
-(`type Visitor<E extends Footprint> = (i: number) => Modifies<E, void>`).
+(`type Visitor<E extends Footprint> = (i: number) => Effects<E, void>`).
 An effect parameter may not appear in value type positions.
 
 ### `AtMost<P>`
@@ -282,8 +271,8 @@ An effect parameter may not appear in value type positions.
 Declared in `tools/resolvable.d.ts`. Constraint on an effect type parameter of
 a function declaration
 (`function walk<E extends AtMost<P>>(xs: number[], visit: Visitor<E>)`),
-bounding every callback parameter whose return type states `Modifies<E, T>`
-(or `Effects<E, T>`) by the closed effect specification `P`. Kept separate
+bounding every callback parameter whose return type states `Effects<E, T>`
+by the closed effect specification `P`. Kept separate
 from value type parameters; an effect parameter may not appear in value type
 positions.
 
@@ -297,22 +286,22 @@ local effect literal (`f<{ "visited[*]": "extend" }>(…)`) or an enclosing
 effect variable (`f<E>(…)`).
 
 ```ts
-function count(xs: readonly number[]): Modifies<{}, number> {
+function count(xs: readonly number[]): Effects<{}, number> {
   return xs.length;
 }
 
-function evens(n: number): Modifies<{ values: "any"; spines: "grow" }, number[]> {
+function evens(n: number): Effects<{ values: "any"; spines: "grow" }, number[]> {
   const out: number[] = [];
   for (let i = 0; i < n; i += 2) out.push(i);
   return out;
 }
 
-function shrink(xs: number[]): Modifies<{ values: "any"; "xs[*]": "any" }, void> {
+function shrink(xs: number[]): Effects<{ values: "any"; "xs[*]": "any" }, void> {
   xs.pop();
 }
 
 type Footprint = { [location: string]: "keep" | "init" | "scalar" | "extend" | "grow" | "any" };
-type Visitor<E extends Footprint> = (i: number) => Modifies<E, void>;
+type Visitor<E extends Footprint> = (i: number) => Effects<E, void>;
 function each<E extends Footprint>(n: number, visit: Visitor<E>): void {
   for (let i = 0; i < n; i++) visit(i);
 }
@@ -322,7 +311,7 @@ each<{ "seen[*]": "extend" }>(3, i => { seen.push(i); });
 
 ### `Fresh<T>`
 
-As a written signature's result type, alone or as the `T` of `Modifies`: a
+As a written signature's result type, alone or as the `T` of `Effects`: a
 normal return's value holds an array spine the call allocated, so the
 caller's facts about every other spine survive changes to it. TypeScript
 reads it as `T`; the verifier certifies it from the function's code.
@@ -413,7 +402,7 @@ computed type, a key type or a mapped type reading `Dense` is refused,
 since TypeScript evaluates it reading `Dense<T>` as `T`.
 
 ```ts
-function zeros(n: number): Modifies<{}, Fresh<Dense<number[]>>> {
+function zeros(n: number): Effects<{}, Fresh<Dense<number[]>>> {
   return new Array<number>(n).fill(0);
 }
 ```
@@ -472,7 +461,7 @@ by the proved verifier (`SinglePass`, `EffectSpecCheck`, `LocalConfinement`,
  */
 export function forEachIndex<E extends AtMost<{ "xs[*]": "keep"; else: "any" }>>(
   xs: number[],
-  onItem: (i: number) => Modifies<E, void>,
+  onItem: (i: number) => Effects<E, void>,
 ): void {
   for (let i = 0; i < xs.length; i++) onItem(i);
 }
@@ -480,7 +469,7 @@ export function forEachIndex<E extends AtMost<{ "xs[*]": "keep"; else: "any" }>>
 
 ```ts
 let cached: Config | null = null;
-export function getConfig(): Modifies<{ values: "init" }, Effects<{ "@state": "any" }, Config>> {
+export function getConfig(): Effects<{ "@state": "any" }, Config> {
   return cached ??= buildConfig();
 }
 ```
@@ -497,7 +486,7 @@ class member and function a module binding holds states its parameters' and
 result's types ([modules and code units](SOURCE-CONTRACTS.md#modules-and-code-units),
 [refusals](SOURCE-FRAGMENT.md)). A fact crosses a function boundary only
 as a clause: `@requires` and `@invariant` for what a body assumes, `@ensures`
-and `@invariant` for what a caller learns, `Modifies` for what a callback or
+and `@invariant` for what a caller learns, `Effects` for what a callback or
 function value may change, `Fresh` for a result the call allocated.
 
 ## What is inferred and has no written form
@@ -516,9 +505,9 @@ states. The spelling beside each is a proposal, read by no reader.
   (`/** @assert i < xs.length */`).
 - **Region separation at a loop head or statement**: two locally
   allocated arrays sharing no element cell (`/** @invariant apart(out, src) */`).
-- **The frame of an overloaded declaration**, one `Modifies` per overload.
+- **The frame of an overloaded declaration**, one `Effects` per overload.
 - **The frame of a generic closure or method**:
-  `<T,>(x: T): Modifies<{ values: "keep"; spines: "keep" }, T> => x`.
+  `<T,>(x: T): Effects<{ values: "keep"; spines: "keep" }, T> => x`.
 - **A record's exact own keys**: a spread or an absent key's read
   continuing at the prototype (`Exact<{ a: number }>`).
 - **Facts over a binding a closure captures before its initialization**:

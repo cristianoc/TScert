@@ -4,7 +4,7 @@
 // `f({ tag: { k: "id" } })` returns "pat").
 type Tag = { k: "id" | "pat" };
 type Decl = { tag: Tag };
-function flip(n: Tag): Modifies<{ "n.k": "scalar" }, void> {
+function flip(n: Tag): Effects<{ "n.k": "scalar" }, void> {
   n.k = "pat";
 }
 export function f(d: Decl): "id" | "none" {

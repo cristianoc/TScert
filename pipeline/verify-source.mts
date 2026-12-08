@@ -978,7 +978,7 @@ type SignaturePart = { binders: readonly string[]; constructs: Extract<TypeTerm,
  * naming none; its receiver is `this:` unless it is the declaration holding
  * it. The type TScert reads a term at keeps its own spellings: an array's
  * presence as `Dense<…>` or `Sparse<…>` (a readable array is plain), a
- * callable's normal-return frame as `Modifies<{…}, R>` where it changes a
+ * callable's normal-return frame as `Effects<{…}, R>` where it changes a
  * location, by the region each change applies to, a fresh result as
  * `Fresh<R>` (ANNOTATIONS.md), a type guard's or assertion's promise as
  * TypeScript writes it, and a signature's preconditions in a comment after
@@ -1051,7 +1051,7 @@ class TypeTexts {
   }
   /** A term, one line per signature of a callable with several. In the
    * text mode, signatures that differ only in one frame are one line,
-   * `Modifies<F, …>` where it stands, followed by the frames `F` is. */
+   * `Effects<F, …>` where it stands, followed by the frames `F` is. */
   signatures(t: TypeTerm, parameters: readonly string[], binders: readonly Binder[]): string[] {
     const parts = this.parts(t, parameters, binders, " => ");
     if (parts === null) return [this.text(t, parameters, binders.map((b) => b.name), 0)];
@@ -1160,7 +1160,7 @@ class TypeTexts {
     return facts.length === 0 ? null : facts.join(" && ");
   }
   /** A result with its normal return's frame and freshness: the changes
-   * other than `keep`, by region, as `Modifies<{…}, R>`; a result the call
+   * other than `keep`, by region, as `Effects<{…}, R>`; a result the call
    * allocated as `Fresh<R>`. */
   effect(e: CallEffect, result: string): string {
     const normal = e.exits.normal;
@@ -1173,9 +1173,9 @@ class TypeTexts {
     const frame = changes.length === 0 ? "{}" : `{ ${changes.join("; ")} }`;
     if (this.frames !== null) {
       this.frames.push(frame);
-      return `Modifies<F, ${shown}>`;
+      return `Effects<F, ${shown}>`;
     }
-    return changes.length === 0 ? shown : `Modifies<${frame}, ${shown}>`;
+    return changes.length === 0 ? shown : `Effects<${frame}, ${shown}>`;
   }
   key(name: PropertyKey): string {
     if (typeof name !== "string") return `[${this.document.symbols[name.symbol]?.name ?? `symbol ${name.symbol}`}]`;
@@ -1367,7 +1367,7 @@ const declarationsPreamble = [
   "/** The regions of a call's entry positions (`this`, `p0`, …) a normal return may change, each with its change. */",
   "type Frame = { readonly [region: string]: string };",
   "/** A call that, on a normal return, changes previously allocated locations only as `F` states, and returns `R`. */",
-  "type Modifies<F extends Frame, R> = R;",
+  "type Effects<F extends Frame, R> = R;",
   "/** A safe integer. */",
   "type SafeInt = number;",
   "/** Every value but a host object. */",

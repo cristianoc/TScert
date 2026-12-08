@@ -7,11 +7,11 @@
 // of the array the calls empty and returns `NaN`.
 type Runs = { /** @stable */ readonly open: number[] };
 
-function step(runs: Runs): Modifies<{ values: "any"; spines: "grow"; "runs.open[*]": "any" }, void> {
+function step(runs: Runs): Effects<{ values: "any"; spines: "grow"; "runs.open[*]": "any" }, void> {
   runs.open.pop();
 }
 
-function drain(runs: Runs): Modifies<{ values: "any"; spines: "grow" }, void> {
+function drain(runs: Runs): Effects<{ values: "any"; spines: "grow" }, void> {
   step(runs);
 }
 

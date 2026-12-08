@@ -6,6 +6,6 @@ type Holder = {
   /** @stable */
   readonly at: number;
 };
-export function note(h: Holder): Modifies<{ values: "keep"; spines: "keep"; "h.at[*]": "any" }, number> {
+export function note(h: Holder): Effects<{ values: "keep"; spines: "keep"; "h.at[*]": "any" }, number> {
   return h.at;
 }

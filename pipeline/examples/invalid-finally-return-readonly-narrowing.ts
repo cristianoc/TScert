@@ -4,7 +4,7 @@ type MutableDecl = {
 };
 type Gate = {
   flag: boolean;
-  run(): Modifies<{ values: "any"; spines: "grow" }, void>;
+  run(): Effects<{ values: "any"; spines: "grow" }, void>;
 };
 
 export function mutableAcrossTry(gate: Gate, node: MutableDecl): NameNode {

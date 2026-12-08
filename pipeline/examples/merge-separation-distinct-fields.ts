@@ -6,7 +6,7 @@ type Expr =
 type Gate = {
   span(
     n: number,
-  ): Modifies<{ values: "keep"; spines: "keep" }, [number, number]>;
+  ): Effects<{ values: "keep"; spines: "keep" }, [number, number]>;
 };
 
 export function mergeSeparatedAlloc(
@@ -19,7 +19,7 @@ export function mergeSeparatedAlloc(
   chainLeft: boolean,
   absent: boolean,
   op: string,
-): Modifies<{ values: "any"; spines: "grow" }, Expr | null> {
+): Effects<{ values: "any"; spines: "grow" }, Expr | null> {
   if (other.k !== "lit") return null;
   const test: Expr = {
     k: "bin",

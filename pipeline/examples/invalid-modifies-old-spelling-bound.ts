@@ -6,7 +6,7 @@ let store: number | null = null;
 
 export function size(
   xs: number[],
-): Modifies<{ value: "init"; store: "init" }, number> {
+): Effects<{ value: "init"; store: "init" }, number> {
   value ??= xs.length;
   store ??= 0;
   return value + store;

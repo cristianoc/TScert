@@ -20,7 +20,7 @@ The store is the fragment's declarations and
 annotations, lowered with a type table of the primitives alone
 (`fragmentClaims`). Each function's parameters and result are its
 annotations' types; its footprint is the one its declaration writes
-(`Modifies<…>`, with its `@requires` and `@ensures`), else the ordinary
+(`Effects<…>`, with its `@requires` and `@ensures`), else the ordinary
 effect. Another function, and an import, is read at that signature; an
 import at its declared type, at the footprint its module establishes
 where one does ("Imports" below). A function literal whose body the walk sees
@@ -180,7 +180,7 @@ literal with an array rest is stated at its rest arrow, the pack of the
 rest's element, at its written effect else the ordinary one
 (`ClosureSetup`'s own signature of an array rest); a rest of a tuple of
 required positions is one fixed parameter per position. Its effect is the one
-it writes (`Modifies<…>`); else the projection of its body's per-exit
+it writes (`Effects<…>`); else the projection of its body's per-exit
 summary ([definition and application rules](SOURCE-ELABORATION.md#definition-and-application-rules)):
 each write at the grade its rule accepts (an assignment of a binding it does
 not declare or a field write the values, `x ??= v` of such a binding whose

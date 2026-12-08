@@ -11,8 +11,8 @@ type Expr =
 type Gate = {
   span(
     n: number,
-  ): Modifies<{ values: "keep"; spines: "keep" }, [number, number]>;
-  expr(n: number): Modifies<{ values: "any"; spines: "grow" }, Expr>;
+  ): Effects<{ values: "keep"; spines: "keep" }, [number, number]>;
+  expr(n: number): Effects<{ values: "any"; spines: "grow" }, Expr>;
 };
 
 function isTypeOf(x: number): boolean {
@@ -28,7 +28,7 @@ export function classifyTypeof(
   left: number,
   right: number,
   op: string,
-): Modifies<{ values: "any"; spines: "grow" }, Expr> {
+): Effects<{ values: "any"; spines: "grow" }, Expr> {
   const pair =
     isTypeOf(left) && shapeOf(right)
       ? { operand: left, shape: shapeOf(right) }

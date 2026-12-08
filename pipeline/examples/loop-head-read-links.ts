@@ -1,7 +1,7 @@
 // A local copy of a field keeps its read link across a loop head when every
 // edge into the head preserves the field: direct copy, object destructuring,
 // an alias of the copy, and a loop body calling a function whose effect keeps
-// fields (`Modifies<{ spines: "grow" }, void>`).
+// fields (`Effects<{ spines: "grow" }, void>`).
 
 export function sumVia(h: { xs: number[] }): number {
   const xs = h.xs;
@@ -17,7 +17,7 @@ export function sumDestructured(h: { xs: number[] }): number {
   return s;
 }
 
-function pushZero(out: number[]): Modifies<{ spines: "grow" }, void> {
+function pushZero(out: number[]): Effects<{ spines: "grow" }, void> {
   out.push(0);
 }
 

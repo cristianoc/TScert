@@ -9,15 +9,15 @@ export type Analysis = {
 };
 type Lists = { /** @stable */ readonly widths: number[] };
 
-function note(out: number[], v: number): Modifies<{ values: "any"; spines: "grow" }, void> {
+function note(out: number[], v: number): Effects<{ values: "any"; spines: "grow" }, void> {
   out.push(v);
 }
 
-function noteIn(out: number[], v: number): Modifies<{ values: "any"; spines: "keep"; "out[*]": "any" }, void> {
+function noteIn(out: number[], v: number): Effects<{ values: "any"; spines: "keep"; "out[*]": "any" }, void> {
   out.push(v);
 }
 
-function measure(n: number, p: Lists | null): Modifies<{ values: "any"; spines: "keep"; "p.widths[*]": "any" }, number> {
+function measure(n: number, p: Lists | null): Effects<{ values: "any"; spines: "keep"; "p.widths[*]": "any" }, number> {
   if (p !== null) p.widths.push(n);
   return n;
 }

@@ -259,7 +259,6 @@ An omitted `else` defaults to `.keep` when resolved in Lean. -/
 structure RawEffectSpec where
   entries : List RawEffectEntry
   «else» : Option Footprints.Change := none
-  isEffects : Bool := false
   deriving Repr, DecidableEq
 
 /-- One explicit effect argument at a call site (`closed`, `var`, or a `Join` tree). -/
@@ -855,20 +854,13 @@ def decodeRawEffectRegion (j : Json) : Except String RawEffectRegion := do
 
 def decodeRawEffectSpec (j : Json) : Except String RawEffectSpec := do
   let hasElse := (j.getObjVal? "else").isOk
-  let hasIsEffects := (j.getObjVal? "isEffects").isOk
-  fieldsExactly j (["entries"] ++
-    (if hasElse then ["else"] else []) ++
-    (if hasIsEffects then ["isEffects"] else []))
+  fieldsExactly j (["entries"] ++ (if hasElse then ["else"] else []))
   let entries ← (← jArr j "entries").mapM fun e => do
     fieldsExactly e ["region", "change", "pos"]
     return ⟨← decodeRawEffectRegion (← jField e "region"),
       ← EffectCodec.changeOf (← jField e "change"), ← jSpan e "pos"⟩
   let dflt ← if hasElse then some <$> EffectCodec.changeOf (← jField j "else") else pure none
-  let isEffects ← if hasIsEffects then do
-    if !(← (← jField j "isEffects").getBool?) then throw "isEffects is marked by `true`"
-    pure true
-  else pure false
-  return ⟨entries, dflt, isEffects⟩
+  return ⟨entries, dflt⟩
 
 /-- Resolve a class-only `RawEffectSpec` (no location keys, as required on
 closures) to a closed `CallEffects.EffectSpec`. -/

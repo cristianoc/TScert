@@ -251,7 +251,7 @@ function createLayoutLineRange(
   startGraphemeIndex: number,
   endSegmentIndex: number,
   endGraphemeIndex: number,
-): Modifies<{}, LayoutLineRange> {
+): Effects<{}, LayoutLineRange> {
   return {
     width: Math.max(0, width),
     start: {
@@ -289,7 +289,7 @@ export function materializeLineRange(
 export function walkLineRanges<E extends AtMost<{ "prepared.**": "keep"; else: "any" }>>(
   prepared: PreparedText,
   maxWidth: number,
-  onLine: (line: LayoutLineRange) => Modifies<E, void>,
+  onLine: (line: LayoutLineRange) => Effects<E, void>,
 ): number {
   return walkPreparedLinesRaw<E>(   // forwards E
     getInternalPrepared(prepared),
@@ -328,7 +328,7 @@ const TEXT_START_CURSOR: LayoutCursor = { segmentIndex: 0, graphemeIndex: 0 }
 // Validates a caller-supplied LayoutCursor at the public streaming API entry points.
 /** @ensures result === false || (safeInteger(cursor.segmentIndex) && 0 <= cursor.segmentIndex && safeInteger(cursor.graphemeIndex) && 0 <= cursor.graphemeIndex)
  *  @ensures result === false || (safeInteger(cursor.segmentIndex) && safeInteger(cursor.graphemeIndex) && (cursor.graphemeIndex === 0 || (cursor.segmentIndex < prepared.widths.length && prepared.breakableFitAdvances[cursor.segmentIndex] !== null && cursor.graphemeIndex < prepared.breakableFitAdvances[cursor.segmentIndex].length))) */
-function validateLayoutCursor(prepared: PreparedText, cursor: LayoutCursor): Modifies<{}, boolean> {
+function validateLayoutCursor(prepared: PreparedText, cursor: LayoutCursor): Effects<{}, boolean> {
   // boundary check (api): validates caller-supplied LayoutCursor segmentIndex at public streaming entry points
   if (!(Number.isSafeInteger(cursor.segmentIndex) && 0 <= cursor.segmentIndex)) failRange('cursor segment index out of range')
   // boundary check (api): validates caller-supplied LayoutCursor graphemeIndex at public streaming entry points

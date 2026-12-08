@@ -9,48 +9,20 @@
 // the values of `T`.
 type Resolvable = unknown;
 type Awaitable = unknown;
-// A signature's result `Modifies<P, T>` states the signature's frame: on a
+// A signature's result `Effects<P, T>` states the signature's frame: on a
 // normal return, and on a throw where `onThrow: true` is written, every
-// previously allocated location keeps its contents but those `P` names,
-// each changed at most as `P` says: `values` the locations holding a value
-// (`init` only those holding `null` or `undefined`, `scalar` only those
-// holding neither an object nor a spine), `spines` those holding an array
-// spine (`extend` only by appending fresh cells at its end), and a quoted
-// location key (`"x.f"`, `"x[*]"`, `"x.*"`, `"cell(b)"`)
-// the locations it names (SOURCE-ELABORATION.md, "Stated effects"). As a
-// type it is `T`; the verifier certifies the statement from the definition's
-// code. `Fresh<T>` states that a normal return's value holds an array spine
-// the call allocated; as a type it is `T`.
-type Modifies<
-  P extends {
-    values?: "keep" | "init" | "scalar" | "extend" | "grow" | "any";
-    spines?: "keep" | "init" | "scalar" | "extend" | "grow" | "any";
-    views?: "keep" | "init" | "scalar" | "extend" | "grow" | "any";
-    else?: "keep" | "init" | "scalar" | "extend" | "grow" | "any";
-    onThrow?: true;
-    [location: string]:
-      | "keep"
-      | "init"
-      | "scalar"
-      | "extend"
-      | "grow"
-      | "any"
-      | {
-          values?: "keep" | "init" | "scalar" | "extend" | "grow" | "any";
-          spines?: "keep" | "init" | "scalar" | "extend" | "grow" | "any";
-        }
-      | true
-      | undefined;
-  },
-  T,
-> = T;
-// `Effects<P, T>` states a closed effect over regions (class keys, parameter
-// paths `"x.f"`, `"x.*"`, `"x[*]"`, `"x[#]"`, and declared reach `"x.**"`)
-// with optional default `else` (omitted means `"keep"`). As a type it is `T`;
-// the verifier certifies the statement from the definition's code.
+// previously allocated location keeps its contents unless `P` (or its `else`
+// default, omitted meaning `"keep"`) allows it to change: `values`, `fields`,
+// `spines`, `views` bound classes of locations, `"@state"` bounds module-private
+// confined state, and quoted location keys (`"x.f"`, `"x.*"`, `"x[*]"`,
+// `"x[#]"`, `"x.**"`) bound parameter-rooted regions (SOURCE-ELABORATION.md,
+// "Stated effects"). As a type it is `T`; the verifier certifies the statement
+// from the definition's code. `Fresh<T>` states that a normal return's value
+// holds an array spine the call allocated; as a type it is `T`.
 type Effects<
   P extends {
     values?: "keep" | "init" | "scalar" | "extend" | "grow" | "any";
+    fields?: "keep" | "init" | "scalar" | "extend" | "grow" | "any";
     spines?: "keep" | "init" | "scalar" | "extend" | "grow" | "any";
     views?: "keep" | "init" | "scalar" | "extend" | "grow" | "any";
     else?: "keep" | "init" | "scalar" | "extend" | "grow" | "any";

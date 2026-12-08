@@ -3,16 +3,16 @@
 // second parameter's, each changing value locations and that spine alone, so
 // each states `values: "any"` and the parameter's region `"xs[*]": "any"`,
 // every other spine kept. A `this` parameter names the receiver's spine.
-export function shrink(xs: number[]): Modifies<{ values: "any"; "xs[*]": "any" }, void> {
+export function shrink(xs: number[]): Effects<{ values: "any"; "xs[*]": "any" }, void> {
   xs.pop();
   xs.splice(0, 1);
 }
 
-export function trim(n: number, xs: number[]): Modifies<{ values: "any"; "xs[*]": "any" }, number> {
+export function trim(n: number, xs: number[]): Effects<{ values: "any"; "xs[*]": "any" }, number> {
   xs.pop();
   return n;
 }
 
-export function clear(this: number[]): Modifies<{ values: "any"; "this[*]": "any" }, void> {
+export function clear(this: number[]): Effects<{ values: "any"; "this[*]": "any" }, void> {
   this.splice(0);
 }

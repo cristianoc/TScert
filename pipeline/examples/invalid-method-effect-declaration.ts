@@ -2,7 +2,7 @@
 // array it is handed: its unit is checked at its statement, and the pop
 // changes a spine it did not allocate (run under Node: a `map` callback
 // calling it leaves a hole).
-export function bump(xs: number[], x: number): Modifies<{}, number> {
+export function bump(xs: number[], x: number): Effects<{}, number> {
   xs.pop();
   return x;
 }

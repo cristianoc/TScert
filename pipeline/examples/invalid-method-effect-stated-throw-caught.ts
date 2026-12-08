@@ -9,7 +9,7 @@ export function die(xs: number[]): never {
 }
 
 export class Bump {
-  bump(xs: number[]): Modifies<{}, number> {
+  bump(xs: number[]): Effects<{}, number> {
     if (xs.length > 0) die(xs);
     return 0;
   }

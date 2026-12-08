@@ -8,7 +8,7 @@
 // fresh array (ArraySpeciesCreate at the standard species). Of a dense
 // receiver every index below the length is present.
 /** @ensures result.length === this.length */
-export function slice<T>(this: readonly T[]): Modifies<{}, Fresh<T[]>> {
+export function slice<T>(this: readonly T[]): Effects<{}, Fresh<T[]>> {
   const len = this.length;
   const out: T[] = [];
   /** @invariant safeInteger(k) && 0 <= k && k <= len && safeInteger(len) && len === this.length && out.length === k */

@@ -3,7 +3,7 @@
 type Cursor = { i: number };
 
 /** @requires safeInteger(c.i) && 0 <= c.i */
-function use(c: Cursor): Modifies<{}, number> {
+function use(c: Cursor): Effects<{}, number> {
   return c.i;
 }
 
@@ -20,7 +20,7 @@ function generic<E>(c: Cursor, e: E | undefined): number | null {
 function genericScalar<E>(
   c: Cursor,
   e: E | undefined,
-): Modifies<{ "c.*": "scalar" }, number | null> {
+): Effects<{ "c.*": "scalar" }, number | null> {
   c.i = 0;
   if (e === undefined) return null;
   return c.i;

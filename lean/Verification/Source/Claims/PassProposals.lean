@@ -675,7 +675,9 @@ def interface (f : FilePlans) (fuel : Nat) (i : Nat) («given» : Option (Std.Ha
                   else match nodes[l]?, claimed[l]? with
                   | some nd, some cl =>
                     let hint := EffectSpecCheck.classifyNode G false cl nd
-                    let post := EffectSpecCheck.proposeStepHint G sp pub r.inputs.length ce (ownedFn l) [] r.inputs cl nd hint (tbl.at l) useTO
+                    let preInert := (List.range cl.context.length).filter fun i =>
+                      cl.context[i]?.any (LocalConfinement.inertTy G)
+                    let (post, _) := EffectSpecCheck.proposeStepHint G sp pub r.inputs.length ce (ownedFn l) [] r.inputs cl nd hint (tbl.at l) preInert useTO
                     (cfr && post.freshArr.contains 0, cfo && post.freshObjExact.contains 0, cfaf && post.freshArrFields.contains 0)
                   | _, _ => (false, false, false)
             if !candFR && !candFO && !candFAF then (false, false, false)
@@ -1296,7 +1298,9 @@ private def staticFreshSpecs {σ ι : Type} [LabelStore.Labels ι] [LabelStore.S
       else match nodes[l]?, claimed[l]? with
       | some nd, some cl =>
         let hint := EffectSpecCheck.classifyNode G false cl nd
-        let post := EffectSpecCheck.proposeStepHint G sp pub r.inputs.length ce (ownedFn l) [] r.inputs cl nd hint (tbl.at l) useTO
+        let preInert := (List.range cl.context.length).filter fun i =>
+          cl.context[i]?.any (LocalConfinement.inertTy G)
+        let (post, _) := EffectSpecCheck.proposeStepHint G sp pub r.inputs.length ce (ownedFn l) [] r.inputs cl nd hint (tbl.at l) preInert useTO
         (cfr && post.freshArr.contains 0, cfo && post.freshObjExact.contains 0, cfaf && post.freshArrFields.contains 0)
       | _, _ => (false, false, false)
 

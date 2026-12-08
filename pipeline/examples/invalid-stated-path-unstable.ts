@@ -5,7 +5,7 @@
 // `xs = [1, 2, 3]` pops `xs`, a spine the frame keeps.
 type Runs = { openBrackets: number[] };
 
-export function swap(runs: Runs, xs: number[]): Modifies<{ values: "any"; "runs.openBrackets[*]": "any" }, void> {
+export function swap(runs: Runs, xs: number[]): Effects<{ values: "any"; "runs.openBrackets[*]": "any" }, void> {
   runs.openBrackets = xs;
   runs.openBrackets.pop();
 }

@@ -803,7 +803,7 @@ function withinTypeDeclaration(node: Node): boolean {
 /** What a declaration's type parameter is to the declaration's meaning:
  * `"meaning"` where the meaning may read its argument; `"frame"` where the
  * argument has no type meaning but stands at a frame, the `P` of the
- * verifier's `Modifies<P, T>`, which the frame rule reads (a type parameter
+ * verifier's `Effects<P, T>`, which the frame rule reads (a type parameter
  * there states the frame changing every location, SOURCE-ELABORATION.md,
  * "Stated effects"); `"none"` where the meaning reads nothing of it. */
 export type ParameterKind = "meaning" | "frame" | "none";
@@ -811,12 +811,12 @@ export type ParameterKind = "meaning" | "frame" | "none";
 /** The kinds of a declaration's type parameters, by position. Each
  * occurrence of a parameter `X` in the declaration (an identifier spelled
  * `X`, outside its own declaration and outside a signature's body) is a frame
- * where it is, as a whole, the frame argument of `Modifies` (`frame`) or the
+ * where it is, as a whole, the frame argument of `Effects` (`frame`) or the
  * argument at a `"frame"` parameter of the declaration it applies; it reads
  * nothing where it is the argument at a `"none"` parameter; any other
  * occurrence has a meaning. `X` is `"meaning"` where one occurrence has one,
- * `"frame"` where one is a frame, `"none"` otherwise: `Modifies<P, T> = T`
- * is `"frame"` at `P`, `type Visitor<E> = (i: number) => Modifies<E, void>`
+ * `"frame"` where one is a frame, `"none"` otherwise: `Effects<P, T> = T`
+ * is `"frame"` at `P`, `type Visitor<E> = (i: number) => Effects<E, void>`
  * at `E`, and `type AtMost<P extends Footprint> = Footprint` is `"none"` at
  * `P`. `parts` are the declaration's merged parts, or one generic
  * signature; `targets` gives the parts of the declaration a written name
@@ -825,9 +825,9 @@ export type ParameterKind = "meaning" | "frame" | "none";
  * its own kinds are computed has a meaning at every parameter. A reader
  * reads an argument by its parameter's kind (`withoutMeaning`). */
 export function parameterKinds(parts: readonly Node[],
-    targets: (name: ts.Identifier) => Modifies<{ values: "any"; spines: "grow" }, readonly Node[] | null>,
-    frame: (applied: ts.TypeReferenceNode, position: number) => Modifies<{ values: "any"; spines: "grow" }, boolean>):
-    Modifies<{ values: "any"; spines: "grow" }, ParameterKind[]> {
+    targets: (name: ts.Identifier) => Effects<{ values: "any"; spines: "grow" }, readonly Node[] | null>,
+    frame: (applied: ts.TypeReferenceNode, position: number) => Effects<{ values: "any"; spines: "grow" }, boolean>):
+    Effects<{ values: "any"; spines: "grow" }, ParameterKind[]> {
   const [first] = parts;
   if (!first) return [];
   const known = kinds.get(first);
@@ -911,7 +911,7 @@ export function withoutMeaning(args: readonly TypeNode[], positions: readonly Pa
 }
 
 /** The refusal of a frame argument other than a type parameter. */
-export const FRAME_ARGUMENT: string = "the argument at a parameter its declaration reads as a frame (`Modifies<P, T>`) is a " +
+export const FRAME_ARGUMENT: string = "the argument at a parameter its declaration reads as a frame (`Effects<P, T>`) is a " +
   "type parameter in scope, whose frame changes every location: a frame written as a type literal is read at a " +
   "signature's result only";
 

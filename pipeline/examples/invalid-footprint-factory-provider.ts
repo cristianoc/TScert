@@ -2,7 +2,7 @@
 type Signature = { params: number[]; result: number };
 const collect = (
   values: readonly number[],
-  signature: (n: number) => Modifies<{}, Signature>,
+  signature: (n: number) => Effects<{}, Signature>,
 ): (Signature & { effect: number })[] =>
   values.map((n) => ({ ...signature(n), effect: n }));
 export function broken(values: number[]): (Signature & { effect: number })[] {

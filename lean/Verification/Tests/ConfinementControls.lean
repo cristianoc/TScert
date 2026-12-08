@@ -346,7 +346,7 @@ theorem rewriteCalleeSpec_fresh_and_confined :
           (.base (.spine 2 []), .extend)
         ]
         dflt := .keep }
-    (rewriteCalleeSpec pre t csp).entries = [
+    (rewriteCalleeSpec pre (fun _ => false) t csp).entries = [
       (.modState, .any),
       (.base (.spine 2 []), .extend)
     ] := by

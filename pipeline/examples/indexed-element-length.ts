@@ -58,7 +58,7 @@ export function checkedCaller(h: Handle, seg: number, g: number): number {
 export function advanceOne(
   h: Handle,
   c: Cursor,
-): Modifies<{ "c.graphemeIndex": "scalar" }, void> {
+): Effects<{ "c.graphemeIndex": "scalar" }, void> {
   const advances = h.advances;
   const seg = c.segmentIndex;
   const adv = advances[seg];
@@ -85,7 +85,7 @@ export function advanceThenRead(h: Handle, c: Cursor): number {
 export function resetCursor(
   h: Handle,
   c: Cursor,
-): Modifies<{ "c.graphemeIndex": "scalar" }, number> {
+): Effects<{ "c.graphemeIndex": "scalar" }, number> {
   const r = disjunctiveStep(h, c);
   c.graphemeIndex = 0;
   return r;

@@ -4,6 +4,6 @@
 export function bad(
   xs: number[],
   x: number = xs.pop() ?? 0,
-): Modifies<{}, number> {
+): Effects<{}, number> {
   return x;
 }

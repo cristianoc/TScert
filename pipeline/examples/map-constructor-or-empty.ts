@@ -4,6 +4,6 @@ type Base = { methods: Map<string, string> };
 
 export function copyMethods(
   base: Base | null,
-): Modifies<{}, Map<string, string>> {
+): Effects<{}, Map<string, string>> {
   return new Map<string, string>(base?.methods ?? []);
 }

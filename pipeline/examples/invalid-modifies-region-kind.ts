@@ -4,6 +4,6 @@
 // type (the note "Tolerant frames", §3, "Regions"). Refused at the
 // declaration.
 type Box = { n: number };
-export function note(b: Box): Modifies<{ values: "keep"; spines: "keep"; "b[*]": "any" }, number> {
+export function note(b: Box): Effects<{ values: "keep"; spines: "keep"; "b[*]": "any" }, number> {
   return b.n;
 }

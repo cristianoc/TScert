@@ -7,7 +7,7 @@
 // rebased to no region; `runs.open` is the region the frame names.
 type Runs = { /** @stable */ readonly open: number[] };
 
-export function longer(runs: Runs, xs: string[]): Modifies<{ values: "any"; "runs.open[*]": "any" }, string[] | null> {
+export function longer(runs: Runs, xs: string[]): Effects<{ values: "any"; "runs.open[*]": "any" }, string[] | null> {
   let acc: string[] | null = null;
   const take = (): string[] | null => {
     const out = acc;

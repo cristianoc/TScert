@@ -1,4 +1,4 @@
-type Visitor<E extends Footprint> = (i: number) => Modifies<E, void>;
+type Visitor<E extends Footprint> = (i: number) => Effects<E, void>;
 
 export function walk<E extends AtMost<{ "xs[*]": "keep"; else: "any" }>>(
   xs: number[],

@@ -5,7 +5,7 @@
 export type Flat = { /** @stable */ readonly widths: number[]; /** @stable */ readonly extras: number[] | null };
 type Cursor = { segment: number };
 
-function step(c: Cursor): Modifies<{ values: "any" }, void> {
+function step(c: Cursor): Effects<{ values: "any" }, void> {
   c.segment++;
 }
 

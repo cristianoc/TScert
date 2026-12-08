@@ -31,6 +31,6 @@ export function guardOf(this: Gate, node: FunctionDeclaration | ArrowFunction | 
 
 /** The plain result a guard is called at: a type guard's `boolean`, an
  * assertion function's `void`. */
-export function guardResult(guard: Guard): Modifies<{ values: "any"; spines: "grow" }, TypeTerm> {
+export function guardResult(guard: Guard): Effects<{ values: "any"; spines: "grow" }, TypeTerm> {
   return { k: "atom", name: guard.asserts ? "void" : "boolean", span: guard.span };
 }

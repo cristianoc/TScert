@@ -2,7 +2,7 @@
 // is handed: its binding's annotation states the statement, which its code
 // is checked at (run under Node: a hole).
 export class Units {
-  static take(xs: number[], x: number): Modifies<{}, number> {
+  static take(xs: number[], x: number): Effects<{}, number> {
     xs.pop();
     return x;
   }

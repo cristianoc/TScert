@@ -1,9 +1,9 @@
 // A module whose first top-level `const` is read by an exported function
-// claiming `Modifies<{}, number>`, followed by separate top-level `const`
+// claiming `Effects<{}, number>`, followed by separate top-level `const`
 // statements that alias and poison the tuple at module load.
 const tuple: [number] = [42];
 
-export function getNum(): Modifies<{}, number> {
+export function getNum(): Effects<{}, number> {
   return tuple[0];
 }
 

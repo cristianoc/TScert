@@ -1075,38 +1075,12 @@ theorem passMemberGraph_accepted (f : FilePlans) (fuel : Nat) (compare : Bool) (
         · intro _ _ hmo'; simp [SinglePass.Outcome.asRefusal] at hmo'
       · rename_i o₀' hne
         intro hs1 _ hmo'
-        unfold SourceClaimJson.tryRegionalSpec at hs1 hmo'
         cases o₀ with
         | accepted =>
           dsimp only at hs1
           obtain ⟨c, hm, hb, hrg, hsg, hp, hfc, hf, hres⟩ := mk .footprint bound regional (buildSpecGoal G r confOwned freshPair.1 true) (by rw [hrun0])
           exact MainAcceptedAt.direct c after₀ freshPair.2 hpolyNone (hfc ▸ hfreshAcc) hm (hb.trans rfl) (by rw [hrg]; exact hspec) (by rw [hsg]; exact hsof)
             ⟨⟨counts₀, trace₀, by rw [hres, hrun0]⟩, hf, hp⟩ hs1
-        | refused w _ _ =>
-          cases hrr : r.regional with
-          | none =>
-            simp [hrr, SinglePass.Outcome.asRefusal] at hmo'
-          | some p =>
-            obtain ⟨Φ, regions⟩ := p
-            simp only [hrr] at hs1 hmo'
-            by_cases hcond : (w.startsWith "spine regions at node " && fb && !r.fresh && !r.freshRegion && !r.freshObj && !r.freshArrFields && r.effectSpec.isNone &&
-                r.footprint == Footprints.Closed.top && !r.onThrow) = true
-            · simp only [hcond, ↓reduceIte] at hs1 hmo'
-              simp only [Bool.and_eq_true, Bool.not_eq_true', Option.isNone_iff_eq_none, beq_iff_eq] at hcond
-              obtain ⟨⟨⟨⟨⟨⟨⟨⟨_, hfb⟩, hfr⟩, hfrReg⟩, hfrObj⟩, hfrAF⟩, hspNone⟩, hfp⟩, hot⟩ := hcond
-              generalize hw2 : walk .regions none none (some (regionalSpecFallbackGoal G r Φ regions confOwned freshPair.1 true)) = W2 at hs1 hmo'
-              obtain ⟨o2, n2, a2, t2⟩ := W2
-              cases o2 with
-              | accepted =>
-                dsimp only at hs1
-                obtain ⟨c, hm, hb, hrg, hsg, hp, hfc, hf, hres⟩ :=
-                  mk .regions none none (some (regionalSpecFallbackGoal G r Φ regions confOwned freshPair.1 true)) (by rw [hw2])
-                exact MainAcceptedAt.regionalSpec Φ regions c a2 freshPair.2 hfb hpolyNone hrr hfr hfrReg hfrObj hfrAF hspNone hfp hot (hfc ▸ hfreshAcc) hm hb hrg
-                  (by rw [hsg]; rfl) ⟨⟨n2, t2, by rw [hres, hw2]⟩, hf, hp⟩ hs1
-              | refused _ lacks _ => cases lacks <;> simp [SinglePass.Outcome.asRefusal] at hmo'
-              | _ =>
-                simp [SinglePass.Outcome.asRefusal] at hmo'
-            · simp [hcond, SinglePass.Outcome.asRefusal] at hmo'
         | _ => simp [SinglePass.Outcome.asRefusal] at hmo'
     split at h
     · rename_i Φ regions hr

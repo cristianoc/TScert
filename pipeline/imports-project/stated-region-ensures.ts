@@ -8,7 +8,7 @@ export type Cursor = { i: number };
 export function normalizeStart(
   xs: number[],
   c: Cursor,
-): Modifies<{ "c.*": "scalar" }, boolean> {
+): Effects<{ "c.*": "scalar" }, boolean> {
   if (c.i >= xs.length) return false;
   c.i = 0;
   return true;
@@ -19,7 +19,7 @@ export function normalizeStart(
 export function appendAndReset(
   c: Cursor,
   xs: number[],
-): Modifies<{ values: "any"; "xs[*]": "any" }, number> {
+): Effects<{ values: "any"; "xs[*]": "any" }, number> {
   c.i = 0;
   xs.push(1);
   return c.i;

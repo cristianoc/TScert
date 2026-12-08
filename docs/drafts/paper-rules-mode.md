@@ -166,7 +166,7 @@ The effect-language rules (`AtMost<P>`, `Effects<P, T>`, `Join<E, P>`,
 directly by `verifier` under `mode8Accepted_sound` with zero project axioms.
 The standalone prototype (`paper-rules-prototype`, `SinglePass.PassLayer`,
 `dev/paper-annotations.mts`, `dev/paper-rules.mts`, and `paperKeptFactsSurvive`)
-has been retired; all 12 Pretext modules (`dev/paper-rules/pretext/src/*.ts`,
+has been retired; all 12 Pretext modules (`tests/pretext/src/*.ts`,
 410 units) verify directly via `pipeline/verify-source.mts`.
 
 ## What this duplicates
