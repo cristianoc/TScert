@@ -1,0 +1,563 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Commit Records</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700&display=swap"><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap"><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Source+Code+Pro:wght@400;600&display=swap"><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=STIX+Two+Text:ital,wght@0,400;0,600;1,400&display=swap">
+<style>
+:root { --bg:#fbfcfd; --surface:#ffffff; --ink:#0b1a2e; --muted:#56627a; --rule:#d5dce6; --accent:#8a6410; --code-bg:#eef2f7; --math-bg:#f2f4f8; --ok:#2f6b47; --ok-bg:#e2efe4; --principled:#a0521a; --principled-bg:#f7e6d6; --gap:#6b6f78; --gap-bg:#ecebe6; --neutral:#2c4f7c; --neutral-bg:#e6ebf2; --trust:#7c2f4a; --trust-bg:#f2e1e7; --neg:#9b3524; --neg-bg:#f5e1da; --run:#7a5414; --run-bg:#f3e7cc; --brand-ink:#0b1a2e; --brand-gold:#b8840f;
+  --display:"Bricolage Grotesque","Helvetica Neue",Arial,sans-serif; --body:"Inter","Helvetica Neue",Arial,sans-serif; --mono:"Source Code Pro",Menlo,Consolas,monospace; --math:"STIX Two Text","STIX Two Math","STIXGeneral","Cambria Math","Apple Symbols",Georgia,serif; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --bg:#0e1626; --surface:#16213a; --ink:#efe7d4; --muted:#9aa3b5; --rule:#2a3756; --accent:#e0ac4a; --code-bg:#131d33; --math-bg:#1a2540; --ok:#7fd0a2; --ok-bg:#17322a; --principled:#f0a868; --principled-bg:#3a2a1c; --gap:#9aa3b5; --gap-bg:#1c2639; --neutral:#8fb4e8; --neutral-bg:#1b2b49; --trust:#e79bb6; --trust-bg:#3a2131; --neg:#f0907d; --neg-bg:#3a1f22; --run:#e0ac4a; --run-bg:#2e2a24; --brand-ink:#efe7d4; --brand-gold:#e0ac4a; color-scheme:dark } }
+:root[data-theme="dark"] { --bg:#0e1626; --surface:#16213a; --ink:#efe7d4; --muted:#9aa3b5; --rule:#2a3756; --accent:#e0ac4a; --code-bg:#131d33; --math-bg:#1a2540; --ok:#7fd0a2; --ok-bg:#17322a; --principled:#f0a868; --principled-bg:#3a2a1c; --gap:#9aa3b5; --gap-bg:#1c2639; --neutral:#8fb4e8; --neutral-bg:#1b2b49; --trust:#e79bb6; --trust-bg:#3a2131; --neg:#f0907d; --neg-bg:#3a1f22; --run:#e0ac4a; --run-bg:#2e2a24; --brand-ink:#efe7d4; --brand-gold:#e0ac4a; color-scheme:dark }
+* { box-sizing:border-box } body { margin:0; background:var(--bg); color:var(--ink); font:15px/1.6 var(--body) }
+main { max-width:900px; margin:0 auto; padding-inline:20px; padding-block:32px 64px; display:flex; flex-direction:column; gap:22px }
+h1 { font:600 32px/1.15 var(--display); margin:0 } h2 { font:600 22px/1.2 var(--display); margin:12px 0 8px; padding-top:12px; border-top:2px solid var(--ink) }
+h3 { font:600 19px/1.3 var(--display); margin:2px 0 0; text-wrap:balance }
+h4 { font:600 11px/1 var(--body); letter-spacing:.08em; text-transform:uppercase; color:var(--muted); margin:12px 0 4px }
+p { margin:2px 0; max-width:72ch } .lede { color:var(--muted) }
+code { font:13px/1.5 var(--mono); background:var(--code-bg); padding:1px 4px; border-radius:3px }
+pre { margin:4px 0; padding:12px 14px; border-radius:6px; overflow-x:auto }
+pre.code { font:13px/1.55 var(--mono); background:var(--code-bg) }
+.rules { display:flex; flex-direction:column; gap:14px; background:var(--math-bg); border-left:3px solid var(--accent); border-radius:6px; padding:14px 18px; overflow-x:auto; font:16px/1.6 var(--math) }
+.rules sub, .rules sup { font-size:.72em; line-height:0 }
+.formulas { display:flex; flex-direction:column; gap:4px }
+.formulas .row { display:flex; flex-wrap:wrap; gap:4px 28px } .formulas .row.cont { padding-left:2em }
+.infer { display:flex; align-items:center; gap:12px }
+.frac { display:inline-flex; flex-direction:column; align-items:center; min-width:0 }
+.premises { display:flex; flex-wrap:wrap; justify-content:center; gap:4px 26px; padding:0 6px 3px }
+.bar { align-self:stretch; border-top:1.5px solid var(--ink) }
+.conclusion { padding:3px 6px 0; text-align:center }
+.rule-name { font:15px/1 var(--math); font-variant:small-caps; letter-spacing:.02em; color:var(--accent); white-space:nowrap }
+.card { background:var(--surface); border:1px solid var(--rule); border-radius:8px; padding:20px 22px; display:flex; flex-direction:column; gap:6px; min-width:0 }
+.card > header { display:flex; justify-content:space-between; gap:12px; align-items:flex-start }
+.sha { font:12px/1.4 var(--mono); color:var(--muted) }
+.pill { font:600 11px/1 var(--body); letter-spacing:.06em; text-transform:uppercase; padding:6px 9px; border-radius:99px; white-space:nowrap }
+.pill.ok { color:var(--ok); background:var(--ok-bg) } .pill.principled { color:var(--principled); background:var(--principled-bg) }
+.pill.gap { color:var(--gap); background:var(--gap-bg) } .pill.neutral { color:var(--neutral); background:var(--neutral-bg) }
+.units { display:flex; flex-wrap:wrap; gap:6px } .units span { font:12px/1 var(--mono); border:1px solid var(--rule); border-radius:4px; padding:5px 7px }
+dl.facts { display:grid; grid-template-columns:max-content minmax(0,1fr); gap:6px 16px; margin:12px 0 0; padding-top:12px; border-top:1px solid var(--rule); font-size:13.5px }
+dt { font:600 11px/1.9 var(--body); letter-spacing:.06em; text-transform:uppercase; color:var(--muted) }
+dd { margin:0; min-width:0; display:flex; flex-wrap:wrap; gap:5px; align-items:baseline }
+.chip { font:500 12px/1 var(--body); border:1px solid var(--rule); border-radius:4px; padding:4px 7px } .chip.strong { color:var(--accent); border-color:var(--accent) }
+.trust { color:var(--trust); background:var(--trust-bg); padding:2px 6px; border-radius:4px } .none { color:var(--muted) }
+.test { font:12px/1 var(--mono); padding:4px 7px; border-radius:4px }
+.test.pos { color:var(--ok); background:var(--ok-bg) } .test.pos::before { content:"✓ " }
+.test.neg { color:var(--neg); background:var(--neg-bg) } .test.neg::before { content:"✗ " }
+.test.forged { color:var(--principled); background:var(--principled-bg) } .test.forged::before { content:"forged " }
+.test.forced { color:var(--principled); background:var(--principled-bg) } .test.forced::before { content:"forced " }
+details { margin-top:8px; font-size:13px; color:var(--muted) } summary { cursor:pointer }
+.table-wrap { overflow-x:auto; border:1px solid var(--rule); border-radius:8px; background:var(--surface) }
+table { border-collapse:collapse; width:100%; font-size:13px } th, td { text-align:left; vertical-align:top; padding:8px 10px; border-bottom:1px solid var(--rule) }
+th { font:600 11px/1.2 var(--body); letter-spacing:.06em; text-transform:uppercase; color:var(--muted); white-space:nowrap } td.num { font-variant-numeric:tabular-nums }
+h4.change { display:flex; align-items:center; gap:8px; text-transform:none; letter-spacing:0; font:600 14px/1.3 var(--body); color:var(--ink); margin:16px 0 6px }
+h4.change .target { font-weight:400; color:var(--muted) }
+.act { font:600 10.5px/1 var(--body); letter-spacing:.06em; text-transform:uppercase; padding:4px 7px; border-radius:4px }
+.act.added { color:var(--ok); background:var(--ok-bg) } .act.removed { color:var(--neg); background:var(--neg-bg) }
+.act.modified, .act.replaced { color:var(--principled); background:var(--principled-bg) }
+.versions { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:10px }
+.versions figure { margin:0; min-width:0 } .versions figcaption { font:600 11px/1 var(--body); letter-spacing:.06em; text-transform:uppercase; color:var(--muted); margin:0 0 4px }
+.versions .rules { height:calc(100% - 18px); box-sizing:border-box }
+pre.code .ln { display:block; white-space:pre } pre.code .ln.add { background:var(--ok-bg) } pre.code .ln.del { background:var(--neg-bg) }
+.tk-k { color:#7a3b8c } .tk-s { color:#2f6b47 } .tk-n { color:#a35a12 } .tk-c { color:var(--muted); font-style:italic } .tk-t { color:#2c4f7c }
+.prose p { margin:4px 0 }
+ul.effect, ul.summary { margin:4px 0; padding-left:20px } ul.effect li, ul.summary li { margin:3px 0 } ul.summary ul { padding-left:18px; color:var(--muted) }
+ul.effect .arrow { color:var(--accent); font-weight:600 }
+ul.effect details { margin:0; color:inherit; font-size:inherit } ul.effect summary { list-style-position:outside }
+ul.effect .kind { font-size:11px; text-transform:uppercase; letter-spacing:.04em; padding:1px 6px; border-radius:4px; background:var(--chip, #eee) }
+ul.effect .kind.negative { color:#8a3b12 } ul.effect .kind.positive { color:#22663a } ul.effect .kind.gap { color:#7a5b00 }
+ul.effect .was.unsound { color:#b3261e; font-weight:600 } ul.effect .now { font-weight:500 } ul.effect .why { color:var(--muted) }
+ul.effect mark { background:#ffe08a; color:inherit; border-radius:2px }
+@media (max-width:720px) { .versions { grid-template-columns:minmax(0,1fr) } }
+.lowering { display:flex; flex-direction:column; gap:6px; background:var(--math-bg); border-left:3px solid var(--accent); border-radius:6px; padding:12px 16px; overflow-x:auto }
+.lowering .map, .lowering .cond, .lowering .result { display:flex; flex-wrap:wrap; align-items:baseline; gap:6px 10px }
+.lowering .map:not(:has(.sem)) { flex-direction:column; align-items:stretch; gap:4px }
+.lowering .result { display:grid; grid-template-columns:auto minmax(0,1fr); align-items:baseline; gap:2px 10px; padding-left:1em } .lowering .result .note { grid-column:2 }
+.m-intr { font:14px/1.5 var(--mono); color:#2c4f7c } .m-lit { font:13px/1.5 var(--mono); color:#7a3b8c }
+.lowering code.src { font:13px/1.5 var(--mono); background:var(--surface); border:1px solid var(--rule); padding:2px 6px; border-radius:4px }
+.lowering .to { color:var(--accent); font-weight:600; font-size:17px }
+.lowering .tgt { font:16px/1.5 var(--math) } .rules .lowering { background:none; border:0; padding:0 } .lowering .sem code.src { margin:0 2px }
+var { font-style:italic } .m-op { color:#2c4f7c; font-style:normal } .m-con { color:#8f6416; font-style:normal; font-variant:small-caps }
+.m-kw { color:#7a3b8c; font-weight:600; font-style:normal } .m-bind { color:#7a3b8c } .m-rel { color:var(--accent); padding:0 .12em }
+.m-text { font:14px/1.5 var(--body); color:var(--muted) } code.m-code { font:13px/1.5 var(--mono); background:var(--surface); border:1px solid var(--rule); padding:1px 5px; border-radius:4px }
+.refused { color:var(--neg); font-weight:600 }
+.lowering .refused { color:var(--neg); font-weight:600 }
+.lowering .label { font:600 11px/1 var(--body); letter-spacing:.05em; text-transform:uppercase; color:var(--muted); min-width:7em }
+.lowering .cond { padding-left:1.5em } .lowering .note { color:var(--muted); font:italic 13px/1.4 var(--body) }
+.obligations { display:flex; flex-direction:column; gap:6px; background:var(--math-bg); border-left:3px solid var(--accent); border-radius:6px; padding:12px 16px; overflow-x:auto }
+.obligation { display:flex; flex-wrap:wrap; align-items:baseline; gap:4px 10px } .obligation .tgt { font:16px/1.5 var(--math) } .obligation .m-text { color:var(--ink) }
+.obligation .where { font:500 13px/1.5 var(--body); color:var(--muted) } .obligation .where::after { content:":" } .obligation .at { color:var(--accent); font-weight:600 }
+.control { border:1px solid var(--rule); border-left:3px solid var(--principled); border-radius:6px; padding:10px 14px; display:flex; flex-direction:column; gap:6px; background:var(--surface) }
+.control-head { display:flex; flex-wrap:wrap; align-items:center; gap:8px }
+.control .outcomes { display:flex; flex-wrap:wrap; align-items:baseline; gap:4px 8px } .control .label { font:600 11px/1 var(--body); letter-spacing:.05em; text-transform:uppercase; color:var(--muted) }
+.control .arrow { color:var(--accent); font-weight:600 } .control .why { color:var(--muted) }
+.unit { font:12px/1 var(--mono); border:1px solid var(--rule); border-radius:4px; padding:3px 6px }
+.verdict { font-weight:600 } .verdict.ok { color:var(--ok) } .verdict.principled { color:var(--principled) } .verdict.gap { color:var(--gap) }
+ul.effect .pipeline { color:var(--muted) } ul.effect .now.unsound { color:#b3261e; font-weight:600 }
+a { color:var(--accent) } :focus-visible { outline:2px solid var(--accent); outline-offset:2px }
+@media (max-width:520px) { dl.facts { grid-template-columns:minmax(0,1fr) } .card > header { flex-direction:column } }</style></head><body><main><header><h1>Commit Records</h1><p class="lede">1 commit, rendered from their records.</p></header>
+<section><h2>Branches</h2><ul class="summary"><li><a href="#g-pr-478"><code>9680ee29b90161bce50cc723149850193b26477b..pr-478</code></a><ul><li>1 commit</li><li>changes: 1 Wire, 1 Check, 1 Tooling, 1 Docs</li><li>parts: <span class="chip">lean-pass</span> <span class="chip">lean-proofs</span> <span class="chip">tools</span> <span class="chip">tests</span> <span class="chip">docs</span> <span class="chip">ci</span></li></ul></li></ul></section>
+<h2 id="g-pr-478"><code>9680ee29b90161bce50cc723149850193b26477b..pr-478</code></h2><article class="card" id="c-9b45fdc7e"><header><div><div class="sha">9b45fdc7e · Cristiano Calcagno · Dec 08, 19:14</div><h3>Unify Effects syntax, retire legacy regional/inert duplication, and move Pretext to tests/pretext</h3></div><span class="pill ok">verified</span></header>
+<h4 class="change">Why</h4><div class="prose"><p>With <code>Effects&lt;P, T&gt;</code> established as the unified effect language across front end, lowering, and <code>EffectSpecCheck</code>, the legacy <code>Modifies&lt;P, T&gt;</code> spelling, the <code>StatedFrame.regions</code> / <code>tryRegionalSpec</code> fallback path, <code>EffectSpecCheck.SpecNode.inert</code> (which duplicated <code>SinglePass</code> value knowledge), and the temporary <code>dev/paper-rules/</code> scratch directory were redundant. Retiring them leaves one effect annotation syntax, one <code>EffectSpec</code> verification path, and Pretext in <code>tests/pretext/</code>.</p></div>
+<h4 class="change"><span class="act modified">modified</span>Wire <span class="target">single <code>Effects&lt;P, T&gt;</code> syntax and wire cleanup</span></h4><div class="versions"><figure><figcaption>Before</figcaption><div class="prose"><p><code>tools/resolvable.d.ts</code>, <code>tools/fragment-parse.mts</code>, <code>tools/declaration-graph.mts</code>, and <code>tools/type-term.mts</code> accepted both <code>Modifies&lt;P, T&gt;</code> and <code>Effects&lt;P, T&gt;</code>, emitted <code>isEffects</code> on <code>StatedFrame</code>, and constructed <code>SpineRegion</code> / <code>StatedFrame.regions</code> / <code>allFields</code> alongside <code>spec</code>.</p></div></figure><figure><figcaption>After</figcaption><div class="prose"><p>- Retired <code>Modifies</code> from <code>tools/resolvable.d.ts</code> and the parser/declaration-graph front end, migrating all tools, pipeline examples, fixtures, controls, and docs to <code>Effects&lt;P, T&gt;</code>; - Removed <code>isEffects</code>, <code>SpineRegion</code>, <code>StatedFrame.regions</code>, and <code>StatedFrame.allFields</code> from <code>tools/fragment.mts</code>, <code>tools/type-term.mts</code>, <code>lean/Verification/Source/Fragment.lean</code>, and <code>tests/single-pass-control-inputs.mts</code>.</p></div></figure></div>
+<h4 class="change"><span class="act modified">modified</span>Check <span class="target">retire <code>tryRegionalSpec</code> and deduplicate <code>SpecNode.inert</code></span></h4><div class="versions"><figure><figcaption>Before</figcaption><div class="prose"><p><code>PassProposals</code>, <code>PassUnitMember</code>, <code>PassUnitMemberRun</code>, and <code>PassUnitHeadline</code> maintained a separate <code>regionalSpec</code> / <code>tryRegionalSpec</code> fallback alongside <code>EffectSpecCheck</code>, and <code>EffectSpecCheck.SpecNode</code> carried its own <code>inert</code> slot list duplicating <code>SinglePass</code> typing contexts and entry-state value facts.</p></div></figure><figure><figcaption>After</figcaption><div class="prose"><p>- Removed <code>regionalSpecFallbackGoal</code>, <code>tryRegionalSpec</code>, <code>MainAcceptedAt.regionalSpec</code>, and <code>NonPolyMain.regionalSpec</code>, verifying all stated effects through <code>EffectSpecCheck</code>; - Retired <code>SpecNode.inert</code>, <code>SpecAt.inert</code>, and <code>PostHolds.inert</code>, reading inertness directly from <code>c.context</code>, <code>stepK.values</code>, <code>isInertLit</code>, and <code>SinglePass.entrySlotInert</code> (proved sound via <code>TolerantFrames.entrySlotInert_sound</code> in <code>TolerantFramesState.lean</code>); - Added backward CFG liveness pruning (<code>tmMentioned</code> + backward fixed point) in <code>EffectSpecCheck/Propose.lean</code> so dead lowered ghost slots carry no spurious <code>SpecNode</code> obligations at loop headers without adding dead <code>.value</code> atoms to <code>SinglePass.Store</code>.</p></div></figure></div>
+<h4 class="change"><span class="act modified">modified</span>Tooling <span class="target">relocate Pretext out of <code>dev/paper-rules/</code></span></h4><div class="versions"><figure><figcaption>Before</figcaption><pre class="code"><span class="ln">The 12 Pretext verification files lived under `dev/paper-rules/pretext/`</span><span class="ln">alongside retired `dev/paper-rules/` scratch fixtures.</span></pre></figure><figure><figcaption>After</figcaption><pre class="code"><span class="ln">Moved Pretext to `tests/pretext/`, deleted `dev/paper-rules/`, and updated</span><span class="ln">`.github/workflows/ci.yml`, `dev/pretext-guard-audit.mts`,</span><span class="ln">`dev/pretext-bug-repros.mts`, `dev/prepare-v094-census.mts`, and skills.</span></pre></figure></div>
+<h4 class="change"><span class="act modified">modified</span>Docs <span class="target">single <code>Effects&lt;P, T&gt;</code> syntax and Pretext location</span></h4><div class="versions"><figure><figcaption>Before</figcaption><div class="prose"><p>Documentation still described <code>Modifies&lt;P, T&gt;</code> alongside <code>Effects&lt;P, T&gt;</code> and referenced <code>dev/paper-rules/pretext/</code>.</p></div></figure><figure><figcaption>After</figcaption><div class="prose"><p>Updated <code>README.md</code>, <code>WORK.md</code>, <code>docs/ANNOTATIONS.md</code>, <code>docs/DESIGN.md</code>, <code>docs/FOOTPRINTS.md</code>, <code>docs/FRAGMENT-FORMAT.md</code>, <code>docs/GLOSSARY.md</code>, <code>docs/REQUEST-PROTOCOL.md</code>, <code>docs/SINGLE-PASS-FRONT.md</code>, <code>docs/SOURCE-CONTRACTS.md</code>, <code>docs/SOURCE-ELABORATION.md</code>, <code>docs/SOURCE-FRAGMENT.md</code>, and drafts.</p></div></figure></div>
+<h4 class="change">Soundness</h4><div class="prose"><p><code>SourceClaimJson.PassUnit.mode8Accepted_sound</code> is unchanged; no axioms or <code>sorry</code> added; <code>Verification.Tests.AxiomCheck</code> and <code>Verification.Paper.TolerantFrames.Tests.AxiomCheck</code> pass; <code>entrySlotInert_sound</code> proves <code>SinglePass.entrySlotInert</code> implies <code>fieldsOf v = []</code> and <code>descriptorSpine v = none</code> for every visited node's entry state.</p></div>
+<dl class="facts"><dt>Parts</dt><dd><span class="chip">lean-pass</span> <span class="chip">lean-proofs</span> <span class="chip">tools</span> <span class="chip">tests</span> <span class="chip">docs</span> <span class="chip">ci</span></dd><dt>Lean</dt><dd>Verification.Programs.SinglePass.entrySlotInert · Verification.TolerantFrames.entrySlotInert_sound · Verification.EffectSpecCheck.isInertSlot · Verification.EffectSpecCheck.isInertPost · Verification.EffectSpecCheck.proposeTable · Verification.EffectSpecCheck.tmMentioned</dd><dt>Trust</dt><dd><span class="none">none</span></dd><dt>Measured</dt><dd>Pretext cold 410/410 units across 12/12 files verified under default 60 s limit at tests/pretext/ · 179/179 controls, 197/197 affected cases, 25/26 test-all.sh fast suites (bc absent locally), installed-cli, pretext-guard-audit (0 unmarked), pretext-bug-repros (4/4), and 100.0% shallow census on touched tools/ (type-term.mts 74/74, fragment.mts 0/0+init, fragment-parse.mts 2/2 targeted, declaration-graph.mts 2/2 targeted + 118/118 units) pass</dd><dt>Tests</dt><dd>existing-suite</dd></dl>
+<details><summary>457 files changed, 3430 insertions(+), 5383 deletions(-)</summary><pre class="code"> .claude/skills/bounds-chain/SKILL.md               |   2 +-
+ .claude/skills/paper-rules/SKILL.md                |  11 +-
+ .github/workflows/ci.yml                           |  30 +-
+ README.md                                          |   2 +-
+ WORK.md                                            |  10 +-
+ dev/paper-rules/README.md                          | 188 -----
+ dev/paper-rules/assume-importer.ts                 |   9 -
+ dev/paper-rules/assume-lib.ts                      |  16 -
+ dev/paper-rules/callback-inv.ts                    | 214 ------
+ dev/paper-rules/callback-pre-importer.ts           |  43 --
+ dev/paper-rules/callback-pre-lib.ts                |  36 -
+ dev/paper-rules/callback-pre.ts                    | 246 ------
+ dev/paper-rules/claims.ts                          |  85 --
+ dev/paper-rules/cursor-and-confined.ts             | 209 -----
+ dev/paper-rules/dense-writes.ts                    | 120 ---
+ dev/paper-rules/expected.json                      | 331 --------
+ dev/paper-rules/fresh-at-call.ts                   |  76 --
+ dev/paper-rules/inst-effect.ts                     |  87 ---
+ dev/paper-rules/inst-forms.ts                      |  71 --
+ dev/paper-rules/module-state.ts                    | 182 -----
+ dev/paper-rules/nullish-alias.ts                   |  62 --
+ dev/paper-rules/repro-351.ts                       |  39 -
+ dev/paper-rules/repro-364.ts                       |  71 --
+ dev/paper-rules/repro-365.ts                       |  45 --
+ dev/paper-rules/repro-367.ts                       |  67 --
+ dev/paper-rules/review-importer.ts                 |   8 -
+ dev/paper-rules/review.ts                          | 230 ------
+ dev/paper-rules/review2-dir/far.ts                 |  10 -
+ dev/paper-rules/review2-reexporter.ts              |   2 -
+ dev/paper-rules/review2-reimporter.ts              |  10 -
+ dev/paper-rules/review2.ts                         | 204 -----
+ dev/paper-rules/tsconfig.json                      |   5 -
+ dev/paper-rules/w1-snapshot.ts                     |  28 -
+ dev/paper-rules/w1-walkers.ts                      |  52 --
+ dev/paper-rules/w1.ts                              |  95 ---
+ dev/paper-rules/walk.ts                            |  29 -
+ dev/prepare-v094-census.mts                        |   4 +-
+ dev/pretext-bug-repros.mts                         |  10 +-
+ dev/pretext-guard-audit.mts                        |   8 +-
+ docs/AGENT-GUIDE.md                                |  22 +-
+ docs/ANNOTATIONS.md                                |  69 +-
+ docs/DESIGN.md                                     |   8 +-
+ docs/FOOTPRINTS.md                                 |   2 +-
+ docs/FRAGMENT-FORMAT.md                            |   2 +-
+ docs/GLOSSARY.md                                   |   2 +-
+ docs/REFERENCES.md                                 |   4 +-
+ docs/REQUEST-PROTOCOL.md                           |   2 +-
+ docs/SINGLE-PASS-FRONT.md                          |   4 +-
+ docs/SOURCE-CONTRACTS.md                           |   8 +-
+ docs/SOURCE-ELABORATION.md                         |  26 +-
+ docs/SOURCE-FRAGMENT.md                            |   2 +-
+ docs/drafts/abstract-confined-regions.md           |  14 +-
+ docs/drafts/paper-rules-mode.md                    |   2 +-
+ docs/drafts/pretext-bounds-findings.md             |  16 +-
+ docs/drafts/quantified-every-extensions.md         |  16 +-
+ docs/drafts/typed-array-buffer-apart.md            |   2 +-
+ .../Programs/EffectSpecCheck/Checker.lean          | 373 ++++++---
+ .../Programs/EffectSpecCheck/Defs.lean             |   2 +-
+ .../Programs/EffectSpecCheck/PlainFresh.lean       | 318 ++++----
+ .../Programs/EffectSpecCheck/Preservation.lean     | 130 ++++
+ .../Programs/EffectSpecCheck/Propose.lean          | 592 +++++++++-----
+ .../Programs/EffectSpecCheck/SoundnessNode.lean    | 853 +++++++++++++++------
+ .../Programs/EffectSpecCheck/SoundnessStep.lean    | 237 ++++--
+ lean/Verification/Programs/SinglePass.lean         |  20 +-
+ .../Programs/TolerantFramesPoly/WalkSound.lean     |  88 ++-
+ lean/Verification/Programs/TolerantFramesSpec.lean |  22 +-
+ .../Verification/Programs/TolerantFramesState.lean |  25 +
+ lean/Verification/Source/Claims/Json.lean          |  48 +-
+ lean/Verification/Source/Claims/PassProposals.lean |   8 +-
+ .../Source/Claims/PassUnitHeadline.lean            |  40 -
+ .../Verification/Source/Claims/PassUnitMember.lean |  10 -
+ .../Source/Claims/PassUnitMemberRun.lean           |  26 -
+ lean/Verification/Source/Fragment.lean             |  12 +-
+ .../Source/Lowering/EffectResolve.lean             | 101 ++-
+ lean/Verification/Tests/ConfinementControls.lean   |   2 +-
+ pipeline/cases.mts                                 | 168 ++--
+ pipeline/examples/active-ledger-footprint.ts       |   8 +-
+ pipeline/examples/array-index-loop-footprint.ts    |   2 +-
+ pipeline/examples/array-rest-footprints.ts         |  14 +-
+ pipeline/examples/array-spread-union-footprint.ts  |   2 +-
+ .../examples/blocker-callable-field-callback.ts    |  12 +-
+ .../examples/blocker-callback-literal-context.ts   |   2 +-
+ pipeline/examples/blocker-claim-lift-forms.ts      |   6 +-
+ pipeline/examples/blocker-closure-loop-result.ts   |   2 +-
+ ...locker-compiler-api-declaration-bindings-map.ts |   4 +-
+ .../blocker-compiler-api-template-reduce.ts        |   4 +-
+ .../examples/blocker-compiler-api-token-subtype.ts |   6 +-
+ pipeline/examples/blocker-fresh-sort-effect.ts     |   6 +-
+ ...gap-round-captured-arms-reduction-preserving.ts |   4 +-
+ pipeline/examples/blocker-gap-round-graph-find.ts  |   4 +-
+ ...locker-gap-round-optional-parameter-writable.ts |   2 +-
+ .../blocker-gap-round-optional-parameter.ts        |   2 +-
+ .../blocker-gap-round-visitor-effect-unstated.ts   |   4 +-
+ .../examples/blocker-gap-round-visitor-effect.ts   |   4 +-
+ pipeline/examples/blocker-map-literal-result.ts    |   2 +-
+ .../examples/blocker-next-array-rest-footprint.ts  |   2 +-
+ .../examples/blocker-next-footprint-factory.ts     |   2 +-
+ .../blocker-next-table-predicate-preservation.ts   |   2 +-
+ .../blocker-next-throwing-binder-callback.ts       |   2 +-
+ .../blocker-prep-alias-expression-after-call.ts    |   2 +-
+ ...blocker-prep-captured-map-records-preserving.ts |   2 +-
+ .../examples/blocker-prep-host-first-argument.ts   |   6 +-
+ .../blocker-prep-intersection-function-array.ts    |   2 +-
+ .../examples/blocker-prep-optional-part-spread.ts  |   2 +-
+ .../blocker-prep-parameters-qualified-hook.ts      |   4 +-
+ pipeline/examples/blocker-prep-part-map-effect.ts  |   6 +-
+ .../blocker-prep-reference-args-map-preserving.ts  |   2 +-
+ .../blocker-round-alias-expression-preserving.ts   |   2 +-
+ .../blocker-round-conditional-path-reuse.ts        |   2 +-
+ .../blocker-round-conditional-record-join.ts       |   2 +-
+ .../examples/blocker-round-host-brand-footprint.ts |   2 +-
+ .../examples/blocker-round-receiver-path-reuse.ts  |   2 +-
+ pipeline/examples/bounds-callback-footprint.ts     |   2 +-
+ pipeline/examples/bounds-pattern-capture-stack.ts  |   2 +-
+ .../examples/bounds-pattern-grow-upper-refused.ts  |   6 +-
+ pipeline/examples/bounds-pattern-grow-upper.ts     |   6 +-
+ .../bounds-pattern-known-growth-refused.ts         |   2 +-
+ .../bounds-pattern-two-field-guard-refused.ts      |   2 +-
+ .../examples/bounds-pattern-two-field-guard.ts     |   2 +-
+ .../examples/bounds-pattern-values-any-refused.ts  |   2 +-
+ pipeline/examples/bounds-pattern-values-any.ts     |   2 +-
+ pipeline/examples/bounds-pattern-visitor-handle.ts |   2 +-
+ pipeline/examples/bounds-pattern-visitor.ts        |   4 +-
+ .../bounds-pattern-write-at-length-refused.ts      |   2 +-
+ pipeline/examples/branch-context-facts.ts          |   4 +-
+ pipeline/examples/builtin-model-fill-refused.ts    |   2 +-
+ pipeline/examples/builtin-model-push-refused.ts    |   2 +-
+ pipeline/examples/builtin-model-slice-refused.ts   |   2 +-
+ pipeline/examples/call-keeps-unreached-paths.ts    |   2 +-
+ pipeline/examples/call-path-string-length-kept.ts  |   2 +-
+ .../examples/callback-field-write-footprint.ts     |   2 +-
+ pipeline/examples/callback-inv.ts                  |   4 +-
+ pipeline/examples/callback-pre-value-import.ts     |   2 +-
+ pipeline/examples/callback-pre.ts                  |   6 +-
+ pipeline/examples/callback-type-requires.ts        |  12 +-
+ .../examples/certified-const-arrow-value-import.ts |   2 +-
+ .../examples/closure-declared-before-reader.ts     |   2 +-
+ pipeline/examples/closure-finally-footprint.ts     |   2 +-
+ .../compiler-api-visitor-generic-member.ts         |   2 +-
+ pipeline/examples/const-lambda-tighter-modifies.ts |   2 +-
+ pipeline/examples/dataview-arraybuffer.ts          |   8 +-
+ pipeline/examples/declaration-list-forward-read.ts |   2 +-
+ pipeline/examples/declaration-list-order.ts        |   2 +-
+ pipeline/examples/declaration-list-patterns.ts     |   4 +-
+ .../examples/dense-inbounds-write-keeps-spines.ts  |   2 +-
+ .../examples/dense-write-type-disjoint-frame.ts    |   4 +-
+ pipeline/examples/effects-dense-write-nullable.ts  |   2 +-
+ pipeline/examples/effects-nullish-coalesce.ts      |   2 +-
+ pipeline/examples/elem-len-extend.ts               |   4 +-
+ pipeline/examples/field-index-kept-by-class.ts     |   2 +-
+ pipeline/examples/field-index-kept-by-role.ts      |   2 +-
+ pipeline/examples/field-write-refinement.ts        |   2 +-
+ .../examples/finally-return-readonly-narrowing.ts  |   2 +-
+ pipeline/examples/find-dense-grow-callback.ts      |   8 +-
+ pipeline/examples/fresh-call-spine-apart.ts        |   2 +-
+ pipeline/examples/generic-closure-map-footprint.ts |   2 +-
+ pipeline/examples/generic-ensures.ts               |   4 +-
+ .../grow-call-in-expression-keeps-lengths.ts       |   2 +-
+ pipeline/examples/guard-closure-footprint.ts       |   2 +-
+ pipeline/examples/guard-filter-footprints.ts       |   6 +-
+ pipeline/examples/indexed-element-length.ts        |   4 +-
+ pipeline/examples/instanceof-native-error.ts       |   2 +-
+ .../examples/invalid-array-rest-default-effect.ts  |   2 +-
+ .../examples/invalid-array-rest-own-iterator.ts    |   2 +-
+ .../examples/invalid-bounds-callback-footprint.ts  |   2 +-
+ .../invalid-bounds-pattern-cursor-given.ts         |   2 +-
+ .../examples/invalid-bounds-pattern-grow-upper.ts  |   2 +-
+ .../invalid-bounds-pattern-known-growth.ts         |   2 +-
+ .../invalid-bounds-pattern-visitor-handle.ts       |   4 +-
+ pipeline/examples/invalid-builtin-model-fill.ts    |   2 +-
+ pipeline/examples/invalid-builtin-model-push.ts    |   2 +-
+ pipeline/examples/invalid-builtin-model-slice.ts   |   2 +-
+ .../examples/invalid-call-alias-reaches-path.ts    |   2 +-
+ .../examples/invalid-call-keeps-unreached-paths.ts |   2 +-
+ .../invalid-call-path-string-length-kept.ts        |   2 +-
+ .../invalid-callable-field-callback-rest.ts        |   2 +-
+ .../examples/invalid-callable-field-callback.ts    |   2 +-
+ pipeline/examples/invalid-callback-inv-alias.ts    |   2 +-
+ .../examples/invalid-callback-inv-bad-walker.ts    |   2 +-
+ .../examples/invalid-callback-inv-mutate-before.ts |   2 +-
+ .../examples/invalid-callback-inv-self-mutating.ts |   2 +-
+ .../examples/invalid-callback-inv-stash-walker.ts  |   2 +-
+ .../examples/invalid-callback-pre-escaping-hof.ts  |   2 +-
+ .../examples/invalid-callback-pre-mutates-path.ts  |   2 +-
+ pipeline/examples/invalid-callback-pre-no-pre.ts   |   2 +-
+ .../invalid-callback-pre-stronger-bound.ts         |   2 +-
+ .../invalid-callback-pre-value-import-forward.ts   |   2 +-
+ .../examples/invalid-callback-pre-violates-pre.ts  |   2 +-
+ .../examples/invalid-callback-pre-wrong-outer.ts   |   2 +-
+ .../invalid-callback-type-requires-body.ts         |   4 +-
+ ...valid-certified-const-arrow-pop-value-import.ts |   2 +-
+ ...nvalid-compiler-api-declaration-bindings-map.ts |   2 +-
+ .../invalid-const-lambda-tighter-modifies.ts       |   2 +-
+ .../examples/invalid-construct-signature-effect.ts |   2 +-
+ pipeline/examples/invalid-dataview-escaped-pure.ts |   6 +-
+ .../examples/invalid-declaration-list-patterns.ts  |   2 +-
+ .../invalid-dense-append-write-grows-spines.ts     |   2 +-
+ pipeline/examples/invalid-elem-len-upper-extend.ts |   4 +-
+ .../invalid-finally-return-readonly-narrowing.ts   |   2 +-
+ .../examples/invalid-footprint-factory-provider.ts |   2 +-
+ .../examples/invalid-fresh-call-spine-apart.ts     |   2 +-
+ pipeline/examples/invalid-fresh-order.ts           |   4 +-
+ pipeline/examples/invalid-linear-subsumed-rows.ts  |   2 +-
+ pipeline/examples/invalid-linked-path-fact.ts      |   2 +-
+ .../examples/invalid-local-callback-captured.ts    |   2 +-
+ .../invalid-local-callback-helper-escape.ts        |   2 +-
+ pipeline/examples/invalid-local-callback-passed.ts |   2 +-
+ pipeline/examples/invalid-local-callback-stored.ts |   2 +-
+ .../examples/invalid-loop-call-reaches-path.ts     |   2 +-
+ .../examples/invalid-loop-head-read-link-call.ts   |   2 +-
+ .../invalid-map-constructor-readonly-or-empty.ts   |   2 +-
+ pipeline/examples/invalid-method-effect-alias.ts   |   2 +-
+ pipeline/examples/invalid-method-effect-async.ts   |   2 +-
+ .../invalid-method-effect-callback-argument.ts     |   2 +-
+ .../examples/invalid-method-effect-construction.ts |   2 +-
+ .../examples/invalid-method-effect-declaration.ts  |   2 +-
+ pipeline/examples/invalid-method-effect-default.ts |   2 +-
+ .../invalid-method-effect-generic-class.ts         |   2 +-
+ pipeline/examples/invalid-method-effect-generic.ts |   2 +-
+ .../examples/invalid-method-effect-lookalike.ts    |   2 +-
+ pipeline/examples/invalid-method-effect-method.ts  |   2 +-
+ .../invalid-method-effect-misplaced-element.ts     |   2 +-
+ .../invalid-method-effect-misplaced-getter.ts      |   2 +-
+ .../examples/invalid-method-effect-misplaced.ts    |   2 +-
+ .../examples/invalid-method-effect-narrowed.ts     |   2 +-
+ pipeline/examples/invalid-method-effect-onthrow.ts |   2 +-
+ .../examples/invalid-method-effect-overload.ts     |   2 +-
+ .../examples/invalid-method-effect-override.ts     |   2 +-
+ .../examples/invalid-method-effect-rest-default.ts |   2 +-
+ .../invalid-method-effect-stated-throw-caught.ts   |   2 +-
+ pipeline/examples/invalid-method-effect-static.ts  |   2 +-
+ pipeline/examples/invalid-method-effect-top.ts     |   2 +-
+ .../invalid-method-effect-unstated-dependency.ts   |   2 +-
+ pipeline/examples/invalid-method-effect-unused.ts  |   2 +-
+ .../examples/invalid-method-field-effect-write.ts  |   2 +-
+ pipeline/examples/invalid-modifies-bare-cell.ts    |   2 +-
+ .../examples/invalid-modifies-cell-reserved.ts     |   2 +-
+ .../examples/invalid-modifies-class-map-member.ts  |   2 +-
+ .../invalid-modifies-fields-clobbers-field.ts      |   4 +-
+ .../invalid-modifies-fields-writes-elem.ts         |   4 +-
+ .../examples/invalid-modifies-location-true.ts     |   2 +-
+ .../invalid-modifies-old-spelling-bound.ts         |   2 +-
+ pipeline/examples/invalid-modifies-old-spelling.ts |   2 +-
+ .../invalid-modifies-recursive-mutates-field.ts    |   4 +-
+ .../examples/invalid-modifies-region-callback.ts   |   2 +-
+ .../examples/invalid-modifies-region-change.ts     |   2 +-
+ .../examples/invalid-modifies-region-kind-field.ts |   2 +-
+ pipeline/examples/invalid-modifies-region-kind.ts  |   2 +-
+ pipeline/examples/invalid-modifies-region-root.ts  |   2 +-
+ .../invalid-modifies-views-clobbers-view-elem.ts   |   4 +-
+ .../invalid-named-guard-find-index-effect.ts       |   2 +-
+ .../invalid-namespace-effect-value-import.ts       |   2 +-
+ pipeline/examples/invalid-normal-return-catch.ts   |   2 +-
+ pipeline/examples/invalid-normal-return-finally.ts |   2 +-
+ pipeline/examples/invalid-normal-return-nested.ts  |   4 +-
+ pipeline/examples/invalid-normal-return-onthrow.ts |   4 +-
+ .../examples/invalid-parameters-qualified-hook.ts  |   4 +-
+ ...lid-partial-init-before-refused-value-import.ts |   2 +-
+ pipeline/examples/invalid-poly-cursor-unbounded.ts |   4 +-
+ .../examples/invalid-poly-escape-quantified.ts     |   2 +-
+ .../examples/invalid-poly-forward-join-mutates.ts  |   4 +-
+ pipeline/examples/invalid-poly-forward-param.ts    |   4 +-
+ .../examples/invalid-poly-fresh-stored-before.ts   |   2 +-
+ .../examples/invalid-poly-fresh-stored-hoisted.ts  |   2 +-
+ .../examples/invalid-poly-fresh-stored-loop.ts     |   2 +-
+ pipeline/examples/invalid-poly-inst-bad.ts         |   2 +-
+ pipeline/examples/invalid-poly-inst-touched.ts     |   2 +-
+ pipeline/examples/invalid-poly-walk-alias.ts       |   2 +-
+ pipeline/examples/invalid-poly-wider-adapter.ts    |   4 +-
+ .../invalid-prep-intersection-function-array.ts    |   2 +-
+ .../examples/invalid-regexp-test-global-mutates.ts |   4 +-
+ .../invalid-region-call-path-length-kept.ts        |   2 +-
+ .../invalid-round-conditional-path-call.ts         |   2 +-
+ .../examples/invalid-round-host-brand-footprint.ts |   2 +-
+ .../examples/invalid-sort-comparator-shrink.ts     |   2 +-
+ .../invalid-spread-program-iterable-in-logical.ts  |   4 +-
+ pipeline/examples/invalid-stated-alias.ts          |   2 +-
+ .../examples/invalid-stated-effect-alias-frame.ts  |   4 +-
+ .../examples/invalid-stated-effect-stringify.ts    |   2 +-
+ .../invalid-stated-effect-variable-kept.ts         |   4 +-
+ pipeline/examples/invalid-stated-extend-unshift.ts |   2 +-
+ .../examples/invalid-stated-field-region-escape.ts |   2 +-
+ .../examples/invalid-stated-field-region-fields.ts |   2 +-
+ pipeline/examples/invalid-stated-fresh-join.ts     |   4 +-
+ .../examples/invalid-stated-fresh-old-array.ts     |   4 +-
+ .../examples/invalid-stated-fresh-parameter.ts     |   4 +-
+ .../invalid-stated-fresh-reassigned-throw.ts       |   4 +-
+ .../examples/invalid-stated-fresh-reassigned.ts    |   4 +-
+ pipeline/examples/invalid-stated-grow-pops.ts      |   2 +-
+ .../examples/invalid-stated-grow-upper-bound.ts    |   2 +-
+ pipeline/examples/invalid-stated-guard.ts          |   2 +-
+ pipeline/examples/invalid-stated-path-unstable.ts  |   2 +-
+ pipeline/examples/invalid-stated-region-alias.ts   |   4 +-
+ .../examples/invalid-stated-region-fresh-call.ts   |   2 +-
+ .../examples/invalid-stated-region-fresh-join.ts   |   2 +-
+ .../invalid-stated-region-fresh-wrapper.ts         |   2 +-
+ .../examples/invalid-stated-region-grow-region.ts  |   2 +-
+ .../invalid-stated-region-grow-upper-bound.ts      |   2 +-
+ .../invalid-stated-region-nullable-alias.ts        |   2 +-
+ .../invalid-stated-region-nullable-other-guard.ts  |   2 +-
+ .../invalid-stated-region-nullable-reassigned.ts   |   2 +-
+ .../invalid-stated-region-nullable-wrong-guard.ts  |   2 +-
+ pipeline/examples/invalid-stated-region-other.ts   |   4 +-
+ .../invalid-stated-region-unstable-apart-write.ts  |   2 +-
+ pipeline/examples/invalid-stated-slot-handler.ts   |   2 +-
+ pipeline/examples/invalid-stated-store-region.ts   |   2 +-
+ .../examples/invalid-store-apart-through-paths.ts  |   2 +-
+ pipeline/examples/invalid-try-catch-handler-pop.ts |   2 +-
+ .../examples/invalid-two-state-effect-relation.ts  |   2 +-
+ .../examples/invalid-two-state-ensures-body.ts     |   2 +-
+ pipeline/examples/invalid-two-state-every-call.ts  |   2 +-
+ .../examples/invalid-two-state-guarded-call.ts     |   2 +-
+ .../invalid-two-state-invariant-after-statement.ts |   2 +-
+ .../invalid-type-invariant-guarded-loop.ts         |   4 +-
+ .../invalid-unverified-later-init-value-import.ts  |   2 +-
+ pipeline/examples/linear-subsumed-rows.ts          |   2 +-
+ pipeline/examples/linked-path-fact.ts              |   2 +-
+ pipeline/examples/local-callback-cursor.ts         |   2 +-
+ pipeline/examples/loop-head-read-links.ts          |   4 +-
+ pipeline/examples/map-constructor-or-empty.ts      |   2 +-
+ pipeline/examples/map-named-element-effect.ts      |   2 +-
+ pipeline/examples/map-parameter-get-footprint.ts   |   2 +-
+ .../examples/map-set-receiver-size-keeps-facts.ts  |   8 +-
+ .../examples/merge-separation-distinct-fields.ts   |   4 +-
+ pipeline/examples/method-effect-arrow.ts           |   4 +-
+ .../examples/method-effect-callback-parameter.ts   |   4 +-
+ pipeline/examples/method-effect-declaration.ts     |   4 +-
+ pipeline/examples/method-effect-field.ts           |   2 +-
+ pipeline/examples/method-effect-interface.ts       |   4 +-
+ pipeline/examples/method-effect-map.ts             |   2 +-
+ pipeline/examples/method-effect-onthrow.ts         |   2 +-
+ pipeline/examples/method-effect-recursive.ts       |   4 +-
+ pipeline/examples/method-effect-rest.ts            |   4 +-
+ pipeline/examples/method-effect-static.ts          |   2 +-
+ pipeline/examples/method-effect-subclass.ts        |   4 +-
+ pipeline/examples/modifies-fields-disjoint.ts      |   6 +-
+ pipeline/examples/modifies-lookalike-declared.ts   |   6 +-
+ .../modifies-recursive-tighter-footprint.ts        |   4 +-
+ pipeline/examples/modifies-views-grow.ts           |   4 +-
+ .../modifies-views-preserves-fields-and-arrays.ts  |   4 +-
+ pipeline/examples/mutual-local-const-footprint.ts  |   2 +-
+ pipeline/examples/namespace-effect-value-import.ts |   2 +-
+ pipeline/examples/normal-return-rethrow.ts         |  20 +-
+ .../examples/object-field-call-literal-union.ts    |   6 +-
+ .../partial-init-pure-const-value-import.ts        |   2 +-
+ pipeline/examples/poly-cursor-and-confined.ts      |   6 +-
+ pipeline/examples/poly-fresh-at-call.ts            |   2 +-
+ pipeline/examples/poly-inst-effect.ts              |   2 +-
+ pipeline/examples/poly-inst-forms.ts               |   4 +-
+ pipeline/examples/poly-walk.ts                     |   2 +-
+ pipeline/examples/reflect-get-getter.ts            |   4 +-
+ pipeline/examples/regexp-test-stateless-framing.ts |   4 +-
+ .../region-call-in-expression-keeps-lengths.ts     |   2 +-
+ pipeline/examples/region-call-path-length-kept.ts  |   2 +-
+ .../examples/regional-walk-lacking-head-fact.ts    |   4 +-
+ pipeline/examples/set-spread-stated-footprint.ts   |   4 +-
+ pipeline/examples/stated-argument-path.ts          |   4 +-
+ pipeline/examples/stated-argument-store.ts         |   6 +-
+ pipeline/examples/stated-effect-variable.ts        |   6 +-
+ pipeline/examples/stated-effect-verifier-copy.ts   |   4 +-
+ pipeline/examples/stated-extend-push.ts            |   2 +-
+ pipeline/examples/stated-field-region-key.ts       |   2 +-
+ pipeline/examples/stated-fresh-direct.ts           |   4 +-
+ pipeline/examples/stated-fresh-field-alias.ts      |   6 +-
+ pipeline/examples/stated-fresh-field-escape.ts     |   6 +-
+ pipeline/examples/stated-fresh-field-local.ts      |   4 +-
+ pipeline/examples/stated-fresh-field-nullable.ts   |   4 +-
+ pipeline/examples/stated-fresh-field-throw.ts      |   4 +-
+ pipeline/examples/stated-fresh-field.ts            |   4 +-
+ pipeline/examples/stated-fresh-frame.ts            |   4 +-
+ pipeline/examples/stated-grow-keeps-lengths.ts     |   2 +-
+ pipeline/examples/stated-guard-value-import.ts     |  12 +-
+ pipeline/examples/stated-local-runs.ts             |   2 +-
+ pipeline/examples/stated-region-cell-call.ts       |   4 +-
+ .../examples/stated-region-ensures-value-import.ts |   2 +-
+ pipeline/examples/stated-region-fresh.ts           |   2 +-
+ .../examples/stated-region-grow-keeps-lengths.ts   |   2 +-
+ pipeline/examples/stated-region-lazy.ts            |   2 +-
+ .../stated-region-nullable-apart-assigned.ts       |   2 +-
+ .../stated-region-nullable-apart-undefined.ts      |   2 +-
+ pipeline/examples/stated-region-nullable-apart.ts  |   2 +-
+ pipeline/examples/stated-region-nullable-write.ts  |   2 +-
+ .../examples/stated-region-stable-apart-writes.ts  |   2 +-
+ pipeline/examples/stated-region-steps.ts           |   4 +-
+ pipeline/examples/stated-scalar-field-write.ts     |   2 +-
+ pipeline/examples/stated-slot-collect.ts           |   4 +-
+ pipeline/examples/stated-slot-conditional.ts       |   4 +-
+ pipeline/examples/stated-slot-handler.ts           |   2 +-
+ pipeline/examples/store-apart-through-paths.ts     |   2 +-
+ pipeline/examples/try-catch-never-footprint.ts     |   6 +-
+ pipeline/examples/two-state-effect-relation.ts     |   2 +-
+ pipeline/examples/two-state-either-call.ts         |   2 +-
+ pipeline/examples/two-state-every-call.ts          |   2 +-
+ pipeline/examples/two-state-guarded-call.ts        |   2 +-
+ pipeline/examples/two-state-guarded-start.ts       |   2 +-
+ .../two-state-invariant-after-statement.ts         |   2 +-
+ pipeline/examples/two-state-post-defines.ts        |   2 +-
+ pipeline/examples/type-invariant-guarded-loop.ts   |   4 +-
+ pipeline/examples/typed-tree-text.ts               |   2 +-
+ pipeline/imports-project/callback-pre-lib.ts       |   2 +-
+ pipeline/imports-project/const-arrow.ts            |   6 +-
+ pipeline/imports-project/extended.ts               |   2 +-
+ .../imports-project/false-stated-region-ensures.ts |   4 +-
+ pipeline/imports-project/partial-init-const.ts     |   4 +-
+ pipeline/imports-project/stated-ambient.d.ts       |   2 +-
+ pipeline/imports-project/stated-overload.ts        |   4 +-
+ pipeline/imports-project/stated-region-ensures.ts  |   4 +-
+ pipeline/imports-project/stated.ts                 |   8 +-
+ pipeline/imports-project/two-state.ts              |   2 +-
+ pipeline/imports-project/unverified-later-init.ts  |   4 +-
+ pipeline/verifier-copy-project/resolvable.d.ts     |   4 +-
+ pipeline/verify-source.mts                         |  12 +-
+ tests/installed-cli.mts                            |   6 +-
+ tests/node-runs.mts                                |   2 +-
+ {dev/paper-rules =&gt; tests}/pretext/expected.json   |   0
+ {dev/paper-rules =&gt; tests}/pretext/src/analysis.ts |   0
+ {dev/paper-rules =&gt; tests}/pretext/src/checked.ts  |   8 +-
+ .../pretext/src/gecko-line-breaks.ts               |   0
+ .../pretext/src/generated/engine-break-data.ts     |   0
+ .../src/generated/webkit-generic-families.ts       |   0
+ .../paper-rules =&gt; tests}/pretext/src/graphemes.ts |   0
+ .../pretext/src/han-kerning.ts                     |   0
+ {dev/paper-rules =&gt; tests}/pretext/src/layout.ts   |   6 +-
+ .../pretext/src/line-break.ts                      |  18 +-
+ .../pretext/src/line-breaks.ts                     |   0
+ .../paper-rules =&gt; tests}/pretext/src/line-text.ts |   0
+ .../pretext/src/measurement.ts                     |   2 +-
+ {dev/paper-rules =&gt; tests}/pretext/src/prepare.ts  |   4 +-
+ .../pretext/src/rich-inline.ts                     |  14 +-
+ {dev/paper-rules =&gt; tests}/pretext/tsconfig.json   |   2 +-
+ tests/single-pass-control-inputs.mts               |   8 +-
+ tests/single-pass-controls.mts                     |  82 +-
+ tools/array-prototype.mts                          |   2 +-
+ tools/bound-annotations.mts                        | 158 ++--
+ tools/calculus.mts                                 |  14 +-
+ tools/claim-text.mts                               |  46 +-
+ tools/compiler-api.mts                             |  18 +-
+ tools/declaration-graph.mts                        |  88 +--
+ tools/files.mts                                    |  14 +-
+ tools/fragment-classes.mts                         |  38 +-
+ tools/fragment-expressions.mts                     |  46 +-
+ tools/fragment-guards.mts                          |   2 +-
+ tools/fragment-parse.mts                           |  62 +-
+ tools/fragment-parts.mts                           |  56 +-
+ tools/fragment-statements.mts                      |  92 +--
+ tools/fragment-support.mts                         |  94 +--
+ tools/fragment.mts                                 |   9 +-
+ tools/host-families.mts                            |   2 +-
+ tools/intrinsics.mts                               |  10 +-
+ tools/library-globals.mts                          |   6 +-
+ tools/library-types.mts                            |   2 +-
+ tools/named-record.mts                             |  66 +-
+ tools/resolvable.d.ts                              |  48 +-
+ tools/syntax.mts                                   |  14 +-
+ tools/type-graph.mts                               | 247 +++---
+ tools/type-term.mts                                | 280 +++----
+ tools/written-applications.mts                     |  16 +-</pre></details>
+</article>
+</main></body></html>
