@@ -10,7 +10,7 @@ type Term =
   | { k: "other" };
 export function table(
   type: Term,
-  isMap: (name: string) => Modifies<{}, boolean>,
+  isMap: (name: string) => Effects<{}, boolean>,
 ): number[] {
   if (
     type.k !== "function" ||

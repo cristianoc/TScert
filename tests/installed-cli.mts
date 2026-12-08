@@ -40,7 +40,7 @@ try {
     include: ["*.ts"],
   }));
   writeFileSync(join(cwd, "accepted.ts"),
-    "export function count(xs: readonly number[]): Modifies<{}, number> { return xs.length; }\n");
+    "export function count(xs: readonly number[]): Effects<{}, number> { return xs.length; }\n");
   writeFileSync(join(cwd, "refused.ts"),
     "export function wrong(): number { return 'wrong'; }\n");
 
@@ -155,7 +155,7 @@ try {
     include: ["*.ts"],
   }));
   writeFileSync(join(effectsDir, "effects-accepted.ts"), [
-    "type Visitor<E extends Footprint> = (v: number) => Modifies<E, void>;",
+    "type Visitor<E extends Footprint> = (v: number) => Effects<E, void>;",
     'export function walk<E extends AtMost<{ "xs[*]": "keep"; else: "any" }>>(xs: number[], onItem: Visitor<E>): number {',
     "  let sum = 0;",
     "  for (let i = 0; i < xs.length; i++) {",
@@ -176,7 +176,7 @@ try {
     "",
   ].join("\n"));
   writeFileSync(join(effectsDir, "effects-refused.ts"), [
-    "type Visitor<E extends Footprint> = (v: number) => Modifies<E, void>;",
+    "type Visitor<E extends Footprint> = (v: number) => Effects<E, void>;",
     'export function walk<E extends AtMost<{ "xs[*]": "keep"; else: "any" }>>(xs: number[], onItem: Visitor<E>): number {',
     "  let sum = 0;",
     "  for (let i = 0; i < xs.length; i++) {",

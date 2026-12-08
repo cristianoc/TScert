@@ -9,11 +9,11 @@
 // keeps `i < flags.length` across each call of `scan`.
 type Runs = { /** @stable */ readonly open: number[] };
 
-function note(runs: Runs, c: number): Modifies<{ values: "any"; "runs.open[*]": "any" }, void> {
+function note(runs: Runs, c: number): Effects<{ values: "any"; "runs.open[*]": "any" }, void> {
   runs.open.push(c, 0);
 }
 
-function scan(runs: Runs, text: string): Modifies<{ values: "any"; "runs.open[*]": "any" }, void> {
+function scan(runs: Runs, text: string): Effects<{ values: "any"; "runs.open[*]": "any" }, void> {
   for (let i = 0; i < text.length; i++) note(runs, text.charCodeAt(i));
 }
 

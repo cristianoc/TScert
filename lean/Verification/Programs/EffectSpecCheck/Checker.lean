@@ -48,11 +48,11 @@ structure SpecAt (spec : CallEffects.EffectSpec) {n₀ : Nat} (W₀ : WorldT n�
         ConfinedOrFreshBuffer initial.length W₀ h u
   modClosure : ∀ j ∈ (tbl.at l).modClosure, ConfinedClosure initial.length W₀ (ρ j)
   modGetFn : ∀ p ∈ (tbl.at l).modGetFn, ConfinedGetPair initial.length W₀ (ρ p.1) (ρ p.2)
-  inert : ∀ j ∈ (tbl.at l).inert, fieldsOf (ρ j) = [] ∧ HeapKnowledge.descriptorSpine (ρ j) = none
   purePrefix : (tbl.at l).purePrefix = true → ∀ loc < initial.length, ∀ role,
     roleAt W₀ loc = some role → (role.kind = .field ∨ role.kind = .cell) → h[loc]? = initial[loc]?
   spinesExtendPrefix : (tbl.at l).spinesExtendPrefix = true → ∀ loc < initial.length, isSpineCell initial loc = true → isSpineCell h loc = true
   linkOrInert : ∀ p ∈ (tbl.at l).linkOrInert, ρ p.1 = entry p.2 ∨ (fieldsOf (ρ p.1) = [] ∧ HeapKnowledge.descriptorSpine (ρ p.1) = none)
+  freshFields : ∀ p ∈ (tbl.at l).freshFields, FieldFresh initial.length h (ρ p.1) p.2
 
 /-- World-monotone `owner = none` (`isConfined W = false`) companion to `SpecAt`
 on fresh arrays, fresh objects, fresh array fields, and fresh buffer spines. -/
@@ -187,8 +187,8 @@ def checkStartEntry (tbl : Table) (start : Nat) (ce : ConfinedEntry := {}) : Boo
   st.modLazy.all ce.modLazy.contains &&
   st.modClosure.all ce.modClosure.contains &&
   st.modGetFn.isEmpty &&
-  st.inert.isEmpty &&
   st.linkOrInert.isEmpty &&
+  st.freshFields.isEmpty &&
   st.freshClosures.isEmpty &&
   !st.throwOnly
 
@@ -213,9 +213,9 @@ theorem specAt_start {spec : CallEffects.EffectSpec} {n₀ : Nat} {W₀ : WorldT
   have hce0 := hce.1
   simp only [checkStartEntry, Bool.and_eq_true, List.all_eq_true, beq_iff_eq,
     List.isEmpty_iff, List.contains_iff_mem] at hstart
-  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hlinks, hfs⟩, hfa⟩, hfan⟩, hfo⟩, hfoe⟩, hfaf⟩, hfoa⟩, hfv⟩, hfvc⟩, hof⟩, hofc⟩, hmo⟩, hma⟩, hmv⟩, hmn⟩, hml⟩, hmc⟩, hmg⟩, hin⟩, hli⟩, _⟩, _⟩ := hstart
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hlinks, hfs⟩, hfa⟩, hfan⟩, hfo⟩, hfoe⟩, hfaf⟩, hfoa⟩, hfv⟩, hfvc⟩, hof⟩, hofc⟩, hmo⟩, hma⟩, hmv⟩, hmn⟩, hml⟩, hmc⟩, hmg⟩, hli⟩, hff⟩, _⟩, _⟩ := hstart
   refine ⟨EffectSpec.holds_refl spec (WorldPreds.ofWorld W₀) entry initial, Nat.le_refl _,
-    ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, (fun _ _ _ _ _ _ => rfl), (fun _ _ _ h => h), ?_⟩
+    ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, (fun _ _ _ _ _ _ => rfl), (fun _ _ _ h => h), ?_, ?_⟩
   · intro ⟨j, x, q⟩ hm
     have h1 := hlinks (j, x, q) hm
     simp only at h1
@@ -239,8 +239,8 @@ theorem specAt_start {spec : CallEffects.EffectSpec} {n₀ : Nat} {W₀ : WorldT
   · intro j hm; exact hce0.2.2.2.1 j (hml j hm)
   · intro j hm; exact hce0.2.2.2.2.1 j (hmc j hm)
   · intro p hm; rw [hmg] at hm; cases hm
-  · intro j hm; rw [hin] at hm; cases hm
   · intro p hm; rw [hli] at hm; cases hm
+  · intro p hm; rw [hff] at hm; cases hm
 
 /-- Semantic invariant for tracked fresh-capture local closures (`freshClosures`)
 at label `l`: `(j, idx, optCapSlots)` guarantees `ρ j` is a closure matching
@@ -306,16 +306,18 @@ def SpecNode.shift (sn : SpecNode) : SpecNode :=
     modLazy := sn.modLazy.map (· + 1)
     modClosure := sn.modClosure.map (· + 1)
     modGetFn := sn.modGetFn.map fun (f, r) => (f + 1, r + 1)
-    inert := sn.inert.map (· + 1)
     freshClosures := sn.freshClosures.map fun (j, idx, cs) => (j + 1, idx, cs.map (Option.map (· + 1)))
     purePrefix := sn.purePrefix
     spinesExtendPrefix := sn.spinesExtendPrefix
-    linkOrInert := sn.linkOrInert.map fun (j, x) => (j + 1, x) }
+    linkOrInert := sn.linkOrInert.map fun (j, x) => (j + 1, x)
+    freshFields := sn.freshFields.map fun (j, f) => (j + 1, f) }
 
 /-- Whether destination `dst` is entailed by post-step state `post` (indexed in
-`push v ρ`, slot `0` = result `v`, slot `j + 1` = pre-step slot `j`) along an
-edge with `pushed` and slot mapping `m`. -/
-def edgeOk (spec : CallEffects.EffectSpec) (post : SpecNode) (pushed : Bool) (m : Mapping) (dst : SpecNode) : Bool :=
+`push v ρ`, slot `0` = result `v`, slot `j + 1` = pre-step slot `j`) and
+post-step inertness predicate `isInert` along an edge with `pushed` and slot
+mapping `m`. -/
+def edgeOk (spec : CallEffects.EffectSpec) (post : SpecNode) (isInert : Nat → Bool)
+    (pushed : Bool) (m : Mapping) (dst : SpecNode) : Bool :=
   let srcSlot := fun j =>
     let k := PointClaims.slot m j
     if pushed then k else k + 1
@@ -325,14 +327,14 @@ def edgeOk (spec : CallEffects.EffectSpec) (post : SpecNode) (pushed : Bool) (m 
   dst.freshArrNull.all (fun j =>
     post.freshArrNull.contains (srcSlot j) ||
     post.freshArr.contains (srcSlot j) ||
-    post.inert.contains (srcSlot j)) &&
-  dst.freshObj.all (fun j => post.freshObj.contains (srcSlot j) || post.inert.contains (srcSlot j)) &&
+    isInert (srcSlot j)) &&
+  dst.freshObj.all (fun j => post.freshObj.contains (srcSlot j) || isInert (srcSlot j)) &&
   dst.freshObjExact.all (fun j => post.freshObjExact.contains (srcSlot j)) &&
   dst.freshArrFields.all (fun j => post.freshArrFields.contains (srcSlot j)) &&
   dst.freshObjArr.all (fun j => post.freshObjArr.contains (srcSlot j)) &&
   dst.freshView.all (fun p =>
     post.freshView.contains (srcSlot p.1, p.2) ||
-    (p.2.isEmpty && post.inert.contains (srcSlot p.1))) &&
+    (p.2.isEmpty && isInert (srcSlot p.1))) &&
   dst.freshViewCells.all (fun p => post.freshViewCells.contains (srcSlot p.1, p.2)) &&
   dst.orFresh.all (fun p =>
     post.orFresh.contains (srcSlot p.1, p.2) ||
@@ -346,14 +348,16 @@ def edgeOk (spec : CallEffects.EffectSpec) (post : SpecNode) (pushed : Bool) (m 
   dst.modLazy.all (fun j => post.modLazy.contains (srcSlot j)) &&
   dst.modClosure.all (fun j => post.modClosure.contains (srcSlot j)) &&
   dst.modGetFn.all (fun p => post.modGetFn.contains (srcSlot p.1, srcSlot p.2)) &&
-  dst.inert.all (fun j => post.inert.contains (srcSlot j)) &&
   dst.freshClosures.all (fun p => post.freshClosures.contains (srcSlot p.1, p.2.1, p.2.2.map (Option.map srcSlot))) &&
   (!dst.purePrefix || post.purePrefix) &&
   (!dst.spinesExtendPrefix || post.spinesExtendPrefix) &&
   dst.linkOrInert.all (fun p =>
     post.linkOrInert.contains (srcSlot p.1, p.2) ||
     post.links.contains (srcSlot p.1, p.2, []) ||
-    post.inert.contains (srcSlot p.1))
+    isInert (srcSlot p.1)) &&
+  dst.freshFields.all (fun p =>
+    post.freshFields.contains (srcSlot p.1, p.2) ||
+    isInert (srcSlot p.1))
 
 theorem safe_steps_val {Ξ T : Fam} :
     ∀ {k n : Nat} {W : WorldT n} {h h' : Heap} {t t' : Tm},
@@ -396,9 +400,9 @@ theorem safe_steps_world {Ξ T : Fam} :
       exact ⟨m, hm', U, WExt_trans htr1 hU, hadmU, hokU, htr⟩
 
 theorem specAt_edge {n₀ nU : Nat} {W₀ : WorldT n₀} {U : WorldT nU}
-    {spec : CallEffects.EffectSpec} {tbl : Table} {post : SpecNode}
+    {spec : CallEffects.EffectSpec} {tbl : Table} {post : SpecNode} {isInert : Nat → Bool}
     {pushed : Bool} {m : Mapping} {t : Nat} {entry ρ : Env} {v : Val} {initial h : Heap}
-    (he : edgeOk spec post pushed m (tbl.at t) = true)
+    (he : edgeOk spec post isInert pushed m (tbl.at t) = true)
     (hwf : spec.wf = true) (hok₀ : HeapOk n₀ W₀ initial) (hρ₀ : RootsOk W₀ entry)
     (hroots : RootsOk U (push v ρ))
     (hholds : spec.Holds (WorldPreds.ofWorld W₀) entry initial h) (hlen : initial.length ≤ h.length)
@@ -430,14 +434,15 @@ theorem specAt_edge {n₀ nU : Nat} {W₀ : WorldT n₀} {U : WorldT nU}
           ConfinedOrFreshBuffer initial.length W₀ h u)
     (hmc : ∀ j ∈ post.modClosure, ConfinedClosure initial.length W₀ (push v ρ j))
     (hmg : ∀ p ∈ post.modGetFn, ConfinedGetPair initial.length W₀ (push v ρ p.1) (push v ρ p.2))
-    (hin : ∀ j ∈ post.inert, fieldsOf (push v ρ j) = [] ∧ HeapKnowledge.descriptorSpine (push v ρ j) = none)
+    (hin : ∀ j, isInert j = true → fieldsOf (push v ρ j) = [] ∧ HeapKnowledge.descriptorSpine (push v ρ j) = none)
     (hpp : post.purePrefix = true → ∀ loc < initial.length, ∀ role,
       roleAt W₀ loc = some role → (role.kind = .field ∨ role.kind = .cell) → h[loc]? = initial[loc]?)
     (hsep : post.spinesExtendPrefix = true → ∀ loc < initial.length, isSpineCell initial loc = true → isSpineCell h loc = true)
-    (hli : ∀ p ∈ post.linkOrInert, push v ρ p.1 = entry p.2 ∨ (fieldsOf (push v ρ p.1) = [] ∧ HeapKnowledge.descriptorSpine (push v ρ p.1) = none)) :
+    (hli : ∀ p ∈ post.linkOrInert, push v ρ p.1 = entry p.2 ∨ (fieldsOf (push v ρ p.1) = [] ∧ HeapKnowledge.descriptorSpine (push v ρ p.1) = none))
+    (hff : ∀ p ∈ post.freshFields, FieldFresh initial.length h (push v ρ p.1) p.2) :
     SpecAt spec W₀ tbl entry initial t (mapEnv m (if pushed then push v ρ else ρ)) h := by
   simp only [edgeOk, Bool.and_eq_true, List.all_eq_true, Bool.or_eq_true, List.contains_iff_mem] at he
-  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hl, hs⟩, ha⟩, han⟩, hfoE⟩, hfoeE⟩, hfafE⟩, hfoaE⟩, hfvE⟩, hfvcE⟩, ho⟩, hc⟩, hmoE⟩, hmaE⟩, hmvE⟩, hmnE⟩, hmlE⟩, hmcE⟩, hmgE⟩, hinE⟩, _⟩, hppE⟩, hsepE⟩, hliE⟩ := he
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hl, hs⟩, ha⟩, han⟩, hfoE⟩, hfoeE⟩, hfafE⟩, hfoaE⟩, hfvE⟩, hfvcE⟩, ho⟩, hc⟩, hmoE⟩, hmaE⟩, hmvE⟩, hmnE⟩, hmlE⟩, hmcE⟩, hmgE⟩, _⟩, hppE⟩, hsepE⟩, hliE⟩, hffE⟩ := he
   have hpush : ∀ k, (if pushed then push v ρ else ρ) k = push v ρ (if pushed then k else k + 1) := by
     intro k; cases pushed <;> rfl
   refine ⟨hholds, hlen, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
@@ -483,7 +488,6 @@ theorem specAt_edge {n₀ nU : Nat} {W₀ : WorldT n₀} {U : WorldT nU}
   · intro j hj; simpa [mapEnv, hpush] using hml _ (hmlE j hj)
   · intro j hj; simpa [mapEnv, hpush] using hmc _ (hmcE j hj)
   · intro p hp; simpa [mapEnv, hpush] using hmg _ (hmgE p hp)
-  · intro j hj; simpa [mapEnv, hpush] using hin _ (hinE j hj)
   · intro hdst loc hlt role hrl hk
     rcases hppE with hnf | hp
     · simp [hdst] at hnf
@@ -500,6 +504,11 @@ theorem specAt_edge {n₀ nU : Nat} {W₀ : WorldT n₀} {U : WorldT nU}
       simp only [HeapKnowledge.readPath, Option.some.injEq] at hrp
       exact .inl hrp.symm
     · exact .inr (hin _ h3)
+  · intro p hp
+    simp only [mapEnv, hpush]
+    rcases hffE p hp with h1 | h2
+    · exact hff _ h1
+    · exact fieldFresh_of_fields (hin _ h2).1
 
 /-! ### Step-position slot extraction and rebasing evidence -/
 
@@ -507,6 +516,99 @@ theorem specAt_edge {n₀ nU : Nat} {W₀ : WorldT n₀} {U : WorldT nU}
 def isInertLit : Tm → Bool
   | .nul | .undef | .tru | .fls | .num _ | .str _ | .bigint _ | .sym _ => true
   | _ => false
+
+/-- Whether slot `j` is guaranteed inert (no own fields, no descriptor spine)
+directly from `SinglePass`'s typing context `Γ`, entry-state value facts
+`extraInert`, or step value-set knowledge `stepK.values`. -/
+def isInertSlot {ι : Type} [DecidableEq ι] (G : NormalGraph ι) (Γ : List (Ty ι))
+    (stepK : HeapKnowledge.Knowledge) (extraInert : Nat → Bool := fun _ => false) (j : Nat) : Bool :=
+  j < Γ.length &&
+  ((Γ[j]?.any (LocalConfinement.inertTy G)) ||
+   extraInert j ||
+   stepK.values.any (fun f => f.slot == j && !f.contents.arr && f.contents.obj.isNone))
+
+/-- Whether post-step slot `k` (in `push v ρ`: `0` = result `v`, `j + 1` = pre-step `j`)
+is guaranteed inert from `SinglePass` (`c`, `stepK`, `extraInert`) and `t = node.expression`. -/
+def isInertPost {ι : Type} [DecidableEq ι] (G : NormalGraph ι) (c : PointClaim ι)
+    (stepK : HeapKnowledge.Knowledge) (t : Tm)
+    (extraInert : Nat → Bool := fun _ => false) : Nat → Bool
+  | 0 => LocalConfinement.inertTy G c.type || isInertLit t ||
+         match t with | .var j => isInertSlot G c.context stepK extraInert j | _ => false
+  | j + 1 => isInertSlot G c.context stepK extraInert j
+
+theorem isInertSlot_reassign {ι : Type} [DecidableEq ι] (G : NormalGraph ι) (η : MixedAssignment ι)
+    (Γ : List (Ty ι)) (stepK : HeapKnowledge.Knowledge) (extraInert : Nat → Bool := fun _ => false) :
+    isInertSlot (reassign G η) Γ stepK extraInert = isInertSlot G Γ stepK extraInert := by
+  funext j
+  unfold isInertSlot
+  cases Γ[j]? <;> simp [LocalConfinement.inertTy_reassign]
+
+theorem isInertPost_reassign {ι : Type} [DecidableEq ι] (G : NormalGraph ι) (η : MixedAssignment ι)
+    (c : PointClaim ι) (stepK : HeapKnowledge.Knowledge) (t : Tm)
+    (extraInert : Nat → Bool := fun _ => false) :
+    isInertPost (reassign G η) c stepK t extraInert = isInertPost G c stepK t extraInert := by
+  funext k
+  cases k with
+  | zero => simp only [isInertPost, LocalConfinement.inertTy_reassign, isInertSlot_reassign]
+  | succ j => simp only [isInertPost, isInertSlot_reassign]
+
+theorem valueSet_inert_sound {V : ValueSets.ValueSet} {v : Val}
+    (harr : V.arr = false) (hobj : V.obj = none) (hmem : V.mem v = true) :
+    fieldsOf v = [] ∧ HeapKnowledge.descriptorSpine v = none := by
+  cases v <;> simp [ValueSets.ValueSet.mem, ValueSets.Obj.mem, harr, hobj] at hmem ⊢ <;> exact ⟨rfl, rfl⟩
+
+theorem isInertSlot_sound {ι : Type} [DecidableEq ι] {G : NormalGraph ι}
+    {Γ : List (Ty ι)} {stepK : HeapKnowledge.Knowledge} {extraInert : Nat → Bool}
+    {ε : HeapKnowledge.EntryState}
+    {ρ : Env} {n : Nat} {W : WorldT n} {h : Heap}
+    (he : EnvOk G Γ ρ n W) (hkS : HeapKnowledge.Holds stepK ε ρ h)
+    (hextra : ∀ j, j < Γ.length → extraInert j = true →
+      fieldsOf (ρ j) = [] ∧ HeapKnowledge.descriptorSpine (ρ j) = none) :
+    ∀ j, isInertSlot G Γ stepK extraInert j = true →
+      fieldsOf (ρ j) = [] ∧ HeapKnowledge.descriptorSpine (ρ j) = none := by
+  intro j hj
+  simp only [isInertSlot, Bool.and_eq_true, decide_eq_true_eq, Bool.or_eq_true] at hj
+  obtain ⟨hlt, (hty | hex) | hvs⟩ := hj
+  · rw [List.getElem?_eq_getElem hlt] at hty
+    simp only [Option.any_some] at hty
+    exact inert_fields_view (LocalConfinement.inertTy_sound hty (he.2 j Γ[j] (List.getElem?_eq_getElem hlt)))
+  · exact hextra j hlt hex
+  · obtain ⟨f, hfm, hpred⟩ := List.any_eq_true.mp hvs
+    simp only [Bool.and_eq_true, beq_iff_eq, Bool.not_eq_true', Option.isNone_iff_eq_none] at hpred
+    obtain ⟨⟨rfl, harr⟩, hobj⟩ := hpred
+    exact valueSet_inert_sound harr hobj (hkS.2.1 f hfm)
+
+theorem isInertPost_sound {ι : Type} [DecidableEq ι] {G : NormalGraph ι}
+    {c : PointClaim ι} {stepK : HeapKnowledge.Knowledge} {extraInert : Nat → Bool} {t : Tm}
+    {ρ : Env} {h h' : Heap} {v : Val} {k : Nat}
+    (hin : ∀ j, isInertSlot G c.context stepK extraInert j = true →
+      fieldsOf (ρ j) = [] ∧ HeapKnowledge.descriptorSpine (ρ j) = none)
+    (hval_lt : ∀ i, i < c.context.length → isVal (ρ i) = true)
+    (hT_v : LocalConfinement.inertTy G c.type = true →
+      fieldsOf v = [] ∧ HeapKnowledge.descriptorSpine v = none)
+    (hsteps : Steps k h (instantiate 0 ρ t) h' v) :
+    ∀ j, isInertPost G c stepK t extraInert j = true →
+      fieldsOf (push v ρ j) = [] ∧ HeapKnowledge.descriptorSpine (push v ρ j) = none := by
+  intro j hj
+  cases j with
+  | succ j₀ => exact hin j₀ hj
+  | zero =>
+    simp only [isInertPost, Bool.or_eq_true] at hj
+    rcases hj with (hty | hlit) | hvar
+    · exact hT_v hty
+    · cases t <;> simp only [isInertLit, reduceCtorEq] at hlit <;>
+        (cases hsteps with
+        | refl => exact ⟨rfl, rfl⟩
+        | next st _ => exact absurd st (value_no_step rfl))
+    · cases t with
+      | var j₀ =>
+        simp only [instantiate, Nat.not_lt_zero, ↓reduceIte, Nat.sub_zero] at hsteps
+        have hlt : j₀ < c.context.length := by
+          simp only [isInertSlot, Bool.and_eq_true, decide_eq_true_eq] at hvar; exact hvar.1
+        cases hsteps with
+        | refl => exact hin j₀ hvar
+        | next st _ => exact absurd st (value_no_step (hval_lt j₀ hlt))
+      | _ => cases hvar
 
 /-- Slot holding call position `p` in an `.invoke` or `.construct` term (matching
 `CallEffects.callEnv`: `0` = receiver, `i + 1` = `i`-th actual). -/
@@ -755,13 +857,18 @@ def specStableEntry (spec : CallEffects.EffectSpec) (pub : Option (List Nat)) (i
     rspDflt == .keep && specStablePath spec pub inWidth purePref x p && specSpinesGrowFor spec pub inWidth x
   | r => specKeepsEntry spec r
 
+/-- Whether `q` is a single-segment path `[f]` tracked in `pre.freshFields` for slot `s`. -/
+def hasFreshFieldPath (pre : SpecNode) (s : Nat) : List String → Bool
+  | [f] => pre.freshFields.contains (s, f)
+  | _ => false
+
 /-- Rewrite an `EffectSpec` entry rooted at an inert, fresh-array, fresh-view,
 or module-confined caller slot (mapped through `slotOf`) before renaming to entry slots. -/
 def rewriteSpecEntry (dflt : Change) (pre : SpecNode) (slotOf : Nat → Option Nat)
     (isInertPos : Nat → Bool := fun _ => false) :
     EffectRegion × Change → Option (EffectRegion × Change)
   | (.base r, δ) =>
-    if (ModuleOwnership.rootOf r).any (fun p => isInertPos p || (slotOf p).any pre.inert.contains) then none
+    if (ModuleOwnership.rootOf r).any isInertPos then none
     else match r with
     | .spine p q =>
       if (slotOf p).any (fun s => pre.freshView.contains (s, q) ||
@@ -771,7 +878,7 @@ def rewriteSpecEntry (dflt : Change) (pre : SpecNode) (slotOf : Nat → Option N
         some (.modState, δ)
       else some (.base (.spine p q), δ)
     | .viewBuffer p q =>
-      if isInertPos p || (slotOf p).any (fun s => pre.inert.contains s || pre.freshView.contains (s, q)) then none
+      if isInertPos p || (slotOf p).any (fun s => pre.freshView.contains (s, q)) then none
       else if q.isEmpty && dflt.le δ && (slotOf p).any pre.modOwnedView.contains then some (.modState, δ)
       else some (.base (.viewBuffer p q), δ)
     | .cells p =>
@@ -790,7 +897,7 @@ def rewriteSpecEntry (dflt : Change) (pre : SpecNode) (slotOf : Nat → Option N
       else if dflt.le δ && (slotOf p).any pre.modOwned.contains then some (.modState, δ)
       else some (.base r, δ)
     | .path p q k =>
-      if k == arraySpineKey && (slotOf p).any (fun s => pre.freshView.contains (s, q)) then none
+      if k == arraySpineKey && (slotOf p).any (fun s => pre.freshView.contains (s, q) || hasFreshFieldPath pre s q) then none
       else if q.isEmpty && ((slotOf p).any pre.freshObj.contains ||
           (k == arraySpineKey && (slotOf p).any (fun s => pre.freshArr.contains s || pre.freshArrNull.contains s))) then none
       else if q.isEmpty && dflt.le δ && (slotOf p).any pre.modOwned.contains then some (.modState, δ)
@@ -801,7 +908,7 @@ def rewriteSpecEntry (dflt : Change) (pre : SpecNode) (slotOf : Nat → Option N
       else some (.base r, δ)
     | _ => some (.base r, δ)
   | (.reach p acc, δ) =>
-    if isInertPos p || (slotOf p).any pre.inert.contains then none
+    if isInertPos p then none
     else some (.reach p acc, δ)
   | e => some e
 
@@ -809,12 +916,12 @@ def rewriteSpecWith (pre : SpecNode) (slotOf : Nat → Option Nat) (csp : CallEf
     (isInertPos : Nat → Bool := fun _ => false) : CallEffects.EffectSpec :=
   ⟨csp.entries.filterMap (rewriteSpecEntry csp.dflt pre slotOf isInertPos), csp.dflt⟩
 
-def rewriteCalleeEntry (dflt : Change) (pre : SpecNode) (t : Tm) :
+def rewriteCalleeEntry (dflt : Change) (pre : SpecNode) (isInert : Nat → Bool) (t : Tm) :
     EffectRegion × Change → Option (EffectRegion × Change) :=
-  rewriteSpecEntry dflt pre (callPosSlot t) (callPosInertLit t)
+  rewriteSpecEntry dflt pre (callPosSlot t) (fun p => callPosInertLit t p || (callPosSlot t p).any isInert)
 
-def rewriteCalleeSpec (pre : SpecNode) (t : Tm) (csp : CallEffects.EffectSpec) : CallEffects.EffectSpec :=
-  rewriteSpecWith pre (callPosSlot t) csp (callPosInertLit t)
+def rewriteCalleeSpec (pre : SpecNode) (isInert : Nat → Bool) (t : Tm) (csp : CallEffects.EffectSpec) : CallEffects.EffectSpec :=
+  rewriteSpecWith pre (callPosSlot t) csp (fun p => callPosInertLit t p || (callPosSlot t p).any isInert)
 
 /-- Whether `spec` allows modifying all typed-array view spines (`.cls .views`) at change `δ`. -/
 def specAllowsViews (spec : CallEffects.EffectSpec) (δ : Change) : Bool :=
@@ -845,10 +952,10 @@ def widenNonSpineSpec (allowAllFields allowFields allowViews : Change → Bool) 
 /-- Check if an externally verified caller-slot `EffectSpec` `csp` (e.g. a
 polymorphic call instantiation's `resultSpec`) fits `spec` (when `!needExc`). -/
 def extraFitsSpec (spec : CallEffects.EffectSpec) (pub : Option (List Nat)) (inWidth : Nat)
-    (needExc : Bool) (pre : SpecNode) (csp : CallEffects.EffectSpec) : Bool :=
+    (needExc : Bool) (pre : SpecNode) (isInert : Nat → Bool) (csp : CallEffects.EffectSpec) : Bool :=
   let allowAllF : Change → Bool := fun δ =>
     pre.spinesExtendPrefix && spec.entries.any fun e => e.1 == .base .allFields && δ.le e.2
-  let rw := widenNonSpineSpec allowAllF (specAllowsFields spec) (specAllowsViews spec) (rewriteSpecWith pre some csp)
+  let rw := widenNonSpineSpec allowAllF (specAllowsFields spec) (specAllowsViews spec) (rewriteSpecWith pre some csp isInert)
   let sub := if csp.dflt == .keep then slotSubOrInert pre some else slotSub pre some
   let rsp := rw.renameM sub
   !needExc && csp.wf && spec.wf && rsp.wf && specCoversHeap rsp spec &&
@@ -858,13 +965,13 @@ def extraFitsSpec (spec : CallEffects.EffectSpec) (pub : Option (List Nat)) (inW
 `eff` satisfies `spec` (via `eff.spec` or `stepFrameFitsSpecMod`),
 and on throw when `onThrow`. -/
 def callFitsSpec (spec : CallEffects.EffectSpec) (pub : Option (List Nat)) (inWidth : Nat)
-    (onThrow : Bool) (pre : SpecNode) (t : Tm) (eff : CallEffects.Effect) : Bool :=
+    (onThrow : Bool) (pre : SpecNode) (isInert : Nat → Bool) (t : Tm) (eff : CallEffects.Effect) : Bool :=
   let ev := mkRebaseEv spec pub inWidth pre (callPosSlot t)
   let specMatch := match eff.spec with
     | some csp =>
       let allowAllF : Change → Bool := fun δ =>
         pre.spinesExtendPrefix && spec.entries.any fun e => e.1 == .base .allFields && δ.le e.2
-      let rw := widenNonSpineSpec allowAllF (specAllowsFields spec) (specAllowsViews spec) (rewriteCalleeSpec pre t csp)
+      let rw := widenNonSpineSpec allowAllF (specAllowsFields spec) (specAllowsViews spec) (rewriteCalleeSpec pre isInert t csp)
       let rsp := if csp.dflt == .keep then
           rebaseSpecPath (calleePathSub spec pub inWidth pre t) rw
         else
@@ -914,6 +1021,21 @@ def extractFreshObjPaths (width : Nat) (prePairs : List (Nat × List String))
       | _, _ => []
   else []
 
+/-- Extract fresh-array / inert field names `(0, f)` for an object allocation
+`.makeAt .absent ks es` whose keys are duplicate-free and arguments are pure values. -/
+def extractFreshFields (width : Nat) (pre : SpecNode) (isInert : Nat → Bool)
+    (ks : List PropKey) (es : List Tm) : List (Nat × String) :=
+  if ks.length == es.length && noDupKeys ks && es.all (isPureValArg width) then
+    (ks.zip es).filterMap fun (k, e) =>
+      match k with
+      | .str f =>
+        if isInertLit e || (match e with
+          | .var u => u < width && (pre.freshArr.contains u || pre.freshArrNull.contains u || isInert u)
+          | _ => false)
+        then some (0, f) else none
+      | _ => none
+  else []
+
 /-- Whether a pure-value argument term `a` has known type `A` in `(G, ctx)`. -/
 def argMatchesTy {ι : Type} [DecidableEq ι] (G : NormalGraph ι) (ctx : List (Ty ι)) : Tm → Ty ι → Bool
   | .var u, A => match ctx[u]? with | some B => B == A | none => false
@@ -921,11 +1043,11 @@ def argMatchesTy {ι : Type} [DecidableEq ι] (G : NormalGraph ι) (ctx : List (
   | _, _ => false
 
 /-- Find a matching verified `(idx, optCapSlots)` for `.makeAt (.graph ...) ns inits`
-whose mutated captures (`mutatedCapIndices`) are all in `pre.freshObj` or `pre.inert`.
+whose mutated captures (`mutatedCapIndices`) are all in `pre.freshObj` or `isInert`.
 Captures that are entry-linked at their capture type or inert are recorded as
 `none` so they survive frame compaction when dropped from outer statements. -/
 def matchFreshCode {ι : Type} [DecidableEq ι] (G : NormalGraph ι) (inTys ctx : List (Ty ι))
-    (pre : SpecNode) (fcs : List (CodeEntry ι)) : Tm → Option (Nat × List (Option Nat))
+    (pre : SpecNode) (isInert : Nat → Bool) (fcs : List (CodeEntry ι)) : Tm → Option (Nat × List (Option Nat))
   | .makeAt (.graph ar E K st caps .call false _) _ _ =>
     let width := ctx.length
     match caps.mapM (fun ct => match ct with
@@ -938,7 +1060,7 @@ def matchFreshCode {ι : Type} [DecidableEq ι] (G : NormalGraph ι) (inTys ctx 
            ce.start == st && capSlots.length == ce.captures.length &&
            (mutatedCapIndices ce.arity ce.exprs ce.conts ce.start ce.captures.length).all
              (fun ci => match capSlots[ci]? with
-               | some u => pre.freshObj.contains u || pre.inert.contains u
+               | some u => pre.freshObj.contains u || isInert u
                | none => false)
         then
           let optSlots := (capSlots.zip ce.captures).map fun (u, capTy) =>
@@ -974,17 +1096,17 @@ def matchFreshClosureCall {ι : Type} [DecidableEq ι] (G : NormalGraph ι) (ctx
         else none
   | _ => none
 
-/-- Whether `e` is a value argument (variable in `freshObj ∪ inert` or inert literal)
+/-- Whether `e` is a value argument (variable in `freshObj ∪ isInert` or inert literal)
 whose runtime value satisfies `FreshObjOrInert`. -/
-def isFreshObjArg (width : Nat) (freshObj inert : List Nat) : Tm → Bool
-  | .var j => j < width && (freshObj.contains j || inert.contains j)
+def isFreshObjArg (width : Nat) (freshObj : List Nat) (isInert : Nat → Bool) : Tm → Bool
+  | .var j => j < width && (freshObj.contains j || isInert j)
   | t => isInertLit t
 
 /-- Whether `t` is a fresh array-literal allocation whose elements all satisfy `isFreshObjArg`. -/
-def isFreshObjArrLitTerm (width : Nat) (freshObj inert : List Nat) : Tm → Bool
+def isFreshObjArrLitTerm (width : Nat) (freshObj : List Nat) (isInert : Nat → Bool) : Tm → Bool
   | .letE (.arrLit args) (.makeAt .absent [k1, k2] [.var 0, .var pi]) =>
       k1 == arraySpineKey && k2 == CallArguments.protoField && 0 < pi && pi - 1 < width &&
-      args.all (isFreshObjArg width freshObj inert)
+      args.all (isFreshObjArg width freshObj isInert)
   | _ => false
 
 /-- Whether `t` reads an element from a tracked `freshObjArr` slot (`arr[idx]`). -/
@@ -993,11 +1115,11 @@ def isFreshObjElemRead (width : Nat) (freshObjArr : List Nat) : Tm → Bool
   | _ => false
 
 /-- Whether an invocation `t` with effect `eff` is a pure array-append (`push`)
-whose pushed arguments are all `freshObj ∪ inert` (preserving `FreshObjArrAt`). -/
-def isFreshObjAppendCall (width : Nat) (pre : SpecNode) (t : Tm) (eff : CallEffects.Effect) : Bool :=
+whose pushed arguments are all `freshObj ∪ isInert` (preserving `FreshObjArrAt`). -/
+def isFreshObjAppendCall (width : Nat) (freshObj : List Nat) (isInert : Nat → Bool) (t : Tm) (eff : CallEffects.Effect) : Bool :=
   PromiseCalls.statesExtension eff && PromiseCalls.statesAppend eff &&
   match t with
-  | .invoke _ _ args => args.all (isFreshObjArg width pre.freshObj pre.inert)
+  | .invoke _ _ args => args.all (isFreshObjArg width freshObj isInert)
   | _ => false
 
 /-- Whether a call `t` with effect `eff` states an element-read postcondition
@@ -1035,11 +1157,11 @@ def copyReceiverToResult (r : Nat) (post : SpecNode) : SpecNode :=
     modLazy := (if post.modLazy.contains src then [0] else []) ++ post.modLazy
     modClosure := (if post.modClosure.contains src then [0] else []) ++ post.modClosure
     modGetFn := ((post.modGetFn.filter (·.1 == src)).map fun (_, recSlot) => (0, recSlot)) ++ post.modGetFn
-    inert := (if post.inert.contains src then [0] else []) ++ post.inert
     freshClosures := ((post.freshClosures.filter (·.1 == src)).map fun (_, idx, cs) => (0, idx, cs)) ++ post.freshClosures
     purePrefix := post.purePrefix
     spinesExtendPrefix := post.spinesExtendPrefix
-    linkOrInert := ((post.linkOrInert.filter (·.1 == src)).map fun (_, x) => (0, x)) ++ post.linkOrInert }
+    linkOrInert := ((post.linkOrInert.filter (·.1 == src)).map fun (_, x) => (0, x)) ++ post.linkOrInert
+    freshFields := ((post.freshFields.filter (·.1 == src)).map fun (_, f) => (0, f)) ++ post.freshFields }
 
 /-- Compute the post-step `SpecNode` (indexed in `push v ρ`, slot `0` = result `v`)
 and whether the step's effect fits `spec` (and `onThrow`). Returns `none` if
@@ -1052,11 +1174,14 @@ def stepCheck (G : NormalGraph ι) (images : InstanceImageCheck G) (codes : Code
     (ce : ConfinedEntry := {}) (owned : List Nat := [])
     (freshCodes : List (CodeEntry ι) := [])
     (inTys : List (Ty ι) := [])
-    (usePlainFresh : Bool := false) : Option SpecNode :=
+    (usePlainFresh : Bool := false)
+    (extraInert : Nat → Bool := fun _ => false) : Option SpecNode :=
   let width := c.context.length
   let sh := pre.shift
   let t := node.expression
-  let resInert : List Nat := if LocalConfinement.inertTy G c.type then [0] else []
+  let isInert := isInertSlot G c.context stepK extraInert
+  let keptFF : List (Nat × String) :=
+    (pre.freshFields.filter fun p => HeapExpressionRules.stableFirst G c.context p.1 p.2 || ArgumentRegionFresh.nullishSlot G c.context p.1).map fun (j, f) => (j + 1, f)
   -- 1. Pure / allocating expression (`Purity.inspectTerm`): leaves all old locations unchanged.
   if Purity.inspectTerm t && ProgramCertificates.checkScope width t then
     let outLinks : List (Nat × Nat × List String) := match t with
@@ -1066,7 +1191,9 @@ def stepCheck (G : NormalGraph ι) (images : InstanceImageCheck G) (codes : Code
         | some A =>
           if G.plainTy A && HeapExpressionRules.fieldOperand (expand G A) (.str f) then
             (pre.links.filter fun (j', x, q) =>
-              j' == j && ((pre.purePrefix && PropKey.str f != arraySpineKey) || specKeepsBaseRegion spec pub inWidth (.path x q (.str f)))).map
+              j' == j && ((pre.purePrefix && PropKey.str f != arraySpineKey) ||
+                specKeepsBaseRegion spec pub inWidth (.path x q (.str f)) ||
+                HeapExpressionRules.stableFirst G c.context j f)).map
               fun (_, x, q) => (0, x, q ++ [f])
           else []
         | none => []
@@ -1102,12 +1229,12 @@ def stepCheck (G : NormalGraph ι) (images : InstanceImageCheck G) (codes : Code
       | .var j => if pre.freshArrFields.contains j then [0] else []
       | .makeAt .absent _ es =>
         if es.all (fun e => isInertLit e || match e with
-          | .var u => u < width && (pre.freshArr.contains u || pre.freshArrNull.contains u || pre.inert.contains u)
+          | .var u => u < width && (pre.freshArr.contains u || pre.freshArrNull.contains u || isInert u)
           | _ => false) then [0] else []
       | _ => []
     let outFreshObjArr : List Nat := match t with
       | .var j => if pre.freshObjArr.contains j then [0] else []
-      | _ => if isFreshObjArrLitTerm width pre.freshObj pre.inert t then [0] else []
+      | _ => if isFreshObjArrLitTerm width pre.freshObj isInert t then [0] else []
     let outFreshView : List (Nat × List String) := match t with
       | .var j => (pre.freshView.filter (·.1 == j)).map fun (_, q) => (0, q)
       | .makeAt .absent ks es => extractFreshObjPaths width pre.freshView ks es
@@ -1179,16 +1306,17 @@ def stepCheck (G : NormalGraph ι) (images : InstanceImageCheck G) (codes : Code
       | .letE (.readAt k (.var r)) (.makeAt (.bound (.var 0) (.var r') []) [] []) =>
         if k == .str "get" && r' == r + 1 && r < width && pre.modNested.contains r then [(0, r + 1)] else []
       | _ => []
-    let outInert : List Nat := match t with
-      | .var j => if pre.inert.contains j then [0] else resInert
-      | _ => if isInertLit t then [0] else resInert
     let outFreshClosures : List (Nat × Nat × List (Option Nat)) := match t with
       | .var j => (pre.freshClosures.filter (·.1 == j)).map fun (_, idx, cs) => (0, idx, cs.map (Option.map (· + 1)))
-      | _ => match matchFreshCode G inTys c.context pre freshCodes t with
+      | _ => match matchFreshCode G inTys c.context pre isInert freshCodes t with
         | some (idx, cs) => [(0, idx, cs.map (Option.map (· + 1)))]
         | none => []
     let outLinkOrInert : List (Nat × Nat) := match t with
       | .var j => (pre.linkOrInert.filter (·.1 == j)).map fun (_, x) => (0, x)
+      | _ => []
+    let outFreshFields : List (Nat × String) := match t with
+      | .var j => (pre.freshFields.filter (·.1 == j)).map fun (_, f) => (0, f)
+      | .makeAt .absent ks es => extractFreshFields width pre isInert ks es
       | _ => []
     some {
       links := outLinks ++ sh.links
@@ -1210,11 +1338,11 @@ def stepCheck (G : NormalGraph ι) (images : InstanceImageCheck G) (codes : Code
       modLazy := outModLazy ++ sh.modLazy
       modClosure := outModClosure ++ sh.modClosure
       modGetFn := outModGetFn ++ sh.modGetFn
-      inert := outInert ++ sh.inert
       freshClosures := outFreshClosures ++ sh.freshClosures
       purePrefix := pre.purePrefix
       spinesExtendPrefix := pre.spinesExtendPrefix
       linkOrInert := outLinkOrInert ++ sh.linkOrInert
+      freshFields := outFreshFields ++ sh.freshFields
     }
   -- 1b. Pure throw (`throw e` where `e` is pure/allocating): never returns normally,
   -- preserves all old locations on throw.
@@ -1241,26 +1369,32 @@ def stepCheck (G : NormalGraph ι) (images : InstanceImageCheck G) (codes : Code
       modLazy := []
       modClosure := sh.modClosure
       modGetFn := sh.modGetFn
-      inert := sh.inert
       freshClosures := sh.freshClosures
       spinesExtendPrefix := pre.spinesExtendPrefix
       linkOrInert := sh.linkOrInert
+      freshFields := keptFF
     }
   -- 3. Dense in-bounds array element write (`ExpressionEffects.denseWriteSlot`).
   else if let some i := ExpressionEffects.denseWriteSlot G c.context stepK t then
     let frame := ExpressionEffects.elemWriteFrame i .keep
     let ev := mkRebaseEv spec pub inWidth pre some
     if stepFrameFitsSpecMod spec ev some pre frame then
-      some { sh with freshObjArr := [], purePrefix := false }
+      some { sh with freshObjArr := [], purePrefix := false, freshFields := keptFF }
     else none
   -- 4. Direct field write (`ExpressionEffects.fieldWriteStep`).
   else if let some (i, f) := ExpressionEffects.fieldWriteStep G c.context t then
-    let frame := ExpressionEffects.fieldWriteFrame i f
+    let frame : Footprints.Footprint :=
+      if ExpressionEffects.scalarWrite G c.context t then [(.field i f, .scalar)]
+      else ExpressionEffects.fieldWriteFrame i f
     let ev := mkRebaseEv spec pub inWidth pre some
     if stepFrameFitsSpecMod spec ev some pre frame then
       let extOk := stepSpinesExtend frame
       let keepsC := extOk && stepKeepsCellKey frame
       let keepsF := stepKeepsFields frame
+      let keepsFAF := extOk && (keepsF || match t with
+        | .writeAt _ (.var _) (.var u) => u < width && (pre.freshArr.contains u || pre.freshArrNull.contains u || isInert u)
+        | .writeAt _ (.var _) rhs => isInertLit rhs
+        | _ => false)
       let keepsLazy := keepsC || (extOk && match t with
         | .writeAt k (.var _) (.var u) => k == cellKey && u < width && pre.modOwnedArr.contains u && pre.modOwnedView.contains u
         | _ => false)
@@ -1271,7 +1405,7 @@ def stepCheck (G : NormalGraph ι) (images : InstanceImageCheck G) (codes : Code
         freshArrNull := if extOk then sh.freshArrNull else []
         freshObj := sh.freshObj
         freshObjExact := sh.freshObjExact
-        freshArrFields := if extOk && keepsF then sh.freshArrFields else []
+        freshArrFields := if keepsFAF then sh.freshArrFields else []
         freshObjArr := if extOk then sh.freshObjArr else []
         freshView := if keepsF then sh.freshView else sh.freshView.filter (·.2.isEmpty)
         freshViewCells := if extOk then (if keepsF then sh.freshViewCells else sh.freshViewCells.filter (·.2.isEmpty)) else []
@@ -1284,10 +1418,10 @@ def stepCheck (G : NormalGraph ι) (images : InstanceImageCheck G) (codes : Code
         modLazy := if keepsLazy then sh.modLazy else []
         modClosure := sh.modClosure
         modGetFn := sh.modGetFn
-        inert := sh.inert
         freshClosures := sh.freshClosures
         spinesExtendPrefix := pre.spinesExtendPrefix && extOk
         linkOrInert := sh.linkOrInert
+        freshFields := keptFF
       }
     else none
   -- 5. General element write (`ExpressionEffects.elemWriteStep`).
@@ -1318,10 +1452,10 @@ def stepCheck (G : NormalGraph ι) (images : InstanceImageCheck G) (codes : Code
         modLazy := if withinOk then sh.modLazy else []
         modClosure := sh.modClosure
         modGetFn := sh.modGetFn
-        inert := sh.inert
         freshClosures := sh.freshClosures
         spinesExtendPrefix := pre.spinesExtendPrefix && extOk
         linkOrInert := sh.linkOrInert
+        freshFields := keptFF
       }
     else none
   -- 5b. Direct call to a `ConfinedClosure` factory (e.g. `lazyRegExp`).
@@ -1346,9 +1480,9 @@ def stepCheck (G : NormalGraph ι) (images : InstanceImageCheck G) (codes : Code
       modLazy := []
       modClosure := sh.modClosure
       modGetFn := sh.modGetFn
-      inert := resInert ++ sh.inert
       freshClosures := sh.freshClosures
       linkOrInert := sh.linkOrInert
+      freshFields := keptFF
     }
   -- 5c. Direct call to a verified fresh-capture local closure (e.g. `varint()`).
   else if (matchFreshClosureCall G c.context onThrow pre freshCodes t).isSome then
@@ -1371,11 +1505,11 @@ def stepCheck (G : NormalGraph ι) (images : InstanceImageCheck G) (codes : Code
       modLazy := []
       modClosure := sh.modClosure
       modGetFn := sh.modGetFn
-      inert := resInert ++ sh.inert
       freshClosures := sh.freshClosures
       purePrefix := pre.purePrefix
       spinesExtendPrefix := pre.spinesExtendPrefix
       linkOrInert := sh.linkOrInert
+      freshFields := keptFF
     }
   -- 6. Call with checked derivation `deriv`.
   else match deriv with
@@ -1384,7 +1518,7 @@ def stepCheck (G : NormalGraph ι) (images : InstanceImageCheck G) (codes : Code
        ExpressionEffects.selectedOperands d && (ProgramCertificates.claim d).type == c.type then
       match ExpressionEffects.selectedEffect d with
       | some eff =>
-        if callFitsSpec spec pub inWidth onThrow pre t eff then
+        if callFitsSpec spec pub inWidth onThrow pre isInert t eff then
           let extOk := stepSpinesExtend eff.schema.normal.frame || eff.spec.any specStepSpinesExtend
           let withinOk := stepSpinesWithin eff.schema.normal.frame eff.schema.normal.ensures || eff.spec.any specStepSpinesWithin
           let keepNonConf := usePlainFresh && eff.spec.any specStepSpinesKeepNonConfined
@@ -1394,7 +1528,7 @@ def stepCheck (G : NormalGraph ι) (images : InstanceImageCheck G) (codes : Code
           let keepsF := stepKeepsFields eff.schema.normal.frame || eff.spec.any specStepKeepsFields
           let keepsOwnF := stepKeepsOwnFields eff.schema.normal.frame || eff.spec.any specStepKeepsOwnFields
           let keepsAll := eff.schema.normal.frame.all (·.2 == .keep) || eff.spec.any specStepKeepsAll
-          let keepsObjArr := keepsAll || isFreshObjAppendCall width pre t eff
+          let keepsObjArr := keepsAll || isFreshObjAppendCall width pre.freshObj isInert t eff
           let isFreshView := eff.poly.isNone && eff.schema.normal.freshBufferResult
           let outFA := if eff.poly.isNone && eff.schema.normal.freshRegionResult then [0] else []
           let outFOExact := if eff.poly.isNone && eff.schema.normal.freshObjectResult then [0] else []
@@ -1409,7 +1543,7 @@ def stepCheck (G : NormalGraph ι) (images : InstanceImageCheck G) (codes : Code
           let outMA := if isFreshView && eff.schema.normal.freshObjectResult then [0] else []
           let outMV := if isFreshView then [0] else []
           let keptOFC := if withinOk then
-              if keepsCK then sh.orFreshCell
+              if (stepKeepsCellKey eff.schema.normal.frame || eff.spec.any specStepKeepsCellKey) then sh.orFreshCell
               else (pre.orFreshCell.filter fun p => owned.contains p.1).map fun (j, x, q) => (j + 1, x, q)
             else []
           let keptMA := if withinOk then sh.modOwnedArr
@@ -1421,7 +1555,7 @@ def stepCheck (G : NormalGraph ι) (images : InstanceImageCheck G) (codes : Code
             freshArrNull := if withinNonConf then sh.freshArrNull else []
             freshObj := outFO ++ sh.freshObj
             freshObjExact := outFOExact ++ sh.freshObjExact
-            freshArrFields := outFAF ++ (if withinOk && keepsF then sh.freshArrFields else [])
+            freshArrFields := outFAF ++ (if withinOk && keepsOwnF then sh.freshArrFields else [])
             freshObjArr := if keepsObjArr then sh.freshObjArr else []
             freshView := outFV ++ (if keepsF then sh.freshView else sh.freshView.filter (·.2.isEmpty))
             freshViewCells := outFVC ++ (if withinOk then (if keepsF then sh.freshViewCells else sh.freshViewCells.filter (·.2.isEmpty))
@@ -1435,11 +1569,11 @@ def stepCheck (G : NormalGraph ι) (images : InstanceImageCheck G) (codes : Code
             modLazy := if keepsLazy then sh.modLazy else []
             modClosure := sh.modClosure
             modGetFn := sh.modGetFn
-            inert := resInert ++ sh.inert
             freshClosures := sh.freshClosures
             purePrefix := pre.purePrefix && keepsOwnF
             spinesExtendPrefix := pre.spinesExtendPrefix && extOk
             linkOrInert := sh.linkOrInert
+            freshFields := keptFF
           }
           let post := if eff.schema.normal.returnsReceiver then
               match callPosSlot t 0 with
@@ -1468,7 +1602,8 @@ def checkNode (G : NormalGraph ι) (images : InstanceImageCheck G) (codes : Code
     (ce : ConfinedEntry := {}) (owned : List Nat := [])
     (freshCodes : List (CodeEntry ι) := []) (useThrowOnly : Bool := false)
     (inTys : List (Ty ι) := [])
-    (freshObj : Bool := false) (freshArrFields : Bool := false) : Bool :=
+    (freshObj : Bool := false) (freshArrFields : Bool := false)
+    (extraInert : Nat → Bool := fun _ => false) : Bool :=
   let pre := tbl.at l
   if useThrowOnly && !onThrow && pre.throwOnly then
     (match node.expression with
@@ -1481,6 +1616,9 @@ def checkNode (G : NormalGraph ι) (images : InstanceImageCheck G) (codes : Code
   let handDead := useThrowOnly && !onThrow && match node.handler with
     | some t => (tbl.at t.label).throwOnly
     | none => false
+  let isInert := isInertSlot G c.context stepK extraInert
+  let keptFF : List (Nat × String) :=
+    (pre.freshFields.filter fun p => HeapExpressionRules.stableFirst G c.context p.1 p.2 || ArgumentRegionFresh.nullishSlot G c.context p.1).map fun (j, f) => (j + 1, f)
   let postOpt : Option SpecNode :=
     if skipNodes l then
       let sh := pre.shift
@@ -1489,24 +1627,24 @@ def checkNode (G : NormalGraph ι) (images : InstanceImageCheck G) (codes : Code
              freshView := sh.freshView.filter (·.2.isEmpty),
              modOwned := sh.modOwned, modOwnedView := sh.modOwnedView,
              modNested := sh.modNested, modClosure := sh.modClosure,
-             modGetFn := sh.modGetFn, inert := sh.inert, freshClosures := sh.freshClosures,
-             linkOrInert := sh.linkOrInert }
+             modGetFn := sh.modGetFn, freshClosures := sh.freshClosures,
+             linkOrInert := sh.linkOrInert, freshFields := keptFF }
     else
       let needExc := onThrow || (node.handler.isSome && !handDead)
       match extraSpec with
       | some csp =>
-        if extraFitsSpec spec pub inWidth needExc pre csp then
+        if extraFitsSpec spec pub inWidth needExc pre isInert csp then
           let sh := pre.shift
           some { links := sh.links, freshSpines := sh.freshSpines, freshObj := sh.freshObj,
                  freshObjExact := sh.freshObjExact,
                  freshView := sh.freshView.filter (·.2.isEmpty),
                  modOwned := sh.modOwned, modOwnedView := sh.modOwnedView,
                  modNested := sh.modNested, modClosure := sh.modClosure,
-                 modGetFn := sh.modGetFn, inert := sh.inert, freshClosures := sh.freshClosures,
-                 linkOrInert := sh.linkOrInert }
+                 modGetFn := sh.modGetFn, freshClosures := sh.freshClosures,
+                 linkOrInert := sh.linkOrInert, freshFields := keptFF }
         else none
       | none =>
-        stepCheck G images codes sums spec needExc c node stepK deriv pre pub inWidth ce owned freshCodes inTys useThrowOnly
+        stepCheck G images codes sums spec needExc c node stepK deriv pre pub inWidth ce owned freshCodes inTys useThrowOnly extraInert
   match postOpt with
   | none => false
   | some post =>
@@ -1514,14 +1652,38 @@ def checkNode (G : NormalGraph ι) (images : InstanceImageCheck G) (codes : Code
       | .ret => (!freshRegion || post.freshArr.contains 0) && (!freshObj || post.freshObjExact.contains 0) && (!freshArrFields || post.freshArrFields.contains 0)
       | _ => true
     let normOk := (LocalConfinement.normalExits node).all fun (t, pushed) =>
-      edgeOk spec post pushed t.mapping (tbl.at t.label)
+      edgeOk spec post (isInertPost G c stepK node.expression extraInert) pushed t.mapping (tbl.at t.label)
+    let width := c.context.length
+    let t0 := node.expression
+    let needExc := onThrow || (node.handler.isSome && !handDead)
+    let excSpinesOk : Bool :=
+      !skipNodes l && extraSpec.isNone &&
+      ((Purity.inspectTerm t0 && ProgramCertificates.checkScope width t0) ||
+       isPureThrow width t0 ||
+       isFreshCellWrite width spec pre t0 ||
+       (ExpressionEffects.denseWriteSlot G c.context stepK t0).isSome ||
+       (ExpressionEffects.fieldWriteStep G c.context t0).isSome ||
+       (ExpressionEffects.elemWriteStep G c.context t0).isSome ||
+       (!isModClosureCall width spec needExc pre t0 &&
+        (matchFreshClosureCall G c.context needExc pre freshCodes t0).isNone &&
+        match deriv with
+        | some d =>
+          match ExpressionEffects.selectedEffect d with
+          | some eff => stepSpinesWithin eff.schema.exceptional.frame []
+          | none => false
+        | none => false))
     let handOk := match node.handler with
       | none => true
       | some t =>
         if handDead then true
         else
         let dst := tbl.at t.label
-        dst.freshSpines.isEmpty && dst.freshArr.isEmpty && dst.freshArrNull.isEmpty && dst.freshArrFields.isEmpty && dst.freshObjArr.isEmpty && dst.freshViewCells.isEmpty &&
+        dst.freshSpines.isEmpty &&
+        (if excSpinesOk then
+          dst.freshArr.all (fun j => match PointClaims.slot t.mapping j with | 0 => false | k + 1 => pre.freshArr.contains k) &&
+          dst.freshArrNull.all (fun j => match PointClaims.slot t.mapping j with | 0 => false | k + 1 => pre.freshArrNull.contains k || pre.freshArr.contains k)
+         else dst.freshArr.isEmpty && dst.freshArrNull.isEmpty) &&
+        dst.freshArrFields.isEmpty && dst.freshObjArr.isEmpty && dst.freshViewCells.isEmpty &&
         dst.orFresh.isEmpty && dst.orFreshCell.isEmpty &&
         dst.modOwnedArr.isEmpty && dst.modLazy.isEmpty &&
         dst.links.all (fun p =>
@@ -1531,7 +1693,7 @@ def checkNode (G : NormalGraph ι) (images : InstanceImageCheck G) (codes : Code
         dst.freshObj.all (fun j =>
           match PointClaims.slot t.mapping j with
           | 0 => false
-          | k + 1 => pre.freshObj.contains k || pre.inert.contains k) &&
+          | k + 1 => pre.freshObj.contains k || isInert k) &&
         dst.freshObjExact.all (fun j =>
           match PointClaims.slot t.mapping j with
           | 0 => false
@@ -1540,7 +1702,7 @@ def checkNode (G : NormalGraph ι) (images : InstanceImageCheck G) (codes : Code
           p.2.isEmpty &&
           match PointClaims.slot t.mapping p.1 with
           | 0 => false
-          | j + 1 => pre.freshView.contains (j, []) || pre.inert.contains j) &&
+          | j + 1 => pre.freshView.contains (j, []) || isInert j) &&
         dst.modOwned.all (fun j =>
           match PointClaims.slot t.mapping j with
           | 0 => false
@@ -1561,10 +1723,6 @@ def checkNode (G : NormalGraph ι) (images : InstanceImageCheck G) (codes : Code
           match PointClaims.slot t.mapping p.1, PointClaims.slot t.mapping p.2 with
           | k₁ + 1, k₂ + 1 => pre.modGetFn.contains (k₁, k₂)
           | _, _ => false) &&
-        dst.inert.all (fun j =>
-          match PointClaims.slot t.mapping j with
-          | 0 => false
-          | k + 1 => pre.inert.contains k) &&
         dst.freshClosures.all (fun p =>
           match PointClaims.slot t.mapping p.1 with
           | 0 => false
@@ -1579,7 +1737,14 @@ def checkNode (G : NormalGraph ι) (images : InstanceImageCheck G) (codes : Code
         dst.linkOrInert.all (fun p =>
           match PointClaims.slot t.mapping p.1 with
           | 0 => false
-          | j + 1 => pre.linkOrInert.contains (j, p.2) || pre.links.contains (j, p.2, []) || pre.inert.contains j)
+          | j + 1 => pre.linkOrInert.contains (j, p.2) || pre.links.contains (j, p.2, []) || isInert j) &&
+        dst.freshFields.all (fun p =>
+          match PointClaims.slot t.mapping p.1 with
+          | 0 => false
+          | k + 1 =>
+            (pre.freshFields.contains (k, p.2) &&
+              (HeapExpressionRules.stableFirst G c.context k p.2 || ArgumentRegionFresh.nullishSlot G c.context k)) ||
+            isInert k)
     retOk && normOk && handOk
 
 theorem stepCheck_reassign (G : NormalGraph ι) (η : MixedAssignment ι) (images : InstanceImageCheck G)
@@ -1588,9 +1753,10 @@ theorem stepCheck_reassign (G : NormalGraph ι) (η : MixedAssignment ι) (image
     (stepK : HeapKnowledge.Knowledge) (deriv : Option (ProgramCertificates.Evidence ι))
     (pre : SpecNode) (pub : Option (List Nat) := none) (inWidth : Nat := 0)
     (ce : ConfinedEntry := {}) (owned : List Nat := [])
-    (freshCodes : List (CodeEntry ι) := []) (inTys : List (Ty ι) := []) (usePlainFresh : Bool := false) :
-    stepCheck (reassign G η) (images.reassign η) codes sums spec onThrow c node stepK deriv pre pub inWidth ce owned freshCodes inTys usePlainFresh =
-      stepCheck G images codes sums spec onThrow c node stepK deriv pre pub inWidth ce owned freshCodes inTys usePlainFresh := by
+    (freshCodes : List (CodeEntry ι) := []) (inTys : List (Ty ι) := []) (usePlainFresh : Bool := false)
+    (extraInert : Nat → Bool := fun _ => false) :
+    stepCheck (reassign G η) (images.reassign η) codes sums spec onThrow c node stepK deriv pre pub inWidth ce owned freshCodes inTys usePlainFresh extraInert =
+      stepCheck G images codes sums spec onThrow c node stepK deriv pre pub inWidth ce owned freshCodes inTys usePlainFresh extraInert := by
   have hd : ∀ d, LocalConfinement.derivChecked (reassign G η) (images.reassign η) codes sums c node stepK d =
       LocalConfinement.derivChecked G images codes sums c node stepK d :=
     fun d => LocalConfinement.derivChecked_reassign G η images codes sums c node stepK d
@@ -1598,14 +1764,18 @@ theorem stepCheck_reassign (G : NormalGraph ι) (η : MixedAssignment ι) (image
       ExpressionEffects.denseWriteSlot G c.context stepK node.expression := rfl
   have h2 : ExpressionEffects.fieldWriteStep (reassign G η) c.context node.expression =
       ExpressionEffects.fieldWriteStep G c.context node.expression := rfl
+  have h2s : ExpressionEffects.scalarWrite (reassign G η) c.context node.expression =
+      ExpressionEffects.scalarWrite G c.context node.expression := rfl
   have h3 : ExpressionEffects.elemWriteStep (reassign G η) c.context node.expression =
       ExpressionEffects.elemWriteStep G c.context node.expression := rfl
   have h4 : matchFreshClosureCall (reassign G η) c.context onThrow pre freshCodes node.expression =
       matchFreshClosureCall G c.context onThrow pre freshCodes node.expression := rfl
-  have h5 : matchFreshCode (reassign G η) inTys c.context pre freshCodes node.expression =
-      matchFreshCode G inTys c.context pre freshCodes node.expression := rfl
+  have hsf : ∀ j f, HeapExpressionRules.stableFirst (reassign G η) c.context j f =
+      HeapExpressionRules.stableFirst G c.context j f := fun _ _ => rfl
+  have hnl : ∀ j, ArgumentRegionFresh.nullishSlot (reassign G η) c.context j =
+      ArgumentRegionFresh.nullishSlot G c.context j := fun _ => rfl
   unfold stepCheck
-  simp only [h1, h2, h3, h4, h5, hd, LocalConfinement.inertTy_reassign]
+  simp only [h1, h2, h2s, h3, h4, hd, hsf, hnl, isInertSlot_reassign]
   rfl
 
 theorem checkNode_reassign (G : NormalGraph ι) (η : MixedAssignment ι) (images : InstanceImageCheck G)
@@ -1618,10 +1788,23 @@ theorem checkNode_reassign (G : NormalGraph ι) (η : MixedAssignment ι) (image
     (pub : Option (List Nat) := none) (inWidth : Nat := 0)
     (ce : ConfinedEntry := {}) (owned : List Nat := [])
     (freshCodes : List (CodeEntry ι) := []) (useThrowOnly : Bool := false)
-    (inTys : List (Ty ι) := []) (freshObj : Bool := false) (freshArrFields : Bool := false) :
-    checkNode (reassign G η) (images.reassign η) codes sums spec onThrow freshRegion tbl l node c stepK deriv skipNodes extraSpec pub inWidth ce owned freshCodes useThrowOnly inTys freshObj freshArrFields =
-      checkNode G images codes sums spec onThrow freshRegion tbl l node c stepK deriv skipNodes extraSpec pub inWidth ce owned freshCodes useThrowOnly inTys freshObj freshArrFields := by
-  simp only [checkNode, stepCheck_reassign]
+    (inTys : List (Ty ι) := []) (freshObj : Bool := false) (freshArrFields : Bool := false)
+    (extraInert : Nat → Bool := fun _ => false) :
+    checkNode (reassign G η) (images.reassign η) codes sums spec onThrow freshRegion tbl l node c stepK deriv skipNodes extraSpec pub inWidth ce owned freshCodes useThrowOnly inTys freshObj freshArrFields extraInert =
+      checkNode G images codes sums spec onThrow freshRegion tbl l node c stepK deriv skipNodes extraSpec pub inWidth ce owned freshCodes useThrowOnly inTys freshObj freshArrFields extraInert := by
+  have h1 : ExpressionEffects.denseWriteSlot (reassign G η) c.context stepK node.expression =
+      ExpressionEffects.denseWriteSlot G c.context stepK node.expression := rfl
+  have h2 : ExpressionEffects.fieldWriteStep (reassign G η) c.context node.expression =
+      ExpressionEffects.fieldWriteStep G c.context node.expression := rfl
+  have h3 : ExpressionEffects.elemWriteStep (reassign G η) c.context node.expression =
+      ExpressionEffects.elemWriteStep G c.context node.expression := rfl
+  have h4 : ∀ ot, matchFreshClosureCall (reassign G η) c.context ot (tbl.at l) freshCodes node.expression =
+      matchFreshClosureCall G c.context ot (tbl.at l) freshCodes node.expression := fun _ => rfl
+  have hsf : ∀ j f, HeapExpressionRules.stableFirst (reassign G η) c.context j f =
+      HeapExpressionRules.stableFirst G c.context j f := fun _ _ => rfl
+  have hnl : ∀ j, ArgumentRegionFresh.nullishSlot (reassign G η) c.context j =
+      ArgumentRegionFresh.nullishSlot G c.context j := fun _ => rfl
+  simp only [checkNode, stepCheck_reassign, h1, h2, h3, h4, hsf, hnl, isInertSlot_reassign, isInertPost_reassign]
 
 
 end Check

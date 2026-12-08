@@ -1,7 +1,7 @@
 // Pretext line-break's visitor: a stated callback footprint keeps array bounds.
 export function visit(
   xs: number[],
-  callback: (n: number) => Modifies<{ values: "any" }, void>,
+  callback: (n: number) => Effects<{ values: "any" }, void>,
 ): number {
   let total = 0;
   for (let i = 0; i < xs.length; i++) {

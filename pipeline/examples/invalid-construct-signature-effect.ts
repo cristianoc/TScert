@@ -3,6 +3,6 @@
 export class Box {
   v: number = 0;
 }
-export function make(ctor: new () => Modifies<{}, Box>): Box {
+export function make(ctor: new () => Effects<{}, Box>): Box {
   return new ctor();
 }

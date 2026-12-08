@@ -5,13 +5,13 @@
 // spine; the regional check with no regions rebases the region on `open`,
 // whose spine lies at or above the entry heap's length, to no region, so
 // `f` changes the spines of its entry heap at most by `grow`.
-function step(open: number[], out: number[]): Modifies<{ values: "any"; spines: "grow"; "open[*]": "any" }, number> {
+function step(open: number[], out: number[]): Effects<{ values: "any"; spines: "grow"; "open[*]": "any" }, number> {
   open.pop();
   out.push(1);
   return out.length;
 }
 
-export function f(xs: number[]): Modifies<{ values: "any"; spines: "grow" }, number> {
+export function f(xs: number[]): Effects<{ values: "any"; spines: "grow" }, number> {
   const open: number[] = [1];
   return step(open, xs);
 }

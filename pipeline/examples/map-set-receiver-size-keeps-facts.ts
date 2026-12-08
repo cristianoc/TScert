@@ -3,8 +3,8 @@
 // receiver's internal slots (no location of the model) and its own `size` at
 // `scalar` (SOURCE-CONTRACTS.md, "Native footprints"). Unrelated field
 // narrowings and numeric field bounds survive each mutator by key disjointness,
-// and functions calling them certify `Modifies<{ "m.size": "scalar" }, void>`
-// and `Modifies<{ "s.size": "scalar" }, void>`.
+// and functions calling them certify `Effects<{ "m.size": "scalar" }, void>`
+// and `Effects<{ "s.size": "scalar" }, void>`.
 
 type Cursor = { i: number; label: string | null };
 
@@ -40,7 +40,7 @@ export function cursorAcrossSetMutators(
 
 export function statedMapSize(
   m: Map<string, number>,
-): Modifies<{ "m.size": "scalar" }, void> {
+): Effects<{ "m.size": "scalar" }, void> {
   m.set("a", 1);
   m.delete("a");
   m.clear();
@@ -48,7 +48,7 @@ export function statedMapSize(
 
 export function statedSetSize(
   s: Set<string>,
-): Modifies<{ "s.size": "scalar" }, void> {
+): Effects<{ "s.size": "scalar" }, void> {
   s.add("a");
   s.delete("a");
   s.clear();

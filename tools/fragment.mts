@@ -234,7 +234,7 @@ export type Expr =
       /* A guard's promise, where the result annotation is `x is T` or
          `asserts x is T`; `result` is then its plain result. */
       guard: Guard | null;
-      /* The effect its result annotation states, `Modifies<P, T>` or `Effects<P, T>`, of which
+      /* The effect its result annotation states, `Effects<P, T>`, of which
          `result` is `T`; null where it states none. */
       stated: Exits<ExitSchema> | null;
       /* Optional syntactic effect specification (`RawEffectSpec`) resolved
@@ -392,7 +392,7 @@ export type Completion = "sync" | "async";
 export type LambdaParamAst = { name: string; type: TypeTerm; default?: Expr; rest?: true };
 
 /** A syntactic region written in an effect literal (`Effects<P, T>`,
- * `Modifies<P, T>`, `AtMost<P>`, or a call-site effect argument): no `Acc(T)`
+ * `Effects<P, T>`, `AtMost<P>`, or a call-site effect argument): no `Acc(T)`
  * expansion, no view-vs-array classification, and no slot/parameter binding;
  * Lean resolves all three against the elaborated `TypeGraph`. */
 export type RawEffectRegion =
@@ -416,7 +416,6 @@ export type RawEffectEntry = {
 export type RawEffectSpec = {
   readonly entries: readonly RawEffectEntry[];
   readonly else?: Change;
-  readonly isEffects?: true;
 };
 
 /** One explicit effect argument written at a call site: a closed syntactic
@@ -433,7 +432,7 @@ export type EffectParamAst = {
   readonly bound: RawEffectSpec;
 };
 
-/** One bounded callback parameter `(…) => Modifies<E, T>` on a function declaration,
+/** One bounded callback parameter `(…) => Effects<E, T>` on a function declaration,
  * with `param` its 0-based argument index and `effectVar` indexing `effectParams`. */
 export type PolyCallbackAst = {
   readonly param: number;
@@ -471,7 +470,7 @@ export interface FunctionAst {
   /** The result annotation: a guard's plain result, `boolean` or `void`. */
   retType: TypeTerm;
   guard: Guard | null;
-  /** The effect the result annotation states, `Modifies<P, T>` or `Effects<P, T>`, of which
+  /** The effect the result annotation states, `Effects<P, T>`, of which
    * `retType` is `T`; null where it states none. */
   stated: Exits<ExitSchema> | null;
   /** Optional syntactic effect specification (`RawEffectSpec`) resolved

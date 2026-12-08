@@ -4,6 +4,6 @@
 // compiler-api.mts#nodeListMembers).
 import { afterNames } from "@fixture/partial-init-const";
 
-export function names(): Modifies<{ values: "any"; spines: "grow" }, string[]> {
+export function names(): Effects<{ values: "any"; spines: "grow" }, string[]> {
   return afterNames();
 }

@@ -1,6 +1,6 @@
 import { goodHof } from "@fixture/callback-pre-lib";
 
-type IndexVisitor<E extends Footprint> = (i: number) => Modifies<E, void>;
+type IndexVisitor<E extends Footprint> = (i: number) => Effects<E, void>;
 
 export function useGoodHof(xs: number[]): number {
   const acc = { total: 0 };

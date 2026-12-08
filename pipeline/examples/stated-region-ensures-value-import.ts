@@ -7,7 +7,7 @@ import {
 } from "@fixture/stated-region-ensures";
 
 /** @requires safeInteger(c.i) && 0 <= c.i */
-function use(c: Cursor): Modifies<{}, number> {
+function use(c: Cursor): Effects<{}, number> {
   return c.i;
 }
 

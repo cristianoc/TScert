@@ -660,7 +660,7 @@ export function readLetterSpacing(letterSpacing: number | undefined, profile: En
 // `{ length }` reads every index off the object and calls its map function for each.
 /** @requires safeInteger(count) && 0 <= count
  *  @ensures result.length === count */
-export function zeros(count: number): Modifies<{}, Fresh<Dense<number[]>>> {
+export function zeros(count: number): Effects<{}, Fresh<Dense<number[]>>> {
   const out: Dense<number[]> = []
   /** @invariant safeInteger(count) && safeInteger(i) && 0 <= i && i <= count && out.length === i */
   for (let i = 0; i < count; i++) out.push(0)

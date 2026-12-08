@@ -105,16 +105,6 @@ inductive MainAcceptedAt (G : NormalGraph ι) (I : InstanceImageCheck G) (r : So
         c₂.bound = none ∧ regionOf c₂.regional = regionalSpec r ∧ specOf c₂.effectSpec = specGoalOf r ∧
         c₂.AcceptsAt a₂ fr ∧ summariesChecked r a₂.summaries.toList = true) →
       MainAcceptedAt G I r codes fr fb a
-  | regionalSpec (Φ : Footprints.Closed) (regions : List Footprints.ArgumentSpineRegion)
-      (c : RunCall G I) (after a_fc : Answered G) :
-      fb = true → r.poly = none → r.regional = some (Φ, regions) → r.fresh = false → r.freshRegion = false → r.freshObj = false → r.freshArrFields = false →
-      r.effectSpec = none → r.footprint = .top → r.onThrow = false →
-      FreshCodesAccepted G I codes c.freshCodes a a_fc →
-      MainCall r c codes .ordinary a_fc → c.bound = none → c.regional = none →
-      specOf c.effectSpec = some (CallEffects.EffectSpec.ofFootprint (Φ.fp ++ regions.map Footprints.ArgumentSpineRegion.entry),
-        r.stated.any (·.onThrow), false, false, false, {}) →
-      c.AcceptsAt after fr → summariesChecked r after.summaries.toList = true →
-      MainAcceptedAt G I r codes fr fb a
   | closedSpec (c : RunCall G I) (after a_fc : Answered G) :
       fb = true → r.poly = none → r.regional = none → r.fresh = false → r.confinedEntry = {} →
       r.effectSpec = none →

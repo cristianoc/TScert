@@ -1,9 +1,9 @@
-// `Modifies<{ fields: "any" }, void>` writes object fields (including dynamic
+// `Effects<{ fields: "any" }, void>` writes object fields (including dynamic
 // fields on array elements) and module cells while keeping array spines,
 // element cells, element spines, and typed-array views unchanged.
 let counter: number = 0;
 
-function setAll(boxes: { count: number }[]): Modifies<{ fields: "any" }, void> {
+function setAll(boxes: { count: number }[]): Effects<{ fields: "any" }, void> {
   for (let i = 0; i < boxes.length; i++) {
     boxes[i]!.count = i;
   }
@@ -11,7 +11,7 @@ function setAll(boxes: { count: number }[]): Modifies<{ fields: "any" }, void> {
 
 function bumpAndSet(
   boxes: { count: number }[],
-): Modifies<{ fields: "any" }, void> {
+): Effects<{ fields: "any" }, void> {
   counter += 1;
   setAll(boxes);
 }

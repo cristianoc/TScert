@@ -60,11 +60,11 @@ structure SpecNode where
   modLazy : List Nat := []
   modClosure : List Nat := []
   modGetFn : List (Nat × Nat) := []
-  inert : List Nat := []
   freshClosures : List (Nat × Nat × List (Option Nat)) := []
   purePrefix : Bool := false
   spinesExtendPrefix : Bool := false
   linkOrInert : List (Nat × Nat) := []
+  freshFields : List (Nat × String) := []
   throwOnly : Bool := false
   deriving DecidableEq, Repr, Inhabited
 

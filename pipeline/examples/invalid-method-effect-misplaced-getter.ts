@@ -2,7 +2,7 @@
 // statement on one with it.
 export class Box {
   value: number = 0;
-  get doubled(): Modifies<{}, number> {
+  get doubled(): Effects<{}, number> {
     return this.value * 2;
   }
 }

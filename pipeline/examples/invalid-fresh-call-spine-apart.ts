@@ -3,7 +3,7 @@
 function shared(data: {
   readonly flags: Uint8Array;
   readonly widths: number[];
-}): Modifies<{}, number[]> {
+}): Effects<{}, number[]> {
   return data.widths;
 }
 

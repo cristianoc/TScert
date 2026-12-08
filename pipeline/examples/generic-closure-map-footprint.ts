@@ -1,4 +1,4 @@
-function growId(x: number): Modifies<{ values: "any"; spines: "grow" }, number> {
+function growId(x: number): Effects<{ values: "any"; spines: "grow" }, number> {
   return x + 1;
 }
 

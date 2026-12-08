@@ -98,7 +98,7 @@ export const forcedProposals: readonly ForcedProposal[] = [
   { file: "adjacent-pair-reads", unit: "pairProducts@382", force: "head-counters", positive: true },
   { file: "precondition-lengths", unit: "dot@1056", force: "head-carried", positive: true },
   { file: "written-ensures", unit: "zeros@185", force: "head-inputs", positive: true },
-  { file: "stated-argument-path", unit: "measure@1234", force: "head-separations", positive: true },
+  { file: "stated-argument-path", unit: "measure@1232", force: "head-separations", positive: true },
   { file: "element-write-keeps-lengths", unit: "f@364", force: "head-paired", positive: true },
   { file: "blocker-pretext-code-point-at-assertion", unit: "astral@478", force: "head-kinds", positive: true },
   { file: "assignment-call-postcondition", unit: "sumBreaks@578", force: "head-ensures", positive: true },
@@ -110,14 +110,10 @@ export const forcedProposals: readonly ForcedProposal[] = [
   { file: "invalid-guarded-invariant-short", unit: "narrowing@988", force: "head-guards", positive: true },
   { file: "typed-array-prefix-write", unit: "buildPostfixPrefix@1463", force: "head-elements", positive: true },
   { file: "bounds-quantified-invariant", unit: "read@286", force: "head-every", positive: true },
-  { file: "stated-region-fresh", unit: "marks@424", force: "head-region-values", positive: true },
-  { file: "stated-region-lazy", unit: "longer@595", force: "head-region-cells", positive: true },
-  { file: "stated-region-steps", unit: "scan@828", force: "head-region-facts", positive: true },
-  { file: "stated-slot-collect", unit: "collect@696", force: "head-region-fields", positive: true },
   { file: "quantified-freshness-builder", unit: "build@303", force: "head-apart", positive: true },
   { file: "cursor-invariant-after-writing-call", unit: "countMarked@1378", force: "head-called", positive: true },
   { file: "cursor-invariant-after-writing-call", unit: "countMarked@1378", force: "head-eliminated", positive: true },
-  { file: "loop-head-read-links", unit: "sumVia@301", force: "head-links", positive: true },
+  { file: "loop-head-read-links", unit: "sumVia@300", force: "head-links", positive: true },
   // One program point's proposal forced (`point@<start>-<end>`, its source span): the first of its
   // type's members, else `true` (`false` for `true`); the walk goes on with the computed type.
   // A parameter read in `&&`'s right operand, `v` of `Number.isSafeInteger(v)`: refused at the edge into

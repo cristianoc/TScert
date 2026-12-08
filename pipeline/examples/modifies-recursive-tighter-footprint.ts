@@ -5,13 +5,13 @@ type Stmt = { k: "return" } | { k: "if"; then: Stmt[]; else_: Stmt[] | null };
 
 function helper(
   ss: Stmt[],
-): Modifies<{ values: "any"; spines: "grow" }, boolean> {
+): Effects<{ values: "any"; spines: "grow" }, boolean> {
   return ss.some((s) => s.k === "return" || helper(s.then));
 }
 
 export function completes(
   ss: Stmt[],
-): Modifies<{ values: "any"; spines: "grow" }, boolean> {
+): Effects<{ values: "any"; spines: "grow" }, boolean> {
   const last = ss.at(-1);
   if (!last) return true;
   if (last.k === "if") {

@@ -7,7 +7,7 @@
 type Name = { k: "id"; text: string } | { k: "pat"; parts: string[] };
 type Decl = { name: Name };
 type Box = { n: number };
-function bump(o: Box): Modifies<{ "o.n": "scalar" }, void> {
+function bump(o: Box): Effects<{ "o.n": "scalar" }, void> {
   o.n = o.n + 1;
 }
 function local(n: { k: "id"; text: string }): string {

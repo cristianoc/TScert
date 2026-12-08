@@ -344,21 +344,6 @@ def buildSpecGoal {σ ι : Type} [Labels ι] [StoreView σ ι]
         confOwned freshCodes (useThrowOnly && !ot)
         (if polyMode then [] else r.inputs) }
 
-/-- Build the `EffectSpecCheck.Goal` fallback for a regional request when
-`ArgumentRegionGraph` does not certify it (e.g. nullable-array reassignment
-through a local cell). -/
-def regionalSpecFallbackGoal {σ ι : Type} [Labels ι] [StoreView σ ι]
-    (G : NormalGraph ι) (r : SourceRequest σ ι) (Φ : Footprints.Closed)
-    (regions : List Footprints.ArgumentSpineRegion)
-    (confOwned : Nat → List Nat := fun _ => [])
-    (freshCodes : List (CodeEntry ι) := [])
-    (useThrowOnly : Bool := false) : EffectSpecCheck.Goal :=
-  let sp := CallEffects.EffectSpec.ofFootprint (Φ.fp ++ regions.map Footprints.ArgumentSpineRegion.entry)
-  let ot := r.stated.any (·.onThrow)
-  { spec := sp, onThrow := ot, freshRegion := false,
-    table := EffectSpecCheck.proposeTable G r.program r.claims r.start sp {} (fun _ => false) r.publicEntry r.inputs.length
-      confOwned freshCodes (useThrowOnly && !ot) r.inputs }
-
 /-- Build the `EffectSpecCheck.Goal` fallback for a closed-footprint request
 when both the closed `RunBound` walk and `ArgumentRegionGraph` do not certify it
 (e.g. fresh local array or typed-array writes under `Effects<{}>`). -/
@@ -494,30 +479,6 @@ structure MainRun (ι α : Type) where
   after : α
   trace : SinglePass.Trace
   fallbackAfter : Option α
-
-/-- When a regional request's primary walk did not accept (and did not hit
-`outsideBound`), try certifying it via `EffectSpecCheck` with
-`regionalSpecFallbackGoal`, keeping the primary refusal unless that walk
-accepts. -/
-def tryRegionalSpec {σ ι α : Type} [Labels ι] [StoreView σ ι]
-    (G : NormalGraph ι) (r : SourceRequest σ ι) (fb : Bool) (o : SinglePass.Outcome ι)
-    (base : MainRun ι α)
-    (run : EffectSpecCheck.Goal → SinglePass.Outcome ι × SinglePass.Counts × α × SinglePass.Trace)
-    (confOwned : Nat → List Nat := fun _ => [])
-    (freshCodes : List (CodeEntry ι) := [])
-    (useThrowOnly : Bool := false) :
-    MainRun ι α :=
-  match o, r.regional with
-  | .refused w _ _, some (Φ, regions) =>
-    if w.startsWith "spine regions at node " && fb && !r.fresh && !r.freshRegion && !r.freshObj && !r.freshArrFields && r.effectSpec.isNone && r.footprint == .top && !r.onThrow then
-      match run (regionalSpecFallbackGoal G r Φ regions confOwned freshCodes useThrowOnly) with
-      | (.accepted, c, a, t) =>
-        { route := .direct, outcome := .accepted, counts := c, after := a, trace := t, fallbackAfter := none }
-      | (.refused w' (some lacks) pre, c, a, t) =>
-        { route := .direct, outcome := .refused w' (some lacks) pre, counts := c, after := a, trace := t, fallbackAfter := none }
-      | _ => base
-    else base
-  | _, _ => base
 
 /-- When a closed-footprint request's regional fallback refused, try certifying
 it via `EffectSpecCheck` with `closedSpecFallbackGoal`, keeping the regional
@@ -1727,8 +1688,7 @@ def FilePlans.passMemberGraph (f : FilePlans) (fuel : Nat) (i : Nat) (compare : 
             (fun sg => walk .fallback none none (some sg)) confOwned freshPair.1 true
         | (o', c, a, t) => { route := .fallback, outcome := o'.asRefusal, counts := c, after := a, trace := t, fallbackAfter := none }
       else { route := .direct, outcome := o.asRefusal, counts, after, trace, fallbackAfter := none }
-    | _ => tryRegionalSpec G r fallback o { route := .direct, outcome := o.asRefusal, counts, after, trace, fallbackAfter := none }
-        (fun sg => walk .regions none none (some sg)) confOwned freshPair.1 true
+    | _ => { route := .direct, outcome := o.asRefusal, counts, after, trace, fallbackAfter := none }
   let counts := mainRun.counts
   let trace := mainRun.trace
   -- The unit's own expression claims, as the check reads them.
@@ -2017,8 +1977,7 @@ def FilePlans.passMemberGraphPrepared (f : FilePlans) (fuel : Nat) (i : Nat)
                     (fun sg => walk .fallback none none (some sg)) (confOwnedOf prep.confinement) prep.freshCodes true
                 | (o', c, a, t) => { route := .fallback, outcome := o'.asRefusal, counts := c, after := a, trace := t, fallbackAfter := none }
               else { route := .direct, outcome := o.asRefusal, counts, after, trace, fallbackAfter := none }
-            | _ => tryRegionalSpec G r true o { route := .direct, outcome := o.asRefusal, counts, after, trace, fallbackAfter := none }
-                (fun sg => walk .regions none none (some sg)) (confOwnedOf prep.confinement) prep.freshCodes true
+            | _ => { route := .direct, outcome := o.asRefusal, counts, after, trace, fallbackAfter := none }
           let counts := mainRun.counts
           let obligations := SinglePass.timedKind "outside: expression claims checked" fun _ => ExpressionClaims.checkAllResult (RequestJson.graph r.toRequest) (StoreView.images r.types)
             (StoreView.valid r.types) r.obligations prep.e codes mainRun.after.summaries.toList
@@ -2078,8 +2037,7 @@ def FilePlans.passMemberGraphPrepared (f : FilePlans) (fuel : Nat) (i : Nat)
                   (fun sg => walk .fallback none none (some sg)) (confOwnedOf prep.confinement) prep.freshCodes true
               | (o', c, a, t) => { route := .fallback, outcome := o'.asRefusal, counts := c, after := a, trace := t, fallbackAfter := none }
             else { route := .direct, outcome := o.asRefusal, counts, after, trace, fallbackAfter := none }
-          | _ => tryRegionalSpec G r true o { route := .direct, outcome := o.asRefusal, counts, after, trace, fallbackAfter := none }
-              (fun sg => walk .regions none none (some sg)) (confOwnedOf prep.confinement) prep.freshCodes true
+          | _ => { route := .direct, outcome := o.asRefusal, counts, after, trace, fallbackAfter := none }
         let counts := mainRun.counts
         let obligations := SinglePass.timedKind "outside: expression claims checked" fun _ => ExpressionClaims.checkAllResult (RequestJson.graph r.toRequest) (StoreView.images r.types)
           (StoreView.valid r.types) r.obligations prep.e codes mainRun.after.summaries.toList

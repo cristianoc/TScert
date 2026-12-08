@@ -1,4 +1,4 @@
-type IndexVisitor<E extends Footprint> = (i: number) => Modifies<E, void>;
+type IndexVisitor<E extends Footprint> = (i: number) => Effects<E, void>;
 
 function noPreHelper<E extends AtMost<{ "arr[*]": "keep"; else: "any" }>>(
   arr: number[],

@@ -58,16 +58,6 @@ private inductive NonPolyMain {σ ι : Type} [Labels ι] [StoreView σ ι]
         c₂.bound = none ∧ regionOf c₂.regional = regionalSpec r ∧ specOf c₂.effectSpec = specGoalOf r ∧
         c₂.Accepts a₂ ∧ summariesChecked r a₂.summaries.toList = true) →
       NonPolyMain G I r codes a
-  | regionalSpec (Φ : Footprints.Closed) (regions : List Footprints.ArgumentSpineRegion)
-      (c : RunCall G I) (after a_fc : Answered G) :
-      r.poly = none → r.regional = some (Φ, regions) → r.fresh = false → r.freshRegion = false → r.freshObj = false → r.freshArrFields = false →
-      r.effectSpec = none → r.footprint = .top → r.onThrow = false →
-      FreshCodesAccepted G I codes c.freshCodes a a_fc →
-      MainCall r c codes .ordinary a_fc → c.bound = none → c.regional = none →
-      specOf c.effectSpec = some (CallEffects.EffectSpec.ofFootprint (Φ.fp ++ regions.map Footprints.ArgumentSpineRegion.entry),
-        r.stated.any (·.onThrow), false, false, false, {}) →
-      c.Accepts after → summariesChecked r after.summaries.toList = true →
-      NonPolyMain G I r codes a
   | closedSpec (c : RunCall G I) (after a_fc : Answered G) :
       r.poly = none → r.regional = none → r.fresh = false → r.confinedEntry = {} →
       r.effectSpec = none →
@@ -108,7 +98,6 @@ theorem ordinary_requestSafe {f : FilePlans} {r : Req f}
       cases hnpm with
       | direct _ _ _ hp _ _ _ _ _ _ _ => exact hp
       | fallback _ _ _ hp _ _ _ _ _ _ _ _ _ => exact hp
-      | regionalSpec _ _ _ _ _ hp _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ => exact hp
       | closedSpec _ _ _ hp _ _ _ _ _ _ _ _ _ _ _ => exact hp
     have primary : ∃ (c : RunCall (StoreView.graph f.F.store) (StoreView.images f.F.store))
         (after a_fc : Answered (StoreView.graph f.F.store)),
@@ -119,7 +108,6 @@ theorem ordinary_requestSafe {f : FilePlans} {r : Req f}
       cases hnpm with
       | direct c after a_fc _ hfc hm _ _ _ hacc hs => exact ⟨c, after, a_fc, hfc, hm, hacc, hs⟩
       | fallback c₁ a₂ a_fc _ _ hfc hm _ _ _ hacc hs _ => exact ⟨c₁, a₂, a_fc, hfc, hm, hacc, hs⟩
-      | regionalSpec _ _ c after a_fc _ _ _ _ _ _ _ _ _ hfc hm _ _ _ hacc hs => exact ⟨c, after, a_fc, hfc, hm, hacc, hs⟩
       | closedSpec c after a_fc _ _ _ _ _ hfc hm _ _ _ hacc hs => exact ⟨c, after, a_fc, hfc, hm, hacc, hs⟩
     obtain ⟨c, after, a_fc, hfc_acc, hm, hacc, hs⟩ := primary
     have hsums := summaries_of_checked htypes hs
@@ -219,11 +207,6 @@ theorem ordinary_requestSafe {f : FilePlans} {r : Req f}
       | fallback c₁ a₂ a_fc _ _ hfc hm _ hreg hsp hacc hs _ =>
         exact ⟨_, _, _, _, _, _, _, _, _, hm.2.2.2.2.2.2.2.2.2.2.2.2.1, hm.2.2.2.2.2.2.2.2.2.2.2.2.2.1,
           hm.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1, hm.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2, hfresh_of_sg hsp, guarantee c₁ a₂ a_fc hfc hm hacc hs (fallbackRegions c₁ hreg)⟩
-      | regionalSpec _ _ c after a_fc _ _ _ hfrReg hfrObj hfrAF _ _ _ hfc hm _ hreg _ hacc hs =>
-        exact ⟨_, _, _, _, _, _, _, _, _, hm.2.2.2.2.2.2.2.2.2.2.2.2.1, hm.2.2.2.2.2.2.2.2.2.2.2.2.2.1,
-          hm.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1, hm.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2,
-          (fun hor => by rcases hor with h | h | h <;> simp [hfrReg, hfrObj, hfrAF] at h),
-          guarantee c after a_fc hfc hm hacc hs (noRegions c hreg)⟩
       | closedSpec c after a_fc _ _ _ _ _ hfc hm _ hreg hsp hacc hs =>
         exact ⟨_, _, _, _, _, _, _, _, _, hm.2.2.2.2.2.2.2.2.2.2.2.2.1, hm.2.2.2.2.2.2.2.2.2.2.2.2.2.1,
           hm.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1, hm.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2,
@@ -316,11 +299,6 @@ theorem ordinary_requestSafe {f : FilePlans} {r : Req f}
         have g' := guarantee c₁ a₂ a_fc hfc hm hacc hs (fallbackRegions c₁ hreg)
         rw [hreg] at g'
         exact footprint_of_fallback g' hfr η n W h L d he (ModuleOwnership.PublicEntryHolds.of_sub hm.2.2.2.2.2.2.2.2.2.2.2.2.1 hpub) (fun i hi => hmcl i (hm.2.2.2.2.2.2.2.2.2.2.2.2.2.1 i hi)) href
-      | regionalSpec _ _ _ _ _ _ _ hfr _ _ _ _ hfp hot _ _ _ _ _ _ _ =>
-        rcases heffect with h | h | h
-        · exact absurd hfp h
-        · rw [hot] at h; cases h
-        · rw [hfr] at h; cases h
       | closedSpec c after a_fc _ _ hfr _ _ hfc hm _ hreg hsp hacc hs =>
         have g' := guarantee c after a_fc hfc hm hacc hs (noRegions c hreg)
         have hsd := g'.specd _ _ _ _ _ {} hsp _ _ (program_nodes r.program) η trivial n W h L d r.comp he
@@ -352,20 +330,6 @@ theorem ordinary_requestSafe {f : FilePlans} {r : Req f}
         · have g' := guarantee c₂ a₂ a_fc (hfc_eq ▸ hfc) hm hacc hs (stated c₂ hreg)
           exact g'.regionally Φ regions _ (hreg.trans hspec) _ _ (program_nodes r.program) η trivial n W h L d r.comp he
             (ModuleOwnership.PublicEntryHolds.of_sub hm.2.2.2.2.2.2.2.2.2.2.2.2.1 hpub) (fun i hi => hmcl i (hm.2.2.2.2.2.2.2.2.2.2.2.2.2.1 i hi)) (gotoOf_refsOk g'.source href)
-      | regionalSpec Φ' regions' c after a_fc _ hr' _ _ _ _ _ _ _ hfc hm _ hreg hsp hacc hs =>
-        rw [hr] at hr'; cases hr'
-        have g' := guarantee c after a_fc hfc hm hacc hs (noRegions c hreg)
-        have hsd := g'.specd _ _ _ _ _ {} hsp _ _ (program_nodes r.program) η trivial n W h L d r.comp he
-          (ModuleOwnership.PublicEntryHolds.of_sub hm.2.2.2.2.2.2.2.2.2.2.2.2.1 hpub)
-          (EffectSpecCheck.ConfinedEntry.holdsAlways_empty h W (envOf L d))
-          (fun i hi => hmcl i (hm.2.2.2.2.2.2.2.2.2.2.2.2.2.1 i hi)) (gotoOf_refsOk g'.source href)
-        refine HeapObservations.SafePostExc.weaken (fun h' _ hq => ?_) (fun h' hq hot => ?_)
-          (HeapObservations.SafePostExcV.iff_lift.mp
-            (HeapObservations.SafePostExcV.weaken (fun _ _ _ _ hq => hq.1) (fun _ _ _ _ hq => hq) hsd))
-        · exact Footprints.ArgumentSpineRegionsWithin.iff_post.mpr
-            ((CallEffects.EffectSpec.holds_base_keep_iff _ (CallEffects.WorldPreds.ofWorld W) (envOf L d) h h').mp hq)
-        · exact Footprints.ArgumentSpineRegionsWithin.iff_post.mpr
-            ((CallEffects.EffectSpec.holds_base_keep_iff _ (CallEffects.WorldPreds.ofWorld W) (envOf L d) h h').mp (hq hot))
       | closedSpec _ _ _ _ hregNone _ _ _ _ _ _ _ _ _ _ =>
         rw [hregNone] at hr; cases hr
     · intro ci q hci η n W h ρ he hρ l k hk j h' ρ' hj hreach
@@ -405,8 +369,6 @@ theorem ordinary_requestSafe {f : FilePlans} {r : Req f}
             (ModuleOwnership.PublicEntryHolds.of_sub hm.2.2.2.2.2.2.2.2.2.2.2.2.1 hpub) hce
             (fun i hi => hmcl i (hm.2.2.2.2.2.2.2.2.2.2.2.2.2.1 i hi))
             (gotoOf_refsOk g'.source href)
-        | regionalSpec _ _ _ _ _ _ _ _ hfrReg hfrObj hfrAF hspNone _ _ _ _ _ _ _ _ _ =>
-          simp [specGoalOf, hspNone, hfrReg, hfrObj, hfrAF] at hsg
         | closedSpec c after a_fc _ _ _ hceEmpty hspNone hfc hm _ hreg hsp hacc hs =>
           simp only [specGoalOf, hspNone] at hsg
           split at hsg
@@ -445,8 +407,6 @@ theorem ordinary_requestSafe {f : FilePlans} {r : Req f}
     exact hnonpoly_req (.direct c after a_fc hp hfc hm hb hreg hsp hacc hs)
   | fallback c₁ a₂ a_fc _ hp hfr hfc hm hb hreg hsp hacc hs hrest =>
     exact hnonpoly_req (.fallback c₁ a₂ a_fc hp hfr hfc hm hb hreg hsp hacc hs hrest)
-  | regionalSpec Φ regions c after a_fc _ hp hr hfr hfrReg hfrObj hfrAF hspNone hfp hot hfc hm hb hc_reg hsp hacc hs =>
-    exact hnonpoly_req (.regionalSpec Φ regions c after a_fc hp hr hfr hfrReg hfrObj hfrAF hspNone hfp hot hfc hm hb hc_reg hsp hacc hs)
   | closedSpec c after a_fc _ hp hr hfr hceEmpty hspNone hfc hm hb hc_reg hsp hacc hs =>
     exact hnonpoly_req (.closedSpec c after a_fc hp hr hfr hceEmpty hspNone hfc hm hb hc_reg hsp hacc hs)
   | poly g conf c after a_pc hfp hot hfr hreg hppFalse hpphFalse hnplFalse hm hb hc_reg hpoly hconf hmatch hpcAcc hacc hs =>

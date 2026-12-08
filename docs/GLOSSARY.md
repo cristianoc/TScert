@@ -159,7 +159,7 @@ Areas follow the pipeline's order; entries are alphabetical within each.
 - **inspection** (pure step): a read, test, computation, or allocation that modifies no existing heap location ([FOOTPRINTS.md](FOOTPRINTS.md)).
 - **native footprint**: the audited footprint of a library native ([SOURCE-CONTRACTS.md](SOURCE-CONTRACTS.md#native-footprints)).
 - **onThrow**: annotation flag asserting that a footprint holds on exceptional exit as well as normal return ([SOURCE-ELABORATION.md](SOURCE-ELABORATION.md#exceptional-footprints)).
-- **stated effect** (`Modifies<P, T>`): result-type annotation declaring frame `P` for return type `T`, checked against the definition body ([SOURCE-ELABORATION.md](SOURCE-ELABORATION.md#stated-effects)).
+- **stated effect** (`Effects<P, T>`): result-type annotation declaring frame `P` for return type `T`, checked against the definition body ([SOURCE-ELABORATION.md](SOURCE-ELABORATION.md#stated-effects)).
 
 ## Source reading and the fragment
 

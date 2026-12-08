@@ -9,7 +9,7 @@ type Term =
   | { k: "union"; parts: Term[]; span: Span }
   | { k: "array"; readonly: boolean; element: Term; span: Span };
 
-function text(t: Term): Modifies<{}, string> {
+function text(t: Term): Effects<{}, string> {
   const k = `{"k":${JSON.stringify(t.k)}`;
   switch (t.k) {
     case "atom":

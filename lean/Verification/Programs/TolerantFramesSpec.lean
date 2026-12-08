@@ -110,7 +110,8 @@ private theorem checkNode_of_walkEffectSpec {G : NormalGraph ι} {I : InstanceIm
     EffectSpecCheck.checkStartEntry g.table start g.confined = true ∧
     ∃ cl, claims[l]? = some cl ∧
       EffectSpecCheck.checkNode G I codes sums g.spec g.onThrow g.freshRegion g.table l
-        node cl st.stepK st.stepDeriv (fun _ => false) none pub inWidth ce (confOwned l) freshCodes useThrowOnly inTys g.freshObj g.freshArrFields = true := by
+        node cl st.stepK st.stepDeriv (fun _ => false) none pub inWidth ce (confOwned l) freshCodes useThrowOnly inTys g.freshObj g.freshArrFields
+        (SinglePass.entrySlotInert (lw.entry.getD { names := [] })) = true := by
   simp only [SinglePass.checkWalkEffectSpec, Bool.and_eq_true] at h
   obtain ⟨⟨hwf, hstart⟩, hall⟩ := h
   have hlt : l < P.length := by
@@ -1173,16 +1174,25 @@ theorem specd_of_walk_with {G : NormalGraph ι} {I : InstanceImageCheck G} {c : 
         change cl = (r.node l hl).c
         rw [hrc, hclaimed]; simpa [hlt_cl] using h1.symm
       subst hcl_eq
+      have hlw_entry : lw.entry.getD { names := [] } = na.entry := by
+        have h1 : na.entry = r.w.entry l := na.hentry
+        rw [h1, hweq]; simp [ofPass, hlw]
       have hchk_re : EffectSpecCheck.checkNode G' (I'.reassign η) c.codes after.summaries.toList
           g.spec g.onThrow g.freshRegion g.table l na.node na.c na.st.stepK na.st.stepDeriv
           (fun _ => false) none (c.confinement.bind (·.modHolders)) c.inputs.length
-          g.confined (specConfOwned c.confinement l) c.freshCodes true c.inputs g.freshObj g.freshArrFields = true := by
+          g.confined (specConfOwned c.confinement l) c.freshCodes true c.inputs g.freshObj g.freshArrFields
+          (SinglePass.entrySlotInert na.entry) = true := by
         have hre := EffectSpecCheck.checkNode_reassign G η I' c.codes after.summaries.toList
           g.spec g.onThrow g.freshRegion g.table l na0.node na0.c na0.st.stepK na0.st.stepDeriv
           (fun _ => false) none (c.confinement.bind (·.modHolders)) c.inputs.length
           g.confined (specConfOwned c.confinement l) c.freshCodes true c.inputs g.freshObj g.freshArrFields
-        exact hre.trans hchk_l
+          (SinglePass.entrySlotInert na.entry)
+        exact hre.trans (hlw_entry ▸ hchk_l)
       have hS : StateHolds G' na.entry (r.w.implies l) (List.range c.inputs.length) ε ρ h.length s := na.hentry ▸ hpass.2
+      have hextra_l : ∀ j, j < na.c.context.length → SinglePass.entrySlotInert na.entry j = true →
+          fieldsOf (ρ j) = [] ∧ HeapKnowledge.descriptorSpine (ρ j) = none := fun j _ hi => by
+        obtain ⟨V, harr, hobj, hmem⟩ := entrySlotInert_sound hS hi
+        exact EffectSpecCheck.valueSet_inert_sound harr hobj hmem
       have he_l : EnvOk G' na.c.context ρ s.n s.W := na.hctx ▸ hctx_ok
       refine ⟨na.node, hP_l, fun href hρ => ?_⟩
       obtain ⟨Ξ, T, cn, ce_cl, Qn, Qe, hsaf, hobl, hstep_ok⟩ := hck href hρ
@@ -1253,7 +1263,7 @@ theorem specd_of_walk_with {G : NormalGraph ι} {I : InstanceImageCheck G} {c : 
               obtain ⟨_, hret_sp, hexits_sp⟩ := EffectSpecCheck.checkNode_sound_normal_full
                 (G := G') (images := I'.reassign η) (codes := c.codes) (sums := after.summaries.toList)
                 (ε := ε) hchk_re hwf hcodes' hfc' hsums' ho (GraphCode.goto_refs hgo).2 hroles (hpub_eq ▸ hpub) hce
-                (fun _ => hwb) (fun _ => hv_entry) hown_l (fun _ => hpf) he_l hρ hkS hsatF hsafe_ty href hv hst hkn
+                hwb (fun _ => hv_entry) hown_l (fun _ => hpf) he_l hρ hkS hsatF hsafe_ty href hv hst hkn hextra_l
               obtain ⟨mU, _, U', _, _, _, _, hT_ty⟩ := EffectSpecCheck.safe_steps_val hkn s.adm s.ok hst hsafe_ty hv
               have hT_inert' : True → LocalConfinement.inertTy G' na.c.type = true →
                   fieldsOf v = [] ∧ HeapKnowledge.descriptorSpine v = none := fun _ hin =>
@@ -1264,7 +1274,7 @@ theorem specd_of_walk_with {G : NormalGraph ι} {I : InstanceImageCheck G} {c : 
                 (G := G') (images := I'.reassign η) (codes := c.codes) (sums := after.summaries.toList)
                 (mU := s'.n) (hmU := hact.1.1) (U := s'.W) (T := fun _ _ _ => True)
                 hchk_re hcodes' hsums' ho he_l hρ hkS hsat_l hpf hT_inert' hs_triv href hv hst hkn
-                hact.1.2 s'.ok trivial (fun _ => hstep_pf.1) (fun _ => hstep_pf.2)
+                hact.1.2 s'.ok trivial (fun _ => hstep_pf.1) (fun _ => hstep_pf.2) hextra_l
               obtain ⟨hret_pf, hexits_pf⟩ := hpf_ok (fun ⟨_, h1, h2⟩ => hdead_l ⟨h1, h2⟩)
               refine ⟨fun hcr => ?_, fun t pushed hm => .inr ⟨hexits_sp t pushed hm, hexits_pf t pushed hm⟩⟩
               obtain ⟨hsh, hfr1, hfo1, hfaf1⟩ := hret_sp hcr
@@ -1316,7 +1326,7 @@ theorem specd_of_walk_with {G : NormalGraph ι} {I : InstanceImageCheck G} {c : 
           · exact .inl ⟨rfl, honF, hto⟩
           · exact hsatF
         obtain ⟨hexc', hhand'⟩ := EffectSpecCheck.checkNode_sound_handler_full (ε := ε) hchk_re hwf hcodes' hsums'
-          ho (GraphCode.goto_refs hgo).2 hroles (hpub_eq ▸ hpub) he_l hρ hkS hsatF_l hsafe_ty href hraise hst hkn
+          ho (GraphCode.goto_refs hgo).2 hroles (hpub_eq ▸ hpub) he_l hρ hkS hsatF_l hsafe_ty href hraise hst hkn hextra_l
         cases hh : na.node.handler with
         | none =>
           rw [hh] at hraise0

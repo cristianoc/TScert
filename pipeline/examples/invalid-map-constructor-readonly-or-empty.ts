@@ -3,6 +3,6 @@
 // host `NativeMapView` union form.
 export function copyReadonly(
   m: ReadonlyMap<string, string> | null,
-): Modifies<{}, Map<string, string>> {
+): Effects<{}, Map<string, string>> {
   return new Map<string, string>(m ?? []);
 }

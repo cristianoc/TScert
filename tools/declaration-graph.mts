@@ -287,14 +287,14 @@ function withOwnProject<T>(file: string,
 }
 
 /** Whether a type term contains a named binder. */
-function hasBinderTerm(term: TypeTerm): Modifies<{ values: "any"; spines: "grow" }, boolean> {
+function hasBinderTerm(term: TypeTerm): Effects<{ values: "any"; spines: "grow" }, boolean> {
   if (term.k === "binder") return true;
   for (const part of typeParts(term)) if (hasBinderTerm(part)) return true;
   return false;
 }
 
 /** The module, name and source span identifying an alias. */
-function aliasKey(identity: DeclarationIdentity): Modifies<{ values: "any"; spines: "grow" }, string> {
+function aliasKey(identity: DeclarationIdentity): Effects<{ values: "any"; spines: "grow" }, string> {
   return `${identity.module}#${identity.name}@${identity.span[0]}:${identity.span[1]}`;
 }
 
@@ -891,10 +891,7 @@ export interface TypeAnswers {
   /** The verifier's observation-qualification bound (`resolvable.d.ts`),
    * resolved at a source name. */
   awaitable?: (span: Span) => void;
-  /** The verifier's statement of a signature's effect, `Modifies`
-   * (`resolvable.d.ts`), resolved at a source name. */
-  within?: (span: Span) => void;
-  /** The verifier's closed effect statement, `Effects` (`resolvable.d.ts`),
+  /** The verifier's effect statement, `Effects` (`resolvable.d.ts`),
    * resolved at a source name. */
   effects?: (span: Span) => void;
   /** The verifier's `Fresh` (`resolvable.d.ts`), at a source name. */
@@ -913,7 +910,7 @@ export interface TypeAnswers {
   effectArgPositions?: (span: Span, positions: readonly number[]) => void;
   /** For a parameter of a function declaration with `AtMost<P>` effect
    * parameters, the 0-based index of the effect variable bound in its callback
-   * return type (`Modifies<E, T>` / `Effects<E, T>`), or `null` when the
+   * return type (`Effects<E, T>` / `Effects<E, T>`), or `null` when the
    * parameter mentions no effect variable. */
   effectCallback?: (span: Span, result: Answered<number | null>) => void;
   /** A local alias whose complete body is expanded in the qualified scope. */
@@ -1314,7 +1311,7 @@ function graphWrittenClauses(g: GraphState, node: ts.FunctionDeclaration): strin
     ? requiresTags(file.text.slice(node.pos, node.getStart(file))) : [];
 }
 
-function graphVerifierFile(g: GraphState, file: SourceFile): Modifies<{ values: "any"; spines: "grow" }, boolean> {
+function graphVerifierFile(g: GraphState, file: SourceFile): Effects<{ values: "any"; spines: "grow" }, boolean> {
   if (file.fileName === resolvableDeclaration) return true;
   const canonical = g.cache.verifierText;
   if (file.statements.length === 0) return false;
@@ -1325,7 +1322,7 @@ function graphVerifierFile(g: GraphState, file: SourceFile): Modifies<{ values: 
   return true;
 }
 
-function graphVerifierAlias(g: GraphState, identifier: Identifier): Modifies<{ values: "any"; spines: "grow" }, string | null> {
+function graphVerifierAlias(g: GraphState, identifier: Identifier): Effects<{ values: "any"; spines: "grow" }, string | null> {
   const declaration = targetOf(g.checker, identifier)?.declarations[0]?.resolve();
   return declaration && isTypeAlias(declaration) &&
     graphVerifierFile(g, declaration.getSourceFile()) ? declaration.name.text : null;
@@ -1349,7 +1346,7 @@ function graphAtMostConstraint(g: GraphState, tp: ts.TypeParameterDeclaration): 
 /** Syntactically scan a function parameter's `TypeNode` for an effect variable
  * in `varMap` (expanding local and imported `TypeAliasDeclaration`s and
  * stripping `| undefined | null`). Returns the 0-based effect-variable index
- * when the parameter is a callback `(…) => Modifies<E, T>` / `Effects<E, T>`,
+ * when the parameter is a callback `(…) => Effects<E, T>` / `Effects<E, T>`,
  * `null` when it mentions no effect variable, or a refusal on malformed use. */
 function graphScanCallbackEffectVar(
   g: GraphState,
@@ -1438,7 +1435,7 @@ function graphScanCallbackEffectVar(
     while (ts.isParenthesizedTypeNode(ret)) ret = ret.type;
     if (ts.isTypeReferenceNode(ret) && ts.isIdentifier(ret.typeName)) {
       const alias = graphVerifierAlias(g, ret.typeName);
-      if (alias === "Modifies" || alias === "Effects") {
+      if (alias === "Effects") {
         const [first, second] = ret.typeArguments ?? [];
         if (second) {
           const bad = mentionsAny(second);
@@ -1461,7 +1458,7 @@ function graphScanCallbackEffectVar(
     }
     const bad = mentionsAny(ret);
     if (bad !== null)
-      return { ok: false, refused: `effect parameter \`${bad}\` in a callback return type must appear as \`Modifies<${bad}, T>\`` };
+      return { ok: false, refused: `effect parameter \`${bad}\` in a callback return type must appear as \`Effects<${bad}, T>\`` };
     return { ok: true, value: null };
   }
   const bad = mentionsAny(cur);
@@ -1504,16 +1501,13 @@ function graphReadsErasedAnnotation(g: GraphState, node: Node, seen: Set<Node> =
 }
 
 function graphStatement(g: GraphState, reading: DeclarationReading, reference: ts.TypeReferenceNode, owner: string | null,
-    alias: "Modifies" | "Fresh" = "Modifies"): boolean {
+    alias: "Effects" | "Fresh" = "Effects"): boolean {
   if (!ts.isIdentifier(reference.typeName)) return false;
-  const resolved = graphVerifierAlias(g, reference.typeName);
-  const matched = alias === "Modifies" ? (resolved === "Modifies" || resolved === "Effects") : resolved === alias;
-  if (!matched) return false;
-  const label = resolved ?? alias;
+  if (graphVerifierAlias(g, reference.typeName) !== alias) return false;
   if (!graphProgramFile(g, reference.getSourceFile()) || graphAmbient(reference))
-    throw Error(`\`${label}\` outside the program's sources, or in an ambient declaration, states an effect of code no run checks`);
+    throw Error(`\`${alias}\` outside the program's sources, or in an ambient declaration, states an effect of code no run checks`);
   if (reading.externalReads > 0)
-    throw Error(`a value declared outside the program's sources is typed by a statement (\`${label}\`), an effect of code no run checks`);
+    throw Error(`a value declared outside the program's sources is typed by a statement (\`${alias}\`), an effect of code no run checks`);
   const at = owner ?? reading.owner;
   if (at !== null) g.work.statedDefinitions.add(at);
   return true;
@@ -1550,7 +1544,7 @@ function graphClean(g: GraphState, node: Node, what: string): void {
   resolutionClean(g.program, g.client, g.cache.errors, g.services.observations, node, what);
 }
 
-function graphBrandKey(id: DeclarationIdentity): Modifies<{ values: "any"; spines: "grow" }, string> {
+function graphBrandKey(id: DeclarationIdentity): Effects<{ values: "any"; spines: "grow" }, string> {
   return `${id.module}#${id.name}#${id.span.join(":")}`;
 }
 
@@ -1560,7 +1554,7 @@ function graphIdentityOf(g: GraphState, node: TypeDeclaration): DeclarationIdent
   return id;
 }
 
-function graphIsBrand(g: GraphState, id: DeclarationIdentity): Modifies<{ values: "any"; spines: "grow" }, boolean> {
+function graphIsBrand(g: GraphState, id: DeclarationIdentity): Effects<{ values: "any"; spines: "grow" }, boolean> {
   return g.cache.brands.has(graphBrandKey(id));
 }
 
@@ -1778,7 +1772,7 @@ function graphFamilyFrom(g: GraphState, start: InterfaceDeclaration): GraphFamil
     bases: d => graphBaseDeclarations(g, d),
     literals,
     values,
-    constantName: (value): Modifies<{}, string> =>
+    constantName: (value): Effects<{}, string> =>
       constants.find(c => c.value === value)?.name ?? String(value),
     tagParameter: d => {
       const own = d.members.find(m => nameOf(m)?.getText(d.getSourceFile()) === familyDescription.tag.field);
@@ -2460,7 +2454,7 @@ function graphValueRead(g: GraphState, reading: DeclarationReading, declared: re
       throw Error(`TypeScript found ${nodes.length} declarations for ${what}`);
     for (const n of nodes) {
       if (ts.isFunctionDeclaration(n) && statedResult(g.valueScope(reading, n, what), n.type, n).stated)
-        throw Error(`a statement (\`Modifies\`) on an overloaded declaration is outside the fragment: ${what}`);
+        throw Error(`a statement (\`Effects\`) on an overloaded declaration is outside the fragment: ${what}`);
       if (ts.isFunctionDeclaration(n) && graphWrittenClauses(g, n).length > 0)
         throw Error(`a precondition (\`@requires\`) on an overloaded declaration is outside the fragment: ${what}`);
       if (ensuresTags(n.getSourceFile().text.slice(n.pos, n.getStart(n.getSourceFile()))).length > 0)
@@ -2761,25 +2755,25 @@ function graphComputedContext(g: GraphState, reading: DeclarationReading): Compu
   };
 }
 
-function graphTypeDeclarationsOf(g: GraphState, name: Identifier): Modifies<{ values: "any"; spines: "grow" }, Node[]> {
+function graphTypeDeclarationsOf(g: GraphState, name: Identifier): Effects<{ values: "any"; spines: "grow" }, Node[]> {
   return resolutionTypeDeclarationsOf(g.checker, name);
 }
 
-function graphDeclarationParts(g: GraphState, name: Identifier): Modifies<{ values: "any"; spines: "grow" }, readonly Node[] | null> {
+function graphDeclarationParts(g: GraphState, name: Identifier): Effects<{ values: "any"; spines: "grow" }, readonly Node[] | null> {
   const parts = graphTypeDeclarationsOf(g, name).filter(isTypeDeclaration);
   return parts.length ? parts : null;
 }
 
-function graphFrameArgument(g: GraphState, applied: ts.TypeReferenceNode, position: number): Modifies<{ values: "any"; spines: "grow" }, boolean> {
+function graphFrameArgument(g: GraphState, applied: ts.TypeReferenceNode, position: number): Effects<{ values: "any"; spines: "grow" }, boolean> {
   if (position !== 0 || !ts.isIdentifier(applied.typeName)) return false;
   const alias = graphVerifierAlias(g, applied.typeName);
-  return alias === "Modifies" || alias === "Effects";
+  return alias === "Effects";
 }
 
-function graphKindsOf(g: GraphState, parts: readonly Node[]): Modifies<{ values: "any"; spines: "grow" }, readonly ParameterKind[]> {
+function graphKindsOf(g: GraphState, parts: readonly Node[]): Effects<{ values: "any"; spines: "grow" }, readonly ParameterKind[]> {
   const kinds = parameterKinds(parts,
-    (name: Identifier): Modifies<{ values: "any"; spines: "grow" }, readonly Node[] | null> => graphDeclarationParts(g, name),
-    (applied: ts.TypeReferenceNode, pos: number): Modifies<{ values: "any"; spines: "grow" }, boolean> => graphFrameArgument(g, applied, pos));
+    (name: Identifier): Effects<{ values: "any"; spines: "grow" }, readonly Node[] | null> => graphDeclarationParts(g, name),
+    (applied: ts.TypeReferenceNode, pos: number): Effects<{ values: "any"; spines: "grow" }, boolean> => graphFrameArgument(g, applied, pos));
   for (const part of parts)
     childrenOf(part, "typeParameters").filter(ts.isTypeParameterDeclaration).forEach((parameter, index) => {
       if (kinds[index] === "frame" && parameter.defaultType)
@@ -2881,7 +2875,7 @@ function graphCapturedAt(g: GraphState, use: Node, what: string): (parameter: ts
     return { k: "binder", name: parameter.name.text, span: [use.getStart(use.getSourceFile()), use.end] };
   };
 }
-function graphHasOpenTypeParam(term: TypeTerm): Modifies<{ values: "any"; spines: "grow" }, boolean> {
+function graphHasOpenTypeParam(term: TypeTerm): Effects<{ values: "any"; spines: "grow" }, boolean> {
   let open = false;
   visitType(term, t => { if (t.k === "binder" || t.k === "parameter") open = true; });
   return open;
@@ -4031,11 +4025,6 @@ function collectImportsAndRoots(g: GraphState): void {
         continue;
       }
       if (isTypeAlias(declaration) && graphVerifierFile(g, declaration.getSourceFile()) &&
-          declaration.name.text === "Modifies") {
-        typeAnswers.within?.(span);
-        continue;
-      }
-      if (isTypeAlias(declaration) && graphVerifierFile(g, declaration.getSourceFile()) &&
           declaration.name.text === "Effects") {
         typeAnswers.effects?.(span);
         continue;
@@ -5105,7 +5094,7 @@ function graphContextualCallable(
     result: readTerm(promised, span) }], span);
 }
 
-function graphRenameFree(term: TypeTerm, names: Map<string, string>): Modifies<{ values: "any"; spines: "grow" }, TypeTerm> {
+function graphRenameFree(term: TypeTerm, names: Map<string, string>): Effects<{ values: "any"; spines: "grow" }, TypeTerm> {
   if (!names.size) return term;
   if (term.k === "binder") {
     const fresh = names.get(term.name);
@@ -5114,9 +5103,9 @@ function graphRenameFree(term: TypeTerm, names: Map<string, string>): Modifies<{
   if (term.k === "scheme") {
     const inner = new Map(names);
     for (const binder of term.binders) inner.delete(binder.name);
-    return mapTypeParts(term, (part: TypeTerm): Modifies<{ values: "any"; spines: "grow" }, TypeTerm> => graphRenameFree(part, inner));
+    return mapTypeParts(term, (part: TypeTerm): Effects<{ values: "any"; spines: "grow" }, TypeTerm> => graphRenameFree(part, inner));
   }
-  return mapTypeParts(term, (part: TypeTerm): Modifies<{ values: "any"; spines: "grow" }, TypeTerm> => graphRenameFree(part, names));
+  return mapTypeParts(term, (part: TypeTerm): Effects<{ values: "any"; spines: "grow" }, TypeTerm> => graphRenameFree(part, names));
 }
 
 function graphReadContextualTerm(
@@ -5946,7 +5935,7 @@ function sweepGraphApplications(g: GraphState): WrittenApplication[] {
         const nodes = graphTypeDeclarationsOf(g, name);
         if (!nodes.some(isTypeDeclaration)) return null;
         const verifierAlias = graphVerifierAlias(g, name);
-        if (verifierAlias === "Modifies" || verifierAlias === "Effects" || verifierAlias === "Fresh" ||
+        if (verifierAlias === "Effects" || verifierAlias === "Fresh" ||
             verifierAlias === "Footprint" || verifierAlias === "AtMost" || verifierAlias === "Join") return null;
         if (!nodes.some(n => isTypeDeclaration(n) && n.typeParameters?.some(p => p.constraint))) return null;
         if (graphIsStatedType(g, name)) return null;
@@ -6095,7 +6084,7 @@ function buildCollectionContext(g: GraphState, records: Set<string>): Declaratio
     enumerated: (n, sp) => graphEnumerated(g, n, sp),
     memberName: n => graphMemberName(g, n),
     identityOf: n => graphIdentityOf(g, n),
-    isBrand: (id: DeclarationIdentity): Modifies<{ values: "any"; spines: "grow" }, boolean> => graphIsBrand(g, id),
+    isBrand: (id: DeclarationIdentity): Effects<{ values: "any"; spines: "grow" }, boolean> => graphIsBrand(g, id),
     libraryFile,
     hostType: n => graphHostType(g, n),
     symbol: w => graphSymbolOf(g, w),
@@ -6259,12 +6248,12 @@ function closeAndFinalizeGraph(g: GraphState, initialApplications: WrittenApplic
     const byKey = new Map<string, TypeDefinition>();
     for (const d of definitions) byKey.set(definitionKey(d.declaration), d);
     const finalRecords: NamedRecords = {
-      record: (id: DeclarationIdentity): Modifies<{}, boolean> => records.has(definitionKey(id)),
-      definition: (id: DeclarationIdentity, _fail: (message: string) => never): Modifies<{ values: "any"; spines: "grow" }, TypeDefinition | undefined> => byKey.get(definitionKey(id)),
+      record: (id: DeclarationIdentity): Effects<{}, boolean> => records.has(definitionKey(id)),
+      definition: (id: DeclarationIdentity, _fail: (message: string) => never): Effects<{ values: "any"; spines: "grow" }, TypeDefinition | undefined> => byKey.get(definitionKey(id)),
       transform: transformLookup,
     };
     const resolvedEffects = new Map<CallEffect, CallEffect>();
-    const attachRequires = (term: TypeTerm): Modifies<{ values: "any"; spines: "grow" }, TypeTerm> => {
+    const attachRequires = (term: TypeTerm): Effects<{ values: "any"; spines: "grow" }, TypeTerm> => {
       const mapped = mapTypeParts(term, attachRequires);
       if (mapped.k !== "function") return mapped;
       const cached = resolvedEffects.get(mapped.effect);
@@ -6457,7 +6446,7 @@ function appendDocumentDefinitions(definitions: TypeDefinition[], selections: re
 function settleDeclarations(parts: { definitions: TypeDefinition[]; values: ValueRoot[]; applications: WrittenApplication[] },
     records: Set<string>, refused: (where: string, error: unknown) => never,
     transform?: (id: string) => MappedTransform | undefined): WrittenApplication[] {
-  const isRecord = (id: DeclarationIdentity): Modifies<{}, boolean> => records.has(definitionKey(id));
+  const isRecord = (id: DeclarationIdentity): Effects<{}, boolean> => records.has(definitionKey(id));
   const settledDocument = transform ? settleDocument(parts, isRecord, refused, transform) : settleDocument(parts, isRecord, refused);
   parts.definitions.splice(0, parts.definitions.length, ...settledDocument.definitions);
   parts.values.splice(0, parts.values.length, ...settledDocument.values);
@@ -6506,7 +6495,7 @@ function externalStatements(externals: readonly { what: string; type: TypeTerm }
         if (seen.has(key) || classes.has(key)) return;
         seen.add(key);
         if (stated.has(key))
-          throw Error(`the value ${what}, declared outside the program's sources, is typed through ${part.reference.name}, whose statement (\`Modifies\`) states an effect of code no run checks`);
+          throw Error(`the value ${what}, declared outside the program's sources, is typed through ${part.reference.name}, whose statement (\`Effects\`) states an effect of code no run checks`);
         const definition = byKey.get(key);
         if (definition?.expression) work.push(definition.expression);
         work.push(...definition?.bases ?? []);
@@ -8033,7 +8022,7 @@ interface DeclarationElaborationContext {
   /** Whether a declaration is a computed type alias. */
   isComputedAlias: (node: Node) => boolean;
   awaited: AwaitedHook;
-  /** Whether a reference is a statement (`Modifies`), recording that the
+  /** Whether a reference is a statement (`Effects`), recording that the
    * definition `owner` reads one. */
   stated: (reference: ts.TypeReferenceNode, owner: string) => boolean;
   fresh: (reference: ts.TypeReferenceNode, owner: string) => boolean;
@@ -8934,12 +8923,11 @@ function resolutionResolveDeclarations(checker: Checker, verifierFile: (file: So
     if (!node) throw Error(`unresolved type reference ${what}`);
     return node;
   });
-  // The verifier's `Modifies` is no type: a statement is read at a
+  // The verifier's `Effects` is no type: a statement is read at a
   // signature's result (`statedResult`), and nowhere else. `Fresh` is read
   // nowhere: a fresh result is stated where its certification reaches the
   // source (docs/drafts/stated-effects.md, §3.1).
-  if (nodes.some(n => isTypeAlias(n) && verifierFile(n.getSourceFile()) &&
-      (n.name.text === "Modifies" || n.name.text === "Effects")))
+  if (nodes.some(n => isTypeAlias(n) && verifierFile(n.getSourceFile()) && n.name.text === "Effects"))
     throw Error(`${WITHIN_PLACE}: ${what}`);
   if (nodes.some(n => isTypeAlias(n) && verifierFile(n.getSourceFile()) && n.name.text === "Fresh"))
     throw Error(`${FRESH_PLACE}: ${what}`);

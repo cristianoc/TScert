@@ -9,7 +9,7 @@
 // This body writes one index past the end: the result has length n + 1
 // (run under Node).
 /** @ensures safeInteger(n) && result.length === n */
-export function filled<T>(n: number, v: T): Modifies<{}, Fresh<T[]>> {
+export function filled<T>(n: number, v: T): Effects<{}, Fresh<T[]>> {
   if (!Number.isSafeInteger(n) || n < 0 || n > 4294967294) throw new RangeError("Invalid array length");
   const out: T[] = [];
   /** @invariant safeInteger(k) && 0 <= k && k <= n + 1 && n <= 4294967294 && safeInteger(n) && out.length === k */

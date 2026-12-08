@@ -8,7 +8,7 @@ type Scope = { pending: string[] };
 export function collect(
   scope: Scope,
   names: readonly string[],
-): Modifies<{ values: "any"; spines: "grow" }, string[]> {
+): Effects<{ values: "any"; spines: "grow" }, string[]> {
   const parts: string[] = [];
   names.forEach((n) => {
     scope.pending = [];

@@ -5,7 +5,7 @@
 // across every call of `readRuns`, whose frame changes that spine alone.
 type Runs = { /** @stable */ readonly openBrackets: number[] };
 
-function readRuns(runs: Runs): Modifies<{ values: "any"; "runs.openBrackets[*]": "any" }, void> {
+function readRuns(runs: Runs): Effects<{ values: "any"; "runs.openBrackets[*]": "any" }, void> {
   runs.openBrackets.splice(0, 1);
 }
 

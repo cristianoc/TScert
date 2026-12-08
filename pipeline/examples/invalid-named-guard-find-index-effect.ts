@@ -6,7 +6,7 @@ type Item = { k: "super"; name: string } | { k: "other"; value: number };
 export function impureGuardIndex(
   items: readonly Item[],
   log: string[],
-): Modifies<{}, number> {
+): Effects<{}, number> {
   const isSuper = (item: Item): item is { k: "super"; name: string } => {
     log.push(item.k);
     return item.k === "super";

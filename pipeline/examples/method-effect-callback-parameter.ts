@@ -3,12 +3,12 @@
 // that statement.
 export function mapped(
   xs: number[],
-  f: (x: number) => Modifies<{}, number>,
+  f: (x: number) => Effects<{}, number>,
 ): number[] {
   const r: number[] = xs.map((x) => f(x));
   return r;
 }
 
 export function doubled(xs: number[]): number[] {
-  return mapped(xs, (x: number): Modifies<{}, number> => x * 2);
+  return mapped(xs, (x: number): Effects<{}, number> => x * 2);
 }

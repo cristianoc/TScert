@@ -1,6 +1,6 @@
-// Writing an array element cell violates `Modifies<{ fields: "any" }, void>`
+// Writing an array element cell violates `Effects<{ fields: "any" }, void>`
 // because element cells are disjoint from object fields (`Fields-Disj`).
-function badWrite(xs: number[]): Modifies<{ fields: "any" }, void> {
+function badWrite(xs: number[]): Effects<{ fields: "any" }, void> {
   if (xs.length > 0) xs[0] = -1;
 }
 

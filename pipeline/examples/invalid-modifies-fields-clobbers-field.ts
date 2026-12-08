@@ -1,6 +1,6 @@
 // A field invariant (`0 <= b.idx < xs.length`) does NOT survive
-// `Modifies<{ fields: "any" }, void>`: `resetBox` overwrites `b.idx` with `-1`.
-function resetBox(b: { idx: number }): Modifies<{ fields: "any" }, void> {
+// `Effects<{ fields: "any" }, void>`: `resetBox` overwrites `b.idx` with `-1`.
+function resetBox(b: { idx: number }): Effects<{ fields: "any" }, void> {
   b.idx = -1;
 }
 

@@ -3,7 +3,7 @@
 // and the arrow's states none (run under Node: a hole).
 export function mapped(
   xs: number[],
-  f: (x: number) => Modifies<{}, number>,
+  f: (x: number) => Effects<{}, number>,
 ): number[] {
   const r: number[] = xs.map((x) => f(x));
   return r;

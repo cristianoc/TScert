@@ -5721,10 +5721,21 @@ def polyRefusalMsg (G : NormalGraph ι) (images : InstanceImageCheck G)
       | none => none
     bad.getD "poly effect"
 
+/-- Whether slot `j` is guaranteed inert directly from a node's entry `State`
+store (`SinglePass.State`), without duplicating inertness tracking in
+`EffectSpecCheck.SpecNode`. -/
+def entrySlotInert (st : State) (j : Nat) : Bool :=
+  match st.names[j]? with
+  | none => false
+  | some nm =>
+    (st.store.byName.getD nm []).any fun
+      | .value f => f.slot == nm && !f.contents.arr && f.contents.obj.isNone
+      | _ => false
+
 /-- Check a closed effect-spec goal `g` (and optional `freshRegion` return
 obligation) against a completed walk `w`: `g.spec` is well-formed, the start
 entry holds trivially, and every visited node passes `EffectSpecCheck.checkNode`
-at its recorded `stepK` and `stepDeriv`. -/
+at its recorded `stepK`, `entry`, and `stepDeriv`. -/
 def checkWalkEffectSpec (G : NormalGraph ι) (images : InstanceImageCheck G)
     (codes : CodeEntry ι → Bool) (sums : List (ProgramCertificates.ReadSummary ι))
     (P : Program) (claims : List (PointClaim ι)) (start : Nat)
@@ -5746,6 +5757,7 @@ def checkWalkEffectSpec (G : NormalGraph ι) (images : InstanceImageCheck G)
           | some node, some c, some st =>
               EffectSpecCheck.checkNode G images codes sums g.spec g.onThrow g.freshRegion g.table l node c st.stepK st.stepDeriv
                 (fun _ => false) (extraSpec l) pub inWidth ce (confOwned l) freshCodes useThrowOnly inTys g.freshObj g.freshArrFields
+                (entrySlotInert (lw.entry.getD { names := [] }))
           | _, _, _ => false
         else true
     | none => true
@@ -5773,6 +5785,7 @@ def checkWalkEffectSpecFast (G : NormalGraph ι) (images : InstanceImageCheck G)
           | some node, some c, some st =>
               EffectSpecCheck.checkNode G images codes sums g.spec g.onThrow g.freshRegion g.table l node c st.stepK st.stepDeriv
                 (fun _ => false) (extraSpec l) pub inWidth ce (confOwned l) freshCodes useThrowOnly inTys g.freshObj g.freshArrFields
+                (entrySlotInert (lw.entry.getD { names := [] }))
           | _, _, _ => false
         else true
     | none => true
@@ -5801,12 +5814,13 @@ def effectSpecRefusalMsg (G : NormalGraph ι) (images : InstanceImageCheck G)
       if lw.visited then
         match P[l]?, claims[l]?, lw.stepped with
         | some node, some cl, some st =>
+          let exIn := entrySlotInert (lw.entry.getD { names := [] })
           if EffectSpecCheck.checkNode G images codes sums
               g.spec g.onThrow g.freshRegion g.table l node cl st.stepK st.stepDeriv
-              (fun _ => false) (extraSpec l) pub inWidth ce (confOwned l) freshCodes useThrowOnly inTys g.freshObj g.freshArrFields then none
+              (fun _ => false) (extraSpec l) pub inWidth ce (confOwned l) freshCodes useThrowOnly inTys g.freshObj g.freshArrFields exIn then none
           else some (EffectSpecCheck.diagnoseNode G images codes sums
               g.spec g.onThrow g.freshRegion g.table l node cl st.stepK st.stepDeriv
-              (fun _ => false) (extraSpec l) pub inWidth ce (confOwned l) freshCodes useThrowOnly inTys g.freshObj g.freshArrFields)
+              (fun _ => false) (extraSpec l) pub inWidth ce (confOwned l) freshCodes useThrowOnly inTys g.freshObj g.freshArrFields exIn)
         | _, _, _ => some s!"effect spec at node {l}: unstepped"
       else none
     | none => none

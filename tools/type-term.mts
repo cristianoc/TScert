@@ -10,22 +10,22 @@ import { childrenOf, isTypeAlias, unparenthesized } from "./syntax.mts";
 import type { ClosedFootprint, PropertyKey, ResolutionSlots, TypeTerm } from "./declaration-types.mts";
 import type { EffectArgAst, RawEffectEntry, RawEffectSpec } from "./fragment.mts";
 import { withPromise, classFrame, frameEffect, footprintEffect, ordinaryEffect, promiseEffect, sameEffect } from "./type-graph.mts";
-import type { CallEffect, CallPromise, StatedFrame, SpineRegion } from "./type-graph.mts";
+import type { CallEffect, CallPromise, StatedFrame } from "./type-graph.mts";
 
 /** The projections a resolvable parameter owns: its observation and its
  * result. */
-export function resolvableSlots(name: string): Modifies<{ values: "any"; spines: "grow" }, { observation: string; result: string }> {
+export function resolvableSlots(name: string): Effects<{ values: "any"; spines: "grow" }, { observation: string; result: string }> {
   return { observation: `#observe:${name}`, result: `#resolve:${name}` };
 }
 
 /** The projections a qualified parameter owns: an awaitable one its
  * observation, a resolvable one also its result. */
-export function resolutionSlots(name: string, qualification: "awaitable" | "resolvable"): Modifies<{ values: "any"; spines: "grow" }, ResolutionSlots> {
+export function resolutionSlots(name: string, qualification: "awaitable" | "resolvable"): Effects<{ values: "any"; spines: "grow" }, ResolutionSlots> {
   return { observation: `#observe:${name}`, result: qualification === "resolvable" ? `#resolve:${name}` : null };
 }
 
 /** The names a qualified parameter's projections own. */
-const ownedSlots = (slots: ResolutionSlots | null): Modifies<{ values: "any"; spines: "grow" }, string[]> =>
+const ownedSlots = (slots: ResolutionSlots | null): Effects<{ values: "any"; spines: "grow" }, string[]> =>
   slots ? [slots.observation, ...(slots.result === null ? [] : [slots.result])] : [];
 
 // Numeric literals in the fragment are plain decimals; every other spelling
@@ -35,7 +35,7 @@ const DECIMAL = /^[0-9]+(\.[0-9]+)?([eE][+-]?[0-9]+)?$/;
 
 /** A term's parts, the terms it is made of, in the order of its fields:
  * the one traversal of the type-term grammar its folds use. */
-export function typeParts(term: TypeTerm): Modifies<{ values: "any"; spines: "grow" }, TypeTerm[]> {
+export function typeParts(term: TypeTerm): Effects<{ values: "any"; spines: "grow" }, TypeTerm[]> {
   switch (term.k) {
     case "atom": case "literal": case "unique": case "callable": case "self": case "parameter": case "binder": return [];
     case "union": case "intersection": return term.parts;
@@ -57,14 +57,14 @@ export function typeParts(term: TypeTerm): Modifies<{ values: "any"; spines: "gr
 }
 
 /** Whether `term`, or a term it is made of, passes `test`. */
-export function someType(term: TypeTerm, test: (term: TypeTerm) => Modifies<{ values: "any"; spines: "grow" }, boolean>): Modifies<{ values: "any"; spines: "grow" }, boolean> {
+export function someType(term: TypeTerm, test: (term: TypeTerm) => Effects<{ values: "any"; spines: "grow" }, boolean>): Effects<{ values: "any"; spines: "grow" }, boolean> {
   return test(term) || typeParts(term).some(part => someType(part, test));
 }
 
 /** Visit every source type constructor, with the generic method binders in scope.
  * Readers use the same walk for annotation admissibility and name checking. */
-export function visitType(term: TypeTerm, visit: (term: TypeTerm, bound: Set<string>) => Modifies<{ values: "any"; spines: "grow" }, void>,
-    bound: Set<string> = new Set()): Modifies<{ values: "any"; spines: "grow" }, void> {
+export function visitType(term: TypeTerm, visit: (term: TypeTerm, bound: Set<string>) => Effects<{ values: "any"; spines: "grow" }, void>,
+    bound: Set<string> = new Set()): Effects<{ values: "any"; spines: "grow" }, void> {
   visit(term, bound);
   // A scheme's binders are in scope in its bounds, defaults and signatures.
   let inner = bound;
@@ -76,7 +76,7 @@ export function visitType(term: TypeTerm, visit: (term: TypeTerm, bound: Set<str
 }
 
 /** Admissibility of a source annotation, independent of its input representation. */
-export function validateAnnotation(term: TypeTerm, fail: (span: Span, message: string) => never): Modifies<{ values: "any"; spines: "grow" }, void> {
+export function validateAnnotation(term: TypeTerm, fail: (span: Span, message: string) => never): Effects<{ values: "any"; spines: "grow" }, void> {
   visitType(term, part => {
     if (part.k !== "intersection") return;
     const binder = (t: TypeTerm): boolean => t.k === "binder" || (t.k === "union" && t.parts.some(binder));
@@ -95,7 +95,7 @@ export function validateAnnotation(term: TypeTerm, fail: (span: Span, message: s
  * decimal, or, where that text is `Infinity` (a literal past the largest
  * double, `1e309`), the decimal source text, which rounds to the infinity.
  * None for a literal of neither form. */
-export function numericLexeme(node: ts.NumericLiteral, source: SourceFile): Modifies<{ values: "any"; spines: "grow" }, string | null> {
+export function numericLexeme(node: ts.NumericLiteral, source: SourceFile): Effects<{ values: "any"; spines: "grow" }, string | null> {
   if (DECIMAL.test(node.text)) return node.text;
   const written = source.getFullText().slice(node.getStart(source), node.end).replace(/_/g, "");
   return node.text === "Infinity" && DECIMAL.test(written) ? written : null;
@@ -103,7 +103,7 @@ export function numericLexeme(node: ts.NumericLiteral, source: SourceFile): Modi
 
 /** A bigint literal's value as its canonical decimal integer: `0x10n`, `1_0n`
  * and `16n` are all `16`. */
-export function bigintText(literal: string, negative: boolean): Modifies<{ values: "any"; spines: "grow" }, string> {
+export function bigintText(literal: string, negative: boolean): Effects<{ values: "any"; spines: "grow" }, string> {
   const value = BigInt(literal.slice(0, -1).replace(/_/g, ""));
   return String(negative ? -value : value);
 }
@@ -111,13 +111,13 @@ export function bigintText(literal: string, negative: boolean): Modifies<{ value
 /** `{}`, an object type with no member: it constrains no key, and is every
  * value but `null` and `undefined`, a primitive included, not an empty
  * record. */
-export function emptyObject(span: Span): Modifies<{ values: "any"; spines: "grow" }, TypeTerm> {
+export function emptyObject(span: Span): Effects<{ values: "any"; spines: "grow" }, TypeTerm> {
   return { k: "union", span, parts: (["boolean", "number", "string", "bigint", "symbol", "object"] as const)
     .map(name => ({ k: "atom", name, span })) };
 }
 
 /** Whether `term` is the empty-object union `{}` (`emptyObject`). */
-export function isEmptyObject(term: TypeTerm): Modifies<{}, boolean> {
+export function isEmptyObject(term: TypeTerm): Effects<{}, boolean> {
   if (term.k !== "union" || term.parts.length !== 6) return false;
   let seen = 0;
   for (let i = 0; i < term.parts.length; i++) {
@@ -133,7 +133,7 @@ export function isEmptyObject(term: TypeTerm): Modifies<{}, boolean> {
 
 /** The property key a numeric literal names: `ToString` of its value, as
  * JavaScript converts it. */
-export function numericKey(literal: string): Modifies<{ values: "any"; spines: "grow" }, string> {
+export function numericKey(literal: string): Effects<{ values: "any"; spines: "grow" }, string> {
   return String(Number(literal.replace(/_/g, "")));
 }
 
@@ -146,7 +146,7 @@ export const GENERIC_METHOD_RECEIVER =
 
 /** A method form's receiver: the declaration it is a member of, its host,
  * met with the type a `this` parameter states, which the host must meet. */
-function hostReceiver(form: FunctionTerm, span: Span): Modifies<{ values: "any"; spines: "grow" }, TypeTerm> {
+function hostReceiver(form: FunctionTerm, span: Span): Effects<{ values: "any"; spines: "grow" }, TypeTerm> {
   const self: TypeTerm = { k: "self", span };
   return form.receiver ? { k: "intersection", parts: [self, form.receiver], span } : self;
 }
@@ -195,7 +195,7 @@ export function restTerm(scope: TermScope, type: TypeTerm): TypeTerm {
 
 /** Why a rest parameter's type is no contract for the array a call
  * collects, by its form. */
-export function restRefusal(type: TypeTerm): Modifies<{ values: "any"; spines: "grow" }, string> {
+export function restRefusal(type: TypeTerm): Effects<{ values: "any"; spines: "grow" }, string> {
   switch (type.k) {
     case "parameter":
       return `${REST_CONTRACT}: one typed by a declaration's type parameter inside the declaration types its ` +
@@ -222,7 +222,7 @@ export type TermScope = {
   fail: (node: Node | null, message: string) => never;
   /** A type reference: a binder in scope or a declaration. */
   named: (node: TypeReferenceNode, span: Span, read: (node: TypeNode) => TypeTerm) => TypeTerm;
-  /** Whether a reference names the verifier's `Modifies` or `Effects`
+  /** Whether a reference names the verifier's `Effects`
    * (`resolvable.d.ts`), by the declaration TypeScript binds it to: a
    * signature's statement of its effect (`statedResult`). A scope without it
    * reads no statement. */
@@ -347,7 +347,7 @@ export type ComputedMethodHook = (member: ts.MethodSignatureDeclaration, span: S
 /** The type forms TypeScript computes from other types, as the syntax kind a
  * refusal names. Their meaning is the type TypeScript computes, which the
  * declaration reader evaluates (SOURCE-CONTRACTS.md, "Computed types"). */
-export function computedForm(node: TypeNode): Modifies<{ values: "any"; spines: "grow" }, string | null> {
+export function computedForm(node: TypeNode): Effects<{ values: "any"; spines: "grow" }, string | null> {
   if (ts.isTypeQueryNode(node)) return "typeof";
   if (ts.isTypeOperatorNode(node) && node.operator === ts.SyntaxKind.KeyOfKeyword) return "keyof";
   if (ts.isIndexedAccessTypeNode(node)) return "an indexed access type";
@@ -404,7 +404,7 @@ const PRIMITIVE_KEYWORDS: ts.SyntaxKind[] = [ts.SyntaxKind.NullKeyword, ts.Synta
   ts.SyntaxKind.BigIntKeyword, ts.SyntaxKind.SymbolKeyword, ts.SyntaxKind.VoidKeyword];
 
 /** An intersection's operands, nested intersections and parentheses flattened. */
-function intersectionOperands(node: ts.IntersectionTypeNode): Modifies<{ values: "any"; spines: "grow" }, TypeNode[]> {
+function intersectionOperands(node: ts.IntersectionTypeNode): Effects<{ values: "any"; spines: "grow" }, TypeNode[]> {
   const operands: TypeNode[] = [];
   const flatten = (t: TypeNode): void => {
     t = unwrap(t);
@@ -417,16 +417,16 @@ function intersectionOperands(node: ts.IntersectionTypeNode): Modifies<{ values:
 
 type FunctionTerm = Extract<TypeTerm, { k: "function" }>;
 
-const spanOf = (scope: TermScope, node: Node): Modifies<{ values: "any"; spines: "grow" }, Span> => [node.getStart(scope.source), node.end];
+const spanOf = (scope: TermScope, node: Node): Effects<{ values: "any"; spines: "grow" }, Span> => [node.getStart(scope.source), node.end];
 
-const unwrap = (node: TypeNode): Modifies<{ values: "any"; spines: "grow" }, TypeNode> => {
+const unwrap = (node: TypeNode): Effects<{ values: "any"; spines: "grow" }, TypeNode> => {
   while (ts.isParenthesizedTypeNode(node)) node = node.type;
   return node;
 };
 
 /** `x?: T` is `T | undefined` where the parameter is read: `undefined` is the
  * value bound when a call omits that position. */
-export function optionalTerm(type: TypeTerm, span: Span): Modifies<{}, TypeTerm> {
+export function optionalTerm(type: TypeTerm, span: Span): Effects<{}, TypeTerm> {
   if (type.k === "atom" && type.name === "undefined") return type;
   if (type.k === "union") {
     for (let i = 0; i < type.parts.length; i++) {
@@ -445,7 +445,7 @@ export type RestPositions = { k: "positions"; positions: TypeTerm[] } | { k: "el
  * required positions is a fixed number of further arguments, an array, mutable
  * or readonly, any number of them. Anything else has no reading as a
  * signature. `k` decides the arm. */
-export function restPositions(type: TypeTerm): Modifies<{ values: "any"; spines: "grow" }, RestPositions | null> {
+export function restPositions(type: TypeTerm): Effects<{ values: "any"; spines: "grow" }, RestPositions | null> {
   // The array a call collects is fresh: it is an array of its element, and
   // viewing it as `readonly` gives up only writes.
   if (type.k === "array") return { k: "element", element: type.element };
@@ -494,7 +494,7 @@ export function typeTerm(scope: TermScope, node: TypeNode | undefined, at: Node 
  * any value of its kind; parentheses around the default or its operand are
  * transparent, as TypeScript gives them one meaning. `null` for any other
  * node. */
-export function literalDefaultName(p: Node): Modifies<{ values: "any"; spines: "grow" }, "boolean" | "number" | "bigint" | "string" | null> {
+export function literalDefaultName(p: Node): Effects<{ values: "any"; spines: "grow" }, "boolean" | "number" | "bigint" | "string" | null> {
   if (!ts.isParameterDeclaration(p) || p.type || !p.initializer) return null;
   const written = unparenthesized(p.initializer);
   const value = ts.isPrefixUnaryExpression(written) && written.operator === ts.SyntaxKind.MinusToken ?
@@ -788,7 +788,7 @@ export type MappedMember = { name: string; optional: boolean; readonly: boolean 
 
 /** Match `keyof X` or `keyof X & string` (or `string & keyof X`) as a
  * homomorphic mapped type constraint. */
-function keyofConstraint(node: TypeNode | undefined): Modifies<{ values: "any"; spines: "grow" }, { target: TypeNode; stringOnly: boolean } | null> {
+function keyofConstraint(node: TypeNode | undefined): Effects<{ values: "any"; spines: "grow" }, { target: TypeNode; stringOnly: boolean } | null> {
   if (!node) return null;
   const u = unwrap(node);
   if (ts.isTypeOperatorNode(u) && u.operator === ts.SyntaxKind.KeyOfKeyword)
@@ -814,7 +814,7 @@ function keyofConstraint(node: TypeNode | undefined): Modifies<{ values: "any"; 
 
 /** Whether a mapped type `{ [K in keyof X]: V }` or `{ [K in keyof X & string]: V }`
  * transforms each key's value (i.e. `V` names `K`, and is not the plain identity `X[K]`). */
-export function isTransformingMappedNode(node: ts.MappedTypeNode): Modifies<{ values: "any"; spines: "grow" }, boolean> {
+export function isTransformingMappedNode(node: ts.MappedTypeNode): Effects<{ values: "any"; spines: "grow" }, boolean> {
   const kc = keyofConstraint(node.typeParameter.constraint);
   if (!kc) return false;
   const value = node.type;
@@ -1037,7 +1037,7 @@ export const DEFERRED_MODULE = "#deferred-mapped-identity";
  * carry it; each is replaced by its expansion once the definitions are
  * complete (`settleTerm`, named-record.mts), and a document holding one is
  * refused (`deferredInDocument`, `deferredInAst`, `deferredInModule`). */
-export function deferredIdentity(id: Identity, key: TypeTerm, span: Span): Modifies<{ values: "any"; spines: "grow" }, TypeTerm> {
+export function deferredIdentity(id: Identity, key: TypeTerm, span: Span): Effects<{ values: "any"; spines: "grow" }, TypeTerm> {
   if (id.transform) {
     const tag = id.stringOnly ? "transform-str" : "transform";
     return { k: "reference", span, args: [id.object, key], reference: { name: "a mapped type over a named type", span,
@@ -1063,7 +1063,7 @@ const isModifier = (text: string | undefined): text is Modifier =>
 
 /** A deferred mapped type's identity and key (`deferredIdentity`), or null
  * for any other term. */
-export function deferredOf(term: TypeTerm): Modifies<{ values: "any"; spines: "grow" }, { identity: Identity; key: TypeTerm; transformId?: string } | null> {
+export function deferredOf(term: TypeTerm): Effects<{ values: "any"; spines: "grow" }, { identity: Identity; key: TypeTerm; transformId?: string } | null> {
   if (term.k !== "reference" || term.reference.target.module !== DEFERRED_MODULE) return null;
   const [form, readonlyMod, optionalMod, exactText, ...rest] = term.reference.target.name.split(":");
   const [object, key, third, ...more] = term.args;
@@ -1298,7 +1298,7 @@ function withoutUndefined(t: TypeTerm, fail: (message: string) => never, alias?:
 
 /** `term` with each of its declaration's parameters replaced by the term at
  * that position of `args`. */
-export function substitute(term: TypeTerm, args: readonly TypeTerm[]): Modifies<{ values: "any"; spines: "grow" }, TypeTerm> {
+export function substitute(term: TypeTerm, args: readonly TypeTerm[]): Effects<{ values: "any"; spines: "grow" }, TypeTerm> {
   if (term.k === "parameter") {
     const arg = args[term.index];
     if (!arg) throw Error("declaration parameter index outside its application");
@@ -1308,7 +1308,7 @@ export function substitute(term: TypeTerm, args: readonly TypeTerm[]): Modifies<
 }
 
 /** A term's parts each mapped by `go`. */
-export function mapTypeParts(term: TypeTerm, go: (part: TypeTerm, ...further: unknown[]) => Modifies<{ values: "any"; spines: "grow" }, TypeTerm>): Modifies<{ values: "any"; spines: "grow" }, TypeTerm> {
+export function mapTypeParts(term: TypeTerm, go: (part: TypeTerm, ...further: unknown[]) => Effects<{ values: "any"; spines: "grow" }, TypeTerm>): Effects<{ values: "any"; spines: "grow" }, TypeTerm> {
   type FunctionTerm = Extract<TypeTerm, { k: "function" }>;
   const fn = (f: FunctionTerm): FunctionTerm => ({ ...f, receiver: f.receiver && go(f.receiver),
     params: f.params.map(go), rest: f.rest && go(f.rest), result: go(f.result) });
@@ -1338,7 +1338,7 @@ export function mapTypeParts(term: TypeTerm, go: (part: TypeTerm, ...further: un
 }
 
 /** A tuple element's kind and type, read through its name when it has one. */
-function tupleMember(element: TypeNode): Modifies<{ values: "any"; spines: "grow" }, { kind: "required" | "optional" | "rest"; type: TypeNode }> {
+function tupleMember(element: TypeNode): Effects<{ values: "any"; spines: "grow" }, { kind: "required" | "optional" | "rest"; type: TypeNode }> {
   if (ts.isNamedTupleMember(element))
     return { kind: element.dotDotDotToken ? "rest" : element.questionToken ? "optional" : "required",
       type: element.type };
@@ -1380,14 +1380,14 @@ function tuple(scope: TermScope, node: ts.TupleTypeNode, readonly: boolean, span
  * each known only at an instance. */
 const PRIMITIVE_ATOMS = new Set(["string", "number", "bigint", "boolean", "symbol", "null", "undefined", "void", "never", "unknown"]);
 
-function isLiteralOrPrimitiveTerm(term: TypeTerm): Modifies<{}, boolean> {
+function isLiteralOrPrimitiveTerm(term: TypeTerm): Effects<{}, boolean> {
   if (term.k === "literal" || term.k === "unique") return true;
   if (term.k === "atom") return PRIMITIVE_ATOMS.has(term.name);
   if (term.k === "union") return term.parts.every(isLiteralOrPrimitiveTerm);
   return false;
 }
 
-function meetAtomOrLiteral(a: TypeTerm, b: TypeTerm, span: Span): Modifies<{ values: "any"; spines: "grow" }, TypeTerm | null> {
+function meetAtomOrLiteral(a: TypeTerm, b: TypeTerm, span: Span): Effects<{ values: "any"; spines: "grow" }, TypeTerm | null> {
   if (a.k === "atom" && a.name === "never") return null;
   if (b.k === "atom" && b.name === "never") return null;
   if (a.k === "atom" && a.name === "unknown") return b;
@@ -1413,7 +1413,7 @@ function meetAtomOrLiteral(a: TypeTerm, b: TypeTerm, span: Span): Modifies<{ val
 }
 
 /** Exact meet of primitive/literal/unique union terms (e.g. `("a" | number) & string = "a"`). */
-export function reduceLiteralIntersection(parts: readonly TypeTerm[], span: Span): Modifies<{ values: "any"; spines: "grow" }, TypeTerm | null> {
+export function reduceLiteralIntersection(parts: readonly TypeTerm[], span: Span): Effects<{ values: "any"; spines: "grow" }, TypeTerm | null> {
   const [first, ...restParts] = parts;
   if (!first || !parts.every(isLiteralOrPrimitiveTerm)) return null;
   let current: TypeTerm[] = unionParts(first);
@@ -1567,7 +1567,7 @@ export function signatures(scope: TermScope, parameters: readonly ts.ParameterDe
       params.push(optional(p) ? optionalTerm(type, spanOf(scope, p)) : type);
     }
   }
-  // A result `Modifies<P, T>` states the signature's effect, `F`, of its
+  // A result `Effects<P, T>` states the signature's effect, `F`, of its
   // result `T` (`statedResult`).
   const statement = given ? { stated: null, result } : statedResult(scope, result, at);
   // A guard's result, `x is T` (`asserts x is T`), is its plain result,
@@ -1588,28 +1588,26 @@ export function signatures(scope: TermScope, parameters: readonly ts.ParameterDe
   return out;
 }
 
-/** Where `Modifies` may stand: the refusal of any other place. */
-export const WITHIN_PLACE = "`Modifies` states a written signature's effect, at its result annotation only";
+/** Where `Effects` may stand: the refusal of any other place. */
+export const WITHIN_PLACE = "`Effects` states a written signature's effect, at its result annotation only";
 
 /** Where `Fresh` may stand: the refusal of any other place. */
-export const FRESH_PLACE = "`Fresh` states a written signature's fresh result, at its result annotation only, or as `Modifies<P, Fresh<T>>`";
+export const FRESH_PLACE = "`Fresh` states a written signature's fresh result, at its result annotation only, or as `Effects<P, Fresh<T>>`";
 
 /** The call effect a statement gives its signature: its footprint, on-throw
  * flag and fresh result, no promise, no receiver-spine exception. A
- * statement with spine regions gives its frame's closed approximation,
- * letting every location change (`StatedEffect.footprint`): the
- * regions are read only from a unit's own statement. */
-export function statedEffect(stated: StatedFrame): Modifies<{ values: "any"; spines: "grow" }, CallEffect> {
+ * statement with a resolved `EffectSpec` gives its frame's closed approximation,
+ * letting every location change (`StatedEffect.footprint`): the spec is read
+ * from the unit's own statement. */
+export function statedEffect(stated: StatedFrame): Effects<{ values: "any"; spines: "grow" }, CallEffect> {
   const opts = { onThrow: stated.onThrow, fresh: stated.fresh, freshRegion: stated.freshRegion === true };
-  if (stated.spec !== undefined || stated.regions.length)
+  if (stated.spec !== undefined)
     return footprintEffect({ value: "any", spine: "any" }, opts);
-  if (stated.allFields !== undefined && stated.allFields !== "keep")
-    return frameEffect([...classFrame(stated.footprint), { region: "allFields", change: stated.allFields }], opts);
   return footprintEffect(stated.footprint, opts);
 }
 
 /** A result annotation's statement of its signature's frame,
- * `Modifies<P, T>` with `Modifies` the verifier's (SOURCE-ELABORATION.md,
+ * `Effects<P, T>` with `Effects` the verifier's (SOURCE-ELABORATION.md,
  * "Stated effects"), and the result `T` it is stated of; no statement, and
  * the annotation itself, where the result is no such reference. `P` is a
  * type literal written in place (`statementOf`), or a type parameter in
@@ -1620,45 +1618,47 @@ export function statedEffect(stated: StatedFrame): Modifies<{ values: "any"; spi
 export function statedResult(scope: TermScope, result: TypeNode | undefined, at: Node | null):
     { stated: StatedFrame | null; result: TypeNode | undefined } {
   const unwrapped = result && unwrap(result);
-  // A guard states its frame at its promise's type, `x is Modifies<P, T>`,
+  // A guard states its frame at its promise's type, `x is Effects<P, T>`,
   // which TypeScript reads as `x is T`: the predicate stays the result.
   const predicate = unwrapped && ts.isTypePredicateNode(unwrapped) ? unwrapped : null;
   const node = predicate ? predicate.type && unwrap(predicate.type) : unwrapped;
   if (!node || !ts.isTypeReferenceNode(node)) return { stated: null, result };
-  const modifies = scope.stated?.(node) ?? false;
-  const fresh = !modifies && (scope.fresh?.(node) ?? false);
-  if (!modifies && !fresh) return { stated: null, result };
-  const aliasName = ts.isIdentifier(node.typeName) ? node.typeName.text : "Modifies";
-  placed(scope, node, at, modifies ? aliasName : "Fresh");
+  const effects = scope.stated?.(node) ?? false;
+  const fresh = !effects && (scope.fresh?.(node) ?? false);
+  if (!effects && !fresh) return { stated: null, result };
+  placed(scope, node, at, effects ? "Effects" : "Fresh");
   const isDefinedFn = at !== null && ts.isFunctionDeclaration(at) && at.body !== undefined;
   if (fresh) {
     if (predicate) return scope.fail(node, "`Fresh` on a guard's promise states nothing: its result is a Boolean");
     const stated: StatedFrame = isDefinedFn
-      ? { footprint: { value: "any", spine: "any" }, onThrow: false, fresh: true, freshRegion: true, regions: [] }
-      : { footprint: { value: "any", spine: "any" }, onThrow: false, fresh: true, regions: [] };
+      ? { footprint: { value: "any", spine: "any" }, onThrow: false, fresh: true, freshRegion: true }
+      : { footprint: { value: "any", spine: "any" }, onThrow: false, fresh: true };
     return { stated, result: freshResult(scope, node) };
   }
   const [footprint, type, ...others] = node.typeArguments ?? [];
   if (!footprint || !type || others.length)
-    return scope.fail(node, `\`${aliasName}\` takes a frame and a result: \`${aliasName}<P, T>\``);
+    return scope.fail(node, "`Effects` takes a frame and a result: `Effects<P, T>`");
   const variable = frameVariable(scope, footprint);
-  const frame = variable ? variableFrame : statementOf(scope, footprint, at, aliasName === "Effects");
-  // `Modifies<P, Fresh<T>>` / `Effects<P, Fresh<T>>` is the one order of a frame and a fresh result.
+  const frame = variable ? variableFrame : statementOf(scope, footprint, at);
+  // `Effects<P, Fresh<T>>` is the one order of a frame and a fresh result.
   const inner = unwrap(type);
   const withFresh = ts.isTypeReferenceNode(inner) && (scope.fresh?.(inner) ?? false);
   if (withFresh && predicate)
     return scope.fail(inner, "`Fresh` on a guard's promise states nothing: its result is a Boolean");
-  const stated: StatedFrame = { footprint: frame.footprint, onThrow: frame.onThrow, fresh: withFresh, regions: frame.regions };
-  if (frame.allFields !== undefined) stated.allFields = frame.allFields;
-  if (frame.spec !== undefined) stated.spec = frame.spec;
-  if (withFresh && isDefinedFn) stated.freshRegion = true;
-  if (withFresh && (stated.regions.length || (stated.allFields !== undefined && stated.allFields !== "keep")))
+  const stated: StatedFrame = {
+    footprint: frame.footprint,
+    onThrow: frame.onThrow,
+    fresh: withFresh,
+    ...(frame.spec !== undefined ? { spec: frame.spec } : {}),
+    ...(withFresh && isDefinedFn ? { freshRegion: true } : {}),
+  };
+  if (withFresh && stated.spec !== undefined)
     return scope.fail(footprint, "a fresh result beside spine regions is outside the fragment: a frame with spine regions states no fresh result");
   const trivialSpec = stated.spec !== undefined && stated.spec.entries.length === 0 && stated.spec.else === "any";
   if (!variable && (stated.spec === undefined || trivialSpec) &&
       stated.footprint.value === "any" && stated.footprint.spine === "any" &&
       (stated.footprint.view ?? stated.footprint.spine) === "any" && !stated.fresh)
-    return scope.fail(footprint, `\`${aliasName}\` letting every value and every spine change states nothing: a throw's heap is as unconstrained by it as a normal return's`);
+    return scope.fail(footprint, "`Effects` letting every value and every spine change states nothing: a throw's heap is as unconstrained by it as a normal return's");
   return { stated, result: predicate ? result : withFresh && ts.isTypeReferenceNode(inner) ? freshResult(scope, inner) : type };
 }
 
@@ -1679,7 +1679,7 @@ function freshResult(scope: TermScope, node: TypeReferenceNode): TypeNode {
   if (!type || others.length) return scope.fail(node, "`Fresh` takes an array type: `Fresh<T>`");
   const raw = unwrap(type);
   if (ts.isTypeReferenceNode(raw) && (scope.stated?.(raw) || scope.fresh?.(raw)))
-    return scope.fail(raw, "a frame and a fresh result are written `Modifies<P, Fresh<T>>`");
+    return scope.fail(raw, "a frame and a fresh result are written `Effects<P, Fresh<T>>`");
   const [denseArg, ...denseOthers] = ts.isTypeReferenceNode(raw) && scope.dense?.(raw) ? raw.typeArguments ?? [] : [];
   const written = denseArg && denseOthers.length === 0 ? unwrap(denseArg) : raw;
   const operand = ts.isTypeOperatorNode(written) && written.operator === ts.SyntaxKind.ReadonlyKeyword ? unwrap(written.type) : written;
@@ -1690,27 +1690,27 @@ function freshResult(scope: TermScope, node: TypeReferenceNode): TypeNode {
 }
 
 /** A guard's promised type as written, `T` of `x is T`, or of `x is
- * Modifies<P, T>`, whose statement `statedResult` reads. */
+ * Effects<P, T>`, whose statement `statedResult` reads. */
 function promisedType(scope: TermScope, node: ts.TypePredicateNode): TypeNode | undefined {
   const written = node.type && unwrap(node.type);
   return written && ts.isTypeReferenceNode(written) && scope.stated?.(written) ? written.typeArguments?.[1] : node.type;
 }
 
 type Change = "keep" | "init" | "scalar" | "extend" | "grow" | "any";
-const parseChange = (text: string | null): Modifies<{}, Change | null> =>
+const parseChange = (text: string | null): Effects<{}, Change | null> =>
   text === "keep" || text === "init" || text === "scalar" || text === "extend" || text === "grow" || text === "any" ? text : null;
 
 /** A class key's change on the locations holding a value: `extend` and
  * `grow` are `scalar` there, since a value is no spine (`Change.onValue`). */
-const onValue = (c: Change): Modifies<{}, ClosedFootprint["value"]> => c === "extend" || c === "grow" ? "scalar" : c;
+const onValue = (c: Change): Effects<{}, ClosedFootprint["value"]> => c === "extend" || c === "grow" ? "scalar" : c;
 /** A class key's change on the locations holding a spine: `init` and
  * `scalar` keep a spine. */
-const onSpine = (c: Change): Modifies<{}, ClosedFootprint["spine"]> => c === "init" || c === "scalar" ? "keep" : c;
+const onSpine = (c: Change): Effects<{}, ClosedFootprint["spine"]> => c === "init" || c === "scalar" ? "keep" : c;
 
 /** Whether a location key is one of the written form's: `cell(b)`, `R.f`,
  * `R[*]`, `R[#]`, `R.*`, or `R.**`, `R` a name or `this` followed by `.f` steps. */
 const LOCATION_KEY = /^(?:[A-Za-z_$][\w$]*)(?:\.(?:[A-Za-z_$][\w$]*))*(?:\.(?:[A-Za-z_$][\w$]*|\*|\*\*)|\[\*\]|\[#\])$/;
-const locationKey = (key: string): Modifies<{}, boolean> =>
+const locationKey = (key: string): Effects<{}, boolean> =>
   /^cell\([A-Za-z_$][\w$]*\)$/.test(key) || LOCATION_KEY.test(key);
 
 /** Whether a statement's frame `P` is a type parameter in scope: a reference
@@ -1723,25 +1723,16 @@ function frameVariable(scope: TermScope, written: TypeNode): boolean {
   return term.k === "binder" || term.k === "parameter";
 }
 
-/** The frame a type parameter `E` in scope states, `Modifies<E, T>`: every
+/** The frame a type parameter `E` in scope states, `Effects<E, T>`: every
  * location may change, values and spines at `any`, with no region and no
  * guarantee on a throw. A caller assumes no more of a callee of that type,
  * and every body is within it (SOURCE-ELABORATION.md, "Stated effects"). */
-const variableFrame: StatedFrame = { footprint: { value: "any", spine: "any" }, onThrow: false, fresh: false, regions: [] };
+const variableFrame: StatedFrame = { footprint: { value: "any", spine: "any" }, onThrow: false, fresh: false };
 
 /** Split a dotted prefix `".a.b"` (or `""`) into its field segments. */
-function splitMidPath(mid: string): Modifies<{ values: "any"; spines: "grow" }, string[]> {
+function splitMidPath(mid: string): Effects<{ values: "any"; spines: "grow" }, string[]> {
   return mid === "" ? [] : mid.slice(1).split(".");
 }
-
-type ParsedLocationEntry = {
-  readonly member: Node;
-  readonly root: string;
-  readonly path: readonly string[];
-  readonly kind: "field" | "fields" | "spine" | "cells" | "reach";
-  readonly field?: string;
-  readonly change: Change;
-};
 
 type ParsedEffectLiteral = {
   readonly raw: RawEffectSpec;
@@ -1749,14 +1740,10 @@ type ParsedEffectLiteral = {
   readonly value: ClosedFootprint["value"];
   readonly spine: ClosedFootprint["spine"];
   readonly view: ClosedFootprint["spine"] | undefined;
-  readonly allFields: ClosedFootprint["value"] | undefined;
   readonly hasFields: boolean;
   readonly hasElse: boolean;
-  readonly hasReach: boolean;
   readonly hasModState: boolean;
-  readonly hasSpine: boolean;
-  readonly hasDeepPath: boolean;
-  readonly locations: readonly ParsedLocationEntry[];
+  readonly firstLocation: Node | null;
 };
 
 /** Mechanical syntactic parser for an effect type literal `{ values?: c;
@@ -1768,7 +1755,6 @@ function parseEffectLiteral(
   scope: TermScope,
   written: TypeNode,
   allowOnThrow: boolean,
-  isEffects: boolean,
   shape: string,
 ): ParsedEffectLiteral {
   const node = unwrap(written);
@@ -1776,17 +1762,13 @@ function parseEffectLiteral(
   let value: ClosedFootprint["value"] = "keep";
   let spine: ClosedFootprint["spine"] = "keep";
   let view: ClosedFootprint["spine"] | undefined;
-  let allFields: ClosedFootprint["value"] | undefined;
   let hasFields = false;
   let hasElse = false;
   let dflt: Change | undefined;
-  let hasReach = false;
   let hasModState = false;
-  let hasSpine = false;
-  let hasDeepPath = false;
   let onThrow = false;
+  let firstLocation: Node | null = null;
   const entries: RawEffectEntry[] = [];
-  const locations: ParsedLocationEntry[] = [];
   const seen: string[] = [];
   for (const member of node.members) {
     if (!ts.isPropertySignatureDeclaration(member) || member.modifiers?.length || !member.type ||
@@ -1804,7 +1786,6 @@ function parseEffectLiteral(
       value = onValue(change);
       entries.push({ region: "values", change, pos });
     } else if ((ts.isIdentifier(member.name) || ts.isStringLiteral(member.name)) && key === "fields" && change !== null) {
-      allFields = onValue(change);
       hasFields = true;
       entries.push({ region: "fields", change, pos });
     } else if (ts.isIdentifier(member.name) && key === "spines" && change !== null) {
@@ -1840,36 +1821,27 @@ function parseEffectLiteral(
       const fieldRoot = fieldMatch?.[1], fieldMid = fieldMatch?.[2], fieldLeaf = fieldMatch?.[3];
       if (reachRoot !== undefined && reachMid !== undefined && change !== null) {
         const path = splitMidPath(reachMid);
-        hasReach = true;
+        firstLocation ??= member;
         entries.push({ region: { root: reachRoot, path, kind: "reach" }, change, pos });
-        locations.push({ member, root: reachRoot, path, kind: "reach", change });
       } else if (reachMatch) {
         return scope.fail(member, `declared reach "${key}" is stated at a change: a class map at a reach region is outside the fragment`);
       } else if (cellsRoot !== undefined && cellsMid !== undefined && change !== null) {
         const path = splitMidPath(cellsMid);
-        if (path.length > 1) hasDeepPath = true;
+        firstLocation ??= member;
         entries.push({ region: { root: cellsRoot, path, kind: "cells" }, change, pos });
-        locations.push({ member, root: cellsRoot, path, kind: "cells", change });
       } else if (cellsMatch) {
         return scope.fail(member, `an element-cells region "${key}" is stated at a change: a class map at a cells region is outside the fragment`);
       } else if (spineRoot !== undefined && spineMid !== undefined && change !== null) {
         const path = splitMidPath(spineMid);
-        hasSpine = true;
-        if (path.length > 1) hasDeepPath = true;
+        firstLocation ??= member;
         entries.push({ region: { root: spineRoot, path, kind: "spine" }, change, pos });
-        locations.push({ member, root: spineRoot, path, kind: "spine", change });
       } else if (spineMatch) {
         return scope.fail(member, `a spine region "${key}" is stated at a change: a class map at a spine region is outside the fragment`);
       } else if (fieldRoot !== undefined && fieldMid !== undefined && fieldLeaf !== undefined && change !== null) {
         const path = splitMidPath(fieldMid);
-        if (path.length > 1) hasDeepPath = true;
-        if (fieldLeaf === "*") {
-          entries.push({ region: { root: fieldRoot, path, kind: "fields" }, change, pos });
-          locations.push({ member, root: fieldRoot, path, kind: "fields", change });
-        } else {
-          entries.push({ region: { root: fieldRoot, path, kind: "field", field: fieldLeaf }, change, pos });
-          locations.push({ member, root: fieldRoot, path, kind: "field", field: fieldLeaf, change });
-        }
+        firstLocation ??= member;
+        if (fieldLeaf === "*") entries.push({ region: { root: fieldRoot, path, kind: "fields" }, change, pos });
+        else entries.push({ region: { root: fieldRoot, path, kind: "field", field: fieldLeaf }, change, pos });
       } else if (fieldMatch) {
         return scope.fail(member, `a field region "${key}" is stated at a change: a class map at a field region is outside the fragment`);
       } else {
@@ -1884,43 +1856,31 @@ function parseEffectLiteral(
   const raw: RawEffectSpec = {
     entries,
     ...(dflt !== undefined ? { else: dflt } : {}),
-    ...(isEffects ? { isEffects: true } : {}),
   };
-  return { raw, onThrow, value, spine, view, allFields, hasFields, hasElse, hasReach, hasModState, hasSpine, hasDeepPath, locations };
+  return { raw, onThrow, value, spine, view, hasFields, hasElse, hasModState, firstLocation };
 }
 
-/** A statement's frame `P`, written in place as a type literal. When `else` is
- * non-`keep`, a declared-reach key `"x.**"` or `"@state"` is present, or an
- * `Effects<P, T>` uses spine/deep-path/`fields`, the statement carries a
- * syntactic `RawEffectSpec` for Lean to resolve against `TypeGraph`; otherwise
- * it uses the closed footprint and base regions directly. */
-function statementOf(scope: TermScope, written: TypeNode, at: Node | null, isEffects: boolean = false): StatedFrame {
+/** A statement's frame `P`, written in place as a type literal. When any
+ * parameter-rooted location, `"@state"`, `fields`, or non-`keep` `else` is
+ * present, the statement carries a syntactic `RawEffectSpec` for Lean to
+ * resolve into `EffectSpec` against `TypeGraph`; pure class-key footprints
+ * (`values`/`spines`/`views`) emit the closed footprint directly. */
+function statementOf(scope: TermScope, written: TypeNode, at: Node | null): StatedFrame {
   const shape = "a frame is written in place as a type literal `{ values?: c; fields?: c; spines?: c; views?: c; else?: c; onThrow?: true; \"L\"?: c }`, each `c` one of \"keep\", \"init\", \"scalar\", \"extend\", \"grow\", \"any\"";
-  const parsed = parseEffectLiteral(scope, written, true, isEffects, shape);
-  if (parsed.hasReach || parsed.hasModState || (isEffects && (parsed.hasSpine || parsed.hasDeepPath || parsed.hasFields)) || (parsed.hasElse && parsed.raw.else !== "keep")) {
-    const firstLoc = parsed.locations[0];
-    if (firstLoc && (!at || !ts.isFunctionDeclaration(at)))
-      return scope.fail(firstLoc.member, "a spine region is stated on a function declaration, whose unit checks it");
-    return { footprint: { value: "any", spine: "any" }, onThrow: parsed.onThrow, fresh: false, regions: [], spec: parsed.raw };
-  }
-  const regions: SpineRegion[] = [];
-  for (const loc of parsed.locations) {
-    const pos = regionPosition(scope, loc.member, loc.root, at, isEffects);
-    if (loc.kind === "cells") regions.push({ position: pos, path: loc.path, key: null, cells: true, change: loc.change });
-    else if (loc.kind === "spine") regions.push({ position: pos, path: loc.path, key: "[]", change: loc.change });
-    else if (loc.kind === "fields") regions.push({ position: pos, path: loc.path, key: null, change: loc.change });
-    else if (loc.kind === "field" && loc.field !== undefined) regions.push({ position: pos, path: loc.path, key: loc.field, change: loc.change });
+  const parsed = parseEffectLiteral(scope, written, true, shape);
+  if (parsed.firstLocation !== null || parsed.hasModState || parsed.hasFields || (parsed.hasElse && parsed.raw.else !== "keep")) {
+    if (parsed.firstLocation !== null && (!at || !ts.isFunctionDeclaration(at)))
+      return scope.fail(parsed.firstLocation, "a spine region is stated on a function declaration, whose unit checks it");
+    return { footprint: { value: "any", spine: "any" }, onThrow: parsed.onThrow, fresh: false, spec: parsed.raw };
   }
   const footprint = parsed.view === undefined ? { value: parsed.value, spine: parsed.spine } : { value: parsed.value, spine: parsed.spine, view: parsed.view };
-  return parsed.allFields === undefined
-    ? { footprint, onThrow: parsed.onThrow, fresh: false, regions }
-    : { footprint, onThrow: parsed.onThrow, fresh: false, regions, allFields: parsed.allFields };
+  return { footprint, onThrow: parsed.onThrow, fresh: false };
 }
 
 /** Parse a syntactic `RawEffectSpec` for an `AtMost<P>` bound on a function declaration. */
 export function parseEffectSpec(scope: TermScope, written: TypeNode): RawEffectSpec {
   const shape = "an effect specification is a type literal `{ values?: c; fields?: c; spines?: c; views?: c; else?: c; \"L\"?: c }`, each `c` one of \"keep\", \"init\", \"scalar\", \"extend\", \"grow\", \"any\"";
-  return parseEffectLiteral(scope, written, false, true, shape).raw;
+  return parseEffectLiteral(scope, written, false, shape).raw;
 }
 
 /** Parse one explicit effect argument at a call site: `E`, `Join<A, B>`, or `{ ... }`.
@@ -1941,30 +1901,10 @@ export function parseEffectArg(scope: TermScope, written: TypeNode): EffectArgAs
     return scope.fail(node, "an effect argument must be a closed effect literal, an enclosing effect variable `E`, or `Join<E, P>`");
   }
   const shape = "an effect argument is a type literal `{ values?: c; fields?: c; spines?: c; views?: c; else?: c; \"L\"?: c }`, an effect variable `E`, or `Join<E, P>`";
-  return { closed: parseEffectLiteral(scope, node, false, true, shape).raw };
+  return { closed: parseEffectLiteral(scope, node, false, shape).raw };
 }
 
-/** The call position of a spine region's root: a parameter of the function
- * declaration stating it, `0` a `this` parameter, the others in order from
- * `1`. Refused: a statement at no function declaration, whose unit is no
- * region's check; a name no parameter declares; a parameter with a default,
- * a rest parameter and a pattern, whose value in the body is not the
- * call's. */
-function regionPosition(scope: TermScope, member: Node, root: string, at: Node | null, allowDefault: boolean = false): number {
-  if (!at || !ts.isFunctionDeclaration(at))
-    return scope.fail(member, "a spine region is stated on a function declaration, whose unit checks it");
-  const params = at.parameters;
-  const index = params.findIndex(p => ts.isIdentifier(p.name) && p.name.text === root);
-  const param = params[index];
-  if (!param) return scope.fail(member, `a spine region's root \`${root}\` is a parameter of the declaration`);
-  if ((!allowDefault && param.initializer) || param.dotDotDotToken)
-    return scope.fail(member, `a spine region's root \`${root}\` is a parameter without a default and no rest parameter: its value in the body is the call's`);
-  const first = params[0];
-  const receiver = first !== undefined && ts.isIdentifier(first.name) && first.name.text === "this";
-  return receiver ? index : index + 1;
-}
-
-const literalText = (node: TypeNode): Modifies<{}, string | null> =>
+const literalText = (node: TypeNode): Effects<{}, string | null> =>
   ts.isLiteralTypeNode(node) && ts.isStringLiteral(node.literal) ? node.literal.text : null;
 
 /** A type predicate's plain result, its effect and its promise's type: `x
@@ -1994,7 +1934,7 @@ export function promiseOf(scope: TermScope, node: ts.TypePredicateNode, ordinary
 
 /** Several signatures as one term: their intersection, which a value meets by
  * meeting each. */
-export function oneTerm(terms: FunctionTerm[], span: Span): Modifies<{ values: "any"; spines: "grow" }, TypeTerm> {
+export function oneTerm(terms: FunctionTerm[], span: Span): Effects<{ values: "any"; spines: "grow" }, TypeTerm> {
   const [only] = terms;
   if (terms.length === 1 && only) return only;
   const parts: TypeTerm[] = terms.map((term): TypeTerm => term);
@@ -2011,7 +1951,7 @@ type SchemeTerm = Extract<TypeTerm, { k: "scheme" }>;
  * generic overloads binding the same name are refused: a signature's binder
  * would be quantified at both. */
 export function overloadTerm(terms: (FunctionTerm | SchemeTerm)[], span: Span, what: string):
-    Modifies<{ values: "any"; spines: "grow" }, TypeTerm> {
+    Effects<{ values: "any"; spines: "grow" }, TypeTerm> {
   const schemes = terms.filter((t): t is SchemeTerm => t.k === "scheme");
   if (!schemes.length) return oneTerm(terms.filter((t): t is FunctionTerm => t.k === "function"), span);
   const [only] = terms;
@@ -2218,14 +2158,14 @@ function stableTag(member: Node): boolean {
 }
 
 /** Whether two index signatures state the same contract. */
-function sameIndex(a: { readonly: boolean; value: TypeTerm }, b: { readonly: boolean; value: TypeTerm }): Modifies<{}, boolean> {
+function sameIndex(a: { readonly: boolean; value: TypeTerm }, b: { readonly: boolean; value: TypeTerm }): Effects<{}, boolean> {
   return a.readonly === b.readonly && sameTerm(a.value, b.value);
 }
 
 /** Whether two type terms state the same contract: equal field by field,
  * each `span` left out, an absent optional field equal only to an absent
  * one. */
-function sameTerm(a: TypeTerm, b: TypeTerm): Modifies<{}, boolean> {
+function sameTerm(a: TypeTerm, b: TypeTerm): Effects<{}, boolean> {
   switch (a.k) {
     case "atom": return b.k === "atom" && a.name === b.name;
     case "literal": return b.k === "literal" && a.name === b.name && a.text === b.text;
@@ -2277,7 +2217,7 @@ function sameTerm(a: TypeTerm, b: TypeTerm): Modifies<{}, boolean> {
 }
 
 /** Whether two lists of type terms are equal element by element. */
-function sameTerms(a: readonly TypeTerm[], b: readonly TypeTerm[]): Modifies<{}, boolean> {
+function sameTerms(a: readonly TypeTerm[], b: readonly TypeTerm[]): Effects<{}, boolean> {
   return a.length === b.length && a.every((x, i) => {
     const y = b[i];
     return y !== undefined && sameTerm(x, y);
@@ -2285,28 +2225,28 @@ function sameTerms(a: readonly TypeTerm[], b: readonly TypeTerm[]): Modifies<{},
 }
 
 /** Whether two type terms, each possibly absent, are equal. */
-function sameOptionalTerm(a: TypeTerm | null, b: TypeTerm | null): Modifies<{}, boolean> {
+function sameOptionalTerm(a: TypeTerm | null, b: TypeTerm | null): Effects<{}, boolean> {
   return a === null || b === null ? a === b : sameTerm(a, b);
 }
 
 /** Whether two index signatures, each possibly absent, state the same contract. */
-function sameOptionalIndex(a: { readonly: boolean; value: TypeTerm } | null, b: { readonly: boolean; value: TypeTerm } | null): Modifies<{}, boolean> {
+function sameOptionalIndex(a: { readonly: boolean; value: TypeTerm } | null, b: { readonly: boolean; value: TypeTerm } | null): Effects<{}, boolean> {
   return a === null || b === null ? a === b : sameIndex(a, b);
 }
 
 /** Whether two property keys are the same key. */
-function sameKey(a: PropertyKey, b: PropertyKey): Modifies<{}, boolean> {
+function sameKey(a: PropertyKey, b: PropertyKey): Effects<{}, boolean> {
   return typeof a === "string" || typeof b === "string" ? a === b : a.symbol === b.symbol;
 }
 
 /** Whether two lists of strings, each possibly absent, are equal. */
-function sameStrings(a: readonly string[] | null, b: readonly string[] | null): Modifies<{}, boolean> {
+function sameStrings(a: readonly string[] | null, b: readonly string[] | null): Effects<{}, boolean> {
   return a === null || b === null ? a === b : a.length === b.length && a.every((x, i) => x === b[i]);
 }
 
 /** Whether two class values' static fields, each list possibly absent, are equal. */
 function sameStatics(a: readonly { name: PropertyKey; type: TypeTerm; readonly?: true }[] | null,
-  b: readonly { name: PropertyKey; type: TypeTerm; readonly?: true }[] | null): Modifies<{}, boolean> {
+  b: readonly { name: PropertyKey; type: TypeTerm; readonly?: true }[] | null): Effects<{}, boolean> {
   if (a === null || b === null) return a === b;
   return a.length === b.length && a.every((x, i) => {
     const y = b[i];
@@ -2315,7 +2255,7 @@ function sameStatics(a: readonly { name: PropertyKey; type: TypeTerm; readonly?:
 }
 
 /** Whether two resolution slots, each possibly absent, are equal. */
-function sameSlots(a: ResolutionSlots | null, b: ResolutionSlots | null): Modifies<{}, boolean> {
+function sameSlots(a: ResolutionSlots | null, b: ResolutionSlots | null): Effects<{}, boolean> {
   return a === null || b === null ? a === b : a.observation === b.observation && a.result === b.result;
 }
 
@@ -2341,7 +2281,7 @@ export const CLASS_ACCESS: ts.SyntaxKind[] = [ts.SyntaxKind.PublicKeyword, ts.Sy
 
 /** Whether a class declaration is ambient: inside a declaration file (`.d.ts`)
  * or carrying (or enclosed by) a `declare` modifier. */
-export function isAmbientClass(node: ts.ClassDeclaration): Modifies<{ values: "any"; spines: "grow" }, boolean> {
+export function isAmbientClass(node: ts.ClassDeclaration): Effects<{ values: "any"; spines: "grow" }, boolean> {
   if (node.getSourceFile().isDeclarationFile) return true;
   for (let at: Node | undefined = node; at; at = at.parent)
     if (childrenOf(at, "modifiers").some(m => m.kind === ts.SyntaxKind.DeclareKeyword)) return true;

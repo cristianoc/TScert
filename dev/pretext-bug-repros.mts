@@ -3,7 +3,7 @@
  * Runnable Node reproductions for:
  *
  * 1. The two upstream Pretext bounds bugs (`// bounds bug:` in
- *    `dev/paper-rules/pretext/src/`):
+ *    `tests/pretext/src/`):
  *    - `line-text.ts` (`getGraphemeStart`): `ends[graphemeIndex - 1]!` returns
  *      `undefined` (typed as `number`) when a line range kept from a longer
  *      text is materialized on a shorter text past a segment's last grapheme,
@@ -21,7 +21,7 @@
  *
  * Execution provenance:
  * - `line-text.ts`, `layout.ts`, `line-break.ts`, and `rich-inline.ts` are
- *   loaded directly from `dev/paper-rules/pretext/src/` under Node via
+ *   loaded directly from `tests/pretext/src/` under Node via
  *   `registerHooks` (`.js` -> `.ts` resolution inside that directory) with no
  *   browser DOM or Canvas mocks.
  * - Upstream buggy behavior for `getGraphemeStart` is reproduced by an
@@ -177,10 +177,10 @@ type RichInlineModule = {
   materializeRichInlineLineRange(prepared: PreparedRichInline, line: RichInlineLineRange): RichInlineLine;
 };
 
-// --- Direct loader for dev/paper-rules/pretext/src/*.ts ---
+// --- Direct loader for tests/pretext/src/*.ts ---
 
 const repoRoot = resolve(import.meta.dirname, "..");
-const pretextSrcDir = resolve(repoRoot, "dev/paper-rules/pretext/src");
+const pretextSrcDir = resolve(repoRoot, "tests/pretext/src");
 const pretextSrcPrefix = `${pathToFileURL(pretextSrcDir).href}/`;
 
 registerHooks({
@@ -419,7 +419,7 @@ function upstreamGetCanvasFont(font: string, families: readonly string[]): strin
 }
 
 /**
- * Extracted mirror of fixed `getCanvasFont` (`dev/paper-rules/pretext/src/measurement.ts`,
+ * Extracted mirror of fixed `getCanvasFont` (`tests/pretext/src/measurement.ts`,
  * unexported):
  *   const named = families[genericKeywords.indexOf(keyword.toLowerCase())] ?? ''
  *   return named === '' ? item : separator + space + named

@@ -6,11 +6,11 @@
 // stable, so the array the body reads is the one the region names at entry.
 type Runs = { /** @stable */ readonly openBrackets: number[] };
 
-export function readRuns(runs: Runs): Modifies<{ values: "any"; "runs.openBrackets[*]": "any" }, void> {
+export function readRuns(runs: Runs): Effects<{ values: "any"; "runs.openBrackets[*]": "any" }, void> {
   runs.openBrackets.splice(0, 1);
 }
 
-export function closeAll(runs: Runs): Modifies<{ values: "any"; "runs.openBrackets[*]": "any" }, number> {
+export function closeAll(runs: Runs): Effects<{ values: "any"; "runs.openBrackets[*]": "any" }, number> {
   const open = runs.openBrackets;
   open.pop();
   return open.length;

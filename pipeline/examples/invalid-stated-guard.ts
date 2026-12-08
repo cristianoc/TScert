@@ -13,7 +13,7 @@ export interface Square {
 export function isLogged(
   s: Circle | Square,
   log: string[],
-): s is Modifies<{}, Circle> {
+): s is Effects<{}, Circle> {
   log.push(s.kind);
   return s.kind === "circle";
 }

@@ -23,7 +23,7 @@ export type ArrayPresence = "dense" | "readable" | "sparse";
  * sets"): lexicographic by Unicode code point, as Lean's `String` order
  * is. JavaScript's `<` compares UTF-16 code
  * units, which orders a code point past U+FFFF below one in U+E000–U+FFFF. */
-export function codePointLess(a: string, b: string): Modifies<{}, boolean> {
+export function codePointLess(a: string, b: string): Effects<{}, boolean> {
   let i = 0, j = 0;
   while (i < a.length && j < b.length) {
     const x = a.codePointAt(i) ?? 0, y = b.codePointAt(j) ?? 0;
@@ -33,10 +33,10 @@ export function codePointLess(a: string, b: string): Modifies<{}, boolean> {
   }
   return i >= a.length && j < b.length;
 }
-export function isArrayPresence(value: unknown): value is Modifies<{}, ArrayPresence> {
+export function isArrayPresence(value: unknown): value is Effects<{}, ArrayPresence> {
   return value === "dense" || value === "readable" || value === "sparse";
 }
-export function presencePrefix(value: ArrayPresence): Modifies<{}, string> {
+export function presencePrefix(value: ArrayPresence): Effects<{}, string> {
   return value === "readable" ? "" : `${value} `;
 }
 /** A union of labels. A table's labels are its row indices; each row type
@@ -58,25 +58,15 @@ export const closedFootprints: readonly ClosedFootprint[] = [
   { value: "keep", spine: "grow" }, { value: "any", spine: "grow" },
   { value: "keep", spine: "any" }, { value: "any", spine: "any" },
 ];
-/** An argument region of a written frame: what the object the value at the
- * call position `position` (`0` the receiver) reads through the fields
- * `path` at the call's entry selects, its field at `key` (the spine at the
- * spine key `[]`) or, where `key` is null, every field of it, at the change
- * `change` (`Footprints.ArgumentSpineRegion`). */
-export type SpineRegion = {
-  readonly position: number; readonly path: readonly string[]; readonly key: string | null; readonly change: Change;
-  readonly cells?: boolean;
-};
-/** A written statement's frame (`Modifies<P, T>`, `Effects<P, T>`, `Fresh<T>`,
+/** A written statement's frame (`Effects<P, T>`, `Fresh<T>`,
  * SOURCE-ELABORATION.md, "Stated effects"), an authoring form: its closed
- * footprint, off the regions its `regions` select; whether it holds on a
- * throw; whether the result is fresh; optional global `allFields` change;
- * and an optional closed `EffectSpec` when `else` or declared reach `x.**`
- * is used. The Fragment states its exits (`statedExits`) and optional
- * `statedSpec`. */
+ * footprint; whether it holds on a throw; whether the result is fresh;
+ * and an optional syntactic `RawEffectSpec` when parameter-rooted locations,
+ * `"@state"`, `fields`, or non-`keep` `else` are used. The Fragment states
+ * its exits (`statedExits`) and optional `statedSpec`. */
 export type StatedFrame = {
-  footprint: ClosedFootprint; onThrow: boolean; fresh: boolean; freshRegion?: boolean; regions: SpineRegion[];
-  allFields?: ClosedFootprint["value"]; spec?: RawEffectSpec;
+  footprint: ClosedFootprint; onThrow: boolean; fresh: boolean; freshRegion?: boolean;
+  spec?: RawEffectSpec;
 };
 /** The guarantees a footprint's signature states beside its footprint, an
  * authoring form of an effect (`footprintEffect` builds the effect): its
@@ -115,7 +105,7 @@ export type EffectOptions = {
  * safe integer at least 0 and below the length of the typed array at
  * position 1, the value at position 3 a safe integer within the element
  * type's range. */
-export function exactWritePre(write: ExactElementWrite): Modifies<{}, IndexFact[]> {
+export function exactWritePre(write: ExactElementWrite): Effects<{}, IndexFact[]> {
   const value = (slot: number): LinearTerm => ({ kind: "value", slot, path: [] });
   const le = (form: [LinearTerm, number][], bound: number): IndexFact => ({ linear: { fact: { le: { form, bound } } } });
   const range: readonly [number, number] | null = write === "exactUint8" ? [0, 255] : write === "exactUint16" ? [0, 65535]
@@ -134,7 +124,7 @@ const arraysClass: Selector = { value: false, array: true, view: false };
 const viewsClass: Selector = { value: false, array: false, view: true };
 /** **A closed footprint's frame** (`Closed.fp`): one entry per content class,
  * its spine change on both spine classes (`Closed.ofSpines`). */
-export function classFrame(c: ClosedFootprint): Modifies<{}, Frame> {
+export function classFrame(c: ClosedFootprint): Effects<{}, Frame> {
   return [
     { region: { cls: valuesClass }, change: c.value }, { region: { cls: arraysClass }, change: c.spine },
     { region: { cls: viewsClass }, change: c.view ?? c.spine }];
@@ -150,7 +140,7 @@ export const viewWriteFrame: Frame = [
   { region: { cls: viewsClass }, change: "grow" }];
 /** **The frame of a write through a typed array at position `x`**, scoped to
  * views sharing `x`'s backing buffer (`Region.viewBuffer`). */
-export function viewBufferWriteFrame(x: number): Modifies<{}, Frame> {
+export function viewBufferWriteFrame(x: number): Effects<{}, Frame> {
   return [
     { region: { cls: valuesClass }, change: "keep" }, { region: { cls: arraysClass }, change: "keep" },
     { region: { viewBuffer: { x, fields: [] } }, change: "grow" }];
@@ -163,12 +153,12 @@ export function viewBufferWriteFrame(x: number): Modifies<{}, Frame> {
 export const receiverExtendFrame: Frame = [
   { region: { field: { x: 0, key: "[]" } }, change: "extend" }];
 /** **An exit's guarantee**: its frame and its postconditions (`ExitSchema`). */
-export function exitSchema(frame: Frame, ensures: readonly Formula[] = []): Modifies<{}, ExitSchema> {
+export function exitSchema(frame: Frame, ensures: readonly Formula[] = []): Effects<{}, ExitSchema> {
   return { frame, ensures };
 }
 function effectNoPph(exits: Exits<ExitSchema>, promise: CallPromise | null, requires: ElementKinds | null,
     pre: IndexFact[], spec: EffectSpec | undefined, poly: PolyEffect | undefined,
-    pp: boolean, pr: boolean): Modifies<{}, CallEffect> {
+    pp: boolean, pr: boolean): Effects<{}, CallEffect> {
   if (pr) {
     if (pp) {
       if (spec !== undefined && poly !== undefined) return { exits, promise, requires, pre, spec, poly, preservesPublic: true, publicResult: true };
@@ -194,7 +184,7 @@ function effectNoPph(exits: Exits<ExitSchema>, promise: CallPromise | null, requ
 }
 function effectWithPph(exits: Exits<ExitSchema>, promise: CallPromise | null, requires: ElementKinds | null,
     pre: IndexFact[], spec: EffectSpec | undefined, poly: PolyEffect | undefined,
-    pp: boolean, pr: boolean): Modifies<{}, CallEffect> {
+    pp: boolean, pr: boolean): Effects<{}, CallEffect> {
   if (pr) {
     if (pp) {
       if (spec !== undefined && poly !== undefined) return { exits, promise, requires, pre, spec, poly, preservesPublic: true, publicResult: true, preservesPublicHeap: true };
@@ -220,7 +210,7 @@ function effectWithPph(exits: Exits<ExitSchema>, promise: CallPromise | null, re
 }
 function effectNoPphNpl(exits: Exits<ExitSchema>, promise: CallPromise | null, requires: ElementKinds | null,
     pre: IndexFact[], spec: EffectSpec | undefined, poly: PolyEffect | undefined,
-    pp: boolean, pr: boolean): Modifies<{}, CallEffect> {
+    pp: boolean, pr: boolean): Effects<{}, CallEffect> {
   if (pr) {
     if (pp) {
       if (spec !== undefined && poly !== undefined) return { exits, promise, requires, pre, spec, poly, preservesPublic: true, publicResult: true, noPrivLeak: true };
@@ -246,7 +236,7 @@ function effectNoPphNpl(exits: Exits<ExitSchema>, promise: CallPromise | null, r
 }
 function effectWithPphNpl(exits: Exits<ExitSchema>, promise: CallPromise | null, requires: ElementKinds | null,
     pre: IndexFact[], spec: EffectSpec | undefined, poly: PolyEffect | undefined,
-    pp: boolean, pr: boolean): Modifies<{}, CallEffect> {
+    pp: boolean, pr: boolean): Effects<{}, CallEffect> {
   if (pr) {
     if (pp) {
       if (spec !== undefined && poly !== undefined) return { exits, promise, requires, pre, spec, poly, preservesPublic: true, publicResult: true, preservesPublicHeap: true, noPrivLeak: true };
@@ -274,7 +264,7 @@ function effectWithPphNpl(exits: Exits<ExitSchema>, promise: CallPromise | null,
  * preconditions. */
 export function effect(exits: Exits<ExitSchema>,
     o?: { readonly promise?: CallPromise | null; readonly requires?: ElementKinds | null; readonly pre?: readonly IndexFact[]; readonly spec?: EffectSpec | undefined; readonly poly?: PolyEffect | undefined; readonly preservesPublic?: boolean; readonly publicResult?: boolean; readonly preservesPublicHeap?: boolean; readonly noPrivLeak?: boolean }):
-    Modifies<{}, CallEffect> {
+    Effects<{}, CallEffect> {
   const promise = o?.promise ?? null;
   const requires = o?.requires ?? null;
   const pre = [...(o?.pre ?? [])];
@@ -292,17 +282,17 @@ export function effect(exits: Exits<ExitSchema>,
 }
 /** A postcondition stating an index fact in phase `phase`, its positions
  * raised by `lift`. */
-export function factPost(phase: "before" | "after", lift: number, fact: IndexFact): Modifies<{}, Formula> {
+export function factPost(phase: "before" | "after", lift: number, fact: IndexFact): Effects<{}, Formula> {
   return { operation: { post: { fact: { phase, lift, fact } } } };
 }
 /** A postcondition stating the transport of names `t`. */
-export function transportPost(t: TransportSchema): Modifies<{}, Formula> { return { transport: t }; }
+export function transportPost(t: TransportSchema): Effects<{}, Formula> { return { transport: t }; }
 /** A postcondition stating the append of `args` to the array at entry
  * position `x`, the exit position `exit` holding it. */
-export function pushPost(x: number, exit: number, args: WitnessSeq): Modifies<{}, Formula> {
+export function pushPost(x: number, exit: number, args: WitnessSeq): Effects<{}, Formula> {
   return { operation: { post: { push: { x, exit, args } } } };
 }
-function operation(post: OperationPost): Modifies<{}, Formula> { return { operation: { post } }; }
+function operation(post: OperationPost): Effects<{}, Formula> { return { operation: { post } }; }
 /** The written result of an element write: entry position 3 read at exit
  * position 0, every other entry position `i` at `i + 1`
  * (`writtenResultSchema`). */
@@ -313,7 +303,7 @@ const receiverResult: TransportSchema = { shift: 1, overrides: [[0, { path: { ro
  * views' growth; for an element assignment View-Write at the typed array's
  * format and the result the value written; for an exact write View-Write at
  * its format, the facts its precondition gives, and the result. */
-function writePosts(w: ElementWrite): Modifies<{}, Formula[]> {
+function writePosts(w: ElementWrite): Effects<{}, Formula[]> {
   const grow: Formula = { transition: { effect: [{ region: { cls: viewsClass }, change: "grow" }] } };
   if (w === "spines") return [grow];
   if (w === "assign") return [grow, operation({ viewWrite: { x: 1, i: 2, v: 3, format: null } }), transportPost(writtenResult)];
@@ -331,7 +321,7 @@ const receiverSpineEntry: Frame[number] = { region: { field: { x: 0, key: "[]" }
  * where `onThrow`, `⊤` otherwise, with no postcondition. An exact element
  * write states its range in its preconditions (`exactWritePre`); an effect
  * without it is refused. */
-export function frameEffect(stated: Frame, options?: EffectOptions): Modifies<{}, CallEffect> {
+export function frameEffect(stated: Frame, options?: EffectOptions): Effects<{}, CallEffect> {
   const elementWrite = options?.elementWrite ?? null;
   const pre = options?.pre ?? [];
   const emptyExits: Exits<ExitSchema> = { normal: exitSchema([]), exceptional: exitSchema([]) };
@@ -369,21 +359,14 @@ export function frameEffect(stated: Frame, options?: EffectOptions): Modifies<{}
 }
 /** **A signature effect of a closed footprint and its options**: the
  * effect of its frame (`classFrame`, `frameEffect`). */
-export function footprintEffect(footprint: ClosedFootprint, options?: EffectOptions): Modifies<{}, CallEffect> {
+export function footprintEffect(footprint: ClosedFootprint, options?: EffectOptions): Effects<{}, CallEffect> {
   return frameEffect(classFrame(footprint), options);
 }
-/** **A statement's exits** (`Exits.ofStated`): the closed footprint's frame
- * and the spine regions at `any`, a fresh result spine where it states one,
- * and on a throw the same frame where it states `onThrow`, `⊤` otherwise. */
-export function statedExits(s: StatedFrame): Modifies<{}, Exits<ExitSchema>> {
-  const fieldsEntry: Frame = s.allFields !== undefined && s.allFields !== "keep"
-    ? [{ region: "allFields", change: s.allFields }] : [];
-  const frame: Frame = [...classFrame(s.footprint), ...fieldsEntry,
-    ...s.regions.map((r): Frame[number] => r.cells
-      ? { region: { pathCells: { x: r.position, fields: r.path } }, change: r.change }
-      : r.key === null
-        ? { region: { pathFields: { x: r.position, fields: r.path } }, change: r.change }
-        : { region: { path: { x: r.position, fields: r.path, key: r.key } }, change: r.change })];
+/** **A statement's exits** (`Exits.ofStated`): the closed footprint's frame,
+ * a fresh result spine where it states one, and on a throw the same frame
+ * where it states `onThrow`, `⊤` otherwise. */
+export function statedExits(s: StatedFrame): Effects<{}, Exits<ExitSchema>> {
+  const frame: Frame = classFrame(s.footprint);
   const normalEnsures: Formula[] = [
     ...(s.fresh ? [operation({ freshSpine: { x: 0 } })] : []),
     ...(s.freshRegion ? [operation({ freshRegion: { x: 0 } })] : []),
@@ -392,13 +375,13 @@ export function statedExits(s: StatedFrame): Modifies<{}, Exits<ExitSchema>> {
     exceptional: s.onThrow ? exitSchema(frame) : exitSchema(topFrame) };
 }
 /** An effect with a replacement promise and every other guarantee retained. */
-export function withPromise(e: CallEffect, promise: CallPromise | null): Modifies<{}, CallEffect> {
+export function withPromise(e: CallEffect, promise: CallPromise | null): Effects<{}, CallEffect> {
   const o = { promise, requires: e.requires, pre: e.pre, spec: e.spec, poly: e.poly, preservesPublic: e.preservesPublic === true, publicResult: e.publicResult === true, preservesPublicHeap: e.preservesPublicHeap === true, noPrivLeak: e.noPrivLeak === true };
   return effect(e.exits, o);
 }
 /** An effect with further postconditions at one exit, every other guarantee
  * retained. */
-export function withPosts(e: CallEffect, exit: "normal" | "exceptional", posts: readonly Formula[]): Modifies<{}, CallEffect> {
+export function withPosts(e: CallEffect, exit: "normal" | "exceptional", posts: readonly Formula[]): Effects<{}, CallEffect> {
   const at = (q: ExitSchema): ExitSchema => exitSchema(q.frame, [...q.ensures, ...posts]);
   const o = { promise: e.promise, requires: e.requires, pre: e.pre, spec: e.spec, poly: e.poly, preservesPublic: e.preservesPublic === true, publicResult: e.publicResult === true, preservesPublicHeap: e.preservesPublicHeap === true, noPrivLeak: e.noPrivLeak === true };
   return effect(exit === "normal" ? { normal: at(e.exits.normal), exceptional: e.exits.exceptional }
@@ -408,22 +391,22 @@ export function withPosts(e: CallEffect, exit: "normal" | "exceptional", posts: 
  * states (`fact after 0`), every other guarantee retained: a declaration's
  * `@requires` and `@ensures`. */
 export function withConditions(e: CallEffect, pre: readonly IndexFact[], ensures: readonly IndexFact[]):
-    Modifies<{}, CallEffect> {
+    Effects<{}, CallEffect> {
   const posted = withPosts(e, "normal", ensures.map(f => factPost("after", 0, f)));
   const o = { promise: posted.promise, requires: posted.requires, pre: [...posted.pre, ...pre],
     spec: posted.spec, poly: posted.poly, preservesPublic: posted.preservesPublic === true, publicResult: posted.publicResult === true, preservesPublicHeap: posted.preservesPublicHeap === true, noPrivLeak: posted.noPrivLeak === true };
   return effect(posted.exits, o);
 }
-function isCanonicalList(v: CanonicalValue): v is Modifies<{}, readonly CanonicalValue[]> {
+function isCanonicalList(v: CanonicalValue): v is Effects<{}, readonly CanonicalValue[]> {
   return Array.isArray(v);
 }
-function isCanonicalObject(v: CanonicalValue): v is Modifies<{}, { readonly [key: string]: CanonicalValue }> {
+function isCanonicalObject(v: CanonicalValue): v is Effects<{}, { readonly [key: string]: CanonicalValue }> {
   return typeof v === "object" && v !== null && !Array.isArray(v);
 }
 /** **A value's canonical text**: JSON with every object's keys in code point
  * order and every list in its order, absent fields left out; Lean writes a
  * document's objects in the same key order. */
-export function canonicalText(v: CanonicalValue): Modifies<{}, string> {
+export function canonicalText(v: CanonicalValue): Effects<{}, string> {
   if (isCanonicalList(v)) {
     let out = "[";
     for (let i = 0; i < v.length; i++) out += `${i === 0 ? "" : ","}${canonicalText(v[i])}`;
@@ -455,33 +438,33 @@ export function canonicalText(v: CanonicalValue): Modifies<{}, string> {
   if (v === undefined) return "null";
   return JSON.stringify(v);
 }
-function stringsText(xs: readonly string[]): Modifies<{}, string> {
+function stringsText(xs: readonly string[]): Effects<{}, string> {
   let out = "[";
   for (let i = 0; i < xs.length; i++) out += `${i === 0 ? "" : ","}${JSON.stringify(xs[i])}`;
   return `${out}]`;
 }
-function numbersText(xs: readonly number[]): Modifies<{}, string> {
+function numbersText(xs: readonly number[]): Effects<{}, string> {
   let out = "[";
   for (let i = 0; i < xs.length; i++) out += `${i === 0 ? "" : ","}${JSON.stringify(xs[i])}`;
   return `${out}]`;
 }
-function regionKeyText(k: Key): Modifies<{}, string> {
+function regionKeyText(k: Key): Effects<{}, string> {
   return typeof k === "string" ? JSON.stringify(k) : `{"symbol":${JSON.stringify(k.symbol)}}`;
 }
-function pathText(p: Path): Modifies<{}, string> {
+function pathText(p: Path): Effects<{}, string> {
   return `{"fields":${stringsText(p.fields)},"root":${JSON.stringify(p.root)}}`;
 }
-function literalText(l: Literal): Modifies<{}, string> {
+function literalText(l: Literal): Effects<{}, string> {
   if (typeof l === "string") return JSON.stringify(l);
   if (l.num !== undefined) return `{"num":{"bits":${JSON.stringify(l.num.bits)}}}`;
   if (l.str !== undefined) return `{"str":{"value":${JSON.stringify(l.str.value)}}}`;
   if (l.bigint !== undefined) return `{"bigint":{"value":${JSON.stringify(l.bigint.value)}}}`;
   return `{"sym":{"id":${JSON.stringify(l.sym.id)}}}`;
 }
-function witnessText(w: Witness): Modifies<{}, string> {
+function witnessText(w: Witness): Effects<{}, string> {
   return w.path !== undefined ? `{"path":${pathText(w.path)}}` : `{"literal":${literalText(w.literal)}}`;
 }
-function witnessSeqText(s: WitnessSeq): Modifies<{}, string> {
+function witnessSeqText(s: WitnessSeq): Effects<{}, string> {
   if (s.fixed !== undefined) {
     let out = "[";
     for (let i = 0; i < s.fixed.xs.length; i++) {
@@ -493,20 +476,20 @@ function witnessSeqText(s: WitnessSeq): Modifies<{}, string> {
   if (s.restFrom !== undefined) return `{"restFrom":{"first":${JSON.stringify(s.restFrom.first)}}}`;
   return `{"append":{"left":${witnessSeqText(s.append.left)},"right":${witnessSeqText(s.append.right)}}}`;
 }
-function linearTermKindText(k: LinearTermKind): Modifies<{}, string> {
+function linearTermKindText(k: LinearTermKind): Effects<{}, string> {
   return typeof k === "string" ? JSON.stringify(k) : `{"bitMask":{"mask":${JSON.stringify(k.bitMask.mask)}}}`;
 }
-export function linearTermText(t: LinearTerm): Modifies<{}, string> {
+export function linearTermText(t: LinearTerm): Effects<{}, string> {
   const prefix = t.atEntry !== undefined ? `"atEntry":true,` : "";
   return `{${prefix}"kind":${linearTermKindText(t.kind)},"path":${stringsText(t.path)},"slot":${JSON.stringify(t.slot)}}`;
 }
-function stepVarText(v: StepVar): Modifies<{}, string> {
+function stepVarText(v: StepVar): Effects<{}, string> {
   return v.before !== undefined ? `{"before":{"t":${linearTermText(v.before.t)}}}` : `{"after":{"t":${linearTermText(v.after.t)}}}`;
 }
-function integerText(n: Integer): Modifies<{}, string> {
+function integerText(n: Integer): Effects<{}, string> {
   return JSON.stringify(n);
 }
-function linearFormText<V>(form: readonly (readonly [V, Integer])[], item: (v: V) => Modifies<{}, string>): Modifies<{}, string> {
+function linearFormText<V>(form: readonly (readonly [V, Integer])[], item: (v: V) => Effects<{}, string>): Effects<{}, string> {
   let out = "[";
   for (let i = 0; i < form.length; i++) {
     const pair = form[i];
@@ -514,17 +497,17 @@ function linearFormText<V>(form: readonly (readonly [V, Integer])[], item: (v: V
   }
   return `${out}]`;
 }
-function linearFactText<V>(f: LinearFactOf<V>, item: (v: V) => Modifies<{}, string>): Modifies<{}, string> {
+function linearFactText<V>(f: LinearFactOf<V>, item: (v: V) => Effects<{}, string>): Effects<{}, string> {
   if (f.le !== undefined) return `{"le":{"bound":${integerText(f.le.bound)},"form":${linearFormText(f.le.form, item)}}}`;
   return `{"ne":{"bound":${integerText(f.ne.bound)},"form":${linearFormText(f.ne.form, item)}}}`;
 }
-function indexBoundText(b: IndexBound): Modifies<{}, string> {
+function indexBoundText(b: IndexBound): Effects<{}, string> {
   return `{"base":${b.base === null ? "null" : linearTermText(b.base)},"offset":${JSON.stringify(b.offset)}}`;
 }
-function indexShiftText(s: IndexShift): Modifies<{}, string> {
+function indexShiftText(s: IndexShift): Effects<{}, string> {
   return `{"offset":${integerText(s.offset)},"terms":${linearFormText(s.terms, linearTermText)}}`;
 }
-function bodyVarText(v: BodyVariable): Modifies<{}, string> {
+function bodyVarText(v: BodyVariable): Effects<{}, string> {
   if (typeof v === "string") return JSON.stringify(v);
   if (v.offset !== undefined) return `{"offset":{"delta":${JSON.stringify(v.offset.delta)}}}`;
   if (v.project !== undefined) return `{"project":{"kind":${linearTermKindText(v.project.kind)},"path":${stringsText(v.project.path)}}}`;
@@ -534,12 +517,12 @@ function bodyVarText(v: BodyVariable): Modifies<{}, string> {
   }
   return `{"free":{"t":${linearTermText(v.free.t)}}}`;
 }
-function elemTargetText(t: ElemTarget): Modifies<{}, string> {
+function elemTargetText(t: ElemTarget): Effects<{}, string> {
   if (t.self !== undefined) return `{"self":{"path":${stringsText(t.self.path)}}}`;
   const p = t.parallel;
   return `{"parallel":{"elemPath":${stringsText(p.elemPath)},"path":${stringsText(p.path)},"shift":${indexShiftText(p.shift)},"slot":${JSON.stringify(p.slot)}}}`;
 }
-function bodyFactText(b: BodyFact): Modifies<{}, string> {
+function bodyFactText(b: BodyFact): Effects<{}, string> {
   if (b.guarded !== undefined) {
     const g = b.guarded;
     return `{"guarded":{"body":${bodyFactText(g.body)},"tag":${JSON.stringify(g.tag)},"target":${elemTargetText(g.target)}}}`;
@@ -549,7 +532,7 @@ function bodyFactText(b: BodyFact): Modifies<{}, string> {
   if (b.le !== undefined) return `{"le":{"bound":${integerText(b.le.bound)},"form":${linearFormText(b.le.form, bodyVarText)}}}`;
   return `{"ne":{"bound":${integerText(b.ne.bound)},"form":${linearFormText(b.ne.form, bodyVarText)}}}`;
 }
-export function indexFactText(f: IndexFact): Modifies<{}, string> {
+export function indexFactText(f: IndexFact): Effects<{}, string> {
   if (f.index !== undefined) return `{"index":{"slot":${JSON.stringify(f.index.slot)}}}`;
   if (f.bound !== undefined) return `{"bound":{"array":${JSON.stringify(f.bound.array)},"index":${JSON.stringify(f.bound.index)},"strict":${JSON.stringify(f.bound.strict)}}}`;
   if (f.int !== undefined) return `{"int":{"slot":${JSON.stringify(f.int.slot)}}}`;
@@ -600,7 +583,7 @@ export function indexFactText(f: IndexFact): Modifies<{}, string> {
   }
   return `{"length":{"array":${JSON.stringify(f.length.array)},"length":${JSON.stringify(f.length.length)}}}`;
 }
-function regionText(r: Region): Modifies<{}, string> {
+function regionText(r: Region): Effects<{}, string> {
   if (r === "all") return '"all"';
   if (r === "allFields") return '"allFields"';
   if (r.field !== undefined) return `{"field":{"key":${regionKeyText(r.field.key)},"x":${JSON.stringify(r.field.x)}}}`;
@@ -614,7 +597,7 @@ function regionText(r: Region): Modifies<{}, string> {
   if (r.elemSpines !== undefined) return `{"elemSpines":{"fields":${stringsText(r.elemSpines.fields)},"x":${JSON.stringify(r.elemSpines.x)}}}`;
   return `{"viewBuffer":{"fields":${stringsText(r.viewBuffer.fields)},"x":${JSON.stringify(r.viewBuffer.x)}}}`;
 }
-function frameText(frame: Frame): Modifies<{}, string> {
+function frameText(frame: Frame): Effects<{}, string> {
   let out = "[";
   for (let i = 0; i < frame.length; i++) {
     const item = frame[i];
@@ -622,7 +605,7 @@ function frameText(frame: Frame): Modifies<{}, string> {
   }
   return `${out}]`;
 }
-function transportText(t: TransportSchema): Modifies<{}, string> {
+function transportText(t: TransportSchema): Effects<{}, string> {
   let overrides = "[";
   for (let i = 0; i < t.overrides.length; i++) {
     const pair = t.overrides[i];
@@ -630,7 +613,7 @@ function transportText(t: TransportSchema): Modifies<{}, string> {
   }
   return `{"boxed":${JSON.stringify(t.boxed)},"overrides":${overrides}],"shift":${JSON.stringify(t.shift)},"stable":${numbersText(t.stable)}}`;
 }
-function operationPostText(p: OperationPost): Modifies<{}, string> {
+function operationPostText(p: OperationPost): Effects<{}, string> {
   if (p.arith !== undefined) {
     const a = p.arith;
     return `{"arith":{"left":${witnessText(a.left)},"op":${JSON.stringify(a.op)},"result":${pathText(a.result)},"right":${witnessText(a.right)}}}`;
@@ -662,7 +645,7 @@ function operationPostText(p: OperationPost): Modifies<{}, string> {
   const v = p.viewWrite;
   return `{"viewWrite":{"format":${v.format === null ? "null" : JSON.stringify(v.format)},"i":${JSON.stringify(v.i)},"v":${JSON.stringify(v.v)},"x":${JSON.stringify(v.x)}}}`;
 }
-function formulaText(f: Formula): Modifies<{}, string> {
+function formulaText(f: Formula): Effects<{}, string> {
   if (typeof f === "string") return JSON.stringify(f);
   if (f.transition !== undefined) return `{"transition":{"effect":${frameText(f.transition.effect)}}}`;
   if (f.operation !== undefined) return `{"operation":{"post":${operationPostText(f.operation.post)}}}`;
@@ -671,7 +654,7 @@ function formulaText(f: Formula): Modifies<{}, string> {
   if (f.transport !== undefined) return `{"transport":${transportText(f.transport)}}}`;
   return `{"and":{"left":${formulaText(f.and.left)},"right":${formulaText(f.and.right)}}}`;
 }
-function exitSchemaText(q: ExitSchema): Modifies<{}, string> {
+function exitSchemaText(q: ExitSchema): Effects<{}, string> {
   let ensures = "[";
   for (let i = 0; i < q.ensures.length; i++) {
     const item = q.ensures[i];
@@ -679,14 +662,14 @@ function exitSchemaText(q: ExitSchema): Modifies<{}, string> {
   }
   return `{"ensures":${ensures}],"frame":${frameText(q.frame)}}`;
 }
-function promiseText(p: CallPromise | null): Modifies<{}, string> {
+function promiseText(p: CallPromise | null): Effects<{}, string> {
   if (p === null) return "null";
   return p.guards !== undefined ? `{"guards":{"param":${JSON.stringify(p.guards.param)}}}` : `{"asserts":{"param":${JSON.stringify(p.asserts.param)}}}`;
 }
-function accPathText(p: AccPath): Modifies<{}, string> {
+function accPathText(p: AccPath): Effects<{}, string> {
   return `{"array":${JSON.stringify(p.array)},"keys":${stringsText(p.keys)},"path":${stringsText(p.path)}}`;
 }
-function effectRegionText(r: EffectRegion): Modifies<{}, string> {
+function effectRegionText(r: EffectRegion): Effects<{}, string> {
   if (r === "modState") return `"modState"`;
   if (r === "fields") return `"fields"`;
   if (typeof r !== "string" && r.reach !== undefined) {
@@ -701,7 +684,7 @@ function effectRegionText(r: EffectRegion): Modifies<{}, string> {
   }
   return regionText(r);
 }
-function effectSpecText(sp: EffectSpec): Modifies<{}, string> {
+function effectSpecText(sp: EffectSpec): Effects<{}, string> {
   const es = sp.entries;
   let entries = "[";
   for (let i = 0; i < es.length; i++) {
@@ -710,7 +693,7 @@ function effectSpecText(sp: EffectSpec): Modifies<{}, string> {
   }
   return `{"else":${JSON.stringify(sp.else)},"entries":${entries}]}`;
 }
-function callbackParamText(c: CallbackParamSpec): Modifies<{}, string> {
+function callbackParamText(c: CallbackParamSpec): Effects<{}, string> {
   let pre = "null";
   const cp = c.callbackPre;
   if (cp !== null) {
@@ -724,7 +707,7 @@ function callbackParamText(c: CallbackParamSpec): Modifies<{}, string> {
   }
   return `{"callbackPre":${pre},"effectVar":${JSON.stringify(c.effectVar)},"nonEscaping":${JSON.stringify(c.nonEscaping)},"param":${JSON.stringify(c.param)}}`;
 }
-function polyEffectText(pe: PolyEffect): Modifies<{}, string> {
+function polyEffectText(pe: PolyEffect): Effects<{}, string> {
   const bs = pe.bounds;
   let bounds = "[";
   for (let i = 0; i < bs.length; i++) {
@@ -741,7 +724,7 @@ function polyEffectText(pe: PolyEffect): Modifies<{}, string> {
 }
 /** **An effect's text**, the one serialization of an effect's syntax
  * (`canonicalText`): type identity and the comparison of effects read it. */
-export function effectText(e: CallEffect): Modifies<{}, string> {
+export function effectText(e: CallEffect): Effects<{}, string> {
   let pre = "[";
   for (let i = 0; i < e.pre.length; i++) {
     const item = e.pre[i];
@@ -756,14 +739,14 @@ export function effectText(e: CallEffect): Modifies<{}, string> {
   return `{"exits":{"exceptional":${exitSchemaText(e.exits.exceptional)},"normal":${exitSchemaText(e.exits.normal)}}${npl}${poly},"pre":${pre}]${pp}${pph},"promise":${promiseText(e.promise)}${pr},"requires":${e.requires === null ? "null" : stringsText(e.requires)}${spec}}`;
 }
 /** **Whether two effects are the same**: the same text (`effectText`). */
-export function sameEffect(a: CallEffect, b: CallEffect): Modifies<{}, boolean> { return effectText(a) === effectText(b); }
+export function sameEffect(a: CallEffect, b: CallEffect): Effects<{}, boolean> { return effectText(a) === effectText(b); }
 /** Heap preservation: no location may change, no promise. */
 export const emptyEffect: CallEffect = footprintEffect(emptyFootprint);
 /** An ordinary arrow's effect: every location may change, no promise. */
 export const ordinaryEffect: CallEffect = footprintEffect(topFootprint);
 /** A promise signature: a guard's or an assertion function's, about `param`,
  * whose code may change every location. */
-export function promiseEffect(asserts: boolean, param: number): Modifies<{}, CallEffect> {
+export function promiseEffect(asserts: boolean, param: number): Effects<{}, CallEffect> {
   return footprintEffect(topFootprint, { promise: asserts ? { asserts: { param } } : { guards: { param } } });
 }
 
@@ -791,7 +774,7 @@ const union = (variants: { readonly [tag: string]: Shape }, tags?: readonly stri
     : { k: "union", union: Object.entries(variants) };
 const names = (tags: readonly string[]): Shape => ({ k: "names", names: tags });
 const ref = (name: string): Shape => ({ k: "ref", ref: name });
-const lookupShape = (table: readonly [string, Shape][], key: string): Modifies<{}, Shape | undefined> => {
+const lookupShape = (table: readonly [string, Shape][], key: string): Effects<{}, Shape | undefined> => {
   for (let i = 0; i < table.length; i++) {
     const entry = table[i];
     if (entry && entry[0] === key) return entry[1];
@@ -914,7 +897,7 @@ const safeMagnitude = 2n ** 53n;
  * their order, each once; an integer is a safe one's number or another's
  * canonical decimal string; a record's and a union's fields are their own;
  * `depth` is the nesting left to the recursive shapes. */
-function shapeError(shape: Shape, v: JsonRead, at: string, depth: number): Modifies<{}, string | null> {
+function shapeError(shape: Shape, v: JsonRead, at: string, depth: number): Effects<{}, string | null> {
   if (shape === "nat") return typeof v === "number" && Number.isSafeInteger(v) && v >= 0 ? null : `${at}: a natural number in the safe range`;
   if (shape === "int") {
     if (typeof v === "number") return Number.isSafeInteger(v) ? null : `${at}: an integer in the safe range, or its decimal string`;
@@ -1003,10 +986,10 @@ function shapeError(shape: Shape, v: JsonRead, at: string, depth: number): Modif
   return typeof v === "string" && shape.names.includes(v) ? null : `${at}: one of ${shape.names.join(", ")}`;
 }
 /** The first place a value differs from the serialized effect, or `null`. */
-export function effectError(v: JsonRead): Modifies<{}, string | null> {
+export function effectError(v: JsonRead): Effects<{}, string | null> {
   return shapeError(ref("effect"), v, "effect", nestingLimit);
 }
-function decodeStrings(v: JsonRead): Modifies<{}, string[] | undefined> {
+function decodeStrings(v: JsonRead): Effects<{}, string[] | undefined> {
   if (!isJsonList(v)) return undefined;
   const out: string[] = [];
   for (let i = 0; i < v.length; i++) {
@@ -1016,7 +999,7 @@ function decodeStrings(v: JsonRead): Modifies<{}, string[] | undefined> {
   }
   return out;
 }
-function decodeNumbers(v: JsonRead): Modifies<{}, number[] | undefined> {
+function decodeNumbers(v: JsonRead): Effects<{}, number[] | undefined> {
   if (!isJsonList(v)) return undefined;
   const out: number[] = [];
   for (let i = 0; i < v.length; i++) {
@@ -1026,23 +1009,23 @@ function decodeNumbers(v: JsonRead): Modifies<{}, number[] | undefined> {
   }
   return out;
 }
-function decodeInteger(v: JsonRead): Modifies<{}, Integer | undefined> {
+function decodeInteger(v: JsonRead): Effects<{}, Integer | undefined> {
   return typeof v === "number" || typeof v === "string" ? v : undefined;
 }
-function decodeChange(v: JsonRead): Modifies<{}, Change | undefined> {
+function decodeChange(v: JsonRead): Effects<{}, Change | undefined> {
   return v === "keep" || v === "init" || v === "scalar" || v === "extend" || v === "grow" || v === "any" ? v : undefined;
 }
-function decodeKey(v: JsonRead): Modifies<{}, Key | undefined> {
+function decodeKey(v: JsonRead): Effects<{}, Key | undefined> {
   if (typeof v === "string") return v;
   if (isJsonObject(v) && typeof v.symbol === "number") return { symbol: v.symbol };
   return undefined;
 }
-function decodeSelector(v: JsonRead): Modifies<{}, Selector | undefined> {
+function decodeSelector(v: JsonRead): Effects<{}, Selector | undefined> {
   if (!isJsonObject(v) || typeof v.value !== "boolean" || typeof v.array !== "boolean" || typeof v.view !== "boolean")
     return undefined;
   return { value: v.value, array: v.array, view: v.view };
 }
-function decodeRegion(v: JsonRead): Modifies<{}, Region | undefined> {
+function decodeRegion(v: JsonRead): Effects<{}, Region | undefined> {
   if (v === "all") return "all";
   if (v === "allFields") return "allFields";
   if (!isJsonObject(v)) return undefined;
@@ -1082,7 +1065,7 @@ function decodeRegion(v: JsonRead): Modifies<{}, Region | undefined> {
   }
   return undefined;
 }
-function decodeFrame(v: JsonRead): Modifies<{}, Frame | undefined> {
+function decodeFrame(v: JsonRead): Effects<{}, Frame | undefined> {
   if (!isJsonList(v)) return undefined;
   const out: { readonly region: Region; readonly change: Change }[] = [];
   for (let i = 0; i < v.length; i++) {
@@ -1094,12 +1077,12 @@ function decodeFrame(v: JsonRead): Modifies<{}, Frame | undefined> {
   }
   return out;
 }
-function decodePath(v: JsonRead): Modifies<{}, Path | undefined> {
+function decodePath(v: JsonRead): Effects<{}, Path | undefined> {
   if (!isJsonObject(v) || typeof v.root !== "number") return undefined;
   const fields = decodeStrings(v.fields);
   return fields !== undefined ? { root: v.root, fields } : undefined;
 }
-function decodeLiteral(v: JsonRead): Modifies<{}, Literal | undefined> {
+function decodeLiteral(v: JsonRead): Effects<{}, Literal | undefined> {
   if (v === "null" || v === "undefined" || v === "true" || v === "false") return v;
   if (!isJsonObject(v)) return undefined;
   if (isJsonObject(v.num) && typeof v.num.bits === "string") return { num: { bits: v.num.bits } };
@@ -1108,13 +1091,13 @@ function decodeLiteral(v: JsonRead): Modifies<{}, Literal | undefined> {
   if (isJsonObject(v.sym) && typeof v.sym.id === "number") return { sym: { id: v.sym.id } };
   return undefined;
 }
-function decodeWitness(v: JsonRead): Modifies<{}, Witness | undefined> {
+function decodeWitness(v: JsonRead): Effects<{}, Witness | undefined> {
   if (!isJsonObject(v)) return undefined;
   if (v.path !== undefined) { const path = decodePath(v.path); return path !== undefined ? { path } : undefined; }
   if (v.literal !== undefined) { const literal = decodeLiteral(v.literal); return literal !== undefined ? { literal } : undefined; }
   return undefined;
 }
-function decodeWitnessSeq(v: JsonRead): Modifies<{}, WitnessSeq | undefined> {
+function decodeWitnessSeq(v: JsonRead): Effects<{}, WitnessSeq | undefined> {
   if (!isJsonObject(v)) return undefined;
   const fixed = v.fixed;
   if (isJsonObject(fixed)) {
@@ -1137,33 +1120,33 @@ function decodeWitnessSeq(v: JsonRead): Modifies<{}, WitnessSeq | undefined> {
   }
   return undefined;
 }
-function decodeLinearTermKind(v: JsonRead): Modifies<{}, LinearTermKind | undefined> {
+function decodeLinearTermKind(v: JsonRead): Effects<{}, LinearTermKind | undefined> {
   if (v === "value" || v === "length" || v === "view" || v === "strLength") return v;
   if (isJsonObject(v) && isJsonObject(v.bitMask) && typeof v.bitMask.mask === "number")
     return { bitMask: { mask: v.bitMask.mask } };
   return undefined;
 }
-function decodeLinearTerm(v: JsonRead): Modifies<{}, LinearTerm | undefined> {
+function decodeLinearTerm(v: JsonRead): Effects<{}, LinearTerm | undefined> {
   if (!isJsonObject(v) || typeof v.slot !== "number") return undefined;
   const kind = decodeLinearTermKind(v.kind), path = decodeStrings(v.path);
   if (kind === undefined || path === undefined) return undefined;
   return v.atEntry === true ? { kind, slot: v.slot, path, atEntry: true } : { kind, slot: v.slot, path };
 }
-function decodeStepVar(v: JsonRead): Modifies<{}, StepVar | undefined> {
+function decodeStepVar(v: JsonRead): Effects<{}, StepVar | undefined> {
   if (!isJsonObject(v)) return undefined;
   if (isJsonObject(v.before)) { const t = decodeLinearTerm(v.before.t); return t !== undefined ? { before: { t } } : undefined; }
   if (isJsonObject(v.after)) { const t = decodeLinearTerm(v.after.t); return t !== undefined ? { after: { t } } : undefined; }
   return undefined;
 }
-function decodeGuardTag(v: JsonRead): Modifies<{}, GuardTag | undefined> {
+function decodeGuardTag(v: JsonRead): Effects<{}, GuardTag | undefined> {
   return v === "null" || v === "undefined" || v === "true" || v === "false" ||
     v === "notNull" || v === "notUndefined" || v === "notTrue" || v === "notFalse" ? v : undefined;
 }
-function decodeElementKind(v: JsonRead): Modifies<{}, ElementKind | undefined> {
+function decodeElementKind(v: JsonRead): Effects<{}, ElementKind | undefined> {
   return v === "null" || v === "undefined" || v === "boolean" || v === "number" ||
     v === "string" || v === "bigint" || v === "symbol" || v === "object" ? v : undefined;
 }
-function decodeElementKinds(v: JsonRead): Modifies<{}, ElementKinds | undefined> {
+function decodeElementKinds(v: JsonRead): Effects<{}, ElementKinds | undefined> {
   if (!isJsonList(v)) return undefined;
   const out: ElementKind[] = [];
   for (let i = 0; i < v.length; i++) {
@@ -1173,7 +1156,7 @@ function decodeElementKinds(v: JsonRead): Modifies<{}, ElementKinds | undefined>
   }
   return out;
 }
-function decodeIndexShift(v: JsonRead): Modifies<{}, IndexShift | undefined> {
+function decodeIndexShift(v: JsonRead): Effects<{}, IndexShift | undefined> {
   if (!isJsonObject(v)) return undefined;
   const rawTerms = v.terms;
   if (!isJsonList(rawTerms)) return undefined;
@@ -1189,13 +1172,13 @@ function decodeIndexShift(v: JsonRead): Modifies<{}, IndexShift | undefined> {
   }
   return { terms, offset };
 }
-function decodeIndexBound(v: JsonRead): Modifies<{}, IndexBound | undefined> {
+function decodeIndexBound(v: JsonRead): Effects<{}, IndexBound | undefined> {
   if (!isJsonObject(v) || typeof v.offset !== "number") return undefined;
   if (v.base === null) return { base: null, offset: v.offset };
   const base = decodeLinearTerm(v.base);
   return base !== undefined ? { base, offset: v.offset } : undefined;
 }
-function decodeBodyVariable(v: JsonRead): Modifies<{}, BodyVariable | undefined> {
+function decodeBodyVariable(v: JsonRead): Effects<{}, BodyVariable | undefined> {
   if (v === "index" || v === "elem") return v;
   if (!isJsonObject(v)) return undefined;
   if (isJsonObject(v.offset) && typeof v.offset.delta === "number") return { offset: { delta: v.offset.delta } };
@@ -1215,7 +1198,7 @@ function decodeBodyVariable(v: JsonRead): Modifies<{}, BodyVariable | undefined>
   }
   return undefined;
 }
-function decodeElemTarget(v: JsonRead): Modifies<{}, ElemTarget | undefined> {
+function decodeElemTarget(v: JsonRead): Effects<{}, ElemTarget | undefined> {
   if (!isJsonObject(v)) return undefined;
   if (isJsonObject(v.self)) {
     const path = decodeStrings(v.self.path);
@@ -1229,7 +1212,7 @@ function decodeElemTarget(v: JsonRead): Modifies<{}, ElemTarget | undefined> {
   }
   return undefined;
 }
-function decodeBodyPairs(v: JsonRead): Modifies<{}, (readonly [BodyVariable, Integer])[] | undefined> {
+function decodeBodyPairs(v: JsonRead): Effects<{}, (readonly [BodyVariable, Integer])[] | undefined> {
   if (!isJsonList(v)) return undefined;
   const out: (readonly [BodyVariable, Integer])[] = [];
   for (let i = 0; i < v.length; i++) {
@@ -1241,7 +1224,7 @@ function decodeBodyPairs(v: JsonRead): Modifies<{}, (readonly [BodyVariable, Int
   }
   return out;
 }
-function decodeBodyFact(v: JsonRead): Modifies<{}, BodyFact | undefined> {
+function decodeBodyFact(v: JsonRead): Effects<{}, BodyFact | undefined> {
   if (!isJsonObject(v)) return undefined;
   if (isJsonObject(v.guarded)) {
     const target = decodeElemTarget(v.guarded.target), tag = decodeGuardTag(v.guarded.tag), body = decodeBodyFact(v.guarded.body);
@@ -1265,7 +1248,7 @@ function decodeBodyFact(v: JsonRead): Modifies<{}, BodyFact | undefined> {
   }
   return undefined;
 }
-function decodeLinearTermPairs(arr: JsonRead): Modifies<{}, (readonly [LinearTerm, Integer])[] | undefined> {
+function decodeLinearTermPairs(arr: JsonRead): Effects<{}, (readonly [LinearTerm, Integer])[] | undefined> {
   if (!isJsonList(arr)) return undefined;
   const out: (readonly [LinearTerm, Integer])[] = [];
   for (let i = 0; i < arr.length; i++) {
@@ -1277,7 +1260,7 @@ function decodeLinearTermPairs(arr: JsonRead): Modifies<{}, (readonly [LinearTer
   }
   return out;
 }
-function decodeLinearTermFact(v: JsonRead): Modifies<{}, LinearFactOf<LinearTerm> | undefined> {
+function decodeLinearTermFact(v: JsonRead): Effects<{}, LinearFactOf<LinearTerm> | undefined> {
   if (!isJsonObject(v)) return undefined;
   const le = v.le;
   if (isJsonObject(le)) {
@@ -1291,7 +1274,7 @@ function decodeLinearTermFact(v: JsonRead): Modifies<{}, LinearFactOf<LinearTerm
   }
   return undefined;
 }
-function decodeStepVarPairs(arr: JsonRead): Modifies<{}, (readonly [StepVar, Integer])[] | undefined> {
+function decodeStepVarPairs(arr: JsonRead): Effects<{}, (readonly [StepVar, Integer])[] | undefined> {
   if (!isJsonList(arr)) return undefined;
   const out: (readonly [StepVar, Integer])[] = [];
   for (let i = 0; i < arr.length; i++) {
@@ -1303,7 +1286,7 @@ function decodeStepVarPairs(arr: JsonRead): Modifies<{}, (readonly [StepVar, Int
   }
   return out;
 }
-function decodeStepLinearFact(v: JsonRead): Modifies<{}, LinearFactOf<StepVar> | undefined> {
+function decodeStepLinearFact(v: JsonRead): Effects<{}, LinearFactOf<StepVar> | undefined> {
   if (!isJsonObject(v)) return undefined;
   const le = v.le;
   if (isJsonObject(le)) {
@@ -1317,7 +1300,7 @@ function decodeStepLinearFact(v: JsonRead): Modifies<{}, LinearFactOf<StepVar> |
   }
   return undefined;
 }
-function decodeIndexFact(v: JsonRead): Modifies<{}, IndexFact | undefined> {
+function decodeIndexFact(v: JsonRead): Effects<{}, IndexFact | undefined> {
   if (!isJsonObject(v)) return undefined;
   const idx = v.index;
   if (isJsonObject(idx)) {
@@ -1441,15 +1424,15 @@ function decodeIndexFact(v: JsonRead): Modifies<{}, IndexFact | undefined> {
   }
   return undefined;
 }
-function decodeArith(v: JsonRead): Modifies<{}, Arith | undefined> {
+function decodeArith(v: JsonRead): Effects<{}, Arith | undefined> {
   return v === "add" || v === "sub" || v === "mul" || v === "div" || v === "pow" || v === "xor" || v === "rem" ||
     v === "bitAnd" || v === "bitOr" || v === "shl" || v === "shr" || v === "ushr" || v === "lt" || v === "le" ||
     v === "gt" || v === "ge" || v === "eq" || v === "looseEq" ? v : undefined;
 }
-function decodeViewFormat(v: JsonRead): Modifies<{}, ViewFormat | undefined> {
+function decodeViewFormat(v: JsonRead): Effects<{}, ViewFormat | undefined> {
   return v === "uint8" || v === "uint16" || v === "int32" || v === "float64" ? v : undefined;
 }
-function decodeOperationPost(v: JsonRead): Modifies<{}, OperationPost | undefined> {
+function decodeOperationPost(v: JsonRead): Effects<{}, OperationPost | undefined> {
   if (!isJsonObject(v)) return undefined;
   if (isJsonObject(v.arith)) {
     const op = decodeArith(v.arith.op), left = decodeWitness(v.arith.left),
@@ -1496,7 +1479,7 @@ function decodeOperationPost(v: JsonRead): Modifies<{}, OperationPost | undefine
   }
   return undefined;
 }
-function decodeTransportSchema(v: JsonRead): Modifies<{}, TransportSchema | undefined> {
+function decodeTransportSchema(v: JsonRead): Effects<{}, TransportSchema | undefined> {
   if (!isJsonObject(v)) return undefined;
   const shift = v.shift, boxed = v.boxed, rawOverrides = v.overrides;
   if (typeof shift !== "number" || typeof boxed !== "boolean" || !isJsonList(rawOverrides))
@@ -1515,7 +1498,7 @@ function decodeTransportSchema(v: JsonRead): Modifies<{}, TransportSchema | unde
   }
   return { shift, overrides, boxed, stable };
 }
-function decodeFormula(v: JsonRead): Modifies<{}, Formula | undefined> {
+function decodeFormula(v: JsonRead): Effects<{}, Formula | undefined> {
   if (v === "truth" || v === "falsity") return v;
   if (!isJsonObject(v)) return undefined;
   if (isJsonObject(v.transition)) {
@@ -1544,7 +1527,7 @@ function decodeFormula(v: JsonRead): Modifies<{}, Formula | undefined> {
   }
   return undefined;
 }
-function decodeExitSchema(v: JsonRead): Modifies<{}, ExitSchema | undefined> {
+function decodeExitSchema(v: JsonRead): Effects<{}, ExitSchema | undefined> {
   if (!isJsonObject(v)) return undefined;
   const rawEnsures = v.ensures;
   if (!isJsonList(rawEnsures)) return undefined;
@@ -1558,7 +1541,7 @@ function decodeExitSchema(v: JsonRead): Modifies<{}, ExitSchema | undefined> {
   }
   return { frame, ensures };
 }
-function decodeCallPromise(v: JsonRead): Modifies<{}, CallPromise | undefined> {
+function decodeCallPromise(v: JsonRead): Effects<{}, CallPromise | undefined> {
   if (!isJsonObject(v)) return undefined;
   const guards = v.guards;
   if (isJsonObject(guards) && typeof guards.param === "number") return { guards: { param: guards.param } };
@@ -1566,12 +1549,12 @@ function decodeCallPromise(v: JsonRead): Modifies<{}, CallPromise | undefined> {
   if (isJsonObject(asserts) && typeof asserts.param === "number") return { asserts: { param: asserts.param } };
   return undefined;
 }
-function decodeAccPath(v: JsonRead): Modifies<{}, AccPath | undefined> {
+function decodeAccPath(v: JsonRead): Effects<{}, AccPath | undefined> {
   if (!isJsonObject(v) || typeof v.array !== "boolean") return undefined;
   const path = decodeStrings(v.path), keys = decodeStrings(v.keys);
   return path !== undefined && keys !== undefined ? { path, keys, array: v.array } : undefined;
 }
-function decodeEffectRegion(v: JsonRead): Modifies<{}, EffectRegion | undefined> {
+function decodeEffectRegion(v: JsonRead): Effects<{}, EffectRegion | undefined> {
   if (v === "modState") return "modState";
   if (v === "fields") return "fields";
   if (isJsonObject(v)) {
@@ -1589,7 +1572,7 @@ function decodeEffectRegion(v: JsonRead): Modifies<{}, EffectRegion | undefined>
   }
   return decodeRegion(v);
 }
-function decodeEffectSpec(v: JsonRead): Modifies<{}, EffectSpec | undefined> {
+function decodeEffectSpec(v: JsonRead): Effects<{}, EffectSpec | undefined> {
   if (!isJsonObject(v) || !isJsonList(v.entries)) return undefined;
   const rawEntries = v.entries;
   const dflt = decodeChange(v.else);
@@ -1606,7 +1589,7 @@ function decodeEffectSpec(v: JsonRead): Modifies<{}, EffectSpec | undefined> {
 }
 /** **The effect a value states**, or `undefined` where it is not exactly the
  * serialized effect (`effectError`). */
-export function decodeCallEffect(v: JsonRead): Modifies<{}, CallEffect | undefined> {
+export function decodeCallEffect(v: JsonRead): Effects<{}, CallEffect | undefined> {
   if (effectError(v) !== null || !isJsonObject(v)) return undefined;
   const exits = v.exits, rawPre = v.pre;
   if (!isJsonObject(exits) || !isJsonList(rawPre)) return undefined;
@@ -1819,7 +1802,7 @@ type OnlyStringClauses = Covers<Exclude<(typeof STRING_CLAUSE_KEYS)[number], Str
 
 /** The number a literal's bit pattern denotes. Readers show the number; the
  * bits are its identity, not its display. */
-export const numberOfBits = (bits: string): Modifies<{}, number> => {
+export const numberOfBits = (bits: string): Effects<{}, number> => {
   const view = new DataView(new ArrayBuffer(8));
   view.setBigUint64(0, BigInt(bits));
   return view.getFloat64(0);

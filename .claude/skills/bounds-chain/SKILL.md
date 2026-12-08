@@ -54,7 +54,7 @@ and in nothing else:
    RangeError('index')`, with `missing` in `src/checked.ts`. The work
    restores each to upstream's form.
 2. **An annotation** inside pretext: `@requires`, `@ensures`, `@invariant`,
-   `@stable`, `Modifies<P, T>`, `Fresh<T>`, the last two declared by
+   `@stable`, `Effects<P, T>`, `Fresh<T>`, the last two declared by
    `src/resolvable.d.ts`, a copy of TScert's `tools/resolvable.d.ts`.
 3. **A bounds bug found in upstream** (permanent), fixed where it is, under a
    line starting `// bounds bug:` that says what upstream does wrong; each fix

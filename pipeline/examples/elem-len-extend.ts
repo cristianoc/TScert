@@ -1,6 +1,6 @@
 // `Elem-Len-Extend`: monotone lower bounds on element lengths (`1 <= rows[i].length`)
-// inside a quantified invariant survive `Modifies<{ spines: "extend" }, void>`.
-function extendAll(rows: number[][]): Modifies<{ spines: "extend" }, void> {
+// inside a quantified invariant survive `Effects<{ spines: "extend" }, void>`.
+function extendAll(rows: number[][]): Effects<{ spines: "extend" }, void> {
   for (let i = 0; i < rows.length; i++) {
     rows[i]!.push(0);
   }

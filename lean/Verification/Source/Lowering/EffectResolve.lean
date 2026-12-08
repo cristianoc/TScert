@@ -35,6 +35,7 @@ inductive SpineKind where
   | view
   | array
   | both
+  | nonCollection
   deriving DecidableEq, Repr
 
 private def isOpenObjectHead (T : EquationStore.State) : Tree → Bool
@@ -220,38 +221,42 @@ private def stepSpinePath (T : EquationStore.State) (ty : Ty Tree) (fields : Lis
   return some cur
 
 /-- Classify a root type along `fields` in `SourceTypes.graph T` as typed-array
-view only (`.view`), plain array only (`.array`), or unknown/mixed (`.both`),
-ignoring `null` and `undefined` arms. -/
+view only (`.view`), plain array only (`.array`), mixed/unresolved (`.both`),
+or definitely non-collection (`.nonCollection`), ignoring `null`/`undefined`. -/
 def classifySpineType (T : EquationStore.State) (ty : Ty Tree) (fields : List String) : SpineKind :=
   match stepSpinePath T ty fields with
-  | none => .both
+  | none => .nonCollection
   | some leafTy =>
     let G := SourceTypes.graph T
-    let cs := (PositiveRules.expand G leafTy).filter fun
-      | .nul | .undef => false
-      | _ => true
-    if cs.isEmpty then .both
+    let unresolved := leafTy.any fun t =>
+      (G.parameterKinds t).isSome || (G.meets t).isSome || (G.schemes t).isSome
+    if unresolved then .both
     else
-      Id.run do
-        let mut sawView := false
-        let mut sawArray := false
-        for c in cs do
-          match c with
-          | .view _ _ => sawView := true
-          | .refs first rest views .. =>
-            let all := (first :: rest).flatMap Stored.views ++ views
-            if all.any (·.1 == SourceTypes.spineField) then sawArray := true
-            else return .both
-          | _ => return .both
-        if sawView && !sawArray then .view
-        else if sawArray && !sawView then .array
-        else .both
+      let cs := (PositiveRules.expand G leafTy).filter fun
+        | .nul | .undef => false
+        | _ => true
+      if cs.isEmpty then .nonCollection
+      else
+        Id.run do
+          let mut sawView := false
+          let mut sawArray := false
+          for c in cs do
+            match c with
+            | .view _ _ => sawView := true
+            | .refs first rest views .. =>
+              let all := (first :: rest).flatMap Stored.views ++ views
+              if all.any (·.1 == SourceTypes.spineField) then sawArray := true
+              else return .nonCollection
+            | _ => return .nonCollection
+          if sawView && !sawArray then .view
+          else if sawArray && !sawView then .array
+          else .both
 
 /-- Resolve a raw syntactic `RawEffectSpec` into a closed `CallEffects.EffectSpec`
 using `T` (`TypeGraph`) and a root-binding lookup `lookupRoot`. -/
 def resolveRawEffectSpec (T : EquationStore.State)
     (lookupRoot : String → Span → Except String (Nat × Ty Tree))
-    (raw : RawEffectSpec) : Except String CallEffects.EffectSpec := do
+    (raw : RawEffectSpec) (requireCollection : Bool := false) : Except String CallEffects.EffectSpec := do
   let hasExplicitViews := raw.entries.any (·.region == .views)
   let mut classEntries : List (CallEffects.EffectRegion × Footprints.Change) := []
   let mut locEntries : List (CallEffects.EffectRegion × Footprints.Change) := []
@@ -262,7 +267,12 @@ def resolveRawEffectSpec (T : EquationStore.State)
     | .fields =>
       classEntries := classEntries ++ [(.fields, e.change.onValue)]
     | .spines =>
-      classEntries := classEntries ++ [(.base (.cls ⟨false, true, !hasExplicitViews⟩), e.change.onSpine)]
+      if hasExplicitViews then
+        classEntries := classEntries ++ [(.base (.cls ⟨false, true, false⟩), e.change.onSpine)]
+      else
+        classEntries := classEntries ++ [
+          (.base (.cls ⟨false, true, false⟩), e.change.onSpine),
+          (.base (.cls ⟨false, false, true⟩), e.change.onSpine)]
     | .views =>
       classEntries := classEntries ++ [(.base (.cls ⟨false, false, true⟩), e.change.onSpine)]
     | .modState =>
@@ -275,21 +285,34 @@ def resolveRawEffectSpec (T : EquationStore.State)
       locEntries := locEntries ++ [(.base (.pathFields slot path), e.change)]
     | .spine root path =>
       let (slot, rootTy) ← lookupRoot root e.pos
-      if raw.isEffects then
-        match classifySpineType T rootTy path with
-        | .view =>
-          locEntries := locEntries ++ [(.base (.viewBuffer slot path), e.change)]
-        | .array =>
-          locEntries := locEntries ++ [(.base (.path slot path CallArguments.arraySpineField), e.change)]
-        | .both =>
+      match classifySpineType T rootTy path with
+      | .view =>
+        locEntries := locEntries ++ [(.base (.viewBuffer slot path), e.change)]
+      | .array =>
+        locEntries := locEntries ++ [(.base (.path slot path CallArguments.arraySpineField), e.change)]
+      | .both =>
+        locEntries := locEntries ++ [
+          (.base (.path slot path CallArguments.arraySpineField), e.change),
+          (.base (.viewBuffer slot path), e.change)]
+      | .nonCollection =>
+        if requireCollection then
+          throw (locatedRefusal T e.pos .bindingAnnotation
+            "states a spine region at a path whose declared type is no collection type")
+        else
           locEntries := locEntries ++ [
             (.base (.path slot path CallArguments.arraySpineField), e.change),
             (.base (.viewBuffer slot path), e.change)]
-      else
-        locEntries := locEntries ++ [(.base (.path slot path CallArguments.arraySpineField), e.change)]
     | .cells root path =>
       let (slot, rootTy) ← lookupRoot root e.pos
-      if !raw.isEffects || classifySpineType T rootTy path != .view then
+      match classifySpineType T rootTy path with
+      | .view => pure ()
+      | .nonCollection =>
+        if requireCollection then
+          throw (locatedRefusal T e.pos .bindingAnnotation
+            "states a spine region at a path whose declared type is no collection type")
+        else
+          locEntries := locEntries ++ [(.base (.pathCells slot path), e.change)]
+      | .array | .both =>
         locEntries := locEntries ++ [(.base (.pathCells slot path), e.change)]
     | .reach root path =>
       let (slot, rootTy) ← lookupRoot root e.pos
@@ -341,15 +364,15 @@ def resolveFnEffects (T : EquationStore.State) (f : Fragment.Fn) : Except String
   let (paramTys, T') ← (f.params.mapM fun p => Fragment.translate p.ty).run T
   let bindings := fnParameterBindings f
   let receiver := f.params.head?.any (·.name == "this")
-  let lookupParam (allowDefault : Bool) (root : String) (pos : Span) : Except String (Nat × Ty Tree) := do
+  let lookupParam (root : String) (pos : Span) : Except String (Nat × Ty Tree) := do
     match bindings.find? (·.1 == root) with
     | none =>
       throw (locatedRefusal T' pos .bindingAnnotation
         s!"an effect region's root `{root}` is not a parameter of `{f.name}`")
-    | some (_, idx, hasDefault, isRest) =>
-      if isRest || (hasDefault && !allowDefault) then
+    | some (_, idx, _, isRest) =>
+      if isRest then
         throw (locatedRefusal T' pos .bindingAnnotation
-          s!"an effect region's root `{root}` must be a plain parameter without a rest or disallowed default")
+          s!"an effect region's root `{root}` must be a plain parameter without a rest parameter")
       let some ty := paramTys[idx]?
         | throw (locatedRefusal T' pos .bindingAnnotation s!"missing parameter type for `{root}`")
       let callPos := if receiver then idx else idx + 1
@@ -357,13 +380,13 @@ def resolveFnEffects (T : EquationStore.State) (f : Fragment.Fn) : Except String
   let stated' ← match f.rawStatedSpec with
     | none => pure f.stated
     | some raw =>
-      let sp ← resolveRawEffectSpec T' (lookupParam raw.isEffects) raw
+      let sp ← resolveRawEffectSpec T' lookupParam raw (requireCollection := true)
       match f.stated with
       | some s => pure (some { s with spec := some sp })
       | none => throw (locatedRefusal T' f.namePos .bindingAnnotation
           "a stated effect specification requires stated exits")
   let effectParams' ← f.rawEffectParams.mapM fun ep => do
-    let bound ← resolveRawEffectSpec T' (lookupParam true) ep.bound
+    let bound ← resolveRawEffectSpec T' lookupParam ep.bound
     return ({ name := ep.name, bound } : Fragment.EffectParam)
   return { f with
     stated := stated',

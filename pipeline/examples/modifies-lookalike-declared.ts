@@ -1,7 +1,7 @@
-// A file declaring its own `Modifies`: a reference to it is an ordinary
+// A file declaring its own `Effects`: a reference to it is an ordinary
 // type, read as its alias, and states nothing.
-type Modifies<P, T> = T;
+type Effects<P, T> = T;
 
-export function size(xs: number[]): Modifies<{ values: "any" }, number> {
+export function size(xs: number[]): Effects<{ values: "any" }, number> {
   return xs.length;
 }

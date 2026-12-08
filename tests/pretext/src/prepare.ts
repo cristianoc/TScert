@@ -394,7 +394,7 @@ function getJoinedNarrowing(analysis: TextAnalysis, analysisIndex: number, to: n
 /** @requires safeInteger(base) && safeInteger(count) && 0 <= base && 0 <= count && base + count <= advances.length
  *  @ensures result.length === count
  *  @ensures forall k in result: advances[base + k] === null || result[k] === null || advances[base + k].length <= result[k].length */
-function emptyExtrasFor(advances: Dense<(number[] | null)[]>, base: number, count: number): Modifies<{}, Fresh<Dense<(number[] | null)[]>>> {
+function emptyExtrasFor(advances: Dense<(number[] | null)[]>, base: number, count: number): Effects<{}, Fresh<Dense<(number[] | null)[]>>> {
   const res: Dense<(number[] | null)[]> = []
   const nil: number[] | null = null
   let k = 0
@@ -439,7 +439,7 @@ function extendZeros(arr: Dense<number[]>, _base: number, count: number): Effect
 }
 
 // REFACTOR (cfg-scaling): nested loop in measureAnalysisInto explodes CFG verification past 60s
-function sumExtraSpacings(extraSpacings: readonly number[], letterSpacing: number): Modifies<{}, number> {
+function sumExtraSpacings(extraSpacings: readonly number[], letterSpacing: number): Effects<{}, number> {
   let sum = 0
   for (let k = 0; k < extraSpacings.length; k++) sum += extraSpacings[k]! * letterSpacing
   return sum

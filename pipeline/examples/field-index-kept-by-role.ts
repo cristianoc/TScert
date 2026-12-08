@@ -4,7 +4,7 @@
 // spine, and the spine of an array is neither, so the bound still
 // holds at the read.
 type Cursor = { at: number };
-function note(out: number[], v: number): Modifies<{ values: "keep"; spines: "keep"; "out[*]": "any" }, void> {
+function note(out: number[], v: number): Effects<{ values: "keep"; spines: "keep"; "out[*]": "any" }, void> {
   out.push(v);
 }
 /** @requires safeInteger(cursor.at) && 0 <= cursor.at && cursor.at < flags.length */

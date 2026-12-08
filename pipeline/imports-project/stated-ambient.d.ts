@@ -3,6 +3,6 @@
 // their code is the environment's, which no run checks.
 declare module "@fixture/stated-ambient" {
   import type { Keeps } from "@fixture/stated";
-  export function ext(n: number): Modifies<{}, number>;
+  export function ext(n: number): Effects<{}, number>;
   export const copied: Keeps;
 }

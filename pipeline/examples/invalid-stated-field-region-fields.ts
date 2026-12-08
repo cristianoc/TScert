@@ -16,7 +16,7 @@ export function pairAt(h: H, c: Cursor): number {
 
 /** @requires safeInteger(j)
  * @ensures safeInteger(c.i) && c.i === j */
-function moveTo(c: Cursor, j: number): Modifies<{ "c.*": "scalar" }, void> {
+function moveTo(c: Cursor, j: number): Effects<{ "c.*": "scalar" }, void> {
   c.i = j;
   const o = c as { i: number; extras?: number[] | null };
   if (o.extras === null) o.extras = [];

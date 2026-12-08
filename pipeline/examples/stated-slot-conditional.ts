@@ -6,11 +6,11 @@
 // grows a spine none of the entry heap's, rebased to no region.
 type Runs = { /** @stable */ readonly open: number[] };
 
-function note(runs: Runs, n: number): Modifies<{ values: "any"; "runs.open[*]": "any" }, void> {
+function note(runs: Runs, n: number): Effects<{ values: "any"; "runs.open[*]": "any" }, void> {
   runs.open.push(n);
 }
 
-export function merged(runs: Runs, xs: string[]): Modifies<{ values: "any"; "runs.open[*]": "any" }, string[] | null> {
+export function merged(runs: Runs, xs: string[]): Effects<{ values: "any"; "runs.open[*]": "any" }, string[] | null> {
   let acc: string[] | null = null;
   for (let i = 0; i < xs.length; i++) {
     const g = xs[i]!;

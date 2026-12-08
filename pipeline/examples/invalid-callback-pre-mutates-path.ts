@@ -1,4 +1,4 @@
-type IndexVisitor<E extends Footprint> = (i: number) => Modifies<E, void>;
+type IndexVisitor<E extends Footprint> = (i: number) => Effects<E, void>;
 
 export type Box = {
   xs: number[];

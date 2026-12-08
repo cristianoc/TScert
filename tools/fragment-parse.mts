@@ -205,11 +205,8 @@ export class Gate {
   standardResolvable: boolean = false;
   /** The file names the verifier's `Awaitable` (`resolvable.d.ts`). */
   standardAwaitable: boolean = false;
-  /** The file names the verifier's `Modifies` (`resolvable.d.ts`), a
-   * signature's statement of its frame. */
-  standardWithin: boolean = false;
   /** The file names the verifier's `Effects` (`resolvable.d.ts`), a
-   * signature's closed effect statement. */
+   * signature's effect statement. */
   standardEffects: boolean = false;
   /** The file names the verifier's `Fresh` (`resolvable.d.ts`). */
   standardFresh: boolean = false;
@@ -357,11 +354,11 @@ export class Gate {
    * protocol before its own code (`hoistTarget`): the spread collected, and
    * the claim sites the lowering takes from the statement. */
   hoist: { stmt: Statement; spread: ts.SpreadElement | null;
-    site: { entry(): Modifies<{ values: "any"; spines: "grow" }, number>; span(): Modifies<{ values: "any"; spines: "grow" }, Span> } } | null = null;
+    site: { entry(): Effects<{ values: "any"; spines: "grow" }, number>; span(): Effects<{ values: "any"; spines: "grow" }, Span> } } | null = null;
   /** Claim site allocators for inline protocol collections outside a hoisted
    * statement (expression-bodied arrows, module top-level, etc.), keyed by
    * the enclosing node. */
-  readonly inlineSites: Map<Node, { entry(): Modifies<{ values: "any"; spines: "grow" }, number>; span(): Modifies<{ values: "any"; spines: "grow" }, Span> }> = new Map();
+  readonly inlineSites: Map<Node, { entry(): Effects<{ values: "any"; spines: "grow" }, number>; span(): Effects<{ values: "any"; spines: "grow" }, Span> }> = new Map();
   /** The statements a lowering runs before the statement being lowered. */
   hoisted: Stmt[] = [];
   /** The array pattern rest targets TypeScript types as a slice, by span. */
@@ -391,7 +388,7 @@ export class Gate {
   readonly renames: Map<string, string> = new Map();
   /** The fragment's name of a value binding or reference spelled by `id`:
    * its own text, unless it is or names a shadowing local (`renames`). */
-  local(id: Identifier): Modifies<{}, string> {
+  local(id: Identifier): Effects<{}, string> {
     return this.renames.get(`${id.getStart(this.file)}:${id.end}`) ?? id.text;
   }
   /** The class whose instance members are being lowered: its own name reads
@@ -476,7 +473,7 @@ export class Gate {
 
   /** The binding a namespace member read or qualified type name reads, or
    * undefined for another node. */
-  namespaceMember(node: Node): Modifies<{ values: "any"; spines: "grow" }, string | undefined> {
+  namespaceMember(node: Node): Effects<{ values: "any"; spines: "grow" }, string | undefined> {
     return this.namespaceUses.get(this.span(node).join(":"))?.member.local;
   }
 
@@ -484,7 +481,7 @@ export class Gate {
    * declarations alone: `Object` of `Object.assign`, or the member `call`,
    * `apply` or `bind` of a function. A local, an import or a namespace
    * member of that spelling is not. */
-  libraryName(node: Node): Modifies<{ values: "any"; spines: "grow" }, boolean> {
+  libraryName(node: Node): Effects<{ values: "any"; spines: "grow" }, boolean> {
     return this.libraryNames.has(this.span(node).join(":"));
   }
 
@@ -492,7 +489,7 @@ export class Gate {
    * there is one, and how many statements the prologue's "use strict" members
    * occupy, which are dropped since they do nothing else. Another directive
    * stays an ordinary statement. */
-  useStrict(statements: readonly Statement[]): Modifies<{ values: "any"; spines: "grow" }, {
+  useStrict(statements: readonly Statement[]): Effects<{ values: "any"; spines: "grow" }, {
     strict: boolean;
     skip: Set<Statement>;
   }> {
@@ -510,12 +507,12 @@ export class Gate {
     return { strict: skip.size > 0, skip };
   }
 
-  hasTypeParam(name: string): Modifies<{ values: "any"; spines: "grow" }, boolean> {
+  hasTypeParam(name: string): Effects<{ values: "any"; spines: "grow" }, boolean> {
     for (const scope of this.typeParamScopes) if (scope.has(name)) return true;
     return false;
   }
 
-  hasEffectParam(name: string): Modifies<{ values: "any"; spines: "grow" }, boolean> {
+  hasEffectParam(name: string): Effects<{ values: "any"; spines: "grow" }, boolean> {
     for (const scope of this.effectParamScopes) if (scope.has(name)) return true;
     return false;
   }
@@ -536,7 +533,7 @@ export class Gate {
 
   /** The name a type parameter in scope is emitted under: its spelling, or,
    * for a class's generic method, its member's binder name (`lambda`). */
-  typeParamName(name: string): Modifies<{ values: "any"; spines: "grow" }, string> {
+  typeParamName(name: string): Effects<{ values: "any"; spines: "grow" }, string> {
     for (const scope of this.typeParamScopes) {
       const emitted = scope.get(name);
       if (emitted !== undefined) return emitted;
@@ -547,7 +544,7 @@ export class Gate {
   /** The qualification a bound declares: the verifier's `Resolvable` or
    * `Awaitable`, by the declaration the file's name binds to, not shadowed by
    * a type parameter. */
-  qualificationBound(bound: TypeNode | undefined): Modifies<{ values: "any"; spines: "grow" }, "resolvable" | "awaitable" | null> {
+  qualificationBound(bound: TypeNode | undefined): Effects<{ values: "any"; spines: "grow" }, "resolvable" | "awaitable" | null> {
     if (!bound || !ts.isTypeReferenceNode(bound) || !ts.isIdentifier(bound.typeName) ||
         bound.typeArguments?.length) return null;
     const name = bound.typeName.text;
@@ -682,7 +679,7 @@ export class Gate {
     return scope;
   }
 
-  leaveTypeParams(): Modifies<{ values: "any"; spines: "grow" }, void> {
+  leaveTypeParams(): Effects<{ values: "any"; spines: "grow" }, void> {
     this.resolutionScopes = this.resolutionScopes.slice(1);
     this.effectParamScopes = this.effectParamScopes.slice(1);
     const left = this.typeParamScopes[0];
@@ -737,13 +734,13 @@ export class Gate {
   }
 
   /** The gate's refusal `message`, located at `node`. */
-  refusal(node: Node | null, message: string): Modifies<{ values: "any"; spines: "grow" }, string> {
+  refusal(node: Node | null, message: string): Effects<{ values: "any"; spines: "grow" }, string> {
     const start = node ? node.getStart(this.file) : 0;
     const at = this.file.getLineAndCharacterOfPosition(start);
     return `gate: ${message} (line ${at.line + 1}, col ${at.character + 1})`;
   }
 
-  span(node: Node): Modifies<{}, Span> {
+  span(node: Node): Effects<{}, Span> {
     return [node.getStart(this.file), node.end];
   }
 
@@ -763,7 +760,7 @@ export class Gate {
   // `async` and `await` are trusted steps, written as calls of intrinsics
   // (`intrinsics.mts`): the call is at `pos`, the intrinsic read at `at`.
 
-  intrinsic(name: string, pos: Span, at: Span, args: Expr[]): Modifies<{ values: "any"; spines: "grow" }, Expr> {
+  intrinsic(name: string, pos: Span, at: Span, args: Expr[]): Effects<{ values: "any"; spines: "grow" }, Expr> {
     return { k: "apply", pos, callee: { k: "id", pos: at, name }, args };
   }
 
@@ -794,7 +791,7 @@ export class Gate {
    * `for await`), which the model does not state, and `Symbol.toStringTag`
    * would let the object pass for a host `Set` or `Map`, whose iteration is
    * trusted to be the host's. */
-  writtenSymbol(name: ts.ComputedPropertyName, at: Node): Modifies<{ values: "any"; spines: "grow" }, number | null> {
+  writtenSymbol(name: ts.ComputedPropertyName, at: Node): Effects<{ values: "any"; spines: "grow" }, number | null> {
     const found = this.symbolNames.get(this.span(name.expression).join(":"));
     const symbol = found?.ok ? found.value : null;
     if (typeof symbol !== "number") return null;
@@ -814,7 +811,7 @@ export class Gate {
   /** An async body completes with `return %AsyncComplete%()`: the call spans
    * the block, the intrinsic and the statement its closing brace. Nothing is
    * added to a body that returns on every path. */
-  asyncCompletion(block: ts.Block, statements: Stmt[]): Modifies<{ values: "any"; spines: "grow" }, Stmt[]> {
+  asyncCompletion(block: ts.Block, statements: Stmt[]): Effects<{ values: "any"; spines: "grow" }, Stmt[]> {
     const returns = (xs: Stmt[]): boolean => {
       const last = xs.at(-1);
       return last?.k === "return" || last?.k === "throw" ||
@@ -828,7 +825,7 @@ export class Gate {
       e: this.intrinsic(asyncCompleteName, this.span(block), brace, []) }];
   }
 
-  text(node: Node): Modifies<{ values: "any"; spines: "grow" }, string> {
+  text(node: Node): Effects<{ values: "any"; spines: "grow" }, string> {
     return this.file.text.slice(node.getStart(this.file), node.end);
   }
 
@@ -836,7 +833,7 @@ export class Gate {
 
   /** The type declared in a block TypeScript binds a reference to, if any:
    * it shadows every other meaning of its spelling. */
-  blockTypeAt(node: Node): Modifies<{ values: "any"; spines: "grow" }, Answered<BlockType> | undefined> {
+  blockTypeAt(node: Node): Effects<{ values: "any"; spines: "grow" }, Answered<BlockType> | undefined> {
     return this.blockTypes.get(this.span(node).join(":"));
   }
   /** Type syntax reads through the one source-term reader, at this record
@@ -851,13 +848,11 @@ export class Gate {
       awaited: (node: ts.TypeReferenceNode): boolean =>
         this.standardAwaited && ts.isIdentifier(node.typeName) &&
         node.typeName.text === "Awaited" && !this.hasTypeParam("Awaited") && !this.blockTypeAt(node),
-      // `Modifies` or `Effects`, where the file names the verifier's and no type
+      // `Effects`, where the file names the verifier's and no type
       // parameter, block type or declaration of the file's shadows it.
       stated: (node: ts.TypeReferenceNode): boolean =>
-        ts.isIdentifier(node.typeName) &&
-        !this.hasTypeParam(node.typeName.text) && !this.blockTypeAt(node) && !this.declaredTypes.has(node.typeName.text) &&
-        ((this.standardWithin && node.typeName.text === "Modifies") ||
-          (this.standardEffects && node.typeName.text === "Effects")),
+        this.standardEffects && ts.isIdentifier(node.typeName) && node.typeName.text === "Effects" &&
+        !this.hasTypeParam("Effects") && !this.blockTypeAt(node) && !this.declaredTypes.has("Effects"),
       // `Fresh`, likewise.
       fresh: (node: ts.TypeReferenceNode): boolean =>
         this.standardFresh && ts.isIdentifier(node.typeName) && node.typeName.text === "Fresh" &&
@@ -1144,14 +1139,14 @@ export class Gate {
   /** The complete declaration document's definitions, as a named type's
    * record shape is read from them (`NamedRecords`); null before it is
    * complete. */
-  namedRecords(): Modifies<{ values: "any"; spines: "grow" }, NamedRecords | null> {
+  namedRecords(): Effects<{ values: "any"; spines: "grow" }, NamedRecords | null> {
     const definitions = this.recordDefinitions;
     if (!definitions) return null;
     return {
       definition: (id: DeclarationIdentity, _fail: (message: string) => never):
-          Modifies<{ values: "any"; spines: "grow" }, TypeDefinition | undefined> =>
+          Effects<{ values: "any"; spines: "grow" }, TypeDefinition | undefined> =>
         definitions.get(definitionKey(id)),
-      record: (id: DeclarationIdentity): Modifies<{}, boolean> =>
+      record: (id: DeclarationIdentity): Effects<{}, boolean> =>
         this.recordKeys.has(definitionKey(id)),
     };
   }
@@ -1180,7 +1175,7 @@ export class Gate {
   }
 
   /** A definition's written result: its statement of the definition's
-   * effect, `Modifies<P, T>`, and the result annotation it states it of
+   * effect, `Effects<P, T>`, and the result annotation it states it of
    * (`statedResult`); no statement where it writes none. */
   statedResult(node: TypeNode | undefined, at: Node): { stated: StatedFrame | null; result: TypeNode | undefined } {
     return statedResult(this.termScope(), node, at);
@@ -1208,7 +1203,7 @@ export class Gate {
     if (!answered.ok) return this.fail(p, answered.refused);
     const found = this.settled(answered.value, p);
     let missing: string | null = null;
-    visitType(found, (t: TypeTerm, bound: Set<string>): Modifies<{ values: "any"; spines: "grow" }, void> => {
+    visitType(found, (t: TypeTerm, bound: Set<string>): Effects<{ values: "any"; spines: "grow" }, void> => {
       if (missing !== null) return;
       if (t.k === "reference") {
         const target = t.reference.target;
@@ -3099,7 +3094,6 @@ function buildDeclarationTypeAnswers(source: SourceFile, gate: Gate,
     awaited: () => { gate.standardAwaited = true; },
     resolvable: () => { gate.standardResolvable = true; },
     awaitable: () => { gate.standardAwaitable = true; },
-    within: () => { gate.standardWithin = true; },
     effects: () => { gate.standardEffects = true; },
     fresh: () => { gate.standardFresh = true; },
     safeInt: () => { gate.standardSafeInt = true; },
@@ -3514,7 +3508,7 @@ function importedModules(importNodes: ImportDeclaration[], members: ReadonlyMap<
  * signature as read where it states neither. */
 function writtenImport(gate: Gate, value: ValueRoot, clauses: readonly string[],
     parameters: readonly string[] | null, invariants: ImportedInvariants,
-    at: Node | undefined): Modifies<{ values: "any"; spines: "grow" }, TypeTerm> {
+    at: Node | undefined): Effects<{ values: "any"; spines: "grow" }, TypeTerm> {
   const what = `${value.declaration.module}#${value.declaration.name}`;
   if (parameters === null && clauses.length > 0)
     return gate.fail(at ?? null, `an imported precondition (\`@requires\`) on an async function, one with a rest parameter or one whose parameters are not named: ${what}`);

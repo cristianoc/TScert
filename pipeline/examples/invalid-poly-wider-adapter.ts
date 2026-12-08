@@ -2,9 +2,9 @@ type LineVisitor<E extends Footprint> = (
   width: number,
   start: number,
   end: number,
-) => Modifies<E, void>;
+) => Effects<E, void>;
 type Range = { width: number; start: number; end: number };
-type RangeVisitor<E extends Footprint> = (range: Range) => Modifies<E, void>;
+type RangeVisitor<E extends Footprint> = (range: Range) => Effects<E, void>;
 type Prepared = { widths: number[]; flags: number[] };
 type Cursor = { segmentIndex: number };
 

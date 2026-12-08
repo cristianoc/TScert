@@ -6,11 +6,11 @@
 // frame states `values: "any"`, and the spine `push` grows is none of the
 // entry heap's, rebased to no region.
 type Runs = { /** @stable */ readonly open: number[] };
-function step(runs: Runs, s: string): Modifies<{ values: "any"; "runs.open[*]": "any" }, void> {
+function step(runs: Runs, s: string): Effects<{ values: "any"; "runs.open[*]": "any" }, void> {
   runs.open.push(s.length);
 }
 
-export function collect(runs: Runs, xs: string[]): Modifies<{ values: "any"; "runs.open[*]": "any" }, string[] | null> {
+export function collect(runs: Runs, xs: string[]): Effects<{ values: "any"; "runs.open[*]": "any" }, string[] | null> {
   let acc: string[] | null = null;
   for (let i = 0; i < xs.length; i++) {
     const s = xs[i]!;

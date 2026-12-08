@@ -7,7 +7,7 @@
 type Runs = { /** @stable */ readonly open: number[] };
 type Box = { items: number[] };
 
-function drain(runs: Runs, xs: number[]): Modifies<{ values: "any"; "runs.open[*]": "any" }, void> {
+function drain(runs: Runs, xs: number[]): Effects<{ values: "any"; "runs.open[*]": "any" }, void> {
   const box: Box = { items: xs };
   const items = box.items;
   items.pop();

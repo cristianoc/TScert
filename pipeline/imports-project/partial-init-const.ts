@@ -12,13 +12,13 @@ export const afterItems: readonly { name: string }[] = [
   { name: "pos" },
   { name: "end" },
 ];
-export function beforeNames(): Modifies<
+export function beforeNames(): Effects<
   { values: "any"; spines: "grow" },
   string[]
 > {
   return beforeItems.map((m) => m.name);
 }
-export function afterNames(): Modifies<
+export function afterNames(): Effects<
   { values: "any"; spines: "grow" },
   string[]
 > {

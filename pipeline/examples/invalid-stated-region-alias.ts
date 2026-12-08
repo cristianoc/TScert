@@ -6,11 +6,11 @@
 // is refused. Run under Node, `aliased([1, 2, 3])` returns `NaN`.
 type Runs = { /** @stable */ readonly open: number[] };
 
-function clear(runs: Runs): Modifies<{ values: "any"; "runs.open[*]": "any" }, void> {
+function clear(runs: Runs): Effects<{ values: "any"; "runs.open[*]": "any" }, void> {
   runs.open.splice(0);
 }
 
-function scan(runs: Runs): Modifies<{ values: "any"; "runs.open[*]": "any" }, void> {
+function scan(runs: Runs): Effects<{ values: "any"; "runs.open[*]": "any" }, void> {
   clear(runs);
 }
 

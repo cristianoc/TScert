@@ -1,7 +1,7 @@
 // A callback violating the walker's footprint removes the element to be read.
 function visit(
   xs: number[],
-  callback: () => Modifies<{ values: "any" }, void>,
+  callback: () => Effects<{ values: "any" }, void>,
 ): number {
   if (xs.length === 0) return 0;
   callback();

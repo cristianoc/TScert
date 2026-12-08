@@ -159,8 +159,8 @@ export function protocolPattern(this: Gate, pattern: ts.ArrayBindingPattern, ini
 
 /** One step of a collecting loop: the step, its `done` leaving by `leave`,
  * and the value pushed onto the fresh array `items`. */
-export function collectStep(this: Gate, next: string, result: string, items: string, leave: () => Modifies<{ values: "any"; spines: "grow" }, Stmt>,
-    site: { entry(): Modifies<{ values: "any"; spines: "grow" }, number>; span(): Modifies<{ values: "any"; spines: "grow" }, Span> }): Modifies<{ values: "any"; spines: "grow" }, Stmt[]> {
+export function collectStep(this: Gate, next: string, result: string, items: string, leave: () => Effects<{ values: "any"; spines: "grow" }, Stmt>,
+    site: { entry(): Effects<{ values: "any"; spines: "grow" }, number>; span(): Effects<{ values: "any"; spines: "grow" }, Span> }): Effects<{ values: "any"; spines: "grow" }, Stmt[]> {
   const gate: Gate = this;
   const step = gate.protocolStep(next, result, leave, site);
   const e = site.entry();
@@ -174,8 +174,8 @@ export function collectStep(this: Gate, next: string, result: string, items: str
  * (`protocolForOf`). A `return` the iterator's type declares a required
  * method (`method`) is a method member, read bound to the iterator
  * (`o.m.bind(o)`, which reads it once) and always present. */
-export function closeStatements(this: Gate, iteratorAt: () => Modifies<{ values: "any"; spines: "grow" }, Expr>, tag: string, site: { entry(): Modifies<{ values: "any"; spines: "grow" }, number>; span(): Modifies<{ values: "any"; spines: "grow" }, Span> },
-    method: boolean): Modifies<{ values: "any"; spines: "grow" }, Stmt[]> {
+export function closeStatements(this: Gate, iteratorAt: () => Effects<{ values: "any"; spines: "grow" }, Expr>, tag: string, site: { entry(): Effects<{ values: "any"; spines: "grow" }, number>; span(): Effects<{ values: "any"; spines: "grow" }, Span> },
+    method: boolean): Effects<{ values: "any"; spines: "grow" }, Stmt[]> {
   const member = `%return@${tag}`, closed = `%closed@${tag}`;
   const e1 = site.entry();
   if (method) {
@@ -237,7 +237,7 @@ export function collect(this: Gate, operand: Expression, inline: boolean = false
   const gate: Gate = this;
   if (inline && containsAwait(operand)) gate.fail(operand, SPREAD_POSITION);
   const host = inline ? inlineSiteHost(operand) : null;
-  let site: { entry(): Modifies<{ values: "any"; spines: "grow" }, number>; span(): Modifies<{ values: "any"; spines: "grow" }, Span> };
+  let site: { entry(): Effects<{ values: "any"; spines: "grow" }, number>; span(): Effects<{ values: "any"; spines: "grow" }, Span> };
   if (!inline) {
     const hoist = gate.hoist;
     if (!hoist) throw Error("internal: a spread collected outside its statement");
@@ -303,7 +303,7 @@ export function collect(this: Gate, operand: Expression, inline: boolean = false
  * initializer, and evaluation is followed in JavaScript's order: an array
  * literal's elements, a call's or construction's callee then arguments, a
  * member read's object. */
-export function hoistTarget(this: Gate, s: Statement): Modifies<{ values: "any"; spines: "grow" }, ts.SpreadElement | null> {
+export function hoistTarget(this: Gate, s: Statement): Effects<{ values: "any"; spines: "grow" }, ts.SpreadElement | null> {
   const gate: Gate = this;
   let e: Expression | undefined;
   if (ts.isExpressionStatement(s)) e = s.expression;
@@ -376,7 +376,7 @@ export function hoistTarget(this: Gate, s: Statement): Modifies<{ values: "any";
  * an enum, a namespace, a named function or class expression's own name, a
  * binding of another `switch` clause, an ambient or unresolved name is not
  * one. */
-export function readScope(this: Gate, id: ts.Identifier): Modifies<{ values: "any"; spines: "grow" }, Node | null> {
+export function readScope(this: Gate, id: ts.Identifier): Effects<{ values: "any"; spines: "grow" }, Node | null> {
   const gate: Gate = this;
   for (let at: Node | undefined = id.parent; at; at = at.parent) {
     // A parameter is bound before the body runs and before the later
@@ -439,25 +439,25 @@ export function readScope(this: Gate, id: ts.Identifier): Modifies<{ values: "an
  * throw nor run code (`readScope`), and no write in its binding's scope names
  * the binding (`writesName`), a nested closure's included. Code outside that
  * scope cannot name the binding. */
-export function unassigned(this: Gate, id: ts.Identifier): Modifies<{ values: "any"; spines: "grow" }, boolean> {
+export function unassigned(this: Gate, id: ts.Identifier): Effects<{ values: "any"; spines: "grow" }, boolean> {
   const gate: Gate = this;
   const scope = gate.readScope(id);
   return scope !== null && !writesName(gate, scope, new Set([gate.local(id)]));
 }
 
 /** Whether a binding name, an identifier or a pattern, binds `name`. */
-function bindsName(b: ts.BindingName, name: string): Modifies<{ values: "any"; spines: "grow" }, boolean> {
+function bindsName(b: ts.BindingName, name: string): Effects<{ values: "any"; spines: "grow" }, boolean> {
   return ts.isIdentifier(b) ? b.text === name
     : b.elements.some(e => !ts.isOmittedExpression(e) && !!e.name && bindsName(e.name, name));
 }
 
 /** Whether `n` lies within `region`. */
-function within(n: Node, region: Node): Modifies<{ values: "any"; spines: "grow" }, boolean> {
+function within(n: Node, region: Node): Effects<{ values: "any"; spines: "grow" }, boolean> {
   return n.pos >= region.pos && n.end <= region.end;
 }
 
 /** The local names an import declaration binds. */
-function importedNames(st: ts.ImportDeclaration): Modifies<{ values: "any"; spines: "grow" }, string[]> {
+function importedNames(st: ts.ImportDeclaration): Effects<{ values: "any"; spines: "grow" }, string[]> {
   const clause = st.importClause;
   if (!clause) return [];
   const bindings = clause.namedBindings;
@@ -472,7 +472,7 @@ function functionLikeNode(n: Node): n is ts.FunctionDeclaration | ts.FunctionExp
     ts.isConstructorDeclaration(n);
 }
 
-export function initializedBefore(this: Gate, at: Node, targets: [PatternAst, Expr | null][]): Modifies<{ values: "any"; spines: "grow" }, void> {
+export function initializedBefore(this: Gate, at: Node, targets: [PatternAst, Expr | null][]): Effects<{ values: "any"; spines: "grow" }, void> {
   const gate: Gate = this;
   const own = new Set(targets.flatMap(([t]) => patternNames(t)));
   const bound = new Set<string>();
@@ -495,7 +495,7 @@ export function initializedBefore(this: Gate, at: Node, targets: [PatternAst, Ex
   for (const [t, d] of targets) visit(t, d);
 }
 
-export function inert(this: Gate, e: Node): Modifies<{}, boolean> {
+export function inert(this: Gate, e: Node): Effects<{}, boolean> {
   const gate: Gate = this;
   if (ts.isNumericLiteral(e) || ts.isBigIntLiteral(e) || ts.isStringLiteral(e) ||
       ts.isNoSubstitutionTemplateLiteral(e) || ts.isIdentifier(e) || ts.isArrowFunction(e) ||
@@ -534,7 +534,7 @@ export function inert(this: Gate, e: Node): Modifies<{}, boolean> {
   return false;
 }
 
-export function patternDefaults(this: Gate, node: ts.BindingName): Modifies<{}, Node[]> {
+export function patternDefaults(this: Gate, node: ts.BindingName): Effects<{}, Node[]> {
   const gate: Gate = this;
   if (ts.isIdentifier(node)) return [];
   return node.elements.flatMap((el): Node[] => ts.isOmittedExpression(el) ? []
@@ -542,7 +542,7 @@ export function patternDefaults(this: Gate, node: ts.BindingName): Modifies<{}, 
 }
 
 export function steppedPattern(this: Gate, fresh: boolean,
-    elements: { node: Node; hole: boolean; before: Node[]; after: Node[] }[]): Modifies<{ values: "any" }, void> {
+    elements: { node: Node; hole: boolean; before: Node[]; after: Node[] }[]): Effects<{ values: "any" }, void> {
   const gate: Gate = this;
   if (fresh) return;
   let last = -1;
@@ -560,7 +560,7 @@ export function steppedPattern(this: Gate, fresh: boolean,
 }
 
 export function assignedSteps(this: Gate, left: ts.ArrayLiteralExpression):
-    Modifies<{ values: "any"; spines: "grow" }, { node: Node; hole: boolean; before: Node[]; after: Node[] }[]> {
+    Effects<{ values: "any"; spines: "grow" }, { node: Node; hole: boolean; before: Node[]; after: Node[] }[]> {
   return left.elements.map((el) => {
     if (ts.isOmittedExpression(el)) return { node: el, hole: true, before: [], after: [] };
     const assigned = ts.isBinaryExpression(el) && el.operatorToken.kind === ts.SyntaxKind.EqualsToken ? el : null;
@@ -717,7 +717,7 @@ export function statements(this: Gate, list: readonly Statement[]): Stmt[] {
  * whichever comes first, and at most its own. A mention of a declaration
  * is the identifier the fragment names it by (`local`), outside types and
  * property keys. */
-export function functionPlacement(gate: Gate, live: readonly Statement[]): Modifies<{ values: "any"; spines: "grow" }, Map<FunctionDeclaration, number>> {
+export function functionPlacement(gate: Gate, live: readonly Statement[]): Effects<{ values: "any"; spines: "grow" }, Map<FunctionDeclaration, number>> {
   const placed = new Map<FunctionDeclaration, number>();
   const byName = new Map<string, FunctionDeclaration>();
   live.forEach((s, i) => {
@@ -806,7 +806,7 @@ export function functionDeclarations(this: Gate, scope: readonly Statement[], li
  * nothing, wherever it is; it binds a type name over its block, which the
  * type readers resolve as TypeScript does (SOURCE-CONTRACTS.md,
  * "Block-scoped type declarations"). */
-function typeStatement(s: Statement): Modifies<{ values: "any"; spines: "grow" }, boolean> {
+function typeStatement(s: Statement): Effects<{ values: "any"; spines: "grow" }, boolean> {
   return isTypeAlias(s) || ts.isInterfaceDeclaration(s);
 }
 
@@ -819,7 +819,7 @@ function typeStatement(s: Statement): Modifies<{ values: "any"; spines: "grow" }
  * A function literal that is a constant's whole initializer runs only after
  * the constant holds it, so its mentions of the constant are the closure's
  * self entry. A pattern's binding so mentioned is refused. */
-export function markEarly(this: Gate, live: readonly Statement[], placed: Map<FunctionDeclaration, number>): Modifies<{ values: "any"; spines: "grow" }, void> {
+export function markEarly(this: Gate, live: readonly Statement[], placed: Map<FunctionDeclaration, number>): Effects<{ values: "any"; spines: "grow" }, void> {
   const gate: Gate = this;
   const functionLike = (n: Node): boolean => ts.isFunctionLikeDeclaration(n) || ts.isClassLikeDeclaration(n);
   const declared = new Map<string, ts.VariableDeclaration>();
@@ -907,7 +907,7 @@ export function markEarly(this: Gate, live: readonly Statement[], placed: Map<Fu
 export function hoisting(this: Gate, s: Statement): Stmt[] {
   const gate: Gate = this;
   const savedHoist = gate.hoist, savedHoisted = gate.hoisted;
-  let site: { entry(): Modifies<{ values: "any"; spines: "grow" }, number>; span(): Modifies<{ values: "any"; spines: "grow" }, Span> } | null = null;
+  let site: { entry(): Effects<{ values: "any"; spines: "grow" }, number>; span(): Effects<{ values: "any"; spines: "grow" }, Span> } | null = null;
   const lazy = () => site ??= gate.sites(s);
   gate.hoist = { stmt: s, spread: gate.hoistTarget(s),
     site: { entry: () => lazy().entry(), span: () => lazy().span() } };
@@ -1014,7 +1014,7 @@ export function writtenPattern(pos: Span, letPos: Span, target: PatternAst, defa
  * binding of each name before the pattern's later defaults read it is
  * lowered. */
 export function parameterBinding(this: Gate, at: Node, scope: Node, pos: Span, target: PatternAst,
-    default_: Expr | null, hidden: string, annot: TypeTerm | null): Modifies<{ values: "any"; spines: "grow" }, Stmt[]> {
+    default_: Expr | null, hidden: string, annot: TypeTerm | null): Effects<{ values: "any"; spines: "grow" }, Stmt[]> {
   const gate: Gate = this;
   if (!writesName(gate, scope, new Set(patternNames(target))))
     return [{ k: "destructure", pos, target, default_, init: { k: "id", pos: target.pos, name: hidden } }];
@@ -1029,7 +1029,7 @@ export function parameterBinding(this: Gate, at: Node, scope: Node, pos: Span, t
 
 /** The offset of `token` at or after `from`, past whitespace and comments:
  * a punctuator or keyword of `at` the tree has no node for. */
-export function token(this: Gate, from: number, token: string, at: Node): Modifies<{ values: "any"; spines: "grow" }, number> {
+export function token(this: Gate, from: number, token: string, at: Node): Effects<{ values: "any"; spines: "grow" }, number> {
   const gate: Gate = this;
   const text = gate.file.text;
   let i = from;
@@ -1325,7 +1325,7 @@ export function protocolForOf(this: Gate, node: ts.ForOfStatement, list: ts.Vari
  * from them are expression sites (`span`); none is a source node's site.
  * With `until`, only the offsets before it are entries and starts of
  * spans. */
-export function sites(this: Gate, within: Node, until?: number): Modifies<{ values: "any"; spines: "grow" }, { entry(): Modifies<{ values: "any"; spines: "grow" }, number>; span(): Modifies<{ values: "any"; spines: "grow" }, Span> }> {
+export function sites(this: Gate, within: Node, until?: number): Effects<{ values: "any"; spines: "grow" }, { entry(): Effects<{ values: "any"; spines: "grow" }, number>; span(): Effects<{ values: "any"; spines: "grow" }, Span> }> {
   const gate: Gate = this;
   const text = gate.file.text;
   let to = within.end;
@@ -1355,8 +1355,8 @@ export function sites(this: Gate, within: Node, until?: number): Modifies<{ valu
  * declarators `%iterator = iterable[Symbol.iterator](), %next =
  * %iterator.next.bind(%iterator)`, `next` read once and called on the
  * iterator at each step (`protocolStep`). */
-export function protocolStart(this: Gate, iterable: Expr, site: { entry(): Modifies<{ values: "any"; spines: "grow" }, number>; span(): Modifies<{ values: "any"; spines: "grow" }, Span> }, tag: string, at: Node):
-    Modifies<{ values: "any"; spines: "grow" }, { bindings: BindingAst[]; iterator: string; next: string; iteratorAt: () => Modifies<{ values: "any"; spines: "grow" }, Expr> }> {
+export function protocolStart(this: Gate, iterable: Expr, site: { entry(): Effects<{ values: "any"; spines: "grow" }, number>; span(): Effects<{ values: "any"; spines: "grow" }, Span> }, tag: string, at: Node):
+    Effects<{ values: "any"; spines: "grow" }, { bindings: BindingAst[]; iterator: string; next: string; iteratorAt: () => Effects<{ values: "any"; spines: "grow" }, Expr> }> {
   const gate: Gate = this;
   const iterator = `%iterator@${tag}`, next = `%next@${tag}`;
   const symbol = gate.wellKnownIterator;
@@ -1379,8 +1379,8 @@ export function protocolStart(this: Gate, iterable: Expr, site: { entry(): Modif
 /** One step of the protocol, `%next()`, bound to `result`, and the test of
  * its `done`, which leaves by `leave`: three statements, with their
  * entries. The value is `result`'s `value`, read by the caller next. */
-export function protocolStep(this: Gate, next: string, result: string, leave: () => Modifies<{ values: "any"; spines: "grow" }, Stmt>,
-    site: { entry(): Modifies<{ values: "any"; spines: "grow" }, number>; span(): Modifies<{ values: "any"; spines: "grow" }, Span> }): Modifies<{ values: "any"; spines: "grow" }, { stmts: Stmt[]; value: () => Modifies<{ values: "any"; spines: "grow" }, Expr> }> {
+export function protocolStep(this: Gate, next: string, result: string, leave: () => Effects<{ values: "any"; spines: "grow" }, Stmt>,
+    site: { entry(): Effects<{ values: "any"; spines: "grow" }, number>; span(): Effects<{ values: "any"; spines: "grow" }, Span> }): Effects<{ values: "any"; spines: "grow" }, { stmts: Stmt[]; value: () => Effects<{ values: "any"; spines: "grow" }, Expr> }> {
   const nextAt = site.span();
   const e1 = site.entry();
   const call: Expr = { k: "apply", pos: site.span(), callee: { k: "id", pos: nextAt, name: next }, args: [] };
@@ -1546,7 +1546,7 @@ export function tryStmt(this: Gate, node: ts.TryStatement): Stmt {
 
 /** Whether a statement never completes normally: a jump, or a list or both
  * arms of an `if` that reach one. A loop may complete. */
-export function abrupt(s: Statement): Modifies<{ values: "any"; spines: "grow" }, boolean> {
+export function abrupt(s: Statement): Effects<{ values: "any"; spines: "grow" }, boolean> {
   return ts.isReturnStatement(s) || ts.isBreakStatement(s) || ts.isContinueStatement(s) ||
     ts.isThrowStatement(s) ||
     (ts.isBlock(s) && s.statements.some((t) => abrupt(t))) ||
@@ -1761,7 +1761,7 @@ export function declarator(this: Gate, list: ts.VariableDeclarationList, d: ts.V
 
 /** Refuses `list`, the statement `at` holds it, unless it is a `let` or a
  * `const` list. */
-export function lexicalList(this: Gate, list: ts.VariableDeclarationList, at: Node): Modifies<{ values: "any"; spines: "grow" }, void> {
+export function lexicalList(this: Gate, list: ts.VariableDeclarationList, at: Node): Effects<{ values: "any"; spines: "grow" }, void> {
   const gate: Gate = this;
   // `var` is function-scoped and hoisted, so it is not this binding form.
   if (!(list.flags & ts.NodeFlags.Const) && !(list.flags & ts.NodeFlags.Let))
@@ -1770,7 +1770,7 @@ export function lexicalList(this: Gate, list: ts.VariableDeclarationList, at: No
 
 /** Whether the bindings of `list`, the statement `at` holds it, are cells:
  * a `let` or `const` list (`lexicalList`). */
-export function mutableList(this: Gate, list: ts.VariableDeclarationList, at: Node): Modifies<{ values: "any"; spines: "grow" }, boolean> {
+export function mutableList(this: Gate, list: ts.VariableDeclarationList, at: Node): Effects<{ values: "any"; spines: "grow" }, boolean> {
   const gate: Gate = this;
   gate.lexicalList(list, at);
   // A `let` statement whose bindings are all initialized and nothing
@@ -1829,7 +1829,7 @@ export function declarationsOf(this: Gate, list: ts.VariableDeclarationList, ds:
     // another binding or none.
     const self = gate.local(d.name);
     // The recursive visitor preserves array spines, including calls through itself.
-    const reads = (n: Node): Modifies<{ values: "any"; spines: "grow" }, Node | undefined> => {
+    const reads = (n: Node): Effects<{ values: "any"; spines: "grow" }, Node | undefined> => {
       if (ts.isTypeNode(n)) return undefined;
       if (ts.isIdentifier(n) && gate.local(n) === self) {
         const parent = n.parent;
@@ -1904,7 +1904,7 @@ export function literalDeclaredType(e: Expression, span: Span): TypeTerm | null 
  * logical assignment, update or destructuring assignment names one. A
  * write is found by the name the fragment gives the binding (`local`), so
  * a same-named binding elsewhere in that scope keeps the list a `let`. */
-export function neverAssigned(this: Gate, list: ts.VariableDeclarationList, loopHead: boolean = false): Modifies<{ values: "any"; spines: "grow" }, boolean> {
+export function neverAssigned(this: Gate, list: ts.VariableDeclarationList, loopHead: boolean = false): Effects<{ values: "any"; spines: "grow" }, boolean> {
   const gate: Gate = this;
   const [first] = list.declarations;
   // A loop head's binding is bound by each iteration, not by an initializer.
@@ -1923,7 +1923,7 @@ export function neverAssigned(this: Gate, list: ts.VariableDeclarationList, loop
  * assignment, an update, a destructuring assignment or a `for` head's
  * target. A same-named binding declared within the scope shadows and has a
  * name of its own (`renames`). */
-function writesName(gate: Gate, scope: Node, names: Set<string>): Modifies<{ values: "any"; spines: "grow" }, boolean> {
+function writesName(gate: Gate, scope: Node, names: Set<string>): Effects<{ values: "any"; spines: "grow" }, boolean> {
   const targets = (e: Node): boolean => {
     while (ts.isParenthesizedExpression(e)) e = e.expression;
     if (ts.isIdentifier(e)) return names.has(gate.local(e));
@@ -2128,7 +2128,7 @@ export function overloadedDecl(this: Gate, node: FunctionDeclaration, overloads:
     if (o.type && ts.isTypePredicateNode(o.type))
       gate.fail(o.type, "a type predicate on an overloaded declaration is outside the fragment");
     if (gate.statedResult(o.type, o).stated)
-      gate.fail(o.type ?? o, "a statement (`Modifies`) on an overloaded declaration is outside the fragment");
+      gate.fail(o.type ?? o, "a statement (`Effects`) on an overloaded declaration is outside the fragment");
   }
   const out: FunctionAst[] = [];
   for (const o of overloads) out.push(gate.functionDecl(node, o));
@@ -2232,7 +2232,7 @@ export function functionDecl(this: Gate, node: FunctionDeclaration, signature: F
   try {
     gate.asyncBody = isAsync;
     if (typeParams.some(p => p.resolution) && gate.statedResult(node.type, node).stated)
-      gate.fail(node.type ?? node, "`Modifies` on a resolution-qualified declaration is outside the fragment: such a unit claims no footprint");
+      gate.fail(node.type ?? node, "`Effects` on a resolution-qualified declaration is outside the fragment: such a unit claims no footprint");
     const polyCallbacks: PolyCallbackAst[] = [];
     if (effectParams.length > 0) {
       if (isAsync) gate.fail(node, "bounded effect variables on an async function are outside the fragment");
@@ -2476,7 +2476,7 @@ export function functionConstDecl(
     )
       gate.fail(
         fn.type ?? fn,
-        "`Modifies` on a resolution-qualified declaration is outside the fragment: such a unit claims no footprint",
+        "`Effects` on a resolution-qualified declaration is outside the fragment: such a unit claims no footprint",
       );
     const { retType, guard, stated, parameterTypes } = gate.headerTypes(
       (): FunctionHeader => {
@@ -2596,7 +2596,7 @@ export function functionConstDecl(
  * clause through this one elaboration. The refusal's message where it is
  * refused. */
 export function precondition(gate: Gate, clauses: readonly string[],
-    parameters: readonly { name: string; type: TypeTerm | undefined }[], receiver: boolean): Modifies<{ values: "any"; spines: "grow" }, IndexFact[] | string> {
+    parameters: readonly { name: string; type: TypeTerm | undefined }[], receiver: boolean): Effects<{ values: "any"; spines: "grow" }, IndexFact[] | string> {
   return elaboratePreconditionWithRecords(gate.namedRecords(), clauses, parameters, receiver);
 }
 
@@ -2606,7 +2606,7 @@ export function precondition(gate: Gate, clauses: readonly string[],
  * "Two-state postconditions"). Preconditions supply integrality only. */
 export function postcondition(gate: Gate, clauses: readonly string[], requires: readonly string[],
     parameters: readonly { name: string; type: TypeTerm | undefined; kept: boolean }[],
-    receiver: boolean, result: TypeTerm | undefined): Modifies<{ values: "any"; spines: "grow" }, IndexFact[] | string> {
+    receiver: boolean, result: TypeTerm | undefined): Effects<{ values: "any"; spines: "grow" }, IndexFact[] | string> {
   for (const p of parameters) if (p.name === "result") return "a postcondition (`@ensures`) reserves the name result";
   const roots: string[] = [];
   for (const clause of clauses) roots.push(...clauseCurrentRoots(clause));
@@ -2689,7 +2689,7 @@ function loopInvariant(gate: Gate, loop: ts.Statement): LoopInvariant | null {
  * tags a guard excludes of it (`withoutTags`), an optional field read where
  * `undefined` is excluded of it or, at the path's end, where `optionalLast`
  * (ARITHMETIC.md, "Guarded clauses"). */
-function clauseParameter(gate: Gate, name: string, position: number, type: TypeTerm | undefined): Modifies<{ values: "any"; spines: "grow" }, ClauseParameter> {
+function clauseParameter(gate: Gate, name: string, position: number, type: TypeTerm | undefined): Effects<{ values: "any"; spines: "grow" }, ClauseParameter> {
   return clauseParameterWithRecords(gate.namedRecords(), name, position, type);
 }
 
@@ -2703,8 +2703,8 @@ function clauseParameter(gate: Gate, name: string, position: number, type: TypeT
  * result; none of a type `undefined` stands for. The refusal's message where
  * a clause is refused. */
 export function typeInvariants(gate: Gate, params: readonly { type: TypeTerm | undefined; kept: boolean }[],
-    receiver: boolean, result: TypeTerm | undefined): Modifies<{ values: "any"; spines: "grow" }, { pre: IndexFact[]; ensures: IndexFact[] } | string> {
-  const facts = (type: TypeTerm | undefined, position: number): Modifies<{ values: "any"; spines: "grow" }, IndexFact[] | string> => {
+    receiver: boolean, result: TypeTerm | undefined): Effects<{ values: "any"; spines: "grow" }, { pre: IndexFact[]; ensures: IndexFact[] } | string> {
+  const facts = (type: TypeTerm | undefined, position: number): Effects<{ values: "any"; spines: "grow" }, IndexFact[] | string> => {
     const named = type === undefined ? [] : invariantsNamed(gate, type);
     if (typeof named === "string") return named;
     const out: IndexFact[] = [];
@@ -2754,10 +2754,10 @@ type NamedInvariant = { declaration: DeclarationIdentity; clauses: readonly stri
  * part's of an intersection; those every arm of a union names. A generic
  * record or interface reference and every other type name none. The refusal's
  * message where a named declaration's representation is no record type. */
-function invariantsNamed(gate: Gate, t: TypeTerm, depth: number = 0): Modifies<{ values: "any"; spines: "grow" }, NamedInvariant[] | string> {
+function invariantsNamed(gate: Gate, t: TypeTerm, depth: number = 0): Effects<{ values: "any"; spines: "grow" }, NamedInvariant[] | string> {
   const records = gate.namedRecords();
   if (records === null || depth > 16) return [];
-  const all = (parts: readonly TypeTerm[]): Modifies<{ values: "any"; spines: "grow" }, NamedInvariant[][] | string> => {
+  const all = (parts: readonly TypeTerm[]): Effects<{ values: "any"; spines: "grow" }, NamedInvariant[][] | string> => {
     const out: NamedInvariant[][] = [];
     for (const p of parts) {
       const named = invariantsNamed(gate, p, depth + 1);
@@ -2766,7 +2766,7 @@ function invariantsNamed(gate: Gate, t: TypeTerm, depth: number = 0): Modifies<{
     }
     return out;
   };
-  const distinct = (named: readonly NamedInvariant[]): Modifies<{ values: "any"; spines: "grow" }, NamedInvariant[]> => {
+  const distinct = (named: readonly NamedInvariant[]): Effects<{ values: "any"; spines: "grow" }, NamedInvariant[]> => {
     const seen = new Set<string>();
     const out: NamedInvariant[] = [];
     for (const n of named) {
@@ -2807,7 +2807,7 @@ function invariantsNamed(gate: Gate, t: TypeTerm, depth: number = 0): Modifies<{
     return meaning === null || meaning === "record" ? [] : invariantsNamed(gate, meaning, depth + 1);
   }
   const target = t.reference.target;
-  const reference = (id: DeclarationIdentity): Modifies<{}, TypeTerm> =>
+  const reference = (id: DeclarationIdentity): Effects<{}, TypeTerm> =>
     ({ k: "reference", reference: { name: id.name, span: t.span, arguments: [], target: id }, args: [], span: t.span });
   const own: NamedInvariant[] = [];
   const stated = gate.invariants.get(definitionKey(target));
@@ -2833,7 +2833,7 @@ function invariantsNamed(gate: Gate, t: TypeTerm, depth: number = 0): Modifies<{
  * each of whose parts is a record type literal or a reference without
  * arguments to such a declaration; a value of the intersection has the fields
  * of every part, a path reading a field one part states (`fieldType`). */
-function representable(gate: Gate, id: DeclarationIdentity, depth: number = 0): Modifies<{ values: "any"; spines: "grow" }, boolean> {
+function representable(gate: Gate, id: DeclarationIdentity, depth: number = 0): Effects<{ values: "any"; spines: "grow" }, boolean> {
   const records = gate.namedRecords();
   if (records === null || depth > 16) return false;
   if (records.record(id)) return true;

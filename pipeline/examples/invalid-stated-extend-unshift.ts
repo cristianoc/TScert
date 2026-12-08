@@ -2,7 +2,7 @@
 // `spines: "extend"`: every old element moves to the next index (run under
 // Node: `const xs = [{ n: 1 }]; const a = xs[0]; front(xs); xs[0] === a` is
 // `false`).
-function front(xs: { n: number }[]): Modifies<{ values: "any"; spines: "extend" }, void> {
+function front(xs: { n: number }[]): Effects<{ values: "any"; spines: "extend" }, void> {
   xs.unshift({ n: 0 });
 }
 

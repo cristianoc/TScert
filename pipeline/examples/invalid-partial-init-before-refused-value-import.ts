@@ -3,6 +3,6 @@
 // is not certified and its `Modifies` footprint is not trusted by an importer.
 import { beforeNames } from "@fixture/partial-init-const";
 
-export function names(): Modifies<{ values: "any"; spines: "grow" }, string[]> {
+export function names(): Effects<{ values: "any"; spines: "grow" }, string[]> {
   return beforeNames();
 }

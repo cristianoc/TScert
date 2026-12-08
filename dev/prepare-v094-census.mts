@@ -35,7 +35,7 @@ try {
         const footprint = node.typeArguments?.[0];
         if (node.typeArguments?.length !== 2 || !footprint || !ts.isTypeLiteralNode(footprint))
           throw Error(`${name}: unexpected Within annotation at ${node.pos}`);
-        edit(node.typeName, "Modifies");
+        edit(node.typeName, "Effects");
         const seen = new Set<string>();
         for (const member of footprint.members) {
           if (!ts.isPropertySignatureDeclaration(member) || !ts.isIdentifier(member.name) ||
@@ -65,7 +65,7 @@ try {
   const old = header.indexOf("// A signature's result `Within<F, T>`");
   if (old < 0 || !header.endsWith("type Within<F extends Footprint, T> = T;\n"))
     throw Error("unexpected v0.94 effect declarations");
-  writeFileSync(declaration, header.slice(0, old) + "type Modifies<P, T> = T;\n");
+  writeFileSync(declaration, header.slice(0, old) + "type Effects<P, T> = T;\n");
 } finally {
   close();
 }

@@ -10,6 +10,6 @@
 // This body does not grow the receiver: `push` of one item returns the old
 // length and leaves the receiver as it was (run under Node).
 /** @ensures this.length === old(this.length) + items.length */
-export function push<T>(this: T[], ...items: T[]): Modifies<{ "this[*]": "extend" }, number> {
+export function push<T>(this: T[], ...items: T[]): Effects<{ "this[*]": "extend" }, number> {
   return this.length;
 }

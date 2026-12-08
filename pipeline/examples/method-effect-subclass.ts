@@ -3,13 +3,13 @@
 // statement, and a `map` callback calling the base's method on either is
 // within the empty footprint.
 export class Base {
-  size(n: number): Modifies<{}, number> {
+  size(n: number): Effects<{}, number> {
     return n;
   }
 }
 
 export class Twice extends Base {
-  size(n: number): Modifies<{}, number> {
+  size(n: number): Effects<{}, number> {
     return n * 2;
   }
 }

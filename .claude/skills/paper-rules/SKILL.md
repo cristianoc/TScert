@@ -7,7 +7,7 @@ description: Continue the effect-language work - the paper "An effect language f
 
 This skill is the context a new chat needs. Read it, then the row
 "Pretext's walkers across their visitors" of [WORK.md](../../../WORK.md#status),
-then [the prototype's README](../../../dev/paper-rules/README.md).
+then [docs/ANNOTATIONS.md](../../../docs/ANNOTATIONS.md).
 
 ## The goal
 
@@ -18,7 +18,7 @@ bounded effect variable, without the runtime guards (`?? missing()`) Pretext
 carries today:
 
 ```ts
-type Visitor<E extends Footprint> = (width: number) => Modifies<E, void>
+type Visitor<E extends Footprint> = (width: number) => Effects<E, void>
 walkLines<E extends AtMost<{ "prepared.**": "keep"; else: "any" }>>(prepared, onLine: Visitor<E>)
 walkLines<{ "lines[*]": "extend" }>(p, w => { lines.push(w) })   // accepted
 walkLines<{ "lines[*]": "extend" }>(p, w => p.widths.push(0))    // refused
@@ -34,10 +34,9 @@ walkLines<{ "lines[*]": "extend" }>(p, w => p.widths.push(0))    // refused
 - **The rules in Lean**: `lean/Verification/Paper/EffectLanguage/Rules.lean`
   (propositions over a semantics interface) and `Model.lean` (an idealised
   model over the verifier's heaps that proves them).
-- **The mode's design and the prototype**:
-  [docs/drafts/paper-rules-mode.md](../../../docs/drafts/paper-rules-mode.md),
-  [dev/paper-rules/README.md](../../../dev/paper-rules/README.md).
-- **The Pretext copy and its verdicts**: `dev/paper-rules/pretext/`.
+- **The mode's design**:
+  [docs/drafts/paper-rules-mode.md](../../../docs/drafts/paper-rules-mode.md).
+- **The Pretext copy and its verdicts**: `tests/pretext/`.
 - **Branch**: work lands on `main` via pull requests.
 - **Issues for unsafe assumes**: each `paperAssume` names its tracking issue;
   the live list of open assumes lives in the [WORK.md](../../../WORK.md#status)

@@ -9,7 +9,7 @@
  * @requires safeInteger(count) && 0 <= count
  * @ensures result.length === count
  */
-function zeros(count: number): Modifies<{}, Fresh<Dense<number[]>>> {
+function zeros(count: number): Effects<{}, Fresh<Dense<number[]>>> {
   const out: Dense<number[]> = [];
   /** @invariant safeInteger(count) && safeInteger(i) && 0 <= i && i <= count && out.length === i */
   for (let i = 0; i < count; i++) out.push(0);
@@ -25,7 +25,7 @@ function emptyExtras(
   advances: (number[] | null)[],
   base: number,
   count: number,
-): Modifies<{}, Fresh<Dense<(number[] | null)[]>>> {
+): Effects<{}, Fresh<Dense<(number[] | null)[]>>> {
   const out: Dense<(number[] | null)[]> = [];
   const nil: number[] | null = null;
   let i = 0;

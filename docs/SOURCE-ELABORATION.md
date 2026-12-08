@@ -3336,7 +3336,7 @@ parameters, completion and strictness are the same (`sameCodeOverloads`;
 generic and a plain declaration; `invalid-overloaded-function` refuses an
 overload the code does not meet, which TypeScript checks at the
 implementation's signature alone (a `TypeError` under Node). A statement
-(`Modifies`) on an overload, a type predicate, an async implementation, and
+(`Effects`) on an overload, a type predicate, an async implementation, and
 an overload stating other type parameters (`overloaded-function-renamed`)
 are refused.
 
@@ -3790,7 +3790,7 @@ write: the lowering of its declaration, with the effect that declaration
 states, or, for a fresh literal's field no contextual type fixes, the
 storage contract inferred from its initialiser, which keeps a certified
 signature's effect and widens a literal's type. An annotation states the
-effect its [statement](#stated-effects) states, `Modifies<P, T>`, and none
+effect its [statement](#stated-effects) states, `Effects<P, T>`, and none
 without one, `typeof f` of a function declaration included, which names
 `f`'s declared signature. With
 $`\epsilon`$ the contract's effect,
@@ -3831,7 +3831,7 @@ The body-effect checker recognizes a subset of programs satisfying the
 semantic contract. An unrecognized body therefore represents an inference or
 checking limit, not a restriction on the meaning of heap preservation.
 
-A callback parameter may state its result as `Modifies<P, T>` too:
+A callback parameter may state its result as `Effects<P, T>` too:
 `bounds-callback-footprint` states a visitor within
 `{value: any, spine: keep}`, so its caller retains array-length bounds, and
 an analyzed callback writing a captured counter meets the contract.
@@ -4113,7 +4113,7 @@ at the empty footprint (`--force-proposals results`) is refused for
 ### Stated effects
 
 A written signature's result annotation may state the signature's effect:
-`Modifies<P, T>`, with `Modifies` the verifier's declaration in
+`Effects<P, T>`, with `Effects` the verifier's declaration in
 [`tools/resolvable.d.ts`](../tools/resolvable.d.ts), which TypeScript reads
 as `T`. A reference is a statement where TypeScript binds its name to that
 declaration, never by its spelling: an alias of the repository's file, or of
@@ -4127,7 +4127,7 @@ type literal written in place. A type parameter $`E`$, a binder of an
 enclosing signature or a parameter of the declaration the statement is
 written in, states the frame changing every location, values and spines at
 `any`, with no region and no guarantee on a throw: a caller assumes no
-more of a callee of type $`(\vec x:\vec A)\Rightarrow\mathtt{Modifies}\langle E,T\rangle`$
+more of a callee of type $`(\vec x:\vec A)\Rightarrow\mathtt{Effects}\langle E,T\rangle`$
 than of one without a statement, and every body is within it, so the
 reading is sound at every instance of $`E`$. A declaration's parameter at
 a frame is read so, and an application of the declaration admits there
@@ -4153,21 +4153,21 @@ map) is refused: the regions it names are proved in the model
 the source. A result `Fresh<T>`, `T` an array type, states that a normal
 return's value holds an array spine the call allocated, at or above the
 length of the heap the call starts in; it stands alone or as
-`Modifies<P, Fresh<T>>`, and is refused anywhere else, a guard's promise
+`Effects<P, Fresh<T>>`, and is refused anywhere else, a guard's promise
 included. With $`\epsilon(P)`$ the effect of the closed footprint
-$`\{v,s\}`$ of the class keys (`top` without `Modifies`), the flag and the
+$`\{v,s\}`$ of the class keys (`top` without `Effects`), the flag and the
 fresh result, no promise and no receiver-spine exception,
 
 ```math
 \frac{⟦\vec A⟧=\vec Q\qquad ⟦T⟧=B\qquad P=\{\mathsf{values}{:}\,v,\ \mathsf{spines}{:}\,s[,\ \mathsf{onThrow}]\}\qquad \{v,s\}\neq\{\mathsf{any},\mathsf{any}\}\ \text{or a fresh result}}
-     {⟦(\vec x:\vec A)\Rightarrow\mathtt{Modifies}\langle P,T\rangle⟧=\mathcal F_{\epsilon(P)}(R,\vec Q,B)}\ \textsf{stated-effect}
+     {⟦(\vec x:\vec A)\Rightarrow\mathtt{Effects}\langle P,T\rangle⟧=\mathcal F_{\epsilon(P)}(R,\vec Q,B)}\ \textsf{stated-effect}
 \qquad
 \frac{⟦\vec A⟧=\vec Q\qquad ⟦T⟧=B\qquad E\ \text{a type parameter in scope}}
-     {⟦(\vec x:\vec A)\Rightarrow\mathtt{Modifies}\langle E,T\rangle⟧=\mathcal F_{\epsilon(\{\mathsf{any},\mathsf{any}\})}(R,\vec Q,B)}\ \textsf{stated-variable}
+     {⟦(\vec x:\vec A)\Rightarrow\mathtt{Effects}\langle E,T\rangle⟧=\mathcal F_{\epsilon(\{\mathsf{any},\mathsf{any}\})}(R,\vec Q,B)}\ \textsf{stated-variable}
 ```
 
 A type guard or an assertion function states it at its promise's type,
-`x is Modifies<P, T>` (`asserts x is Modifies<P, T>`), which TypeScript reads as
+`x is Effects<P, T>` (`asserts x is Effects<P, T>`), which TypeScript reads as
 `x is T`: $`\epsilon(P)`$ is the effect of both signatures of a declared
 guard, the plain one and the promise signature, which run the same code
 (`stated-guard-value-import`, the imported one read at its entry;
@@ -4182,8 +4182,8 @@ method or call signature. Every reader of a signature, the declaration
 reader for a declaration a type reaches and the gate for a definition it
 lowers, reads it through one function (`statedResult` in
 `tools/type-term.mts`), so `typeof f` reads `f`'s statement too. Refused,
-each where it is read ([fragment boundary](SOURCE-FRAGMENT.md)): `Modifies`
-anywhere else, a reference the declaration reader resolves to `Modifies`
+each where it is read ([fragment boundary](SOURCE-FRAGMENT.md)): `Effects`
+anywhere else, a reference the declaration reader resolves to `Effects`
 outside a signature's result included; a frame other than a type parameter
 in scope or a type literal written in place; a key other than `values`, `spines` and `onThrow`, `value` and
 `store` among them (a module cell's key is `"cell(b)"`); both class keys at
@@ -4260,7 +4260,7 @@ value passed where a stated member is expected by subtyping
 (`invalid-method-effect-lookalike`), an input by `EnvOk`.
 
 **Spine regions.** A function declaration's statement
-`Modifies<{ values: v; spines: s; "R₁[*]": "any"; …; "Rₖ[*]": "any" }, T>`,
+`Effects<{ values: v; spines: s; "R₁[*]": "any"; …; "Rₖ[*]": "any" }, T>`,
 each $`R_i`$ a parameter $`x_i`$ or a field read from it, $`x_i.f_i`$,
 states that a normal return, and a throw where it writes `onThrow`, leaves
 every location of the entry heap but the spines the regions select at

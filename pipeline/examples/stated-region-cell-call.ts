@@ -8,11 +8,11 @@
 // form, `stated-slot-collect`, verifies.
 type Runs = { /** @stable */ readonly open: number[] };
 
-function note(runs: Runs, n: number): Modifies<{ values: "any"; "runs.open[*]": "any" }, void> {
+function note(runs: Runs, n: number): Effects<{ values: "any"; "runs.open[*]": "any" }, void> {
   runs.open.push(n);
 }
 
-export function longer(runs: Runs, xs: string[]): Modifies<{ values: "any"; "runs.open[*]": "any" }, string[] | null> {
+export function longer(runs: Runs, xs: string[]): Effects<{ values: "any"; "runs.open[*]": "any" }, string[] | null> {
   let acc: string[] | null = null;
   const take = (): string[] | null => {
     const out = acc;

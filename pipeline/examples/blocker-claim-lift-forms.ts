@@ -31,7 +31,7 @@ interface Table {
 const shown = (
   table: Table,
   row: JsonValue | undefined,
-): Modifies<{ values: "any"; spines: "grow" }, Shown> => {
+): Effects<{ values: "any"; spines: "grow" }, Shown> => {
   const key = row === undefined ? "undefined" : JSON.stringify(row);
   const held = table.lifted.get(key);
   if (held !== undefined) return held;
@@ -39,7 +39,7 @@ const shown = (
   let atoms: JsonValue[] = [typeof row];
   if (name !== undefined) {
     const named: string = name;
-    const later = (): Modifies<
+    const later = (): Effects<
       { values: "any"; spines: "grow" },
       JsonValue[]
     > => [named];
@@ -56,7 +56,7 @@ export function liftAll(
 ): JsonValue {
   const later = (
     row: JsonValue,
-  ): Modifies<{ values: "any"; spines: "grow" }, Shown> => shown(table, row);
+  ): Effects<{ values: "any"; spines: "grow" }, Shown> => shown(table, row);
   const cells = [shown(table, first), ...rest.map(later)];
   const [only] = cells;
   if (only === undefined || cells.length !== 1) return cells;

@@ -1,4 +1,4 @@
-// Imported `export const` arrow functions (stated `Modifies<{}>` and
+// Imported `export const` arrow functions (stated `Effects<{}>` and
 // unannotated preserving), even from a module whose top-level initialization
 // is left out, are certified and read at their proved preserving footprints,
 // so `map` callbacks calling them produce dense arrays (array-prototype.mts#init).

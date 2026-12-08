@@ -7,11 +7,11 @@
 // returns `NaN`.
 type Runs = { /** @stable */ readonly open: number[] };
 
-function take(runs: Runs): Modifies<{ values: "any"; "runs.open[*]": "any" }, void> {
+function take(runs: Runs): Effects<{ values: "any"; "runs.open[*]": "any" }, void> {
   runs.open.pop();
 }
 
-function scan(runs: Runs, other: number[]): Modifies<{ values: "any"; "runs.open[*]": "any" }, void> {
+function scan(runs: Runs, other: number[]): Effects<{ values: "any"; "runs.open[*]": "any" }, void> {
   take({ open: other });
 }
 

@@ -9,7 +9,7 @@ export type Cursor = { i: number };
 export function lyingNormalize(
   xs: number[],
   c: Cursor,
-): Modifies<{ "c.*": "scalar" }, boolean> {
+): Effects<{ "c.*": "scalar" }, boolean> {
   c.i = xs.length;
   return true;
 }
@@ -19,7 +19,7 @@ export function lyingNormalize(
 export function escapingNormalize(
   xs: number[],
   c: Cursor,
-): Modifies<{ "c.*": "scalar" }, boolean> {
+): Effects<{ "c.*": "scalar" }, boolean> {
   xs.pop();
   c.i = 0;
   return true;

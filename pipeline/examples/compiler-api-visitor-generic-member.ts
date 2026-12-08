@@ -9,7 +9,7 @@ import type { Node, Statement } from "typescript/unstable/ast";
 
 export function hoistedAt(
   list: readonly Statement[],
-): Modifies<{ values: "any"; spines: "grow" }, Node | undefined> {
+): Effects<{ values: "any"; spines: "grow" }, Node | undefined> {
   const hoisted = (n: Node): Node | undefined => {
     if (
       ts.isFunctionDeclaration(n) ||

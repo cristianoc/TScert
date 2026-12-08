@@ -486,7 +486,7 @@ independence of a conjunction's second exit and the stability of a rest
 allocation are checked where a decision reads them
 ([the design](drafts/effects-of-commands.md#the-serialized-effect)).
 
-A declaration's statement (`Modifies<P, T>`, `Fresh<T>`, the Fragment's
+A declaration's statement (`Effects<P, T>`, `Fresh<T>`, the Fragment's
 `stated`) is its exits in the same form, and so are the claims document's
 proposed exits of a function (`exits`) and of the function it returns
 (`resultExits`), and a module interface's established ones.

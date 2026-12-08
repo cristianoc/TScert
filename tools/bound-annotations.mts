@@ -72,7 +72,7 @@ import { indexFactText, linearTermText } from "./type-graph.mts";
 export type PathType = "array" | "view" | "string" | "int" | "other" | null;
 /** The tags a clause's guards exclude of a path's prefix of `depth` fields,
  * where the clause holds past them. */
-export type Excluded = (depth: number) => Modifies<{ values: "any"; spines: "grow" }, readonly GuardTag[]>;
+export type Excluded = (depth: number) => Effects<{ values: "any"; spines: "grow" }, readonly GuardTag[]>;
 /** A parameter a clause may name: its name, its call position, and the type
  * a path of fields read from it has (`at`, the parameter's own at `[]`), each
  * prefix's type without the tags `excluded` names, an optional field read
@@ -81,21 +81,21 @@ export type Excluded = (depth: number) => Modifies<{ values: "any"; spines: "gro
 /** A name a clause reads: its position, and, where the clause may read it in
  * the entry state (`old(…)`), the entry's position holding it. */
 export type ClauseParameter = { name: string; position: number; entry?: number;
-  at: (path: readonly string[], excluded?: Excluded, optionalLast?: boolean) => Modifies<{ values: "any"; spines: "grow" }, PathType> };
+  at: (path: readonly string[], excluded?: Excluded, optionalLast?: boolean) => Effects<{ values: "any"; spines: "grow" }, PathType> };
 
 /** The text of each `@requires` tag of the last JSDoc comment (`/** … *\/`)
  * in a declaration's leading trivia, with each line's leading `*` removed. */
-export function requiresTags(trivia: string): Modifies<{ values: "any"; spines: "grow" }, string[]> {
+export function requiresTags(trivia: string): Effects<{ values: "any"; spines: "grow" }, string[]> {
   return tagsOf(trivia, "requires");
 }
 
 /** The normal-return clauses of a function declaration. */
-export function ensuresTags(trivia: string): Modifies<{ values: "any"; spines: "grow" }, string[]> {
+export function ensuresTags(trivia: string): Effects<{ values: "any"; spines: "grow" }, string[]> {
   return tagsOf(trivia, "ensures");
 }
 
 /** The `@callbackRequires` clauses of a function declaration. */
-export function callbackRequiresTags(trivia: string): Modifies<{ values: "any"; spines: "grow" }, string[]> {
+export function callbackRequiresTags(trivia: string): Effects<{ values: "any"; spines: "grow" }, string[]> {
   return tagsOf(trivia, "callbackRequires");
 }
 
@@ -109,7 +109,7 @@ export type ParsedCallbackRequiresTag = {
 /** Mechanically parse a `@callbackRequires` tag body `cb: (a1, ..., aK) => clause`. */
 export function parseCallbackRequiresTag(
   text: string,
-): Modifies<{ values: "any"; spines: "grow" }, ParsedCallbackRequiresTag | string> {
+): Effects<{ values: "any"; spines: "grow" }, ParsedCallbackRequiresTag | string> {
   const m = /^([A-Za-z_$][\w$]*)\s*:\s*\(([^)]*)\)\s*=>\s*([\s\S]+)$/.exec(text.trim());
   if (m === null) return `@callbackRequires must have the form "cb: (a1, ..., aK) => clause", got "${text}"`;
   const cbName = m[1] ?? "";
@@ -135,7 +135,7 @@ export function parseCallbackRequiresTag(
 
 /** The leading JSDoc of a function literal or its binding statement.
  * A statement's clauses apply to each function literal it binds. */
-export function closureRequiresTags(node: ts.Node): Modifies<{ values: "any"; spines: "grow" }, string[]> {
+export function closureRequiresTags(node: ts.Node): Effects<{ values: "any"; spines: "grow" }, string[]> {
   const file = node.getSourceFile();
   const own = requiresTags(file.text.slice(node.pos, node.getStart(file)));
   let owner = node;
@@ -151,7 +151,7 @@ export function closureRequiresTags(node: ts.Node): Modifies<{ values: "any"; sp
  * type alias declaration (when the function type is the alias's body), or its
  * enclosing parameter declaration (when the function type is the parameter's
  * type annotation). */
-export function functionTypeRequiresTags(node: ts.FunctionTypeNode): Modifies<{ values: "any"; spines: "grow" }, string[]> {
+export function functionTypeRequiresTags(node: ts.FunctionTypeNode): Effects<{ values: "any"; spines: "grow" }, string[]> {
   const file = node.getSourceFile();
   const own = requiresTags(file.text.slice(node.pos, node.getStart(file)));
   let owner: ts.Node = node;
@@ -165,13 +165,13 @@ export function functionTypeRequiresTags(node: ts.FunctionTypeNode): Modifies<{ 
 }
 
 /** The text of each `@invariant` tag in the last leading JSDoc comment. */
-export function invariantTags(trivia: string): Modifies<{ values: "any"; spines: "grow" }, string[]> {
+export function invariantTags(trivia: string): Effects<{ values: "any"; spines: "grow" }, string[]> {
   return tagsOf(trivia, "invariant");
 }
 
 /** The text of each `@representation` tag of the last JSDoc comment in a
  * type declaration's leading trivia, alike. */
-export function representationTags(trivia: string): Modifies<{ values: "any"; spines: "grow" }, string[]> {
+export function representationTags(trivia: string): Effects<{ values: "any"; spines: "grow" }, string[]> {
   return tagsOf(trivia, "representation");
 }
 
@@ -180,13 +180,13 @@ export function representationTags(trivia: string): Modifies<{ values: "any"; sp
  * slot holds the call's actual, `undefined` where the call passes none; the
  * default replaces it in the body, after the entry (ARITHMETIC.md,
  * "Preconditions"). */
-export function clauseParameterName(p: ts.ParameterDeclaration): Modifies<{ values: "any"; spines: "grow" }, boolean> {
+export function clauseParameterName(p: ts.ParameterDeclaration): Effects<{ values: "any"; spines: "grow" }, boolean> {
   return !p.dotDotDotToken && ts.isIdentifier(p.name);
 }
 
 /** Whether a parameter is a plain required name: no rest, default or `?`,
  * and no pattern. Its input slot holds the call's actual at its position. */
-export function plainParameter(p: ts.ParameterDeclaration): Modifies<{ values: "any"; spines: "grow" }, boolean> {
+export function plainParameter(p: ts.ParameterDeclaration): Effects<{ values: "any"; spines: "grow" }, boolean> {
   return !p.dotDotDotToken && !p.initializer && !p.questionToken && ts.isIdentifier(p.name);
 }
 
@@ -196,7 +196,7 @@ export function plainParameter(p: ts.ParameterDeclaration): Modifies<{ values: "
  * a same-named binding of a nested scope's included. The parameter's input
  * slot then holds the call's actual at every return (ARITHMETIC.md,
  * "Type invariants"). */
-export function parameterKept(p: ts.ParameterDeclaration, body: ts.Node | undefined): Modifies<{ values: "any"; spines: "grow" }, boolean> {
+export function parameterKept(p: ts.ParameterDeclaration, body: ts.Node | undefined): Effects<{ values: "any"; spines: "grow" }, boolean> {
   if (!ts.isIdentifier(p.name)) return false;
   if (body === undefined) return true;
   const name = p.name.text;
@@ -243,13 +243,13 @@ export type AnnotationTag = (typeof annotationTags)[number];
 
 /** Whether the last JSDoc comment in a leading trivia states the tag `name`,
  * a tag carrying no clause. */
-export function statesTag(trivia: string, name: AnnotationTag): Modifies<{ values: "any"; spines: "grow" }, boolean> {
+export function statesTag(trivia: string, name: AnnotationTag): Effects<{ values: "any"; spines: "grow" }, boolean> {
   const open = trivia.lastIndexOf("/**");
   const close = open < 0 ? -1 : trivia.indexOf("*/", open + 3);
   return close >= 0 && new RegExp(`(^|[\\s*])@${name}\\b`).test(trivia.slice(open + 3, close));
 }
 
-function tagsOf(trivia: string, name: AnnotationTag): Modifies<{ values: "any"; spines: "grow" }, string[]> {
+function tagsOf(trivia: string, name: AnnotationTag): Effects<{ values: "any"; spines: "grow" }, string[]> {
   const open = trivia.lastIndexOf("/**");
   if (open < 0) return [];
   const close = trivia.indexOf("*/", open + 3);
@@ -270,7 +270,7 @@ function tagsOf(trivia: string, name: AnnotationTag): Modifies<{ values: "any"; 
 
 type Token = { k: "num"; v: number } | { k: "name"; v: string } | { k: "op"; v: string };
 
-function tokens(text: string): Modifies<{ values: "any"; spines: "grow" }, Token[] | string> {
+function tokens(text: string): Effects<{ values: "any"; spines: "grow" }, Token[] | string> {
   const out: Token[] = [];
   let i = 0;
   while (i < text.length) {
@@ -312,24 +312,24 @@ type Guard = { path: string; tag: GuardTag };
 type Clause = { guards: Guard[]; atoms: Atom[] };
 
 function parseClause(ts: Token[], indexExprs: Map<string, Linear> = new Map()):
-    Modifies<{ values: "any"; spines: "grow" }, { clauses: Clause[]; error?: never } | { error: string; clauses?: never }> {
+    Effects<{ values: "any"; spines: "grow" }, { clauses: Clause[]; error?: never } | { error: string; clauses?: never }> {
   let at: number = 0;
   let error: string | null = null;
-  const getError = (): Modifies<{}, string | null> => error;
-  const fail = (msg: string): Modifies<{ values: "any"; spines: "grow" }, null> => {
+  const getError = (): Effects<{}, string | null> => error;
+  const fail = (msg: string): Effects<{ values: "any"; spines: "grow" }, null> => {
     if (error === null) error = msg;
     return null;
   };
-  const peek = (): Modifies<{}, Token | undefined> => ts[at];
-  const take = (): Modifies<{ values: "any"; spines: "grow" }, Token | undefined> => ts[at++];
-  const isOp = (v: string): Modifies<{}, boolean> => { const t = peek(); return t !== undefined && t.k === "op" && t.v === v; };
-  const expect = (v: string): Modifies<{ values: "any"; spines: "grow" }, boolean> => {
+  const peek = (): Effects<{}, Token | undefined> => ts[at];
+  const take = (): Effects<{ values: "any"; spines: "grow" }, Token | undefined> => ts[at++];
+  const isOp = (v: string): Effects<{}, boolean> => { const t = peek(); return t !== undefined && t.k === "op" && t.v === v; };
+  const expect = (v: string): Effects<{ values: "any"; spines: "grow" }, boolean> => {
     if (!isOp(v)) { fail(`the clause expects ${v}`); return false; }
     at++;
     return true;
   };
-  const done = (): Modifies<{}, boolean> => at === ts.length;
-  const isGroupedDisjunction = (): Modifies<{}, boolean> => {
+  const done = (): Effects<{}, boolean> => at === ts.length;
+  const isGroupedDisjunction = (): Effects<{}, boolean> => {
     if (!isOp("(")) return false;
     let depth = 0;
     for (let i = at; i < ts.length; i++) {
@@ -345,7 +345,7 @@ function parseClause(ts: Token[], indexExprs: Map<string, Linear> = new Map()):
     return false;
   };
   /** A path: a parameter and the field names read from it, `.`-separated. */
-  const variable = (): Modifies<{ values: "any"; spines: "grow" }, string | null> => {
+  const variable = (): Effects<{ values: "any"; spines: "grow" }, string | null> => {
     const x = take();
     if (!x || x.k !== "name") return fail("a product is an integer literal times a parameter's path");
     const names = [x.v];
@@ -359,7 +359,7 @@ function parseClause(ts: Token[], indexExprs: Map<string, Linear> = new Map()):
   };
   /** A prefix clause's base term: a path, or `old(p)`, the path read in the
    * entry state. */
-  const stop = (): Modifies<{ values: "any"; spines: "grow" }, string | null> => {
+  const stop = (): Effects<{ values: "any"; spines: "grow" }, string | null> => {
     const t = peek();
     if (t?.k === "name" && t.v === "old" && ts[at + 1]?.k === "op" && ts[at + 1]?.v === "(") {
       at += 2;
@@ -371,7 +371,7 @@ function parseClause(ts: Token[], indexExprs: Map<string, Linear> = new Map()):
   };
   /** An affine interval bound: an integer literal `c` or `-c`, or a path /
    * `old(p)` optionally shifted by `+ c` or `- c`. */
-  const boundExpr = (): Modifies<{ values: "any"; spines: "grow" }, BoundExpr | null> => {
+  const boundExpr = (): Effects<{ values: "any"; spines: "grow" }, BoundExpr | null> => {
     const t = peek();
     if (!t) return fail("the clause ends inside a `forall` bound");
     if (isOp("-")) {
@@ -397,7 +397,7 @@ function parseClause(ts: Token[], indexExprs: Map<string, Linear> = new Map()):
     return { base, offset };
   };
   /** A path, or the element `p[expr]` a path's array holds at an index path or an affine `forall` index. */
-  const element = (path: string): Modifies<{ values: "any"; spines: "grow" }, string | null> => {
+  const element = (path: string): Effects<{ values: "any"; spines: "grow" }, string | null> => {
     if (!isOp("[")) return path;
     at++;
     const idx = sum();
@@ -431,7 +431,7 @@ function parseClause(ts: Token[], indexExprs: Map<string, Linear> = new Map()):
     }
     return out;
   };
-  const product = (): Modifies<{ values: "any"; spines: "grow" }, Linear | null> => {
+  const product = (): Effects<{ values: "any"; spines: "grow" }, Linear | null> => {
     if (isOp("-")) {
       at++;
       const p = product();
@@ -488,7 +488,7 @@ function parseClause(ts: Token[], indexExprs: Map<string, Linear> = new Map()):
     }
     return fail(`the clause has ${t.v} where a term is expected`);
   };
-  const sum = (): Modifies<{ values: "any"; spines: "grow" }, Linear | null> => {
+  const sum = (): Effects<{ values: "any"; spines: "grow" }, Linear | null> => {
     let e = product();
     if (e === null) return null;
     while (isOp("+") || isOp("-")) {
@@ -500,7 +500,7 @@ function parseClause(ts: Token[], indexExprs: Map<string, Linear> = new Map()):
     }
     return e;
   };
-  const guard = (): Modifies<{ values: "any"; spines: "grow" }, Guard | null> => {
+  const guard = (): Effects<{ values: "any"; spines: "grow" }, Guard | null> => {
     const x = peek();
     if (!x || x.k !== "name" || x.v === "safeInteger") return null;
     const path = variable();
@@ -519,7 +519,7 @@ function parseClause(ts: Token[], indexExprs: Map<string, Linear> = new Map()):
       : val === "null" ? "notNull" : val === "undefined" ? "notUndefined" : val === "true" ? "notTrue" : "notFalse";
     return { path, tag };
   };
-  const elemGuard = (): Modifies<{ values: "any"; spines: "grow" }, Guard | null> => {
+  const elemGuard = (): Effects<{ values: "any"; spines: "grow" }, Guard | null> => {
     const x = peek();
     if (!x || x.k !== "name" || x.v === "safeInteger") return null;
     const base = variable();
@@ -537,7 +537,7 @@ function parseClause(ts: Token[], indexExprs: Map<string, Linear> = new Map()):
     at++;
     return { path, tag: val };
   };
-  const atom = (): Modifies<{ values: "any"; spines: "grow" }, Atom | null> => {
+  const atom = (): Effects<{ values: "any"; spines: "grow" }, Atom | null> => {
     const t = peek();
     // `forall [lo <=] i [< hi of | in] p: C`: the rest of the clause is its body.
     if (t && t.k === "name" && t.v === "forall") {
@@ -632,7 +632,7 @@ function parseClause(ts: Token[], indexExprs: Map<string, Linear> = new Map()):
     if (right === null) return null;
     return { k: "compare", op: op.v, left, right };
   };
-  const booleanPrimary = (): Modifies<{ values: "any"; spines: "grow" }, Atom[][] | null> => {
+  const booleanPrimary = (): Effects<{ values: "any"; spines: "grow" }, Atom[][] | null> => {
     if (isOp("!")) {
       at++;
       const body = booleanPrimary();
@@ -665,7 +665,7 @@ function parseClause(ts: Token[], indexExprs: Map<string, Linear> = new Map()):
     const a = atom();
     return a === null ? null : [[a]];
   };
-  const booleanConjunction = (): Modifies<{ values: "any"; spines: "grow" }, Atom[][] | null> => {
+  const booleanConjunction = (): Effects<{ values: "any"; spines: "grow" }, Atom[][] | null> => {
     let out = booleanPrimary();
     if (out === null) return null;
     while (isOp("&&")) {
@@ -679,7 +679,7 @@ function parseClause(ts: Token[], indexExprs: Map<string, Linear> = new Map()):
     }
     return out;
   };
-  const disjunction = (): Modifies<{ values: "any"; spines: "grow" }, Atom[][] | null> => {
+  const disjunction = (): Effects<{ values: "any"; spines: "grow" }, Atom[][] | null> => {
     let out = booleanConjunction();
     if (out === null) return null;
     while (isOp("||")) {
@@ -708,23 +708,23 @@ function parseClause(ts: Token[], indexExprs: Map<string, Linear> = new Map()):
   return { clauses };
 }
 
-function add(a: Linear, b: Linear, sign: number): Modifies<{ values: "any"; spines: "grow" }, Linear> {
+function add(a: Linear, b: Linear, sign: number): Effects<{ values: "any"; spines: "grow" }, Linear> {
   const terms = new Map(a.terms);
   for (const [x, c] of b.terms) terms.set(x, (terms.get(x) ?? 0) + sign * c);
   return { terms, constant: a.constant + sign * b.constant, steps: [...a.steps, ...b.steps] };
 }
 /** `-e`, which JavaScript computes exactly. */
-function scale(a: Linear, k: number): Modifies<{ values: "any"; spines: "grow" }, Linear> {
+function scale(a: Linear, k: number): Effects<{ values: "any"; spines: "grow" }, Linear> {
   const terms = new Map<string, number>();
   for (const [x, c] of a.terms) terms.set(x, k * c);
   return { terms, constant: k * a.constant, steps: a.steps };
 }
 /** A subexpression JavaScript computes, recorded among its steps. */
-function computed(e: Linear): Modifies<{ values: "any"; spines: "grow" }, Linear> {
+function computed(e: Linear): Effects<{ values: "any"; spines: "grow" }, Linear> {
   return { ...e, steps: [...e.steps, { terms: e.terms, constant: e.constant, steps: [] }] };
 }
 
-function bodyPositions(f: BodyFact): Modifies<{ values: "any"; spines: "grow" }, number[]> {
+function bodyPositions(f: BodyFact): Effects<{ values: "any"; spines: "grow" }, number[]> {
   if (f.guarded !== undefined) {
     const t = f.guarded.target;
     const out: number[] = [];
@@ -751,11 +751,11 @@ function bodyPositions(f: BodyFact): Modifies<{ values: "any"; spines: "grow" },
   return out;
 }
 
-function isBodyClauseOnly(f: BodyFact): Modifies<{ values: "any"; spines: "grow" }, boolean> {
+function isBodyClauseOnly(f: BodyFact): Effects<{ values: "any"; spines: "grow" }, boolean> {
   return f.guarded !== undefined || f.bodyEither !== undefined;
 }
 
-function splitMask(key: string): Modifies<{ values: "any"; spines: "grow" }, { base: string; mask: number | null } | null> {
+function splitMask(key: string): Effects<{ values: "any"; spines: "grow" }, { base: string; mask: number | null } | null> {
   const amp = key.indexOf("&");
   if (amp < 0) return { base: key, mask: null };
   const mask = Number(key.slice(amp + 1));
@@ -764,7 +764,7 @@ function splitMask(key: string): Modifies<{ values: "any"; spines: "grow" }, { b
 }
 
 /** The positions an index fact names. */
-export function indexFactPositions(f: IndexFact): Modifies<{ values: "any"; spines: "grow" }, number[]> {
+export function indexFactPositions(f: IndexFact): Effects<{ values: "any"; spines: "grow" }, number[]> {
   if (f.either !== undefined) {
     const either = f.either;
     const out = indexFactPositions(either.left);
@@ -821,17 +821,17 @@ export function indexFactPositions(f: IndexFact): Modifies<{ values: "any"; spin
 /** The names a clause's paths start at, each once, in order: every name not
 read as a field, a `forall`'s index or the clause's own words. A loop
 invariant's clause names the bindings in scope at the loop's head. */
-export function clauseRoots(text: string): Modifies<{ values: "any"; spines: "grow" }, string[]> {
+export function clauseRoots(text: string): Effects<{ values: "any"; spines: "grow" }, string[]> {
   return rootsOf(text, false);
 }
 
 /** The names a clause's paths start at in the current state: outside
  * `old(…)`. */
-export function clauseCurrentRoots(text: string): Modifies<{ values: "any"; spines: "grow" }, string[]> {
+export function clauseCurrentRoots(text: string): Effects<{ values: "any"; spines: "grow" }, string[]> {
   return rootsOf(text, true);
 }
 
-function rootsOf(text: string, current: boolean): Modifies<{ values: "any"; spines: "grow" }, string[]> {
+function rootsOf(text: string, current: boolean): Effects<{ values: "any"; spines: "grow" }, string[]> {
   const ts = tokens(text);
   if (typeof ts === "string") return [];
   const words = new Set(["forall", "in", "safeInteger", "null", "undefined", "true", "false"]);
@@ -883,7 +883,7 @@ function rootsOf(text: string, current: boolean): Modifies<{ values: "any"; spin
 
 /** The text of each `@invariant` tag of the last JSDoc comment in a loop
  * statement's leading trivia (a loop invariant), alike. */
-export function loopInvariantTags(file: ts.SourceFile, loop: ts.Node): Modifies<{ values: "any"; spines: "grow" }, string[]> {
+export function loopInvariantTags(file: ts.SourceFile, loop: ts.Node): Effects<{ values: "any"; spines: "grow" }, string[]> {
   return tagsOf(file.text.slice(loop.pos, loop.getStart(file)), "invariant");
 }
 
@@ -892,7 +892,7 @@ export function loopInvariantTags(file: ts.SourceFile, loop: ts.Node): Modifies<
  * each enclosing block's statements before the loop, a `for` initializer
  * around it, and an enclosing function's parameters. A name declared in a
  * pattern is found by its identifier there. */
-export function loopBindings(loop: ts.Node, names: readonly string[]): Modifies<{ values: "any"; spines: "grow" }, Map<string, ts.Identifier>> {
+export function loopBindings(loop: ts.Node, names: readonly string[]): Effects<{ values: "any"; spines: "grow" }, Map<string, ts.Identifier>> {
   const found = new Map<string, ts.Identifier>();
   const take = (scope: Map<string, ts.Identifier>): void => {
     for (const [n, id] of scope) if (!found.has(n)) found.set(n, id);
@@ -932,10 +932,10 @@ export function loopBindings(loop: ts.Node, names: readonly string[]): Modifies<
  * assumptions permit safe-integer value terms in postconditions; their facts
  * are not part of the result, whose facts the return obligation proves. */
 export function elaborateRequires(clauses: readonly string[], params: readonly ClauseParameter[], assumptions: readonly string[] = []):
-    Modifies<{ values: "any"; spines: "grow" }, { facts: IndexFact[]; refused?: never } | { refused: string; facts?: never }> {
+    Effects<{ values: "any"; spines: "grow" }, { facts: IndexFact[]; refused?: never } | { refused: string; facts?: never }> {
   let refused: string | null = null;
-  const getRefused = (): Modifies<{}, string | null> => refused;
-  const fail = (msg: string): Modifies<{ values: "any"; spines: "grow" }, null> => {
+  const getRefused = (): Effects<{}, string | null> => refused;
+  const fail = (msg: string): Effects<{ values: "any"; spines: "grow" }, null> => {
     if (refused === null) refused = msg;
     return null;
   };
@@ -955,12 +955,12 @@ export function elaborateRequires(clauses: readonly string[], params: readonly C
         if (g.tag === "undefined" || g.tag === "notUndefined") hasUndefinedGuard = true;
   if (hasUndefinedGuard && params.some(q => q.name === "undefined"))
     return { refused: "the clause's `undefined` is shadowed by a parameter" };
-  const param = (name: string): Modifies<{ values: "any"; spines: "grow" }, ClauseParameter | null> => {
+  const param = (name: string): Effects<{ values: "any"; spines: "grow" }, ClauseParameter | null> => {
     const p = params.find(q => q.name === name);
     if (!p) return fail(`the clause names ${name}, which is no parameter of the declaration`);
     return p;
   };
-  const parseElemKey = (key: string): Modifies<{ values: "any"; spines: "grow" }, { elem: string; array: string; index: string; tail: string[] } | null> => {
+  const parseElemKey = (key: string): Effects<{ values: "any"; spines: "grow" }, { elem: string; array: string; index: string; tail: string[] } | null> => {
     const open = key.indexOf("[");
     if (open < 0) return null;
     const close = key.indexOf("]", open + 1);
@@ -1000,7 +1000,7 @@ export function elaborateRequires(clauses: readonly string[], params: readonly C
     });
   /** The parameter and fields a path names, each field resolved past
    * the guards before the `i`-th. */
-  const pathAt = (guards: readonly Guard[], i: number, key: string, optionalLast = false): Modifies<{ values: "any"; spines: "grow" }, { p: ClauseParameter; path: string[] } | null> => {
+  const pathAt = (guards: readonly Guard[], i: number, key: string, optionalLast = false): Effects<{ values: "any"; spines: "grow" }, { p: ClauseParameter; path: string[] } | null> => {
     const [x = "", ...fields] = key.split(".");
     const p = param(x);
     if (p === null) return null;
@@ -1009,7 +1009,7 @@ export function elaborateRequires(clauses: readonly string[], params: readonly C
     return { p, path: fields };
   };
   /** The outer guard wrapper for a clause's disjunction. */
-  const outerWrapper = (guards: readonly Guard[]): Modifies<{ values: "any"; spines: "grow" }, ((f: IndexFact) => Modifies<{ values: "any"; spines: "grow" }, IndexFact>) | null> => {
+  const outerWrapper = (guards: readonly Guard[]): Effects<{ values: "any"; spines: "grow" }, ((f: IndexFact) => Effects<{ values: "any"; spines: "grow" }, IndexFact>) | null> => {
     const resolved: { slot: number; path: string[]; tag: GuardTag }[] = [];
     for (let i = 0; i < guards.length; i++) {
       const g = guards[i];
@@ -1018,7 +1018,7 @@ export function elaborateRequires(clauses: readonly string[], params: readonly C
       if (hit === null) return null;
       resolved.unshift({ slot: hit.p.position, path: hit.path, tag: g.tag });
     }
-    return (f: IndexFact): Modifies<{ values: "any"; spines: "grow" }, IndexFact> => {
+    return (f: IndexFact): Effects<{ values: "any"; spines: "grow" }, IndexFact> => {
       let body: IndexFact = f;
       for (const g of resolved) body = { guarded: { slot: g.slot, path: g.path, tag: g.tag, body } };
       return body;
@@ -1026,18 +1026,18 @@ export function elaborateRequires(clauses: readonly string[], params: readonly C
   };
   /** The facts each atom of a clause states (unwrapped by outer guards, which
    * are applied once around the clause's disjunction). */
-  const elaborate = (clause: Clause, unguarded: Set<string>, elemGuards: Map<string, GuardTag>): Modifies<{ values: "any"; spines: "grow" }, IndexFact[] | null> => {
+  const elaborate = (clause: Clause, unguarded: Set<string>, elemGuards: Map<string, GuardTag>): Effects<{ values: "any"; spines: "grow" }, IndexFact[] | null> => {
     const { guards, atoms } = clause;
     const intFacts: IndexFact[] = [];
     const compared: IndexFact[] = [];
-    const path = (key: string): Modifies<{ values: "any"; spines: "grow" }, { p: ClauseParameter; path: string[] } | null> => pathAt(guards, guards.length, key);
+    const path = (key: string): Effects<{ values: "any"; spines: "grow" }, { p: ClauseParameter; path: string[] } | null> => pathAt(guards, guards.length, key);
     /** Whether a path's type, past the clause's guards, is a safe integer. */
-    const integral = (key: string): Modifies<{ values: "any"; spines: "grow" }, boolean | null> => {
+    const integral = (key: string): Effects<{ values: "any"; spines: "grow" }, boolean | null> => {
       const hit = path(key);
       if (hit === null) return null;
       return hit.p.at(hit.path, excludedBy(guards, guards.length, key.split(".")[0] ?? "")) === "int";
     };
-    const value = (key: string): Modifies<{ values: "any"; spines: "grow" }, LinearTerm | null> => {
+    const value = (key: string): Effects<{ values: "any"; spines: "grow" }, LinearTerm | null> => {
       const hit = path(key);
       if (hit === null) return null;
       return { kind: "value", slot: hit.p.position, path: hit.path };
@@ -1050,7 +1050,7 @@ export function elaborateRequires(clauses: readonly string[], params: readonly C
         ints.add(linearTermText(v));
       }
     }
-    const term = (rawKey: string): Modifies<{ values: "any"; spines: "grow" }, LinearTerm | null> => {
+    const term = (rawKey: string): Effects<{ values: "any"; spines: "grow" }, LinearTerm | null> => {
       const sm = splitMask(rawKey);
       if (sm === null) return fail("a bitmask is a nonnegative 31-bit integer literal");
       const { base: key, mask } = sm;
@@ -1111,7 +1111,7 @@ export function elaborateRequires(clauses: readonly string[], params: readonly C
     type ElemSpec = { elem: string; slot: number; path: string[]; index: LinearTerm; guard: GuardTag | null;
       p: ClauseParameter; elemExcl: Excluded };
     const elemSpecCache = new Map<string, ElemSpec>();
-    const resolveElem = (elem: string): Modifies<{ values: "any"; spines: "grow" }, ElemSpec | null> => {
+    const resolveElem = (elem: string): Effects<{ values: "any"; spines: "grow" }, ElemSpec | null> => {
       const cached = elemSpecCache.get(elem);
       if (cached !== undefined) return cached;
       const parsedElem = parseElemKey(elem);
@@ -1135,7 +1135,7 @@ export function elaborateRequires(clauses: readonly string[], params: readonly C
       elemSpecCache.set(elem, spec);
       return spec;
     };
-    const elemVar = (spec: ElemSpec, rawKey: string): Modifies<{ values: "any"; spines: "grow" }, BodyVariable | null> => {
+    const elemVar = (spec: ElemSpec, rawKey: string): Effects<{ values: "any"; spines: "grow" }, BodyVariable | null> => {
       const sm = splitMask(rawKey);
       if (sm === null) return fail("a bitmask is a nonnegative 31-bit integer literal");
       const { base: key, mask } = sm;
@@ -1191,7 +1191,7 @@ export function elaborateRequires(clauses: readonly string[], params: readonly C
         : { linear: { fact: { le: { form: [[t, 1]], bound: MAX_SAFE } } } });
     }
     /** The fact `Σ c·t ≤ bound` (or `≠ bound` when `ne`), each term once, sorted by position and kind. */
-    const linearFact = (terms: Map<string, number>, bound: number, ne: boolean): Modifies<{ values: "any"; spines: "grow" }, void> => {
+    const linearFact = (terms: Map<string, number>, bound: number, ne: boolean): Effects<{ values: "any"; spines: "grow" }, void> => {
       if (getRefused() !== null) return;
       if (!Number.isSafeInteger(bound)) { fail("the clause's constants lie outside the safe integers"); return; }
       const nonzero: [string, number][] = [];
@@ -1237,8 +1237,8 @@ export function elaborateRequires(clauses: readonly string[], params: readonly C
     };
     compareAtoms(
       atoms,
-      (terms, bound): Modifies<{ values: "any"; spines: "grow" }, void> => linearFact(terms, bound, false),
-      (terms, bound): Modifies<{ values: "any"; spines: "grow" }, void> => linearFact(terms, bound, true),
+      (terms, bound): Effects<{ values: "any"; spines: "grow" }, void> => linearFact(terms, bound, false),
+      (terms, bound): Effects<{ values: "any"; spines: "grow" }, void> => linearFact(terms, bound, true),
     );
     if (getRefused() !== null) return null;
     for (const elem of negElemTags.keys()) {
@@ -1252,7 +1252,7 @@ export function elaborateRequires(clauses: readonly string[], params: readonly C
       if (a.k !== "distinct") continue;
       if (activeGuardElem !== null)
         return fail("a guarded indexed-element clause cannot state `!==`");
-      const side = (key: string): Modifies<{ values: "any"; spines: "grow" }, { slot: number; path: string[] } | null> => {
+      const side = (key: string): Effects<{ values: "any"; spines: "grow" }, { slot: number; path: string[] } | null> => {
         const hit = path(key);
         if (hit === null) return null;
         const at = hit.p.at(hit.path, excludedBy(guards, guards.length, key.split(".")[0] ?? ""));
@@ -1287,7 +1287,7 @@ export function elaborateRequires(clauses: readonly string[], params: readonly C
       if (a.elemGuards.some(g => g.tag === "undefined") && params.some(q => q.name === "undefined"))
         return fail("the clause's `undefined` is shadowed by a parameter");
       const elem = `${a.array}[${a.binder}]`;
-      const splitIndexed = (key: string): Modifies<{ values: "any"; spines: "grow" }, { arr: string; elemKey: string; elemPath: string[]; shift: IndexShift; isZero: boolean; constOffset: number | null } | null> => {
+      const splitIndexed = (key: string): Effects<{ values: "any"; spines: "grow" }, { arr: string; elemKey: string; elemPath: string[]; shift: IndexShift; isZero: boolean; constOffset: number | null } | null> => {
         const open = key.indexOf("[");
         if (open < 0) return null;
         const close = key.indexOf("]", open + 1);
@@ -1344,17 +1344,17 @@ export function elaborateRequires(clauses: readonly string[], params: readonly C
           : { parallel: { slot: ap.position, path: arrFields, shift, elemPath } };
         resolvedElemGuards.push({ target, elemKey, arrFields, elemPath, tag: g.tag });
       }
-      const wrapElem = (f: BodyFact): Modifies<{ values: "any"; spines: "grow" }, BodyFact> => {
+      const wrapElem = (f: BodyFact): Effects<{ values: "any"; spines: "grow" }, BodyFact> => {
         let b: BodyFact = f;
         const rev: { target: ElemTarget; elemKey: string; arrFields: string[]; elemPath: string[]; tag: GuardTag }[] = [];
         for (const g of resolvedElemGuards) rev.unshift(g);
         for (const g of rev) b = { guarded: { target: g.target, tag: g.tag, body: b } };
         return b;
       };
-      const branchBody = (atoms: Atom[]): Modifies<{ values: "any"; spines: "grow" }, BodyFact[] | null> => {
+      const branchBody = (atoms: Atom[]): Effects<{ values: "any"; spines: "grow" }, BodyFact[] | null> => {
         if (atoms.some(b => b.k === "distinct")) return fail("a `forall` body states no `!==`");
         const body: BodyFact[] = [];
-        const variable = (rawKey: string): Modifies<{ values: "any"; spines: "grow" }, BodyVariable | null> => {
+        const variable = (rawKey: string): Effects<{ values: "any"; spines: "grow" }, BodyVariable | null> => {
           const sm = splitMask(rawKey);
           if (sm === null) return fail("a bitmask is a nonnegative 31-bit integer literal");
           const { base: key, mask } = sm;
@@ -1444,7 +1444,7 @@ export function elaborateRequires(clauses: readonly string[], params: readonly C
           if (v === null) return null;
           body.push({ le: { form: [[v, 1]], bound: MAX_SAFE } });
         }
-        compareAtoms(atoms, (terms, bound): Modifies<{ values: "any"; spines: "grow" }, void> => {
+        compareAtoms(atoms, (terms, bound): Effects<{ values: "any"; spines: "grow" }, void> => {
           if (getRefused() !== null) return;
           if (!Number.isSafeInteger(bound)) { fail("the clause's constants lie outside the safe integers"); return; }
           const form: [BodyVariable, number][] = [];
@@ -1455,7 +1455,7 @@ export function elaborateRequires(clauses: readonly string[], params: readonly C
             form.push([v, c]);
           }
           body.push({ le: { form, bound } });
-        }, (terms, bound): Modifies<{ values: "any"; spines: "grow" }, void> => {
+        }, (terms, bound): Effects<{ values: "any"; spines: "grow" }, void> => {
           if (getRefused() !== null) return;
           if (!Number.isSafeInteger(bound)) { fail("the clause's constants lie outside the safe integers"); return; }
           const form: [BodyVariable, number][] = [];
@@ -1490,7 +1490,7 @@ export function elaborateRequires(clauses: readonly string[], params: readonly C
       }
       const wrappedBody: BodyFact[] = [];
       for (const f of body ?? []) wrappedBody.push(wrapElem(f));
-      const resolveBound = (b: BoundExpr): Modifies<{ values: "any"; spines: "grow" }, IndexBound | null> => {
+      const resolveBound = (b: BoundExpr): Effects<{ values: "any"; spines: "grow" }, IndexBound | null> => {
         if (b.base === null) return { base: null, offset: b.offset };
         const base = term(b.base);
         return base === null ? null : { base, offset: b.offset };
@@ -1600,9 +1600,9 @@ export function elaborateRequires(clauses: readonly string[], params: readonly C
 /** The facts the comparison atoms state (`lessEq`, `notEq`): each computed
  * subexpression a safe integer, then the comparison over the integers. */
 function compareAtoms(atoms: readonly Atom[],
-    lessEq: (terms: Map<string, number>, bound: number) => Modifies<{ values: "any"; spines: "grow" }, void>,
-    notEq: (terms: Map<string, number>, bound: number) => Modifies<{ values: "any"; spines: "grow" }, void>):
-    Modifies<{ values: "any"; spines: "grow" }, void> {
+    lessEq: (terms: Map<string, number>, bound: number) => Effects<{ values: "any"; spines: "grow" }, void>,
+    notEq: (terms: Map<string, number>, bound: number) => Effects<{ values: "any"; spines: "grow" }, void>):
+    Effects<{ values: "any"; spines: "grow" }, void> {
     const compare = (l: Linear, r: Linear, strict: boolean): void => {
       const d = add(l, r, -1);
       lessEq(d.terms, -d.constant - (strict ? 1 : 0));
@@ -1639,7 +1639,7 @@ const MAX_SAFE: number = 9007199254740991;
  * position and kind, a position's value, then its length, then its element
  * count, then its string's length, then bitmasks by mask value; then by path,
  * lexicographically, the empty path first. */
-function order(a: LinearTerm, b: LinearTerm): Modifies<{ values: "any"; spines: "grow" }, number> {
+function order(a: LinearTerm, b: LinearTerm): Effects<{ values: "any"; spines: "grow" }, number> {
   const kindRank = (k: LinearTerm["kind"]): number =>
     typeof k !== "string" ? 4 + k.bitMask.mask
       : k === "value" ? 0 : k === "length" ? 1 : k === "view" ? 2 : 3;

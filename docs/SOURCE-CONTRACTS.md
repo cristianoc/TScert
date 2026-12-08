@@ -2755,7 +2755,7 @@ reader of a class value states one constructor without a rest
 (`blocker-returntype-typeof`, `returntype-overloads`, `parameters-typeof`).
 A written function type supplies its parameter list directly, including
 optional and rest positions. Each position retains its complete annotation,
-including a callback's `Modifies` effect. The enclosing function's result
+including a callback's `Effects` effect. The enclosing function's result
 and effect do not qualify the parameters it supplies.
 
 A conditional type matching a generic class, interface or alias reference
@@ -3085,16 +3085,16 @@ string pattern.
 A type parameter $`X_i`$ of a declaration $`D`$ (an alias, an interface, a
 class, or one generic signature, whose body is not its type) is of one of
 three kinds. Each occurrence of $`X_i`$ in $`D`$ is a *frame* where it is,
-as a whole, the frame argument $`P`$ of the verifier's `Modifies<P, T>`
+as a whole, the frame argument $`P`$ of the verifier's `Effects<P, T>`
 or the argument at a frame parameter of the declaration it applies; it
 reads *nothing* where it is the argument at a parameter of no kind
 below; any other occurrence has a *meaning*. $`X_i`$ has a meaning where
 one occurrence has one, is a frame parameter where one occurrence is a
-frame, and has no type meaning otherwise. `Modifies<P, T> = T`
+frame, and has no type meaning otherwise. `Effects<P, T> = T`
 ([tools/resolvable.d.ts](../tools/resolvable.d.ts)) is a frame parameter
 at $`P`$: its argument carries no type for TypeScript but is the frame the
 [stated-effect rule](SOURCE-ELABORATION.md#stated-effects) reads. So
-`type Visitor<E> = (i: number) => Modifies<E, void>` is a frame parameter
+`type Visitor<E> = (i: number) => Effects<E, void>` is a frame parameter
 at $`E`$, and `type AtMost<P extends Footprint> = Footprint` has no type
 meaning at $`P`$. An occurrence is an identifier spelled as $`X_i`$, so
 the kinds over-approximate where the meaning reads the parameter; a

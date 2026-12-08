@@ -8,7 +8,7 @@
 // names the kind of value locations a callee changes (fields only).
 type Cache = { value: number | null };
 
-function touch(c: Cache): Modifies<{ values: "any"; spines: "keep" }, void> {
+function touch(c: Cache): Effects<{ values: "any"; spines: "keep" }, void> {
   c.value = null;
 }
 

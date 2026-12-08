@@ -1,6 +1,6 @@
 // A call stated `Fresh<number[]>` returns a spine apart from every existing
 // array, including field-rooted arrays across a loop.
-function zeros(count: number): Modifies<{}, Fresh<number[]>> {
+function zeros(count: number): Effects<{}, Fresh<number[]>> {
   const out: number[] = [];
   for (let i = 0; i < count; i++) out.push(0);
   return out;

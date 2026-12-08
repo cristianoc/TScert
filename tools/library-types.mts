@@ -695,7 +695,7 @@ const library = "library";
 /** Whether a type term names a view of bytes: a reference to the
  * declaration of a definition an entry of the overlay states as one
  * (`TypeEntry.view`). */
-export function namesView(t: TypeTerm): Modifies<{ values: "any"; spines: "grow" }, boolean> {
+export function namesView(t: TypeTerm): Effects<{ values: "any"; spines: "grow" }, boolean> {
   if (t.k !== "reference") return false;
   const target = t.reference.target;
   for (const e of typesOverlay) {

@@ -1,6 +1,6 @@
 // Native `RegExp.prototype.test` and `exec` framing:
 // - A non-global, non-sticky regex literal or `const` regex states the empty
-//   footprint, certifying `Modifies<{}, boolean>` and preserving quantified
+//   footprint, certifying `Effects<{}, boolean>` and preserving quantified
 //   array invariants across the call.
 // - A global, sticky or conservative `RegExp` states `{this.lastIndex: scalar}`,
 //   a receiver-scoped field region disjoint from array spines, array element
@@ -10,7 +10,7 @@
 const digitsRe = /^[0-9]+$/u;
 const globalWordRe = /[a-z]+/g;
 
-export function isDigits(s: string): Modifies<{}, boolean> {
+export function isDigits(s: string): Effects<{}, boolean> {
   return digitsRe.test(s) || /^[0-9]+$/.test(s);
 }
 

@@ -8,7 +8,7 @@
 // array the call empties and returns `NaN`.
 type Runs = { /** @stable */ readonly open: number[] };
 
-function drop(runs: Runs, xs: number[], take: boolean): Modifies<{ values: "any"; "runs.open[*]": "any" }, void> {
+function drop(runs: Runs, xs: number[], take: boolean): Effects<{ values: "any"; "runs.open[*]": "any" }, void> {
   let acc: number[] | null = null;
   if (take) acc = xs;
   (acc ??= []).pop();

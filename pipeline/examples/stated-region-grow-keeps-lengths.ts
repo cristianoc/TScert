@@ -9,7 +9,7 @@ type Runs = { /** @stable */ readonly open: number[] };
 function step(
   runs: Runs,
   out: number[],
-): Modifies<{ values: "any"; spines: "grow"; "runs.open[*]": "any" }, void> {
+): Effects<{ values: "any"; spines: "grow"; "runs.open[*]": "any" }, void> {
   runs.open.pop();
   out.push(1);
 }

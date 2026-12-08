@@ -895,7 +895,7 @@ export function prepareRichInline(items: Array<RichInlineItem | RichInlineBox>, 
 /** @requires _itemSegments.length <= table.length + 1
  *  @requires forall k in segmentItems: safeInteger(segmentItems[k]) && 0 <= segmentItems[k] && segmentItems[k] + 1 < _itemSegments.length
  *  @ensures result.length === segmentItems.length */
-function buildSegmentNumbers(table: Dense<number[]>, _itemSegments: Dense<number[]>, segmentItems: Int32Array): Modifies<{}, Fresh<number[]>> {
+function buildSegmentNumbers(table: Dense<number[]>, _itemSegments: Dense<number[]>, segmentItems: Int32Array): Effects<{}, Fresh<number[]>> {
   const out: number[] = []
   const n = segmentItems.length
   let i = 0
@@ -911,7 +911,7 @@ function buildSegmentNumbers(table: Dense<number[]>, _itemSegments: Dense<number
 /** @requires itemSegments.length <= hyphenWidths.length + 1
  *  @requires forall k in segmentItems: safeInteger(segmentItems[k]) && 0 <= segmentItems[k] && segmentItems[k] + 1 < itemSegments.length
  *  @ensures segmentItems.length < result.length */
-function getHyphenRooms(hyphenWidths: Dense<number[]>, itemSegments: Dense<number[]>, segmentItems: Int32Array): Modifies<{}, Fresh<number[]>> {
+function getHyphenRooms(hyphenWidths: Dense<number[]>, itemSegments: Dense<number[]>, segmentItems: Int32Array): Effects<{}, Fresh<number[]>> {
   const rooms: number[] = []
   // REFACTOR (local-binding): split ternary out of rooms.push(...) so the verifier tracks rooms.length === i + 1
   const n = segmentItems.length
@@ -933,7 +933,7 @@ function getHyphenRooms(hyphenWidths: Dense<number[]>, itemSegments: Dense<numbe
 // A soft hyphen, as a segment of any kind: Gecko drops soft hyphens from a text frame's text
 // (IsDiscardable, nsTextFrameUtils.cpp:32-49).
 /** @requires safeInteger(i) && 0 <= i && i < segmentFlags.length && segmentFlags.length === segments.length */
-function isSoftHyphenSegment(segmentFlags: Uint8Array, segments: readonly string[], i: number): Modifies<{}, boolean> {
+function isSoftHyphenSegment(segmentFlags: Uint8Array, segments: readonly string[], i: number): Effects<{}, boolean> {
   const kind = segmentFlags[i]! & KIND_BITS
   return kind === SOFT_HYPHEN || ((kind === ZERO_WIDTH_BREAK || kind === ZERO_WIDTH_GLUE) && segments[i]!.charCodeAt(0) === 0x00AD)
 }
@@ -1380,7 +1380,7 @@ function trimTextEnd(offsets: Int32Array, textEnd: number, itemEnd: number): Eff
 // REFACTOR (effect-framing): delegate to zeros(count) instead of ZEROS.slice(0, count) so the verifier proves result.length === count
 /** @requires safeInteger(count) && 0 <= count
  *  @ensures result.length === count */
-function zeroList(count: number): Modifies<{}, Fresh<Dense<number[]>>> {
+function zeroList(count: number): Effects<{}, Fresh<Dense<number[]>>> {
   return zeros(count)
 }
 
@@ -1466,7 +1466,7 @@ function createOnlyItemLine(
   startGraphemeIndex: number,
   endSegmentIndex: number,
   endGraphemeIndex: number,
-): Modifies<{}, RichInlineLineRange> {
+): Effects<{}, RichInlineLineRange> {
   const { onlyItem } = flow
   const ended = endSegmentIndex >= flow.data.widths.length
   return {
@@ -1682,7 +1682,7 @@ function getSegmentIndex(flow: InternalPreparedRichInline, cursor: RichInlineCur
 /** @ensures safeInteger(start.itemIndex) && 0 <= start.itemIndex
  *  @ensures safeInteger(start.segmentIndex) && 0 <= start.segmentIndex
  *  @ensures safeInteger(start.graphemeIndex) && 0 <= start.graphemeIndex */
-function validateRichInlineCursor(start: RichInlineCursor): Modifies<{}, void> {
+function validateRichInlineCursor(start: RichInlineCursor): Effects<{}, void> {
   // boundary check (api): validates caller-supplied RichInlineCursor itemIndex at public streaming entry point
   if (!(Number.isSafeInteger(start.itemIndex) && 0 <= start.itemIndex)) failRange('cursor item index out of range')
   // boundary check (api): validates caller-supplied RichInlineCursor segmentIndex at public streaming entry point
@@ -1894,7 +1894,7 @@ export function materializeRichInlineLineRange(
 export function walkRichInlineLineRanges<E extends AtMost<{ "prepared.**": "keep"; else: "any" }>>(
   prepared: PreparedRichInline,
   maxWidth: number,
-  onLine: (line: RichInlineLineRange) => Modifies<E, void>,
+  onLine: (line: RichInlineLineRange) => Effects<E, void>,
 ): number {
   const flow = getInternalPreparedRichInline(prepared)
   const safeWidth = Math.max(0, normalizeMaxWidth(maxWidth))

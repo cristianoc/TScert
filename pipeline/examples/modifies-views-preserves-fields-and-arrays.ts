@@ -1,6 +1,6 @@
-// Pure `Modifies<{ views: "grow" }, void>` mutates typed-array view contents
+// Pure `Effects<{ views: "grow" }, void>` mutates typed-array view contents
 // while preserving both object fields and plain-array element invariants.
-function writeByte(v: Uint8Array): Modifies<{ views: "grow" }, void> {
+function writeByte(v: Uint8Array): Effects<{ views: "grow" }, void> {
   if (v.length > 0) v[0] = 42;
 }
 

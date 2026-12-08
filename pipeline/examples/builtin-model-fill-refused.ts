@@ -7,7 +7,7 @@
 // The construct checks the length (a RangeError where ToUint32(n) is not n),
 // then defines each index below it as `v` on an array no code reached before.
 /** @ensures safeInteger(n) && result.length === n */
-export function filled<T>(n: number, v: T): Modifies<{}, Fresh<T[]>> {
+export function filled<T>(n: number, v: T): Effects<{}, Fresh<T[]>> {
   if (!Number.isSafeInteger(n) || n < 0 || n > 4294967295) throw new RangeError("Invalid array length");
   const out: T[] = [];
   /** @invariant safeInteger(k) && 0 <= k && k <= n && n <= 4294967295 && safeInteger(n) && out.length === k */

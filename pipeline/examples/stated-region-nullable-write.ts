@@ -7,7 +7,7 @@
 type Runs = { /** @stable */ readonly open: number[] };
 
 /** @requires safeInteger(k) */
-export function mark(runs: Runs | null, k: number): Modifies<{ values: "any"; "runs.open[*]": "any" }, void> {
+export function mark(runs: Runs | null, k: number): Effects<{ values: "any"; "runs.open[*]": "any" }, void> {
   if (runs !== null) {
     const open = runs.open;
     if (0 <= k && k < open.length) open[k] = 1;

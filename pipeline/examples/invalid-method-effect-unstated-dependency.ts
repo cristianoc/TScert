@@ -9,7 +9,7 @@ export function helper(xs: number[], x: number): number {
 
 export class Runner {
   helper: typeof helper = helper;
-  run(xs: number[], x: number): Modifies<{}, number> {
+  run(xs: number[], x: number): Effects<{}, number> {
     return this.helper(xs, x);
   }
 }

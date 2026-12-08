@@ -35,7 +35,7 @@ export function optionalReuse(node: { expression?: Expression }): number {
 
 export function kept(
   node: { expression: Expression },
-  keep: () => Modifies<{}, void>,
+  keep: () => Effects<{}, void>,
 ): number {
   if (
     node.expression.kind === "property" &&

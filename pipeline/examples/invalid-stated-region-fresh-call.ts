@@ -12,7 +12,7 @@ function same(xs: number[]): number[] {
   return xs;
 }
 
-function clear(runs: Runs, xs: number[]): Modifies<{ values: "any"; "runs.open[*]": "any" }, void> {
+function clear(runs: Runs, xs: number[]): Effects<{ values: "any"; "runs.open[*]": "any" }, void> {
   same(xs).pop();
   runs.open.push(0);
 }

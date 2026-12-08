@@ -2265,4 +2265,134 @@ theorem FreshArrOrInert.freshCells {n b : Nat} {W : WorldT n} {h : Heap} {u : Va
   · intro c hc; simp [spineCells, hfs, hds, entriesAt] at hc
 
 
+theorem nonSpine_field_mem_kept_of_stepKeepsOwnFields {n : Nat} {W : WorldT n} {σ : Env}
+    {h h' : Heap} {Φ : Footprint} {v : Val} {k : PropKey} {loc : Nat}
+    (hkf : stepKeepsOwnFields Φ = true) (hne : k ≠ arraySpineKey)
+    (hok : HeapOk n W h) (hσ : RootsOk W σ)
+    (hv : RefsOk W v) (hp : Post Φ σ h h') (hmem : (k, loc) ∈ fieldsOf v) :
+    h'[loc]? = h[loc]? := by
+  cases v with
+  | objAt fs cd oid =>
+    simp only [fieldsOf] at hmem
+    have hsr : SlotRole k (roleAt W loc) := hv _ (TolerantFrames.Reach.slot_mem_refs hmem)
+    cases hrl : roleAt W loc with
+    | none => rw [hrl] at hsr; cases hsr
+    | some role =>
+      rw [hrl] at hsr
+      have hlt : loc < h.length := by
+        have := roleAt_lt hrl
+        have hlen : h.length = (entries W).length := by simpa using hok.1.1
+        omega
+      obtain ⟨u, hu, -, -⟩ := hok.2 loc role hrl
+      obtain ⟨u', hu', hch⟩ := hp.2 loc u hu
+      have heq : u' = u := by
+        rcases hch with rfl | ⟨⟨r, δ⟩, hm, hrm, hδ⟩
+        · rfl
+        · have h1 := List.all_eq_true.mp hkf (r, δ) hm
+          simp only [Bool.or_eq_true, beq_iff_eq, Bool.and_eq_true, Bool.not_eq_true'] at h1
+          rcases h1 with rfl | ⟨hnf, hnc⟩
+          · exact hδ
+          · obtain ⟨r', hr', hbd⟩ := Region.bound_sound hok hσ r hlt hrm
+            rw [hrl] at hr'; cases hr'
+            cases role with
+            | mk b o =>
+              cases b with
+              | field _ => simp only [Role.kind, BaseRole.kind, KindSet.contains] at hbd; rw [hnf] at hbd; cases hbd
+              | cell _ => simp only [Role.kind, BaseRole.kind, KindSet.contains] at hbd; rw [hnc] at hbd; cases hbd
+              | spine sf =>
+                cases sf with
+                | array => exact False.elim (hne (by simpa [SlotRole] using hsr))
+                | view _ _ _ => simp [SlotRole] at hsr
+              | elem | identity => simp [SlotRole] at hsr
+      rw [hu', heq, hu]
+  | _ => simp [fieldsOf] at hmem
+
+theorem nonSpine_field_mem_kept_of_specStepKeepsOwnFields {n : Nat} {W : WorldT n} {σ : Env}
+    {h h' : Heap} {csp : CallEffects.EffectSpec} {v : Val} {k : PropKey} {loc : Nat}
+    (hkf : specStepKeepsOwnFields csp = true) (hne : k ≠ arraySpineKey)
+    (hok : HeapOk n W h) (hσ : RootsOk W σ)
+    (hv : RefsOk W v) (hsp : csp.Holds (WorldPreds.ofWorld W) σ h h')
+    (hmem : (k, loc) ∈ fieldsOf v) :
+    h'[loc]? = h[loc]? := by
+  cases v with
+  | objAt fs cd oid =>
+    simp only [fieldsOf] at hmem
+    have hsr : SlotRole k (roleAt W loc) := hv _ (TolerantFrames.Reach.slot_mem_refs hmem)
+    cases hrl : roleAt W loc with
+    | none => rw [hrl] at hsr; cases hsr
+    | some role =>
+      rw [hrl] at hsr
+      have hlt : loc < h.length := by
+        have := roleAt_lt hrl
+        have hlen : h.length = (entries W).length := by simpa using hok.1.1
+        omega
+      obtain ⟨u, hu, -, -⟩ := hok.2 loc role hrl
+      obtain ⟨u', hu', hch⟩ := hsp.2 loc u hu
+      have hkf' := hkf
+      simp only [specStepKeepsOwnFields, Bool.and_eq_true, beq_iff_eq, List.all_eq_true,
+        Bool.or_eq_true, Bool.not_eq_true'] at hkf'
+      have hle : (csp.bnd (WorldPreds.ofWorld W) σ h loc).le .keep = true :=
+        specStep_bnd_of_bound hok hσ hkf'.1.1 (by rw [hkf'.1.2]; rfl) (fun e he => by
+          rcases hkf'.2 e he with heq | ⟨hnf, hnc⟩
+          · exact .inl (by rw [heq]; rfl)
+          · right
+            cases role with
+            | mk b o =>
+              cases b with
+              | field _ => simp [Role.kind, BaseRole.kind, KindSet.contains, hnf]
+              | cell _ => simp [Role.kind, BaseRole.kind, KindSet.contains, hnc]
+              | spine sf =>
+                cases sf with
+                | array => exact False.elim (hne (by simpa [SlotRole] using hsr))
+                | view _ _ _ => simp [SlotRole] at hsr
+              | elem | identity => simp [SlotRole] at hsr) hlt hrl
+      have heq : u' = u := hch.mono hle
+      rw [hu', heq, hu]
+  | _ => simp [fieldsOf] at hmem
+
+theorem arraySpine_slot_isArr {n mU : Nat} {hmU : mU ≤ n} {W : WorldT n} {U : WorldT mU}
+    {h' : Heap} {v u : Val} {loc : Nat}
+    (hv : RefsOk W v) (hWext : WExt (trunc mU hmU W) U) (hokU : HeapOk mU U h')
+    (hmem : (arraySpineKey, loc) ∈ fieldsOf v) (hu : h'[loc]? = some u) :
+    ∃ ls, u = .arr ls := by
+  cases v with
+  | objAt fs cd oid =>
+    simp only [fieldsOf] at hmem
+    have hsr : SlotRole arraySpineKey (roleAt W loc) := hv _ (TolerantFrames.Reach.slot_mem_refs hmem)
+    cases hrl : roleAt W loc with
+    | none => rw [hrl] at hsr; cases hsr
+    | some role =>
+      rw [hrl] at hsr
+      have hrlU : roleAt U loc = some role := WExt_roleAt hWext (by simpa [roleAt_trunc] using hrl)
+      obtain ⟨w, hw, hshape, -⟩ := hokU.2 loc role hrlU
+      rw [hu] at hw; cases hw
+      cases role with
+      | mk b o =>
+        cases b with
+        | spine sf =>
+          cases sf with
+          | array => exact hshape
+          | view _ _ _ => simp [SlotRole] at hsr
+        | field _ => exact absurd rfl hsr.2
+        | cell _ => exact absurd rfl hsr.2
+        | elem | identity => simp [SlotRole] at hsr
+  | _ => simp [fieldsOf] at hmem
+
+theorem stable_eq_entry_of_wext {n₀ n : Nat} {W₀ : WorldT n₀} {W : WorldT n}
+    {initial : Heap} {loc : Nat} {c : Ctr n} {val : Val}
+    (hle : n ≤ n₀) (hwext : WExt (trunc n hle W₀) W) (hpos : 0 < n)
+    (hok₀ : HeapOk n₀ W₀ initial) (hlt : loc < initial.length)
+    (hl : lookup W loc = some c) (hc : CtrStable c val) :
+    initial[loc]? = some val := by
+  have hlen₀ : initial.length = (entries W₀).length := by simpa using hok₀.1.1
+  have hlt₀ : loc < (toList W₀).length := by simp [toList]; omega
+  obtain ⟨c₀, hc₀⟩ : ∃ c₀, lookup W₀ loc = some c₀ :=
+    ⟨(toList W₀)[loc]'hlt₀, List.getElem?_eq_getElem hlt₀⟩
+  obtain ⟨u₀, hu₀, hm₀⟩ := hok₀.1.2 loc c₀ hc₀
+  have hl' := WExt_lookup hwext (lookup_trunc hle W₀ loc c₀ hc₀)
+  rw [hl] at hl'; cases hl'
+  have heq := hc 0 hpos (trunc 0 (Nat.zero_le n₀) W₀) u₀ (hm₀ 0 (Nat.lt_of_lt_of_le hpos hle))
+  simpa [heq] using hu₀
+
+
 end Verification.EffectSpecCheck

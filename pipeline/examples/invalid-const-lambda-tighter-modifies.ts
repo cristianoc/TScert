@@ -1,6 +1,6 @@
 type Key = string | { symbol: string };
 
-const popKey = (name: Key, xs: { name: Key }[]): Modifies<{ values: "any"; spines: "grow" }, string> => {
+const popKey = (name: Key, xs: { name: Key }[]): Effects<{ values: "any"; spines: "grow" }, string> => {
   xs.pop();
   return typeof name === "string" ? name : `[symbol ${name.symbol}]`;
 };
