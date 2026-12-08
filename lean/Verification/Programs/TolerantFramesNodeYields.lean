@@ -330,7 +330,8 @@ def StepYieldsEmpty (G : NormalGraph ι) (node : Node) (st : SinglePass.Stepped 
     | .makeAt .. | .arrLit .. | .letE .. | .writeAt .. | .setElem .. | .construct .. | .invoke .. => true
     | _ => false) = true ∧
   ((st.stepDeriv.bind (PromiseCalls.promiseOf G)).isNone = true ∨
-   (st.stepDeriv.bind ExpressionEffects.selectedEffect).any (·.poly.isSome) = true)
+   (st.stepDeriv.bind ExpressionEffects.selectedEffect).any (·.poly.isSome) = true ∨
+   (match node.expression with | .invoke .. => false | _ => true) = true)
 
 /-- **What a node's step means with its kept yields** `ys`: the step's
 judgment carrying them (`YieldsJudged`), a return's goal from the state after the step,

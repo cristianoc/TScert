@@ -37,6 +37,7 @@ def encodeInterfaces (modules : List Fragment.ModuleAst) (est : Established) (ta
             (match s.poly with | some pe => [("poly", EffectCodec.polyEffectJ pe)] | none => []) ++
             (if s.preservesPublic then [("preservesPublic", toJson true)] else []) ++
             (if s.preservesPublicHeap then [("preservesPublicHeap", toJson true)] else []) ++
+            (if s.noPrivLeak then [("noPrivLeak", toJson true)] else []) ++
             (if retPph then [("resultPreservesPublicHeap", toJson true)] else []))
       return Json.mkObj [("name", toJson n), ("namePos", p), ("established", value)]
     return Json.mkObj [("module", interfaceModuleJson m), ("entries", toJson entries),
@@ -74,11 +75,13 @@ def decodeInterfaces (sc : ImportScope) (j : Json) : Except String (Established 
       let hasPoly := (e.getObjVal? "poly").isOk
       let hasPreservesPublic := (e.getObjVal? "preservesPublic").isOk
       let hasPreservesPublicHeap := (e.getObjVal? "preservesPublicHeap").isOk
+      let hasNoPrivLeak := (e.getObjVal? "noPrivLeak").isOk
       let hasResultPreservesPublicHeap := (e.getObjVal? "resultPreservesPublicHeap").isOk
       fieldsExactly e (["exits", "resultExits", "unit", "interface"] ++
         (if hasSpec then ["spec"] else []) ++ (if hasPoly then ["poly"] else []) ++
         (if hasPreservesPublic then ["preservesPublic"] else []) ++
         (if hasPreservesPublicHeap then ["preservesPublicHeap"] else []) ++
+        (if hasNoPrivLeak then ["noPrivLeak"] else []) ++
         (if hasResultPreservesPublicHeap then ["resultPreservesPublicHeap"] else []))
       let at_ := fun (field : String) (msg : String) => s!"the interface entry {n} of {m.location}: {field}: {msg}"
       let s ← (do EffectJson.StatedEffect.ofExits (← fromJson? (← jField e "exits"))).mapError (at_ "exits")
@@ -98,12 +101,17 @@ def decodeInterfaces (sc : ImportScope) (j : Json) : Except String (Established 
           if !b then throw (at_ "preservesPublicHeap" "must be true when present")
           pure b
         else pure false
+      let noPrivLeak ← if hasNoPrivLeak then do
+          let b ← (fromJson? (← jField e "noPrivLeak") : Except String Bool).mapError (at_ "noPrivLeak")
+          if !b then throw (at_ "noPrivLeak" "must be true when present")
+          pure b
+        else pure false
       let resultPreservesPublicHeap ← if hasResultPreservesPublicHeap then do
           let b ← (fromJson? (← jField e "resultPreservesPublicHeap") : Except String Bool).mapError (at_ "resultPreservesPublicHeap")
           if !b then throw (at_ "resultPreservesPublicHeap" "must be true when present")
           pure b
         else pure false
-      let s := { s with spec, poly, preservesPublic, preservesPublicHeap }
+      let s := { s with spec, poly, preservesPublic, preservesPublicHeap, noPrivLeak }
       let (ret, rt, ra, rf, rfr, rfo, rfaf) ← (do EffectJson.classOfExits (← fromJson? (← jField e "resultExits"))).mapError (at_ "resultExits")
       if rt || ra.isSome || rf || rfr || rfo || rfaf then throw (at_ "resultExits" "a returned function's established exits bound no throw")
       let u ← e.getObjValAs? String "unit"

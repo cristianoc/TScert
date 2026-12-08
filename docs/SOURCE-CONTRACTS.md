@@ -3860,7 +3860,7 @@ where the native is modelled, and audited otherwise:
 
 A location is **confined** when it belongs to a module's private state (the
 `@state` region, [footprints](FOOTPRINTS.md)), and a value is **public** when
-no confined location is reachable from it. A call effect may state three
+no confined location is reachable from it. A call effect may state four
 guarantees about confinement beside its footprint:
 
 - `preservesPublic`: when the receiver and every argument are public, the
@@ -3870,35 +3870,45 @@ guarantees about confinement beside its footprint:
   arguments), the call stores no reference to a confined location into a
   public location.
 - `publicResult`: the returned value is public, whatever the arguments.
+- `noPrivLeak`: for any caller-private heap set `Priv` unreachable from the
+  callee value (`ClosedOutRef` before the call), the call never stores a
+  reference to `Priv` into any location outside `Priv` (`ClosedOutRef` after
+  the call), even when arguments reach `Priv`.
 
 A caller keeps a slot's "public" knowledge across a call only where the
-callee states one of them. A function of the program states
-`preservesPublic` or `preservesPublicHeap` only where its body is checked to
+callee states one of the first three, and keeps local ownership (`owned`) of
+objects passed to a call whose return type is inert where the callee states
+`noPrivLeak`. A function of the program states `preservesPublic`,
+`preservesPublicHeap`, or `noPrivLeak` only where its body is checked to
 establish it, step by step (and at every return for `preservesPublic`). One
-stating both is checked in one run assuming nothing public of its
-parameters, so each of its returns is public whatever its arguments, and it
-states `publicResult` too. A native states them by its contract. Each such contract is trusted input to
+stating both `preservesPublic` and `preservesPublicHeap` is checked in one run
+assuming nothing public of its parameters, so each of its returns is public
+whatever its arguments, and it states `publicResult` too. A native states them by its contract. Each such contract is trusted input to
 acceptance, audited against the specification below. Each native carrying
 `preservesPublicHeap` writes only scalars, byte buffers, or host-internal
 slots outside the model heap, so it cannot store a confined reference into a
 public model location even when passed confined arguments; each native
 carrying `preservesPublic` reads its inputs, allocates only what it returns,
 and writes only its receiver's own state, so with public inputs its result
-is public and public locations stay closed.
+is public and public locations stay closed; each native carrying `noPrivLeak`
+either writes no location at all or writes only numeric bytes into a typed
+array's buffer, so it cannot store a reference to any caller-private location
+outside `Priv`.
 
 | Native | Guarantee | Argument |
 | --- | --- | --- |
 | `pop`, `shift`, `reverse`, `splice` (`receiverSpineEffect`); `push`; `unshift` | `preservesPublic` | each writes only its receiver's spine and element cells, with values that are its arguments or elements of the receiver, all public by the premise ([ECMA-262](REFERENCES.md#ecma-262), `Array.prototype.{pop,shift,reverse,splice,push,unshift}`; audited) |
 | `slice` | `preservesPublic` | allocates its result, a shallow copy of a public receiver's elements (`Array.prototype.slice`; audited) |
 | `new Array(n).fill(v)` (`%ArrayFilled%`) | `preservesPublic` | allocates an array of `n` copies of `v`, public by the premise (`Array`, `Array.prototype.fill`; audited) |
-| an array's element read (`%ElementAt%`, at an index below the length) | `preservesPublic` | writes nothing and returns an element of a public array, which is public |
+| an array's element read (`%ElementAt%`) | `noPrivLeak`; `preservesPublic` at an index below the length | writes no location and allocates no object; at an in-bounds index returns an element of a public array, which is public |
+| open property read (`%Read:k%`), typed-array element/length read (`%ByteAt%`, `%ByteLength%`), and global `typeof` probes (`%TypeOf:document%`, `%TypeOf:navigator%`, `%TypeOf:OffscreenCanvas%`) | `noPrivLeak` | each reads its operand or host global without writing any location or allocating an object (`OrdinaryGet`, `TypedArrayGetElement`, `get %TypedArray%.prototype.length`, `typeof`; audited) |
 | `Set` `add`, `Map` `set`, `WeakMap` `set` | `preservesPublic` | they write only the receiver's host-internal table (and `size`, a number, for `Set` and `Map`), storing arguments that are public by the premise, and return the receiver (ECMA-262 `Map.prototype.set`, `Set.prototype.add`, `WeakMap.prototype.set`; audited) |
 | `Set` and `Map` `delete`, `clear`; `WeakMap` `get`, `has`, `delete` | `preservesPublic`, `preservesPublicHeap` | they either read the receiver's host-internal table without writing or only remove entries and update `size`, a number, so they can never store a confined reference into a public collection; a read on a public collection returns a value it holds, which is public (ECMA-262 `Map.prototype`, `Set.prototype`, `WeakMap.prototype`; audited) |
 | `Set` `has`; `Map` `get`, `has` | `preservesPublicHeap` | they read the receiver's host-internal table without writing any model location, so every public partition stays closed; keeping `preservesPublicHeap` alone leaves them `self` method members compatible with `ReadonlySet` and `ReadonlyMap` (ECMA-262 `Map.prototype.{get,has}`, `Set.prototype.has`; audited) |
 | `%Iterate%` and `%Iterate:String%`, `%Iterate:Set%`, `%Iterate:Map%`, `%Iterate:Segments%`, with their steps | `preservesPublic`, `preservesPublicHeap`, beside `freshObject` / `receiverFields` | each allocates a fresh iterator holding the iterable; a step writes only that iterator's position, a number, and yields an element of the iterable or a fresh pair of them, public where the iterable is ([native footprints](#native-footprints); audited) |
 | the step of `%Iterate:Iterator%` (a `Set` or `Map` iterator stepped as its own iterable) | `preservesPublicHeap` | it writes only the iterator's host-internal position, outside the model heap ([native footprints](#native-footprints); audited) |
 | `new Set`, `new Map`, `new WeakMap`, `new RegExp` of strings, regex literal (`%RegExp:Σ%`), `new TypedArray` of a length or a number array, `new OffscreenCanvas`, `Intl.Segmenter` and its `segment` | `preservesPublic`, `preservesPublicHeap`, beside `freshObject` | each allocates a fresh host object and mutates no pre-existing model location (ECMA-262, ECMA-402, WHATWG HTML; audited) |
-| a typed array's element write (`%ByteSet%`), `fill`, `copyWithin`, `set` (`%ByteFill%`, `%ByteCopyWithin%`, `%ByteCopy%`), and two-argument `subarray` (`%ByteSubarray%`) | `preservesPublic`, `preservesPublicHeap` | `fill`, `copyWithin`, `set`, and element writes store only numbers into the receiver's buffer, which holds no reference, and `subarray` allocates a view over the receiver's own buffer without writing any location (`%TypedArray%.prototype.{fill,copyWithin,set,subarray}`, TypedArraySetElement; audited) |
+| a typed array's element write (`%ByteSet%`), `fill`, `copyWithin`, `set` (`%ByteFill%`, `%ByteCopyWithin%`, `%ByteCopy%`), and two-argument `subarray` (`%ByteSubarray%`) | `preservesPublic`, `preservesPublicHeap`, and `noPrivLeak` on the byte writes | `fill`, `copyWithin`, `set`, and element writes store only numbers into the receiver's buffer, which holds no reference, and `subarray` allocates a view over the receiver's own buffer without writing any location (`%TypedArray%.prototype.{fill,copyWithin,set,subarray}`, TypedArraySetElement; audited) |
 | a canvas context's `measureText`, an element's `getBoundingClientRect`, a canvas's `getContext("2d")` | `preservesPublic`, `preservesPublicHeap` (`freshObject` for the first two) | each returns a fresh host object or the canvas's own context, and writes no location of the model (WHATWG HTML, CSSOM View; audited) |
 | `document.createElement("canvas")`, `document.createElement("span")` | `preservesPublic`, `preservesPublicHeap`, `publicResult`, `freshObject` | a fresh element no module's state holds and writes no model location (WHATWG DOM; audited) |
 | a native regex's `exec`, `test`, `[Symbol.match]`, `[Symbol.replace]` and the members dispatching to them | `preservesPublicHeap`; `publicResult` on `exec` and `[Symbol.match]` | each writes only its regex's `lastIndex`, a number, and `exec` and `[Symbol.match]` return a fresh match array or `null` (as [above](#native-footprints); audited) |

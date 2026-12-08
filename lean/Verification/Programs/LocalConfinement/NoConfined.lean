@@ -155,79 +155,6 @@ theorem noConfinedAt_edge {n : Nat} {Cl₀ : Nat → Prop} {conf : Table} {post 
   simp only [mapEnv, hpush]
   exact hall _ (hN x hx).2
 
-/-- An array value whose own spine location (if any) and every element cell listed
-by that spine carry `owner = none` (`isConfined W loc = false`). -/
-def PublicCellsVal {n : Nat} (W : WorldT n) (h : Heap) (v : Val) : Prop :=
-  ∀ s, (fieldsOf v).lookup arraySpineKey = some s →
-    isConfined W s = false ∧
-    ∀ ls l, h[s]?.bind spineEntries = some ls → some l ∈ ls → isConfined W l = false
-
-/-- Per-node invariant for `publicCells`. -/
-def PublicCellsAt {n : Nat} (conf : Table) (l : Nat) (ρ : Env) (W : WorldT n) (h : Heap) : Prop :=
-  ∀ x ∈ (conf.at l).publicCells, PublicCellsVal W h (ρ x)
-
-theorem publicCellsAt_empty {n : Nat} {conf : Table} {l : Nat} {ρ : Env} {W : WorldT n} {h : Heap}
-    (he : (conf.at l).publicCells = []) : PublicCellsAt conf l ρ W h := by
-  intro x hx; rw [he] at hx; cases hx
-
-theorem publicCellsVal_of_inert {n : Nat} {W : WorldT n} {h : Heap} {v : Val}
-    (hi : Inert allC v) : PublicCellsVal W h v := by
-  intro s hs
-  have h0 := hi.1 (.key arraySpineKey)
-  simp only [TolerantFrames.Reach.next] at h0
-  rw [h0] at hs; cases hs
-
-theorem publicCellsVal_of_publicValue {n : Nat} {W : WorldT n} {h : Heap} {v : Val}
-    (hp : ModuleOwnership.PublicValue W h v) : PublicCellsVal W h v := by
-  obtain ⟨Cl, ⟨hnc, _, hcl⟩, hdir⟩ := hp
-  intro sp hlk
-  have hsp_in : Cl sp := hdir.1 arraySpineKey sp (lookup_mem_pair hlk)
-  obtain ⟨r, hr, ho⟩ := hnc sp hsp_in
-  refine ⟨by simp [isConfined, hr, ho], fun ls loc hget hmem => ?_⟩
-  obtain ⟨u, hu, hse⟩ := Option.bind_eq_some_iff.mp hget
-  have hloc_in : Cl loc := (hcl sp hsp_in u hu).2.2 ls loc hse hmem
-  obtain ⟨rl, hrl, hol⟩ := hnc loc hloc_in
-  simp [isConfined, hrl, hol]
-
-theorem publicCellsAt_transfer {conf : Table} {l : Nat} {ρ : Env}
-    {s s' : TolerantFrames.IndexedHeap}
-    (ha : TolerantFrames.Admissible s s') (hh : s'.h = s.h)
-    (hp : PublicCellsAt conf l ρ s.W s.h) : PublicCellsAt conf l ρ s'.W s'.h := by
-  intro x hx sp hsp
-  obtain ⟨hsp_nc, hcells⟩ := hp x hx sp hsp
-  have hlt_w : ∀ m, isConfined s.W m = false → m < s.h.length → isConfined s'.W m = false := by
-    intro m hm hmlt
-    have hlenW : (entries s.W).length = s.h.length := by
-      have := s.ok.1.1; simp only [toList, List.length_map] at this; exact this.symm
-    have htr : isConfined (trunc s'.n ha.1 s.W) m = false := by simpa [isConfined_trunc] using hm
-    rw [WExt_isConfined ha.2 (by simp [hlenW, hmlt]), htr]
-  refine ⟨?_, fun ls loc hget hmem => ?_⟩
-  · by_cases hlt : sp < s.h.length
-    · exact hlt_w sp hsp_nc hlt
-    · have hlenW : (entries s'.W).length = s'.h.length := by
-        have := s'.ok.1.1; simp only [toList, List.length_map] at this; exact this.symm
-      rw [hh] at hlenW
-      have hnone : roleAt s'.W sp = none := List.getElem?_eq_none (by rw [roles_length, hlenW]; omega)
-      simp [isConfined, hnone]
-  · rw [hh] at hget
-    have hloc_nc := hcells ls loc hget hmem
-    have hloc_lt : loc < s.h.length := (s.ok.entries_cells hget hmem).2
-    exact hlt_w loc hloc_nc hloc_lt
-
-theorem publicCellsAt_edge {n : Nat} {conf : Table} {post : NodeConf} {srcWidth : Nat}
-    {pushed : Bool} {mapping : Mapping} {t : Nat} {dstWidth : Nat} {ρ : Env} {v : Val}
-    {W : WorldT n} {h : Heap}
-    (he : edgeOk post srcWidth pushed mapping dstWidth (conf.at t) = true)
-    (hpost : ∀ x ∈ post.publicCells, PublicCellsVal W h (push v ρ x)) :
-    PublicCellsAt conf t (mapEnv mapping (if pushed then push v ρ else ρ)) W h := by
-  simp only [edgeOk, Bool.and_eq_true, List.all_eq_true, List.contains_iff_mem] at he
-  have hPC := he.2.1
-  have hpush : ∀ k, (if pushed then push v ρ else ρ) k = push v ρ (if pushed then k else k + 1) := by
-    intro k; cases pushed <;> rfl
-  intro x hx
-  simp only [mapEnv, hpush]
-  exact hpost _ (hPC x hx).2
-
 /-- Monotone world property for `publicSpines`: if `v` has an own array spine
 at `s`, then `isConfined W s = false`. -/
 def PublicSpinesVal {n : Nat} (W : WorldT n) (v : Val) : Prop :=
@@ -241,9 +168,13 @@ theorem publicSpinesAt_empty {n : Nat} {conf : Table} {l : Nat} {ρ : Env} {W : 
     (he : (conf.at l).publicSpines = []) : PublicSpinesAt conf l ρ W := by
   intro x hx; rw [he] at hx; cases hx
 
-theorem publicSpinesVal_of_publicCells {n : Nat} {W : WorldT n} {h : Heap} {v : Val}
-    (hp : PublicCellsVal W h v) : PublicSpinesVal W v :=
-  fun sp hlk => (hp sp hlk).1
+theorem publicSpinesVal_of_publicValue {n : Nat} {W : WorldT n} {h : Heap} {v : Val}
+    (hp : ModuleOwnership.PublicValue W h v) : PublicSpinesVal W v := by
+  obtain ⟨Cl, ⟨hnc, _, _⟩, hdir⟩ := hp
+  intro sp hlk
+  have hsp_in : Cl sp := hdir.1 arraySpineKey sp (lookup_mem_pair hlk)
+  obtain ⟨r, hr, ho⟩ := hnc sp hsp_in
+  simp [isConfined, hr, ho]
 
 theorem publicSpinesAt_transfer {conf : Table} {l : Nat} {ρ : Env}
     {s s' : TolerantFrames.IndexedHeap}
@@ -269,14 +200,14 @@ theorem publicSpinesAt_edge {n : Nat} {conf : Table} {post : NodeConf} {srcWidth
     (hpost : ∀ x ∈ post.publicSpines, PublicSpinesVal W (push v ρ x)) :
     PublicSpinesAt conf t (mapEnv mapping (if pushed then push v ρ else ρ)) W := by
   simp only [edgeOk, Bool.and_eq_true, List.all_eq_true, List.contains_iff_mem] at he
-  have hPS := he.2.2
+  have hPS := he.2
   have hpush : ∀ k, (if pushed then push v ρ else ρ) k = push v ρ (if pushed then k else k + 1) := by
     intro k; cases pushed <;> rfl
   intro x hx
   simp only [mapEnv, hpush]
   exact hpost _ (hPS x hx).2
 
-/-- **`modOutsideNodes` soundness with `directPathsAt`, `noConfined`, `publicCells`, and `publicSpines`**,
+/-- **`modOutsideNodes` soundness with `directPathsAt`, `noConfined`, and `publicSpines`**,
 for non-polymorphic confined runs (`Table.framedFull`). -/
 theorem checkNode_sound_mod_nc {k₀ : Nat} {Cl₀ : Nat → Prop} {G : NormalGraph ι} {images : InstanceImageCheck G}
     {codes : CodeEntry ι → Bool} {sums : List (ReadSummary ι)} {claims : List (PointClaim ι)}
@@ -299,7 +230,6 @@ theorem checkNode_sound_mod_nc {k₀ : Nat} {Cl₀ : Nat → Prop} {G : NormalGr
     (hdirAt : DirectPublicAt conf l ρ W₀ h₀)
     (hncAt : conf.modHolders.isSome = true → conf.modConfinedEntry.isEmpty = true →
       NoConfinedAt Cl₀ conf l ρ s.W s.h)
-    (hpcells : PublicCellsAt conf l ρ s.W s.h)
     (hpspines : PublicSpinesAt conf l ρ s.W)
     (hmcl : ModClosureAt conf l ρ s.W s.h)
     (hval : isVal v = true)
@@ -307,13 +237,13 @@ theorem checkNode_sound_mod_nc {k₀ : Nat} {Cl₀ : Nat → Prop} {G : NormalGr
     (hsteps : Steps k s.h (instantiate 0 ρ node.expression) s'.h v) (hkn : k < s.n) :
     ∀ sp, (l, sp) ∈ conf.modOutsideNodes →
       let ncList := if conf.modHolders.isSome && conf.modConfinedEntry.isEmpty then (conf.at l).noConfined else []
-      ((conf.at l).publicSlots ≠ [] ∨ conf.directPathsAt l ≠ [] ∨ ncList ≠ [] ∨ (conf.at l).publicCells ≠ [] ∨ (conf.at l).publicSpines ≠ []) →
+      ((conf.at l).publicSlots ≠ [] ∨ conf.directPathsAt l ≠ [] ∨ ncList ≠ [] ∨ (conf.at l).publicSpines ≠ []) →
       (FrameSpec.modSpec sp (conf.at l).publicSlots (conf.at l).owned (conf.at l).ownedArr
-        (conf.at l).freshFields (conf.directPathsAt l) ncList (conf.at l).publicCells (conf.at l).publicSpines).SupportedIn
+        (conf.at l).freshFields (conf.directPathsAt l) ncList (conf.at l).publicSpines).SupportedIn
         stepK ρ s.h s'.h := by
   let pre := conf.at l
   simp only [checkNode, Bool.and_eq_true] at hchk
-  obtain ⟨⟨⟨⟨⟨⟨_, _⟩, hmodOk⟩, ⟨⟨hpathsOk, _⟩, ⟨hpcNv, hpsNv⟩⟩⟩, _⟩, _⟩, ⟨hthrowOk, _⟩⟩ := hchk
+  obtain ⟨⟨⟨⟨⟨⟨_, _⟩, hmodOk⟩, ⟨⟨hpathsOk, _⟩, hpsNv⟩⟩, _⟩, _⟩, ⟨⟨hthrowOk, _⟩, _⟩⟩ := hchk
   obtain ⟨Priv, hbd, _, hof, hoa, _, _⟩ := hconf
   obtain ⟨hold_pub, hff⟩ := hold
   intro sp hmem
@@ -413,76 +343,36 @@ theorem checkNode_sound_mod_nc {k₀ : Nat} {Cl₀ : Nat → Prop} {G : NormalGr
               have hr' : ModuleOwnership.rootOf r = some x := by
                 cases r <;> first | exact hr | simp [regionRootOf, ModuleOwnership.rootOf] at hr
               exact ModuleOwnership.closedPublic_region_disjoint hcl (hnc x hxm) r hr' hm)
-        (fun r loc hpc _ hm => by
+        (fun r loc hps _ hm => by
           have hcase :
-              (∃ x, (x ∈ pre.publicCells ∨ x ∈ pre.publicSpines) ∧ (fieldsOf (ρ x)).lookup arraySpineKey = some loc) ∨
-              (∃ x, (x ∈ pre.publicCells ∨ x ∈ pre.publicSpines) ∧ HeapKnowledge.elementsOf (ρ x) = some loc) ∨
-              (∃ x ∈ pre.publicCells, some loc ∈ spineCells s.h (ρ x)) := by
-            simp only [Bool.or_eq_true] at hpc
-            rcases hpc with hpc | hps
-            · cases r with
-              | field x k =>
-                simp only [publicCellsRegion, Bool.and_eq_true, beq_iff_eq, List.contains_iff_mem] at hpc
-                obtain ⟨rfl, hx⟩ := hpc
-                simp only [Region.mem, beq_iff_eq] at hm
-                exact .inl ⟨x, .inl hx, hm⟩
-              | path x p k =>
-                cases p with
-                | nil =>
-                  simp only [publicCellsRegion, Bool.and_eq_true, beq_iff_eq, List.contains_iff_mem] at hpc
-                  obtain ⟨rfl, hx⟩ := hpc
-                  simp only [Region.mem, HeapKnowledge.readPath, beq_iff_eq] at hm
-                  exact .inl ⟨x, .inl hx, hm⟩
-                | cons _ _ => simp [publicCellsRegion] at hpc
-              | spine x p =>
-                cases p with
-                | nil =>
-                  simp only [publicCellsRegion, List.contains_iff_mem] at hpc
-                  simp only [Region.mem, HeapKnowledge.readPath, beq_iff_eq] at hm
-                  exact .inr (.inl ⟨x, .inl hpc, hm⟩)
-                | cons _ _ => simp [publicCellsRegion] at hpc
-              | cells x =>
-                simp only [publicCellsRegion, List.contains_iff_mem] at hpc
-                simp only [Region.mem, List.contains_iff_mem] at hm
-                exact .inr (.inr ⟨x, hpc, hm⟩)
-              | pathCells x p =>
-                cases p with
-                | nil =>
-                  simp only [publicCellsRegion, List.contains_iff_mem] at hpc
-                  simp only [Region.mem, HeapKnowledge.readPath, List.contains_iff_mem] at hm
-                  exact .inr (.inr ⟨x, hpc, hm⟩)
-                | cons _ _ => simp [publicCellsRegion] at hpc
-              | _ => simp [publicCellsRegion] at hpc
-            · cases r with
-              | field x k =>
+              (∃ x ∈ pre.publicSpines, (fieldsOf (ρ x)).lookup arraySpineKey = some loc) ∨
+              (∃ x ∈ pre.publicSpines, HeapKnowledge.elementsOf (ρ x) = some loc) := by
+            cases r with
+            | field x k =>
+              simp only [publicSpinesRegion, Bool.and_eq_true, beq_iff_eq, List.contains_iff_mem] at hps
+              obtain ⟨rfl, hx⟩ := hps
+              simp only [Region.mem, beq_iff_eq] at hm
+              exact .inl ⟨x, hx, hm⟩
+            | path x p k =>
+              cases p with
+              | nil =>
                 simp only [publicSpinesRegion, Bool.and_eq_true, beq_iff_eq, List.contains_iff_mem] at hps
                 obtain ⟨rfl, hx⟩ := hps
-                simp only [Region.mem, beq_iff_eq] at hm
-                exact .inl ⟨x, .inr hx, hm⟩
-              | path x p k =>
-                cases p with
-                | nil =>
-                  simp only [publicSpinesRegion, Bool.and_eq_true, beq_iff_eq, List.contains_iff_mem] at hps
-                  obtain ⟨rfl, hx⟩ := hps
-                  simp only [Region.mem, HeapKnowledge.readPath, beq_iff_eq] at hm
-                  exact .inl ⟨x, .inr hx, hm⟩
-                | cons _ _ => simp [publicSpinesRegion] at hps
-              | spine x p =>
-                cases p with
-                | nil =>
-                  simp only [publicSpinesRegion, List.contains_iff_mem] at hps
-                  simp only [Region.mem, HeapKnowledge.readPath, beq_iff_eq] at hm
-                  exact .inr (.inl ⟨x, .inr hps, hm⟩)
-                | cons _ _ => simp [publicSpinesRegion] at hps
-              | _ => simp [publicSpinesRegion] at hps
-          rcases hcase with ⟨x, hx, hlk⟩ | ⟨x, hx, hel⟩ | ⟨x, hx, hsc⟩
-          · rcases hx with hx | hx
-            · exact (hpcells x hx loc hlk).1
-            · exact hpspines x hx loc hlk
+                simp only [Region.mem, HeapKnowledge.readPath, beq_iff_eq] at hm
+                exact .inl ⟨x, hx, hm⟩
+              | cons _ _ => simp [publicSpinesRegion] at hps
+            | spine x p =>
+              cases p with
+              | nil =>
+                simp only [publicSpinesRegion, List.contains_iff_mem] at hps
+                simp only [Region.mem, HeapKnowledge.readPath, beq_iff_eq] at hm
+                exact .inr ⟨x, hps, hm⟩
+              | cons _ _ => simp [publicSpinesRegion] at hps
+            | _ => simp [publicSpinesRegion] at hps
+          rcases hcase with ⟨x, hx, hlk⟩ | ⟨x, hx, hel⟩
+          · exact hpspines x hx loc hlk
           · have hnv : x < c.context.length ∧ nonViewTy G (c.context.getD x []) = true := by
-              rcases hx with hx | hx
-              · simpa [Bool.and_eq_true, decide_eq_true_eq] using List.all_eq_true.mp hpcNv x hx
-              · simpa [Bool.and_eq_true, decide_eq_true_eq] using List.all_eq_true.mp hpsNv x hx
+              simpa [Bool.and_eq_true, decide_eq_true_eq] using List.all_eq_true.mp hpsNv x hx
             obtain ⟨A, hA⟩ : ∃ A, c.context[x]? = some A := ⟨c.context[x], List.getElem?_eq_getElem hnv.1⟩
             have hA' : c.context.getD x [] = A := by simp [List.getD_eq_getElem?_getD, hA]
             have hds := nonViewTy_sound (hA' ▸ hnv.2) (he.2 x A hA)
@@ -493,30 +383,12 @@ theorem checkNode_sound_mod_nc {k₀ : Nat} {Cl₀ : Nat → Prop} {G : NormalGr
               | some sp =>
                 simp only [HeapKnowledge.elementsOf, hlk, Option.some.injEq] at hel
                 subst hel
-                rcases hx with hx | hx
-                · exact (hpcells x hx sp (by simpa [hvx, fieldsOf] using hlk)).1
-                · exact hpspines x hx sp (by simpa [hvx, fieldsOf] using hlk)
+                exact hpspines x hx sp (by simpa [hvx, fieldsOf] using hlk)
               | none =>
                 cases cd with
                 | view _ _ _ => simp [HeapKnowledge.descriptorSpine] at hds
                 | _ => simp [HeapKnowledge.elementsOf, hlk] at hel
-            | _ => rw [hvx] at hel; simp [HeapKnowledge.elementsOf] at hel
-          · have hnv := List.all_eq_true.mp hpcNv x hx
-            simp only [Bool.and_eq_true, decide_eq_true_eq] at hnv
-            obtain ⟨A, hA⟩ : ∃ A, c.context[x]? = some A := ⟨c.context[x], List.getElem?_eq_getElem hnv.1⟩
-            have hA' : c.context.getD x [] = A := by simp [List.getD_eq_getElem?_getD, hA]
-            have hds := nonViewTy_sound (hA' ▸ hnv.2) (he.2 x A hA)
-            simp only [spineCells, hds, entriesAt, List.append_nil] at hsc
-            cases hlk : (fieldsOf (ρ x)).lookup arraySpineKey with
-            | none => rw [hlk] at hsc; simp at hsc
-            | some sp =>
-              rw [hlk] at hsc
-              dsimp only at hsc
-              cases hget : s.h[sp]?.bind spineEntries with
-              | none => rw [hget] at hsc; cases hsc
-              | some ls =>
-                rw [hget] at hsc
-                exact (hpcells x hx sp hlk).2 ls loc hget hsc)
+            | _ => rw [hvx] at hel; simp [HeapKnowledge.elementsOf] at hel)
 
 theorem plainValInNc_isPlainValTerm {width d : Nat} {inNc : Nat → Bool} {t : Tm}
     (h : plainValInNc width inNc d t = true) : ProgramTyping.isPlainValTerm t = true := by
@@ -1459,7 +1331,7 @@ theorem checkNode_sound_noConfined {Cl₀ : Nat → Prop} {G : NormalGraph ι} {
         ((conf.preservesPublicParams.map (·.2)).getD false = true → ModuleOwnership.DirectIn Cl' v)) := by
   let pre := conf.at l
   simp only [checkNode, Bool.and_eq_true] at hchk
-  obtain ⟨⟨⟨⟨⟨⟨_, _⟩, _⟩, _⟩, hnormOk⟩, _⟩, ⟨hthrowOk, hpubCert⟩⟩ := hchk
+  obtain ⟨⟨⟨⟨⟨⟨_, _⟩, _⟩, _⟩, hnormOk⟩, _⟩, ⟨⟨hthrowOk, hpubCert⟩, _⟩⟩ := hchk
   by_cases htl : conf.throwOnly.contains l = true
   · simp only [htl, Bool.not_true, Bool.false_or, Bool.and_eq_true, Bool.or_eq_true,
       Bool.not_eq_true', List.all_eq_true, List.contains_iff_mem] at hthrowOk
@@ -1986,18 +1858,6 @@ theorem checkNode_sound_noConfined_handler {n : Nat} {Cl₀ : Nat → Prop} {G :
   · exact noConfinedAt_empty (Option.isNone_iff_eq_none.mp (Option.isSome_eq_false_iff.mp hnp)) hchk.1.2.1.1.2
   · exact noConfinedAt_throwOnly htl
 
-theorem checkNode_sound_publicCells_handler {n : Nat} {G : NormalGraph ι} {images : InstanceImageCheck G}
-    {codes : CodeEntry ι → Bool} {sums : List (ReadSummary ι)} {claims : List (PointClaim ι)}
-    {conf : Table} {l : Nat} {node : Node} {c : PointClaim ι} {stepK : HeapKnowledge.Knowledge}
-    {deriv : Option (ProgramCertificates.Evidence ι)} {extraSpec : Option CallEffects.EffectSpec}
-    {extraConf : Bool} {effect : Option (HeapExpressionRules.StepEvidence ι)}
-    {t : Target} {ρ : Env} {W : WorldT n} {h : Heap}
-    (hchk : checkNode G images codes sums claims conf l node c stepK deriv extraSpec extraConf effect = true)
-    (hh : node.handler = some t) :
-    PublicCellsAt conf t.label ρ W h := by
-  simp only [checkNode, hh, Bool.and_eq_true, List.isEmpty_iff] at hchk
-  exact publicCellsAt_empty hchk.1.2.2.1
-
 theorem checkNode_sound_publicSpines_handler {n : Nat} {G : NormalGraph ι} {images : InstanceImageCheck G}
     {codes : CodeEntry ι → Bool} {sums : List (ReadSummary ι)} {claims : List (PointClaim ι)}
     {conf : Table} {l : Nat} {node : Node} {c : PointClaim ι} {stepK : HeapKnowledge.Knowledge}
@@ -2008,525 +1868,7 @@ theorem checkNode_sound_publicSpines_handler {n : Nat} {G : NormalGraph ι} {ima
     (hh : node.handler = some t) :
     PublicSpinesAt conf t.label ρ W := by
   simp only [checkNode, hh, Bool.and_eq_true, List.isEmpty_iff] at hchk
-  exact publicSpinesAt_empty hchk.1.2.2.2
-
-private theorem publicCellsVal_preserve_spine {s s' : TolerantFrames.IndexedHeap} {v : Val}
-    (hadm : TolerantFrames.Admissible s s')
-    (href : RefsOk s.W v)
-    (hp : PublicCellsVal s.W s.h v)
-    (hsp_pres : ∀ sp, (fieldsOf v).lookup arraySpineKey = some sp →
-      isConfined s.W sp = false →
-      ∀ ls' loc, s'.h[sp]?.bind spineEntries = some ls' → some loc ∈ ls' →
-        (∃ ls, s.h[sp]?.bind spineEntries = some ls ∧ some loc ∈ ls) ∨
-        (s.h.length ≤ loc ∧ isConfined s'.W loc = false)) :
-    PublicCellsVal s'.W s'.h v := by
-  have hlenW : (entries s.W).length = s.h.length := by
-    have := s.ok.1.1; simp only [toList, List.length_map] at this; exact this.symm
-  have hkeep_nc : ∀ m, m < s.h.length → isConfined s.W m = false → isConfined s'.W m = false := by
-    intro m hm hnc
-    have htr : isConfined (trunc s'.n hadm.1 s.W) m = false := by simpa [isConfined_trunc] using hnc
-    rw [WExt_isConfined hadm.2 (by simp [hlenW, hm]), htr]
-  intro sp hlk
-  obtain ⟨hsp_nc, hcells⟩ := hp sp hlk
-  have hsp_lt : sp < s.h.length := by
-    cases v with
-    | objAt fs cd oid =>
-      have hsr : RefOk s.W (.slot arraySpineKey sp) := href _ (by
-        rw [Kinds.refs_objAt]; exact List.mem_append_left _
-          (by simp only [objRefs, List.mem_cons, List.mem_map]; exact .inr ⟨(arraySpineKey, sp), lookup_mem_pair hlk, rfl⟩))
-      simp only [RefOk] at hsr
-      cases hro : roleAt s.W sp with
-      | none => rw [hro] at hsr; cases hsr
-      | some r => have := roleAt_lt hro; omega
-    | _ => simp [fieldsOf] at hlk
-  refine ⟨hkeep_nc sp hsp_lt hsp_nc, fun ls' loc hget' hmem' => ?_⟩
-  rcases hsp_pres sp hlk hsp_nc ls' loc hget' hmem' with ⟨ls, hget, hmem⟩ | ⟨_, hnc'⟩
-  · have hloc_lt := (s.ok.entries_cells hget hmem).2
-    exact hkeep_nc loc hloc_lt (hcells ls loc hget hmem)
-  · exact hnc'
-
-private theorem steps_writeNonSpineField_keep {n k : Nat} {W : WorldT n} {h h' : Heap}
-    {f : PropKey} {va vb u : Val}
-    (hf : f ≠ arraySpineKey) (hva : isVal va = true) (hvb : isVal vb = true) (hu : isVal u = true)
-    (href : RefsOk W va)
-    (hst : Steps k h (.writeAt f va vb) h' u) :
-    (∀ sp o, roleAt W sp = some ⟨.spine .array, o⟩ → h'[sp]? = h[sp]?) ∧ u = .nul := by
-  cases hst with
-  | refl => simp [isVal] at hu
-  | next st rest =>
-    cases st with
-    | writeC1 s => exact absurd s (value_no_step hva)
-    | writeC2 _ s => exact absurd s (value_no_step hvb)
-    | @writeField _ _ _ _ loc _ _ _ hlk =>
-      cases rest with
-      | refl =>
-        refine ⟨fun sp o hsp => ?_, rfl⟩
-        have hne : sp ≠ loc := by
-          intro heq; subst heq
-          have hsr : RefOk W (.slot f sp) := href _ (by
-            rw [Kinds.refs_objAt]; exact List.mem_append_left _
-              (by simp only [objRefs, List.mem_cons, List.mem_map]; exact .inr ⟨(f, sp), lookup_mem_pair hlk, rfl⟩))
-          simp only [RefOk, hsp, SlotRole] at hsr
-          exact hf hsr
-        exact List.getElem?_set_ne (Ne.symm hne)
-      | next s2 _ => exact absurd s2 (value_no_step rfl)
-
-private theorem steps_boundedWrite_spines {n k : Nat} {W : WorldT n} {h h' : Heap} {va vi vv u : Val}
-    (hok : HeapOk n W h)
-    (ha : isVal va = true) (hi : isVal vi = true) (hv : isVal vv = true) (hu : isVal u = true)
-    (hhv : HeapVals h)
-    (hst : Steps k h (.writeAt arraySpineKey va (.setElem (.readAt arraySpineKey va) vi vv)) h' u) :
-    (∀ sp o ls' loc, sp < h.length → roleAt W sp = some ⟨.spine .array, o⟩ →
-      h'[sp]?.bind spineEntries = some ls' → some loc ∈ ls' →
-      (∃ ls, h[sp]?.bind spineEntries = some ls ∧ some loc ∈ ls) ∨ h.length ≤ loc) ∧
-    h.length ≤ h'.length ∧ u = .nul := by
-  have hnoOwnFalse : ∀ {m h0 fs desc id e}, fs.lookup arraySpineKey = none →
-      Steps m h0 (.writeAt arraySpineKey (.objAt fs desc id) e) h' u → False := by
-    intro m
-    induction m with
-    | zero => intro _ _ _ _ _ _ hst; cases hst; simp [isVal] at hu
-    | succ m ih =>
-      intro h0 fs desc id e hno hst
-      cases hst with
-      | next s r =>
-        cases s with
-        | writeC1 st => exact absurd st (value_no_step rfl)
-        | writeC2 _ _ => exact ih hno r
-        | writeField _ hlk _ => rw [hlk] at hno; cases hno
-  cases hst with
-  | refl => simp [isVal] at hu
-  | next st1 rest1 =>
-    cases st1 with
-    | writeC1 s => exact absurd s (value_no_step ha)
-    | writeField hval _ _ => simp [isVal] at hval
-    | writeC2 _ st2 =>
-      cases st2 with
-      | setC2 _ s => exact absurd s (value_no_step hi)
-      | setC3 _ _ s => exact absurd s (value_no_step hv)
-      | setC1 st3 =>
-        cases st3 with
-        | readC s => exact absurd s (value_no_step ha)
-        | readProto hnoOwn _ _ => exact False.elim (hnoOwnFalse hnoOwn rest1)
-        | readMissing hnoOwn _ => exact False.elim (hnoOwnFalse hnoOwn rest1)
-        | @readField _ _ _ _ l1 _ _ hlk1 hget1 =>
-          have hlt1 : l1 < h.length := (List.getElem?_eq_some_iff.mp hget1).1
-          have hw1 : isVal _ = true := hhv l1 _ hget1
-          cases rest1 with
-          | refl => simp [isVal] at hu
-          | next st4 rest4 =>
-            cases st4 with
-            | writeC1 s => exact absurd s (value_no_step ha)
-            | writeField hval _ _ => simp [isVal] at hval
-            | writeC2 _ st5 =>
-              cases st5 with
-              | setC1 s => exact absurd s (value_no_step hw1)
-              | setC2 _ s => exact absurd s (value_no_step hi)
-              | setC3 _ _ s => exact absurd s (value_no_step hv)
-              | @setPresent ls0 b0 eloc _ _ _ hel _ =>
-                cases rest4 with
-                | refl => simp [isVal] at hu
-                | next st6 rest6 =>
-                  cases st6 with
-                  | writeC1 s => exact absurd s (value_no_step ha)
-                  | writeC2 _ s => exact absurd s (value_no_step rfl)
-                  | @writeField _ _ _ _ l2 _ _ _ hlk2 =>
-                    cases rest6 with
-                    | refl =>
-                      rw [hlk1] at hlk2; cases hlk2
-                      refine ⟨fun sp o ls' loc hsp_lt hsp_role hget' hmem' => ?_, by simp, rfl⟩
-                      by_cases hsp1 : sp = l1
-                      · subst hsp1
-                        have hlt_s : sp < (h.set eloc vv).length := by simp [hlt1]
-                        simp only [List.getElem?_set_self hlt_s, Option.bind_some, spineEntries, Option.some.injEq] at hget'
-                        subst hget'
-                        exact .inl ⟨ls0, by rw [hget1]; rfl, hmem'⟩
-                      · rw [List.getElem?_set_ne (Ne.symm hsp1)] at hget'
-                        have hne_e : sp ≠ eloc := by
-                          intro heq; subst heq
-                          obtain ⟨⟨oe, hre⟩, _⟩ := hok.entries_cells (by rw [hget1]; rfl) (Kinds.elemLoc_mem hel)
-                          rw [hsp_role] at hre; cases hre
-                        rw [List.getElem?_set_ne (Ne.symm hne_e)] at hget'
-                        exact .inl ⟨ls', hget', hmem'⟩
-                    | next s _ => exact absurd s (value_no_step rfl)
-              | @setGrow ls0 b0 idx _ _ _ _ _ =>
-                cases rest4 with
-                | refl => simp [isVal] at hu
-                | next st6 rest6 =>
-                  cases st6 with
-                  | writeC1 s => exact absurd s (value_no_step ha)
-                  | writeC2 _ s => exact absurd s (value_no_step rfl)
-                  | @writeField _ _ _ _ l2 _ _ _ hlk2 =>
-                    cases rest6 with
-                    | refl =>
-                      rw [hlk1] at hlk2; cases hlk2
-                      refine ⟨fun sp o ls' loc hsp_lt hsp_role hget' hmem' => ?_, by simp, rfl⟩
-                      by_cases hsp1 : sp = l1
-                      · subst hsp1
-                        have hlt_a : sp < (h ++ [vv]).length := by simp; omega
-                        simp only [List.getElem?_set_self hlt_a, Option.bind_some, spineEntries, Option.some.injEq] at hget'
-                        subst hget'
-                        rcases mem_placeAt_cases hmem' with hold | rfl
-                        · exact .inl ⟨ls0, by rw [hget1]; rfl, hold⟩
-                        · exact .inr (Nat.le_refl _)
-                      · rw [List.getElem?_set_ne (Ne.symm hsp1), List.getElem?_append_left hsp_lt] at hget'
-                        exact .inl ⟨ls', hget', hmem'⟩
-                    | next s _ => exact absurd s (value_no_step rfl)
-
-/-- Normal-exit soundness of `PublicCellsAt`. -/
-theorem checkNode_sound_publicCells {G : NormalGraph ι} {images : InstanceImageCheck G}
-    {codes : CodeEntry ι → Bool} {sums : List (ReadSummary ι)} {claims : List (PointClaim ι)}
-    {conf : Table} {l : Nat} {node : Node} {c : PointClaim ι}
-    {stepK : HeapKnowledge.Knowledge} {deriv : Option (ProgramCertificates.Evidence ι)}
-    {extraSpec : Option CallEffects.EffectSpec} {extraConf : Bool}
-    {effect : Option (HeapExpressionRules.StepEvidence ι)}
-    {ε : HeapKnowledge.EntryState} {ρ : Env}
-    {s s' : TolerantFrames.IndexedHeap} {k : Nat} {v : Val}
-    (hchk : checkNode G images codes sums claims conf l node c stepK deriv extraSpec extraConf effect = true)
-    (hcodes : CodesSound G codes) (hsums : SummariesSound G images sums)
-    (hadm : TolerantFrames.Admissible s s')
-    (he : EnvOk G c.context ρ s.n s.W) (he' : EnvOk G (c.type :: c.context) (push v ρ) s'.n s'.W)
-    (hρ_ok : ∀ i, RefsOk s.W (ρ i))
-    (hkS : HeapKnowledge.Holds stepK ε ρ s.h)
-    (hpcells : PublicCellsAt conf l ρ s.W s.h)
-    (hmcl : ModClosureAt conf l ρ s.W s.h)
-    (hval : isVal v = true)
-    (href : RefsOk s.W (instantiate 0 ρ node.expression))
-    (hsteps : Steps k s.h (instantiate 0 ρ node.expression) s'.h v) (hkn : k < s.n)
-    (hplain_pc : (publicCellsBoundedWrite G images c node stepK deriv effect = true ∨
-        plainNewPushCall G images codes sums c node stepK deriv = true ∨
-        publicCellsFreshArr G images codes sums c node stepK deriv = true) →
-      ProgramTyping.PlainNew s.h.length s'.W)
-    (hpubRet_pc : callReturnsPublic G images codes sums c node stepK deriv = true →
-      ModuleOwnership.PublicValue s'.W s'.h v) :
-    ∀ t pushed, (t, pushed) ∈ normalExits node →
-      PublicCellsAt conf t.label (mapEnv t.mapping (if pushed then push v ρ else ρ)) s'.W s'.h := by
-  let pre := conf.at l
-  simp only [checkNode, Bool.and_eq_true] at hchk
-  obtain ⟨⟨⟨⟨⟨⟨_, _⟩, _⟩, _⟩, hnormOk⟩, _⟩, _⟩ := hchk
-  have hval_lt : ∀ i, i < c.context.length → isVal (ρ i) = true := fun i hi => by
-    obtain ⟨A, hA⟩ : ∃ A, c.context[i]? = some A := ⟨c.context[i], List.getElem?_eq_getElem hi⟩
-    exact (meaning_value (he.2 i A hA)).1
-  have hfreshArr_pc : publicCellsFreshArr G images codes sums c node stepK deriv = true →
-      PublicCellsVal s'.W s'.h v := by
-    intro hfpa
-    have hpn := hplain_pc (.inr (.inr hfpa))
-    have hlit : isFreshPlainArrLit c.context.length node.expression = true := by
-      simp only [publicCellsFreshArr, Bool.and_eq_true] at hfpa; exact hfpa.1
-    unfold isFreshPlainArrLit at hlit
-    split at hlit
-    · rename_i args k1 k2 pi hex
-      rw [hex] at hsteps
-      simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at hlit
-      obtain ⟨⟨⟨⟨rfl, rfl⟩, hpos⟩, hpi⟩, _⟩ := hlit
-      have hpi_not_lt : ¬(pi < 1) := by omega
-      simp only [instantiate, instantiateArgs, ↓reduceIte,
-        show (0 : Nat) < 1 by omega, hpi_not_lt] at hsteps
-      obtain ⟨_, hfe, hfc⟩ := steps_letArrObj_fresh (hval_lt (pi - 1) hpi) (he.1 (pi - 1)) hval hsteps
-      intro sp hlk
-      have hel : HeapKnowledge.elementsOf v = some sp := by
-        cases hv' : v with
-        | objAt fs cd oid =>
-          rw [hv'] at hlk
-          simp only [fieldsOf] at hlk
-          simp [HeapKnowledge.elementsOf, hlk]
-        | _ => rw [hv'] at hlk; simp [fieldsOf] at hlk
-      have hsp_ge : s.h.length ≤ sp := (hfe sp hel).1
-      have hnc_of_ge : ∀ loc, s.h.length ≤ loc → isConfined s'.W loc = false := fun loc hge => by
-        cases hrl : roleAt s'.W loc with
-        | none => simp [isConfined, hrl]
-        | some ro => simp [isConfined, hrl, hpn loc hge ro hrl]
-      refine ⟨hnc_of_ge sp hsp_ge, fun ls loc hget hmem => ?_⟩
-      have hsc : some loc ∈ spineCells s'.h v := by
-        simp only [spineCells, entriesAt, hlk, hget, List.mem_append]
-        exact .inl hmem
-      exact hnc_of_ge loc (hfc loc hsc).1
-    · cases hlit
-  have hhv_s : HeapVals s.h := fun loc u hu => by
-    have hlt : loc < (toList s.W).length := by
-      have := (List.getElem?_eq_some_iff.mp hu).1
-      have := s.ok.1.1; omega
-    obtain ⟨ctr, hctr⟩ : ∃ ctr, lookup s.W loc = some ctr := ⟨(toList s.W)[loc], List.getElem?_eq_getElem hlt⟩
-    obtain ⟨u', hu', hmem⟩ := s.ok.1.2 loc ctr hctr
-    rw [hu] at hu'; cases hu'
-    obtain ⟨p, hp_eq⟩ := Nat.exists_eq_succ_of_ne_zero (Nat.ne_of_gt s.pos)
-    have hlt_p : p < s.n := by omega
-    exact (s.adm.1 loc ctr hctr).2 p hlt_p (trunc p (Nat.le_of_lt hlt_p) s.W) u (hmem p hlt_p)
-  have hsp_role_of : ∀ x sp, (fieldsOf (ρ x)).lookup arraySpineKey = some sp →
-      sp < s.h.length ∧ ∃ o, roleAt s.W sp = some ⟨.spine .array, o⟩ := by
-    intro x sp hlk
-    cases hvx : ρ x with
-    | objAt fs cd oid =>
-      rw [hvx] at hlk
-      have hsr : RefOk s.W (.slot arraySpineKey sp) := hρ_ok x _ (by
-        rw [hvx, Kinds.refs_objAt]; exact List.mem_append_left _
-          (by simp only [objRefs, List.mem_cons, List.mem_map]; exact .inr ⟨(arraySpineKey, sp), lookup_mem_pair hlk, rfl⟩))
-      simp only [RefOk] at hsr
-      cases hro : roleAt s.W sp with
-      | none => rw [hro] at hsr; cases hsr
-      | some r =>
-        rw [hro] at hsr
-        cases r with
-        | mk b o =>
-          cases b with
-          | spine fm =>
-            cases fm with
-            | array =>
-              have hlenW : (entries s.W).length = s.h.length := by
-                have := s.ok.1.1; simp only [toList, List.length_map] at this; exact this.symm
-              exact ⟨by have := roleAt_lt hro; omega, o, rfl⟩
-            | view _ _ => simp [SlotRole] at hsr
-          | _ => simp [SlotRole] at hsr
-    | _ => rw [hvx] at hlk; simp [fieldsOf] at hlk
-  have hpost : ∀ x ∈ publicCellsPostN G images codes sums node c stepK deriv pre effect,
-      PublicCellsVal s'.W s'.h (push v ρ x) := by
-    unfold publicCellsPostN
-    by_cases hemp : pre.publicCells.isEmpty = true
-    · simp only [hemp, ↓reduceIte]
-      split
-      · rename_i hpr
-        intro x hx; simp only [List.mem_singleton] at hx; subst hx
-        simp only [Bool.or_eq_true] at hpr
-        rcases hpr with hcrp | hfpa
-        · exact publicCellsVal_of_publicValue (hpubRet_pc hcrp)
-        · exact hfreshArr_pc hfpa
-      · intro x hx; cases hx
-    · simp only [hemp, Bool.false_eq_true, ↓reduceIte]
-      have hkeep_all : (∀ x ∈ pre.publicCells, PublicCellsVal s'.W s'.h (ρ x)) →
-          ∀ x ∈ pre.publicCells.map (· + 1), PublicCellsVal s'.W s'.h (push v ρ x) := by
-        intro hall x hx
-        obtain ⟨y, hy, rfl⟩ := List.mem_map.mp hx
-        exact hall y hy
-      by_cases hinsp : (Purity.inspectTerm node.expression && checkScope c.context.length node.expression) = true
-      · simp only [hinsp, ↓reduceIte]
-        simp only [Bool.and_eq_true] at hinsp
-        have hpref : s.h.IsPrefix s'.h :=
-          LocalConfinement.inspect_steps_prefix hsteps (inspect_instantiate_vals hinsp.1 hinsp.2 hval_lt) hhv_s
-        have hall : ∀ x ∈ pre.publicCells, PublicCellsVal s'.W s'.h (ρ x) := fun x hx =>
-          publicCellsVal_preserve_spine hadm (hρ_ok x) (hpcells x hx) fun sp hlk _ ls' loc hget' hmem' => by
-            have hlt := (hsp_role_of x sp hlk).1
-            rw [(LocalConfinement.prefix_keep hpref).2 sp hlt] at hget'
-            exact .inl ⟨ls', hget', hmem'⟩
-        by_cases hnul : (isNullishTerm node.expression || publicCellsFreshArr G images codes sums c node stepK deriv) = true
-        · simp only [hnul, ↓reduceIte]
-          intro x hx
-          rcases List.mem_cons.mp hx with rfl | htl
-          · simp only [Bool.or_eq_true] at hnul
-            rcases hnul with hnul' | hfpa
-            · cases hex : node.expression <;> rw [hex] at hnul' <;> simp [isNullishTerm] at hnul'
-              all_goals
-                rw [hex] at hsteps; simp only [instantiate] at hsteps
-                have hveq : v = .nul ∨ v = .undef := by
-                  first | exact .inl (PromiseCalls.steps_value rfl hsteps) | exact .inr (PromiseCalls.steps_value rfl hsteps)
-                intro sp hlk
-                rcases hveq with rfl | rfl <;> simp [push, fieldsOf] at hlk
-            · simpa [push] using hfreshArr_pc hfpa
-          · exact hkeep_all hall x htl
-        · simp only [hnul, Bool.false_eq_true, ↓reduceIte]
-          cases hex : node.expression with
-          | var i =>
-            simp only
-            split
-            · rename_i hi_ok
-              simp only [Bool.and_eq_true, decide_eq_true_eq, List.contains_iff_mem] at hi_ok
-              intro x hx
-              rcases List.mem_cons.mp hx with rfl | htl
-              · rw [hex] at hsteps; simp only [instantiate, Nat.sub_zero] at hsteps
-                have hveq : v = ρ i := PromiseCalls.steps_value (hval_lt i hi_ok.1) hsteps
-                simpa [push, hveq] using hall i hi_ok.2
-              · exact hkeep_all hall x htl
-            · exact hkeep_all hall
-          | _ => exact hkeep_all hall
-      · simp only [hinsp, Bool.false_eq_true, ↓reduceIte]
-        by_cases hwf : publicCellsWriteField c.context.length node.expression = true
-        · simp only [hwf, ↓reduceIte]
-          cases hex : node.expression with
-          | writeAt f lhs rhs =>
-            cases lhs with
-            | var ia =>
-              rw [hex] at hwf hsteps
-              simp only [publicCellsWriteField, Bool.and_eq_true, bne_iff_ne, decide_eq_true_eq] at hwf
-              obtain ⟨⟨⟨hf_ne, hia⟩, hpb⟩, hscb⟩ := hwf
-              have hvb : isVal (instantiate 0 ρ rhs) = true := by
-                cases rhs with
-                | var ib =>
-                  simp only [checkScope, decide_eq_true_eq] at hscb
-                  simpa [instantiate] using hval_lt ib hscb
-                | undef | nul | tru | fls | num _ | str _ | bigint _ | sym _ => rfl
-                | _ => simp [ProgramTyping.isPlainValTerm] at hpb
-              simp only [instantiate, Nat.sub_zero] at hsteps
-              obtain ⟨hkeep_sp, rfl⟩ := steps_writeNonSpineField_keep hf_ne (hval_lt ia hia) hvb hval (hρ_ok ia) hsteps
-              have hall : ∀ x ∈ pre.publicCells, PublicCellsVal s'.W s'.h (ρ x) := fun x hx =>
-                publicCellsVal_preserve_spine hadm (hρ_ok x) (hpcells x hx) fun sp hlk _ ls' loc hget' hmem' => by
-                  obtain ⟨_, o, hro⟩ := hsp_role_of x sp hlk
-                  rw [hkeep_sp sp o hro] at hget'
-                  exact .inl ⟨ls', hget', hmem'⟩
-              exact hkeep_all hall
-            | _ => rw [hex] at hwf; simp [publicCellsWriteField] at hwf
-          | _ => rw [hex] at hwf; simp [publicCellsWriteField] at hwf
-        · simp only [hwf, Bool.false_eq_true, ↓reduceIte]
-          by_cases hbw : publicCellsBoundedWrite G images c node stepK deriv effect = true
-          · simp only [hbw, ↓reduceIte]
-            have hpn := hplain_pc (.inl hbw)
-            cases heff : effect with
-            | none => rw [heff] at hbw; simp [publicCellsBoundedWrite] at hbw
-            | some ef =>
-              cases ef with
-              | boundedWrite ia ii iv sub =>
-                rw [heff] at hbw
-                simp only [publicCellsBoundedWrite, Bool.and_eq_true, decide_eq_true_eq] at hbw
-                obtain ⟨_, ⟨⟨hia, hiv⟩, hbwc⟩⟩ := hbw
-                have hbwc' := hbwc
-                simp only [IndexWrites.boundedWriteCheck, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at hbwc'
-                have hex_eq := IndexWrites.boundedSlots_eq hbwc'.1.1.1.1
-                have hii : ii < c.context.length := hbwc'.1.1.1.2
-                rw [hex_eq] at hsteps
-                simp only [instantiate, Nat.sub_zero] at hsteps
-                obtain ⟨hsp_bw, _, rfl⟩ := steps_boundedWrite_spines s.ok (hval_lt ia hia) (hval_lt ii hii) (hval_lt iv hiv) hval hhv_s hsteps
-                have hall : ∀ x ∈ pre.publicCells, PublicCellsVal s'.W s'.h (ρ x) := fun x hx =>
-                  publicCellsVal_preserve_spine hadm (hρ_ok x) (hpcells x hx) fun sp hlk _ ls' loc hget' hmem' => by
-                    obtain ⟨hlt, o, hro⟩ := hsp_role_of x sp hlk
-                    rcases hsp_bw sp o ls' loc hlt hro hget' hmem' with hold | hge
-                    · exact .inl hold
-                    · right
-                      refine ⟨hge, ?_⟩
-                      cases hrl : roleAt s'.W loc with
-                      | none => simp [isConfined, hrl]
-                      | some ro => simp [isConfined, hrl, hpn loc hge ro hrl]
-                exact hkeep_all hall
-              | _ => rw [heff] at hbw; simp [publicCellsBoundedWrite] at hbw
-          · simp only [hbw, Bool.false_eq_true, ↓reduceIte]
-            by_cases hpush_c : plainNewPushCall G images codes sums c node stepK deriv = true
-            · simp only [hpush_c, ↓reduceIte]
-              have hall : ∀ x ∈ pre.publicCells, PublicCellsVal s'.W s'.h (ρ x) := by
-                have hpn := hplain_pc (.inr (.inl hpush_c))
-                cases k with
-                | zero =>
-                  have hheq : s'.h = s.h := by generalize hh' : s'.h = h' at hsteps; cases hsteps; rfl
-                  exact fun x hx => publicCellsVal_preserve_spine hadm (hρ_ok x) (hpcells x hx) fun s0 _ _ ls' loc hget' hmem' =>
-                    .inl ⟨ls', by rwa [← hheq], hmem'⟩
-                | succ k' =>
-                  have hfr_ex : ∃ fr, callNormalFrame G images codes sums c node stepK deriv = some fr ∧
-                      frameSpinesExtendOnly fr = true := by
-                    simp only [plainNewPushCall, Bool.and_eq_true] at hpush_c
-                    cases hd : deriv with
-                    | none => rw [hd] at hpush_c; simp at hpush_c
-                    | some d =>
-                      simp only [hd] at hpush_c
-                      cases hse : ExpressionEffects.selectedEffect d with
-                      | none => simp only [hse] at hpush_c; simp at hpush_c
-                      | some eff =>
-                        simp only [hse, Bool.and_eq_true] at hpush_c
-                        refine ⟨PromiseCalls.callerFrame eff node.expression, ?_, hpush_c.2.2.2⟩
-                        simp [callNormalFrame, hse, hpush_c.2.1.1.1.2, hpush_c.2.1.1.2]
-                  obtain ⟨fr, hcf, hfext⟩ := hfr_ex
-                  have hpost_fr := callNormalFrame_sound hcf hcodes hsums he hkS hval href hsteps hkn
-                  simp only [frameSpinesExtendOnly, List.all_eq_true, Bool.or_eq_true, beq_iff_eq] at hfext
-                  exact fun x hx => publicCellsVal_preserve_spine hadm (hρ_ok x) (hpcells x hx) fun s0 hlk _ ls' loc hget' hmem' => by
-                    obtain ⟨hlt, o, hro⟩ := hsp_role_of x s0 hlk
-                    obtain ⟨u0, hu0, hsh0⟩ := s.ok.2 s0 _ hro
-                    obtain ⟨ls0, rfl⟩ := hsh0.1
-                    obtain ⟨u', hu', hal⟩ := hpost_fr.2 s0 (.arr ls0) hu0
-                    rw [hu'] at hget'
-                    simp only [Option.bind_some] at hget'
-                    rcases hal with rfl | ⟨⟨r', d'⟩, hfr_m, hrm', hch⟩
-                    · simp only [spineEntries, Option.some.injEq] at hget'; subst hget'
-                      exact .inl ⟨ls0, by rw [hu0]; rfl, hmem'⟩
-                    · rcases hfext (r', d') hfr_m with (rfl | rfl) | hemp_k
-                      · simp only [Change.Holds] at hch; subst hch
-                        simp only [spineEntries, Option.some.injEq] at hget'; subst hget'
-                        exact .inl ⟨ls0, by rw [hu0]; rfl, hmem'⟩
-                      · rcases hch with rfl | hsc | ⟨ls1, more, heq1, rfl, hmore, _⟩
-                        · simp only [spineEntries, Option.some.injEq] at hget'; subst hget'
-                          exact .inl ⟨ls0, by rw [hu0]; rfl, hmem'⟩
-                        · exact absurd hsc.2.1 (by simp [isArr])
-                        · cases heq1
-                          simp only [spineEntries, Option.some.injEq] at hget'; subst hget'
-                          rcases List.mem_append.mp hmem' with hold | hnew
-                          · exact .inl ⟨ls0, by rw [hu0]; rfl, hold⟩
-                          · have hge := hmore loc hnew
-                            right
-                            refine ⟨hge, ?_⟩
-                            cases hrl : roleAt s'.W loc with
-                            | none => simp [isConfined, hrl]
-                            | some ro => simp [isConfined, hrl, hpn loc hge ro hrl]
-                      · obtain ⟨ro', hro', hcont⟩ := Region.bound_sound s.ok hρ_ok r' hlt hrm'
-                        rw [hro] at hro'; cases hro'
-                        simp [KindSet.isEmpty, KindSet.inter, Footprints.KindSet.arraySpine,
-                          KindSet.contains, Role.kind, BaseRole.kind] at hemp_k hcont
-                        rw [hcont] at hemp_k; cases hemp_k
-              split
-              · rename_i hpr
-                intro x hx
-                rcases List.mem_cons.mp hx with rfl | htl
-                · exact publicCellsVal_of_publicValue (hpubRet_pc hpr)
-                · exact hkeep_all hall x htl
-              · exact hkeep_all hall
-            · simp only [hpush_c, Bool.false_eq_true, ↓reduceIte]
-              by_cases hsp_c : (modCallSpecWith G images codes sums c node stepK deriv pre).any specKeepsPublicSpines = true
-              · simp only [hsp_c, ↓reduceIte]
-                have hall : ∀ x ∈ pre.publicCells, PublicCellsVal s'.W s'.h (ρ x) := by
-                  cases k with
-                  | zero =>
-                    have hheq : s'.h = s.h := by generalize hh' : s'.h = h' at hsteps; cases hsteps; rfl
-                    exact fun x hx => publicCellsVal_preserve_spine hadm (hρ_ok x) (hpcells x hx) fun s0 _ _ ls' loc hget' hmem' =>
-                      .inl ⟨ls', by rwa [← hheq], hmem'⟩
-                  | succ k' =>
-                    cases hms : modCallSpecWith G images codes sums c node stepK deriv pre with
-                    | none => rw [hms] at hsp_c; simp at hsp_c
-                    | some sp =>
-                      rw [hms] at hsp_c
-                      simp only [Option.any_some] at hsp_c
-                      obtain ⟨hwf_sp, hsp_holds⟩ := modCallSpecWith_sound hms hcodes hsums he hkS hmcl hval href hsteps hkn
-                      exact fun x hx => publicCellsVal_preserve_spine hadm (hρ_ok x) (hpcells x hx) fun s0 hlk hnc ls' loc hget' hmem' => by
-                        obtain ⟨hlt, o, hro⟩ := hsp_role_of x s0 hlk
-                        obtain ⟨u0, hu0, hsh0⟩ := s.ok.2 s0 _ hro
-                        have harr_mem : (Region.cls .arrays).mem ρ s.h s0 = true := by
-                          simp only [Region.mem, hu0]
-                          obtain ⟨ls0, rfl⟩ := hsh0.1
-                          rfl
-                        have hbnd : sp.bnd (CallEffects.WorldPreds.ofWorld s.W) ρ s.h s0 = .keep := by
-                          simp only [specKeepsPublicSpines, Bool.and_eq_true, beq_iff_eq, List.all_eq_true, Bool.or_eq_true] at hsp_c
-                          obtain ⟨hdflt, hentries⟩ := hsp_c
-                          have hall_k : ∀ c' ∈ sp.cov (CallEffects.WorldPreds.ofWorld s.W) ρ s.h s0, c' = .keep := by
-                            intro c' hc'
-                            simp only [CallEffects.EffectSpec.cov, List.mem_map, List.mem_filter] at hc'
-                            obtain ⟨⟨R', c''⟩, ⟨hm', hrm'⟩, rfl⟩ := hc'
-                            rcases hentries (R', c'') hm' with ((rfl | rfl) | rfl) | hdisj
-                            · rfl
-                            · simp only [CallEffects.EffectRegion.mem, CallEffects.WorldPreds.ofWorld, hnc] at hrm'
-                              cases hrm'
-                            · simp only [CallEffects.EffectRegion.mem, CallEffects.WorldPreds.ofWorld, isFieldLoc, hro] at hrm'
-                              cases hrm'
-                            · have hwf' : R'.wf = true := List.all_eq_true.mp hwf_sp (R', c'') hm'
-                              exact False.elim (CallEffects.EffectRegion.disjointBase_sound s.ok hρ_ok hρ_ok
-                                (CallEffects.WorldPreds.fieldOk_ofWorld s.W) hwf' hdisj hlt harr_mem hrm')
-                          unfold CallEffects.EffectSpec.bnd
-                          cases hcs : sp.cov (CallEffects.WorldPreds.ofWorld s.W) ρ s.h s0 with
-                          | nil => exact hdflt
-                          | cons c1 cs1 =>
-                            dsimp only
-                            exact hall_k _ (by rw [hcs]; exact CallEffects.maxChanges_mem_of_ne_nil (by simp))
-                        obtain ⟨u', hu', hch⟩ := hsp_holds.2 s0 u0 hu0
-                        rw [hbnd] at hch
-                        have heq_u : s'.h[s0]? = s.h[s0]? := by rw [hu', hu0, hch]
-                        rw [heq_u] at hget'
-                        exact .inl ⟨ls', hget', hmem'⟩
-                split
-                · rename_i hpr
-                  intro x hx
-                  rcases List.mem_cons.mp hx with rfl | htl
-                  · exact publicCellsVal_of_publicValue (hpubRet_pc hpr)
-                  · exact hkeep_all hall x htl
-                · exact hkeep_all hall
-              · simp only [hsp_c, Bool.false_eq_true, ↓reduceIte]
-                split
-                · rename_i hpr
-                  intro x hx; simp only [List.mem_singleton] at hx; subst hx
-                  exact publicCellsVal_of_publicValue (hpubRet_pc hpr)
-                · intro x hx; cases hx
-  intro t pushed hmem
-  have hedge := List.all_eq_true.mp hnormOk (t, pushed) hmem
-  exact publicCellsAt_edge hedge hpost
+  exact publicSpinesAt_empty hchk.1.2.2
 
 private theorem publicSpinesVal_preserve {s s' : TolerantFrames.IndexedHeap} {v : Val}
     (hadm : TolerantFrames.Admissible s s') (href : RefsOk s.W v)
@@ -2564,11 +1906,9 @@ theorem checkNode_sound_publicSpines {G : NormalGraph ι} {images : InstanceImag
     (hpspines : PublicSpinesAt conf l ρ s.W)
     (hval : isVal v = true)
     (hsteps : Steps k s.h (instantiate 0 ρ node.expression) s'.h v)
-    (hplain_pc : (publicCellsBoundedWrite G images c node stepK deriv effect = true ∨
-        plainNewPushCall G images codes sums c node stepK deriv = true ∨
-        publicCellsFreshArr G images codes sums c node stepK deriv = true) →
+    (hplain_ps : publicSpinesFreshArr G images codes sums c node stepK deriv = true →
       ProgramTyping.PlainNew s.h.length s'.W)
-    (hpubRet_pc : callReturnsPublic G images codes sums c node stepK deriv = true →
+    (hpubRet_ps : callReturnsPublic G images codes sums c node stepK deriv = true →
       ModuleOwnership.PublicValue s'.W s'.h v) :
     ∀ t pushed, (t, pushed) ∈ normalExits node →
       PublicSpinesAt conf t.label (mapEnv t.mapping (if pushed then push v ρ else ρ)) s'.W := by
@@ -2582,12 +1922,12 @@ theorem checkNode_sound_publicSpines {G : NormalGraph ι} {images : InstanceImag
     intro x hx
     obtain ⟨y, hy, rfl⟩ := List.mem_map.mp hx
     exact publicSpinesVal_preserve hadm (hρ_ok y) (hpspines y hy)
-  have hfreshArr_ps : publicCellsFreshArr G images codes sums c node stepK deriv = true →
+  have hfreshArr_ps : publicSpinesFreshArr G images codes sums c node stepK deriv = true →
       PublicSpinesVal s'.W v := by
     intro hfpa
-    have hpn := hplain_pc (.inr (.inr hfpa))
+    have hpn := hplain_ps hfpa
     have hlit : isFreshPlainArrLit c.context.length node.expression = true := by
-      simp only [publicCellsFreshArr, Bool.and_eq_true] at hfpa; exact hfpa.1
+      simp only [publicSpinesFreshArr, Bool.and_eq_true] at hfpa; exact hfpa.1
     unfold isFreshPlainArrLit at hlit
     split at hlit
     · rename_i args k1 k2 pi hex
@@ -2620,7 +1960,7 @@ theorem checkNode_sound_publicSpines {G : NormalGraph ι} {images : InstanceImag
     · simp only [push]
       simp only [Bool.or_eq_true, Bool.and_eq_true] at hadd0
       rcases hadd0 with (hpr | hfa) | ⟨⟨_, _⟩, hnul | hvar⟩
-      · exact publicSpinesVal_of_publicCells (publicCellsVal_of_publicValue (hpubRet_pc hpr))
+      · exact publicSpinesVal_of_publicValue (hpubRet_ps hpr)
       · exact hfreshArr_ps hfa
       · cases hex : node.expression with
         | nul =>

@@ -54,6 +54,115 @@ structure SpecAt (spec : CallEffects.EffectSpec) {n₀ : Nat} (W₀ : WorldT n�
   spinesExtendPrefix : (tbl.at l).spinesExtendPrefix = true → ∀ loc < initial.length, isSpineCell initial loc = true → isSpineCell h loc = true
   linkOrInert : ∀ p ∈ (tbl.at l).linkOrInert, ρ p.1 = entry p.2 ∨ (fieldsOf (ρ p.1) = [] ∧ HeapKnowledge.descriptorSpine (ρ p.1) = none)
 
+/-- World-monotone `owner = none` (`isConfined W = false`) companion to `SpecAt`
+on fresh arrays, fresh objects, fresh array fields, and fresh buffer spines. -/
+structure PlainFreshAt {n : Nat} (W : WorldT n) (tbl : Table) (l : Nat) (ρ : Env) (h : Heap) : Prop where
+  freshArr : ∀ j ∈ (tbl.at l).freshArr, ∀ sp, Footprints.spineOf (ρ j) = some sp → isConfined W sp = false
+  freshArrNull : ∀ j ∈ (tbl.at l).freshArrNull, ∀ sp, Footprints.spineOf (ρ j) = some sp → isConfined W sp = false
+  freshObjExact : ∀ j ∈ (tbl.at l).freshObjExact, ∀ loc ∈ Footprints.ownOf (ρ j), isConfined W loc = false
+  freshArrFields : ∀ j ∈ (tbl.at l).freshArrFields, ∀ kf loc, (kf, loc) ∈ fieldsOf (ρ j) →
+    ∀ u, h[loc]? = some u → ∀ sp, Footprints.spineOf u = some sp → isConfined W sp = false
+  freshViewCells : ∀ p ∈ (tbl.at l).freshViewCells, ∀ u,
+    HeapKnowledge.readPath h (ρ p.1) p.2 = some u →
+    ∀ sp, HeapKnowledge.elementsOf u = some sp → isConfined W sp = false
+
+/-- Post-step `owner = none` invariant on `post : SpecNode` at `push v ρ`. -/
+structure PlainFreshPost {n : Nat} (W : WorldT n) (ρ : Env) (v : Val) (h' : Heap) (post : SpecNode) : Prop where
+  freshArr : ∀ j ∈ post.freshArr, ∀ sp, Footprints.spineOf (push v ρ j) = some sp → isConfined W sp = false
+  freshArrNull : ∀ j ∈ post.freshArrNull, ∀ sp, Footprints.spineOf (push v ρ j) = some sp → isConfined W sp = false
+  freshObjExact : ∀ j ∈ post.freshObjExact, ∀ loc ∈ Footprints.ownOf (push v ρ j), isConfined W loc = false
+  freshArrFields : ∀ j ∈ post.freshArrFields, ∀ kf loc, (kf, loc) ∈ fieldsOf (push v ρ j) →
+    ∀ u, h'[loc]? = some u → ∀ sp, Footprints.spineOf u = some sp → isConfined W sp = false
+  freshViewCells : ∀ p ∈ post.freshViewCells, ∀ u,
+    HeapKnowledge.readPath h' (push v ρ p.1) p.2 = some u →
+    ∀ sp, HeapKnowledge.elementsOf u = some sp → isConfined W sp = false
+
+private theorem readPath_refsOk {n : Nat} {W : WorldT n} {h : Heap} (hok : HeapOk n W h) :
+    ∀ {q : List String} {v u : Val}, RefsOk W v → HeapKnowledge.readPath h v q = some u → RefsOk W u
+  | [], _, _, hv, hr => by simp only [HeapKnowledge.readPath, Option.some.injEq] at hr; exact hr ▸ hv
+  | f :: fs, v, u, hv, hr => by
+    cases v with
+    | objAt flds c oid =>
+      simp only [HeapKnowledge.readPath] at hr
+      cases hlk : flds.lookup (.str f) with
+      | none => rw [hlk] at hr; cases hr
+      | some loc =>
+        rw [hlk] at hr; dsimp only at hr
+        cases hg : h[loc]? with
+        | none => rw [hg] at hr; cases hr
+        | some w =>
+          rw [hg] at hr; dsimp only at hr
+          exact readPath_refsOk hok (hok.refs_at hg) hr
+    | _ => simp only [HeapKnowledge.readPath] at hr; cases hr
+
+private theorem slotRole_lt {n : Nat} {W : WorldT n} {k : PropKey} {loc : Nat}
+    (hs : SlotRole k (roleAt W loc)) : loc < (entries W).length := by
+  cases hr : roleAt W loc with
+  | none => rw [hr] at hs; exact False.elim hs
+  | some r => exact roleAt_lt hr
+
+private theorem objAt_field_lt {n : Nat} {W : WorldT n} {fs : List (PropKey × Nat)} {c : CallCode} {oid : Nat}
+    (hu : RefsOk W (.objAt fs c oid)) {k : PropKey} {loc : Nat} (hmem : (k, loc) ∈ fs) :
+    loc < (entries W).length := by
+  have hslot : Ref.slot k loc ∈ refs (.objAt fs c oid) := by
+    have hobj : Ref.slot k loc ∈ objRefs fs oid :=
+      List.mem_cons_of_mem _ (List.mem_map.mpr ⟨(k, loc), hmem, rfl⟩)
+    cases c <;> simp only [refs, List.mem_append]
+    · exact hobj
+    · exact .inl hobj
+    · exact .inl hobj
+    · exact .inl hobj
+  exact slotRole_lt (hu (.slot k loc) hslot)
+
+theorem PlainFreshAt.mono {n₁ n₂ : Nat} (hle : n₂ ≤ n₁) {W₁ : WorldT n₁} {W₂ : WorldT n₂}
+    (hx : WExt (trunc n₂ hle W₁) W₂) {tbl : Table} {l : Nat} {ρ : Env} {h : Heap}
+    (hok : HeapOk n₁ W₁ h) (hρ : RootsOk W₁ ρ)
+    (hp : PlainFreshAt W₁ tbl l ρ h) : PlainFreshAt W₂ tbl l ρ h := by
+  have hlt_own : ∀ {u : Val}, RefsOk W₁ u → ∀ loc, loc ∈ Footprints.ownOf u → loc < (entries W₁).length := by
+    intro u hu loc hmem
+    cases u with
+    | objAt fs c oid =>
+      simp only [Footprints.ownOf, fieldsOf, List.mem_map] at hmem
+      obtain ⟨⟨k, loc'⟩, hmem', rfl⟩ := hmem
+      exact objAt_field_lt hu hmem'
+    | _ => simp [Footprints.ownOf, fieldsOf] at hmem
+  have hlt_sp : ∀ {u : Val}, RefsOk W₁ u → ∀ sp, Footprints.spineOf u = some sp → sp < (entries W₁).length := by
+    intro u hu sp hsp
+    cases u with
+    | objAt fs c oid =>
+      simp only [Footprints.spineOf, fieldsOf] at hsp
+      exact objAt_field_lt hu (HeapKnowledge.lookup_mem' hsp)
+    | _ => simp [Footprints.spineOf, fieldsOf] at hsp
+  have hlt_el : ∀ {u : Val}, RefsOk W₁ u → ∀ sp, HeapKnowledge.elementsOf u = some sp → sp < (entries W₁).length := by
+    intro u hu sp hel
+    cases u with
+    | objAt fs c oid =>
+      simp only [HeapKnowledge.elementsOf] at hel
+      cases hlk : fs.lookup arraySpineKey with
+      | some sp' =>
+        rw [hlk] at hel; simp only [Option.some.injEq] at hel; subst hel
+        exact objAt_field_lt hu (HeapKnowledge.lookup_mem' hlk)
+      | none =>
+        rw [hlk] at hel
+        cases c with
+        | view s f m =>
+          simp only [Option.some.injEq] at hel; subst hel
+          have hmem : Ref.view s f m (fs.lookup arraySpineKey).isNone ∈ refs (.objAt fs (.view s f m) oid) := by
+            simp [refs]
+          obtain ⟨_, _, _, hr⟩ := hu _ hmem
+          exact roleAt_lt hr
+        | _ => cases hel
+    | _ => simp [HeapKnowledge.elementsOf] at hel
+  exact ⟨fun j hj sp hsp => isConfined_false_of_wext hle hx (hlt_sp (hρ j) sp hsp) (hp.freshArr j hj sp hsp),
+    fun j hj sp hsp => isConfined_false_of_wext hle hx (hlt_sp (hρ j) sp hsp) (hp.freshArrNull j hj sp hsp),
+    fun j hj loc hloc => isConfined_false_of_wext hle hx (hlt_own (hρ j) loc hloc) (hp.freshObjExact j hj loc hloc),
+    fun j hj kf loc hmem u hu sp hsp =>
+      isConfined_false_of_wext hle hx (hlt_sp (hok.refs_at hu) sp hsp)
+        (hp.freshArrFields j hj kf loc hmem u hu sp hsp),
+    fun p hp' u hu sp hel =>
+      isConfined_false_of_wext hle hx (hlt_el (readPath_refsOk hok (hρ p.1) hu) sp hel)
+        (hp.freshViewCells p hp' u hu sp hel)⟩
+
 /-- Check that `tbl.at start` holds on function entry given confinement seed `ce`:
 every link is an identity link `(j, j, [])`, all fresh / orFresh / inert lists are empty,
 and every confined slot list is contained in `ce`. -/
@@ -82,6 +191,18 @@ def checkStartEntry (tbl : Table) (start : Nat) (ce : ConfinedEntry := {}) : Boo
   st.linkOrInert.isEmpty &&
   st.freshClosures.isEmpty &&
   !st.throwOnly
+
+theorem PlainFreshAt.start {n : Nat} {W : WorldT n} {tbl : Table} {start : Nat} {ce : ConfinedEntry}
+    {entry : Env} {initial : Heap} (hstart : checkStartEntry tbl start ce = true) :
+    PlainFreshAt W tbl start entry initial := by
+  simp only [checkStartEntry, Bool.and_eq_true, List.isEmpty_iff] at hstart
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨_, _⟩, hfa⟩, hfan⟩, _⟩, hfoe⟩, hfaf⟩, _⟩, _⟩, hfvc⟩, _⟩, _⟩, _⟩, _⟩, _⟩, _⟩, _⟩, _⟩, _⟩, _⟩, _⟩, _⟩, _⟩ := hstart
+  refine ⟨?_, ?_, ?_, ?_, ?_⟩
+  · intro _ hj; rw [hfa] at hj; cases hj
+  · intro _ hj; rw [hfan] at hj; cases hj
+  · intro _ hj; rw [hfoe] at hj; cases hj
+  · intro _ hj; rw [hfaf] at hj; cases hj
+  · intro _ hj; rw [hfvc] at hj; cases hj
 
 theorem specAt_start {spec : CallEffects.EffectSpec} {n₀ : Nat} {W₀ : WorldT n₀}
     {tbl : Table} {start : Nat} {ce : ConfinedEntry}
@@ -931,7 +1052,7 @@ def stepCheck (G : NormalGraph ι) (images : InstanceImageCheck G) (codes : Code
     (ce : ConfinedEntry := {}) (owned : List Nat := [])
     (freshCodes : List (CodeEntry ι) := [])
     (inTys : List (Ty ι) := [])
-    (ownedArr : List Nat := []) : Option SpecNode :=
+    (usePlainFresh : Bool := false) : Option SpecNode :=
   let width := c.context.length
   let sh := pre.shift
   let t := node.expression
@@ -1260,22 +1381,24 @@ def stepCheck (G : NormalGraph ι) (images : InstanceImageCheck G) (codes : Code
   else match deriv with
   | some d =>
     if LocalConfinement.derivChecked G images codes sums c node stepK d &&
-       ExpressionEffects.selectedOperands d then
+       ExpressionEffects.selectedOperands d && (ProgramCertificates.claim d).type == c.type then
       match ExpressionEffects.selectedEffect d with
       | some eff =>
         if callFitsSpec spec pub inWidth onThrow pre t eff then
           let extOk := stepSpinesExtend eff.schema.normal.frame || eff.spec.any specStepSpinesExtend
           let withinOk := stepSpinesWithin eff.schema.normal.frame eff.schema.normal.ensures || eff.spec.any specStepSpinesWithin
+          let keepNonConf := usePlainFresh && eff.spec.any specStepSpinesKeepNonConfined
+          let withinNonConf := withinOk || keepNonConf
           let keepsCK := stepKeepsCellKey eff.schema.normal.frame || eff.spec.any specStepKeepsCellKey
           let keepsLazy := withinOk && keepsCK
           let keepsF := stepKeepsFields eff.schema.normal.frame || eff.spec.any specStepKeepsFields
           let keepsOwnF := stepKeepsOwnFields eff.schema.normal.frame || eff.spec.any specStepKeepsOwnFields
           let keepsAll := eff.schema.normal.frame.all (·.2 == .keep) || eff.spec.any specStepKeepsAll
           let keepsObjArr := keepsAll || isFreshObjAppendCall width pre t eff
-          let isFreshView := eff.schema.normal.freshBufferResult
-          let outFA := if eff.schema.normal.freshRegionResult then [0] else []
-          let outFOExact := if eff.schema.normal.freshObjectResult then [0] else []
-          let outFAF := if eff.schema.normal.freshArrFieldsResult then [0] else []
+          let isFreshView := eff.poly.isNone && eff.schema.normal.freshBufferResult
+          let outFA := if eff.poly.isNone && eff.schema.normal.freshRegionResult then [0] else []
+          let outFOExact := if eff.poly.isNone && eff.schema.normal.freshObjectResult then [0] else []
+          let outFAF := if eff.poly.isNone && eff.schema.normal.freshArrFieldsResult then [0] else []
           let outFO := if eff.schema.normal.freshObjectResult || (keepsAll && isFreshObjElemReadCall width pre.freshObjArr t eff) then [0] else []
           let outFV := if isFreshView then [(0, [])] else []
           let outFVC := if isFreshView then [(0, [])] else []
@@ -1294,15 +1417,15 @@ def stepCheck (G : NormalGraph ι) (images : InstanceImageCheck G) (codes : Code
           let basePost : SpecNode := {
             links := sh.links
             freshSpines := sh.freshSpines
-            freshArr := outFA ++ (if withinOk then sh.freshArr else (pre.freshArr.filter ownedArr.contains).map (· + 1))
-            freshArrNull := if withinOk then sh.freshArrNull else (pre.freshArrNull.filter ownedArr.contains).map (· + 1)
+            freshArr := outFA ++ (if withinNonConf then sh.freshArr else [])
+            freshArrNull := if withinNonConf then sh.freshArrNull else []
             freshObj := outFO ++ sh.freshObj
             freshObjExact := outFOExact ++ sh.freshObjExact
             freshArrFields := outFAF ++ (if withinOk && keepsF then sh.freshArrFields else [])
             freshObjArr := if keepsObjArr then sh.freshObjArr else []
             freshView := outFV ++ (if keepsF then sh.freshView else sh.freshView.filter (·.2.isEmpty))
             freshViewCells := outFVC ++ (if withinOk then (if keepsF then sh.freshViewCells else sh.freshViewCells.filter (·.2.isEmpty))
-              else (pre.freshViewCells.filter fun p => p.2.isEmpty && ownedArr.contains p.1).map fun (j, _) => (j + 1, []))
+              else if keepNonConf then sh.freshViewCells.filter (·.2.isEmpty) else [])
             orFresh := if withinOk then sh.orFresh else []
             orFreshCell := keptOFC
             modOwned := outMO ++ sh.modOwned
@@ -1344,7 +1467,7 @@ def checkNode (G : NormalGraph ι) (images : InstanceImageCheck G) (codes : Code
     (pub : Option (List Nat) := none) (inWidth : Nat := 0)
     (ce : ConfinedEntry := {}) (owned : List Nat := [])
     (freshCodes : List (CodeEntry ι) := []) (useThrowOnly : Bool := false)
-    (inTys : List (Ty ι) := []) (ownedArr : List Nat := [])
+    (inTys : List (Ty ι) := [])
     (freshObj : Bool := false) (freshArrFields : Bool := false) : Bool :=
   let pre := tbl.at l
   if useThrowOnly && !onThrow && pre.throwOnly then
@@ -1383,7 +1506,7 @@ def checkNode (G : NormalGraph ι) (images : InstanceImageCheck G) (codes : Code
                  linkOrInert := sh.linkOrInert }
         else none
       | none =>
-        stepCheck G images codes sums spec needExc c node stepK deriv pre pub inWidth ce owned freshCodes inTys ownedArr
+        stepCheck G images codes sums spec needExc c node stepK deriv pre pub inWidth ce owned freshCodes inTys useThrowOnly
   match postOpt with
   | none => false
   | some post =>
@@ -1465,9 +1588,9 @@ theorem stepCheck_reassign (G : NormalGraph ι) (η : MixedAssignment ι) (image
     (stepK : HeapKnowledge.Knowledge) (deriv : Option (ProgramCertificates.Evidence ι))
     (pre : SpecNode) (pub : Option (List Nat) := none) (inWidth : Nat := 0)
     (ce : ConfinedEntry := {}) (owned : List Nat := [])
-    (freshCodes : List (CodeEntry ι) := []) (inTys : List (Ty ι) := []) (ownedArr : List Nat := []) :
-    stepCheck (reassign G η) (images.reassign η) codes sums spec onThrow c node stepK deriv pre pub inWidth ce owned freshCodes inTys ownedArr =
-      stepCheck G images codes sums spec onThrow c node stepK deriv pre pub inWidth ce owned freshCodes inTys ownedArr := by
+    (freshCodes : List (CodeEntry ι) := []) (inTys : List (Ty ι) := []) (usePlainFresh : Bool := false) :
+    stepCheck (reassign G η) (images.reassign η) codes sums spec onThrow c node stepK deriv pre pub inWidth ce owned freshCodes inTys usePlainFresh =
+      stepCheck G images codes sums spec onThrow c node stepK deriv pre pub inWidth ce owned freshCodes inTys usePlainFresh := by
   have hd : ∀ d, LocalConfinement.derivChecked (reassign G η) (images.reassign η) codes sums c node stepK d =
       LocalConfinement.derivChecked G images codes sums c node stepK d :=
     fun d => LocalConfinement.derivChecked_reassign G η images codes sums c node stepK d
@@ -1495,9 +1618,9 @@ theorem checkNode_reassign (G : NormalGraph ι) (η : MixedAssignment ι) (image
     (pub : Option (List Nat) := none) (inWidth : Nat := 0)
     (ce : ConfinedEntry := {}) (owned : List Nat := [])
     (freshCodes : List (CodeEntry ι) := []) (useThrowOnly : Bool := false)
-    (inTys : List (Ty ι) := []) (ownedArr : List Nat := []) (freshObj : Bool := false) (freshArrFields : Bool := false) :
-    checkNode (reassign G η) (images.reassign η) codes sums spec onThrow freshRegion tbl l node c stepK deriv skipNodes extraSpec pub inWidth ce owned freshCodes useThrowOnly inTys ownedArr freshObj freshArrFields =
-      checkNode G images codes sums spec onThrow freshRegion tbl l node c stepK deriv skipNodes extraSpec pub inWidth ce owned freshCodes useThrowOnly inTys ownedArr freshObj freshArrFields := by
+    (inTys : List (Ty ι) := []) (freshObj : Bool := false) (freshArrFields : Bool := false) :
+    checkNode (reassign G η) (images.reassign η) codes sums spec onThrow freshRegion tbl l node c stepK deriv skipNodes extraSpec pub inWidth ce owned freshCodes useThrowOnly inTys freshObj freshArrFields =
+      checkNode G images codes sums spec onThrow freshRegion tbl l node c stepK deriv skipNodes extraSpec pub inWidth ce owned freshCodes useThrowOnly inTys freshObj freshArrFields := by
   simp only [checkNode, stepCheck_reassign]
 
 

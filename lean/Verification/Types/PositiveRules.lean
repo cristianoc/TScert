@@ -717,7 +717,7 @@ theorem CallArrow.sound {G : NormalGraph ι} {η : MixedAssignment ι} {C : List
     refine (hv.1.2 p hm).weakenWith' hcov (fun _ _ _ _ h => h)
       (fun j hj U r hrm => hr j hj _ _ hrecv U r hrm)
       (fun j hj U args ha => by
-        have hpeq : p.effect.poly = q.effect.poly := hcov.2.2.2
+        have hpeq : p.effect.poly = q.effect.poly := hcov.2.2.2.1
         have h1 : CallEffects.PolyArgsShort p.effect (q.arguments.map (mixedValues G η)) j U args := by
           unfold CallEffects.PolyArgsShort at ha ⊢; rwa [hpeq]
         exact domains_polyShort (hr j hj) hd h1) (arrow_result hr hres) ?_
@@ -736,7 +736,7 @@ theorem CallArrow.sound {G : NormalGraph ι} {η : MixedAssignment ι} {C : List
         (fun j hj U r hrm => hr j hj _ _ hrecv U r hrm)
         (fun j hj U args ha => rest_short (hr j hj) hE hd hel ha) (arrow_result hr hres) ?_
       intro pe hp
-      have hpeq : s.effect.poly = q.effect.poly := hcov.2.2.2
+      have hpeq : s.effect.poly = q.effect.poly := hcov.2.2.2.1
       rw [hp, hqn] at hpeq
       cases hpeq
     · exact hel.elim
@@ -1462,7 +1462,7 @@ theorem fixed_calls_pack_sound {G : NormalGraph ι} {η : MixedAssignment ι} {R
   split at hc
   · rename_i τ hP
     obtain ⟨hopt, hrest, hrecv, hd, hres, heff, htpoly⟩ := hc
-    have hppoly : p.effect.poly = none := (Effect.covers_sound heff).2.2.2.trans htpoly
+    have hppoly : p.effect.poly = none := (Effect.covers_sound heff).2.2.2.1.trans htpoly
     rw [CallEffects.PolyArgsShort.eq_none hppoly] at hv
     simp only [PromiseWith, hppoly, htpoly] at hv ⊢
     intro j hj U hx hu heap hh hvr r hrv hrm hrr args hvals har ha hq
@@ -1494,7 +1494,8 @@ theorem fixed_calls_pack_sound {G : NormalGraph ι} {η : MixedAssignment ι} {R
       HeapObservations.SafePostExcV.consequence_below' (fun _ _ _ _ h => h) (fun m hm V u hu =>
         (Effect.covers_sound heff).2.1 _ args m V u (Effect.result_mono p.effect
           (fun u hu => hr m (by omega) _ _ hres V u hu) (fun u hu => hr m (by omega) _ _ hres V u hu) hu))
-      (fun _ _ _ _ _ hp h1 h2 h3 h4 h5 h6 => (Effect.covers_sound heff).1 .normal r args _ _ _ (CallEffects.callEnv_rootsOk hrr har) (hp h1 h2 h3 h4 h5 h6))
+      (fun _ _ _ _ _ hp => ⟨fun h1 h2 h3 h4 h5 h6 => (Effect.covers_sound heff).1 .normal r args _ _ _ (CallEffects.callEnv_rootsOk hrr har) (hp.1 h1 h2 h3 h4 h5 h6),
+        fun hco => hp.2 ((Effect.covers_sound heff).2.2.2.2 hco)⟩)
       (fun _ _ _ _ _ hp h1 h2 h3 h4 h5 h6 => (Effect.covers_sound heff).1 .exceptional r args _ _ _ (CallEffects.callEnv_rootsOk hrr har) (hp h1 h2 h3 h4 h5 h6)) hsafe⟩
   · exact hc.elim
 
@@ -2753,7 +2754,7 @@ theorem bound_sigs_sound [DecidableEq ι] {G : NormalGraph ι} {θ : MixedAssign
     cases List.mem_singleton.mp hy
     have hcov := Effect.covers_sound (Effect.bindCovers_covers heff)
     have htn : t.effect.poly = none := by
-      have h1 : (p.effect.drop 0).poly = t.effect.poly := hcov.2.2.2
+      have h1 : (p.effect.drop 0).poly = t.effect.poly := hcov.2.2.2.1
       simp only [Effect.drop] at h1
       exact h1.symm
     exact (hbd.2 _ (List.mem_singleton_self _)).weaken hcov (fun _ _ _ r h => h)

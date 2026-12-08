@@ -2596,7 +2596,7 @@ theorem HasTyUsing.sound {G : NormalGraph ι} {images : PositiveCertificates.Ins
             have hk := Effect.bindCovers_keeps heff
             simp only [Effect.keeps, Bool.and_eq_true, Option.isNone_iff_eq_none] at hk
             exact hk.1.2
-          have hypoly : y.effect.poly = none := ((Effect.covers_sound (Effect.bindCovers_covers heff)).2.2.2).symm
+          have hypoly : y.effect.poly = none := ((Effect.covers_sound (Effect.bindCovers_covers heff)).2.2.2.1).symm
           have ht : CallEffects.callsT (excOf G) [⟨MethodMembers.hostIn (ρ i) (m.receivers.map (meaning G)), y.arguments.map (meaning G), meaning G y.result, c.effect⟩]
               (q + 2) U u :=
             ⟨hc'.1, fun p hp => by
@@ -2648,7 +2648,7 @@ theorem HasTyUsing.sound {G : NormalGraph ι} {images : PositiveCertificates.Ins
         have hnone : ∀ y ∈ L, y.effect.poly = none := by
           intro y hy
           obtain ⟨c, _, _, _, _, heff⟩ := hL y hy
-          exact ((Effect.covers_sound (Effect.bindCovers_covers heff)).2.2.2).symm
+          exact ((Effect.covers_sound (Effect.bindCovers_covers heff)).2.2.2.1).symm
         exact represents_back hF (q + 2) U _ rfl ⟨by rw [CallEffects.callsTWith_eq_callsT_of_none hnone]; exact hcalls, hrests⟩
   | @bindScheme Γ F O i k m hi hmo hF _ =>
     intro n W h ρ he hw hh href
@@ -3425,5 +3425,145 @@ theorem HasTyUsing.sound_plainAlloc {G : NormalGraph ι}
               | writeC2 _ st' => exact absurd st' (value_no_step hbval)
             · exact absurd st (value_no_step hv0)) hv hok' (.inl rfl) hwr)
   | _ => simp [isPlainAllocTerm, lengthRead] at hp
+
+/-- Whether a term's result is directly produced by a `.makeAt .absent` object
+allocation (possibly after `let` bindings), so every own field location of its
+returned object (including any array spine field) carries `owner = none`. -/
+def isPlainOwnAlloc : Tm → Bool
+  | .makeAt .absent _ _ => true
+  | .letE _ b => isPlainOwnAlloc b
+  | _ => false
+
+private theorem slots_ge (base : Nat) (ns : List PropKey) :
+    ∀ p ∈ slots base ns, base ≤ p.2 := by
+  induction ns generalizing base with
+  | nil => intro _ h; cases h
+  | cons k ks ih =>
+    intro p hp
+    rcases List.mem_cons.mp hp with rfl | htl
+    · exact Nat.le_refl _
+    · exact Nat.le_trans (Nat.le_succ _) (ih (base + 1) p htl)
+
+private theorem safe_makeAt_plainOwn {Ξ T : Fam} {ns : List PropKey} {args : List Tm}
+    (hvals : ∀ a ∈ args, isVal a = true) {j : Nat} {U : WorldT j} {heap : Heap}
+    (hs : Safe Ξ (fun k V v => T k V v ∧ PlainNew heap.length V) j U heap (.makeAt .absent ns args)) :
+    Safe Ξ (fun k V v => T k V v ∧ ∀ fs c oid, v = .objAt fs c oid → ∀ kf l, (kf, l) ∈ fs → isConfined V l = false)
+      j U heap (.makeAt .absent ns args) := by
+  cases j with
+  | zero => exact hs
+  | succ k =>
+    refine ⟨hs.1, ?_⟩
+    rcases hs.2 with (⟨hv, -⟩ | ⟨e, hre, -⟩) | ⟨V, h', t', hx, hu', st, hok', hs'⟩
+    · simp [isVal] at hv
+    · cases hre with
+      | makeArg hg _ hr' =>
+        have hv' := hvals _ (List.mem_of_getElem? hg)
+        rw [raises_not_val hr'] at hv'; cases hv'
+    · cases st with
+      | makeArg hg _ st' =>
+        exact absurd st' (value_no_step (hvals _ (List.mem_of_getElem? hg)))
+      | makeFields _ hlen =>
+        refine .inr ⟨V, _, _, hx, hu', .makeFields hvals hlen, hok', ?_⟩
+        cases k with
+        | zero => exact hs'
+        | succ k' =>
+          have hTv := safe_val_inv (by rfl : isVal (.objAt (slots heap.length ns) .absent _) = true) hs'
+          refine value_safe _ _ _ _ _ rfl ⟨hTv.1, fun fs c oid heq kf l hmem => ?_⟩ hs'.1
+          cases heq
+          have hge : heap.length ≤ l := slots_ge heap.length ns (kf, l) hmem
+          simp only [isConfined]
+          cases hr : roleAt V l with
+          | none => rfl
+          | some r => simp [hTv.2 l hge r hr]
+
+/-- **Plain own-field allocation soundness**: every `isPlainOwnAlloc` derivation
+(any `.makeAt .absent` or `.letE _ (.makeAt .absent ...)` with arbitrary
+subexpressions) allocates every own field of the returned object (including any
+array spine field) with world-monotone `owner = none` (`isConfined = false`). -/
+theorem HasTyUsing.sound_plainOwnAlloc {G : NormalGraph ι}
+    {images : PositiveCertificates.InstanceImageCheck G} {subtyping : BodySubtyping G}
+    {Γ : List (Ty ι)} {t : Tm} {A : Ty ι}
+    (ht : HasTyUsing G images (subtyping := subtyping) Γ t A) (hp : isPlainOwnAlloc t = true)
+    {n : Nat} {W : WorldT n} {h : Heap} {ρ : Env}
+    (he : EnvOk G Γ ρ n W) (hw : WorldAdm W) (hh : HeapOk n W h)
+    (href : RefsOk W (instantiate 0 ρ t)) :
+    Safe (excOf G) (fun j U v => meaning G A j U v ∧ ∀ fs c oid, v = .objAt fs c oid → ∀ kf l, (kf, l) ∈ fs → isConfined U l = false)
+      n W h (instantiate 0 ρ t) := by
+  induction ht generalizing n W h ρ with
+  | sub _ hc ih =>
+    exact Safe_mono n (fun k _ V v ⟨h1, h2⟩ => ⟨subtyping.sound hc k V v h1, h2⟩) W h _
+      (ih hp he hw hh href)
+  | unionVar hi _ ih =>
+    cases n with
+    | zero => exact href
+    | succ p =>
+      obtain ⟨a, ha, hv⟩ := members_sound (he.2 _ _ hi)
+      exact ih a ha hp (he.refine hi hv) hw hh href
+  | @letE Γ a A b B ha hb iha ihb =>
+    simp only [isPlainOwnAlloc] at hp
+    simp only [instantiate] at href ⊢
+    have hC : CtxRefs (fun x => .letE x (instantiate 1 ρ b)) := by ctx_refs
+    apply Safe_bind (fun x => .letE x (instantiate 1 ρ b)) Step.letC Raises.letC hC
+      n W h _ hw hh (hC.frame href) (HasTyUsing.sound ha n W h ρ he hw hh (hC.hole href))
+    intro j hj U hx hu heap av hok hav ha' hvr
+    have hCU := hC.ok (t := av) hvr (RefsOk_mono hx (RefsOk_trunc _ (hC.frame href)))
+    cases j with
+    | zero => exact hCU
+    | succ k =>
+      apply let_rule _ av hav k U heap hu hok hCU
+      have hbody : RefsOk (trunc k (Nat.le_succ k) U) (subst 0 av (instantiate 1 ρ b)) :=
+        RefsOk_trunc _ (fun r hr => (Kinds.subst_refs av _ 0 r hr).elim
+          (fun h => hCU r (by rw [refs_letE]; exact List.mem_append_right _ h)) (fun h => hvr r h))
+      rw [instantiate_beta ρ he.1] at hbody ⊢
+      have he' := ((he.transfer (k + 1) hj U hx).push ha').transfer k (Nat.le_succ k)
+        (trunc k (Nat.le_succ k) U) (WExt_refl _)
+      exact ihb hp he' (WorldAdm_trunc _ hu) (HeapOk_trunc k U heap hok) hbody
+  | @alloc Γ Ref parts fs ks st hnd hhostp hpp hfs hr hbound hreal hspine hst hpay hfit ih =>
+    have hpr : ∀ p ∈ parts, RefsOk W (instantiate 0 ρ p.2.2) := fun p hp' => by sub_refs href
+    simp only [instantiate, instantiateArgs_eq_map, List.map_map, Function.comp_def] at href ⊢
+    have hmap : (parts.map fun p => (meaning G p.2.1, instantiate 0 ρ p.2.2)).map Prod.snd
+        = parts.map fun x => instantiate 0 ρ x.2.2 := by
+      simp [List.map_map, Function.comp_def]
+    rw [← hmap] at href ⊢
+    apply bind_list (parts.map fun p => (meaning G p.2.1, instantiate 0 ρ p.2.2))
+      (by intro q hq; obtain ⟨r, hr', rfl⟩ := List.mem_map.mp hq; exact meaning_adm G r.2.1)
+      (fun args => .makeAt .absent (parts.map Prod.fst) args)
+      (fun hs => CallArguments.Step.makeArgs hs) (fun hr' => hr'.make)
+      (fun args r => by simp [refs, refsArgs_eq]) hw hh href
+      (by
+        intro q hq
+        obtain ⟨r, hr', rfl⟩ := List.mem_map.mp hq
+        intro j hj U hx hu heap hok
+        exact HasTyUsing.sound (hpp r hr') j U heap ρ (he.transfer j hj U hx) hu hok (RefsOk_mono hx (RefsOk_trunc _ (hpr r hr'))))
+    intro j hj U hx hu heap args hok hargs hrefs
+    have hAs : (parts.map fun p => (meaning G p.2.1, instantiate 0 ρ p.2.2)).map Prod.fst
+        = parts.map fun p => meaning G p.2.1 := by simp [List.map_map, Function.comp_def]
+    rw [hAs] at hargs
+    have hvals := ArgsT_values (by intro B hB; obtain ⟨r, _, rfl⟩ := List.mem_map.mp hB; exact meaning_valOnly G r.2.1) hargs
+    exact safe_makeAt_plainOwn hvals (alloc_step_plain hnd hhostp hfs hr hbound hreal hspine hst hpay hfit hu hok hargs hrefs)
+  | @allocDict Γ Ref parts fs ix cs os hnd hproto hspine hhostp hpp hfs hr hix habs _ hfrole _ hpay hfit ih =>
+    have hpr : ∀ p ∈ parts, RefsOk W (instantiate 0 ρ p.2.2) := fun p hp' => by sub_refs href
+    simp only [instantiate, instantiateArgs_eq_map, List.map_map, Function.comp_def] at href ⊢
+    have hmap : (parts.map fun p => (meaning G p.2.1, instantiate 0 ρ p.2.2)).map Prod.snd
+        = parts.map fun x => instantiate 0 ρ x.2.2 := by
+      simp [List.map_map, Function.comp_def]
+    rw [← hmap] at href ⊢
+    apply bind_list (parts.map fun p => (meaning G p.2.1, instantiate 0 ρ p.2.2))
+      (by intro q hq; obtain ⟨r, hr', rfl⟩ := List.mem_map.mp hq; exact meaning_adm G r.2.1)
+      (fun args => .makeAt .absent (parts.map Prod.fst) args)
+      (fun hs => CallArguments.Step.makeArgs hs) (fun hr' => hr'.make)
+      (fun args r => by simp [refs, refsArgs_eq]) hw hh href
+      (by
+        intro q hq
+        obtain ⟨r, hr', rfl⟩ := List.mem_map.mp hq
+        intro j hj U hx hu heap hok
+        exact HasTyUsing.sound (hpp r hr') j U heap ρ (he.transfer j hj U hx) hu hok (RefsOk_mono hx (RefsOk_trunc _ (hpr r hr'))))
+    intro j hj U hx hu heap args hok hargs hrefs
+    have hAs : (parts.map fun p => (meaning G p.2.1, instantiate 0 ρ p.2.2)).map Prod.fst
+        = parts.map fun p => meaning G p.2.1 := by simp [List.map_map, Function.comp_def]
+    rw [hAs] at hargs
+    have hvals := ArgsT_values (by intro B hB; obtain ⟨r, _, rfl⟩ := List.mem_map.mp hB; exact meaning_valOnly G r.2.1) hargs
+    exact safe_makeAt_plainOwn hvals (allocDict_step_plain hnd hproto hspine hhostp hfs hr hix habs hfrole hpay hfit hu hok hargs hrefs)
+  | _ => simp [isPlainOwnAlloc, lengthRead] at hp
 
 end Verification.ProgramTyping

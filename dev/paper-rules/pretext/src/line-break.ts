@@ -17,7 +17,7 @@ import {
   ZERO_WIDTH_GLUE,
 } from './analysis.js'
 import type { LayoutCursor, LineStats } from './layout.js'
-import { getEngineProfile, type EngineProfile } from './measurement.js'
+import { getEngineProfile } from './measurement.js'
 
 const BREAK_AFTER_KINDS = 1 << SPACE | 1 << ZERO_WIDTH_BREAK | 1 << SOFT_HYPHEN | 1 << PRESERVED_SPACE | 1 << TAB
 
@@ -349,7 +349,6 @@ export function walkPreparedLinesRaw<E extends AtMost<{ "prepared.**": "keep"; e
   onLine?: InternalLineVisitor<E>,
   stats: LineStats = { lineCount: 0, maxLineWidth: 0 },
 ): number {
-  const engineProfile = getEngineProfile()
   const cursor: LayoutCursor = { segmentIndex: 0, graphemeIndex: 0 }
   if (!prepared.simpleLineWalkFastPath) {
     if (normalizePreparedLineStart(prepared, cursor)) walkPreparedComplexLines<E>(prepared, cursor, maxWidth, onLine, stats, false)   // forwards E
@@ -379,7 +378,7 @@ export function walkPreparedLinesRaw<E extends AtMost<{ "prepared.**": "keep"; e
       return stats.lineCount
     }
     const startGraphemeIndex = cursor.graphemeIndex
-    const width = stepPreparedSimpleLineGeometry(prepared, cursor, maxWidth, engineProfile)
+    const width = stepPreparedSimpleLineGeometry(prepared, cursor, maxWidth)
     stats.lineCount++
     if (width > stats.maxLineWidth) stats.maxLineWidth = width
     onLine?.(width, startSegmentIndex, startGraphemeIndex, cursor.segmentIndex, cursor.graphemeIndex)
@@ -462,7 +461,6 @@ export function countPreparedLines(prepared: PreparedLineData, maxWidth: number)
 function countSteppedLines(prepared: PreparedLineData, maxWidth: number): Effects<{ "@state": "any" }, number> {
   const { segmentFlags } = prepared
   const segmentCount = prepared.widths.length
-  const engineProfile = getEngineProfile()
   const cursor: LayoutCursor = { segmentIndex: 0, graphemeIndex: 0 }
   let count = 0
   /** @invariant safeInteger(cursor.segmentIndex) && 0 <= cursor.segmentIndex
@@ -471,7 +469,7 @@ function countSteppedLines(prepared: PreparedLineData, maxWidth: number): Effect
   while (normalizePreparedLineStart(prepared, cursor)) {
     const startSegmentIndex = cursor.segmentIndex
     const startGraphemeIndex = cursor.graphemeIndex
-    stepPreparedSimpleLineGeometry(prepared, cursor, maxWidth, engineProfile)
+    stepPreparedSimpleLineGeometry(prepared, cursor, maxWidth)
     if (cursor.graphemeIndex === 0 && cursor.segmentIndex < segmentCount && ((segmentFlags[cursor.segmentIndex]!) & UNBROKEN) !== 0) {
       cursor.segmentIndex = startSegmentIndex
       cursor.graphemeIndex = startGraphemeIndex
@@ -1248,9 +1246,9 @@ function stepPreparedSimpleLineGeometry(
   prepared: PreparedLineData,
   cursor: LayoutCursor,
   maxWidth: number,
-  engineProfile: EngineProfile,
-): Effects<{ "cursor.segmentIndex": "any"; "cursor.graphemeIndex": "any" }, number> {
+): Effects<{ "@state": "any"; "cursor.segmentIndex": "any"; "cursor.graphemeIndex": "any" }, number> {
   const { widths, segmentFlags, breakableFitAdvances, lineStartExtras, lineEndTrims, overflowLineEndTrims } = prepared
+  const engineProfile = getEngineProfile()
   // A negative width lays out as 0, as in the complex walker.
   const fitLimit = Math.max(0, maxWidth) + engineProfile.lineFitEpsilon
   const start = cursor.segmentIndex
@@ -1343,6 +1341,6 @@ export function stepPreparedLineGeometryFromStart(
   cursor: LayoutCursor,
   maxWidth: number,
 ): Effects<{ "@state": "any"; "cursor.segmentIndex": "any"; "cursor.graphemeIndex": "any" }, number | null> {
-  if (prepared.simpleLineWalkFastPath) return stepPreparedSimpleLineGeometry(prepared, cursor, maxWidth, getEngineProfile())
+  if (prepared.simpleLineWalkFastPath) return stepPreparedSimpleLineGeometry(prepared, cursor, maxWidth)
   return walkPreparedComplexLines(prepared, cursor, maxWidth, undefined, null, true)
 }

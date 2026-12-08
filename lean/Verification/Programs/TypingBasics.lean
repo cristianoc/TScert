@@ -529,13 +529,20 @@ def GraphCodeSpec (G : NormalGraph ι) (arity : Nat) (E : List Tm)
     (K : List (ControlFlow.Continuation × Option ControlFlow.Target)) (start : Nat)
     (Cs : List (Ty ι)) (row : Arrow (Ty ι)) (store : Option (Ty ι) := none) : Prop :=
   arity ≤ row.arguments.length ∧ row.effect.belowRow arity = true ∧ row.effect.poly = none ∧
-  (store.isSome → row.effect.schema.AllocStable ∧ row.effect.spec = none ∧ row.effect.preservesClosedPublic = false ∧ row.effect.preservesClosedPublicHeap = false) ∧
+  (store.isSome → row.effect.schema.AllocStable ∧ row.effect.spec = none ∧ row.effect.preservesClosedPublic = false ∧ row.effect.preservesClosedPublicHeap = false ∧ row.effect.preservesClosedOut = false) ∧
   ∀ n W h L comp, EnvOk G (codeFrame arity row Cs store) (envOf L .nul) n W → WorldAdm W →
     HeapOk n W h → RefsOk W (.goto E K start L .nul comp) → CallArguments.Values L → PreAt row.effect store L h →
     ∀ r args, FrameValues arity store L r args →
       HeapObservations.SafePostExcV (excOf G)
         (row.effect.result (meaning G row.result) (framePromised row.effect (frameOffset store) L))
-        (row.effect.exitPostW .normal r args W h) (row.effect.exitPostW .exceptional r args W h)
+        (fun k' V' h' u => row.effect.exitPostW .normal r args W h k' V' h' u ∧
+          (row.effect.preservesClosedOut = true →
+            ∀ Priv : Nat → Prop,
+              (∀ loc, Priv loc → loc < h.length) →
+              CallEffects.ClosedOutRef h Priv →
+              (∀ c ∈ L.drop (frameOffset store + arity), CallEffects.NoPrivRef Priv c) →
+              CallEffects.ClosedOutRef h' Priv))
+        (row.effect.exitPostW .exceptional r args W h)
         n W h (.goto E K start L .nul comp)
 
 /-- A graph code the certificate of a unit has checked at one signature: the
@@ -719,6 +726,34 @@ theorem goto_entry_refs {k : Nat} {U : WorldT k} {E : List Tm}
     · exact hvs a hal x hxa
   · simp at hx
 
+private theorem tmValsArgs_mem_of_mem {a : Tm} {xs : List Tm} (ha : a ∈ xs) {x : Val} (hx : x ∈ CallEffects.tmVals a) :
+    x ∈ CallEffects.tmValsArgs xs := by
+  induction xs with
+  | nil => cases ha
+  | cons y ys ih =>
+    simp only [CallEffects.tmValsArgs, List.mem_append]
+    rcases List.mem_cons.mp ha with rfl | ha
+    · exact .inl hx
+    · exact .inr (ih ha)
+
+theorem noPrivRef_graph_captures {Priv : Nat → Prop} {fs : List (PropKey × Nat)} {arity : Nat}
+    {E : List Tm} {K : List (ControlFlow.Continuation × Option ControlFlow.Target)} {start : Nat}
+    {vs : List Tm} {kind : Invoke} {rest : Bool} {comp : Option Nat} {oid : Nat}
+    (h : CallEffects.NoPrivRef Priv (.objAt fs (.graph arity E K start vs kind rest comp) oid)) :
+    ∀ c ∈ vs ++ [.objAt fs (.graph arity E K start vs kind rest comp) oid], CallEffects.NoPrivRef Priv c := by
+  intro c hc x hx l hl
+  rcases List.mem_append.mp hc with hc | hc
+  · exact h x (by
+      simp only [CallEffects.tmVals, List.mem_cons, List.mem_append]
+      exact .inr (.inr (tmValsArgs_mem_of_mem hc hx))) l hl
+  · rw [List.mem_singleton.mp hc] at hx
+    exact h x hx l hl
+
+private theorem parameters_len (n : Nat) (xs : List Tm) : (CallArguments.parameters n xs).length = n := by
+  induction n generalizing xs with
+  | zero => rfl
+  | succ n ih => cases xs <;> simp [CallArguments.parameters, ih]
+
 /-- **Invoking graph code.** A call with a receiver and an admitted list runs
 the code from the frame its signature describes: the actuals it takes, padded
 with `undefined`, then the captures. -/
@@ -730,7 +765,12 @@ theorem graph_invoke {G : NormalGraph ι} {arity E K start Cs row vs n W}
     (hq : ∀ F ∈ row.effect.pre, F.HoldsAt ⟨CallEffects.callEnv r args, heap⟩ (CallEffects.callEnv r args) heap)
     (hgo : RefsOk U (.goto E K start (r :: CallArguments.parameters arity args ++ vs) .nul comp)) :
     HeapObservations.SafePostExcV (excOf G) (row.effect.result (meaning G row.result) (row.effect.promised args))
-      (row.effect.exitPostW .normal r args U heap) (row.effect.exitPostW .exceptional r args U heap) j U heap
+      (fun k' V' h' u => row.effect.exitPostW .normal r args U heap k' V' h' u ∧
+        (row.effect.preservesClosedOut = true →
+          ∀ Priv : Nat → Prop, (∀ loc, Priv loc → loc < heap.length) →
+            CallEffects.ClosedOutRef heap Priv → (∀ c ∈ vs, CallEffects.NoPrivRef Priv c) →
+            CallEffects.ClosedOutRef h' Priv))
+      (row.effect.exitPostW .exceptional r args U heap) j U heap
       (.goto E K start (r :: CallArguments.parameters arity args ++ vs) .nul comp) := by
   have hsafe := hs.2.2.2.2 j U heap _ _ (frame_envOk hs.1 hvs (Nat.le_of_lt hj) hx hr ha) hu hh hgo (by
     intro v hv
@@ -745,7 +785,10 @@ theorem graph_invoke {G : NormalGraph ι} {arity E K start Cs row vs n W}
   have hp := framePromised_params (CallEffects.Effect.belowRow_entry hs.2.1) [r] args vs
   simp only [List.length_singleton, List.singleton_append] at hp
   rw [show frameOffset (none : Option (Ty ι)) = 1 from rfl, hp] at hsafe
-  exact hsafe
+  have hdrop : (r :: CallArguments.parameters arity args ++ vs).drop (1 + arity) = vs := by
+    rw [show r :: CallArguments.parameters arity args ++ vs = (r :: CallArguments.parameters arity args) ++ vs from rfl,
+      List.drop_left' (by simp [parameters_len]; omega)]
+  simpa only [hdrop] using hsafe
 
 /-- **Invoking graph code from a frame at the call's own level.** As
 `graph_invoke`, with the captures' frame met where the call runs: what a
@@ -759,7 +802,12 @@ theorem graph_invoke_at {G : NormalGraph ι} {arity E K start Cs row vs}
     (hq : ∀ F ∈ row.effect.pre, F.HoldsAt ⟨CallEffects.callEnv r args, heap⟩ (CallEffects.callEnv r args) heap)
     (hgo : RefsOk U (.goto E K start (r :: CallArguments.parameters arity args ++ vs) .nul comp)) :
     HeapObservations.SafePostExcV (excOf G) (row.effect.result (meaning G row.result) (row.effect.promised args))
-      (row.effect.exitPostW .normal r args U heap) (row.effect.exitPostW .exceptional r args U heap) j U heap
+      (fun k' V' h' u => row.effect.exitPostW .normal r args U heap k' V' h' u ∧
+        (row.effect.preservesClosedOut = true →
+          ∀ Priv : Nat → Prop, (∀ loc, Priv loc → loc < heap.length) →
+            CallEffects.ClosedOutRef heap Priv → (∀ c ∈ vs, CallEffects.NoPrivRef Priv c) →
+            CallEffects.ClosedOutRef h' Priv))
+      (row.effect.exitPostW .exceptional r args U heap) j U heap
       (.goto E K start (r :: CallArguments.parameters arity args ++ vs) .nul comp) := by
   have hx : WExt (trunc j (Nat.le_refl j) U) U := by rw [trunc_id]; exact WExt_refl U
   have hsafe := hs.2.2.2.2 j U heap _ _ (frame_envOk hs.1 hvs (Nat.le_refl j) hx hr ha) hu hh hgo (by
@@ -775,7 +823,10 @@ theorem graph_invoke_at {G : NormalGraph ι} {arity E K start Cs row vs}
   have hp := framePromised_params (CallEffects.Effect.belowRow_entry hs.2.1) [r] args vs
   simp only [List.length_singleton, List.singleton_append] at hp
   rw [show frameOffset (none : Option (Ty ι)) = 1 from rfl, hp] at hsafe
-  exact hsafe
+  have hdrop : (r :: CallArguments.parameters arity args ++ vs).drop (1 + arity) = vs := by
+    rw [show r :: CallArguments.parameters arity args ++ vs = (r :: CallArguments.parameters arity args) ++ vs from rfl,
+      List.drop_left' (by simp [parameters_len]; omega)]
+  simpa only [hdrop] using hsafe
 
 /-- Graph code with captured values meets its fixed signatures, where its
 kind binds each signature's receivers. -/
@@ -795,12 +846,16 @@ theorem callsT_of_graph {G : NormalGraph ι} {arity E K start Cs vs n W} {kind :
   simp only [CallEffects.PromiseWith, hpoly]
   intro j hj U hx hu heap hh hvr r hrv hr hrr args hvals har ha hreq
   rw [CallEffects.PolyArgsShort.eq_none hpoly] at ha
-  exact ⟨_, .graph hrv hvals (hb p hp j U r hr), graph_invoke hspec (hvs.withSelf hlen hself)
-    (Values.withSelf hvalues rfl) hj hx hu hh hr ha (fun F hF => hreq.2 F hF)
-    (goto_entry_refs (graph_code_refs hvr).1 (fun a ha => by
-      rcases List.mem_append.mp ha with ha | ha
-      · exact (graph_code_refs hvr).2 a ha
-      · rw [List.mem_singleton.mp ha]; exact hvr) hrr har)⟩
+  exact ⟨_, .graph hrv hvals (hb p hp j U r hr),
+    HeapObservations.SafePostExcV.weaken
+      (fun _ _ _ _ hq => ⟨hq.1, fun hco Priv hbd hcl hfn => hq.2 hco Priv hbd hcl (noPrivRef_graph_captures hfn)⟩)
+      (fun _ _ _ _ h => h)
+      (graph_invoke hspec (hvs.withSelf hlen hself)
+        (Values.withSelf hvalues rfl) hj hx hu hh hr ha (fun F hF => hreq.2 F hF)
+        (goto_entry_refs (graph_code_refs hvr).1 (fun a ha => by
+          rcases List.mem_append.mp ha with ha | ha
+          · exact (graph_code_refs hvr).2 a ha
+          · rw [List.mem_singleton.mp ha]; exact hvr) hrr har))⟩
 
 /-- Graph code of fixed arity meets a variadic signature whose fixed
 parameters cover it and whose fixed part it meets: the further actuals are
@@ -837,11 +892,16 @@ theorem restsT_of_graph {G : NormalGraph ι} {arity E K start Cs vs n W} {kind :
     rw [← CallArguments.parameters_take arity (args.take _), List.take_take,
       Nat.min_eq_left hle, CallArguments.parameters_take]
   rw [hp, CallEffects.Effect.promised_take (e := s.fixed.effect) hentry hle] at hsafe
-  -- Graph code's signature is about its receiver and its parameters
-  -- (`Effect.belowRow`): its exits at the actuals it takes hold at every
-  -- longer list of actuals (`Effect.exitPost_take`).
   exact ⟨_, .graph hrv hvals (hb s hsm j U r hr),
-    CallEffects.Effect.safe_exits_take hbelow hle hu hh hsafe⟩
+    CallEffects.SafePostExcV.weaken_reached hu hh
+      (by rintro s₁ s₂ val rfl hW rfl - ⟨hp1, hp2⟩; cases eq_of_heq hW
+          exact ⟨(CallEffects.Effect.exitPostW_iff _ _ _ _ s₁ s₂ val).mpr
+              (CallEffects.Effect.exitPost_take hbelow hle ((CallEffects.Effect.exitPostW_iff _ _ _ _ s₁ s₂ val).mp hp1)),
+            fun hco Priv hbd hcl hfn => hp2 hco Priv hbd hcl (noPrivRef_graph_captures hfn)⟩)
+      (by rintro s₁ s₂ val rfl hW rfl - hp1; cases eq_of_heq hW
+          exact (CallEffects.Effect.exitPostW_iff _ _ _ _ s₁ s₂ val).mpr
+            (CallEffects.Effect.exitPost_take hbelow hle ((CallEffects.Effect.exitPostW_iff _ _ _ _ s₁ s₂ val).mp hp1)))
+      hsafe⟩
 
 /-- An equality established by a branch can refine one immutable slot. -/
 theorem EnvOk.refine {G : NormalGraph ι} {Γ ρ n W i A B}

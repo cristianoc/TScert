@@ -361,6 +361,9 @@ structure Function (ι : Type) where
   /-- Whether the pass proposes unconditional heap-only closed public partition
   preservation (`Effect.preservesPublicHeap`). -/
   preservesPublicHeap : Bool := false
+  /-- Whether the pass proposes that every call leaks no private argument
+  reference outside the private set (`Effect.noPrivLeak`). -/
+  noPrivLeak : Bool := false
   /-- Omitted by a document whose closures each advertise one signature. -/
   arrows : Option (List (ArrowClaims ι)) := none
 
@@ -389,6 +392,9 @@ instance [FromJson ι] : FromJson (Function ι) where
     let preservesPublicHeap ← match j.getObjVal? "preservesPublicHeap" with
       | .ok pj => (fromJson? pj).mapError (at_ "preservesPublicHeap")
       | .error _ => pure false
+    let noPrivLeak ← match j.getObjVal? "noPrivLeak" with
+      | .ok pj => (fromJson? pj).mapError (at_ "noPrivLeak")
+      | .error _ => pure false
     let resultPreservesPublicHeap ← match j.getObjVal? "resultPreservesPublicHeap" with
       | .ok pj => (fromJson? pj).mapError (at_ "resultPreservesPublicHeap")
       | .error _ => pure false
@@ -402,7 +408,7 @@ instance [FromJson ι] : FromJson (Function ι) where
     let expressions ← fromJson? (← j.getObjVal? "expressions")
     let contracts ← fromJson? (← j.getObjVal? "contracts")
     return ⟨name, namePos, params, result, entries, expressions, contracts, footprint, onThrow, resultFootprint,
-      resultPreservesPublicHeap, returnAlias, fresh, freshRegion, freshObj, freshArrFields, spec, poly, preservesPublic, preservesPublicHeap, arrows⟩
+      resultPreservesPublicHeap, returnAlias, fresh, freshRegion, freshObj, freshArrFields, spec, poly, preservesPublic, preservesPublicHeap, noPrivLeak, arrows⟩
 
 /-- Absence asserts nothing: a document whose closures each advertise one
 signature states no per-arrow claims, and no producer writes an empty list. -/
@@ -421,6 +427,7 @@ instance [ToJson ι] : ToJson (Function ι) where
      | some pe => [("poly", EffectCodec.polyEffectJ pe)]) ++
     (if f.preservesPublic then [("preservesPublic", toJson true)] else []) ++
     (if f.preservesPublicHeap then [("preservesPublicHeap", toJson true)] else []) ++
+    (if f.noPrivLeak then [("noPrivLeak", toJson true)] else []) ++
     (if f.resultPreservesPublicHeap then [("resultPreservesPublicHeap", toJson true)] else []) ++
     (match f.arrows with
      | none | some [] => []
@@ -516,6 +523,7 @@ def Function.normalized (f : Function ι) : SourceClaims.Function ι :=
     poly := f.poly
     preservesPublic := f.preservesPublic
     preservesPublicHeap := f.preservesPublicHeap
+    noPrivLeak := f.noPrivLeak
     arrowClaims := (f.arrows.getD []).map fun a => (a.pos, a.rows.map fun row =>
       { toPointData := pointData row.entries row.expressions
         points := pointTable row.entries row.expressions

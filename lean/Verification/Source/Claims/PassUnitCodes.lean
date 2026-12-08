@@ -296,14 +296,16 @@ theorem codeSpec_of_clauses {G : NormalGraph ι} {c : CodeEntry ι}
         (fun _ _ _ _ => True) n W h (.goto c.exprs c.conts c.start L d comp)) :
     ∀ η, c.Spec (reassign G η) := by
   intro η
-  obtain ⟨harity, hbelow, _hreq, hpoly, hx, hfr⟩ := codeConditions_spec hcond
+  obtain ⟨harity, hbelow, _hreq, hpoly, hnpl, hx, hfr⟩ := codeConditions_spec hcond
+  have hpco : c.row.effect.preservesClosedOut = false := by
+    simp [CallEffects.Effect.preservesClosedOut, hnpl]
   obtain ⟨o, ho⟩ := Option.isSome_iff_exists.mp hcond
   have hof : o.freshResult = c.row.effect.schema.normal.freshResult := by
     have ho' := ho
     unfold codeObligations at ho'
     split at ho' <;> cases ho'
     rfl
-  refine ⟨harity, hbelow, hpoly, fun hs => ⟨allocStable_of_established hx (hfr hs), framesAtLocation_spec_none (hfr hs), framesAtLocation_preservesClosedPublic_false hx (hfr hs), framesAtLocation_preservesClosedPublicHeap_false (hfr hs)⟩, ?_⟩
+  refine ⟨harity, hbelow, hpoly, fun hs => ⟨allocStable_of_established hx (hfr hs), framesAtLocation_spec_none (hfr hs), framesAtLocation_preservesClosedPublic_false hx (hfr hs), framesAtLocation_preservesClosedPublicHeap_false (hfr hs), hpco⟩, ?_⟩
   intro n W heap L comp he hw hh href hvalues hpre r args _hframe
   have hentry : EntryHolds (reassign G η) (codeFrame c.arity c.row c.captures c.spine) {} (GraphCode.codeEntryIndices c)
       (envOf L .nul) n W heap :=
@@ -315,9 +317,12 @@ theorem codeSpec_of_clauses {G : NormalGraph ι} {c : CodeEntry ι}
     η n W heap L .nul hentry (fun _ hi => by cases hi) href hvalues rfl
   rw [code_goal] at hrun
   rw [← hof] at hrun
-  exact codeObligations_sound ho hw hh hrun fun hpph => by
+  have hobs := codeObligations_sound (r := r) (args := args) ho hw hh hrun fun hpph => by
     have hp := hpubHG hpph η n W heap L .nul comp hentry href
     rwa [code_goal] at hp
+  exact HeapObservations.SafePostExcV.weaken
+    (fun _ _ _ _ hq => ⟨hq, fun h => by rw [hpco] at h; cases h⟩)
+    (fun _ _ _ _ h => h) hobs
 
 /-- **A code whose run guarantees its graph meets its signature** (proved):
 a code meeting its conditions, whose graph is guaranteed at every assignment
@@ -327,12 +332,12 @@ graph code at its signature at every assignment. The pass's counterpart of
 conditions, in place of the certificate check. -/
 theorem codeSpec_of_guarantee {G : NormalGraph ι} {c : CodeEntry ι}
     {assertions : List (Nat × HeapKnowledge.Knowledge)}
-    {pp : Option (Nat × Bool)} {mc mcells : List Nat}
+    {pp : Option (Nat × Bool)} {mc mcells : List Nat} {npl : Option Nat}
     (hcond : codeConditions c = true)
     (hpp : c.row.effect.preservesPublicHeap = true → pp = some (0, false) ∧ mc = [] ∧ mcells = [])
     (hg : GraphGuarantee G (fun _ => True) (GraphCode.program c.exprs c.conts) c.start c.goal
       (codeFrame c.arity c.row c.captures c.spine) {} (GraphCode.codeEntryIndices c) assertions
-      (codeBound c) [] none none none pp mc mcells []) :
+      (codeBound c) [] none none none pp mc mcells [] npl) :
     ∀ η, c.Spec (reassign G η) :=
   codeSpec_of_clauses hcond
     (fun η n W h ρ he hP hρ => hg.safe η trivial n W h ρ he trivial (fun _ hi => by cases hi) hP hρ)
@@ -342,7 +347,7 @@ theorem codeSpec_of_guarantee {G : NormalGraph ι} {c : CodeEntry ι}
       have hrun := hg.preservesPub 0 false rfl c.exprs c.conts rfl η trivial n W h L d comp he trivial
         (fun _ hi => by cases hi) (fun _ hi => by cases hi) (fun _ hi => by cases hi) hgo
       exact HeapObservations.SafePostExcV.weaken
-        (fun _ _ _ _ hq Cl₀ hcl₀ => let ⟨Cl', hs, hc, _⟩ := hq Cl₀ hcl₀ (fun _ hi => by omega); ⟨Cl', hs, hc⟩)
+        (fun _ _ _ _ hq Cl₀ hcl₀ => let ⟨Cl', hs, hc, _⟩ := hq.1 Cl₀ hcl₀ (fun _ hi => by omega); ⟨Cl', hs, hc⟩)
         (fun _ _ _ _ _ => trivial) hrun)
 
 end
@@ -421,9 +426,9 @@ theorem codesAccepted_guarantees {G : NormalGraph ι} {I : InstanceImageCheck G}
     ∀ {table rest a a'}, CodesAccepted G I r table rest a a' →
       (∀ s ∈ a'.summaries.toList, s ∈ final) →
       ProgramCertificates.CodesSound G (GraphCode.admits table) →
-      ∀ p ∈ rest, ∃ pp mc mcells, GraphGuarantee G (fun _ => True) (GraphCode.program p.1.entry.exprs p.1.entry.conts)
+      ∀ p ∈ rest, ∃ pp mc mcells npl, GraphGuarantee G (fun _ => True) (GraphCode.program p.1.entry.exprs p.1.entry.conts)
         p.1.entry.start p.1.entry.goal (codeFrame p.1.entry.arity p.1.entry.row p.1.entry.captures p.1.entry.spine)
-        {} (GraphCode.codeEntryIndices p.1.entry) (codeHintsAt r p.2).requirements (codeBound p.1.entry) [] none none none pp mc mcells []
+        {} (GraphCode.codeEntryIndices p.1.entry) (codeHintsAt r p.2).requirements (codeBound p.1.entry) [] none none none pp mc mcells [] npl
   | _, [], _, _, _, _, _ => fun _ hp => nomatch hp
   | table, (q, ci) :: rest, a, a', h, hsub, ht => by
     obtain ⟨a₁, ⟨hcond, -, c, hP, -, hst, hin, hgoal, has, hidx, hcodes, hchk, hans, hbd, hens, hsep, hreg, hsp, hpubNone, hmclosNone, hpubH, hfc_nil, hacc⟩,
@@ -437,7 +442,7 @@ theorem codesAccepted_guarantees {G : NormalGraph ι} {I : InstanceImageCheck G}
     rw [hP, hgoal, hst, hin, hsep, hidx, hbd, hens, hreg, hsp, has, hpubNone, hmclosNone] at hg
     intro p hp
     rcases List.mem_cons.mp hp with rfl | hp
-    · exact ⟨_, _, _, hg⟩
+    · exact ⟨_, _, _, _, hg⟩
     · exact codesAccepted_guarantees hrun hkeep hfinal hrest hsub (codesSound_snoc ht (codeSpec_of_guarantee hcond hpubH hg)) p hp
 
 /-- The polymorphic inline code runs keep the read summaries they start from. -/
@@ -548,7 +553,7 @@ theorem polyCodesAccepted_sound {G : NormalGraph ι} {I : InstanceImageCheck G}
         exact HeapObservations.SafePostExcV.consequence_below'
           (fun _ _ _ _ hu => hu) (fun _ _ _ _ hu => hu)
           (fun _ _ _ _ _ hq => hq.1) (fun _ _ _ _ _ _ => trivial)
-          (HeapObservations.SafePostExcV.iff_lift.mpr hsp_run)
+          hsp_run
       | wrapper extra capCbIdx codeBound capNonEscaping g conf sp c hsp harity hpre hprom hcapLt hkind hspEq hpeEq hcbSlots hrecv hceEq hnParams hmodNone
           hP hst hin hgoal hidx hsep hcd hchk _ hbd hens hreg hpoly hconf hpcNil hacc =>
         refine ⟨hsp, ?_⟩
@@ -792,7 +797,7 @@ theorem freshCodesAccepted_sound {G : NormalGraph ι} {I : InstanceImageCheck G}
       exact HeapObservations.SafePostExcV.consequence_below'
         (fun _ _ _ _ _ => trivial) (fun _ _ _ _ _ => trivial)
         (fun _ _ _ _ _ hq => hq.1) (fun _ _ _ _ _ _ => trivial)
-        (HeapObservations.SafePostExcV.iff_lift.mpr hsp_run)
+        hsp_run
     · exact hrestS p hp
 
 end

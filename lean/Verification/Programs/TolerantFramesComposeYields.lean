@@ -602,7 +602,7 @@ private theorem yieldsEmpty_of_checks {G : NormalGraph ι} {images : InstanceIma
       cases hp : PromiseCalls.promiseOf G deriv with
       | none => exact hflt ys0
       | some triple =>
-        rcases hprom with hnone | hpoly
+        rcases hprom with hnone | hpoly | hnotInv
         · rw [hdrv] at hp; unfold SinglePass.derivOf at hp
           cases hsd : st.stepDeriv with
           | none =>
@@ -646,6 +646,28 @@ private theorem yieldsEmpty_of_checks {G : NormalGraph ι} {images : InstanceIma
                     (sums := sums') (k := st.stepK) d hse hpoly hinv
                   rcases hpd.1.2 with h | h <;> simp_all
               simp [hnot_pdc]
+        · rw [hdrv]; unfold SinglePass.derivOf
+          rw [hdrv] at hp; unfold SinglePass.derivOf at hp
+          cases hsd : st.stepDeriv with
+          | none =>
+            rw [hsd] at hp; simp [PromiseCalls.promiseOf] at hp
+          | some d =>
+            simp only [Option.getD_some]
+            have hnot_pdc : SinglePass.promiseDerivChecked G images codes sums' c node st.stepK d = false := by
+              cases hpd : SinglePass.promiseDerivChecked G images codes sums' c node st.stepK d with
+              | false => rfl
+              | true =>
+                simp only [SinglePass.promiseDerivChecked, SinglePass.stepDerivChecked, Bool.and_eq_true,
+                  beq_iff_eq] at hpd
+                have htm_eq : (ProgramCertificates.claim d).term = node.expression := hpd.1.1.1
+                rw [hsd] at hp; simp only [Option.getD_some] at hp
+                cases d with
+                | node jd rd psd =>
+                  cases rd <;> simp [PromiseCalls.promiseOf] at hp
+                  simp only [ProgramCertificates.claim] at htm_eq
+                  cases hex : node.expression <;> rw [hex] at hnotInv htm_eq <;> simp at hnotInv <;>
+                    rw [htm_eq] at hp <;> simp at hp
+            simp [hnot_pdc]
 
 /-- **A node's kept yields judged and its return's goal from the checks**:
 `NodeYieldChecks` with the subtype answers sound (pass change D5) and the
@@ -902,6 +924,99 @@ theorem run_sound_checked_unframed (hrun : RunTraversedC ι) (hyield : NodesYiel
             exact ⟨ys, hY.toPlain fun _ _ hF => by simp [framedFOf, SinglePass.framedAt, hnf] at hF⟩⟩)
         (codesSound_reassign hcodes η))
       (headsEntered_of_recorded r.heads) hnear
+  have hwalk_step : ∀ (η : MixedAssignment ι), admits η → ∀ (ε : HeapKnowledge.EntryState) (m : Nat),
+      NodesCheckedStep c.P (marked (passPreA (reassign G η) r.w (List.range c.inputs.length) ε r.ctx r.stated))
+        (excOf (reassign G η)) (GoalHolds (reassign G η) c.goal (c.goal.argument ε.env))
+        (fun _ _ _ _ => True)
+        (fun l _ _ s' v => ∀ (hl : r.w.visited l),
+          StepPlainFresh (reassign G η) ((after.images I).reassign η) c.codes after.summaries.toList
+            (r.node l hl).c (r.node l hl).node (r.node l hl).st.stepK (r.node l hl).st.stepDeriv s'.W s'.h v)
+        m := by
+    intro η hη ε m l ρ s ⟨hp1, hm⟩
+    obtain ⟨pc', hpc⟩ := scope_reassign hscope hη
+    have hl : r.w.visited l := hp1.1.1.1
+    let na : NodeChecked (reassign G η) (I.reassign η) c.codes pc' c.P r.w (List.range c.inputs.length) r.ctx l false :=
+      (nodeChecked_reassign hpc (r.node l hl)).castAllowPoly hpf
+    obtain ⟨ys, hYR⟩ := hyield G I c after admits hp r ⟨dead, hd, hgiven, hmerging, hrecord⟩ η hη ε m l hl
+    have hY := hYR.toPlain fun _ _ hF => by simp [framedFOf, SinglePass.framedAt, hnf] at hF
+    have hS : StateHolds (reassign G η) na.entry (r.w.implies l) (List.range c.inputs.length) ε ρ m s :=
+      na.hentry ▸ hp1.1.1.2
+    have he : EnvOk (reassign G η) na.c.context ρ s.n s.W := na.hctx ▸ hp1.1.2
+    have hcodes' := codesSound_reassign hcodes η
+    have hsums' : SummariesSound (reassign G η) ((after.images I).reassign η) after.summaries.toList :=
+      Parametricity.summariesSound_reassign G η (after.images I)
+        (ProgramCertificates.summariesSound_knownExt (after.images_knownExt I) hsums)
+    refine ⟨na.node, na.hP, fun hr hρ => ?_⟩
+    obtain ⟨-, hkS, -, cn, ce, hparts⟩ := stepChecked_parts na.hstep hS na.wf na.below na.width he hcodes' na.sums
+    have hjY := hY.judged ρ s _ _ hS he hkS (hparts.1 hr hρ)
+    obtain ⟨Extra, hjEx, hExtra⟩ := stepExtra_plainFresh hS he hkS hcodes' hsums' hY.yieldsEmpty hjY hr
+    obtain ⟨-, hn, hx⟩ := hparts
+    refine ⟨excOf (reassign G η),
+      fun j U u => (meaning (reassign G η) na.c.type j U u ∧ PromiseCalls.YieldsOk (reassign G η) ys ρ j U u) ∧ Extra j U u,
+      cn, ce,
+      fun h' v => HeapKnowledge.Holds na.st.stepOut ε (push v ρ) h' ∧ ∃ k, k < s.n ∧ Steps k s.h (instantiate 0 ρ na.node.expression) h' v,
+      fun _ => True,
+      HeapObservations.SafePostExc.weaken (fun _ _ ⟨⟨hc, ho⟩, hk⟩ => ⟨hc, ho, hk⟩) (fun _ h => h) (safePostExc_trace_lt hjEx),
+      ⟨fun _ _ _ _ _ hT _ _ => nodeShape_of na.hshape hT.1.1, ?_, ?_⟩, ?_⟩
+    · intro s' v hact hv ⟨U, hU, ⟨hTv, hY_v⟩, _⟩ ⟨hout, k, hkn, hsteps⟩
+      have hadm : Admissible s s' := hact.1
+      have hT' : meaning (reassign G η) na.c.type s'.n s'.W v := by
+        have := (meaning_adm (reassign G η) na.c.type).down_le (s'.n + 1) s'.n (Nat.le_succ _) U v hTv
+        rwa [hU] at this
+      have hy : PromiseCalls.YieldsOk (reassign G η) ys ρ s'.n s'.W v :=
+        hY_v.transfer s'.n (Nat.le_succ _) s'.W (by rw [hU]; exact WExt_refl _)
+      have hF := hn k s'.h v s' hsteps hv hact rfl hout
+      have he' : EnvOk (reassign G η) (na.c.type :: na.c.context) (push v ρ) s'.n s'.W := (envOk_admissible hadm he).push hT'
+      have hshape := nodeShape_of na.hshape (he'.2 0 _ rfl)
+      have hm' : m ≤ s'.h.length := Nat.le_trans hm hadm.length_le
+      by_cases hk : na.node.continuation = .ret
+      · rw [hk]
+        exact ⟨hY.ret hk ρ s' v hv hF he' hy, trivial⟩
+      · have hnt : NormalTarget (edgePreAJ (reassign G η) r.w (List.range c.inputs.length) ε r.ctx r.stated r.given r.edgesIn)
+            (GoalHolds (reassign G η) c.goal (c.goal.argument ε.env)) (fun _ => True) ρ m s' v na.node.continuation :=
+          normalTarget_of_exits
+            (Fn := fun ρ' m' s'' =>
+              StateHolds (reassign G η) ⟨na.st.result :: na.entry.names, na.st.store, na.entry.fresh⟩ (r.w.implies l)
+                (List.range c.inputs.length) ε ρ' m' s'' ∧
+              PromiseCalls.YieldsOk (reassign G η) ys ρ s''.n s''.W (ρ' 0) ∧
+              HeapKnowledge.Holds na.st.stepOut ε ρ' s''.h ∧
+              ((∃ k, k < s.n ∧ Steps k s.h (instantiate 0 ρ na.node.expression) s''.h (ρ' 0)) ∨
+                StepNonFresh na.node na.entry na.st))
+            (fun t p o q hmem => hY.exits t p o q hmem ρ s hS he hkS hm hr)
+            (fun h => absurd h hk) (fun _ => trivial) s' v hv ⟨hF, hy, hout, .inl ⟨k, hkn, hsteps⟩⟩ he' hshape
+        cases hk' : na.node.continuation with
+        | ret => exact absurd hk' hk
+        | bind tgt => rw [hk'] at hnt; exact ⟨passPreA_of_edgeAJ (r.traversed.reassign η) (headsEntered_of_recorded r.heads) hnear hnt, hm'⟩
+        | effect tgt => rw [hk'] at hnt; exact ⟨passPreA_of_edgeAJ (r.traversed.reassign η) (headsEntered_of_recorded r.heads) hnear hnt, hm'⟩
+        | branch y n =>
+          rw [hk'] at hnt
+          rcases hnt with ⟨rfl, hy'⟩ | ⟨rfl, hn'⟩
+          · exact .inl ⟨rfl, passPreA_of_edgeAJ (r.traversed.reassign η) (headsEntered_of_recorded r.heads) hnear hy', hm'⟩
+          · exact .inr ⟨rfl, passPreA_of_edgeAJ (r.traversed.reassign η) (headsEntered_of_recorded r.heads) hnear hn', hm'⟩
+        | branchBind y n =>
+          rw [hk'] at hnt
+          rcases hnt with ⟨rfl, hy'⟩ | ⟨rfl, hn'⟩
+          · exact .inl ⟨rfl, passPreA_of_edgeAJ (r.traversed.reassign η) (headsEntered_of_recorded r.heads) hnear hy', hm'⟩
+          · exact .inr ⟨rfl, passPreA_of_edgeAJ (r.traversed.reassign η) (headsEntered_of_recorded r.heads) hnear hn', hm'⟩
+        | tagBind tag y n =>
+          rw [hk'] at hnt
+          rcases hnt with ⟨ht, hy'⟩ | ⟨ht, hn'⟩
+          · exact .inl ⟨ht, passPreA_of_edgeAJ (r.traversed.reassign η) (headsEntered_of_recorded r.heads) hnear hy', hm'⟩
+          · exact .inr ⟨ht, passPreA_of_edgeAJ (r.traversed.reassign η) (headsEntered_of_recorded r.heads) hnear hn', hm'⟩
+    · intro s' e hact hsc ⟨U, hU, hΞ⟩ _
+      have hadm : Admissible s s' := hact.1
+      have hΞ' : excOf (reassign G η) s'.n s'.W e := by
+        have := (builtinExc_adm (reassign G η) _).down_le (s'.n + 1) s'.n (Nat.le_succ _) U e hΞ
+        rwa [hU] at this
+      have hFe := hx s' hact
+      have hm' : m ≤ s'.h.length := Nat.le_trans hm hadm.length_le
+      cases hh : na.node.handler with
+      | none => exact ⟨hΞ', trivial⟩
+      | some tgt =>
+        exact ⟨passPreA_of_edgeAJ (r.traversed.reassign η) (headsEntered_of_recorded r.heads) hnear
+          (hY.handler tgt hh ρ s' e hFe (envOk_admissible hadm he) hsc hΞ'), hm'⟩
+    · intro s' v hact hv ⟨U, hU, _, hEx⟩ ⟨_, k, hkn, hsteps⟩ _
+      exact hExtra s' v hact.1 hv ⟨k, hkn, hsteps⟩ ⟨U, hU, hEx⟩
   refine GraphGuarantee.toTarget (accepts_source hacc) (run_guarantee fun η hη => ?_) ?_
   · refine ⟨r.w, r.given, r.ctx, r.edgesIn, r.fresh, r.stated,
       { walk := hwalk_of η hη
@@ -916,11 +1031,10 @@ theorem run_sound_checked_unframed (hrun : RunTraversedC ι) (hyield : NodesYiel
   · intro sp ot fr fo faf ce hsp E K hP η hη n W h L d comp he hpub hce hgo
     exact specd_of_walk (publicEntry := none) (modClosureEntry := []) (by simp [hconf]) hp hfc ⟨dead, hd, hgiven, hmerging, hrecord⟩ hpoly
       (pre := fun η _ _ ε _ => marked (passPreA (reassign G η) r.w (List.range c.inputs.length) ε r.ctx r.stated))
-      (fun η hη _ _ ε _ _ => hwalk_of η hη ε ε.heap.length)
+      (fun η hη _ _ ε _ _ => hwalk_step η hη ε ε.heap.length)
       (fun η _ _ ε l ρ s s' ha hh ⟨hp1, hm⟩ => ⟨passPreA_adminClosed l ρ s s' ha hh hp1, Nat.le_trans hm ha.length_le⟩)
       (fun _ _ _ _ _ _ _ hu => hu.1.1)
       (fun _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hx => by simp [specConfOwned, hconf] at hx)
-      (fun _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hx => by simp [specConfOwnedArr, SinglePass.specConfOwnedArr, hconf] at hx)
       (fun η _ ρ s hv hs hi _ _ => ⟨r.start.entered η ρ s.h.length s hv hs hi, Nat.le_refl _⟩)
       sp ot fr fo faf ce hsp E K hP η hη n W h L d comp he hpub hce (fun _ hi => by cases hi) hgo
 

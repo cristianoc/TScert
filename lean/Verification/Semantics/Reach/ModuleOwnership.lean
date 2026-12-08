@@ -1731,4 +1731,73 @@ theorem steps_writeAt_closedPublic {k n : Nat} {W : WorldT k} {Cl : Nat → Prop
       | refl => exact ⟨hcl.of_set hdr, rfl⟩
       | next hs2 _ => exact absurd hs2 (value_no_step (by rfl : isVal .nul = true))
 
+/-! ## World-monotone `owner = none` on fresh allocations -/
+
+/-- A freshly allocated object (`FreshObjectAt b v`) whose every own field
+location carries `owner = none` (`isConfined W l = false`). World-monotone
+under `WExt` (`WExt_roleAt`) and invariant under `trunc`. -/
+def PlainFreshObjectAt {k : Nat} (W : WorldT k) (b : Nat) (v : Val) : Prop :=
+  FreshObjectAt b v ∧ ∀ l ∈ ownOf v, isConfined W l = false
+
+/-- A freshly allocated plain array (`FreshRegionAt b h v`) whose spine carries
+world-monotone `owner = none` (`isConfined W sp = false`). -/
+def PlainFreshRegionAt {k : Nat} (W : WorldT k) (b : Nat) (h : Heap) (v : Val) : Prop :=
+  FreshRegionAt b h v ∧
+  ∀ sp, spineOf v = some sp → isConfined W sp = false
+
+/-- A freshly allocated object whose array fields (`FreshArrFieldsAt b h v`) each
+hold spines carrying world-monotone `owner = none` (`isConfined W sp = false`). -/
+def PlainFreshArrFieldsAt {k : Nat} (W : WorldT k) (b : Nat) (h : Heap) (v : Val) : Prop :=
+  FreshArrFieldsAt b h v ∧
+  ∀ kf l, (kf, l) ∈ fieldsOf v → ∀ u, h[l]? = some u →
+    ∀ sp, spineOf u = some sp → isConfined W sp = false
+
+/-- Every own spine of a freshly allocated buffer/view carries `owner = none`
+(`isConfined W sp = false`). World-monotone under `WExt`. -/
+def PlainFreshSpineAt {k : Nat} (W : WorldT k) (v : Val) : Prop :=
+  ∀ sp, HeapKnowledge.elementsOf v = some sp → isConfined W sp = false
+
+theorem isConfined_false_of_wext {k₁ k₂ : Nat} (hle : k₂ ≤ k₁) {W₁ : WorldT k₁} {W₂ : WorldT k₂}
+    (hx : WExt (Verification.trunc k₂ hle W₁) W₂) {l : Nat}
+    (hlt : l < (entries W₁).length) (hnc : isConfined W₁ l = false) :
+    isConfined W₂ l = false := by
+  have htr : l < (entries (Verification.trunc k₂ hle W₁)).length := by simpa using hlt
+  rw [WExt_isConfined hx htr, isConfined_trunc]
+  exact hnc
+
+theorem isConfined_false_of_plain_role {k : Nat} {W : WorldT k} {l : Nat}
+    (hplain : ∀ r, roleAt W l = some r → r.owner = none) :
+    isConfined W l = false := by
+  simp only [isConfined]
+  cases hr : roleAt W l with
+  | none => rfl
+  | some r => simp [hplain r hr]
+
+theorem PlainFreshObjectAt.mono {k₁ k₂ : Nat} (hle : k₂ ≤ k₁) {W₁ : WorldT k₁} {W₂ : WorldT k₂}
+    (hx : WExt (Verification.trunc k₂ hle W₁) W₂) {b : Nat} {v : Val}
+    (hbound : ∀ l ∈ ownOf v, l < (entries W₁).length)
+    (hf : PlainFreshObjectAt W₁ b v) : PlainFreshObjectAt W₂ b v :=
+  ⟨hf.1, fun l hl => isConfined_false_of_wext hle hx (hbound l hl) (hf.2 l hl)⟩
+
+theorem PlainFreshObjectAt.of_fresh_plain {k : Nat} {W : WorldT k} {b : Nat} {v : Val}
+    (hf : FreshObjectAt b v)
+    (hplain : ∀ l, b ≤ l → ∀ r, roleAt W l = some r → r.owner = none) :
+    PlainFreshObjectAt W b v :=
+  ⟨hf, fun l hl => isConfined_false_of_plain_role (hplain l (hf.2 l hl))⟩
+
+theorem PlainFreshRegionAt.of_fresh_plain {k : Nat} {W : WorldT k} {b : Nat} {h : Heap} {v : Val}
+    (hf : FreshRegionAt b h v)
+    (hplain : ∀ l, b ≤ l → ∀ r, roleAt W l = some r → r.owner = none) :
+    PlainFreshRegionAt W b h v := by
+  refine ⟨hf, fun sp hsp => ?_⟩
+  obtain ⟨sp', _, hsp', hge, _, _⟩ := hf
+  rw [hsp'] at hsp; cases hsp
+  exact isConfined_false_of_plain_role (hplain sp hge)
+
+theorem PlainFreshSpineAt.mono {k₁ k₂ : Nat} (hle : k₂ ≤ k₁) {W₁ : WorldT k₁} {W₂ : WorldT k₂}
+    (hx : WExt (Verification.trunc k₂ hle W₁) W₂) {v : Val}
+    (hbound : ∀ sp, HeapKnowledge.elementsOf v = some sp → sp < (entries W₁).length)
+    (hf : PlainFreshSpineAt W₁ v) : PlainFreshSpineAt W₂ v :=
+  fun sp hsp => isConfined_false_of_wext hle hx (hbound sp hsp) (hf sp hsp)
+
 end Verification.ModuleOwnership

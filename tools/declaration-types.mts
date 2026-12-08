@@ -190,6 +190,7 @@ export type CallEffect = {
   readonly preservesPublic?: true;
   readonly publicResult?: true;
   readonly preservesPublicHeap?: true;
+  readonly noPrivLeak?: true;
 };
 /** What a typed array's element write keeps (`CallEffects.ElementWrite`):
  * every location holding no spine and every spine's length (`"spines"`);

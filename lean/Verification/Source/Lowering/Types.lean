@@ -815,7 +815,8 @@ def moduleArrow (g : Fragment.Fn) (footprint : Footprints.Closed := .top) (onThr
     (retAlias : Option Nat := none) (spec : Option CallEffects.EffectSpec := none)
     (freshRegion : Bool := false) (freshObj : Bool := false)
     (poly : Option CallEffects.PolyEffect := none) (preservesPublic : Bool := false)
-    (preservesPublicHeap : Bool := false) (freshArrFields : Bool := false) : Except String Json := do
+    (preservesPublicHeap : Bool := false) (freshArrFields : Bool := false)
+    (noPrivLeak : Bool := false) : Except String Json := do
   let top := Json.mkObj [("top", toJson true), ("atoms", toJson ([] : List Json))]
   let (receiver, params) := match g.params with
     | p :: ps => if p.name == "this" then (p.ty, ps) else (top, g.params)
@@ -852,13 +853,13 @@ def moduleArrow (g : Fragment.Fn) (footprint : Footprints.Closed := .top) (onThr
     (if freshObj then [.operation (.freshObject 0)] else []) ++
     (if freshArrFields then [.operation (.freshArrFields 0)] else [])
   let publicResult := preservesPublic && preservesPublicHeap && poly.isNone
-  let eff := if extraEns.isEmpty then { baseEff with poly, preservesPublic, publicResult, preservesPublicHeap } else
+  let eff := if extraEns.isEmpty then { baseEff with poly, preservesPublic, publicResult, preservesPublicHeap, noPrivLeak } else
       { baseEff with exits := { baseEff.exits with
           normal := { baseEff.exits.normal with
-            ensures := baseEff.exits.normal.ensures ++ extraEns } }, poly, preservesPublic, publicResult, preservesPublicHeap }
+            ensures := baseEff.exits.normal.ensures ++ extraEns } }, poly, preservesPublic, publicResult, preservesPublicHeap, noPrivLeak }
   let plain : List (String × Json) ←
     if footprint = .top ∧ onThrow = false ∧ fresh = false ∧ freshRegion = false ∧ freshObj = false ∧ freshArrFields = false ∧ spec = none ∧
-        poly = none ∧ preservesPublic = false ∧ preservesPublicHeap = false ∧ g.requires.isEmpty ∧ ensures.isEmpty ∧ regions = [] then pure [] else
+        poly = none ∧ preservesPublic = false ∧ preservesPublicHeap = false ∧ noPrivLeak = false ∧ g.requires.isEmpty ∧ ensures.isEmpty ∧ regions = [] then pure [] else
       pure [("effect", ← EffectJson.effectJson eff)]
   let extra := promised.map (fun (result, effect) => Json.mkObj (signature rest result effect)) ++
     if params.any (·.rest) then []

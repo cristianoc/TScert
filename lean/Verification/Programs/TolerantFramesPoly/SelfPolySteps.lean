@@ -1062,6 +1062,563 @@ set_option maxHeartbeats 600000 in
 /-- **Soundness of `checkOwnStep`**: when a non-callback, non-poly-call node
 inside `SelfPoly` returns normally in `k < s.n` steps, `InterleavedAt` advances
 via `.ownStep` and `B.Same` holds for all `B ∈ sp.pe.bounds`. -/
+private theorem selfCallEnv_rootsOk {k₀ : Nat} {W₀ : WorldT k₀} {L : List Tm} {d : Tm}
+    (receiverless : Bool) (hρ₀ : RootsOk W₀ (envOf L d)) :
+    RootsOk W₀ (Target.selfCallEnv receiverless L d) := by
+  intro x
+  cases receiverless with
+  | false => exact hρ₀ x
+  | true =>
+    cases x with
+    | zero => intro r hr; simp [Target.selfCallEnv, refs] at hr
+    | succ i => exact hρ₀ i
+
+private theorem specKeepsEntryReach_bnd_keep {k₀ : Nat} {W₀ : WorldT k₀} {h₀ : Heap} {ρ₀ : Env}
+    {S : CallEffects.EffectSpec} {p loc : Nat} {acc : List CallEffects.AccPath}
+    (hok₀ : HeapOk k₀ W₀ h₀) (hρ₀ : RootsOk W₀ ρ₀)
+    (hocl : ModuleOwnership.OldPublicClosed W₀ h₀ h₀)
+    (hdir : ModuleOwnership.DirectOldPublic W₀ h₀ (ρ₀ p))
+    (hk : PolyCalls.specKeepsEntryReach S p acc = true)
+    (hm : CallEffects.reachMem acc ρ₀ h₀ p loc = true) :
+    S.bnd (CallEffects.WorldPreds.ofWorld W₀) ρ₀ h₀ loc = .keep := by
+  simp only [PolyCalls.specKeepsEntryReach, Bool.and_eq_true, Bool.or_eq_true,
+    List.any_eq_true, List.all_eq_true, beq_iff_eq] at hk
+  obtain ⟨⟨⟨hwf_acc, _⟩, hcov_or_dflt⟩, hall⟩ := hk
+  have hop : ModuleOwnership.OldPublic W₀ h₀ loc :=
+    ModuleOwnership.oldPublic_reachMem hocl hdir hm
+  have hnc : isConfined W₀ loc = false := hop.2
+  have hall_keep : ∀ c ∈ S.cov (CallEffects.WorldPreds.ofWorld W₀) ρ₀ h₀ loc, c = .keep := by
+    intro c hc
+    simp only [CallEffects.EffectSpec.cov, List.mem_map, List.mem_filter] at hc
+    obtain ⟨⟨R, c'⟩, ⟨hmem, hRm⟩, rfl⟩ := hc
+    rcases hall (R, c') hmem with rfl | hdisj
+    · rfl
+    · cases R with
+      | modState =>
+        simp only [CallEffects.EffectRegion.mem, CallEffects.WorldPreds.ofWorld, hnc] at hRm
+        cases hRm
+      | base r =>
+        exact False.elim (CallEffects.regionDisjointReach_sound hok₀ hρ₀ hρ₀ hwf_acc hdisj hRm hm)
+      | fields | reach _ _ => cases hdisj
+  have hmax : ∀ cs : List Change, (∀ c ∈ cs, c = .keep) → CallEffects.maxChanges cs = .keep := by
+    intro cs
+    induction cs with
+    | nil => intro _; rfl
+    | cons d rest ih =>
+      intro h1
+      change Change.max d (CallEffects.maxChanges rest) = .keep
+      rw [h1 d (by simp), ih (fun c hc => h1 c (by simp [hc]))]; rfl
+  unfold CallEffects.EffectSpec.bnd
+  cases hcs : S.cov (CallEffects.WorldPreds.ofWorld W₀) ρ₀ h₀ loc with
+  | nil =>
+    rcases hcov_or_dflt with hdflt | ⟨⟨R, c⟩, hmem, rfl, rfl⟩
+    · exact hdflt
+    · have hmem_cov : Change.keep ∈ S.cov (CallEffects.WorldPreds.ofWorld W₀) ρ₀ h₀ loc := by
+        simp only [CallEffects.EffectSpec.cov, List.mem_map, List.mem_filter]
+        exact ⟨(.reach p acc, .keep), ⟨hmem, hm⟩, rfl⟩
+      rw [hcs] at hmem_cov; cases hmem_cov
+  | cons c cs => exact hmax (c :: cs) (fun c' hc' => hall_keep c' (hcs ▸ hc'))
+
+omit [DecidableEq ι] [Hashable ι] in
+theorem interleaved_keptReach_oldPublic {k₀ : Nat} {G : NormalGraph ι} {W₀ : WorldT k₀}
+    {inputs : List (Ty ι)} {L : List Tm} {d : Tm} {h₀ h : Heap}
+    {sp : PolyCalls.SelfPoly} {conf : LocalConfinement.Table} {l : Nat} {ρ : Env}
+    {owned : Nat → Prop} {sctx : SelfPolyCtx G W₀ h₀ inputs L d sp}
+    (hok₀ : HeapOk k₀ W₀ h₀) (hρ₀ : RootsOk W₀ (envOf L d))
+    (hpubEntry : ModuleOwnership.PublicEntryHolds conf.modHolders inputs.length (envOf L d) W₀ h₀)
+    (hln : PolyCalls.LinksAt W₀ h₀ (envOf L d) sp.links l ρ owned)
+    (hinter : CallEffects.InterleavedAt sp.pe.own sctx.I_outer sp.pe.bounds.length
+      (CallEffects.WorldPreds.ofWorld W₀) (Target.selfCallEnv sp.receiverless L d) h₀
+      (fun P => sp.pe.ownConfined = true ∧ ∀ j, PolyCalls.isOwnCaptureSlot sp inputs.length j = true → CallEffects.NoPrivRef P (envOf L d j))
+      owned h)
+    {x loc : Nat} {acc : List CallEffects.AccPath}
+    (hk : PolyCalls.isKeptPublicReach sp l inputs.length conf.modHolders x acc = true)
+    (hrm : CallEffects.reachMem acc ρ h x loc = true) :
+    ModuleOwnership.OldPublic W₀ h₀ loc := by
+  simp only [PolyCalls.isKeptPublicReach, Bool.and_eq_true] at hk
+  obtain ⟨hallB, hlink⟩ := hk
+  cases hmh : conf.modHolders with
+  | none => rw [hmh] at hallB; cases hallB
+  | some m =>
+    rw [hmh] at hallB hlink hpubEntry
+    obtain ⟨hocl, hdir⟩ := ModuleOwnership.oldPublic_of_entryPublic hok₀ hpubEntry
+    have hρ₀' : RootsOk W₀ (Target.selfCallEnv sp.receiverless L d) := selfCallEnv_rootsOk sp.receiverless hρ₀
+    have hself_env : ∀ p origPos, PolyCalls.selfEntryPos sp.receiverless p = some origPos →
+        Target.selfCallEnv sp.receiverless L d p = envOf L d origPos := by
+      intro p origPos hs
+      cases hrv : sp.receiverless with
+      | false =>
+        rw [hrv] at hs; simp only [PolyCalls.selfEntryPos] at hs; cases hs
+        simp [Target.selfCallEnv]
+      | true =>
+        rw [hrv] at hs
+        cases p with
+        | zero => simp [PolyCalls.selfEntryPos] at hs
+        | succ q =>
+          simp only [PolyCalls.selfEntryPos] at hs; cases hs
+          simp [Target.selfCallEnv]
+    let Kept (p : Nat) (ac : List CallEffects.AccPath) : Prop :=
+      ∃ origPos, PolyCalls.selfEntryPos sp.receiverless p = some origPos ∧
+        origPos < inputs.length ∧ origPos ∉ m ∧
+        PolyCalls.specKeepsEntryReach sp.pe.own p ac = true ∧
+        ∀ B' ∈ sp.pe.bounds, PolyCalls.specKeepsEntryReach B' p ac = true
+    have hmain : h₀.length ≤ h.length ∧
+        ∀ p ac, Kept p ac → ∀ m', CallEffects.reachMem ac (Target.selfCallEnv sp.receiverless L d) h₀ p m' = true →
+          h[m']? = h₀[m']? := by
+      clear hln hrm
+      induction hinter with
+      | refl => exact ⟨Nat.le_refl _, fun _ _ _ _ _ => rfl⟩
+      | ownStep hprev hown ih =>
+        refine ⟨Nat.le_trans ih.1 hown.2.1, fun p ac hK m' hm' => ?_⟩
+        have hm'_eq := ih.2 p ac hK m' hm'
+        obtain ⟨origPos, hse, hlt_i, hnm, hkOwn, _⟩ := hK
+        have hdir_p : ModuleOwnership.DirectOldPublic W₀ h₀ (Target.selfCallEnv sp.receiverless L d p) := by
+          rw [hself_env p origPos hse]; exact hdir origPos hlt_i hnm
+        have hop_m' : ModuleOwnership.OldPublic W₀ h₀ m' := ModuleOwnership.oldPublic_reachMem hocl hdir_p hm'
+        have hkeep_bnd := specKeepsEntryReach_bnd_keep hok₀ hρ₀' hocl hdir_p hkOwn hm'
+        obtain ⟨u, hu⟩ : ∃ u, h₀[m']? = some u := ⟨h₀[m']'hop_m'.1, List.getElem?_eq_getElem hop_m'.1⟩
+        obtain ⟨u', hu', hch⟩ := hown.2.2.1 m' u hop_m'.1 (hm'_eq.trans hu)
+        rw [hkeep_bnd] at hch; simp only [Change.Holds] at hch
+        rw [hu', hch, hu]
+      | @cbStep _ k_cb _ _ h₁_cb _ hprev hk_lt hI ih =>
+        have hBk : sp.pe.bounds[k_cb]? = some sp.pe.bounds[k_cb] := List.getElem?_eq_getElem hk_lt
+        have hBmem : sp.pe.bounds[k_cb] ∈ sp.pe.bounds := List.getElem_mem hk_lt
+        have hBchk := List.all_eq_true.mp hallB sp.pe.bounds[k_cb] hBmem
+        simp only [Bool.and_eq_true, List.all_eq_true] at hBchk
+        have hSame : sp.pe.bounds[k_cb].Same (CallEffects.WorldPreds.ofWorld W₀)
+            (Target.selfCallEnv sp.receiverless L d) h₀ h₁_cb := by
+          refine ⟨ih.1, fun loc' hlt0 => ?_⟩
+          have hcov_eq : sp.pe.bounds[k_cb].cov (CallEffects.WorldPreds.ofWorld W₀)
+              (Target.selfCallEnv sp.receiverless L d) h₁_cb loc' =
+              sp.pe.bounds[k_cb].cov (CallEffects.WorldPreds.ofWorld W₀)
+              (Target.selfCallEnv sp.receiverless L d) h₀ loc' := by
+            simp only [CallEffects.EffectSpec.cov]
+            congr 1
+            apply List.filter_congr
+            intro ⟨R, ch⟩ hRmem
+            rcases Bool.or_eq_true_iff.mp (hBchk.2 (R, ch) hRmem) with hnh | hrc
+            · exact PolyCalls.regionMem_of_noHeap hnh (CallEffects.WorldPreds.ofWorld W₀)
+                (Target.selfCallEnv sp.receiverless L d) h₀ h₁_cb loc'
+            · cases R with
+              | reach p' ac' =>
+                dsimp only at hrc
+                cases hse' : PolyCalls.selfEntryPos sp.receiverless p' with
+                | none => rw [hse'] at hrc; cases hrc
+                | some op' =>
+                  rw [hse'] at hrc
+                  simp only [Bool.and_eq_true, decide_eq_true_eq, Bool.not_eq_true',
+                    List.all_eq_true] at hrc
+                  obtain ⟨⟨⟨hlt_op', hnm_op'⟩, hkOwn'⟩, hkBs'⟩ := hrc
+                  have hK' : Kept p' ac' := ⟨op', hse', hlt_op',
+                    (fun hm_in => by rw [List.contains_iff_mem.mpr hm_in] at hnm_op'; cases hnm_op'),
+                    hkOwn', hkBs'⟩
+                  have hwf_ac' : CallEffects.AccPath.prefixClosed ac' = true := by
+                    simp only [PolyCalls.specKeepsEntryReach, Bool.and_eq_true] at hkOwn'
+                    exact hkOwn'.1.1.1
+                  exact CallEffects.reachMem_stable hwf_ac' (ih.2 p' ac' hK') loc'
+              | _ => cases hrc
+          simp [CallEffects.EffectSpec.bnd, hcov_eq]
+        have hHolds := sctx.hbound _ _ hBk _ _ _ _ ⟨_, hprev⟩ hSame hI
+        refine ⟨Nat.le_trans ih.1 hHolds.1, fun p ac hK m' hm' => ?_⟩
+        have hm'_eq := ih.2 p ac hK m' hm'
+        obtain ⟨origPos, hse, hlt_i, hnm, _, hkBs⟩ := hK
+        have hdir_p : ModuleOwnership.DirectOldPublic W₀ h₀ (Target.selfCallEnv sp.receiverless L d p) := by
+          rw [hself_env p origPos hse]; exact hdir origPos hlt_i hnm
+        have hop_m' : ModuleOwnership.OldPublic W₀ h₀ m' := ModuleOwnership.oldPublic_reachMem hocl hdir_p hm'
+        have hkeep_bnd := specKeepsEntryReach_bnd_keep hok₀ hρ₀' hocl hdir_p (hkBs _ hBmem) hm'
+        obtain ⟨u, hu⟩ : ∃ u, h₀[m']? = some u := ⟨h₀[m']'hop_m'.1, List.getElem?_eq_getElem hop_m'.1⟩
+        obtain ⟨u', hu', hch⟩ := hHolds.2 m' u (hm'_eq.trans hu)
+        rw [hSame.2 m' hop_m'.1, hkeep_bnd] at hch; simp only [Change.Holds] at hch
+        rw [hu', hch, hu]
+    obtain ⟨⟨s0, origPos⟩, hmem_ln, hp_ln⟩ := List.any_eq_true.mp hlink
+    simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq, Bool.not_eq_true',
+      List.all_eq_true] at hp_ln
+    obtain ⟨⟨⟨hs0_eq, hlt_op⟩, hnm_op⟩, ⟨hkOwn, hkBs⟩⟩ := hp_ln
+    subst hs0_eq
+    let p := if sp.receiverless then origPos + 1 else origPos
+    have hse : PolyCalls.selfEntryPos sp.receiverless p = some origPos := by
+      cases hrv : sp.receiverless <;> simp [p, PolyCalls.selfEntryPos, hrv]
+    have hK : Kept p acc := ⟨origPos, hse, hlt_op,
+      (fun hm_in => by rw [List.contains_iff_mem.mpr hm_in] at hnm_op; cases hnm_op),
+      hkOwn, hkBs⟩
+    have hwf_acc : CallEffects.AccPath.prefixClosed acc = true := by
+      simp only [PolyCalls.specKeepsEntryReach, Bool.and_eq_true] at hkOwn
+      exact hkOwn.1.1.1
+    have hρx : ρ s0 = Target.selfCallEnv sp.receiverless L d p := by
+      rw [hln.1 s0 origPos hmem_ln, hself_env p origPos hse]
+    have hrm_eq : CallEffects.reachMem acc (Target.selfCallEnv sp.receiverless L d) h p loc =
+        CallEffects.reachMem acc (Target.selfCallEnv sp.receiverless L d) h₀ p loc :=
+      CallEffects.reachMem_stable hwf_acc (hmain.2 p acc hK) loc
+    have hrm0 : CallEffects.reachMem acc (Target.selfCallEnv sp.receiverless L d) h₀ p loc = true := by
+      rw [← hrm_eq]
+      unfold CallEffects.reachMem at hrm ⊢
+      rwa [hρx] at hrm
+    have hdir_p : ModuleOwnership.DirectOldPublic W₀ h₀ (Target.selfCallEnv sp.receiverless L d p) := by
+      rw [hself_env p origPos hse]
+      exact hdir origPos hlt_op (fun hm_in => by rw [List.contains_iff_mem.mpr hm_in] at hnm_op; cases hnm_op)
+    exact ModuleOwnership.oldPublic_reachMem hocl hdir_p hrm0
+
+omit [Hashable ι] in
+private theorem checkOwnStep_fallback_sound {k₀ : Nat} {G : NormalGraph ι} {images : InstanceImageCheck G}
+    {codes : CodeEntry ι → Bool} {sums : List (ReadSummary ι)} {inputs : List (Ty ι)}
+    {sp : PolyCalls.SelfPoly} {conf : LocalConfinement.Table} {widthFn : Nat → Nat}
+    {S : List Nat} {l : Nat} {node : Node} {c : PointClaim ι} {stepK : HeapKnowledge.Knowledge}
+    {deriv : Option (ProgramCertificates.Evidence ι)}
+    {W₀ : WorldT k₀} {L : List Tm} {d : Tm} {ε : HeapKnowledge.EntryState} {ρ : Env}
+    {s s' : IndexedHeap} {v : Val} {k : Nat} {Priv : Nat → Prop}
+    {sctx : SelfPolyCtx G W₀ ε.heap inputs L d sp}
+    (hcodes : CodesSound G codes) (hsums : SummariesSound G images sums)
+    (hwl : widthFn l = c.context.length)
+    (hok₀ : HeapOk k₀ W₀ ε.heap) (hρ₀ : RootsOk W₀ (envOf L d))
+    (he : EnvOk G c.context (ScopedCallbacks.maskScoped S ρ) s.n s.W)
+    (hkS : HeapKnowledge.Holds stepK ε (ScopedCallbacks.maskScoped S ρ) s.h)
+    (hρ : RootsOk s.W ρ)
+    (href : RefsOk s.W (instantiate 0 ρ node.expression))
+    (hm₀ : ε.heap.length ≤ s.h.length)
+    (hroles : ∀ loc, loc < ε.heap.length → roleAt s.W loc = roleAt W₀ loc)
+    (hcf : LocalConfinement.ConfinedWith conf widthFn l ρ ε.heap.length s.h Priv)
+    (hold : LocalConfinement.OldPublicAt conf l ρ W₀ ε.heap s.h)
+    (hpubEntry : ModuleOwnership.PublicEntryHolds conf.modHolders inputs.length (envOf L d) W₀ ε.heap)
+    (hst : SelfPolyState sctx l ρ s.h Priv)
+    (hconfCallKeep : LocalConfinement.confinedCallNormal G images codes sums c node stepK deriv (conf.at l) = true →
+      ∀ loc, loc < s.h.length → ¬ Priv loc → s'.h[loc]? = s.h[loc]?)
+    (hv : isVal v = true)
+    (hsteps : Steps k s.h (instantiate 0 ρ node.expression) s'.h v) (hkn : k < s.n)
+    (hnot_pure : ¬ (Purity.inspectTerm node.expression && checkScope c.context.length node.expression) = true)
+    (hnm : ScopedCallbacks.tmMentionsAny S 0 node.expression = false)
+    (hnot_arr : ¬ LocalConfinement.isConfArrElemWrite c.context.length (conf.at l) node.expression = true)
+    (hfb :
+      (if LocalConfinement.confinedCallNormal G images codes sums c node stepK deriv (conf.at l) &&
+          (sp.pe.bounds.all fun B_j =>
+            PolyCalls.specReadsNoHeap B_j ||
+            match PolyCalls.mapEffectSpec (PolyCalls.selfNodeSlot sp l) B_j with
+            | none => false
+            | some B_jAt =>
+              B_jAt.entries.all fun (R, _) =>
+                PolyCalls.regionReadsNoHeap R ||
+                match R with
+                | .reach z _ => z < c.context.length && !(conf.at l).holders.contains z
+                | _ => false) then true
+       else
+         match LocalConfinement.modCallSpec G images codes sums c node stepK deriv,
+               PolyCalls.mapSelfOwn sp l with
+         | some callSpec, some ownAtNode =>
+           let entryPub := PolyCalls.isEntryPublicSlot conf.modHolders inputs.length (sp.links.at l).links
+           let maybeOwn := PolyCalls.isMaybeOwnedCovered sp l inputs.length conf.modHolders
+           let callWidened := PolyCalls.widenPublicNonKeep (conf.at l) callSpec
+           (PolyCalls.checkOwnEmbed c.context.length (conf.at l) (sp.isBeforeCb l) callSpec ownAtNode entryPub maybeOwn
+               (PolyCalls.isKeptPublicRegion sp l inputs.length conf.modHolders) ||
+            PolyCalls.checkOwnEmbed c.context.length (conf.at l) (sp.isBeforeCb l) (PolyCalls.canonEffectSpec (sp.links.at l) callSpec) ownAtNode entryPub maybeOwn
+               (PolyCalls.isKeptPublicRegion sp l inputs.length conf.modHolders)) &&
+           (!sp.pe.ownConfined ||
+            (PolyCalls.specOnlyPublicOrPriv (conf.at l) callSpec entryPub &&
+              (PolyCalls.checkOwnEmbed c.context.length (conf.at l) (sp.isBeforeCb l) callWidened ownAtNode entryPub maybeOwn
+                  (PolyCalls.isKeptPublicRegion sp l inputs.length conf.modHolders) ||
+               PolyCalls.checkOwnEmbed c.context.length (conf.at l) (sp.isBeforeCb l) (PolyCalls.canonEffectSpec (sp.links.at l) callWidened) ownAtNode entryPub maybeOwn
+                  (PolyCalls.isKeptPublicRegion sp l inputs.length conf.modHolders))) ||
+            ((ownAtNode.hasModState || ownAtNode.dflt != .keep) &&
+             (PolyCalls.invokeNoLeak G c.context (sp.links.at l).links sp inputs.length node.expression ||
+              PolyCalls.invokeNoPrivLeak G images codes sums c node stepK deriv (sp.links.at l).links sp inputs.length))) &&
+           (sp.pe.bounds.all fun B_j =>
+             PolyCalls.specReadsNoHeap B_j ||
+             match PolyCalls.mapEffectSpec (PolyCalls.selfNodeSlot sp l) B_j with
+             | none => false
+             | some B_jAt => PolyCalls.specPreservesSame callSpec B_jAt (fun x => (conf.at l).publicSlots.contains x)
+                 (PolyCalls.isKeptPublicReach sp l inputs.length conf.modHolders))
+         | _, _ => false) = true) :
+    ∃ owned',
+      (∀ loc, hst.owned loc → owned' loc) ∧
+      (∀ loc, owned' loc → ε.heap.length ≤ loc) ∧
+      (∀ loc, owned' loc → loc < s'.h.length) ∧
+      (∀ loc, s.h.length ≤ loc → loc < s'.h.length →
+        ((Purity.inspectTerm node.expression && checkScope c.context.length node.expression) ||
+         LocalConfinement.isConfArrElemWrite c.context.length (conf.at l) node.expression ||
+         LocalConfinement.confinedCallNormal G images codes sums c node stepK deriv (conf.at l)) = true →
+        owned' loc) ∧
+      (sp.pe.own.dflt = .keep → sp.pe.own.hasModState = false →
+        ∀ loc, s.h.length ≤ loc → loc < s'.h.length → owned' loc) ∧
+      CallEffects.InterleavedAt sp.pe.own sctx.I_outer sp.pe.bounds.length
+        (CallEffects.WorldPreds.ofWorld W₀) (Target.selfCallEnv sp.receiverless L d) ε.heap
+        (fun P => sp.pe.ownConfined = true ∧ ∀ j, PolyCalls.isOwnCaptureSlot sp inputs.length j = true → CallEffects.NoPrivRef P (envOf L d j))
+        owned' s'.h ∧
+      ∀ B ∈ sp.pe.bounds, B.Same (CallEffects.WorldPreds.ofWorld W₀) (Target.selfCallEnv sp.receiverless L d) ε.heap s'.h := by
+  let ρm := ScopedCallbacks.maskScoped S ρ
+  have hlen_step : s.h.length ≤ s'.h.length := steps_length_le_poly hsteps
+  have hkeptPub_old : ∀ x acc loc,
+      PolyCalls.isKeptPublicReach sp l inputs.length conf.modHolders x acc = true →
+      CallEffects.reachMem acc ρ s.h x loc = true →
+      ModuleOwnership.OldPublic W₀ ε.heap loc :=
+    fun _ _ _ hk hrm => interleaved_keptReach_oldPublic hok₀ hρ₀ hpubEntry hst.links hst.interleaved hk hrm
+  have hkeptPub_mod : ∀ x acc loc,
+      PolyCalls.isKeptPublicReach sp l inputs.length conf.modHolders x acc = true →
+      CallEffects.reachMem acc ρ s.h x loc = true →
+      isConfined s.W loc = false :=
+    fun x acc loc hk hrm => ModuleOwnership.oldPublic_not_isConfined hroles (hkeptPub_old x acc loc hk hrm)
+  have hkeptPubReg_old : ∀ R loc,
+      PolyCalls.isKeptPublicRegion sp l inputs.length conf.modHolders R = true →
+      R.mem (CallEffects.WorldPreds.ofWorld s.W) ρ s.h loc = true →
+      ModuleOwnership.OldPublic W₀ ε.heap loc := by
+    intro R loc hk hRm
+    cases R with
+    | reach x acc => exact hkeptPub_old x acc loc hk hRm
+    | modState | fields | base _ => cases hk
+  have hpack_add :
+      CallEffects.InterleavedAt sp.pe.own sctx.I_outer sp.pe.bounds.length
+        (CallEffects.WorldPreds.ofWorld W₀) (Target.selfCallEnv sp.receiverless L d) ε.heap
+        (fun P => sp.pe.ownConfined = true ∧ ∀ j, PolyCalls.isOwnCaptureSlot sp inputs.length j = true → CallEffects.NoPrivRef P (envOf L d j))
+        (fun loc => hst.owned loc ∨ (s.h.length ≤ loc ∧ loc < s'.h.length)) s'.h →
+      (∀ B ∈ sp.pe.bounds, B.Same (CallEffects.WorldPreds.ofWorld W₀) (Target.selfCallEnv sp.receiverless L d) ε.heap s'.h) →
+      ∃ owned',
+        (∀ loc, hst.owned loc → owned' loc) ∧
+        (∀ loc, owned' loc → ε.heap.length ≤ loc) ∧
+        (∀ loc, owned' loc → loc < s'.h.length) ∧
+        (∀ loc, s.h.length ≤ loc → loc < s'.h.length →
+          ((Purity.inspectTerm node.expression && checkScope c.context.length node.expression) ||
+           LocalConfinement.isConfArrElemWrite c.context.length (conf.at l) node.expression ||
+           LocalConfinement.confinedCallNormal G images codes sums c node stepK deriv (conf.at l)) = true →
+          owned' loc) ∧
+        (sp.pe.own.dflt = .keep → sp.pe.own.hasModState = false →
+          ∀ loc, s.h.length ≤ loc → loc < s'.h.length → owned' loc) ∧
+        CallEffects.InterleavedAt sp.pe.own sctx.I_outer sp.pe.bounds.length
+          (CallEffects.WorldPreds.ofWorld W₀) (Target.selfCallEnv sp.receiverless L d) ε.heap
+          (fun P => sp.pe.ownConfined = true ∧ ∀ j, PolyCalls.isOwnCaptureSlot sp inputs.length j = true → CallEffects.NoPrivRef P (envOf L d j))
+          owned' s'.h ∧
+        ∀ B ∈ sp.pe.bounds, B.Same (CallEffects.WorldPreds.ofWorld W₀) (Target.selfCallEnv sp.receiverless L d) ε.heap s'.h :=
+    fun hint hsame =>
+      ⟨fun loc => hst.owned loc ∨ (s.h.length ≤ loc ∧ loc < s'.h.length),
+       fun _ => .inl,
+       fun loc h => h.elim (hst.ownedGe loc) (fun h1 => Nat.le_trans hm₀ h1.1),
+       fun loc h => h.elim (fun ho => Nat.lt_of_lt_of_le (hst.ownedLt loc ho) hlen_step) (fun h1 => h1.2),
+       fun _ h1 h2 _ => .inr ⟨h1, h2⟩,
+       fun _ _ _ h1 h2 => .inr ⟨h1, h2⟩,
+       hint, hsame⟩
+  split at hfb
+  · rename_i hcc
+    simp only [Bool.and_eq_true] at hcc
+    have hkeep := hconfCallKeep hcc.1
+    exact hpack_add (hst.interleaved.ownStep (ownStep_of_keep_outside_priv hcf.1 hst.privSub hlen_step hkeep))
+      (boundsSame_of_noPriv_agree hwl hcf hst.links hρ hm₀ hlen_step hkeep hst.boundsSame hcc.2)
+  · cases hms : LocalConfinement.modCallSpec G images codes sums c node stepK deriv with
+    | none => rw [hms] at hfb; cases hfb
+    | some callSpec =>
+      cases hownMap : PolyCalls.mapSelfOwn sp l with
+      | none => rw [hms, hownMap] at hfb; cases hfb
+      | some ownAtNode =>
+        rw [hms, hownMap] at hfb
+        simp only [Bool.and_eq_true, Bool.or_eq_true] at hfb
+        obtain ⟨⟨hcoe, hleak⟩, hpres⟩ := hfb
+        have hinst_m : instantiate 0 ρm node.expression = instantiate 0 ρ node.expression :=
+          instantiate_maskScoped_of_not_mentions hnm
+        obtain ⟨_, hcs_holds_m⟩ := LocalConfinement.modCallSpec_sound hms hcodes hsums he hkS hv
+          (hinst_m.symm ▸ href) (hinst_m.symm ▸ hsteps) hkn
+        have hcs_holds : callSpec.Holds (CallEffects.WorldPreds.ofWorld s.W) ρ s.h s'.h :=
+          (specMentionsNone_holds_maskScoped (modCallSpec_mentionsNone_of_tm hms hnm) _ _ _).mp hcs_holds_m
+        have hownAt_nh := PolyCalls.mapSelfOwn_readsNoHeap sctx.hownNh hownMap
+        have hsame_out : ownAtNode.Same (CallEffects.WorldPreds.ofWorld W₀) ρ ε.heap s.h :=
+          PolyCalls.effectSpec_same_of_noHeap hownAt_nh _ _ hm₀
+        have ⟨hd_at_eq, hm_at_eq⟩ := PolyCalls.mapSelfOwn_dflt_hasModState hownMap
+        have hentryPub : ∀ x,
+            PolyCalls.isEntryPublicSlot conf.modHolders inputs.length (sp.links.at l).links x = true →
+            ModuleOwnership.DirectOldPublic W₀ ε.heap (ρ x) := by
+          intro x hx
+          unfold PolyCalls.isEntryPublicSlot at hx
+          cases hmh : conf.modHolders with
+          | none => rw [hmh] at hx; cases hx
+          | some mh =>
+            rw [hmh] at hx hpubEntry
+            obtain ⟨⟨s0, op⟩, hmem_ln, hp_ln⟩ := List.any_eq_true.mp hx
+            simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq, Bool.not_eq_true'] at hp_ln
+            obtain ⟨⟨rfl, hop_lt⟩, hop_not⟩ := hp_ln
+            rw [hst.links.1 s0 op hmem_ln]
+            exact (ModuleOwnership.oldPublic_of_entryPublic hok₀ hpubEntry).2 op hop_lt
+              (fun hm => by rw [List.contains_iff_mem.mpr hm] at hop_not; cases hop_not)
+        have hdirect : ∀ mh, conf.modHolders = some mh → ∀ e, e < inputs.length → e ∉ mh →
+            ModuleOwnership.DirectOldPublic W₀ ε.heap (envOf L d e) := by
+          intro mh hmh e he_lt he_nm
+          rw [hmh] at hpubEntry
+          exact (ModuleOwnership.oldPublic_of_entryPublic hok₀ hpubEntry).2 e he_lt he_nm
+        have hown_bnd_le : ∀ loc, loc < ε.heap.length →
+            (ownAtNode.bnd (CallEffects.WorldPreds.ofWorld W₀) ρ ε.heap loc).le
+              (sp.pe.own.bnd (CallEffects.WorldPreds.ofWorld W₀) (Target.selfCallEnv sp.receiverless L d) ε.heap loc) = true := fun loc _ =>
+          PolyCalls.mapSelfOwn_bnd_le hownMap (fun _ _ hs => selfNodeSlot_env hst.links hs) (CallEffects.WorldPreds.ofWorld W₀) ε.heap loc
+        have hmaybe := fun R c' (hm : PolyCalls.isMaybeOwnedCovered sp l inputs.length conf.modHolders R c' = true) =>
+          PolyCalls.isMaybeOwnedCovered_sound (modLoc := CallEffects.WorldPreds.ofWorld s.W) (h₁ := s.h) hst.links hst.ownedGe hdirect hm
+        obtain ⟨hle_own, hkeep_own, hdflt_own⟩ := PolyCalls.checkOwnEmbed_canon_sound s.ok hρ hm₀ hroles
+          hcf hst.privSub hold hst.links
+          (fun hb hd hm loc hge hlt => hst.beforeCb hb (hd_at_eq.symm.trans hd) (hm_at_eq.symm.trans hm) loc hge hlt)
+          hsame_out (hwl.symm ▸ Bool.or_eq_true_iff.mpr hcoe) hentryPub hown_bnd_le
+          (fun R c' hm loc hlt0 hRm => by
+            have h1 := (hmaybe R c' hm).1 loc hlt0 hRm
+            have henv : (if sp.receiverless = true then fun pos => match pos with | 0 => Tm.undef | i + 1 => envOf L d i else envOf L d) =
+                Target.selfCallEnv sp.receiverless L d := by
+              funext x; cases sp.receiverless <;> cases x <;> rfl
+            rw [← henv]; exact h1)
+          (fun R c' hm loc hge _ hno => (hmaybe R c' hm).2 loc hge hno)
+          hkeptPubReg_old
+        have hsame_end := boundsSame_of_totalSpec hρ hroles hst.links hold hst.boundsSame hpres hcs_holds hkeptPub_mod
+        have hmod_step : ∀ loc u, loc < ε.heap.length → s.h[loc]? = some u →
+            ∃ u', s'.h[loc]? = some u' ∧
+              (sp.pe.own.bnd (CallEffects.WorldPreds.ofWorld W₀) (Target.selfCallEnv sp.receiverless L d) ε.heap loc).Holds ε.heap.length u u' := by
+          intro loc u hlt0 hu
+          obtain ⟨u', hu', hch⟩ := hcs_holds.2 loc u hu
+          have hch' : (sp.pe.own.bnd (CallEffects.WorldPreds.ofWorld W₀) (Target.selfCallEnv sp.receiverless L d) ε.heap loc).Holds s.h.length u u' :=
+            hch.mono (hle_own loc hlt0)
+          exact ⟨u', hu', Change.Holds.trans hm₀ (Change.Holds.refl _ _ _) hch'⟩
+        have hkeep_step : ∀ loc, loc < s.h.length →
+            (loc < ε.heap.length → sp.pe.own.bnd (CallEffects.WorldPreds.ofWorld W₀) (Target.selfCallEnv sp.receiverless L d) ε.heap loc = .keep) →
+            sp.pe.own.dflt = .keep → sp.pe.own.hasModState = false → ¬ hst.owned loc →
+            s'.h[loc]? = s.h[loc]? := by
+          intro loc hlt1 hkp hd_o hms_o hno
+          obtain ⟨u, hu⟩ : ∃ u, s.h[loc]? = some u := ⟨s.h[loc], List.getElem?_eq_getElem hlt1⟩
+          obtain ⟨u', hu', hch⟩ := hcs_holds.2 loc u hu
+          have hcb_k : callSpec.bnd (CallEffects.WorldPreds.ofWorld s.W) ρ s.h loc = .keep := by
+            by_cases hlt0 : loc < ε.heap.length
+            · have h1 := hle_own loc hlt0
+              rw [hkp hlt0] at h1
+              cases hb : callSpec.bnd (CallEffects.WorldPreds.ofWorld s.W) ρ s.h loc <;> simp [hb, Change.le, Change.rank] at h1 ⊢
+            · exact hkeep_own loc (Nat.le_of_not_lt hlt0) hlt1 hno (.inl (hm_at_eq.trans hms_o))
+          rw [hcb_k] at hch; simp only [Change.Holds] at hch; rw [hu', hch, hu]
+        rcases hleak with (hnc | ⟨honly, hcoe_w⟩) | ⟨hms_or, hinl⟩
+        · have hownStep : sp.pe.own.OwnStep (CallEffects.WorldPreds.ofWorld W₀) (Target.selfCallEnv sp.receiverless L d)
+              ε.heap hst.owned (fun loc => hst.owned loc ∨ (s.h.length ≤ loc ∧ loc < s'.h.length)) s.h s'.h
+              (fun P => sp.pe.ownConfined = true ∧ ∀ j, PolyCalls.isOwnCaptureSlot sp inputs.length j = true → CallEffects.NoPrivRef P (envOf L d j)) := by
+            refine ⟨heapOk_scoped s.ok, hcs_holds.1, hmod_step, hkeep_step,
+              fun _ => .inl, fun _ h => h, fun _ _ _ h1 h2 => .inr ⟨h1, h2⟩, ?_⟩
+            intro PrivE Extra _ _ _ hnl _
+            simp only [Bool.not_eq_true'] at hnc
+            rw [hnc] at hnl; cases hnl.1
+          exact hpack_add (hst.interleaved.ownStep hownStep) hsame_end
+        · obtain ⟨hle_own_w, _, _⟩ := PolyCalls.checkOwnEmbed_canon_sound s.ok hρ hm₀ hroles
+            hcf hst.privSub hold hst.links
+            (fun hb hd hm loc hge hlt => hst.beforeCb hb (hd_at_eq.symm.trans hd) (hm_at_eq.symm.trans hm) loc hge hlt)
+            hsame_out (hwl.symm ▸ Bool.or_eq_true_iff.mpr hcoe_w) hentryPub hown_bnd_le
+            (fun R c' hm loc hlt0 hRm => by
+              have h1 := (hmaybe R c' hm).1 loc hlt0 hRm
+              have henv : (if sp.receiverless = true then fun pos => match pos with | 0 => Tm.undef | i + 1 => envOf L d i else envOf L d) =
+                  Target.selfCallEnv sp.receiverless L d := by
+                funext x; cases sp.receiverless <;> cases x <;> rfl
+              rw [← henv]; exact h1)
+            (fun R c' hm loc hge _ hno => (hmaybe R c' hm).2 loc hge hno)
+            hkeptPubReg_old
+          have hownStep : sp.pe.own.OwnStep (CallEffects.WorldPreds.ofWorld W₀) (Target.selfCallEnv sp.receiverless L d)
+              ε.heap hst.owned (fun loc => hst.owned loc ∨ (s.h.length ≤ loc ∧ loc < s'.h.length)) s.h s'.h
+              (fun P => sp.pe.ownConfined = true ∧ ∀ j, PolyCalls.isOwnCaptureSlot sp inputs.length j = true → CallEffects.NoPrivRef P (envOf L d j)) := by
+            refine ⟨heapOk_scoped s.ok, hcs_holds.1, hmod_step, hkeep_step,
+              fun _ => .inl, fun _ h => h, fun _ _ _ h1 h2 => .inr ⟨h1, h2⟩, ?_⟩
+            intro PrivE Extra _ _ hPcov _ hcl1 loc hlt2 hnot u hget
+            by_cases hlt1 : loc < s.h.length
+            · have hcs_k : callSpec.bnd (CallEffects.WorldPreds.ofWorld s.W) ρ s.h loc = .keep :=
+                specOnlyPublicOrPriv_keep hcf.2.2.1 hcf.2.2.2.1 hst.privSub hold hroles honly hle_own_w
+                  hPcov (.inr rfl) (fun h => hnot (.inl h)) (fun h => hnot (.inr (.inl (.inl h)))) hentryPub
+              obtain ⟨u₀, hu₀⟩ : ∃ u₀, s.h[loc]? = some u₀ := ⟨s.h[loc], List.getElem?_eq_getElem hlt1⟩
+              obtain ⟨u', hu', hch⟩ := hcs_holds.2 loc u₀ hu₀
+              rw [hcs_k] at hch; simp only [Change.Holds] at hch
+              rw [hu', hch] at hget; cases hget
+              have hnp1 := hcl1 loc hlt1 (fun h => hnot (by rcases h with h1 | h2 | h3 <;> simp_all)) u hu₀
+              intro x hx m hdm hm
+              rcases hm with h1 | (h2 | ⟨hge1, _⟩) | h3
+              · exact hnp1 x hx m hdm (.inl h1)
+              · exact hnp1 x hx m hdm (.inr (.inl h2))
+              · exact Nat.not_lt.mpr hge1 (heapOk_scoped s.ok loc hlt1 u hu₀ x hx m hdm)
+              · exact hnp1 x hx m hdm (.inr (.inr h3))
+            · exact False.elim (hnot (.inr (.inl (.inr ⟨Nat.le_of_not_lt hlt1, hlt2⟩))))
+          exact hpack_add (hst.interleaved.ownStep hownStep) hsame_end
+        · have hnot_dm : ¬ (sp.pe.own.dflt = .keep ∧ sp.pe.own.hasModState = false) := by
+            rintro ⟨hd0, hm0⟩
+            rcases hms_or with hm_t | hd_ne
+            · rw [hm_at_eq, hm0] at hm_t; cases hm_t
+            · simp only [bne_iff_ne] at hd_ne
+              exact hd_ne (hd_at_eq.trans hd0)
+          have hsc_e : ProgramCertificates.checkScope c.context.length node.expression = true := by
+            unfold LocalConfinement.modCallSpec at hms
+            cases hder : deriv with
+            | none => rw [hder] at hms; cases hms
+            | some drv =>
+              rw [hder] at hms; dsimp only at hms
+              split at hms
+              · rename_i hdc_ops
+                simp only [Bool.and_eq_true] at hdc_ops
+                obtain ⟨hdc, hops⟩ := hdc_ops
+                simp only [LocalConfinement.derivChecked, Bool.and_eq_true, beq_iff_eq] at hdc
+                have hlen_c : (claim drv).context.length = c.context.length := by
+                  have := hdc.1.2
+                  simp only [PromiseCalls.intRefines, Bool.and_eq_true, beq_iff_eq] at this
+                  exact this.1
+                have hsc_d := selectedOperands_checkScope (G := G) (images := images) (codes := codes)
+                  (sums := sums) (stepK := stepK) drv hops (Bool.or_eq_true_iff.mp hdc.2)
+                rw [← hlen_c, ← hdc.1.1]; exact hsc_d
+              · cases hms
+          have hownStep : sp.pe.own.OwnStep (CallEffects.WorldPreds.ofWorld W₀) (Target.selfCallEnv sp.receiverless L d)
+              ε.heap hst.owned hst.owned s.h s'.h
+              (fun P => sp.pe.ownConfined = true ∧ ∀ j, PolyCalls.isOwnCaptureSlot sp inputs.length j = true → CallEffects.NoPrivRef P (envOf L d j)) := by
+            refine ⟨heapOk_scoped s.ok, hcs_holds.1, hmod_step, hkeep_step,
+              fun _ h => h, fun _ => .inl, fun hd0 hm0 => False.elim (hnot_dm ⟨hd0, hm0⟩), ?_⟩
+            intro PrivE Extra hPlt hEge _ hnl hcl1
+            have hbdP : ∀ m, PrivE m ∨ hst.owned m ∨ Extra m → m < s.h.length := fun m hm => by
+              rcases hm with hp | ho | he'
+              · exact Nat.lt_of_lt_of_le (hPlt m hp) hm₀
+              · exact hst.ownedLt m ho
+              · exact (hEge m he').2
+            rcases hinl with hinl | hnplc
+            · have hnr := invokeNoLeak_noPrivRef_scoped hok₀ hρ₀ he hnm hst.links hst.ownedGe
+                (fun loc he' => (hEge loc he').1) hnl.2 hsc_e hinl
+              exact (PolyCalls.steps_anchored_of_noPrivRef (heapOk_vals s.ok) hsteps hnr hbdP hcl1).2
+            · unfold PolyCalls.invokeNoPrivLeak at hnplc
+              cases hex : node.expression with
+              | invoke fn r args =>
+                rw [hex] at hnplc
+                cases fn with
+                | var f =>
+                  cases hd : deriv with
+                  | none => rw [hd] at hnplc; cases hnplc
+                  | some drv =>
+                    rw [hd] at hnplc
+                    simp only [Bool.and_eq_true] at hnplc
+                    obtain ⟨⟨⟨hfn_link, hdc⟩, hops⟩, heffOk⟩ := hnplc
+                    cases heff : ExpressionEffects.selectedAppEffect drv with
+                    | none => rw [heff] at heffOk; cases heffOk
+                    | some eff =>
+                      rw [heff] at heffOk
+                      simp only [LocalConfinement.derivChecked, Bool.and_eq_true, beq_iff_eq] at hdc
+                      obtain ⟨⟨hterm, hctx⟩, htree⟩ := hdc
+                      have hsafe : SafePost (excOf G) (meaning G (claim drv).type)
+                          (fun h' v => eff.noPrivLeakPost (ExpressionEffects.calleeOf (instantiate 0 ρm (claim drv).term)) s.h h' v)
+                          s.n s.W s.h (instantiate 0 ρm (claim drv).term) := by
+                        rcases Bool.or_eq_true_iff.mp htree with htree | hreq
+                        · exact ExpressionEffects.selected_noPrivLeak_sound drv htree hops heff hcodes hsums
+                            (PromiseCalls.envOk_intRefines hctx he hkS.2.2.2.2.2) s.adm s.ok (by rw [hterm]; exact hinst_m.symm ▸ href)
+                        · exact PromiseCalls.requiresTree_noPrivLeak_sound hcodes hsums drv hreq heff
+                            (PromiseCalls.envOk_intRefines hctx he hkS.2.2.2.2.2) hkS s.adm s.ok (by rw [hterm]; exact hinst_m.symm ▸ href)
+                      rw [hterm] at hsafe
+                      have hpost := GraphCode.returnsPost_of_safePost hsafe k s'.h v hkn (hinst_m.symm ▸ hsteps) hv
+                      have hcallee : ExpressionEffects.calleeOf (instantiate 0 ρm node.expression) = ρ f := by
+                        rw [hinst_m, hex]; simp [ExpressionEffects.calleeOf, instantiate]
+                      rw [hcallee] at hpost
+                      obtain ⟨⟨s', origPos⟩, hmem, hpred⟩ := List.any_eq_true.mp hfn_link
+                      simp only [Bool.and_eq_true, beq_iff_eq] at hpred
+                      obtain ⟨rfl, hop_own⟩ := hpred
+                      have hrf : ρ s' = envOf L d origPos := hst.links.1 s' origPos hmem
+                      have hnoPriv_f : CallEffects.NoPrivRef (fun m => PrivE m ∨ hst.owned m ∨ Extra m) (ρ s') := by
+                        rw [hrf]
+                        exact noPrivRef_union (hnl.2 origPos hop_own)
+                          (refsOk_noPrivRef_ge hok₀ (hρ₀ origPos) (fun m hm => hm.elim (hst.ownedGe m) (fun he' => (hEge m he').1)))
+                      exact hpost heffOk (fun m => PrivE m ∨ hst.owned m ∨ Extra m) hbdP hcl1 hnoPriv_f
+                | _ => cases hnplc
+              | _ => rw [hex] at hnplc; cases hnplc
+          by_cases hcc_t : LocalConfinement.confinedCallNormal G images codes sums c node stepK deriv (conf.at l) = true
+          · exact hpack_add (hst.interleaved.ownStep (ownStep_of_keep_outside_priv hcf.1 hst.privSub hlen_step (hconfCallKeep hcc_t))) hsame_end
+          · exact ⟨hst.owned, fun _ h => h, hst.ownedGe,
+              fun loc ho => Nat.lt_of_lt_of_le (hst.ownedLt loc ho) hlen_step,
+              fun _ _ _ hfl => by
+                simp only [Bool.or_eq_true] at hfl
+                rcases hfl with (hp | ha) | hc
+                · exact absurd hp hnot_pure
+                · exact absurd ha hnot_arr
+                · exact absurd hc hcc_t,
+              fun hd0 hm0 => False.elim (hnot_dm ⟨hd0, hm0⟩),
+              hst.interleaved.ownStep hownStep, hsame_end⟩
+
+omit [Hashable ι] in
 theorem checkOwnStep_sound {k₀ : Nat} {G : NormalGraph ι} {images : InstanceImageCheck G}
     {codes : CodeEntry ι → Bool} {sums : List (ReadSummary ι)} {inputs : List (Ty ι)}
     {sp : PolyCalls.SelfPoly} {conf : LocalConfinement.Table} {widthFn : Nat → Nat}
@@ -1110,7 +1667,16 @@ theorem checkOwnStep_sound {k₀ : Nat} {G : NormalGraph ι} {images : InstanceI
         (fun P => sp.pe.ownConfined = true ∧ ∀ j, PolyCalls.isOwnCaptureSlot sp inputs.length j = true → CallEffects.NoPrivRef P (envOf L d j))
         owned' s'.h ∧
       ∀ B ∈ sp.pe.bounds, B.Same (CallEffects.WorldPreds.ofWorld W₀) (Target.selfCallEnv sp.receiverless L d) ε.heap s'.h := by
-  let ρm := ScopedCallbacks.maskScoped S ρ
+  have hkeptPub_old : ∀ x acc loc,
+      PolyCalls.isKeptPublicReach sp l inputs.length conf.modHolders x acc = true →
+      CallEffects.reachMem acc ρ s.h x loc = true →
+      ModuleOwnership.OldPublic W₀ ε.heap loc :=
+    fun _ _ _ hk hrm => interleaved_keptReach_oldPublic hok₀ hρ₀ hpubEntry hst.links hst.interleaved hk hrm
+  have hkeptPub_mod : ∀ x acc loc,
+      PolyCalls.isKeptPublicReach sp l inputs.length conf.modHolders x acc = true →
+      CallEffects.reachMem acc ρ s.h x loc = true →
+      isConfined s.W loc = false :=
+    fun x acc loc hk hrm => ModuleOwnership.oldPublic_not_isConfined hroles (hkeptPub_old x acc loc hk hrm)
   have hval_lt : ∀ i < c.context.length, isVal (ρ i) = true := fun i hi => by
     cases hsi : S.contains i with
     | true => exact (hS i (List.contains_iff_mem.mp hsi)).1
@@ -1174,237 +1740,6 @@ theorem checkOwnStep_sound {k₀ : Nat} {G : NormalGraph ι} {images : InstanceI
         (boundsSame_of_noPriv_agree hwl hcf hst.links hρ hm₀ hlen_step hkeep hst.boundsSame hchk)
     -- Remaining branches: match `node.expression`
     · rename_i hnot_arr
-      have hfallback :
-          (if LocalConfinement.confinedCallNormal G images codes sums c node stepK deriv (conf.at l) &&
-              (sp.pe.bounds.all fun B_j =>
-                PolyCalls.specReadsNoHeap B_j ||
-                match PolyCalls.mapEffectSpec (PolyCalls.selfNodeSlot sp l) B_j with
-                | none => false
-                | some B_jAt =>
-                  B_jAt.entries.all fun (R, _) =>
-                    PolyCalls.regionReadsNoHeap R ||
-                    match R with
-                    | .reach z _ => z < c.context.length && !(conf.at l).holders.contains z
-                    | _ => false) then true
-           else
-             match LocalConfinement.modCallSpec G images codes sums c node stepK deriv,
-                   PolyCalls.mapSelfOwn sp l with
-             | some callSpec, some ownAtNode =>
-               let entryPub := PolyCalls.isEntryPublicSlot conf.modHolders inputs.length (sp.links.at l).links
-               let maybeOwn := PolyCalls.isMaybeOwnedCovered sp l inputs.length conf.modHolders
-               let callWidened := PolyCalls.widenPublicNonKeep (conf.at l) callSpec
-               (PolyCalls.checkOwnEmbed c.context.length (conf.at l) (sp.isBeforeCb l) callSpec ownAtNode entryPub maybeOwn ||
-                PolyCalls.checkOwnEmbed c.context.length (conf.at l) (sp.isBeforeCb l) (PolyCalls.canonEffectSpec (sp.links.at l) callSpec) ownAtNode entryPub maybeOwn) &&
-               (!sp.pe.ownConfined ||
-                (PolyCalls.specOnlyPublicOrPriv (conf.at l) callSpec entryPub &&
-                  (PolyCalls.checkOwnEmbed c.context.length (conf.at l) (sp.isBeforeCb l) callWidened ownAtNode entryPub maybeOwn ||
-                   PolyCalls.checkOwnEmbed c.context.length (conf.at l) (sp.isBeforeCb l) (PolyCalls.canonEffectSpec (sp.links.at l) callWidened) ownAtNode entryPub maybeOwn)) ||
-                ((ownAtNode.hasModState || ownAtNode.dflt != .keep) &&
-                 PolyCalls.invokeNoLeak G c.context (sp.links.at l).links sp inputs.length node.expression)) &&
-               (sp.pe.bounds.all fun B_j =>
-                 PolyCalls.specReadsNoHeap B_j ||
-                 match PolyCalls.mapEffectSpec (PolyCalls.selfNodeSlot sp l) B_j with
-                 | none => false
-                 | some B_jAt => PolyCalls.specPreservesSame callSpec B_jAt (fun x => (conf.at l).publicSlots.contains x))
-             | _, _ => false) = true →
-          ∃ owned',
-            (∀ loc, hst.owned loc → owned' loc) ∧
-            (∀ loc, owned' loc → ε.heap.length ≤ loc) ∧
-            (∀ loc, owned' loc → loc < s'.h.length) ∧
-            (∀ loc, s.h.length ≤ loc → loc < s'.h.length →
-              ((Purity.inspectTerm node.expression && checkScope c.context.length node.expression) ||
-               LocalConfinement.isConfArrElemWrite c.context.length (conf.at l) node.expression ||
-               LocalConfinement.confinedCallNormal G images codes sums c node stepK deriv (conf.at l)) = true →
-              owned' loc) ∧
-            (sp.pe.own.dflt = .keep → sp.pe.own.hasModState = false →
-              ∀ loc, s.h.length ≤ loc → loc < s'.h.length → owned' loc) ∧
-            CallEffects.InterleavedAt sp.pe.own sctx.I_outer sp.pe.bounds.length
-              (CallEffects.WorldPreds.ofWorld W₀) (Target.selfCallEnv sp.receiverless L d) ε.heap
-              (fun P => sp.pe.ownConfined = true ∧ ∀ j, PolyCalls.isOwnCaptureSlot sp inputs.length j = true → CallEffects.NoPrivRef P (envOf L d j))
-              owned' s'.h ∧
-            ∀ B ∈ sp.pe.bounds, B.Same (CallEffects.WorldPreds.ofWorld W₀) (Target.selfCallEnv sp.receiverless L d) ε.heap s'.h := by
-        intro hfb
-        split at hfb
-        · rename_i hcc
-          simp only [Bool.and_eq_true] at hcc
-          have hkeep := hconfCallKeep hcc.1
-          exact hpack_add (hst.interleaved.ownStep (ownStep_of_keep_outside_priv hcf.1 hst.privSub hlen_step hkeep))
-            (boundsSame_of_noPriv_agree hwl hcf hst.links hρ hm₀ hlen_step hkeep hst.boundsSame hcc.2)
-        · cases hms : LocalConfinement.modCallSpec G images codes sums c node stepK deriv with
-          | none => rw [hms] at hfb; cases hfb
-          | some callSpec =>
-            cases hownMap : PolyCalls.mapSelfOwn sp l with
-            | none => rw [hms, hownMap] at hfb; cases hfb
-            | some ownAtNode =>
-              rw [hms, hownMap] at hfb
-              simp only [Bool.and_eq_true, Bool.or_eq_true] at hfb
-              obtain ⟨⟨hcoe, hleak⟩, hpres⟩ := hfb
-              have hinst_m : instantiate 0 ρm node.expression = instantiate 0 ρ node.expression :=
-                instantiate_maskScoped_of_not_mentions hnm
-              obtain ⟨_, hcs_holds_m⟩ := LocalConfinement.modCallSpec_sound hms hcodes hsums he hkS hv
-                (hinst_m.symm ▸ href) (hinst_m.symm ▸ hsteps) hkn
-              have hcs_holds : callSpec.Holds (CallEffects.WorldPreds.ofWorld s.W) ρ s.h s'.h :=
-                (specMentionsNone_holds_maskScoped (modCallSpec_mentionsNone_of_tm hms hnm) _ _ _).mp hcs_holds_m
-              have hownAt_nh := PolyCalls.mapSelfOwn_readsNoHeap sctx.hownNh hownMap
-              have hsame_out : ownAtNode.Same (CallEffects.WorldPreds.ofWorld W₀) ρ ε.heap s.h :=
-                PolyCalls.effectSpec_same_of_noHeap hownAt_nh _ _ hm₀
-              have ⟨hd_at_eq, hm_at_eq⟩ := PolyCalls.mapSelfOwn_dflt_hasModState hownMap
-              have hentryPub : ∀ x,
-                  PolyCalls.isEntryPublicSlot conf.modHolders inputs.length (sp.links.at l).links x = true →
-                  ModuleOwnership.DirectOldPublic W₀ ε.heap (ρ x) := by
-                intro x hx
-                unfold PolyCalls.isEntryPublicSlot at hx
-                cases hmh : conf.modHolders with
-                | none => rw [hmh] at hx; cases hx
-                | some mh =>
-                  rw [hmh] at hx hpubEntry
-                  obtain ⟨⟨s0, op⟩, hmem_ln, hp_ln⟩ := List.any_eq_true.mp hx
-                  simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq, Bool.not_eq_true'] at hp_ln
-                  obtain ⟨⟨rfl, hop_lt⟩, hop_not⟩ := hp_ln
-                  rw [hst.links.1 s0 op hmem_ln]
-                  exact (ModuleOwnership.oldPublic_of_entryPublic hok₀ hpubEntry).2 op hop_lt
-                    (fun hm => by rw [List.contains_iff_mem.mpr hm] at hop_not; cases hop_not)
-              have hdirect : ∀ mh, conf.modHolders = some mh → ∀ e, e < inputs.length → e ∉ mh →
-                  ModuleOwnership.DirectOldPublic W₀ ε.heap (envOf L d e) := by
-                intro mh hmh e he_lt he_nm
-                rw [hmh] at hpubEntry
-                exact (ModuleOwnership.oldPublic_of_entryPublic hok₀ hpubEntry).2 e he_lt he_nm
-              have hown_bnd_le : ∀ loc, loc < ε.heap.length →
-                  (ownAtNode.bnd (CallEffects.WorldPreds.ofWorld W₀) ρ ε.heap loc).le
-                    (sp.pe.own.bnd (CallEffects.WorldPreds.ofWorld W₀) (Target.selfCallEnv sp.receiverless L d) ε.heap loc) = true := fun loc _ =>
-                PolyCalls.mapSelfOwn_bnd_le hownMap (fun _ _ hs => selfNodeSlot_env hst.links hs) (CallEffects.WorldPreds.ofWorld W₀) ε.heap loc
-              have hmaybe := fun R c' (hm : PolyCalls.isMaybeOwnedCovered sp l inputs.length conf.modHolders R c' = true) =>
-                PolyCalls.isMaybeOwnedCovered_sound (modLoc := CallEffects.WorldPreds.ofWorld s.W) (h₁ := s.h) hst.links hst.ownedGe hdirect hm
-              obtain ⟨hle_own, hkeep_own, hdflt_own⟩ := PolyCalls.checkOwnEmbed_canon_sound s.ok hρ hm₀ hroles
-                hcf hst.privSub hold hst.links
-                (fun hb hd hm loc hge hlt => hst.beforeCb hb (hd_at_eq.symm.trans hd) (hm_at_eq.symm.trans hm) loc hge hlt)
-                hsame_out (hwl.symm ▸ Bool.or_eq_true_iff.mpr hcoe) hentryPub hown_bnd_le
-                (fun R c' hm loc hlt0 hRm => by
-                  have h1 := (hmaybe R c' hm).1 loc hlt0 hRm
-                  have henv : (if sp.receiverless = true then fun pos => match pos with | 0 => Tm.undef | i + 1 => envOf L d i else envOf L d) =
-                      Target.selfCallEnv sp.receiverless L d := by
-                    funext x; cases sp.receiverless <;> cases x <;> rfl
-                  rw [← henv]; exact h1)
-                (fun R c' hm loc hge _ hno => (hmaybe R c' hm).2 loc hge hno)
-              have hsame_end := boundsSame_of_totalSpec hρ hroles hst.links hold hst.boundsSame hpres hcs_holds
-              have hmod_step : ∀ loc u, loc < ε.heap.length → s.h[loc]? = some u →
-                  ∃ u', s'.h[loc]? = some u' ∧
-                    (sp.pe.own.bnd (CallEffects.WorldPreds.ofWorld W₀) (Target.selfCallEnv sp.receiverless L d) ε.heap loc).Holds ε.heap.length u u' := by
-                intro loc u hlt0 hu
-                obtain ⟨u', hu', hch⟩ := hcs_holds.2 loc u hu
-                have hch' : (sp.pe.own.bnd (CallEffects.WorldPreds.ofWorld W₀) (Target.selfCallEnv sp.receiverless L d) ε.heap loc).Holds s.h.length u u' :=
-                  hch.mono (hle_own loc hlt0)
-                exact ⟨u', hu', Change.Holds.trans hm₀ (Change.Holds.refl _ _ _) hch'⟩
-              have hkeep_step : ∀ loc, loc < s.h.length →
-                  (loc < ε.heap.length → sp.pe.own.bnd (CallEffects.WorldPreds.ofWorld W₀) (Target.selfCallEnv sp.receiverless L d) ε.heap loc = .keep) →
-                  sp.pe.own.dflt = .keep → sp.pe.own.hasModState = false → ¬ hst.owned loc →
-                  s'.h[loc]? = s.h[loc]? := by
-                intro loc hlt1 hkp hd_o hms_o hno
-                obtain ⟨u, hu⟩ : ∃ u, s.h[loc]? = some u := ⟨s.h[loc], List.getElem?_eq_getElem hlt1⟩
-                obtain ⟨u', hu', hch⟩ := hcs_holds.2 loc u hu
-                have hcb_k : callSpec.bnd (CallEffects.WorldPreds.ofWorld s.W) ρ s.h loc = .keep := by
-                  by_cases hlt0 : loc < ε.heap.length
-                  · have h1 := hle_own loc hlt0
-                    rw [hkp hlt0] at h1
-                    cases hb : callSpec.bnd (CallEffects.WorldPreds.ofWorld s.W) ρ s.h loc <;> simp [hb, Change.le, Change.rank] at h1 ⊢
-                  · exact hkeep_own loc (Nat.le_of_not_lt hlt0) hlt1 hno (.inl (hm_at_eq.trans hms_o))
-                rw [hcb_k] at hch; simp only [Change.Holds] at hch; rw [hu', hch, hu]
-              rcases hleak with (hnc | ⟨honly, hcoe_w⟩) | ⟨hms_or, hinl⟩
-              · have hownStep : sp.pe.own.OwnStep (CallEffects.WorldPreds.ofWorld W₀) (Target.selfCallEnv sp.receiverless L d)
-                    ε.heap hst.owned (fun loc => hst.owned loc ∨ (s.h.length ≤ loc ∧ loc < s'.h.length)) s.h s'.h
-                    (fun P => sp.pe.ownConfined = true ∧ ∀ j, PolyCalls.isOwnCaptureSlot sp inputs.length j = true → CallEffects.NoPrivRef P (envOf L d j)) := by
-                  refine ⟨heapOk_scoped s.ok, hcs_holds.1, hmod_step, hkeep_step,
-                    fun _ => .inl, fun _ h => h, fun _ _ _ h1 h2 => .inr ⟨h1, h2⟩, ?_⟩
-                  intro PrivE Extra _ _ _ hnl _
-                  simp only [Bool.not_eq_true'] at hnc
-                  rw [hnc] at hnl; cases hnl.1
-                exact hpack_add (hst.interleaved.ownStep hownStep) hsame_end
-              · obtain ⟨hle_own_w, _, _⟩ := PolyCalls.checkOwnEmbed_canon_sound s.ok hρ hm₀ hroles
-                  hcf hst.privSub hold hst.links
-                  (fun hb hd hm loc hge hlt => hst.beforeCb hb (hd_at_eq.symm.trans hd) (hm_at_eq.symm.trans hm) loc hge hlt)
-                  hsame_out (hwl.symm ▸ Bool.or_eq_true_iff.mpr hcoe_w) hentryPub hown_bnd_le
-                  (fun R c' hm loc hlt0 hRm => by
-                    have h1 := (hmaybe R c' hm).1 loc hlt0 hRm
-                    have henv : (if sp.receiverless = true then fun pos => match pos with | 0 => Tm.undef | i + 1 => envOf L d i else envOf L d) =
-                        Target.selfCallEnv sp.receiverless L d := by
-                      funext x; cases sp.receiverless <;> cases x <;> rfl
-                    rw [← henv]; exact h1)
-                  (fun R c' hm loc hge _ hno => (hmaybe R c' hm).2 loc hge hno)
-                have hownStep : sp.pe.own.OwnStep (CallEffects.WorldPreds.ofWorld W₀) (Target.selfCallEnv sp.receiverless L d)
-                    ε.heap hst.owned (fun loc => hst.owned loc ∨ (s.h.length ≤ loc ∧ loc < s'.h.length)) s.h s'.h
-                    (fun P => sp.pe.ownConfined = true ∧ ∀ j, PolyCalls.isOwnCaptureSlot sp inputs.length j = true → CallEffects.NoPrivRef P (envOf L d j)) := by
-                  refine ⟨heapOk_scoped s.ok, hcs_holds.1, hmod_step, hkeep_step,
-                    fun _ => .inl, fun _ h => h, fun _ _ _ h1 h2 => .inr ⟨h1, h2⟩, ?_⟩
-                  intro PrivE Extra _ _ hPcov _ hcl1 loc hlt2 hnot u hget
-                  by_cases hlt1 : loc < s.h.length
-                  · have hcs_k : callSpec.bnd (CallEffects.WorldPreds.ofWorld s.W) ρ s.h loc = .keep :=
-                      specOnlyPublicOrPriv_keep hcf.2.2.1 hcf.2.2.2.1 hst.privSub hold hroles honly hle_own_w
-                        hPcov (.inr rfl) (fun h => hnot (.inl h)) (fun h => hnot (.inr (.inl (.inl h)))) hentryPub
-                    obtain ⟨u₀, hu₀⟩ : ∃ u₀, s.h[loc]? = some u₀ := ⟨s.h[loc], List.getElem?_eq_getElem hlt1⟩
-                    obtain ⟨u', hu', hch⟩ := hcs_holds.2 loc u₀ hu₀
-                    rw [hcs_k] at hch; simp only [Change.Holds] at hch
-                    rw [hu', hch] at hget; cases hget
-                    have hnp1 := hcl1 loc hlt1 (fun h => hnot (by rcases h with h1 | h2 | h3 <;> simp_all)) u hu₀
-                    intro x hx m hdm hm
-                    rcases hm with h1 | (h2 | ⟨hge1, _⟩) | h3
-                    · exact hnp1 x hx m hdm (.inl h1)
-                    · exact hnp1 x hx m hdm (.inr (.inl h2))
-                    · exact Nat.not_lt.mpr hge1 (heapOk_scoped s.ok loc hlt1 u hu₀ x hx m hdm)
-                    · exact hnp1 x hx m hdm (.inr (.inr h3))
-                  · exact False.elim (hnot (.inr (.inl (.inr ⟨Nat.le_of_not_lt hlt1, hlt2⟩))))
-                exact hpack_add (hst.interleaved.ownStep hownStep) hsame_end
-              · -- `invokeNoLeak`: `ownAtNode.hasModState = true ∨ ownAtNode.dflt ≠ .keep`, keep `owned' := hst.owned`!
-                have hnot_dm : ¬ (sp.pe.own.dflt = .keep ∧ sp.pe.own.hasModState = false) := by
-                  rintro ⟨hd0, hm0⟩
-                  rcases hms_or with hm_t | hd_ne
-                  · rw [hm_at_eq, hm0] at hm_t; cases hm_t
-                  · simp only [bne_iff_ne] at hd_ne
-                    exact hd_ne (hd_at_eq.trans hd0)
-                have hsc_e : ProgramCertificates.checkScope c.context.length node.expression = true := by
-                  unfold LocalConfinement.modCallSpec at hms
-                  cases hder : deriv with
-                  | none => rw [hder] at hms; cases hms
-                  | some drv =>
-                    rw [hder] at hms; dsimp only at hms
-                    split at hms
-                    · rename_i hdc_ops
-                      simp only [Bool.and_eq_true] at hdc_ops
-                      obtain ⟨hdc, hops⟩ := hdc_ops
-                      simp only [LocalConfinement.derivChecked, Bool.and_eq_true, beq_iff_eq] at hdc
-                      have hlen_c : (claim drv).context.length = c.context.length := by
-                        have := hdc.1.2
-                        simp only [PromiseCalls.intRefines, Bool.and_eq_true, beq_iff_eq] at this
-                        exact this.1
-                      have hsc_d := selectedOperands_checkScope (G := G) (images := images) (codes := codes)
-                        (sums := sums) (stepK := stepK) drv hops (Bool.or_eq_true_iff.mp hdc.2)
-                      rw [← hlen_c, ← hdc.1.1]; exact hsc_d
-                    · cases hms
-                have hownStep : sp.pe.own.OwnStep (CallEffects.WorldPreds.ofWorld W₀) (Target.selfCallEnv sp.receiverless L d)
-                    ε.heap hst.owned hst.owned s.h s'.h
-                    (fun P => sp.pe.ownConfined = true ∧ ∀ j, PolyCalls.isOwnCaptureSlot sp inputs.length j = true → CallEffects.NoPrivRef P (envOf L d j)) := by
-                  refine ⟨heapOk_scoped s.ok, hcs_holds.1, hmod_step, hkeep_step,
-                    fun _ h => h, fun _ => .inl, fun hd0 hm0 => False.elim (hnot_dm ⟨hd0, hm0⟩), ?_⟩
-                  intro PrivE Extra hPlt hEge _ hnl hcl1
-                  have hnr := invokeNoLeak_noPrivRef_scoped hok₀ hρ₀ he hnm hst.links hst.ownedGe
-                    (fun loc he => (hEge loc he).1) hnl.2 hsc_e hinl
-                  have hbdP : ∀ m, PrivE m ∨ hst.owned m ∨ Extra m → m < s.h.length := fun m hm => by
-                    rcases hm with hp | ho | he
-                    · exact Nat.lt_of_lt_of_le (hPlt m hp) hm₀
-                    · exact hst.ownedLt m ho
-                    · exact (hEge m he).2
-                  exact (PolyCalls.steps_anchored_of_noPrivRef (heapOk_vals s.ok) hsteps hnr hbdP hcl1).2
-                by_cases hcc_t : LocalConfinement.confinedCallNormal G images codes sums c node stepK deriv (conf.at l) = true
-                · exact hpack_add (hst.interleaved.ownStep (ownStep_of_keep_outside_priv hcf.1 hst.privSub hlen_step (hconfCallKeep hcc_t))) hsame_end
-                · exact ⟨hst.owned, fun _ h => h, hst.ownedGe,
-                    fun loc ho => Nat.lt_of_lt_of_le (hst.ownedLt loc ho) hlen_step,
-                    fun _ _ _ hfl => by
-                      simp only [Bool.or_eq_true] at hfl
-                      rcases hfl with (hp | ha) | hc
-                      · exact absurd hp hnot_pure
-                      · exact absurd ha hnot_arr
-                      · exact absurd hc hcc_t,
-                    fun hd0 hm0 => False.elim (hnot_dm ⟨hd0, hm0⟩),
-                    hst.interleaved.ownStep hownStep, hsame_end⟩
       -- Now match `node.expression` for Case 2 (`.writeAt f (.var x) (.var y)`) vs fallback
       by_cases h_is_wa : ∃ f x y, node.expression = .writeAt f (.var x) (.var y)
       · obtain ⟨f, x, y, hexpr⟩ := h_is_wa
@@ -1550,7 +1885,7 @@ theorem checkOwnStep_sound {k₀ : Nat} {G : NormalGraph ι} {images : InstanceI
                         · exact Nat.not_lt.mpr hge1 (heapOk_scoped s.ok m hlt1 u hget z hz loc2 hdm)
                         · exact hnp1 z hz loc2 hdm (.inr (.inr h3))
                   exact hpack_add (hst.interleaved.ownStep hownStep)
-                    (boundsSame_of_totalSpec hρ hroles hst.links hold hst.boundsSame hpres_2b hstep_spec)
+                    (boundsSame_of_totalSpec hρ hroles hst.links hold hst.boundsSame hpres_2b hstep_spec hkeptPub_mod)
                 | _ => simp at hRo_match
               | _ => simp at hRo_match
             -- Case 2c: write to module-confined `modOwned` object covered by `@state: any`
@@ -1624,6 +1959,7 @@ theorem checkOwnStep_sound {k₀ : Nat} {G : NormalGraph ι} {images : InstanceI
                     · exact ⟨u, by rw [hh'_eq, List.getElem?_set_ne (Ne.symm hml), hu], Change.Holds.refl _ _ _⟩
                   exact boundsSame_of_totalSpec_mod hρ hroles hst.links hold hst.boundsSame hpres_2c
                     (fun _ _ => ⟨rfl, rfl⟩) hms_holds
+                    (fun y acc m hk hrm => (hkeptPub_old y acc m hk hrm).2)
                 · let wp_loc : CallEffects.WorldPreds := ⟨fun m => isConfined W₀ m || decide (m = loc), isFieldLoc W₀⟩
                   have hms_holds : CallEffects.EffectSpec.modStateOnly.Holds wp_loc ρ s.h s'.h := by
                     refine ⟨by rw [hh'_eq, List.length_set]; exact Nat.le_refl _, fun m u hu => ?_⟩
@@ -1638,6 +1974,10 @@ theorem checkOwnStep_sound {k₀ : Nat} {G : NormalGraph ι} {images : InstanceI
                     (fun m hm => by
                       have hne : m ≠ loc := fun heq => hlt0 (heq ▸ hm)
                       exact ⟨by simp [wp_loc, hne], rfl⟩) hms_holds
+                    (fun y acc m hk hrm => by
+                      have hop := hkeptPub_old y acc m hk hrm
+                      have hne : m ≠ loc := fun heq => hlt0 (heq ▸ hop.1)
+                      simp [wp_loc, hop.2, hne])
               -- Case 2d: write to `maybeOwned` defaulted-param field covered by `sp.pe.own`
               · split at hchk
                 · rename_i h2d
@@ -1739,7 +2079,7 @@ theorem checkOwnStep_sound {k₀ : Nat} {G : NormalGraph ι} {images : InstanceI
                               rcases hco_cond with ⟨rfl, _⟩ | ⟨⟨rfl, _⟩, _⟩ <;> cases hown_ge
                             rw [hh'_eq, List.getElem?_set_ne hne]
                         exact hpack_add (hst.interleaved.ownStep hownStep)
-                          (boundsSame_of_totalSpec hρ hroles hst.links hold hst.boundsSame hpres_2d hstep_spec)
+                          (boundsSame_of_totalSpec hρ hroles hst.links hold hst.boundsSame hpres_2d hstep_spec hkeptPub_mod)
                       · -- Fresh owned branch (same as Case 2a)
                         have hloc_own : hst.owned loc := hρx_own loc (by
                           simp only [Footprints.fieldLocs, List.mem_map, List.mem_filter]
@@ -1757,7 +2097,7 @@ theorem checkOwnStep_sound {k₀ : Nat} {G : NormalGraph ι} {images : InstanceI
                             have hne : loc ≠ m := fun hml => hno (hml ▸ hloc_own)
                             rw [hh'_eq, List.getElem?_set_ne hne]
                         exact hpack_add (hst.interleaved.ownStep hownStep)
-                          (boundsSame_of_totalSpec hρ hroles hst.links hold hst.boundsSame hpres_2d hstep_spec)
+                          (boundsSame_of_totalSpec hρ hroles hst.links hold hst.boundsSame hpres_2d hstep_spec hkeptPub_mod)
                     | _ => simp at hRo_match
                   | _ => simp at hRo_match
                 · cases hchk
@@ -1788,7 +2128,8 @@ theorem checkOwnStep_sound {k₀ : Nat} {G : NormalGraph ι} {images : InstanceI
                       PolyCalls.specReadsNoHeap B_j ||
                       match PolyCalls.mapEffectSpec (PolyCalls.selfNodeSlot sp l) B_j with
                       | none => false
-                      | some B_jAt => PolyCalls.specPreservesSame ⟨[(.base (.field x f), .any)], .keep⟩ B_jAt (fun x => (conf.at l).publicSlots.contains x)) then true
+                      | some B_jAt => PolyCalls.specPreservesSame ⟨[(.base (.field x f), .any)], .keep⟩ B_jAt (fun x => (conf.at l).publicSlots.contains x)
+                          (PolyCalls.isKeptPublicReach sp l inputs.length conf.modHolders)) then true
                 else if (sp.links.at l).modOwned.contains x && sp.isBeforeCb l &&
                     (!sp.pe.ownConfined || PolyCalls.isInertTy G (c.context.getD y [])) &&
                     sp.pe.own.entries.any (fun (R, ch) => ch == .any && R == .modState) &&
@@ -1796,7 +2137,8 @@ theorem checkOwnStep_sound {k₀ : Nat} {G : NormalGraph ι} {images : InstanceI
                       PolyCalls.specReadsNoHeap B_j ||
                       match PolyCalls.mapEffectSpec (PolyCalls.selfNodeSlot sp l) B_j with
                       | none => false
-                      | some B_jAt => PolyCalls.specPreservesSame CallEffects.EffectSpec.modStateOnly B_jAt (fun x => (conf.at l).publicSlots.contains x)) then true
+                      | some B_jAt => PolyCalls.specPreservesSame CallEffects.EffectSpec.modStateOnly B_jAt (fun x => (conf.at l).publicSlots.contains x)
+                          (PolyCalls.isKeptPublicReach sp l inputs.length conf.modHolders)) then true
                 else if f != CallArguments.arraySpineField &&
                     (sp.links.at l).maybeOwned.any (fun (s, origPos) =>
                       s == x &&
@@ -1810,7 +2152,8 @@ theorem checkOwnStep_sound {k₀ : Nat} {G : NormalGraph ι} {images : InstanceI
                       PolyCalls.specReadsNoHeap B_j ||
                       match PolyCalls.mapEffectSpec (PolyCalls.selfNodeSlot sp l) B_j with
                       | none => false
-                      | some B_jAt => PolyCalls.specPreservesSame ⟨[(.base (.field x f), .any)], .keep⟩ B_jAt (fun x => (conf.at l).publicSlots.contains x)) then true
+                      | some B_jAt => PolyCalls.specPreservesSame ⟨[(.base (.field x f), .any)], .keep⟩ B_jAt (fun x => (conf.at l).publicSlots.contains x)
+                          (PolyCalls.isKeptPublicReach sp l inputs.length conf.modHolders)) then true
                 else false
               else false
             | _ =>
@@ -1832,19 +2175,25 @@ theorem checkOwnStep_sound {k₀ : Nat} {G : NormalGraph ι} {images : InstanceI
                   let entryPub := PolyCalls.isEntryPublicSlot conf.modHolders inputs.length (sp.links.at l).links
                   let maybeOwn := PolyCalls.isMaybeOwnedCovered sp l inputs.length conf.modHolders
                   let callWidened := PolyCalls.widenPublicNonKeep (conf.at l) callSpec
-                  (PolyCalls.checkOwnEmbed c.context.length (conf.at l) (sp.isBeforeCb l) callSpec ownAtNode entryPub maybeOwn ||
-                   PolyCalls.checkOwnEmbed c.context.length (conf.at l) (sp.isBeforeCb l) (PolyCalls.canonEffectSpec (sp.links.at l) callSpec) ownAtNode entryPub maybeOwn) &&
+                  (PolyCalls.checkOwnEmbed c.context.length (conf.at l) (sp.isBeforeCb l) callSpec ownAtNode entryPub maybeOwn
+                      (PolyCalls.isKeptPublicRegion sp l inputs.length conf.modHolders) ||
+                   PolyCalls.checkOwnEmbed c.context.length (conf.at l) (sp.isBeforeCb l) (PolyCalls.canonEffectSpec (sp.links.at l) callSpec) ownAtNode entryPub maybeOwn
+                      (PolyCalls.isKeptPublicRegion sp l inputs.length conf.modHolders)) &&
                   (!sp.pe.ownConfined ||
                    (PolyCalls.specOnlyPublicOrPriv (conf.at l) callSpec entryPub &&
-                     (PolyCalls.checkOwnEmbed c.context.length (conf.at l) (sp.isBeforeCb l) callWidened ownAtNode entryPub maybeOwn ||
-                      PolyCalls.checkOwnEmbed c.context.length (conf.at l) (sp.isBeforeCb l) (PolyCalls.canonEffectSpec (sp.links.at l) callWidened) ownAtNode entryPub maybeOwn)) ||
+                     (PolyCalls.checkOwnEmbed c.context.length (conf.at l) (sp.isBeforeCb l) callWidened ownAtNode entryPub maybeOwn
+                         (PolyCalls.isKeptPublicRegion sp l inputs.length conf.modHolders) ||
+                      PolyCalls.checkOwnEmbed c.context.length (conf.at l) (sp.isBeforeCb l) (PolyCalls.canonEffectSpec (sp.links.at l) callWidened) ownAtNode entryPub maybeOwn
+                         (PolyCalls.isKeptPublicRegion sp l inputs.length conf.modHolders))) ||
                    ((ownAtNode.hasModState || ownAtNode.dflt != .keep) &&
-                    PolyCalls.invokeNoLeak G c.context (sp.links.at l).links sp inputs.length node.expression)) &&
+                    (PolyCalls.invokeNoLeak G c.context (sp.links.at l).links sp inputs.length node.expression ||
+                     PolyCalls.invokeNoPrivLeak G images codes sums c node stepK deriv (sp.links.at l).links sp inputs.length))) &&
                   (sp.pe.bounds.all fun B_j =>
                     PolyCalls.specReadsNoHeap B_j ||
                     match PolyCalls.mapEffectSpec (PolyCalls.selfNodeSlot sp l) B_j with
                     | none => false
-                    | some B_jAt => PolyCalls.specPreservesSame callSpec B_jAt (fun x => (conf.at l).publicSlots.contains x))
+                    | some B_jAt => PolyCalls.specPreservesSame callSpec B_jAt (fun x => (conf.at l).publicSlots.contains x)
+                        (PolyCalls.isKeptPublicReach sp l inputs.length conf.modHolders))
                 | _, _ => false) =
             (if LocalConfinement.confinedCallNormal G images codes sums c node stepK deriv (conf.at l) &&
                 (sp.pe.bounds.all fun B_j =>
@@ -1864,19 +2213,25 @@ theorem checkOwnStep_sound {k₀ : Nat} {G : NormalGraph ι} {images : InstanceI
                  let entryPub := PolyCalls.isEntryPublicSlot conf.modHolders inputs.length (sp.links.at l).links
                  let maybeOwn := PolyCalls.isMaybeOwnedCovered sp l inputs.length conf.modHolders
                  let callWidened := PolyCalls.widenPublicNonKeep (conf.at l) callSpec
-                 (PolyCalls.checkOwnEmbed c.context.length (conf.at l) (sp.isBeforeCb l) callSpec ownAtNode entryPub maybeOwn ||
-                  PolyCalls.checkOwnEmbed c.context.length (conf.at l) (sp.isBeforeCb l) (PolyCalls.canonEffectSpec (sp.links.at l) callSpec) ownAtNode entryPub maybeOwn) &&
+                 (PolyCalls.checkOwnEmbed c.context.length (conf.at l) (sp.isBeforeCb l) callSpec ownAtNode entryPub maybeOwn
+                     (PolyCalls.isKeptPublicRegion sp l inputs.length conf.modHolders) ||
+                  PolyCalls.checkOwnEmbed c.context.length (conf.at l) (sp.isBeforeCb l) (PolyCalls.canonEffectSpec (sp.links.at l) callSpec) ownAtNode entryPub maybeOwn
+                     (PolyCalls.isKeptPublicRegion sp l inputs.length conf.modHolders)) &&
                  (!sp.pe.ownConfined ||
                   (PolyCalls.specOnlyPublicOrPriv (conf.at l) callSpec entryPub &&
-                    (PolyCalls.checkOwnEmbed c.context.length (conf.at l) (sp.isBeforeCb l) callWidened ownAtNode entryPub maybeOwn ||
-                     PolyCalls.checkOwnEmbed c.context.length (conf.at l) (sp.isBeforeCb l) (PolyCalls.canonEffectSpec (sp.links.at l) callWidened) ownAtNode entryPub maybeOwn)) ||
+                    (PolyCalls.checkOwnEmbed c.context.length (conf.at l) (sp.isBeforeCb l) callWidened ownAtNode entryPub maybeOwn
+                        (PolyCalls.isKeptPublicRegion sp l inputs.length conf.modHolders) ||
+                     PolyCalls.checkOwnEmbed c.context.length (conf.at l) (sp.isBeforeCb l) (PolyCalls.canonEffectSpec (sp.links.at l) callWidened) ownAtNode entryPub maybeOwn
+                        (PolyCalls.isKeptPublicRegion sp l inputs.length conf.modHolders))) ||
                   ((ownAtNode.hasModState || ownAtNode.dflt != .keep) &&
-                   PolyCalls.invokeNoLeak G c.context (sp.links.at l).links sp inputs.length node.expression)) &&
+                   (PolyCalls.invokeNoLeak G c.context (sp.links.at l).links sp inputs.length node.expression ||
+                    PolyCalls.invokeNoPrivLeak G images codes sums c node stepK deriv (sp.links.at l).links sp inputs.length))) &&
                  (sp.pe.bounds.all fun B_j =>
                    PolyCalls.specReadsNoHeap B_j ||
                    match PolyCalls.mapEffectSpec (PolyCalls.selfNodeSlot sp l) B_j with
                    | none => false
-                   | some B_jAt => PolyCalls.specPreservesSame callSpec B_jAt (fun x => (conf.at l).publicSlots.contains x))
+                   | some B_jAt => PolyCalls.specPreservesSame callSpec B_jAt (fun x => (conf.at l).publicSlots.contains x)
+                       (PolyCalls.isKeptPublicReach sp l inputs.length conf.modHolders))
                | _, _ => false) := by
           cases hex : node.expression with
           | writeAt f a b =>
@@ -1887,7 +2242,184 @@ theorem checkOwnStep_sound {k₀ : Nat} {G : NormalGraph ι} {images : InstanceI
               | _ => rfl
             | _ => rfl
           | _ => rfl
-        exact hfallback (hfb_eq ▸ hchk)
+        exact checkOwnStep_fallback_sound hcodes hsums hwl hok₀ hρ₀ he hkS hρ href hm₀ hroles
+          hcf hold hpubEntry hst hconfCallKeep hv hsteps hkn hnot_pure hnm hnot_arr (hfb_eq ▸ hchk)
+
+omit [DecidableEq ι] [Hashable ι] in
+/-- Masking scoped callback slots cannot add locations to `CallEffects.reachMem`. -/
+theorem reachMem_maskScoped_imp {S : List Nat} {ρ : Env} {h : Heap}
+    {x loc : Nat} {acc : List CallEffects.AccPath}
+    (hm : CallEffects.reachMem acc (ScopedCallbacks.maskScoped S ρ) h x loc = true) :
+    CallEffects.reachMem acc ρ h x loc = true := by
+  by_cases hS : S.contains x = true
+  · have hloop : ∀ oid, CallEffects.reachMem acc (fun y => if y == x then ScopedCallbacks.loopFnAt oid else ρ y) h x loc = false := by
+      intro oid
+      apply Bool.eq_false_iff.mpr
+      intro htrue
+      simp only [CallEffects.reachMem, beq_self_eq_true, ↓reduceIte, List.any_eq_true] at htrue
+      obtain ⟨e, _, u, hu, hloc⟩ := htrue
+      have hfold_nil : ∀ p : List String,
+          p.foldl (fun vs step => vs.flatMap (CallEffects.stepVal h step)) [] = [] := by
+        intro p; induction p with | nil => rfl | cons s ps ih => exact ih
+      have hstep_loop : ∀ s, CallEffects.stepVal h s (ScopedCallbacks.loopFnAt oid) = [] := by
+        intro s
+        simp [CallEffects.stepVal, ScopedCallbacks.loopFnAt, Footprints.spineCells,
+          Footprints.entriesAt, Footprints.fieldsOf, HeapKnowledge.descriptorSpine]
+      cases hp : e.path with
+      | nil =>
+        simp only [CallEffects.reachVals, hp, List.foldl_nil, List.mem_singleton] at hu
+        subst hu
+        simp [CallEffects.accEntryLocs, ScopedCallbacks.loopFnAt, Footprints.spineCells,
+          Footprints.entriesAt, Footprints.fieldsOf, HeapKnowledge.descriptorSpine] at hloc
+      | cons s ps =>
+        simp only [CallEffects.reachVals, hp, List.foldl_cons, List.flatMap_cons, List.flatMap_nil,
+          List.append_nil, hstep_loop s, hfold_nil ps, List.not_mem_nil] at hu
+    cases hv : ρ x with
+    | objAt fs cc oid =>
+      cases cc with
+      | absent =>
+        have heq : ScopedCallbacks.maskScoped S ρ x = ρ x := by
+          simp only [ScopedCallbacks.maskScoped, hS, ↓reduceIte, hv, ScopedCallbacks.maskVal]
+        simpa only [CallEffects.reachMem, heq] using hm
+      | _ =>
+        have heq : ScopedCallbacks.maskScoped S ρ x = ScopedCallbacks.loopFnAt oid := by
+          simp only [ScopedCallbacks.maskScoped, hS, ↓reduceIte, hv, ScopedCallbacks.maskVal]
+        have hfalse := hloop oid
+        simp only [CallEffects.reachMem, beq_self_eq_true, ↓reduceIte] at hfalse
+        simp only [CallEffects.reachMem, heq] at hm
+        rw [hfalse] at hm; cases hm
+    | _ =>
+      have heq : ScopedCallbacks.maskScoped S ρ x = ρ x := by
+        simp only [ScopedCallbacks.maskScoped, hS, ↓reduceIte, hv, ScopedCallbacks.maskVal]
+      simpa only [CallEffects.reachMem, heq] using hm
+  · have hsf : S.contains x = false := Bool.eq_false_iff.mpr hS
+    have heq := ScopedCallbacks.maskScoped_not_mem (ρ := ρ) hsf
+    simpa only [CallEffects.reachMem, heq] using hm
+
+omit [Hashable ι] in
+/-- Soundness of `FrameSpec.modSpec` extended with entry-public `keptReaches` at a
+`conf.modOutsideNodes` call site (even when `publicSlots` and `directPathsAt` are empty). -/
+theorem checkNode_sound_directPublic_mod_kept {k₀ : Nat} {G : NormalGraph ι} {images : InstanceImageCheck G}
+    {codes : CodeEntry ι → Bool} {sums : List (ReadSummary ι)} {claims : List (PointClaim ι)}
+    {conf : LocalConfinement.Table} {l : Nat} {node : Node} {c : PointClaim ι}
+    {stepK : HeapKnowledge.Knowledge} {deriv : Option (ProgramCertificates.Evidence ι)}
+    {extraSpec : Option CallEffects.EffectSpec} {extraConf : Bool}
+    {effect : Option (HeapExpressionRules.StepEvidence ι)}
+    {ε : HeapKnowledge.EntryState} {ρ : Env} {W₀ : WorldT k₀} {h₀ : Heap}
+    {s s' : TolerantFrames.IndexedHeap} {k : Nat} {v : Val}
+    {keptReaches : List (Nat × List CallEffects.AccPath)}
+    (hchk : LocalConfinement.checkNode G images codes sums claims conf l node c stepK deriv extraSpec extraConf effect = true)
+    (hcodes : CodesSound G codes) (hsums : SummariesSound G images sums)
+    (hok₀ : HeapOk k₀ W₀ h₀)
+    (hle : s.n ≤ k₀) (hwext : WExt (trunc s.n hle W₀) s.W)
+    (he : EnvOk G c.context ρ s.n s.W)
+    (hρ_ok : ∀ i, RefsOk s.W (ρ i))
+    (hkS : HeapKnowledge.Holds stepK ε ρ s.h)
+    (hroles : ∀ m, m < h₀.length → roleAt s.W m = roleAt W₀ m)
+    (hconf : LocalConfinement.ConfinedAt conf (fun lbl => ((claims[lbl]?).map (·.context.length)).getD 0) l ρ h₀.length s.h)
+    (hold : LocalConfinement.OldPublicAt conf l ρ W₀ h₀ s.h)
+    (hdirAt : LocalConfinement.DirectPublicAt conf l ρ W₀ h₀)
+    (hmcl : LocalConfinement.ModClosureAt conf l ρ s.W s.h)
+    (hkept : ∀ x acc loc, (x, acc) ∈ keptReaches →
+      CallEffects.reachMem acc ρ s.h x loc = true → ModuleOwnership.OldPublic W₀ h₀ loc)
+    (hval : isVal v = true)
+    (href : RefsOk s.W (instantiate 0 ρ node.expression))
+    (hsteps : Steps k s.h (instantiate 0 ρ node.expression) s'.h v) (hkn : k < s.n) :
+    ∀ sp, (l, sp) ∈ conf.modOutsideNodes →
+      (FrameSpec.modSpec sp (conf.at l).publicSlots (conf.at l).owned (conf.at l).ownedArr (conf.at l).freshFields (conf.directPathsAt l) [] [] keptReaches).SupportedIn
+        stepK ρ s.h s'.h := by
+  let pre := conf.at l
+  simp only [LocalConfinement.checkNode, Bool.and_eq_true] at hchk
+  obtain ⟨⟨⟨⟨⟨⟨_, _⟩, hmodOk⟩, ⟨⟨hpathsOk, _⟩, _⟩⟩, _⟩, _⟩, _⟩ := hchk
+  obtain ⟨Priv, hbd, _, hof, hoa, _, _⟩ := hconf
+  obtain ⟨hold_pub, hff⟩ := hold
+  intro sp hmem
+  cases k with
+  | zero =>
+    have hheq : s'.h = s.h := by generalize hh' : s'.h = h' at hsteps; cases hsteps; rfl
+    rw [hheq]
+    intro _ _ T _ _ _ loc u _ hu
+    exact ⟨u, hu, Change.Holds.refl _ _ _⟩
+  | succ k' =>
+    have hsn2 : 2 ≤ s.n := by omega
+    simp only [Bool.or_eq_true, Bool.not_eq_true', Bool.and_eq_true] at hmodOk
+    rcases hmodOk with hno | ⟨_, hall⟩
+    · have hany : conf.modOutsideNodes.any (·.1 == l) = true :=
+        List.any_eq_true.mpr ⟨(l, sp), hmem, beq_self_eq_true l⟩
+      rw [hany] at hno; cases hno
+    · have hms : LocalConfinement.modCallSpecWith G images codes sums c node stepK deriv (conf.at l) = some sp := by
+        have h1 := List.all_eq_true.mp hall (l, sp) hmem
+        simp only [Bool.or_eq_true, bne_iff_ne, beq_iff_eq] at h1
+        exact h1.resolve_left (fun h => h rfl)
+      obtain ⟨hwf, hsp⟩ := LocalConfinement.modCallSpecWith_sound hms hcodes hsums he hkS hmcl hval href hsteps hkn
+      have hdpaths_ok : ∀ x p, (x, p) ∈ conf.directPathsAt l → ∀ u,
+          HeapKnowledge.readPath s.h (ρ x) p = some u → ModuleOwnership.DirectOldPublic W₀ h₀ u := by
+        intro x p hxp u hrp
+        have hne_dp : conf.directPathsAt l ≠ [] := fun h => by rw [h] at hxp; cases hxp
+        simp only [Bool.or_eq_true, List.isEmpty_iff, Bool.and_eq_true, List.all_eq_true] at hpathsOk
+        rcases hpathsOk with hemp | ⟨_, hallp⟩
+        · exact absurd hemp hne_dp
+        · have h1 := hallp (x, p) hxp
+          simp only [decide_eq_true_eq, List.contains_iff_mem] at h1
+          obtain ⟨⟨⟨_, hxdir⟩, hplen⟩, hst⟩ := h1
+          have hne_dir : (conf.at l).directPublic ≠ [] := fun h => by rw [h] at hxdir; cases hxdir
+          obtain ⟨hcl₀, hdir⟩ := hdirAt hne_dir
+          exact LocalConfinement.stablePath_directOldPublic hok₀ hle hwext he hcl₀ (hdir x hxdir) hplen (.inr hsn2) hst hrp
+      intro q hq T hT
+      exact Confinement.specKeepsFootprint_supported_gen_kept hwf hT hsp hkS s.ok hρ_ok (CallEffects.WorldPreds.fieldOk_ofWorld s.W)
+        (fun x r loc hpx hr _ hm => by
+          have hx : x ∈ pre.publicSlots := List.contains_iff_mem.mp hpx
+          have hne_p : pre.publicSlots ≠ [] := fun h => by rw [h] at hx; cases hx
+          obtain ⟨hcl, hpub⟩ := hold_pub hne_p
+          exact ModuleOwnership.oldPublic_not_isConfined hroles
+            (ModuleOwnership.oldPublic_region_mem hcl (hpub x hx) r hr hm))
+        (fun x acc loc hpx _ hm => by
+          have hx : x ∈ pre.publicSlots := List.contains_iff_mem.mp hpx
+          have hne_p : pre.publicSlots ≠ [] := fun h => by rw [h] at hx; cases hx
+          obtain ⟨hcl, hpub⟩ := hold_pub hne_p
+          exact ModuleOwnership.oldPublic_not_isConfined hroles
+            (ModuleOwnership.oldPublic_reachMem hcl (hpub x hx) hm))
+        (fun x r r' loc hpx hr hlr _ hm => by
+          have hx : x ∈ pre.publicSlots := List.contains_iff_mem.mp hpx
+          have hne_p : pre.publicSlots ≠ [] := fun h => by rw [h] at hx; cases hx
+          obtain ⟨hcl, hpub⟩ := hold_pub hne_p
+          have hlt0 := (ModuleOwnership.oldPublic_region_mem hcl (hpub x hx) r hr hm).1
+          cases hrm' : r'.mem ρ s.h loc with
+          | false => rfl
+          | true =>
+            have hge := LocalConfinement.localRegion_mem_ge (fun l' hp => (hbd l' hp).1) hof hoa hff hlr hrm'
+            exact absurd hlt0 (Nat.not_lt.mpr hge))
+        (fun x acc r' loc hpx hlr _ hm => by
+          have hx : x ∈ pre.publicSlots := List.contains_iff_mem.mp hpx
+          have hne_p : pre.publicSlots ≠ [] := fun h => by rw [h] at hx; cases hx
+          obtain ⟨hcl, hpub⟩ := hold_pub hne_p
+          have hlt0 := (ModuleOwnership.oldPublic_reachMem hcl (hpub x hx) hm).1
+          cases hrm' : r'.mem ρ s.h loc with
+          | false => rfl
+          | true =>
+            have hge := LocalConfinement.localRegion_mem_ge (fun l' hp => (hbd l' hp).1) hof hoa hff hlr hrm'
+            exact absurd hlt0 (Nat.not_lt.mpr hge))
+        hq
+        (fun r loc hdr _ hm =>
+          ModuleOwnership.oldPublic_not_isConfined hroles (LocalConfinement.oldPublic_of_directPublicRegion hdpaths_ok hdr hm))
+        (fun r r' loc hdr hlr _ hm => by
+          have hlt0 := (LocalConfinement.oldPublic_of_directPublicRegion hdpaths_ok hdr hm).1
+          cases hrm' : r'.mem ρ s.h loc with
+          | false => rfl
+          | true =>
+            have hge := LocalConfinement.localRegion_mem_ge (fun l' hp => (hbd l' hp).1) hof hoa hff hlr hrm'
+            exact absurd hlt0 (Nat.not_lt.mpr hge))
+        (fun _ _ _ h => by simp at h)
+        (fun r _ h => by cases r with | spine _ p => cases p <;> simp [publicSpinesRegion] at h | path _ p _ => cases p <;> simp [publicSpinesRegion] at h | _ => simp [publicSpinesRegion] at h)
+        (fun x acc loc hxk _ hm =>
+          ModuleOwnership.oldPublic_not_isConfined hroles (hkept x acc loc hxk hm))
+        (fun x acc r' loc hxk hlr _ hm => by
+          have hlt0 := (hkept x acc loc hxk hm).1
+          cases hrm' : r'.mem ρ s.h loc with
+          | false => rfl
+          | true =>
+            have hge := LocalConfinement.localRegion_mem_ge (fun l' hp => (hbd l' hp).1) hof hoa hff hlr hrm'
+            exact absurd hlt0 (Nat.not_lt.mpr hge))
 
 end SelfPolySteps
 

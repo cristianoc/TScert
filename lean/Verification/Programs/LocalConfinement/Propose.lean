@@ -67,7 +67,7 @@ def mapOutFast (post : NodeConf) (srcWidth : Nat) (srcIdx : Array Nat) : NodeCon
   let sz := srcWidth + 1
   if post.owned.isEmpty && post.ownedArr.isEmpty && post.ownedSpines.isEmpty && post.holders.isEmpty &&
       post.publicSlots.isEmpty && post.freshFields.isEmpty && post.directPublic.isEmpty && post.noConfined.isEmpty &&
-      post.modConfined.isEmpty && post.publicCells.isEmpty && post.modCells.isEmpty && post.modClosure.isEmpty &&
+      post.modConfined.isEmpty && post.modCells.isEmpty && post.modClosure.isEmpty &&
       post.publicSpines.isEmpty then
     if srcIdx.all (· < sz) then return {}
   let mut bits : Array UInt16 := Array.replicate sz 0
@@ -80,10 +80,9 @@ def mapOutFast (post : NodeConf) (srcWidth : Nat) (srcIdx : Array Nat) : NodeCon
   if !post.directPublic.isEmpty then bits := markBits bits post.directPublic 64
   if !post.noConfined.isEmpty then bits := markBits bits post.noConfined 128
   if !post.modConfined.isEmpty then bits := markBits bits post.modConfined 256
-  if !post.publicCells.isEmpty then bits := markBits bits post.publicCells 512
-  if !post.modCells.isEmpty then bits := markBits bits post.modCells 1024
-  if !post.modClosure.isEmpty then bits := markBits bits post.modClosure 2048
-  if !post.publicSpines.isEmpty then bits := markBits bits post.publicSpines 4096
+  if !post.modCells.isEmpty then bits := markBits bits post.modCells 512
+  if !post.modClosure.isEmpty then bits := markBits bits post.modClosure 1024
+  if !post.publicSpines.isEmpty then bits := markBits bits post.publicSpines 2048
   let mut owned : List Nat := []
   let mut ownedArr : List Nat := []
   let mut ownedSpines : List Nat := []
@@ -93,7 +92,6 @@ def mapOutFast (post : NodeConf) (srcWidth : Nat) (srcIdx : Array Nat) : NodeCon
   let mut directPublic : List Nat := []
   let mut noConfined : List Nat := []
   let mut modConfined : List Nat := []
-  let mut publicCells : List Nat := []
   let mut modCells : List Nat := []
   let mut modClosure : List Nat := []
   let mut publicSpines : List Nat := []
@@ -111,11 +109,10 @@ def mapOutFast (post : NodeConf) (srcWidth : Nat) (srcIdx : Array Nat) : NodeCon
       if (b &&& 64) != 0 then directPublic := j :: directPublic
       if (b &&& 128) != 0 then noConfined := j :: noConfined
       if (b &&& 256) != 0 then modConfined := j :: modConfined
-      if (b &&& 512) != 0 then publicCells := j :: publicCells
-      if (b &&& 1024) != 0 then modCells := j :: modCells
-      if (b &&& 2048) != 0 then modClosure := j :: modClosure
-      if (b &&& 4096) != 0 then publicSpines := j :: publicSpines
-  return NodeConf.mk owned ownedArr ownedSpines holders publicSlots freshFields directPublic noConfined modConfined publicCells modCells modClosure publicSpines
+      if (b &&& 512) != 0 then modCells := j :: modCells
+      if (b &&& 1024) != 0 then modClosure := j :: modClosure
+      if (b &&& 2048) != 0 then publicSpines := j :: publicSpines
+  return NodeConf.mk owned ownedArr ownedSpines holders publicSlots freshFields directPublic noConfined modConfined modCells modClosure publicSpines
 
 /-- Specialized 4-field `mapOutFast` for `privOnly = true` sweeps. -/
 def mapOutPrivFast (post : NodeConf) (srcWidth : Nat) (srcIdx : Array Nat) : NodeConf := Id.run do
@@ -171,7 +168,6 @@ def mergeConf (a b : NodeConf) : NodeConf :=
     directPublic := listInter a.directPublic b.directPublic
     noConfined := listInter a.noConfined b.noConfined
     modConfined := listInter a.modConfined b.modConfined
-    publicCells := listInter a.publicCells b.publicCells
     modCells := listInter a.modCells b.modCells
     modClosure := listInter a.modClosure b.modClosure
     publicSpines := listInter a.publicSpines b.publicSpines }
@@ -348,9 +344,8 @@ structure ProposeNodeMeta where
   callPublicResult : Bool := false
   callKeepsClosed : Bool := false
   boundedWriteVal : Option Nat := none
-  callPlainNewPush : Bool := false
-  callKeepsPublicSpines : Bool := false
   enablePubSpines : Bool := false
+  callNoPrivLeak : Bool := false
   deriving Inhabited
 
 /-- Collect every slot index that `plainAllocInNc`, `.writeAt`, `boundedWriteVal`,
@@ -363,7 +358,7 @@ def ncUsedFlatSlots (width d : Nat) : Tm → List Nat
   | .var i => if i < d then [] else if i - d < width then [i - d] else []
   | .readAt _ a => ncUsedValSlots width d a
   | .makeAt .absent _ args | .arrLit args => args.flatMap (ncUsedValSlots width d)
-  | .setElem a b c => ncUsedFlatSlots width d a ++ ncUsedValSlots width d b ++ ncUsedValSlots width d c
+  | .setElem a b c => ncUsedFlatSlots width d a ++ ncUsedFlatSlots width d b ++ ncUsedFlatSlots width d c
   | .writeAt _ _ b => ncUsedFlatSlots width d b
   | _ => []
 
@@ -407,7 +402,7 @@ def buildProposeNodeMeta (G : NormalGraph ι) (node : Node) (c : PointClaim ι)
     if eff.spec.isNone then some (PromiseCalls.callerFrame eff node.expression) else none
   let callSpecs := effs.filterMap fun eff => PromiseCalls.callerSpec eff node.expression
   let isPlainAlloc := enableNoConfined && isPlainAllocHead node.expression
-  let boundedWriteVal := if enableNoConfined || enableDirectPublic then
+  let boundedWriteVal := if enableNoConfined then
       match IndexWrites.boundedSlots node.expression with
       | some (a, i, v) => if a < width && i < width && v < width then some v else none
       | none => none
@@ -435,20 +430,14 @@ def buildProposeNodeMeta (G : NormalGraph ι) (node : Node) (c : PointClaim ι)
   let callKeepsClosed := enableNoConfined &&
     (likelySpec.any (specKeepsClosedPublic G c.context []) ||
      callNoSpecFrames.any fun fr => specKeepsClosedPublic G c.context [] (CallEffects.EffectSpec.ofFootprint fr))
-  let callPlainNewPush := enableDirectPublic && !effs.isEmpty &&
-    (match node.expression with | .invoke .. | .construct .. => true | _ => false) &&
-    effs.all fun eff => eff.plainNewPush && eff.promise.isNone &&
-      frameSpinesExtendOnly (PromiseCalls.callerFrame eff node.expression)
-  let callKeepsPublicSpines := enableDirectPublic && !effs.isEmpty &&
-    effs.all fun eff =>
-      match PromiseCalls.callerSpec eff node.expression with
-      | some sp => specKeepsPublicSpines sp
-      | none => specKeepsPublicSpines (CallEffects.EffectSpec.ofFootprint (PromiseCalls.callerFrame eff node.expression))
+  let callNoPrivLeak := match node.expression with
+    | .invoke (.var f) _ _ => f < width && effs.any (·.preservesClosedOut)
+    | _ => false
   { width, inspect, isInert, writeRhsInert, readStableFrom, isFreshArr,
     likelySpec, likelySpecFrame, retAliasSlot, callFrames, callNoSpecFrames, callSpecs,
     exits := normalExits node, inertSlots, isPlainAlloc, callPreservesCp, callPreservesCpHeap,
-    callPublicResult, callKeepsClosed, boundedWriteVal, callPlainNewPush, callKeepsPublicSpines,
-    enablePubSpines := enableDirectPublic }
+    callPublicResult, callKeepsClosed, boundedWriteVal,
+    enablePubSpines := enableDirectPublic, callNoPrivLeak }
 
 /-- Untrusted per-node post-state mirror of `nodePostN` using precomputed `ProposeNodeMeta`.
 When `privOnly = true`, computes only the four private-confinement fields (`owned`,
@@ -465,6 +454,9 @@ def proposePostNMeta (node : Node) (m : ProposeNodeMeta)
     m.callFrames.any (frameConfined pre.owned pre.ownedArr) ||
     m.callSpecs.any (specConfined pre.owned pre.ownedArr) ||
     (extraConf && extraSpec.any (specConfined pre.owned pre.ownedArr))
+  let isNplCall := m.callNoPrivLeak && match node.expression with
+    | .invoke (.var f) _ _ => !pre.holders.contains f
+    | _ => false
   let isFreshArr := m.isFreshArr
   let sh := if pre.owned.isEmpty && pre.ownedArr.isEmpty && pre.ownedSpines.isEmpty && pre.holders.isEmpty then {} else pre.shift
   let unreach := freeSlotsNotIn width 0 pre.holders node.expression
@@ -519,6 +511,8 @@ def proposePostNMeta (node : Node) (m : ProposeNodeMeta)
       | _ =>
           if !flatPriv && isConfCall then
             (if isInert then sh else { sh with holders := 0 :: sh.holders }, false)
+          else if !flatPriv && isNplCall then
+            (if isInert then { sh with ownedArr := [] } else { sh with ownedArr := [], holders := 0 :: sh.holders }, false)
           else ({}, !(pre.owned.isEmpty && pre.ownedArr.isEmpty && pre.ownedSpines.isEmpty))
   if privOnly then
     (base, esc)
@@ -580,25 +574,6 @@ def proposePostNMeta (node : Node) (m : ProposeNodeMeta)
             | none => false
           if isInert || aliasOk || m.callPublicResult then 0 :: shNc else shNc
         else []
-    let pcPost :=
-      if pre.publicCells.isEmpty then
-        if m.callPublicResult || isFreshPlainArrLit width node.expression then [0] else []
-      else
-        let shPc := pre.publicCells.map (· + 1)
-        if m.inspect then
-          if isNullishTerm node.expression || isFreshPlainArrLit width node.expression then 0 :: shPc
-          else match node.expression with
-          | .var i => if i < width && pre.publicCells.contains i then 0 :: shPc else shPc
-          | _ => shPc
-        else if publicCellsWriteField width node.expression then
-          shPc
-        else if m.boundedWriteVal.isSome then
-          shPc
-        else if m.callPlainNewPush || isModClos || m.callKeepsPublicSpines then
-          if m.callPublicResult then 0 :: shPc else shPc
-        else if m.callPublicResult then
-          [0]
-        else []
     let psPost :=
       if !m.enablePubSpines then []
       else
@@ -608,7 +583,7 @@ def proposePostNMeta (node : Node) (m : ProposeNodeMeta)
             | .var i => i < width && pre.publicSpines.contains i
             | _ => false))
         if add0 then 0 :: shPs else shPs
-    ({ base with publicSlots := pub, freshFields := freshFieldsPostN width node.expression pre, directPublic := dpub, noConfined := ncPost, modConfined := modConfinedPostN width node.expression pre, publicCells := pcPost, modCells := modCellsPostN width node.expression pre, modClosure := modClosurePostN width node.expression pre, publicSpines := psPost }, esc)
+    ({ base with publicSlots := pub, freshFields := freshFieldsPostN width node.expression pre, directPublic := dpub, noConfined := ncPost, modConfined := modConfinedPostN width node.expression pre, modCells := modCellsPostN width node.expression pre, modClosure := modClosurePostN width node.expression pre, publicSpines := psPost }, esc)
 
 /-- Run one fixed-point pass for a chosen `allocPriv` set using precomputed
 `metas`; returns the converged node table and whether any non-empty confined
@@ -664,7 +639,8 @@ def runFixedPointMeta (nodes : Array Node) (metas : Array ProposeNodeMeta)
     (flatPriv : Bool := false)
     (startModClosure : List Nat := [])
     (privOnly : Bool := false)
-    (rpoOrder : Option (Array Nat) := none) : Array NodeConf × Bool := Id.run do
+    (rpoOrder : Option (Array Nat) := none)
+    (startHolders : List Nat := []) : Array NodeConf × Bool := Id.run do
   let n := nodes.size
   let order : Array Nat := match rpoOrder with
     | some o => o
@@ -680,12 +656,13 @@ def runFixedPointMeta (nodes : Array Node) (metas : Array ProposeNodeMeta)
   if start < n then
     reached := reached.set! start true
     dirty := dirty.set! start true
-    tbl := tbl.set! start (if privOnly then {} else {
+    let sh := sortDedup startHolders
+    tbl := tbl.set! start (if privOnly then { holders := sh } else {
+      holders := sh
       publicSlots := sortDedup startPublic
       directPublic := sortDedup startDirectPublic
       noConfined := sortDedup startNoConfined
       modConfined := sortDedup startModConfined
-      publicCells := sortDedup startPublicCells
       modCells := sortDedup startModCells
       modClosure := sortDedup startModClosure
       publicSpines := sortDedup startPublicCells })
@@ -702,7 +679,7 @@ def runFixedPointMeta (nodes : Array Node) (metas : Array ProposeNodeMeta)
       for (dst, srcIdx) in edgeSrcs.getD l #[] do
         let out0 := if privOnly then mapOutPrivFast postN m.width srcIdx else mapOutFast postN m.width srcIdx
         let out ←
-          if privOnly || (out0.publicCells.isEmpty && out0.publicSpines.isEmpty) then pure out0
+          if privOnly || out0.publicSpines.isEmpty then pure out0
           else match nonViewAt with
             | none => pure out0
             | some f => do
@@ -713,7 +690,6 @@ def runFixedPointMeta (nodes : Array Node) (metas : Array ProposeNodeMeta)
                   nvCache := nvCache.set! dst (some arr)
                   pure arr
               pure { out0 with
-                publicCells := out0.publicCells.filter fun j => nv.getD j false
                 publicSpines := out0.publicSpines.filter fun j => nv.getD j false }
         if !reached[dst]! then
           reached := reached.set! dst true
@@ -768,16 +744,19 @@ def propose (G : NormalGraph ι) (P : Program) (claims : List (PointClaim ι)) (
     (preservesPublicParams : Option (Nat × Bool) := none)
     (modConfinedEntry : List Nat := []) (escapedBase : Bool := false)
     (skipAllocs : Bool := false)
-    (modCellsEntry : List Nat := []) (modClosureEntry : List Nat := []) : Table := Id.run do
+    (modCellsEntry : List Nat := []) (modClosureEntry : List Nat := [])
+    (noPrivLeakParams : Option Nat := none) : Table := Id.run do
   let nodes := P.toArray
   let cls := claims.toArray
   let n := nodes.size
   let forceNc := preservesPublicParams.isSome
+  let forceNpl := noPrivLeakParams.isSome
   let useNc := (enableNoConfined && publicEntry.isSome) || forceNc
   let hasCall := P.any fun node => match node.expression with
     | .invoke .. | .construct .. => true
     | _ => false
-  if !hasCall && !forcePublic && !forceNc then return ⟨#[], [], [], [], none, [], [], none, [], [], [], [], [], false⟩
+  if !hasCall && !forcePublic && !forceNc && !forceNpl then
+    return ⟨#[], [], [], [], none, [], [], none, [], [], [], [], [], false, none⟩
   let metas : Array ProposeNodeMeta := (List.range n).toArray.map fun l =>
     match nodes[l]?, cls[l]? with
     | some node, some c => buildProposeNodeMeta G node c enableDirectPublic useNc
@@ -804,10 +783,17 @@ def propose (G : NormalGraph ι) (P : Program) (claims : List (PointClaim ι)) (
           allocs := allocs ++ [l]
       else if (metas.getD l {}).isFreshArr then
         allocs := allocs ++ [l]
-  if allocs.isEmpty && !hasModCall && !forcePublic && !forceNc then return ⟨#[], [], [], [], none, [], [], none, [], [], [], [], [], false⟩
+  if allocs.isEmpty && !hasModCall && !forcePublic && !forceNc && !forceNpl then
+    return ⟨#[], [], [], [], none, [], [], none, [], [], [], [], [], false, none⟩
   let edgeSrcs := buildEdgeSrcs metas
   let withNulls := fun (cs : List Nat) => if cs.isEmpty then [] else cs ++ nullNodes
   let startWidth := ((cls[start]?).map (·.context.length)).getD 0
+  let startHolders : List Nat :=
+    match noPrivLeakParams with
+    | some nArgs =>
+        let startCtx := ((cls[start]?).map (·.context)).getD []
+        (List.range (min nArgs startWidth)).filter fun i => !inertTy G (startCtx.getD i [])
+    | none => []
   let startPub : List Nat :=
     if hasModCall then
       match publicEntry with
@@ -847,7 +833,10 @@ def propose (G : NormalGraph ι) (P : Program) (claims : List (PointClaim ι)) (
             fr := fr + 1
           else if m.callFrames.any (frameConfined nc.owned nc.ownedArr) ||
               m.callSpecs.any (specConfined nc.owned nc.ownedArr) ||
-              isConfArrElemWrite m.width nc node.expression then
+              isConfArrElemWrite m.width nc node.expression ||
+              (m.callNoPrivLeak && match node.expression with
+                | .invoke (.var f) _ _ => !nc.holders.contains f
+                | _ => false) then
             out := out + 1
     return (fr, out)
   let collect := fun (t : Array NodeConf) => Id.run do
@@ -871,7 +860,7 @@ def propose (G : NormalGraph ι) (P : Program) (claims : List (PointClaim ι)) (
               isConfArrElemWrite width nc node.expression then
             out := out ++ [(l, width)]
         if hasModCall && (!nc.publicSlots.isEmpty || (enableDirectPublic && !nc.directPublic.isEmpty) ||
-            (enableDirectPublic && (!nc.publicCells.isEmpty || !nc.publicSpines.isEmpty)) ||
+            (enableDirectPublic && !nc.publicSpines.isEmpty) ||
             (useNc && !nc.noConfined.isEmpty)) then
           let isModClos := isModClosureCallTerm width nc.modClosure node.expression
           let spOpt := if isModClos then some modClosureSpec else
@@ -895,7 +884,7 @@ def propose (G : NormalGraph ι) (P : Program) (claims : List (PointClaim ι)) (
     return (fr, out, modOut, modOutPaths, callFramesOut)
   let rpo := computeRpo nodes edgeSrcs start
   let runPriv := fun (allocList : List Nat) (flat : Bool) =>
-    runFixedPointMeta nodes metas edgeSrcs start allocList [] extraCallSpec extraConf [] [] false [] [] none [] flat [] true (some rpo)
+    runFixedPointMeta nodes metas edgeSrcs start allocList [] extraCallSpec extraConf [] [] false [] [] none [] flat [] true (some rpo) startHolders
   let mut chosen := allocs
   let mut useFlat := false
   if !allocs.isEmpty then
@@ -956,7 +945,7 @@ def propose (G : NormalGraph ι) (P : Program) (claims : List (PointClaim ι)) (
       chosen := []
       let (tBase, _) := runPriv [] false
       privTbl := tBase
-    if esc0 && !skipAllocs then
+    if esc0 && !skipAllocs && !forceNpl then
       let cellAllocs := allocs.filter fun l =>
         match nodes[l]? with
         | some nd => match nd.expression with
@@ -973,14 +962,14 @@ def propose (G : NormalGraph ι) (P : Program) (claims : List (PointClaim ι)) (
               chosen := cellAllocs
               useFlat := true
   let finalAllocs := if useFlat then chosen else withNulls chosen
-  let (tbl, _) := runFixedPointMeta nodes metas edgeSrcs start finalAllocs startPub extraCallSpec extraConf startDirPub startNc forceNc startMc startPubCells nonViewOpt startMCells useFlat startMClos false
+  let (tbl, _) := runFixedPointMeta nodes metas edgeSrcs start finalAllocs startPub extraCallSpec extraConf startDirPub startNc forceNc startMc startPubCells nonViewOpt startMCells useFlat startMClos false (some rpo) startHolders
   let (framed, outside, modOutside, modOutsidePaths, callFrameNodesOut) := collect tbl
-  if framed.isEmpty && outside.isEmpty && modOutside.isEmpty && !forcePublic && !forceNc then
-    return ⟨#[], [], [], [], none, [], [], none, [], [], [], [], [], false⟩
+  if framed.isEmpty && outside.isEmpty && modOutside.isEmpty && !forcePublic && !forceNc && !forceNpl then
+    return ⟨#[], [], [], [], none, [], [], none, [], [], [], [], [], false, none⟩
   let mhOpt := if modOutside.isEmpty && !forcePublic && !forceNc then none else publicEntry
   let keepMc := forceNc || !(mhOpt.isNone && !forcePublic)
   let throwOnlyList : List Nat :=
-    if !forceNc then []
+    if !forceNc && !forceNpl then []
     else Id.run do
       let mut preds : Array (List Nat) := Array.replicate n []
       let mut canRet : Array Bool := Array.replicate n false
@@ -1017,13 +1006,13 @@ def propose (G : NormalGraph ι) (P : Program) (claims : List (PointClaim ι)) (
   let tblFinal :=
     let base :=
       if mhOpt.isNone && !forcePublic then
-        tbl.map (fun nc => { nc with publicSlots := [], freshFields := [], directPublic := [], publicCells := [], publicSpines := [], noConfined := if forceNc then nc.noConfined else [], modConfined := if keepMc then nc.modConfined else [], modClosure := if keepMc then nc.modClosure else [] })
+        tbl.map (fun nc => { nc with publicSlots := [], freshFields := [], directPublic := [], publicSpines := [], noConfined := if forceNc then nc.noConfined else [], modConfined := if keepMc then nc.modConfined else [], modClosure := if keepMc then nc.modClosure else [] })
       else tbl
     if throwOnlyList.isEmpty then base
     else base.mapIdx fun l nc => if throwMask.getD l false then { nc with noConfined := [] } else nc
   let pathsFinal := if mhOpt.isNone && !forcePublic then [] else modOutsidePaths
   let cfFinal := if mhOpt.isNone && !forcePublic then [] else callFrameNodesOut
-  return ⟨tblFinal, framed, if useFlat then chosen else withNulls chosen, outside, mhOpt, modOutside, pathsFinal, preservesPublicParams, if keepMc then startMc else [], throwOnlyList, cfFinal, if keepMc && forceNc && !startMc.isEmpty then startMCells else [], if keepMc then startMClos else [], useFlat⟩
+  return ⟨tblFinal, framed, if useFlat then chosen else withNulls chosen, outside, mhOpt, modOutside, pathsFinal, preservesPublicParams, if keepMc then startMc else [], throwOnlyList, cfFinal, if keepMc && forceNc && !startMc.isEmpty then startMCells else [], if keepMc then startMClos else [], useFlat, noPrivLeakParams⟩
 
 /-- Compute nodes that can reach `.ret` and collect the reachable `canRet`
 nodes from `start` via `normalExits`, returning `none` if any reachable `canRet`
@@ -1195,6 +1184,44 @@ def proposePreservesPublicPair (G : NormalGraph ι) (P : Program) (claims : List
       else if !onlyPph && ok np true pubForNc then (true, false)
       else if ok 0 false publicEntry then (false, true)
       else (false, false)
+
+/-- Fast untrusted check whether every reachable `canRet` node of
+`(P, claims, start)` passes the callee-side `noPrivLeak` check for `nArgs`
+entry parameter slots (non-inert slots `< nArgs` seeded into `holders`). -/
+def proposeNoPrivLeakOk (G : NormalGraph ι) (P : Program) (claims : List (PointClaim ι))
+    (start nArgs : Nat) : Bool := Id.run do
+  let nodes := P.toArray
+  let cls := claims.toArray
+  let n := nodes.size
+  if start >= n then return false
+  let startWidth := ((cls[start]?).map (·.context.length)).getD 0
+  if nArgs > startWidth then return false
+  let some reach := preservesPublicReach G nodes cls start false | return false
+  let metas : Array ProposeNodeMeta := (List.range n).toArray.map fun l =>
+    match nodes[l]?, cls[l]? with
+    | some node, some c => buildProposeNodeMeta G node c false false
+    | _, _ => {}
+  let edgeSrcs := buildEdgeSrcs metas
+  let startCtx := ((cls[start]?).map (·.context)).getD []
+  let startHolders := (List.range nArgs).filter fun i => !inertTy G (startCtx.getD i [])
+  let (tbl, _) := runFixedPointMeta nodes metas edgeSrcs start [] [] (fun _ => none) false [] [] false [] [] none [] false [] true none startHolders
+  for l in reach do
+    let some node := nodes[l]? | continue
+    let m := metas.getD l {}
+    let pre := tbl.getD l {}
+    let isNplCall := m.callNoPrivLeak && match node.expression with
+      | .invoke (.var f) _ _ => !pre.holders.contains f
+      | _ => false
+    let stepOk :=
+      freeSlotsNotIn m.width 0 pre.holders node.expression ||
+      (noAllocInspect node.expression && checkScope m.width node.expression) ||
+      (match node.expression with
+       | .writeAt f (.var x) (.var y) =>
+           f != arraySpineKey && x < m.width && y < m.width && !pre.holders.contains y
+       | _ => false) ||
+      isNplCall
+    if !stepOk then return false
+  return true
 
 end Propose
 

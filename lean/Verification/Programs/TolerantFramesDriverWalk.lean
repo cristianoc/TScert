@@ -242,7 +242,27 @@ theorem startNoConfined_of_accepts_any {G : NormalGraph ι} {I : InstanceImageCh
   dsimp only at hconf_out
   have hcond := (outcome_after_if hconf_out).1
   simp only [Bool.and_eq_true] at hcond
-  exact hcond.2
+  exact hcond.2.1
+
+/-- **An accepted call with a confinement table** passed
+`SinglePass.checkStartNoPrivLeak` on its start node. -/
+theorem startNoPrivLeak_of_accepts_any {G : NormalGraph ι} {I : InstanceImageCheck G} {c : Target.RunCall G I}
+    {after : Answered G} {conf : LocalConfinement.Table}
+    (h : c.AcceptsWalk after) (hc : c.confinement = some conf)
+    {σ reach} (hw : RunCall.walk c = .ok (σ, reach)) :
+    SinglePass.checkStartNoPrivLeak G c.inputs c.start conf = true := by
+  obtain ⟨counts, trace, h⟩ := h
+  unfold Target.RunCall.result SinglePass.run at h
+  unfold RunCall.walk at hw
+  rw [hw, hc] at h
+  have ho0 := (Prod.mk.inj h).1
+  have ha : σ.answers = after := (Prod.mk.inj (Prod.mk.inj (Prod.mk.inj h).2).2).1
+  subst ha
+  have hconf_out := (outcome_after_effectSpec (outcome_after_poly ho0).1).1
+  dsimp only at hconf_out
+  have hcond := (outcome_after_if hconf_out).1
+  simp only [Bool.and_eq_true] at hcond
+  exact hcond.2.2
 
 /-- **An accepted non-polymorphic call with a confinement table** passed
 `SinglePass.checkStartDirectPublic` on its start node. -/
@@ -270,8 +290,7 @@ theorem effectSpec_of_accepts {G : NormalGraph ι} {I : InstanceImageCheck G} {c
         | none => fun _ => [])
       (if c.poly.isSome then [] else c.freshCodes)
       (!c.poly.isSome)
-      (if c.poly.isSome then [] else c.inputs)
-      (if c.poly.isSome then fun _ => [] else SinglePass.specConfOwnedArr c.confinement) = true := by
+      (if c.poly.isSome then [] else c.inputs) = true := by
   obtain ⟨counts, trace, h⟩ := h
   unfold Target.RunCall.result SinglePass.run at h
   unfold RunCall.walk at hw

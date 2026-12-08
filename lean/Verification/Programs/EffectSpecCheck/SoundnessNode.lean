@@ -602,11 +602,11 @@ private theorem stepCheck_freshClosures_ok {G : NormalGraph ι} {images : Instan
     {node : Node} {c : PointClaim ι} {stepK : HeapKnowledge.Knowledge}
     {deriv : Option (ProgramCertificates.Evidence ι)}
     {pub : Option (List Nat)} {inWidth : Nat}
-    {ce : ConfinedEntry} {owned : List Nat} {freshCodes : List (CodeEntry ι)} {inTys : List (Ty ι)} {ownedArr : List Nat}
+    {ce : ConfinedEntry} {owned : List Nat} {freshCodes : List (CodeEntry ι)} {inTys : List (Ty ι)} {usePlainFresh : Bool}
     {post : SpecNode}
     {n₀ : Nat} {W₀ : WorldT n₀} {ε : HeapKnowledge.EntryState}
     {ρ : Env} {s : TolerantFrames.IndexedHeap} {h' : Heap} {v : Val} {k : Nat}
-    (hsc : stepCheck G images codes sums spec needExc c node stepK deriv (tbl.at l) pub inWidth ce owned freshCodes inTys ownedArr = some post)
+    (hsc : stepCheck G images codes sums spec needExc c node stepK deriv (tbl.at l) pub inWidth ce owned freshCodes inTys usePlainFresh = some post)
     (hcodes : CodesSound G codes) (hsums : SummariesSound G images sums)
     (he₀ : freshCodes ≠ [] → EnvOk G inTys ε.env n₀ W₀)
     (he : EnvOk G c.context ρ s.n s.W)
@@ -806,7 +806,7 @@ private theorem stepCheck_freshClosures_ok {G : NormalGraph ι} {images : Instan
                             | none => exact hfc_sh
                             | some r =>
                               simp only [Bool.and_eq_true] at hdc_ops
-                              have hsp_call := call_deriv_safePost hdc_ops.1 hdc_ops.2 heff hcodes hsums he hkS href
+                              have hsp_call := call_deriv_safePost hdc_ops.1.1 hdc_ops.1.2 heff hcodes hsums he hkS href
                               have hcp := GraphCode.returnsPost_of_safePost hsp_call k h' v hkn hsteps hval
                               have hvr : v = ρ r := by
                                 have h1' := CallEffects.Effect.callPost_returnsReceiver hrr hcp
@@ -1509,10 +1509,10 @@ theorem checkNode_sound_normal_full_gen {G : NormalGraph ι} {images : InstanceI
     {deriv : Option (ProgramCertificates.Evidence ι)}
     {pub : Option (List Nat)} {inWidth : Nat}
     {ce : ConfinedEntry} {owned : List Nat}
-    {freshCodes : List (CodeEntry ι)} {useThrowOnly : Bool} {inTys : List (Ty ι)} {ownedArr : List Nat}
+    {freshCodes : List (CodeEntry ι)} {useThrowOnly : Bool} {inTys : List (Ty ι)}
     {n₀ : Nat} {W₀ : WorldT n₀} {ε : HeapKnowledge.EntryState}
     {ρ ρm : Env} {s : TolerantFrames.IndexedHeap} {h' : Heap} {v : Val} {k : Nat}
-    (hchk : checkNode G images codes sums spec onThrow freshRegion tbl l node c stepK deriv (fun _ => false) none pub inWidth ce owned freshCodes useThrowOnly inTys ownedArr freshObj freshArrFields = true)
+    (hchk : checkNode G images codes sums spec onThrow freshRegion tbl l node c stepK deriv (fun _ => false) none pub inWidth ce owned freshCodes useThrowOnly inTys freshObj freshArrFields = true)
     (hwf : spec.wf = true)
     (hcodes : CodesSound G codes) (hfc_sound : FreshCodesSoundAt G freshCodes)
     (hsums : SummariesSound G images sums)
@@ -1523,7 +1523,7 @@ theorem checkNode_sound_normal_full_gen {G : NormalGraph ι} {images : InstanceI
     (hsW : (ce.modOwnedArr ≠ [] ∨ freshCodes ≠ []) → ∃ hs : s.n ≤ n₀, WExt (trunc s.n hs W₀) s.W)
     (he₀ : freshCodes ≠ [] → EnvOk G inTys ε.env n₀ W₀)
     (howned : ∀ x ∈ owned, ∀ loc u, (fieldsOf (ρ x)).lookup cellKey = some loc → s.h[loc]? = some u → h'[loc]? = some u)
-    (hownedArr : ∀ x ∈ ownedArr, ∀ loc u, HeapKnowledge.elementsOf (ρ x) = some loc → s.h[loc]? = some u → h'[loc]? = some u)
+    (hpf : useThrowOnly = true → PlainFreshAt s.W tbl l ρ s.h)
     (he : EnvOk G c.context ρm s.n s.W) (hρ : RootsOk s.W ρ)
     (hkS : HeapKnowledge.Holds stepK ε ρm s.h)
     (hval_lt : ∀ i, i < c.context.length → isVal (ρ i) = true)
@@ -1578,7 +1578,7 @@ theorem checkNode_sound_normal_full_gen {G : NormalGraph ι} {images : InstanceI
   split at hchk
   · cases hchk
   · rename_i post hsc'
-    have hsc : stepCheck G images codes sums spec needExc c node stepK deriv (tbl.at l) pub inWidth ce owned freshCodes inTys ownedArr = some post := by
+    have hsc : stepCheck G images codes sums spec needExc c node stepK deriv (tbl.at l) pub inWidth ce owned freshCodes inTys useThrowOnly = some post := by
       cases node.handler <;> exact hsc'
     simp only [Bool.and_eq_true] at hchk
     obtain ⟨⟨hretOk, hnormOk⟩, _⟩ := hchk
@@ -2670,7 +2670,7 @@ theorem checkNode_sound_normal_full_gen {G : NormalGraph ι} {images : InstanceI
               | some d =>
                 rw [hd] at hsc; dsimp only at hsc
                 cases hdc_ops : (LocalConfinement.derivChecked G images codes sums c node stepK d &&
-                    ExpressionEffects.selectedOperands d) with
+                    ExpressionEffects.selectedOperands d && (ProgramCertificates.claim d).type == c.type) with
                 | false => rw [ite_eq_right (by simp [hdc_ops])] at hsc; cases hsc
                 | true =>
                   rw [ite_eq_left hdc_ops] at hsc
@@ -2684,8 +2684,8 @@ theorem checkNode_sound_normal_full_gen {G : NormalGraph ι} {images : InstanceI
                     | true =>
                       rw [ite_eq_left hcf] at hsc
                       cases hsc
-                      exact stepCheck_call_sound hwf hcodes hsums hok₀ hρ₀ hroles hpub hce (fun h => hsW (.inl h)) howned hownedArr he hρ hkS (hnonPure h1f).1 hsat
-                        href hval hsteps hkn hWext hadmU hokU (fun hin => hT_inert hT hin) hdc_ops.1 hdc_ops.2 heff hcf
+                      exact stepCheck_call_sound hwf hcodes hsums hok₀ hρ₀ hroles hpub hce (fun h => hsW (.inl h)) howned hpf he hρ hkS (hnonPure h1f).1 hsat
+                        href hval hsteps hkn hWext hadmU hokU (fun hin => hT_inert hT hin) hdc_ops.1.1 hdc_ops.1.2 heff hcf
     refine ⟨.inr hpost_core.holds, fun hret => ⟨hpost_core.holds, fun hfr => ?_, fun hfo => ?_, fun hfaf => ?_⟩, fun t pushed hmem => ?_⟩
     · rw [hret] at hretOk
       simp only [Bool.and_eq_true, hfr, Bool.not_true, Bool.false_or, List.contains_iff_mem] at hretOk
@@ -2725,10 +2725,10 @@ theorem checkNode_sound_normal_full {G : NormalGraph ι} {images : InstanceImage
     {deriv : Option (ProgramCertificates.Evidence ι)}
     {pub : Option (List Nat)} {inWidth : Nat}
     {ce : ConfinedEntry} {owned : List Nat}
-    {freshCodes : List (CodeEntry ι)} {useThrowOnly : Bool} {inTys : List (Ty ι)} {ownedArr : List Nat}
+    {freshCodes : List (CodeEntry ι)} {useThrowOnly : Bool} {inTys : List (Ty ι)}
     {n₀ : Nat} {W₀ : WorldT n₀} {ε : HeapKnowledge.EntryState}
     {ρ : Env} {s : TolerantFrames.IndexedHeap} {h' : Heap} {v : Val} {k : Nat}
-    (hchk : checkNode G images codes sums spec onThrow freshRegion tbl l node c stepK deriv (fun _ => false) none pub inWidth ce owned freshCodes useThrowOnly inTys ownedArr freshObj freshArrFields = true)
+    (hchk : checkNode G images codes sums spec onThrow freshRegion tbl l node c stepK deriv (fun _ => false) none pub inWidth ce owned freshCodes useThrowOnly inTys freshObj freshArrFields = true)
     (hwf : spec.wf = true)
     (hcodes : CodesSound G codes) (hfc_sound : FreshCodesSoundAt G freshCodes)
     (hsums : SummariesSound G images sums)
@@ -2739,7 +2739,7 @@ theorem checkNode_sound_normal_full {G : NormalGraph ι} {images : InstanceImage
     (hsW : (ce.modOwnedArr ≠ [] ∨ freshCodes ≠ []) → ∃ hs : s.n ≤ n₀, WExt (trunc s.n hs W₀) s.W)
     (he₀ : freshCodes ≠ [] → EnvOk G inTys ε.env n₀ W₀)
     (howned : ∀ x ∈ owned, ∀ loc u, (fieldsOf (ρ x)).lookup cellKey = some loc → s.h[loc]? = some u → h'[loc]? = some u)
-    (hownedArr : ∀ x ∈ ownedArr, ∀ loc u, HeapKnowledge.elementsOf (ρ x) = some loc → s.h[loc]? = some u → h'[loc]? = some u)
+    (hpf : useThrowOnly = true → PlainFreshAt s.W tbl l ρ s.h)
     (he : EnvOk G c.context ρ s.n s.W) (hρ : RootsOk s.W ρ)
     (hkS : HeapKnowledge.Holds stepK ε ρ s.h)
     (hsatFull : SpecAtFull G freshCodes spec onThrow useThrowOnly W₀ tbl ε.env ε.heap l ρ s.h)
@@ -2756,7 +2756,7 @@ theorem checkNode_sound_normal_full {G : NormalGraph ι} {images : InstanceImage
     ∀ t pushed, (t, pushed) ∈ LocalConfinement.normalExits node →
       SpecAtFull G freshCodes spec onThrow useThrowOnly W₀ tbl ε.env ε.heap t.label
         (mapEnv t.mapping (if pushed then push v ρ else ρ)) h' :=
-  checkNode_sound_normal_full_gen hchk hwf hcodes hfc_sound hsums hok₀ hρ₀ hroles hpub hce hsW he₀ howned hownedArr
+  checkNode_sound_normal_full_gen hchk hwf hcodes hfc_sound hsums hok₀ hρ₀ hroles hpub hce hsW he₀ howned hpf
     he hρ hkS
     (fun i hi => (meaning_value (he.2 i _ (List.getElem?_eq_getElem hi))).1)
     he.1 (fun _ => ⟨rfl, fun _ _ => rfl, fun _ _ _ => rfl, fun _ _ _ => rfl⟩)
@@ -2801,9 +2801,9 @@ theorem checkNode_sound_normal_gen {G : NormalGraph ι} {images : InstanceImageC
       (freshArrFields = true → FreshArrFieldsAt ε.heap.length h' v)) ∧
     ∀ t pushed, (t, pushed) ∈ LocalConfinement.normalExits node →
       SpecAt spec W₀ tbl ε.env ε.heap t.label (mapEnv t.mapping (if pushed then push v ρ else ρ)) h' := by
-  obtain ⟨hh, hret, hexits⟩ := checkNode_sound_normal_full_gen (ce := {}) (owned := []) (freshCodes := []) (useThrowOnly := false) (inTys := []) (ownedArr := []) (freshObj := freshObj) (freshArrFields := freshArrFields)
+  obtain ⟨hh, hret, hexits⟩ := checkNode_sound_normal_full_gen (ce := {}) (owned := []) (freshCodes := []) (useThrowOnly := false) (inTys := []) (freshObj := freshObj) (freshArrFields := freshArrFields)
     hchk hwf hcodes (fun _ h => by cases h) hsums hok₀ hρ₀ hroles trivial
-    (ConfinedEntry.holdsAlways_empty _ _ _) (fun h => by rcases h with h | h <;> exact absurd rfl h) (fun h => absurd rfl h) (fun _ h => by cases h) (fun _ h => by cases h)
+    (ConfinedEntry.holdsAlways_empty _ _ _) (fun h => by rcases h with h | h <;> exact absurd rfl h) (fun h => absurd rfl h) (fun _ h => by cases h) (fun h => by cases h)
     he hρ hkS hval_lt hscoped hnonPure hreadField (fun h => absurd rfl h)
     (.inr ⟨hsat, freshClosuresAt_empty G _ W₀ _ _ _⟩) hT_inert hsafe href hval hsteps hkn
   refine ⟨hh.resolve_left (fun h => by cases h.1), fun hr => ⟨(hret hr).2.1, (hret hr).2.2.1, (hret hr).2.2.2⟩, fun t pushed hm => ?_⟩
@@ -2836,9 +2836,9 @@ theorem checkNode_sound_normal {G : NormalGraph ι} {images : InstanceImageCheck
     (node.continuation = .ret → freshRegion = true → FreshRegionAt ε.heap.length h' v) ∧
     ∀ t pushed, (t, pushed) ∈ LocalConfinement.normalExits node →
       SpecAt spec W₀ tbl ε.env ε.heap t.label (mapEnv t.mapping (if pushed then push v ρ else ρ)) h' := by
-  obtain ⟨hh, hret, hexits⟩ := checkNode_sound_normal_full (ce := {}) (owned := []) (freshCodes := []) (useThrowOnly := false) (inTys := []) (ownedArr := []) (freshObj := false)
+  obtain ⟨hh, hret, hexits⟩ := checkNode_sound_normal_full (ce := {}) (owned := []) (freshCodes := []) (useThrowOnly := false) (inTys := []) (freshObj := false)
     hchk hwf hcodes (fun _ h => by cases h) hsums hok₀ hρ₀ hroles hpub
-    (ConfinedEntry.holdsAlways_empty _ _ _) (fun h => by rcases h with h | h <;> exact absurd rfl h) (fun h => absurd rfl h) (fun _ h => by cases h) (fun _ h => by cases h)
+    (ConfinedEntry.holdsAlways_empty _ _ _) (fun h => by rcases h with h | h <;> exact absurd rfl h) (fun h => absurd rfl h) (fun _ h => by cases h) (fun h => by cases h)
     he hρ hkS (.inr ⟨hsat, freshClosuresAt_empty G _ W₀ _ _ _⟩) hsafe href hval hsteps hkn
   refine ⟨hh.resolve_left (fun h => by cases h.1), fun hr hf => (hret hr).2.1 hf, fun t pushed hm => ?_⟩
   exact ((hexits t pushed hm).resolve_left (fun h => by cases h.1)).1
@@ -2902,10 +2902,10 @@ theorem checkNode_sound_handler_full_gen {G : NormalGraph ι} {images : Instance
     {deriv : Option (ProgramCertificates.Evidence ι)}
     {pub : Option (List Nat)} {inWidth : Nat}
     {ce : ConfinedEntry} {owned : List Nat}
-    {freshCodes : List (CodeEntry ι)} {useThrowOnly : Bool} {inTys : List (Ty ι)} {ownedArr : List Nat}
+    {freshCodes : List (CodeEntry ι)} {useThrowOnly : Bool} {inTys : List (Ty ι)}
     {n₀ : Nat} {W₀ : WorldT n₀} {ε : HeapKnowledge.EntryState}
     {ρ ρm : Env} {s : TolerantFrames.IndexedHeap} {h' : Heap} {t' e : Tm} {k : Nat}
-    (hchk : checkNode G images codes sums spec onThrow freshRegion tbl l node c stepK deriv (fun _ => false) none pub inWidth ce owned freshCodes useThrowOnly inTys ownedArr freshObj freshArrFields = true)
+    (hchk : checkNode G images codes sums spec onThrow freshRegion tbl l node c stepK deriv (fun _ => false) none pub inWidth ce owned freshCodes useThrowOnly inTys freshObj freshArrFields = true)
     (hwf : spec.wf = true)
     (hcodes : CodesSound G codes) (hsums : SummariesSound G images sums)
     (hok₀ : HeapOk n₀ W₀ ε.heap) (hρ₀ : RootsOk W₀ ε.env)
@@ -2953,7 +2953,7 @@ theorem checkNode_sound_handler_full_gen {G : NormalGraph ι} {images : Instance
   split at hchk
   · cases hchk
   · rename_i post hsc'
-    have hsc : stepCheck G images codes sums spec needExc c node stepK deriv (tbl.at l) pub inWidth ce owned freshCodes inTys ownedArr = some post := by
+    have hsc : stepCheck G images codes sums spec needExc c node stepK deriv (tbl.at l) pub inWidth ce owned freshCodes inTys useThrowOnly = some post := by
       cases node.handler <;> exact hsc'
     simp only [Bool.and_eq_true] at hchk
     obtain ⟨⟨_, _⟩, hhandOk⟩ := hchk
@@ -3053,7 +3053,7 @@ theorem checkNode_sound_handler_full_gen {G : NormalGraph ι} {images : Instance
                   rw [heff] at hsc; dsimp only at hsc
                   split at hsc
                   · rename_i hcf
-                    have hspe := call_deriv_safePostExc hdc_ops.1 hdc_ops.2 heff hcodes hsums he hkS (hinst_eq.symm ▸ href)
+                    have hspe := call_deriv_safePostExc hdc_ops.1.1 hdc_ops.1.2 heff hcodes hsums he hkS (hinst_eq.symm ▸ href)
                     rw [hinst_eq] at hspe
                     have hce := GraphCode.raisesPost_of_safePostExc hspe k h' t' e hkn hsteps hraise
                     let σ := CallEffects.callEnv (ExpressionEffects.receiverOf (instantiate 0 ρ node.expression))
@@ -3243,10 +3243,10 @@ theorem checkNode_sound_handler_full {G : NormalGraph ι} {images : InstanceImag
     {deriv : Option (ProgramCertificates.Evidence ι)}
     {pub : Option (List Nat)} {inWidth : Nat}
     {ce : ConfinedEntry} {owned : List Nat}
-    {freshCodes : List (CodeEntry ι)} {useThrowOnly : Bool} {inTys : List (Ty ι)} {ownedArr : List Nat}
+    {freshCodes : List (CodeEntry ι)} {useThrowOnly : Bool} {inTys : List (Ty ι)}
     {n₀ : Nat} {W₀ : WorldT n₀} {ε : HeapKnowledge.EntryState}
     {ρ : Env} {s : TolerantFrames.IndexedHeap} {h' : Heap} {t' e : Tm} {k : Nat}
-    (hchk : checkNode G images codes sums spec onThrow freshRegion tbl l node c stepK deriv (fun _ => false) none pub inWidth ce owned freshCodes useThrowOnly inTys ownedArr freshObj freshArrFields = true)
+    (hchk : checkNode G images codes sums spec onThrow freshRegion tbl l node c stepK deriv (fun _ => false) none pub inWidth ce owned freshCodes useThrowOnly inTys freshObj freshArrFields = true)
     (hwf : spec.wf = true)
     (hcodes : CodesSound G codes) (hsums : SummariesSound G images sums)
     (hok₀ : HeapOk n₀ W₀ ε.heap) (hρ₀ : RootsOk W₀ ε.env)
@@ -3295,7 +3295,7 @@ theorem checkNode_sound_handler_gen {G : NormalGraph ι} {images : InstanceImage
     ((onThrow = true ∨ node.handler.isSome = true) → spec.Holds (WorldPreds.ofWorld W₀) ε.env ε.heap h') ∧
     ∀ t, node.handler = some t →
       SpecAt spec W₀ tbl ε.env ε.heap t.label (mapEnv t.mapping (push e ρ)) h' := by
-  obtain ⟨hh, hhand⟩ := checkNode_sound_handler_full_gen (ce := {}) (owned := []) (freshCodes := []) (useThrowOnly := false) (inTys := []) (ownedArr := []) (freshObj := freshObj) (freshArrFields := freshArrFields)
+  obtain ⟨hh, hhand⟩ := checkNode_sound_handler_full_gen (ce := {}) (owned := []) (freshCodes := []) (useThrowOnly := false) (inTys := []) (freshObj := freshObj) (freshArrFields := freshArrFields)
     hchk hwf hcodes hsums hok₀ hρ₀ hroles trivial he hρ hkS hval_lt hnonPure
     (.inr ⟨hsat, freshClosuresAt_empty G _ W₀ _ _ _⟩) hsafe href hraise hsteps hkn
   refine ⟨fun h => hh (h.imp id fun hs => ⟨hs, rfl⟩), fun t ht => ?_⟩
@@ -3327,7 +3327,7 @@ theorem checkNode_sound_handler {G : NormalGraph ι} {images : InstanceImageChec
     ((onThrow = true ∨ node.handler.isSome = true) → spec.Holds (WorldPreds.ofWorld W₀) ε.env ε.heap h') ∧
     ∀ t, node.handler = some t →
       SpecAt spec W₀ tbl ε.env ε.heap t.label (mapEnv t.mapping (push e ρ)) h' := by
-  obtain ⟨hh, hhand⟩ := checkNode_sound_handler_full (ce := {}) (owned := []) (freshCodes := []) (useThrowOnly := false) (inTys := []) (ownedArr := []) (freshObj := false)
+  obtain ⟨hh, hhand⟩ := checkNode_sound_handler_full (ce := {}) (owned := []) (freshCodes := []) (useThrowOnly := false) (inTys := []) (freshObj := false)
     hchk hwf hcodes hsums hok₀ hρ₀ hroles hpub he hρ hkS (.inr ⟨hsat, freshClosuresAt_empty G _ W₀ _ _ _⟩)
     hsafe href hraise hsteps hkn
   refine ⟨fun h => hh (h.imp id fun hs => ⟨hs, rfl⟩), fun t ht => ?_⟩

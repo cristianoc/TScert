@@ -511,7 +511,7 @@ theorem graphRest_invoke {G : NormalGraph ι} {arity E K start Cs A vs n W}
     rintro s₀ s' val rfl hW rfl hadm hp
     cases eq_of_heq hW
     intro _ _ _ _ _ _
-    exact ⟨hstable.2 _ _ _ _ _ hadm hp, (fun hc => by cases hc), (fun hc => by cases hc), (fun hc => by cases hc), (fun hc => by cases hc), (fun hc => by cases hc)⟩
+    exact ⟨hstable.2 _ _ _ _ _ hadm hp, (fun hc => by cases hc), (fun hc => by cases hc), (fun hc => by cases hc), (fun hc => by cases hc), ⟨(fun hc => by cases hc), (fun hc => by cases hc)⟩⟩
   apply HeapObservations.SafePostExcV.bind (.letE · _) .letC .letC (by ctx_refs) j U heap _ hu hh
     (fun x hx => href x (by rw [refs_letE] at hx ⊢; exact List.mem_append_right _ (by simpa [refs] using hx))) hspineV
   intro i hi V hy hv heap' a hh' hval harr' hprefix hvr
@@ -568,20 +568,29 @@ theorem graphRest_invoke {G : NormalGraph ι} {arity E K start Cs A vs n W}
       (fun hn => by cases hn) r args ⟨[a], vs, rfl, rfl⟩
     -- The code's exits from the heap after the allocation, at the world the
     -- invocation reaches, are its exits from the call's entry.
-    refine CallEffects.SafePostExcV.weaken_reached (WorldAdm_trunc _ hv) (HeapOk_trunc p V heap' hh') ?_ ?_ hcode <;>
-      rintro s₁ s₂ val rfl hW rfl - hp hj0 hu0 hh0 _ _ _ <;>
-      rw [← eq_of_heq hW] at hp <;>
+    refine CallEffects.SafePostExcV.weaken_reached (WorldAdm_trunc _ hv) (HeapOk_trunc p V heap' hh') ?_ ?_ hcode
+    · rintro s₁ s₂ val rfl hW rfl - ⟨hp, _⟩ hj0 hu0 hh0 _ _ _
+      rw [← eq_of_heq hW] at hp
       exact ⟨hstable.1 _ _ _ ⟨j, U, heap, hj0, hu0, hh0⟩ _ _ _
         (TolerantFrames.WorldReach.trans ⟨hi, hy⟩ ⟨Nat.le_succ _, by rw [eq_of_heq hW]; exact WExt_refl _⟩) hprefix
         ((CallEffects.Effect.exitPostW_iff _ _ _ _ s₁ s₂ val).mp hp).1,
         (fun _ => CallEffects.Effect.specHolds_none hspecNone _ _ _ _ _),
         (fun _ hpc => by dsimp [RestArrow.fixed] at hpcpFalse; rw [hpcpFalse] at hpc; cases hpc),
         ((CallEffects.Effect.exitPostW_iff _ _ _ _ s₁ s₂ val).mp hp).2.2.2.1,
-        (fun _ hpc => by dsimp [RestArrow.fixed] at hpcphFalse; rw [hpcphFalse] at hpc; cases hpc),
-        (fun _ hpnp => by
-          have hf := CallEffects.Effect.plainNewPush_false_of_preservesClosedPublic hpcpFalse
-          dsimp [RestArrow.fixed] at hf
-          rw [hf] at hpnp; cases hpnp)⟩
+        (fun _ hpc => by dsimp [RestArrow.fixed] at hpcphFalse; rw [hpcphFalse.1] at hpc; cases hpc),
+        ⟨((CallEffects.Effect.exitPostW_iff _ _ _ _ s₁ s₂ val).mp hp).2.2.2.2.2.1,
+         (fun _ _ _ => CallEffects.Effect.specHolds_none hspecNone _ _ _ _ _)⟩⟩
+    · rintro s₁ s₂ val rfl hW rfl - hp hj0 hu0 hh0 _ _ _
+      rw [← eq_of_heq hW] at hp
+      exact ⟨hstable.1 _ _ _ ⟨j, U, heap, hj0, hu0, hh0⟩ _ _ _
+        (TolerantFrames.WorldReach.trans ⟨hi, hy⟩ ⟨Nat.le_succ _, by rw [eq_of_heq hW]; exact WExt_refl _⟩) hprefix
+        ((CallEffects.Effect.exitPostW_iff _ _ _ _ s₁ s₂ val).mp hp).1,
+        (fun _ => CallEffects.Effect.specHolds_none hspecNone _ _ _ _ _),
+        (fun _ hpc => by dsimp [RestArrow.fixed] at hpcpFalse; rw [hpcpFalse] at hpc; cases hpc),
+        ((CallEffects.Effect.exitPostW_iff _ _ _ _ s₁ s₂ val).mp hp).2.2.2.1,
+        (fun _ hpc => by dsimp [RestArrow.fixed] at hpcphFalse; rw [hpcphFalse.1] at hpc; cases hpc),
+        ⟨((CallEffects.Effect.exitPostW_iff _ _ _ _ s₁ s₂ val).mp hp).2.2.2.2.2.1,
+         (fun _ _ _ => CallEffects.Effect.specHolds_none hspecNone _ _ _ _ _)⟩⟩
 
 /-- **Graph code with a rest meets its variadic signatures**: the actuals past
 its fixed parameters are collected, not discarded (`restsT_of_graph` is the
@@ -607,6 +616,7 @@ theorem restsT_of_graphRest {G : NormalGraph ι} {arity E K start Cs vs n W} {ki
       ⟨List.getElem?_eq_getElem hi, List.getElem?_eq_getElem hiA⟩)
   obtain ⟨hk, harr, hspec⟩ := hs _ hz
   have hpoly : S[i].effect.poly = none := hspec.2.2.1
+  have hpcoFalse : S[i].effect.preservesClosedOut = false := (hspec.2.2.2.1 rfl).2.2.2.2
   simp only [RestArrow.mapWith, Contract.map, CallEffects.PromiseWith, hpoly]
   intro j hj U hx hu heap hh hvr r hrv hr hrr args hvals har ha _
   have hsc' : ∀ v ∈ vs ++ [Tm.objAt fs (.graph arity E K start vs kind true comp) oid], Scoped 0 v := by
@@ -614,11 +624,15 @@ theorem restsT_of_graphRest {G : NormalGraph ι} {arity E K start Cs vs n W} {ki
     rcases List.mem_append.mp hv with hv | hv
     · exact hsc v hv
     · rw [List.mem_singleton.mp hv]; exact hself
-  exact ⟨_, .graph hrv hvals (hbind j U r hr), graphRest_invoke hspec hk harr (hvs.withSelf hcs hself) hsc' (Values.withSelf hvalues rfl) hj hx hu hh hr hvals ha
-      (restEntry_refs (graph_code_refs hvr).1 (fun a ha => by
-        rcases List.mem_append.mp ha with ha | ha
-        · exact (graph_code_refs hvr).2 a ha
-        · rw [List.mem_singleton.mp ha]; exact hvr) hrr har)⟩
+  exact ⟨_, .graph hrv hvals (hbind j U r hr),
+    HeapObservations.SafePostExcV.weaken
+      (fun _ _ _ _ hp => ⟨hp, CallEffects.Effect.noPrivLeakPost_false hpcoFalse _ _ _ _⟩)
+      (fun _ _ _ _ h => h)
+      (graphRest_invoke hspec hk harr (hvs.withSelf hcs hself) hsc' (Values.withSelf hvalues rfl) hj hx hu hh hr hvals ha
+        (restEntry_refs (graph_code_refs hvr).1 (fun a ha => by
+          rcases List.mem_append.mp ha with ha | ha
+          · exact (graph_code_refs hvr).2 a ha
+          · rw [List.mem_singleton.mp ha]; exact hvr) hrr har))⟩
 
 /-- **The signatures graph code offers.** Code without a rest meets each
 fixed signature and, discarding the actuals past its parameters, each
@@ -736,12 +750,15 @@ theorem offers_self {G : NormalGraph ι} {arity E K start Cs vs} {kind : Invoke}
     have henv := hvs.transfer j (Nat.le_of_lt hj) U hx
     have hF := ih j hj U henv
     exact ⟨_, .graph hrv hvals (hbL p hp j U r hrr),
-      graph_invoke_at hspec (henv.withSelfAt hlen hself hF)
-        (Values.withSelf hvalues rfl) hu hh hrr ha (fun F hF => hreq.2 F hF)
-        (goto_entry_refs (graph_code_refs hvr).1 (fun a ha => by
-          rcases List.mem_append.mp ha with ha | ha
-          · exact (graph_code_refs hvr).2 a ha
-          · rw [List.mem_singleton.mp ha]; exact hvr) hrref har)⟩
+      HeapObservations.SafePostExcV.weaken
+        (fun _ _ _ _ hq => ⟨hq.1, fun hco Priv hbd hcl hfn => hq.2 hco Priv hbd hcl (noPrivRef_graph_captures hfn)⟩)
+        (fun _ _ _ _ h => h)
+        (graph_invoke_at hspec (henv.withSelfAt hlen hself hF)
+          (Values.withSelf hvalues rfl) hu hh hrr ha (fun F hF => hreq.2 F hF)
+          (goto_entry_refs (graph_code_refs hvr).1 (fun a ha => by
+            rcases List.mem_append.mp ha with ha | ha
+            · exact (graph_code_refs hvr).2 a ha
+            · rw [List.mem_singleton.mp ha]; exact hvr) hrref har))⟩
   · intro q hq
     obtain ⟨s, hsm, rfl⟩ := List.mem_map.mp hq
     have hspec := ho _ (List.mem_append_right _ (List.mem_map.mpr ⟨s, hsm, rfl⟩))
@@ -767,7 +784,15 @@ theorem offers_self {G : NormalGraph ι} {arity E K start Cs vs} {kind : Invoke}
         Nat.min_eq_left hle, CallArguments.parameters_take]
     rw [hp, CallEffects.Effect.promised_take (e := s.fixed.effect) hbelow hle] at hsafe
     exact ⟨_, .graph hrv hvals (hbS s hsm j U r hrr),
-      CallEffects.Effect.safe_exits_take hspec.2.1 hle hu hh hsafe⟩
+      CallEffects.SafePostExcV.weaken_reached hu hh
+        (by rintro s₁ s₂ val rfl hW rfl - ⟨hp1, hp2⟩; cases eq_of_heq hW
+            exact ⟨(CallEffects.Effect.exitPostW_iff _ _ _ _ s₁ s₂ val).mpr
+                (CallEffects.Effect.exitPost_take hspec.2.1 hle ((CallEffects.Effect.exitPostW_iff _ _ _ _ s₁ s₂ val).mp hp1)),
+              fun hco Priv hbd hcl hfn => hp2 hco Priv hbd hcl (noPrivRef_graph_captures hfn)⟩)
+        (by rintro s₁ s₂ val rfl hW rfl - hp1; cases eq_of_heq hW
+            exact (CallEffects.Effect.exitPostW_iff _ _ _ _ s₁ s₂ val).mpr
+              (CallEffects.Effect.exitPost_take hspec.2.1 hle ((CallEffects.Effect.exitPostW_iff _ _ _ _ s₁ s₂ val).mp hp1)))
+        hsafe⟩
 
 /-- **A class value's graph code** meets each construct signature it was
 checked at, with its effect, with `undefined` for its receiver: `new` enters it
@@ -786,13 +811,14 @@ theorem ctorsT_of_graph {G : NormalGraph ι} {arity E K start Cs vs n W} {U : Ty
   intro j hj V hx hv heap hh hvr args _ har ha hreq
   obtain ⟨p, hp, rfl⟩ := List.mem_map.mp hq
   refine ⟨_, ⟨fs, _, _, _, rfl, rfl, rfl⟩, ?_⟩
-  exact graph_invoke (row := ⟨U, p.arguments, p.result, p.effect⟩) (hs p hp) (hvs.withSelf hcs hself)
-    (Values.withSelf hvalues rfl) hj hx hv hh
-    ((represents_back hu j V _) rfl) (ArgsShort_of_exact ha) (fun F hF => hreq.2 F hF)
-    (goto_entry_refs (graph_code_refs hvr).1 (fun a ha => by
-      rcases List.mem_append.mp ha with ha | ha
-      · exact (graph_code_refs hvr).2 a ha
-      · rw [List.mem_singleton.mp ha]; exact hvr) RefsOk_undef har)
+  exact HeapObservations.SafePostExcV.weaken (fun _ _ _ _ h => h.1) (fun _ _ _ _ h => h)
+    (graph_invoke (row := ⟨U, p.arguments, p.result, p.effect⟩) (hs p hp) (hvs.withSelf hcs hself)
+      (Values.withSelf hvalues rfl) hj hx hv hh
+      ((represents_back hu j V _) rfl) (ArgsShort_of_exact ha) (fun F hF => hreq.2 F hF)
+      (goto_entry_refs (graph_code_refs hvr).1 (fun a ha => by
+        rcases List.mem_append.mp ha with ha | ha
+        · exact (graph_code_refs hvr).2 a ha
+        · rw [List.mem_singleton.mp ha]; exact hvr) RefsOk_undef har))
 
 /-- The row a class's graph code is checked at for a variadic construct
 signature with fixed parameters `Qs` and element rest `El`: the fixed
@@ -854,15 +880,16 @@ theorem ctorRestsT_of_graph {G : NormalGraph ι} {arity E K start Cs vs n W} {U 
       args.take (s.arguments.1.length + (arity - s.arguments.1.length)) := by
     rw [List.take_add]
   rw [hargs'] at hshort
-  have hsafe := graph_invoke (comp := comp) (row := ⟨U, ctorRestParams arity s.arguments.1 El U, s.result, s.effect⟩) hspec
-    (hvs.withSelf hcs hself) (Values.withSelf hvalues rfl) hj hx hv hh ((represents_back hu j V _) rfl)
-    (args := args.take (s.arguments.1.length + (arity - s.arguments.1.length)))
-    (by simpa [ctorRestParams, List.map_append, List.map_replicate] using hshort)
-    (fun F hF => by rw [Effect.plain_pre hplain] at hF; cases hF)
-    (goto_entry_refs (graph_code_refs hvr).1 (fun a ha => by
-      rcases List.mem_append.mp ha with ha | ha
-      · exact (graph_code_refs hvr).2 a ha
-      · rw [List.mem_singleton.mp ha]; exact hvr) RefsOk_undef (fun a ha => har a (List.mem_of_mem_take ha)))
+  have hsafe := HeapObservations.SafePostExcV.weaken (fun _ _ _ _ h => h.1) (fun _ _ _ _ h => h)
+    (graph_invoke (comp := comp) (row := ⟨U, ctorRestParams arity s.arguments.1 El U, s.result, s.effect⟩) hspec
+      (hvs.withSelf hcs hself) (Values.withSelf hvalues rfl) hj hx hv hh ((represents_back hu j V _) rfl)
+      (args := args.take (s.arguments.1.length + (arity - s.arguments.1.length)))
+      (by simpa [ctorRestParams, List.map_append, List.map_replicate] using hshort)
+      (fun F hF => by rw [Effect.plain_pre hplain] at hF; cases hF)
+      (goto_entry_refs (graph_code_refs hvr).1 (fun a ha => by
+        rcases List.mem_append.mp ha with ha | ha
+        · exact (graph_code_refs hvr).2 a ha
+        · rw [List.mem_singleton.mp ha]; exact hvr) RefsOk_undef (fun a ha => har a (List.mem_of_mem_take ha))))
   have hp : CallArguments.parameters arity (args.take (s.arguments.1.length + (arity - s.arguments.1.length))) =
       CallArguments.parameters arity args := by
     rw [← CallArguments.parameters_take arity (args.take _), List.take_take,

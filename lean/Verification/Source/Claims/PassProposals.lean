@@ -42,6 +42,7 @@ structure StandIn where
   poly : Option CallEffects.PolyEffect := none
   preservesPublic : Bool := false
   preservesPublicHeap : Bool := false
+  noPrivLeak : Bool := false
   deriving DecidableEq
 
 /-- **A stand-in in today's effect format**: its summary's projection
@@ -64,8 +65,9 @@ def StandIn.ofFormat (name : String) (c : Footprints.Closed) (t : Bool) (r : Foo
     (freshObj : Bool := false)
     (poly : Option CallEffects.PolyEffect := none) (preservesPublic : Bool := false)
     (preservesPublicHeap : Bool := false) (resultPreservesPublicHeap : Bool := false)
-    (freshArrFields : Bool := false) (spec : Option CallEffects.EffectSpec := none) : StandIn :=
-  ⟨name, SourceElaboration.ClassSummary.ofFormat c t, r, resultPreservesPublicHeap, retAlias, fresh, freshRegion, freshObj, freshArrFields, spec, poly, preservesPublic, preservesPublicHeap⟩
+    (freshArrFields : Bool := false) (spec : Option CallEffects.EffectSpec := none)
+    (noPrivLeak : Bool := false) : StandIn :=
+  ⟨name, SourceElaboration.ClassSummary.ofFormat c t, r, resultPreservesPublicHeap, retAlias, fresh, freshRegion, freshObj, freshArrFields, spec, poly, preservesPublic, preservesPublicHeap, noPrivLeak⟩
 
 /-- The stand-ins of a file: for the file's functions and for its imports. -/
 structure StandIns where
@@ -238,6 +240,7 @@ structure Established where
   freshArrFields : Bool := false
   preservesPublic : Bool := false
   preservesPublicHeap : Bool := false
+  noPrivLeak : Bool := false
   visits : Nat
 
 /-- The labels of a file's plans. -/
@@ -420,7 +423,7 @@ def interface (f : FilePlans) (fuel : Nat) (i : Nat) («given» : Option (Std.Ha
   let answers : CertificateProducer.Answered G := {}
   let some (.ok plan) := f.plans[i]? | return none
   let .ok (.graph _ _ r) := plan.certify | return none
-  if r.qualification.isSome || r.async then return some ⟨⟨some .top, some .top⟩, .top, false, none, false, false, false, false, false, false, 0⟩
+  if r.qualification.isSome || r.async then return some ⟨⟨some .top, some .top⟩, .top, false, none, false, false, false, false, false, false, false, 0⟩
   let (paramCount, receiverless, aliasEligible) := match f.fr.units[i]? with
     | some (fn, tps, none) =>
       (fn.params.length, !r.receiver,
@@ -658,9 +661,8 @@ def interface (f : FilePlans) (fuel : Nat) (i : Nat) («given» : Option (Std.Ha
             let ownedFn : Nat → List Nat := match confOpt with
               | some c => fun l => if c.framedNodes.contains l then (c.at l).owned else []
               | none => fun _ => []
-            let ownedArrFn : Nat → List Nat := SinglePass.specConfOwnedArr confOpt
             let tbl := EffectSpecCheck.proposeTable G r.program r.claims r.start sp ce
-              (fun _ => false) pub r.inputs.length ownedFn [] useTO r.inputs ownedArrFn
+              (fun _ => false) pub r.inputs.length ownedFn [] useTO r.inputs
             let retNodes := (List.range n).filter fun l =>
               match σ.walk.labels[l]?, nodes[l]? with
               | some lw, some nd => lw.visited && (nd.continuation matches .ret)
@@ -673,7 +675,7 @@ def interface (f : FilePlans) (fuel : Nat) (i : Nat) («given» : Option (Std.Ha
                   else match nodes[l]?, claimed[l]? with
                   | some nd, some cl =>
                     let hint := EffectSpecCheck.classifyNode G false cl nd
-                    let post := EffectSpecCheck.proposeStepHint G sp pub r.inputs.length ce (ownedFn l) [] r.inputs cl nd hint (tbl.at l) (ownedArrFn l)
+                    let post := EffectSpecCheck.proposeStepHint G sp pub r.inputs.length ce (ownedFn l) [] r.inputs cl nd hint (tbl.at l) useTO
                     (cfr && post.freshArr.contains 0, cfo && post.freshObjExact.contains 0, cfaf && post.freshArrFields.contains 0)
                   | _, _ => (false, false, false)
             if !candFR && !candFO && !candFAF then (false, false, false)
@@ -682,7 +684,7 @@ def interface (f : FilePlans) (fuel : Nat) (i : Nat) («given» : Option (Std.Ha
                 let goal : EffectSpecCheck.Goal :=
                   { spec := sp, onThrow := ot, freshRegion := fr, freshObj := fo, freshArrFields := faf, confined := ce, table := tbl }
                 SinglePass.checkWalkEffectSpec G (σ.answers.images I) codes σ.answers.summaries.toList
-                  r.program r.claims r.start goal σ.walk (fun _ => none) pub r.inputs.length ce ownedFn [] useTO r.inputs ownedArrFn
+                  r.program r.claims r.start goal σ.walk (fun _ => none) pub r.inputs.length ce ownedFn [] useTO r.inputs
               if check candFR candFO candFAF then (candFR, candFO, candFAF)
               else (candFR && check true false false, candFO && check false true false, candFAF && check false false true)
         | .error _ => (false, false, false)
@@ -722,6 +724,34 @@ def interface (f : FilePlans) (fuel : Nat) (i : Nat) («given» : Option (Std.Ha
       else if tryMode (0, false) r.publicEntry then (false, true)
       else (false, false)
     else (false, false)
+  let noPrivLeak : Bool :=
+    if !r.async && r.poly.isNone && r.qualification.isNone then
+      let needsNpl := match r.effectSpec with
+        | some (sp, _) => sp.hasModState && !sp.isModStateOnly
+        | none => false
+      if !needsNpl then false
+      else
+        let nArgs := r.inputs.length - r.siblings.length
+        if LocalConfinement.proposeNoPrivLeakOk G r.program r.claims r.start nArgs then
+          match validWalk.get with
+          | none => false
+          | some ((σ, _), codes, _) =>
+            let ppTarget : Option (Nat × Bool) :=
+              if preservesPublicHeap then some (0, preservesPublic)
+              else if preservesPublic then some (nArgs, true)
+              else none
+            match proposeConfinement (f.fr.isInitialization i) G r.program r.claims r.start [] r.publicEntry
+                (r.effectSpec.isSome && r.publicEntry.isSome) ppTarget
+                r.confinedEntry.modOwned r.confinedEntry.modCells r.confinedEntry.modClosure (some nArgs) with
+            | none => false
+            | some conf =>
+              SinglePass.checkWalkConfinement G (σ.answers.images I) codes σ.answers.summaries.toList
+                r.program r.claims r.start r.inputs.length conf σ.walk &&
+              SinglePass.checkStartDirectPublic r.inputs.length r.start conf &&
+              SinglePass.checkStartNoConfined r.inputs.length r.start conf &&
+              SinglePass.checkStartNoPrivLeak G r.inputs r.start conf
+        else false
+    else false
   let resultPreservesPublicHeap : Bool :=
     if !read.returns || r.async then false
     else if read.resultPreservesPublicHeap then true
@@ -756,7 +786,7 @@ def interface (f : FilePlans) (fuel : Nat) (i : Nat) («given» : Option (Std.Ha
                 (ProgramTyping.codeBound q.entry) codeGiven.implies codeGiven.args
                 (framed := cf.framedFull) (confinement := some cf)
               o.asRefusal matches .accepted
-  return some ⟨S, if read.returns then read.result else .top, resultPreservesPublicHeap, read.returnAlias, fresh, freshRegion, freshObj, freshArrFields, preservesPublic, preservesPublicHeap, visits + visitsB⟩
+  return some ⟨S, if read.returns then read.result else .top, resultPreservesPublicHeap, read.returnAlias, fresh, freshRegion, freshObj, freshArrFields, preservesPublic, preservesPublicHeap, noPrivLeak, visits + visitsB⟩
 
 /-- A plan's request at `top` with no throw bound: its walk unbounded. -/
 def openAt (f : FilePlans) (i : Nat) : FilePlans :=
@@ -767,7 +797,7 @@ def openAt (f : FilePlans) (i : Nat) : FilePlans :=
 (`passMember`'s `bounded`): no fresh result stated. -/
 def openUnbounded (f : FilePlans) (i : Nat) : Bool :=
   match f.plans[i]? with
-  | some (.ok (.graph _ _ r)) => !r.fresh && !r.freshRegion && !r.freshObj && !r.freshArrFields && !r.preservesPublic && !r.preservesPublicHeap && r.regional.isNone && r.effectSpec.isNone && r.poly.isNone
+  | some (.ok (.graph _ _ r)) => !r.fresh && !r.freshRegion && !r.freshObj && !r.freshArrFields && !r.preservesPublic && !r.preservesPublicHeap && !r.noPrivLeak && r.regional.isNone && r.effectSpec.isNone && r.poly.isNone
   | _ => false
 
 /-- The implications listed in `given` for unit `u`, as `(label, test, target)`. -/
@@ -821,7 +851,7 @@ private def runDirectPreparedForProposal (g : FilePlans) (fuel i : Nat)
   | some (.ok (.graph _ _ r)) =>
     if r.regional.isSome || r.poly.isSome || r.qualification.isSome ||
         r.footprint != .top || r.onThrow || r.fresh || r.freshRegion || r.freshObj || r.freshArrFields ||
-        r.preservesPublic || r.preservesPublicHeap then none
+        r.preservesPublic || r.preservesPublicHeap || r.noPrivLeak then none
     else if !(RequestJson.asyncEffects r.async r.footprint && (!r.async || !r.fresh) &&
         RequestJson.statedWithin r.async r.footprint r.onThrow r.fresh r.stated) then none
     else if anyCodeFailed prep.codeRuns then none
@@ -837,7 +867,7 @@ private def runDirectPreparedForProposal (g : FilePlans) (fuel i : Nat)
       let codes := GraphCode.admits prep.table
       let fr := (prep.confinement.map (·.framedFull)).getD []
       let specG := if checkSpec then
-          buildSpecGoal G r (confOwnedOf prep.confinement) prep.freshCodes true (confOwnedArrOf prep.confinement)
+          buildSpecGoal G r (confOwnedOf prep.confinement) prep.freshCodes true
         else none
       let runOne (frUse : List (Nat × List Confinement.FrameSpec)) (confUse : Option LocalConfinement.Table) :=
         match SinglePass.runWalk G I prep.pool fuel r.program r.claims r.start r.inputs r.goal r.assertions r.cuts r.candidates
@@ -862,10 +892,9 @@ private def runDirectPreparedForProposal (g : FilePlans) (fuel i : Nat)
                 let specOwned : Nat → List Nat := match confUse with
                   | some conf => fun l => if conf.framedNodes.contains l then (conf.at l).owned else []
                   | none => fun _ => []
-                let specOwnedArr := SinglePass.specConfOwnedArr confUse
                 if SinglePass.checkWalkEffectSpec G (σ.answers.images I) codes σ.answers.summaries.toList
                     r.program r.claims r.start sg σ.walk (fun _ => none) specPub r.inputs.length sg.confined
-                    specOwned prep.freshCodes true r.inputs specOwnedArr then .accepted
+                    specOwned prep.freshCodes true r.inputs then .accepted
                 else .refused "effect spec"
             | o, _ => o
           (out, counts, σ.answers, some (σ, reachable))
@@ -1260,15 +1289,14 @@ private def staticFreshSpecs {σ ι : Type} [LabelStore.Labels ι] [LabelStore.S
     let ownedFn : Nat → List Nat := match confOpt with
       | some c => fun l => if c.framedNodes.contains l then (c.at l).owned else []
       | none => fun _ => []
-    let ownedArrFn : Nat → List Nat := SinglePass.specConfOwnedArr confOpt
     let tbl := EffectSpecCheck.proposeTable G r.program r.claims r.start sp ce
-      (fun _ => false) pub r.inputs.length ownedFn [] useTO r.inputs ownedArrFn
+      (fun _ => false) pub r.inputs.length ownedFn [] useTO r.inputs
     retNodes.foldl (init := (preFR, preFO, preFAF)) fun (cfr, cfo, cfaf) l =>
       if !cfr && !cfo && !cfaf then (false, false, false)
       else match nodes[l]?, claimed[l]? with
       | some nd, some cl =>
         let hint := EffectSpecCheck.classifyNode G false cl nd
-        let post := EffectSpecCheck.proposeStepHint G sp pub r.inputs.length ce (ownedFn l) [] r.inputs cl nd hint (tbl.at l) (ownedArrFn l)
+        let post := EffectSpecCheck.proposeStepHint G sp pub r.inputs.length ce (ownedFn l) [] r.inputs cl nd hint (tbl.at l) useTO
         (cfr && post.freshArr.contains 0, cfo && post.freshObjExact.contains 0, cfaf && post.freshArrFields.contains 0)
       | _, _ => (false, false, false)
 
@@ -1320,7 +1348,11 @@ private def proposeExplicitSpecFast (f : FilePlans) (i : Nat) : Option Establish
           let (freshRegion, freshObj, freshArrFields) := staticFreshSpecs G r retNodes retAllInert true
           let needsPreservesPublic := !sp.isModStateOnly || !retAllInert
           let (preservesPublic, preservesPublicHeap) := staticPreservesPublic G r needsPreservesPublic false
-          some ⟨⟨some .top, some .top⟩, .top, false, none, false, freshRegion, freshObj, freshArrFields, preservesPublic, preservesPublicHeap, 0⟩
+          let nArgs := r.inputs.length - r.siblings.length
+          if sp.hasModState && !sp.isModStateOnly && LocalConfinement.proposeNoPrivLeakOk G r.program r.claims r.start nArgs then
+            none
+          else
+            some ⟨⟨some .top, some .top⟩, .top, false, none, false, freshRegion, freshObj, freshArrFields, preservesPublic, preservesPublicHeap, false, 0⟩
     | none => none
   | _, _ => none
 
@@ -1699,7 +1731,7 @@ function's footprint keep/keep. -/
         match got with
         | some got =>
           if tighterWithin got.summary S then return (some got, drops)
-          else if !canReturnFn && !wantsFresh && !got.freshRegion && !got.freshObj && !got.freshArrFields && !got.preservesPublic && !got.preservesPublicHeap && !got.resultPreservesPublicHeap then return (some { summary := S, result := .top, visits := 0 }, ([], []))
+          else if !canReturnFn && !wantsFresh && !got.freshRegion && !got.freshObj && !got.freshArrFields && !got.preservesPublic && !got.preservesPublicHeap && !got.noPrivLeak && !got.resultPreservesPublicHeap then return (some { summary := S, result := .top, visits := 0 }, ([], []))
           else
             let (gotS, dropsS) ← establish (some { name := f.name, summary := S })
             return (gotS.map fun g => { g with summary := S }, dropsS)
@@ -1718,7 +1750,7 @@ function's footprint keep/keep. -/
     { name := f.name, summary := got.summary, resultFootprint := R, resultPreservesPublicHeap := Rpph,
       returnAlias := got.returnAlias,
       fresh := got.fresh, freshRegion := got.freshRegion, freshObj := got.freshObj, freshArrFields := got.freshArrFields,
-      preservesPublic := got.preservesPublic, preservesPublicHeap := got.preservesPublicHeap },
+      preservesPublic := got.preservesPublic, preservesPublicHeap := got.preservesPublicHeap, noPrivLeak := got.noPrivLeak },
     drops)
 
 /-- Postorder over a finite graph with at most `size` vertices and
@@ -1810,7 +1842,7 @@ established summary is within its assumption (`ClassSummary.within`). -/
     { name := g.name, summary, resultFootprint := R, resultPreservesPublicHeap := Rpph,
       returnAlias := got.returnAlias,
       fresh := got.fresh, freshRegion := got.freshRegion, freshObj := got.freshObj, freshArrFields := got.freshArrFields,
-      preservesPublic := got.preservesPublic, preservesPublicHeap := got.preservesPublicHeap }
+      preservesPublic := got.preservesPublic, preservesPublicHeap := got.preservesPublicHeap, noPrivLeak := got.noPrivLeak }
   let fixed : List (Nat × Fragment.Fn × SourceElaboration.ClassSummary) := members.filterMap fun (j, g) =>
     (written g).map (j, g, ·)
   let unwritten : List (Nat × Fragment.Fn) := members.filter fun (_, g) => (written g).isNone

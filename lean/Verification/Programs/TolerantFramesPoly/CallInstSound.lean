@@ -257,6 +257,7 @@ theorem boundsSame_of_totalSpec_mod {k₀ : Nat} {W₀ : WorldT k₀} {L : List 
     {sp : PolyCalls.SelfPoly} {conf : LocalConfinement.Table} {l : Nat}
     {totalSpec : EffectSpec} {modLoc : CallEffects.WorldPreds} {h₀ : Heap} {s : IndexedHeap} {h₂ : Heap} {ρ : Env}
     {owned : Nat → Prop}
+    {isKeptPub : Nat → List CallEffects.AccPath → Bool}
     (hρ : RootsOk s.W ρ)
     (hroles : ∀ loc, loc < h₀.length → roleAt s.W loc = roleAt W₀ loc)
     (hln : PolyCalls.LinksAt W₀ h₀ (envOf L d) sp.links l ρ owned)
@@ -266,9 +267,11 @@ theorem boundsSame_of_totalSpec_mod {k₀ : Nat} {W₀ : WorldT k₀} {L : List 
       specReadsNoHeap B_j ||
       match mapEffectSpec (selfNodeSlot sp l) B_j with
       | none => false
-      | some B_jAt => specPreservesSame totalSpec B_jAt (fun x => (conf.at l).publicSlots.contains x)) = true)
+      | some B_jAt => specPreservesSame totalSpec B_jAt (fun x => (conf.at l).publicSlots.contains x) isKeptPub) = true)
     (hmodEq : ∀ loc, loc < h₀.length → modLoc.modLoc loc = isConfined W₀ loc ∧ modLoc.fieldLoc loc = isFieldLoc W₀ loc)
-    (hstep : totalSpec.Holds modLoc ρ s.h h₂) :
+    (hstep : totalSpec.Holds modLoc ρ s.h h₂)
+    (hkept_mod : ∀ y acc loc, isKeptPub y acc = true →
+      reachMem acc ρ s.h y loc = true → modLoc.modLoc loc = false := by intro _ _ _ h; cases h) :
     ∀ B ∈ sp.pe.bounds, B.Same (CallEffects.WorldPreds.ofWorld W₀) (Target.selfCallEnv sp.receiverless L d) h₀ h₂ := by
   intro B hB
   have h1 := List.all_eq_true.mp hpres B hB
@@ -295,7 +298,7 @@ theorem boundsSame_of_totalSpec_mod {k₀ : Nat} {W₀ : WorldT k₀} {L : List 
         have hnc := ModuleOwnership.oldPublic_not_isConfined hroles hop
         rw [isConfined_of_roles_eq hroles hop.1] at hnc
         rw [(hmodEq loc hop.1).1]; exact hnc
-      have hsame02_at := specPreservesSame_sound s.ok hρ hpub_mod hmp hsame01_at hstep
+      have hsame02_at := specPreservesSame_sound s.ok hρ hpub_mod hmp hsame01_at hstep hkept_mod
       refine ⟨hsame02_at.1, fun loc hlt => ?_⟩
       have h2 := hsame02_at.2 loc hlt
       rw [mapEffectSpec_bnd hm (fun _ _ hs => selfNodeSlot_env hln hs),
@@ -310,6 +313,7 @@ theorem boundsSame_of_totalSpec {k₀ : Nat} {W₀ : WorldT k₀} {L : List Tm} 
     {sp : PolyCalls.SelfPoly} {conf : LocalConfinement.Table} {l : Nat}
     {totalSpec : EffectSpec} {h₀ : Heap} {s : IndexedHeap} {h₂ : Heap} {ρ : Env}
     {owned : Nat → Prop}
+    {isKeptPub : Nat → List CallEffects.AccPath → Bool}
     (hρ : RootsOk s.W ρ)
     (hroles : ∀ loc, loc < h₀.length → roleAt s.W loc = roleAt W₀ loc)
     (hln : PolyCalls.LinksAt W₀ h₀ (envOf L d) sp.links l ρ owned)
@@ -319,11 +323,13 @@ theorem boundsSame_of_totalSpec {k₀ : Nat} {W₀ : WorldT k₀} {L : List Tm} 
       specReadsNoHeap B_j ||
       match mapEffectSpec (selfNodeSlot sp l) B_j with
       | none => false
-      | some B_jAt => specPreservesSame totalSpec B_jAt (fun x => (conf.at l).publicSlots.contains x)) = true)
-    (hstep : totalSpec.Holds (CallEffects.WorldPreds.ofWorld s.W) ρ s.h h₂) :
+      | some B_jAt => specPreservesSame totalSpec B_jAt (fun x => (conf.at l).publicSlots.contains x) isKeptPub) = true)
+    (hstep : totalSpec.Holds (CallEffects.WorldPreds.ofWorld s.W) ρ s.h h₂)
+    (hkept_mod : ∀ y acc loc, isKeptPub y acc = true →
+      reachMem acc ρ s.h y loc = true → isConfined s.W loc = false := by intro _ _ _ h; cases h) :
     ∀ B ∈ sp.pe.bounds, B.Same (CallEffects.WorldPreds.ofWorld W₀) (Target.selfCallEnv sp.receiverless L d) h₀ h₂ :=
   boundsSame_of_totalSpec_mod hρ hroles hln hold hsame01 hpres
-    (fun _ hlt => ⟨isConfined_of_roles_eq hroles hlt, isFieldLoc_of_roles_eq hroles hlt⟩) hstep
+    (fun _ hlt => ⟨isConfined_of_roles_eq hroles hlt, isFieldLoc_of_roles_eq hroles hlt⟩) hstep hkept_mod
 
 private theorem maxChanges_le_of_all {cs : List Change} {b : Change}
     (h : ∀ x ∈ cs, x.le b = true) : (maxChanges cs).le b = true := by
@@ -1576,7 +1582,7 @@ theorem checkCallInst_sound {k₀ : Nat} {G : NormalGraph ι} {images : Instance
                       have hlt_lf : lf < s.h.length := reachMem_lt_length s.ok hρ hwf_acc hlf
                       obtain ⟨u, hu⟩ : ∃ u, s.h[lf]? = some u := ⟨s.h[lf], List.getElem?_eq_getElem hlt_lf⟩
                       have hbnd := specKeepsReach_sound (modLoc := CallEffects.WorldPreds.ofWorld s.W) s.ok hρ hwf_acc
-                        (fun y l' hp hr => hpub_mod y acc l' hp hr) hskr hlf
+                        (fun y l' hp hr => hpub_mod y acc l' (by simpa using hp) hr) hskr hlf
                       obtain ⟨u', hu', hch⟩ := htot_a.2 lf u hu
                       rw [hbnd] at hch
                       simp only [Change.Holds] at hch

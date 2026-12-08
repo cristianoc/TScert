@@ -185,7 +185,7 @@ theorem gate_write {Ξ : Fam} {a b : CallEffects.Effect} {Acc : (j : Nat) → Wo
         (fun _ _ hj' _ hp => hp.trunc hj') (hcap.trunc _) hcall
       refine SafePostExcW.consequence_below' (fun _ _ _ _ hξ => hξ) (fun _ _ _ _ _ => trivial) ?_ ?_ hw
       · intro _ _ W' h'' val ⟨hp, hc⟩
-        exact ⟨⟨p, _, h', CallEffects.Effect.exitPostW_schema hp.1, fun hj hu hh hk hv hh' => (hp.2 hj hu hh hk hv hh').1⟩, hc⟩
+        exact ⟨⟨p, _, h', CallEffects.Effect.exitPostW_schema hp.1.1, fun hj hu hh hk hv hh' => (hp.2 hj hu hh hk hv hh').1⟩, hc⟩
       · intro _ _ W' h'' ⟨⟨e, hp⟩, hc⟩
         exact ⟨e, ⟨p, _, h', CallEffects.Effect.exitPostW_schema hp.1, fun hj hu hh hk hv hh' => (hp.2 hj hu hh hk hv hh').1⟩, hc⟩
 

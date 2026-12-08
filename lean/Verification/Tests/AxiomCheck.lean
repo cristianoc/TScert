@@ -17,6 +17,7 @@ import all Verification.Programs.DirectProof
 import all Verification.Programs.EffectSpecCheck
 import all Verification.Programs.EffectSpecCheck.Checker
 import all Verification.Programs.EffectSpecCheck.Defs
+import all Verification.Programs.EffectSpecCheck.PlainFresh
 import all Verification.Programs.EffectSpecCheck.Preservation
 import all Verification.Programs.EffectSpecCheck.Propose
 import all Verification.Programs.EffectSpecCheck.SoundnessNode
