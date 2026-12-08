@@ -57,7 +57,7 @@ inductive PathEnd where
   | all
   | field (k : PropKey)
   | root (n : String)
-  | frame (Φ : Footprints.Footprint)
+  | frame (Φ : Footprints.Footprint) (spec : Option CallEffects.EffectSpec := none)
 
 /-- A generic module function: its binders' names and its signature at
 given binder types, in claim form (`Instantiable.instantiate`). -/
@@ -274,6 +274,7 @@ structure Walk where
   overloaded call's primary `misfits` retry fails. -/
   altMisfits : List (List (Nat × Ty Tree)) := []
   changedFrame : Footprints.Footprint := []
+  changedSpec : Option CallEffects.EffectSpec := none
   /-- The environments a `continue` of the innermost loop leaves with. -/
   continues : List Env := []
   /-- Each `return` walked so far, last first: its statement's span, its
@@ -346,21 +347,38 @@ def pathSupport (path : List PropKey) : Footprints.Footprint :=
       | some p => Footprints.Region.path 0 p k
       | none => .all, .keep)
 
-/-- Whether a frame `Φ` leaves a narrowed member path's locations
-unchanged: `Φ` respects the path's support (`pathSupport`) under the
-query by bounds, the support relation the pass checks a fact against an
-effect by (`respects`). That query reads the regions' keys and location
-kinds alone, so the answer is the same at every slot the root and the
-callee's positions are held in. -/
-def frameKeeps (Φ : Footprints.Footprint) (path : List PropKey) : Bool :=
-  Footprints.respects Footprints.boundQuery (pathSupport path) Φ
+/-- Whether an `EffectSpec` `sp` leaves every region of support `S` within its
+change using only bound/key disjointness (slot-independent, matching
+`Footprints.respects Footprints.boundQuery`). -/
+def specRespectsByBounds (S : Footprints.Footprint) (sp : CallEffects.EffectSpec) : Bool :=
+  S.all fun (r, δ) =>
+    sp.dflt.le δ &&
+    sp.entries.all fun (R', c') =>
+      c'.le δ || R'.disjointBase r ||
+      match R' with
+      | .base r' => Footprints.boundQuery.disjoint r r'
+      | _ => false
 
-/-- Whether a frame `Φ` leaves the contents of the cell holding the binding
-`n` unchanged: `Φ` respects the support of its current contents, the cell
-under the key `n` of the environment holding it (at slot `0`, which the
-query reads no more than `pathSupport`'s) kept, under the query by bounds. -/
-def frameKeepsCell (Φ : Footprints.Footprint) (n : String) : Bool :=
-  Footprints.respects Footprints.boundQuery [(.field 0 (.str n), .keep)] Φ
+/-- Whether a frame `Φ` (or its closed `EffectSpec` `spec`) leaves a narrowed
+member path's locations unchanged: `Φ` respects the path's support
+(`pathSupport`) under the query by bounds, or `spec` does by the same bound and
+key disjointness (`specRespectsByBounds`). That query reads the regions' keys
+and location kinds alone, so the answer is the same at every slot the root and
+the callee's positions are held in. -/
+def frameKeeps (Φ : Footprints.Footprint) (spec : Option CallEffects.EffectSpec) (path : List PropKey) : Bool :=
+  let supp := pathSupport path
+  Footprints.respects Footprints.boundQuery supp Φ ||
+    spec.any (specRespectsByBounds supp)
+
+/-- Whether a frame `Φ` (or its closed `EffectSpec` `spec`) leaves the contents
+of the cell holding the binding `n` unchanged: `Φ` or `spec` respects the
+support of its current contents, the cell under the key `n` of the environment
+holding it (at slot `0`, which the query reads no more than `pathSupport`'s)
+kept, under the query by bounds. -/
+def frameKeepsCell (Φ : Footprints.Footprint) (spec : Option CallEffects.EffectSpec) (n : String) : Bool :=
+  let supp : Footprints.Footprint := [(.field 0 (.str n), .keep)]
+  Footprints.respects Footprints.boundQuery supp Φ ||
+    spec.any (specRespectsByBounds supp)
 
 /-- The paths of `env` none of `xs` ends. -/
 def surviving (env : Env) (xs : List PathEnd) : List ((String × List PropKey) × Ty Tree) :=
@@ -368,7 +386,7 @@ def surviving (env : Env) (xs : List PathEnd) : List ((String × List PropKey) �
     | .all => false
     | .field k => !path.contains k
     | .root n => n != root
-    | .frame Φ => frameKeeps Φ path
+    | .frame Φ sp => frameKeeps Φ sp path
 
 /-- Sorted labels, retaining each label once in the sorted traversal. -/
 def norm (A : Ty Tree) : Ty Tree :=
@@ -1230,7 +1248,7 @@ key's, as a path's field is: `Region.keysApart`), a call whose frame does
 not keep it (`frameKeepsCell`); the assignment of another binding no cell. -/
 def reachesCell (x : PathEnd) (n : String) : Bool := match x with
   | .all => true
-  | .frame Φ => !frameKeepsCell Φ n
+  | .frame Φ sp => !frameKeepsCell Φ sp n
   | .field k => k == .str n
   | .root _ => false
 
@@ -2674,11 +2692,11 @@ is at its declared type; either way the paths through stable members
 partial def afterCall (env : Env) (r : Except String (Ty Tree × Ty Tree)) : W Env := do
   let w ← get
   if w.changedValues || r.toOption.isNone then
-    let x : PathEnd := if r.toOption.isNone then .all else .frame w.changedFrame
+    let x : PathEnd := if r.toOption.isNone then .all else .frame w.changedFrame w.changedSpec
     -- (`--force-proposals stale`, and `cells` as for every other step
     -- (`cellsDeclared`), keep the cells' contents: the adversarial proposals)
     let reached := fun (n : String) => match x with
-      | .frame Φ => !frameKeepsCell Φ n
+      | .frame Φ sp => !frameKeepsCell Φ sp n
       | _ => true
     let reset := fun (n : String) => !w.force.contains "stale" && !w.force.contains "cells" &&
       env.inCell n && reached n
@@ -3554,10 +3572,10 @@ def callChanges (inst : CallEffects.Arrow (Ty Tree)) (receiverFresh : Bool) : W 
   if !returns then
     modify fun w => { w with lastFresh := false }
     if (← get).force.contains "no-return" then return
-  meets (ClassSummary.ofEffect inst.effect (if receiverFresh then [0] else []) returns) (.frame inst.effect.schema.normal.frame)
+  meets (ClassSummary.ofEffect inst.effect (if receiverFresh then [0] else []) returns) (.frame inst.effect.schema.normal.frame inst.effect.spec)
   if !returns then return
   if ClassSummary.changesValues inst.effect.schema.normal.frame then
-    modify fun w => { w with changedValues := true, changedFrame := inst.effect.schema.normal.frame }
+    modify fun w => { w with changedValues := true, changedFrame := inst.effect.schema.normal.frame, changedSpec := inst.effect.spec }
   modify fun w => { w with lastFresh := inst.effect.schema.normal.freshResult }
 
 /-- A literal of no binders, rest or guard passed where the instance's
@@ -5200,14 +5218,14 @@ partial def exprCallAt (env : Env) (e : Expr) (exp : Option (Ty Tree)) (exps : L
           if !a.arguments.1.isEmpty then throw ".apply with a list of unknown length needs a target taking only a rest parameter"
           return Except.ok (a.effect, a.result)
         | _, _ => throw ".apply requires a single arrow") fun m => pure (.error m))
-    modify fun w => { w with changedValues := false }
+    modify fun w => { w with changedValues := false, changedFrame := [], changedSpec := none }
     let r ← match r with
       | .ok (eff, R) => do
         -- The call is an operation of its signature's per-exit contract, as
         -- a call's instance is (`callChanges`).
-        meets (ClassSummary.ofEffect eff []) (.frame eff.schema.normal.frame)
+        meets (ClassSummary.ofEffect eff []) (.frame eff.schema.normal.frame eff.spec)
         if ClassSummary.changesValues eff.schema.normal.frame then
-          modify fun w => { w with changedValues := true, changedFrame := eff.schema.normal.frame }
+          modify fun w => { w with changedValues := true, changedFrame := eff.schema.normal.frame, changedSpec := eff.spec }
         pure (Except.ok R)
       | .error m => pure (Except.error m)
     let v ← record e r
@@ -5377,7 +5395,7 @@ partial def exprCallAt (env : Env) (e : Expr) (exp : Option (Ty Tree)) (exps : L
       let inert := args.all fun | .var .. | .lit .. => true | _ => false
       if objectArmUnstated (← StateT.lift graphNow) O B f inert then
         meets (ClassSummary.ofEffect CallEffects.Effect.ordinary [])
-        modify fun w => { w with changedValues := true, changedFrame := CallEffects.Effect.ordinary.schema.normal.frame }
+        modify fun w => { w with changedValues := true, changedFrame := CallEffects.Effect.ordinary.schema.normal.frame, changedSpec := none }
     let e2 ← afterCall e2 r
     let _ ← record callee ((·.1) <$> r)
     let r ← record e ((·.2) <$> r)
@@ -5413,7 +5431,7 @@ partial def called (env : Env) (c : Except String Callee) (args : List Expr) (As
     (at_ : Span) (exp : Option (Ty Tree) := none) (receiverFresh : Bool := false)
     (retrying : Bool := false) :
     W (Except String (Ty Tree × Ty Tree)) := do
-  modify fun w => { w with changedValues := false, misfits := [], altMisfits := [] }
+  modify fun w => { w with changedValues := false, changedFrame := [], changedSpec := none, misfits := [], altMisfits := [] }
   match c with
   | .ok c =>
     let expEff := exp <|> (← get).hints.lookup at_
