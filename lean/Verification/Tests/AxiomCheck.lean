@@ -27,6 +27,11 @@ import all Verification.Programs.ExpressionEffects
 import all Verification.Programs.FrameChecks
 import all Verification.Programs.GraphCode
 import all Verification.Programs.HeapExpressionRules
+import all Verification.Programs.HeapExpressionRules.Defs
+import all Verification.Programs.HeapExpressionRules.WriteChanges
+import all Verification.Programs.HeapExpressionRules.SpineApartness
+import all Verification.Programs.HeapExpressionRules.WeakUpdate
+import all Verification.Programs.HeapExpressionRules.StableLinks
 import all Verification.Programs.IndexWrites
 import all Verification.Programs.JsonTraversal
 import all Verification.Programs.LocalConfinement
