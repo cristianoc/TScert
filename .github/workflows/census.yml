@@ -13,9 +13,14 @@
 # the commit where no pull request holds it, with the movement: the counts
 # before and after, the functions gained and lost, and that CPU, mentioning
 # the owner when coverage is lost or that CPU rises.
-# A pull request changing this workflow runs the census and writes its
-# report to the run's summary, publishing nothing. The report job fails unless
-# 100% of verifiable functions and statements verify.
+# Pull requests opt into Census via labels:
+# - `run-census` checks the pinned `CENSUS_CORPUS`;
+# - `run-census-head` checks the PR's own `HEAD` `tools/` corpus.
+# Manual `workflow_dispatch` runs accept an optional `corpus` input (blank for
+# `CENSUS_CORPUS`, `head` for the checked-out commit, or any commit SHA).
+# Non-push runs write the report to the run's summary (and comment on the PR)
+# without publishing to `gh-pages`. The report job fails unless 100% of
+# verifiable functions and statements verify.
 
 name: Census
 
@@ -23,8 +28,13 @@ on:
   push:
     branches: [main]
   pull_request:
-    paths: [.github/workflows/census.yml, dev/census.mts]
+    types: [opened, synchronize, reopened, labeled]
   workflow_dispatch:
+    inputs:
+      corpus:
+        description: "Corpus commit SHA, or 'head' for the checked-out commit (blank = pinned CENSUS_CORPUS)"
+        required: false
+        default: ""
 
 concurrency:
   group: census-${{ github.ref }}
@@ -40,10 +50,45 @@ env:
 
 jobs:
   build:
+    if: >-
+      github.event_name != 'pull_request' ||
+      (github.event.action == 'labeled' &&
+        (github.event.label.name == 'run-census' || github.event.label.name == 'run-census-head')) ||
+      (github.event.action != 'labeled' &&
+        (contains(github.event.pull_request.labels.*.name, 'run-census') ||
+         contains(github.event.pull_request.labels.*.name, 'run-census-head')))
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    outputs:
+      corpus_ref: ${{ steps.corpus.outputs.ref }}
+      corpus_sha: ${{ steps.corpus.outputs.sha }}
     steps:
       - uses: actions/checkout@v5
+
+      - name: Resolve census corpus
+        id: corpus
+        env:
+          INPUT_CORPUS: ${{ inputs.corpus }}
+          IS_PR_HEAD_LABEL: ${{ github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'run-census-head') }}
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ -n "$INPUT_CORPUS" ]; then
+            ref="$INPUT_CORPUS"
+            if [ "$ref" = "head" ] || [ "$ref" = "HEAD" ]; then
+              ref="HEAD"
+            fi
+          elif [ "$IS_PR_HEAD_LABEL" = "true" ]; then
+            ref="HEAD"
+          else
+            ref="$CENSUS_CORPUS"
+          fi
+          if [ "$ref" = "HEAD" ]; then
+            sha=$(git rev-parse HEAD)
+          else
+            git fetch --no-tags --depth=1 origin "$ref"
+            sha=$(git rev-parse FETCH_HEAD)
+          fi
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
 
       - name: Install elan
         run: |
@@ -108,10 +153,17 @@ jobs:
       - name: Restore executable bits
         run: chmod +x lean/.lake/build/bin/verifier pipeline/runner/_build/stage-runner
 
-      - name: Prepare the pinned corpus
+      - name: Prepare the census corpus
+        env:
+          CORPUS_REF: ${{ needs.build.outputs.corpus_ref }}
+          CORPUS_SHA: ${{ needs.build.outputs.corpus_sha }}
         run: |
-          git fetch --no-tags --depth=1 origin "$CENSUS_CORPUS"
-          git worktree add --detach "$RUNNER_TEMP/census-corpus" "$CENSUS_CORPUS"
+          if [ "$CORPUS_REF" = "HEAD" ]; then
+            git worktree add --detach "$RUNNER_TEMP/census-corpus" HEAD
+          else
+            git fetch --no-tags --depth=1 origin "$CORPUS_SHA"
+            git worktree add --detach "$RUNNER_TEMP/census-corpus" "$CORPUS_SHA"
+          fi
 
       - name: Wave 1 shard ${{ matrix.shard }}/${{ env.CENSUS_SHARDS }}
         run: |
@@ -195,10 +247,17 @@ jobs:
           done
           echo "seeded unit entries: $(find "$TSCERT_STAGE_STORE/entries/unit" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | wc -l)"
 
-      - name: Prepare the pinned corpus
+      - name: Prepare the census corpus
+        env:
+          CORPUS_REF: ${{ needs.build.outputs.corpus_ref }}
+          CORPUS_SHA: ${{ needs.build.outputs.corpus_sha }}
         run: |
-          git fetch --no-tags --depth=1 origin "$CENSUS_CORPUS"
-          git worktree add --detach "$RUNNER_TEMP/census-corpus" "$CENSUS_CORPUS"
+          if [ "$CORPUS_REF" = "HEAD" ]; then
+            git worktree add --detach "$RUNNER_TEMP/census-corpus" HEAD
+          else
+            git fetch --no-tags --depth=1 origin "$CORPUS_SHA"
+            git worktree add --detach "$RUNNER_TEMP/census-corpus" "$CORPUS_SHA"
+          fi
 
       - name: Wave 2 aggregators
         run: |
@@ -218,7 +277,7 @@ jobs:
           retention-days: 1
 
   report:
-    needs: [shard, wave2]
+    needs: [build, shard, wave2]
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -241,10 +300,17 @@ jobs:
           merge-multiple: true
           path: ${{ runner.temp }}/census/shards
 
-      - name: Prepare the pinned corpus for refusal snippets
+      - name: Prepare the census corpus for refusal snippets
+        env:
+          CORPUS_REF: ${{ needs.build.outputs.corpus_ref }}
+          CORPUS_SHA: ${{ needs.build.outputs.corpus_sha }}
         run: |
-          git fetch --no-tags --depth=1 origin "$CENSUS_CORPUS"
-          git worktree add --detach "$RUNNER_TEMP/census-corpus" "$CENSUS_CORPUS"
+          if [ "$CORPUS_REF" = "HEAD" ]; then
+            git worktree add --detach "$RUNNER_TEMP/census-corpus" HEAD
+          else
+            git fetch --no-tags --depth=1 origin "$CORPUS_SHA"
+            git worktree add --detach "$RUNNER_TEMP/census-corpus" "$CORPUS_SHA"
+          fi
           mkdir -p "$RUNNER_TEMP/census/tools"
           cp -R "$RUNNER_TEMP/census-corpus/tools" "$RUNNER_TEMP/census/tools/tools"
 
@@ -266,6 +332,8 @@ jobs:
       - name: Compare with the last census
         env:
           GH_TOKEN: ${{ github.token }}
+          CORPUS_REF: ${{ needs.build.outputs.corpus_ref }}
+          CORPUS_SHA: ${{ needs.build.outputs.corpus_sha }}
         run: |
           node dev/census.mts report "$CENSUS/record.json" > "$CENSUS/report.txt"
           node dev/census.mts refusals "$CENSUS/record.json" > "$CENSUS/refusals.json"
@@ -297,10 +365,12 @@ jobs:
             grep -E '^(verified:|  gained|  lost|own results changed|verified statement coverage:|cpu:)' \
               "$CENSUS/movement.txt" || true
           } > "$CENSUS/headline.txt"
+          corpus_label="Pinned"
+          if [ "$CORPUS_REF" = "HEAD" ]; then corpus_label="Checked-out"; fi
           {
             echo "### Census of \`${GITHUB_SHA:0:9}\`${BASE:+ since \`$BASE\`}"
             echo
-            echo "Pinned tools/ corpus \`${CENSUS_CORPUS:0:9}\` with limits of ${TSCERT_STEP_LIMIT}s and ${TSCERT_STAGE_MEMORY} GiB per stage."
+            echo "${corpus_label} tools/ corpus \`${CORPUS_SHA:0:9}\` with limits of ${TSCERT_STEP_LIMIT}s and ${TSCERT_STAGE_MEMORY} GiB per stage."
             echo
             echo '```'
             cat "$CENSUS/headline.txt"
@@ -406,6 +476,28 @@ jobs:
           else
             gh api "repos/${GITHUB_REPOSITORY}/commits/${GITHUB_SHA}/comments" -F "body=@$CENSUS/comment.md" --silent
           fi
+
+      - name: Comment on the pull request
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        env:
+          GH_TOKEN: ${{ secrets.TSCERT_BOT_TOKEN || github.token }}
+          CORPUS_REF: ${{ needs.build.outputs.corpus_ref }}
+          CORPUS_SHA: ${{ needs.build.outputs.corpus_sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          corpus_label="pinned corpus \`${CORPUS_SHA:0:9}\`"
+          if [ "$CORPUS_REF" = "HEAD" ]; then
+            corpus_label="PR head \`${HEAD_SHA:0:9}\`"
+          fi
+          run_url="https://github.com/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+          {
+            echo "**Census** of PR #${{ github.event.pull_request.number }} (\`${HEAD_SHA:0:9}\`) on ${corpus_label}: [run](${run_url})"
+            echo
+            echo '```'
+            cat "$CENSUS/headline.txt"
+            echo '```'
+          } > "$CENSUS/pr-comment.md"
+          gh pr comment "${{ github.event.pull_request.number }}" --repo "$GITHUB_REPOSITORY" --body-file "$CENSUS/pr-comment.md"
 
       - name: Require 100% verifiable coverage
         run: |

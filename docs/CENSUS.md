@@ -74,11 +74,18 @@ To measure remaining units in the same file, the census runs iterative rounds:
 dependency closure (`SHALLOW=1` omits the closure); `SHARD=i/n` partitions
 files across shards and computes deep status over the merged records.
 
-CI runs the verifier built from the revision under test over the pinned v0.94
-`tools/` corpus (sharing the verifier's dependency installation so compiler-API
-host contracts resolve), with per-stage limits of 30 minutes and 4 GiB, and
-compares runs whose corpus and stage limits match. Local runs target the
-current checkout by default (`--source-root <checkout>` selects another).
+CI runs the verifier built from the revision under test over the pinned
+`tools/` corpus (`CENSUS_CORPUS` in [`.github/workflows/census.yml`](../.github/workflows/census.yml),
+sharing the verifier's dependency installation so compiler-API host contracts
+resolve), with per-stage limits of 30 minutes and 4 GiB, and compares runs
+whose corpus and stage limits match. On pull requests, Census is opt-in via
+labels: `run-census` runs against the pinned `CENSUS_CORPUS`, and
+`run-census-head` runs against the pull request's own `HEAD` `tools/` (useful
+when a PR changes `tools/` or annotation syntax); manual `workflow_dispatch`
+runs also accept an optional `corpus` input (`head` or a commit SHA). PR runs
+report their summary on the PR and enforce 100% verifiable coverage without
+publishing to `gh-pages`. Local runs target the current checkout by default
+(`--source-root <checkout>` selects another).
 
 ## Statement coverage
 
