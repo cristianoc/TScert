@@ -15,10 +15,7 @@ name: Semantic Diff
 # appear either way.
 #
 # A pull request from a branch of this repository runs on pull_request, with
-# the renderer of its merge into the base branch. A pull request from a fork
-# runs on pull_request_target, which GitHub takes from the default branch with
-# write permissions: it runs only the default branch's code, and reads the
-# fork's commits as git data, never checking them out.
+# the renderer of its merge into the base branch.
 #
 # Pages are never deleted, so the links in the comments stay valid after a
 # pull request is merged or closed.
@@ -26,18 +23,14 @@ name: Semantic Diff
 on:
   pull_request:
     types: [opened, synchronize, reopened]
-  pull_request_target:
-    types: [opened, synchronize, reopened]
 
 concurrency:
-  group: semantic-diff-${{ github.event_name }}-${{ github.event.pull_request.number }}
+  group: semantic-diff-${{ github.event.pull_request.number }}
   cancel-in-progress: true
 
 jobs:
   render:
-    if: >-
-      (github.event_name == 'pull_request') ==
-      (github.event.pull_request.head.repo.full_name == github.repository)
+    if: github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -49,7 +42,7 @@ jobs:
       - name: Checkout renderer
         uses: actions/checkout@v5
         with:
-          ref: ${{ github.event_name == 'pull_request' && github.sha || github.event.pull_request.base.sha }}
+          ref: ${{ github.sha }}
           fetch-depth: 0
           filter: blob:none
           persist-credentials: false
