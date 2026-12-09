@@ -655,6 +655,90 @@ theorem restrictionIn_eq [DecidableEq ι] (G : NormalGraph ι) (a : ι) (f : Pro
       · cases hx
   · rfl
 
+/-- The single-clause record candidates whose stable keys contain `f`.
+Every other candidate fails `restricts G c c' f ts`, so indexing only these
+produces the same `restrictionIn` (`restrictionIn_stable`). -/
+@[nospecialize] def stableCandidateRows (G : NormalGraph ι) (f : PropKey) (candidates : Ty ι) :
+    List (ι × Clause (Ty ι)) :=
+  candidates.filterMap fun b => match expand G [b] with
+    | [c'@(.refs _ _ _ _ _ _ st)] => if st.contains f then some (b, c') else none
+    | _ => none
+
+theorem restricts_target_stable [DecidableEq ι] {G : NormalGraph ι} {c c' : Clause (Ty ι)}
+    {f : PropKey} {ts : List Tag} (h : restricts G c c' f ts = true) :
+    ∃ a' bs' vs' os' ms' ks' st', c' = .refs a' bs' vs' os' ms' ks' st' ∧ st'.contains f = true := by
+  cases c <;> cases c' <;> simp only [restricts, Bool.false_eq_true] at h
+  case refs.refs a bs vs os ms ks st a' bs' vs' os' ms' ks' st' =>
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+    obtain ⟨⟨⟨⟨⟨-, -, -, -, -, hstEq⟩, hst⟩, -⟩, -⟩, -⟩ := h
+    exact ⟨a', bs', vs', os', ms', ks', st', rfl, hstEq ▸ hst⟩
+
+theorem restricts_source_stable [DecidableEq ι] {G : NormalGraph ι} {c c' : Clause (Ty ι)}
+    {f : PropKey} {ts : List Tag} (h : restricts G c c' f ts = true) :
+    f ≠ lengthKey ∧ ∃ a bs vs os ms ks st, c = .refs a bs vs os ms ks st ∧ st.contains f = true := by
+  cases c <;> cases c' <;> simp only [restricts, Bool.false_eq_true] at h
+  case refs.refs a bs vs os ms ks st a' bs' vs' os' ms' ks' st' =>
+    simp only [Bool.and_eq_true, decide_eq_true_eq, bne_iff_ne] at h
+    exact ⟨h.1.1.2, a, bs, vs, os, ms, ks, st, rfl, h.1.1.1.2⟩
+
+theorem restrictionIn_stable [DecidableEq ι] (G : NormalGraph ι) (a : ι) (f : PropKey) (ts : List Tag)
+    (candidates : Ty ι) :
+    restrictionIn G a f ts (stableCandidateRows G f candidates) = restriction G a f ts candidates := by
+  unfold restrictionIn restriction stableCandidateRows
+  split
+  · rename_i c _
+    rw [find?_filterMap_fst]
+    · congr 1
+      funext b
+      cases hb : expand G [b] with
+      | nil => simp
+      | cons c' rest =>
+        cases rest with
+        | cons _ _ => simp
+        | nil =>
+          cases c' with
+          | refs a' bs' vs' os' ms' ks' st' =>
+            dsimp only
+            cases hst : st'.contains f with
+            | true => simp
+            | false =>
+              cases hr : restricts G c (.refs a' bs' vs' os' ms' ks' st') f ts with
+              | false => simp
+              | true =>
+                obtain ⟨_, _, _, _, _, _, _, heq, hst'⟩ := restricts_target_stable hr
+                cases heq
+                rw [hst] at hst'
+                cases hst'
+          | _ =>
+            simp only [Option.any_none, Bool.false_eq, Bool.and_eq_false_iff]
+            right
+            cases hr : restricts G c _ f ts with
+            | false => rfl
+            | true =>
+              obtain ⟨_, _, _, _, _, _, _, heq, _⟩ := restricts_target_stable hr
+              cases heq
+    · intro b x hx
+      split at hx
+      · split at hx
+        · cases hx; rfl
+        · cases hx
+      · cases hx
+  · rfl
+
+theorem restriction_none_of_subset [DecidableEq ι] {G : NormalGraph ι} {a : ι} {f : PropKey}
+    {ts : List Tag} {cands cands' : Ty ι}
+    (hsub : ∀ b ∈ cands', b ∈ cands) (hnone : restriction G a f ts cands = none) :
+    restriction G a f ts cands' = none := by
+  unfold restriction at hnone ⊢
+  cases he : expand G [a] with
+  | nil => rfl
+  | cons c rest =>
+    cases rest with
+    | cons _ _ => rfl
+    | nil =>
+      rw [he] at hnone
+      exact List.find?_eq_none.mpr fun b hb => List.find?_eq_none.mp hnone b (hsub b hb)
+
 /-- A type's hash by the graph's label hash. -/
 @[nospecialize] def tyHash (G : NormalGraph ι) (T : Ty ι) : UInt64 := T.foldl (fun x l => mixHash x (G.labelHash l)) 7
 
@@ -734,9 +818,12 @@ theorem rowIndex_getD (G : NormalGraph ι) (f : PropKey) (rows : List (ι × Cla
 /-- `restrictionIn` reading only the candidates of the source's key. -/
 @[nospecialize] def restrictionAt [DecidableEq ι] (G : NormalGraph ι) (a : ι) (f : PropKey) (ts : List Tag)
     (idx : Std.HashMap UInt64 (List (ι × Clause (Ty ι)))) : Option ι :=
-  if idx.isEmpty then none else
+  if idx.isEmpty || f == lengthKey then none else
   match expand G [a] with
-  | [c] => ((idx.getD (restrictKey G f c) []).find? fun r => r.1 != a && restricts G c r.2 f ts).map (·.1)
+  | [c@(.refs _ _ _ _ _ _ st)] =>
+    if st.contains f then
+      ((idx.getD (restrictKey G f c) []).find? fun r => r.1 != a && restricts G c r.2 f ts).map (·.1)
+    else none
   | _ => none
 
 theorem restrictionAt_eq [DecidableEq ι] (G : NormalGraph ι) (a : ι) (f : PropKey) (ts : List Tag)
@@ -745,23 +832,148 @@ theorem restrictionAt_eq [DecidableEq ι] (G : NormalGraph ι) (a : ι) (f : Pro
   unfold restrictionAt restrictionIn
   cases rows with
   | nil =>
-    simp [rowIndex]
+    simp only [rowIndex, List.foldr_nil, Std.HashMap.isEmpty_empty, Bool.true_or, ↓reduceIte]
     split <;> rfl
   | cons r rs =>
     have hne : (rowIndex G f (r :: rs)).isEmpty = false := by
       simp [rowIndex, Std.HashMap.isEmpty_insert]
     rw [hne]
-    simp only [Bool.false_eq_true, ↓reduceIte]
-    split
-    · rename_i c _
-      rw [rowIndex_getD, List.find?_filter]
-      congr 2
-      funext x
-      cases hr : (x.1 != a && restricts G c x.2 f ts)
-      · simp
-      · simp only [Bool.and_eq_true] at hr
-        simp [restricts_key hr.2]
-    · rfl
+    simp only [Bool.false_or]
+    cases hf : (f == lengthKey) with
+    | true =>
+      have hfl : f = lengthKey := beq_iff_eq.mp hf
+      simp only [↓reduceIte]
+      split
+      · rename_i c _
+        symm
+        rw [Option.map_eq_none_iff, List.find?_eq_none]
+        intro x _
+        simp only [Bool.and_eq_true, not_and]
+        intro _ hr
+        exact (restricts_source_stable hr).1 hfl
+      · rfl
+    | false =>
+      simp only [Bool.false_eq_true, ↓reduceIte]
+      cases he : expand G [a] with
+      | nil => rfl
+      | cons c rest =>
+        cases rest with
+        | cons _ _ => cases c <;> rfl
+        | nil =>
+          cases c with
+          | refs a' bs' vs' os' ms' ks' st' =>
+            cases hst : st'.contains f with
+            | true =>
+              simp only [hst, ↓reduceIte]
+              rw [rowIndex_getD, List.find?_filter]
+              congr 2
+              funext x
+              cases hr : (x.1 != a && restricts G (.refs a' bs' vs' os' ms' ks' st') x.2 f ts)
+              · simp
+              · simp only [Bool.and_eq_true] at hr
+                simp [restricts_key hr.2]
+            | false =>
+              simp only [hst, Bool.false_eq_true, ↓reduceIte]
+              symm
+              rw [Option.map_eq_none_iff, List.find?_eq_none]
+              intro x _
+              simp only [Bool.and_eq_true, not_and]
+              intro _ hr
+              obtain ⟨-, _, _, _, _, _, _, _, heq, hst'⟩ := restricts_source_stable hr
+              cases heq
+              rw [hst] at hst'
+              cases hst'
+          | _ =>
+            symm
+            rw [Option.map_eq_none_iff, List.find?_eq_none]
+            intro x _
+            simp only [Bool.and_eq_true, not_and]
+            intro _ hr
+            obtain ⟨-, _, _, _, _, _, _, _, heq, _⟩ := restricts_source_stable hr
+            cases heq
+
+/-- `uncoveredField` using a precomputed `rowIndex`. -/
+@[nospecialize] def uncoveredFieldWithIndex [DecidableEq ι] (G : NormalGraph ι) (A : Ty ι) (f : PropKey)
+    (ts : List Tag) (idx : Std.HashMap UInt64 (List (ι × Clause (Ty ι)))) : Ty ι :=
+  A.flatMap fun a =>
+    if G.plain a && (expand G [a]).all (fieldCovered G · f ts) then []
+    else [(restrictionAt G a f ts idx).getD a]
+
+/-- `uncoveredFieldWithIndex` together with whether any surviving label was
+replaced by a restriction (`false` means every surviving label had
+`restrictionAt = none`). -/
+@[nospecialize] def uncoveredFieldTracked [DecidableEq ι] (G : NormalGraph ι) (A : Ty ι) (f : PropKey)
+    (ts : List Tag) (idx : Std.HashMap UInt64 (List (ι × Clause (Ty ι)))) : Ty ι × Bool :=
+  go A [] false
+where
+  go : List ι → Ty ι → Bool → Ty ι × Bool
+    | [], acc, used => (acc.reverse, used)
+    | a :: as, acc, used =>
+      if G.plain a && (expand G [a]).all (fieldCovered G · f ts) then
+        go as acc used
+      else match restrictionAt G a f ts idx with
+        | some b => go as (b :: acc) true
+        | none => go as (a :: acc) used
+
+private theorem uncoveredFieldTracked_go_fst [DecidableEq ι] (G : NormalGraph ι) (f : PropKey)
+    (ts : List Tag) (idx : Std.HashMap UInt64 (List (ι × Clause (Ty ι)))) :
+    ∀ (as acc : List ι) (used : Bool),
+      (uncoveredFieldTracked.go G f ts idx as acc used).1 = acc.reverse ++ uncoveredFieldWithIndex G as f ts idx
+  | [], acc, _ => by simp [uncoveredFieldTracked.go, uncoveredFieldWithIndex]
+  | a :: as, acc, used => by
+    unfold uncoveredFieldTracked.go uncoveredFieldWithIndex
+    simp only [List.flatMap_cons]
+    cases hcov : (G.plain a && (expand G [a]).all (fieldCovered G · f ts)) with
+    | true =>
+      simp only [↓reduceIte, List.nil_append]
+      exact uncoveredFieldTracked_go_fst G f ts idx as acc used
+    | false =>
+      simp only [Bool.false_eq_true, ↓reduceIte]
+      cases hr : restrictionAt G a f ts idx with
+      | some b =>
+        rw [uncoveredFieldTracked_go_fst G f ts idx as (b :: acc) true]
+        simp [uncoveredFieldWithIndex]
+      | none =>
+        rw [uncoveredFieldTracked_go_fst G f ts idx as (a :: acc) used]
+        simp [uncoveredFieldWithIndex]
+
+theorem uncoveredFieldTracked_fst [DecidableEq ι] (G : NormalGraph ι) (A : Ty ι) (f : PropKey)
+    (ts : List Tag) (idx : Std.HashMap UInt64 (List (ι × Clause (Ty ι)))) :
+    (uncoveredFieldTracked G A f ts idx).1 = uncoveredFieldWithIndex G A f ts idx := by
+  simpa [uncoveredFieldTracked] using uncoveredFieldTracked_go_fst G f ts idx A [] false
+
+private theorem uncoveredFieldTracked_go_none [DecidableEq ι] (G : NormalGraph ι) (f : PropKey)
+    (ts : List Tag) (idx : Std.HashMap UInt64 (List (ι × Clause (Ty ι)))) :
+    ∀ (as acc : List ι) (used : Bool),
+      (uncoveredFieldTracked.go G f ts idx as acc used).2 = false →
+      used = false ∧ ∀ a ∈ as,
+        (G.plain a && (expand G [a]).all (fieldCovered G · f ts)) = false →
+        restrictionAt G a f ts idx = none
+  | [], _, used, h => ⟨h, fun _ ha => by cases ha⟩
+  | a :: as, acc, used, h => by
+    unfold uncoveredFieldTracked.go at h
+    cases hcov : (G.plain a && (expand G [a]).all (fieldCovered G · f ts)) with
+    | true =>
+      rw [hcov] at h; simp only [↓reduceIte] at h
+      obtain ⟨hu, hrest⟩ := uncoveredFieldTracked_go_none G f ts idx as acc used h
+      refine ⟨hu, fun x hx hxc => ?_⟩
+      rcases List.mem_cons.mp hx with rfl | hx
+      · rw [hcov] at hxc; cases hxc
+      · exact hrest x hx hxc
+    | false =>
+      rw [hcov] at h; simp only [Bool.false_eq_true, ↓reduceIte] at h
+      cases hr : restrictionAt G a f ts idx with
+      | some b =>
+        rw [hr] at h
+        have ⟨ht, _⟩ := uncoveredFieldTracked_go_none G f ts idx as (b :: acc) true h
+        cases ht
+      | none =>
+        rw [hr] at h
+        obtain ⟨hu, hrest⟩ := uncoveredFieldTracked_go_none G f ts idx as (a :: acc) used h
+        refine ⟨hu, fun x hx hxc => ?_⟩
+        rcases List.mem_cons.mp hx with rfl | hx
+        · exact hr
+        · exact hrest x hx hxc
 
 /-- The labels of `A` an object may still have once every tag of `ts`
 answered `false` of the value of its field `f`: a label each of whose clauses
@@ -770,10 +982,44 @@ label of `candidates` restricts (`restriction`) is read as that label. The
 candidates are unfolded once for all of `A`'s labels and read by key
 (`restrictionAt_eq`). -/
 def uncoveredField [DecidableEq ι] (G : NormalGraph ι) (A : Ty ι) (f : PropKey) (ts : List Tag) (candidates : Ty ι) : Ty ι :=
-  let idx := rowIndex G f (candidateRows G candidates)
+  let idx := Thunk.mk fun _ => rowIndex G f (stableCandidateRows G f candidates)
   A.flatMap fun a =>
     if G.plain a && (expand G [a]).all (fieldCovered G · f ts) then []
-    else [(restrictionAt G a f ts idx).getD a]
+    else [(restrictionAt G a f ts idx.get).getD a]
+
+theorem uncoveredField_eq_withIndex [DecidableEq ι] (G : NormalGraph ι) (A : Ty ι) (f : PropKey)
+    (ts : List Tag) (candidates : Ty ι) :
+    uncoveredField G A f ts candidates =
+      uncoveredFieldWithIndex G A f ts (rowIndex G f (stableCandidateRows G f candidates)) := rfl
+
+theorem uncoveredFieldTracked_subset [DecidableEq ι] {G : NormalGraph ι} {A : Ty ι} {f : PropKey}
+    {ts : List Tag} {cands cands' : Ty ι}
+    (hsub : ∀ b ∈ cands', b ∈ cands)
+    (hno : (uncoveredFieldTracked G A f ts (rowIndex G f (stableCandidateRows G f cands))).2 = false) :
+    uncoveredField G A f ts cands' =
+      (uncoveredFieldTracked G A f ts (rowIndex G f (stableCandidateRows G f cands))).1 := by
+  rw [uncoveredFieldTracked_fst, uncoveredField_eq_withIndex]
+  unfold uncoveredFieldWithIndex
+  have hall := (uncoveredFieldTracked_go_none G f ts (rowIndex G f (stableCandidateRows G f cands)) A [] false hno).2
+  clear hno
+  induction A with
+  | nil => rfl
+  | cons a as ih =>
+    simp only [List.flatMap_cons]
+    congr 1
+    · cases hcov : (G.plain a && (expand G [a]).all (fieldCovered G · f ts)) with
+      | true => simp
+      | false =>
+        simp only [Bool.false_eq_true, ↓reduceIte]
+        have h1 : restrictionAt G a f ts (rowIndex G f (stableCandidateRows G f cands)) = none :=
+          hall a List.mem_cons_self hcov
+        have h1' : restriction G a f ts cands = none := by
+          rwa [restrictionAt_eq, restrictionIn_stable] at h1
+        have h2 : restrictionAt G a f ts (rowIndex G f (stableCandidateRows G f cands')) = none := by
+          rw [restrictionAt_eq, restrictionIn_stable]
+          exact restriction_none_of_subset hsub h1'
+        rw [h1, h2]
+    · exact ih fun x hx => hall x (List.mem_cons_of_mem _ hx)
 
 theorem uncoveredField_sound [DecidableEq ι] {G : NormalGraph ι} {A : Ty ι} {f : PropKey} {ts : List Tag} {candidates : Ty ι}
     {n W h v flds code oid l u}
@@ -800,8 +1046,9 @@ theorem uncoveredField_sound [DecidableEq ι] {G : NormalGraph ι} {A : Ty ι} {
       exact coveredBy_sound (List.all_eq_true.mp hall d hd') hdv hno
     | _ => simp [fieldCovered] at hans
   | false =>
-    have hmem : (restriction G a f ts candidates).getD a ∈ uncoveredField G A f ts candidates :=
-      List.mem_flatMap.mpr ⟨a, ha, by simp [hd, restrictionAt_eq, restrictionIn_eq]⟩
+    have hmem : (restriction G a f ts candidates).getD a ∈ uncoveredField G A f ts candidates := by
+      rw [uncoveredField_eq_withIndex]
+      exact List.mem_flatMap.mpr ⟨a, ha, by simp [hd, restrictionAt_eq, restrictionIn_stable]⟩
     cases hr : restriction G a f ts candidates with
     | none =>
       simp only [hr, Option.getD_none] at hmem

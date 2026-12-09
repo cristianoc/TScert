@@ -378,7 +378,7 @@ instances whose signatures are the method's with either host as receiver. -/
     let methods := (expand G B).flatMap fun c => match c with
       | .refs _ _ _ _ ns _ _ | .dict _ _ _ _ _ ns _ _ _ => ns
       | _ => []
-    (expand G A).flatMap fun c => match c with
+    (expand G (PositiveCertificates.diffLabels B A)).flatMap fun c => match c with
       | .refs a bs vs _ _ _ _ =>
         match (Stored.views (a :: bs).flatten ++ vs).lookup CallArguments.protoField with
         | some P => (PositiveCertificates.protoChain G PositiveRules.protoChainDepth P).flatMap fun P => methods.flatMap fun q =>
@@ -438,6 +438,37 @@ theorem subtypeSearch_sound [DecidableEq ι] [Hashable ι] [Instantiates ι] {G 
     ∀ η, FamLe (mixedMeaning G η A) (mixedMeaning G η B) :=
   comparisonUsing_sound (by rwa [subtypeSearch, CheckResult.accepted_fromComparison] at h)
 
+/-- Direct core comparison without re-splitting `diffLabels` (used by `subtypeUsing`
+after `diffLabels` reduction is already handled and cached). -/
+@[nospecialize] def comparisonUsingCore [DecidableEq ι] [Hashable ι] [Instantiates ι]
+    (G : NormalGraph ι) (images : InstanceImageCheck G) (A B : Ty ι) :
+    PositiveCertificates.ComparisonResult (PositiveCertificates.SubtypeChoices ι) :=
+  if images.known A B then .established {} else
+  PositiveCertificates.compareUsingCore G images
+    (instantiationUsing G images instanceFuel)
+    (rowInstances G images instanceFuel)
+    images.budget.rounds [] A B
+
+theorem comparisonUsingCore_sound [DecidableEq ι] [Hashable ι] [Instantiates ι]
+    {G : NormalGraph ι} {images : InstanceImageCheck G} {A B}
+    (h : (comparisonUsingCore G images A B).accepted = true) :
+    ∀ η, FamLe (mixedMeaning G η A) (mixedMeaning G η B) := by
+  unfold comparisonUsingCore at h
+  split at h
+  · exact images.known_sound A B (by assumption)
+  · exact PositiveCertificates.compareUsingCore_sound h
+
+/-- Direct core subtype search without re-splitting `diffLabels`. -/
+@[nospecialize] def subtypeSearchCore [DecidableEq ι] [Hashable ι] [Instantiates ι]
+    (G : NormalGraph ι) (images : InstanceImageCheck G) (A B : Ty ι) :
+    CheckResult ι (PositiveCertificates.SubtypeChoices ι) :=
+  CheckResult.fromComparison images.budget.rounds A B (comparisonUsingCore G images.searching A B)
+
+theorem subtypeSearchCore_sound [DecidableEq ι] [Hashable ι] [Instantiates ι] {G : NormalGraph ι}
+    {images : InstanceImageCheck G} {A B : Ty ι} (h : (subtypeSearchCore G images A B).accepted = true) :
+    ∀ η, FamLe (mixedMeaning G η A) (mixedMeaning G η B) :=
+  comparisonUsingCore_sound (by rwa [subtypeSearchCore, CheckResult.accepted_fromComparison] at h)
+
 /-! ### Search with answered requests
 
 The subtype requests one search context answered, by source and target. A
@@ -463,6 +494,19 @@ structure Answered {ι : Type} [BEq ι] [Hashable ι] (G : NormalGraph ι) where
   fieldSlices : Std.HashMap (Ty ι × PropKey × List Tag × Bool × Ty ι) (Ty ι) := {}
   fieldSlices_ok : ∀ [DecidableEq ι] k r, fieldSlices.get? k = some r →
       r = PromiseCalls.memberFieldSlice G k.1 k.2.1 k.2.2.1 k.2.2.2.1 k.2.2.2.2 := by
+    intro _ _ _ h
+    simp at h
+  /-- Cached `rowIndex` tables for one candidate list (`rowIndexCands`), keyed
+  by field name, so repeated membership tests over the same pool build
+  `rowIndex G f (stableCandidateRows G f rowIndexCands)` once per field. -/
+  rowIndexCands : Ty ι := []
+  rowIndexCandsSet : Std.HashSet ι := {}
+  rowIndexCandsSet_ok : ∀ [DecidableEq ι] x, rowIndexCandsSet.contains x = true → x ∈ rowIndexCands := by
+    intro _ _ h
+    simp at h
+  rowIndices : Std.HashMap PropKey (Std.HashMap UInt64 (List (ι × Clause (Ty ι)))) := {}
+  rowIndices_ok : ∀ [DecidableEq ι] f idx, rowIndices.get? f = some idx →
+      idx = BranchRefinement.rowIndex G f (BranchRefinement.stableCandidateRows G f rowIndexCands) := by
     intro _ _ _ h
     simp at h
   /-- The passes of the candidate search (`produceRawUsing`) over every graph
@@ -497,33 +541,128 @@ theorem Answered.images_knownExt [DecidableEq ι] [Hashable ι] {G : NormalGraph
 `PromiseCalls.memberFieldSlice G`. -/
 @[nospecialize] def Answered.slices [DecidableEq ι] [Hashable ι] {G : NormalGraph ι} (s : Answered G) :
     PromiseCalls.FieldSlices G where
-  slice A f ts q candidates := (s.fieldSlices.get? (A, f, ts, q, candidates)).getD
-    (PromiseCalls.memberFieldSlice G A f ts q candidates)
+  slice A f ts q candidates :=
+    let cands := if q then [] else candidates
+    (s.fieldSlices.get? (A, f, ts, q, cands)).getD (PromiseCalls.memberFieldSlice G A f ts q cands)
   slice_eq := by
     funext A f ts q candidates
-    cases h : s.fieldSlices.get? (A, f, ts, q, candidates) with
-    | none => rfl
-    | some r => exact s.fieldSlices_ok _ _ h
+    cases q with
+    | true =>
+      simp only [↓reduceIte]
+      cases h : s.fieldSlices.get? (A, f, ts, true, []) with
+      | none => exact PromiseCalls.memberFieldSlice_true_candidates G A f ts [] candidates
+      | some r => exact (s.fieldSlices_ok _ _ h).trans (PromiseCalls.memberFieldSlice_true_candidates G A f ts [] candidates)
+    | false =>
+      simp only [Bool.false_eq_true, ↓reduceIte]
+      cases h : s.fieldSlices.get? (A, f, ts, false, candidates) with
+      | none => rfl
+      | some r => exact s.fieldSlices_ok _ _ h
+
+private theorem hashSet_foldl_mem {α : Type} [DecidableEq α] [Hashable α]
+    (l : List α) (acc : Std.HashSet α) (x : α)
+    (h : (l.foldl (fun m a => m.insert a) acc).contains x = true) :
+    acc.contains x = true ∨ x ∈ l := by
+  induction l generalizing acc with
+  | nil => exact .inl h
+  | cons a as ih =>
+    simp only [List.foldl_cons] at h
+    rcases ih (acc.insert a) h with h | h
+    · rw [Std.HashSet.contains_insert] at h
+      rcases Bool.or_eq_true_iff.mp h with ha | hacc
+      · exact .inr (by rw [beq_iff_eq.mp ha]; exact List.mem_cons_self)
+      · exact .inl hacc
+    · exact .inr (List.mem_cons_of_mem _ h)
+
+/-- Insert one proved `(key ↦ r)` entry into `s.fieldSlices`. -/
+@[nospecialize] def Answered.insertFieldSlice [inst0 : DecidableEq ι] [Hashable ι] {G : NormalGraph ι}
+    (s : Answered G) (key : Ty ι × PropKey × List Tag × Bool × Ty ι) (r : Ty ι)
+    (hr : r = PromiseCalls.memberFieldSlice G key.1 key.2.1 key.2.2.1 key.2.2.2.1 key.2.2.2.2) : Answered G :=
+  { s with
+    fieldSlices := s.fieldSlices.insert key r
+    fieldSlices_ok := fun {inst} k' r' hm => by
+      obtain rfl : inst = inst0 := Subsingleton.elim _ _
+      rw [Std.HashMap.get?_insert] at hm
+      split at hm
+      · rename_i hk
+        obtain rfl : key = k' := beq_iff_eq.mp hk
+        exact (Option.some.inj hm).symm.trans hr
+      · exact s.fieldSlices_ok k' r' hm }
 
 /-- `PromiseCalls.memberFieldSlice`, answered again from the table where its
-inputs were asked before. -/
+inputs were asked before, reusing cached `rowIndex` tables per `(f, candidates)`
+and recording `(A, f, ts, false, r) ↦ r` when no restriction fired so
+`PromiseCalls.memberYield` hits the table directly. -/
 @[nospecialize] def fieldSliceS [inst0 : DecidableEq ι] [Hashable ι] (G : NormalGraph ι) (A : Ty ι) (f : PropKey)
     (ts : List Tag) (q : Bool) (candidates : Ty ι) : StateM (Answered G) (Ty ι) := fun s =>
-  let key := (A, f, ts, q, candidates)
-  match s.fieldSlices.get? key with
-  | some r => (r, s)
-  | none =>
-    let r := PromiseCalls.memberFieldSlice G A f ts q candidates
-    (r, { s with
-      fieldSlices := s.fieldSlices.insert key r
-      fieldSlices_ok := fun {inst} k' r' hm => by
-        obtain rfl : inst = inst0 := Subsingleton.elim _ _
-        rw [Std.HashMap.get?_insert] at hm
-        split at hm
-        · rename_i hk
-          obtain rfl : key = k' := beq_iff_eq.mp hk
-          exact (Option.some.inj hm).symm
-        · exact s.fieldSlices_ok k' r' hm })
+  if hq : q then
+    let key := (A, f, ts, true, ([] : Ty ι))
+    match s.fieldSlices.get? key with
+    | some r => (r, s)
+    | none =>
+      let r := PromiseCalls.memberFieldSlice G A f ts true []
+      (r, s.insertFieldSlice key r rfl)
+  else
+    let key := (A, f, ts, false, candidates)
+    match s.fieldSlices.get? key with
+    | some r => (r, s)
+    | none =>
+      let s1 : { s' : Answered G // s'.rowIndexCands = candidates } :=
+        if hc : s.rowIndexCands = candidates then ⟨s, hc⟩
+        else
+          let cset := candidates.foldl (fun m a => m.insert a) {}
+          ⟨{ s with
+            rowIndexCands := candidates
+            rowIndexCandsSet := cset
+            rowIndexCandsSet_ok := fun {inst} x hx => by
+              obtain rfl : inst = inst0 := Subsingleton.elim _ _
+              rcases hashSet_foldl_mem candidates {} x hx with h0 | hm
+              · simp at h0
+              · exact hm
+            rowIndices := {}
+            rowIndices_ok := fun _ _ h => by simp at h }, rfl⟩
+      let ⟨idx, hidx, s2⟩ :
+          (idx : Std.HashMap UInt64 (List (ι × Clause (Ty ι)))) ×'
+          (idx = BranchRefinement.rowIndex G f (BranchRefinement.stableCandidateRows G f candidates)) ×'
+          { s' : Answered G // s'.rowIndexCands = candidates } :=
+        match hm : s1.1.rowIndices.get? f with
+        | some idx => ⟨idx, by rw [← s1.2]; exact s1.1.rowIndices_ok f idx hm, s1⟩
+        | none =>
+          let idx := BranchRefinement.rowIndex G f (BranchRefinement.stableCandidateRows G f candidates)
+          let s' : Answered G := { s1.1 with
+            rowIndices := s1.1.rowIndices.insert f idx
+            rowIndices_ok := fun {inst} f' idx' hm' => by
+              obtain rfl : inst = inst0 := Subsingleton.elim _ _
+              rw [Std.HashMap.get?_insert] at hm'
+              split at hm'
+              · rename_i hf
+                obtain rfl : f = f' := beq_iff_eq.mp hf
+                rw [s1.2]
+                exact (Option.some.inj hm').symm
+              · exact s1.1.rowIndices_ok f' idx' hm' }
+          ⟨idx, rfl, ⟨s', s1.2⟩⟩
+      let res := PromiseCalls.memberFieldSliceTracked G A f ts idx
+      let r := res.1
+      have hr : r = PromiseCalls.memberFieldSlice G A f ts false candidates := by
+        show (PromiseCalls.memberFieldSliceTracked G A f ts idx).1 = _
+        rw [hidx]
+        exact PromiseCalls.memberFieldSliceTracked_fst G A f ts candidates
+      let s3 := s2.1.insertFieldSlice key r hr
+      if hno : res.2 = false then
+        if hsub : r.all s2.1.rowIndexCandsSet.contains = true then
+          have hmem : ∀ b ∈ r, b ∈ candidates := fun b hb => by
+            rw [← s2.2]
+            exact s2.1.rowIndexCandsSet_ok b (List.all_eq_true.mp hsub b hb)
+          have hr' : r = PromiseCalls.memberFieldSlice G A f ts false r := by
+            have hno' : (PromiseCalls.memberFieldSliceTracked G A f ts
+                (BranchRefinement.rowIndex G f (BranchRefinement.stableCandidateRows G f candidates))).2 = false := by
+              rw [← hidx]; exact hno
+            have heq := PromiseCalls.memberFieldSliceTracked_subset hmem hno'
+            show (PromiseCalls.memberFieldSliceTracked G A f ts idx).1 = _
+            rw [hidx]
+            exact heq.symm
+          (r, s3.insertFieldSlice (A, f, ts, false, r) r hr')
+        else (r, s3)
+      else (r, s3)
 
 /-- An established inclusion recorded with its proof. -/
 @[nospecialize] def Answered.prove [DecidableEq ι] [Hashable ι] {G : NormalGraph ι} (s : Answered G)
@@ -639,6 +778,17 @@ where
         | [c'] => if found || c' != c then false else go true ls
         | _ => false
 
+/-- Cached direct core subtype search without `diffLabels` splitting. -/
+@[nospecialize] def subtypeUsingCore [DecidableEq ι] [Hashable ι] [Instantiates ι]
+    (G : NormalGraph ι) (images : InstanceImageCheck G) (A B : Ty ι) :
+    SearchM G (PositiveCertificates.SubtypeChoices ι) := fun s =>
+  match s.subtypes.get? (A, B) with
+  | some r => (if r.value.isSome && !s.proved.contains (A, B) then { r with value := none } else r, s)
+  | none =>
+    let r := subtypeSearchCore G images A B
+    let s := { s with subtypes := s.subtypes.insert (A, B) r }
+    (r, if h : r.accepted = true then s.prove A B (subtypeSearchCore_sound h) else s)
+
 /-- Subtype search as the producer asks it: an answered request is answered
 again from its first answer, `subtypeSearch`'s for the same graph, image
 check, source and target, an acceptance where its inclusion is among the
@@ -651,9 +801,29 @@ proved ones (`proved`). Untrusted: the consumer checks every result. -/
   -- (`proved_sound`), as its one writer below records it.
   | some r => (if r.value.isSome && !s.proved.contains (A, B) then { r with value := none } else r, s)
   | none =>
-    let r := subtypeSearch G images A B
-    let s := { s with subtypes := s.subtypes.insert (A, B) r }
-    (r, if h : r.accepted = true then s.prove A B (subtypeSearch_sound h) else s)
+    let A' := PositiveCertificates.diffLabels B A
+    if hne : A'.isEmpty then
+      let r : CheckResult ι (PositiveCertificates.SubtypeChoices ι) := pure {}
+      let s := { s with subtypes := s.subtypes.insert (A, B) r }
+      (r, s.prove A B (fun _ => PositiveRules.mixed_subset (PositiveCertificates.mem_of_diffLabels_empty hne)))
+    else if A'.length < A.length then
+      let (r', s) := subtypeUsingCore G images A' B s
+      if hp : r'.value.isSome && s.proved.contains (A', B) then
+        let hp' : s.proved.contains (A', B) = true := (Bool.and_eq_true _ _).mp hp |>.2
+        let s := { s with subtypes := s.subtypes.insert (A, B) r' }
+        (r', s.prove A B (fun η => PositiveCertificates.mixed_of_diffLabels (s.proved_sound A' B hp' η)))
+      else if PositiveCertificates.structurallyHopeless
+          (PositiveRules.reassign G (ParameterAssignment.empty .mixed)) A' B then
+        let r : CheckResult ι (PositiveCertificates.SubtypeChoices ι) := { r' with value := none }
+        (r, { s with subtypes := s.subtypes.insert (A, B) r })
+      else
+        let r := subtypeSearchCore G images A B
+        let s := { s with subtypes := s.subtypes.insert (A, B) r }
+        (r, if h : r.accepted = true then s.prove A B (subtypeSearchCore_sound h) else s)
+    else
+      let r := subtypeSearchCore G images A B
+      let s := { s with subtypes := s.subtypes.insert (A, B) r }
+      (r, if h : r.accepted = true then s.prove A B (subtypeSearchCore_sound h) else s)
 
 /-- The read summaries of the current request's scope, as its table. -/
 @[inline] def currentSummaries [BEq ι] [Hashable ι] {G : NormalGraph ι} : SearchM G (List (ReadSummary ι)) := fun s =>
@@ -1007,7 +1177,7 @@ came from a different context. No execution budget is inspected. -/
           (checkTreeS G images e).map fun _ => coerceBy sub e A
       let (seenOwn, ownArr) := keepFirst {} own
       return (ownArr.toList.findSearch? tryCtor).orElse fun _ =>
-        (keepFirst seenOwn pool).2.toList.findSearch? tryCtor
+        pool.findSearch? fun F => if seenOwn.contains F then failure else tryCtor F
     -- `.bind`'s forwarding descriptor: a leaf whose checker reads the saved
     -- slots from the context; the claimed type, or a pool type, is its result.
     | .makeAt (.bound (.var _) (.var _) _) [] [] =>
@@ -1048,9 +1218,11 @@ came from a different context. No execution budget is inspected. -/
           if j.term == a then some j.type else none
         let variableType := match a with | .var i => (Γ[i]?).toList | _ => []
         let preferred := variableType ++ exactTypes ++ termTypes
-        let (seenPref, prefArr) := keepFirst {} preferred
-        (prefArr.toList.findSearch? tryLet).orElse fun _ =>
-          (keepFirst seenPref pool).2.toList.findSearch? tryLet
+        if preferred.isEmpty then pool.findSearch? tryLet
+        else
+          let (seenPref, prefArr) := keepFirst {} preferred
+          (prefArr.toList.findSearch? tryLet).orElse fun _ =>
+            pool.findSearch? fun B => if seenPref.contains B then failure else tryLet B
     | .invoke f recv args =>
       -- A callee read from a slot is tried first at the slot's own type, a
       -- fixed signature of it before its variadic ones (a call of a guard at
@@ -1816,7 +1988,9 @@ type, a type of the pool the test decides. Untrusted: the checker decides. -/
 @[nospecialize] def nodeYields [DecidableEq ι] [Hashable ι] [Instantiates ι] (G : NormalGraph ι)
     (images : InstanceImageCheck G) (pool : List (Ty ι)) (Γ : List (Ty ι))
     (implies : List (PromiseCalls.Implication ι)) (e : Evidence ι)
-    (out k : HeapKnowledge.Knowledge) : StateM (Answered G) (List (PromiseCalls.Yield ι)) :=
+    (out k : HeapKnowledge.Knowledge)
+    (poolFlat : Thunk (Ty ι) := Thunk.mk fun _ => (keepFirst {} pool.flatten).2.toList) :
+    StateM (Answered G) (List (PromiseCalls.Yield ι)) :=
   match PromiseCalls.promiseOf G e with
   | some (effect, a, T) =>
     if [HeapExpressionRules.ordinaryOutput k, PromiseCalls.promiseOutput effect k].any fun o =>
@@ -1888,7 +2062,7 @@ where
         | some A => do
           -- A partly covered arm is read at a label of the pool its
           -- record restricts to (member-split): the claims name it.
-          let sliced ← fieldSliceS G A g.field ts q (keepFirst {} pool.flatten).2.toList
+          let sliced ← fieldSliceS G A g.field ts q (if q then [] else poolFlat.get)
           if sliced == A then pure none else
           pure (some { conditional := q, onFalse := !q, target := g.cell, type := sliced, evidence := some {} })
     pure (fewestLast (slot ++ fields))
@@ -1961,7 +2135,9 @@ The producer tries bounded selections and orderings against the edge
 obligations. Untrusted: the checker decides. -/
 @[nospecialize] def sliceYields [DecidableEq ι] [Hashable ι] [Instantiates ι] (G : NormalGraph ι)
     (images : InstanceImageCheck G) (pool : List (Ty ι)) (Γ : List (Ty ι)) (e : Evidence ι)
-    (k : HeapKnowledge.Knowledge) : StateM (Answered G) (List (PromiseCalls.Yield ι)) :=
+    (k : HeapKnowledge.Knowledge)
+    (poolFlat : Thunk (Ty ι) := Thunk.mk fun _ => (keepFirst {} pool.flatten).2.toList) :
+    StateM (Answered G) (List (PromiseCalls.Yield ι)) :=
   match PromiseCalls.promiseOf G e with
   | some _ => pure []
   | none =>
@@ -1996,7 +2172,7 @@ where
       | none => none
     let slots := answers.filterMap fun q => yieldAt i q (PromiseCalls.memberSlotSlice G (Γ[i]?.getD []) ts q)
     let fields ← (answers.flatMap fun q => (reads i).map (q, ·)).filterMapM fun (q, g) => do
-      let sliced ← fieldSliceS G (Γ[g.cell]?.getD []) g.field ts q (keepFirst {} pool.flatten).2.toList
+      let sliced ← fieldSliceS G (Γ[g.cell]?.getD []) g.field ts q (if q then [] else poolFlat.get)
       pure (yieldAt g.cell q sliced)
     pure (slots ++ fields)
 

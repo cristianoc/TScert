@@ -70,6 +70,7 @@ theorem compareUsing_reassign (S T : List ι) (instantiation : List ι → List 
     compareUsing (reassign G η) (images.reassign η) S T instantiation members =
       compareUsing G images S T instantiation members := by
   simp only [compareUsing, budget_reassign, known_reassign, compareUsingCore_reassign]
+  rfl
 
 theorem check_reassign (S T : List ι) (p : SubtypeChoices ι) :
     PositiveCertificates.checkUsing (reassign G η) (images.reassign η) S T p =

@@ -1352,25 +1352,29 @@ private theorem foldl_filter_eq (A : List α) (ts : List β) (p : β → α → 
     funext a
     exact Bool.and_comm _ _
 
+/-- The `false`-branch filter of `memberFieldSlice`: expands each label of `A`
+and its field rows once, using `TagIndex` for `O(1)` lookup on single-clause
+literal fields. -/
+@[nospecialize] def memberFieldSliceFilter (G : NormalGraph ι) (A : Ty ι) (f : PropKey) (ts : List Tag) : Ty ι :=
+  let idx := BranchRefinement.TagIndex.of ts
+  A.filter fun a =>
+    if !G.plain a then true else
+    let rowsList := (expand G [a]).map (BranchRefinement.factFieldRows G · f)
+    match rowsList with
+    | [[[k]]] =>
+      match idx, k with
+      | .nums _, .numLit _ => idx.allFalse ts k
+      | .strs _, .strLit _ => idx.allFalse ts k
+      | _, _ => ts.all fun t => !(tagClause t k == some true)
+    | _ => ts.all fun t => !(rowsList.all fun rows => rows.any fun fs => fs.all fun k => tagClause t k == some true)
+
 /-- `memberFieldSlice` on the false branch: expands each label of `A` and its
 field rows once, and uses `TagIndex` for `O(1)` lookup on single-clause literal
 fields. -/
 @[nospecialize] def memberFieldSliceFast (G : NormalGraph ι) (A : Ty ι) (f : PropKey) (ts : List Tag) (q : Bool)
     (candidates : Ty ι) : Ty ι :=
   if q then memberSlice (fun B t q => fieldSlice G B f t q) A ts true
-  else
-    let idx := BranchRefinement.TagIndex.of ts
-    let filtered := A.filter fun a =>
-      if !G.plain a then true else
-      let rowsList := (expand G [a]).map (BranchRefinement.factFieldRows G · f)
-      match rowsList with
-      | [[[k]]] =>
-        match idx, k with
-        | .nums _, .numLit _ => idx.allFalse ts k
-        | .strs _, .strLit _ => idx.allFalse ts k
-        | _, _ => ts.all fun t => !(tagClause t k == some true)
-      | _ => ts.all fun t => !(rowsList.all fun rows => rows.any fun fs => fs.all fun k => tagClause t k == some true)
-    BranchRefinement.uncoveredField G filtered f ts candidates
+  else BranchRefinement.uncoveredField G (memberFieldSliceFilter G A f ts) f ts candidates
 
 private theorem tagIndex_nums_all {ts : List Tag} {set : Std.HashSet UInt64}
     (h : BranchRefinement.TagIndex.of ts = .nums set) : ∀ t ∈ ts, ∃ b, t = .numEq b := by
@@ -1432,67 +1436,100 @@ private theorem allFalse_eq_notTrue_str {tags : List Tag} (hall : ∀ t ∈ tags
   constructor <;> intro H t ht <;> obtain ⟨x, rfl⟩ := hall t ht <;> have := H _ ht <;>
     cases hn : (x == s) <;> simp [tagClause, hn] at this ⊢
 
+theorem memberFieldSliceFilter_eq (G : NormalGraph ι) (A : Ty ι) (f : PropKey) (ts : List Tag) :
+    memberSlice (fun B t q => fieldSlice G B f t q) A ts false = memberFieldSliceFilter G A f ts := by
+  unfold memberFieldSliceFilter
+  simp only [memberSlice, Bool.false_eq_true, ↓reduceIte, fieldSlice]
+  rw [foldl_filter_eq]
+  apply congrArg (fun p => A.filter p)
+  funext a
+  cases hp : G.plain a with
+  | false => simp
+  | true =>
+    simp only [Bool.not_true, Bool.not_false, Bool.false_eq_true, ↓reduceIte, Bool.true_and, fieldAnswers_eq_rows]
+    have hmap : ∀ t : Tag,
+        ((expand G [a]).all fun c => (BranchRefinement.factFieldRows G c f).any fun cs => cs.all fun p => tagClause t p == some true) =
+        (((expand G [a]).map (BranchRefinement.factFieldRows G · f)).all fun rows =>
+          rows.any fun fs => fs.all fun k => tagClause t k == some true) := fun t => by
+      rw [List.all_map]; rfl
+    simp only [hmap]
+    cases hrl : (expand G [a]).map (BranchRefinement.factFieldRows G · f) with
+    | nil => rfl
+    | cons r1 rs =>
+      cases rs with
+      | cons _ _ => simp
+      | nil =>
+        cases r1 with
+        | nil => rfl
+        | cons f1 fs =>
+          cases fs with
+          | cons _ _ => simp
+          | nil =>
+            cases f1 with
+            | nil => rfl
+            | cons k ks =>
+              cases ks with
+              | cons _ _ => rfl
+              | nil =>
+                simp only [List.all_cons, List.all_nil, Bool.and_true, List.any_cons, List.any_nil, Bool.or_false]
+                cases hidx : BranchRefinement.TagIndex.of ts with
+                | nums set =>
+                  cases k with
+                  | numLit v =>
+                    have hal := BranchRefinement.TagIndex.allFalse_eq (ι := ι) ts (.numLit v)
+                    rw [hidx] at hal
+                    dsimp only
+                    rw [hal]
+                    exact (allFalse_eq_notTrue_num (tagIndex_nums_all hidx) v).symm
+                  | _ => rfl
+                | strs set =>
+                  cases k with
+                  | strLit s =>
+                    have hal := BranchRefinement.TagIndex.allFalse_eq (ι := ι) ts (.strLit s)
+                    rw [hidx] at hal
+                    dsimp only
+                    rw [hal]
+                    exact (allFalse_eq_notTrue_str (tagIndex_strs_all hidx) s).symm
+                  | _ => rfl
+                | other => rfl
+
 @[csimp] theorem memberFieldSlice_eq_fast : @memberFieldSlice = @memberFieldSliceFast := by
   funext ι _ G A f ts q candidates
   unfold memberFieldSlice memberFieldSliceFast
   cases q with
   | true => rfl
-  | false =>
-    dsimp only
-    apply congrArg (fun X => BranchRefinement.uncoveredField G X f ts candidates)
-    simp only [memberSlice, Bool.false_eq_true, ↓reduceIte, fieldSlice]
-    rw [foldl_filter_eq]
-    apply congrArg (fun p => A.filter p)
-    funext a
-    cases hp : G.plain a with
-    | false => simp
-    | true =>
-      simp only [Bool.not_true, Bool.not_false, Bool.false_eq_true, ↓reduceIte, Bool.true_and, fieldAnswers_eq_rows]
-      have hmap : ∀ t : Tag,
-          ((expand G [a]).all fun c => (BranchRefinement.factFieldRows G c f).any fun cs => cs.all fun p => tagClause t p == some true) =
-          (((expand G [a]).map (BranchRefinement.factFieldRows G · f)).all fun rows =>
-            rows.any fun fs => fs.all fun k => tagClause t k == some true) := fun t => by
-        rw [List.all_map]; rfl
-      simp only [hmap]
-      cases hrl : (expand G [a]).map (BranchRefinement.factFieldRows G · f) with
-      | nil => rfl
-      | cons r1 rs =>
-        cases rs with
-        | cons _ _ => simp
-        | nil =>
-          cases r1 with
-          | nil => rfl
-          | cons f1 fs =>
-            cases fs with
-            | cons _ _ => simp
-            | nil =>
-              cases f1 with
-              | nil => rfl
-              | cons k ks =>
-                cases ks with
-                | cons _ _ => rfl
-                | nil =>
-                  simp only [List.all_cons, List.all_nil, Bool.and_true, List.any_cons, List.any_nil, Bool.or_false]
-                  cases hidx : BranchRefinement.TagIndex.of ts with
-                  | nums set =>
-                    cases k with
-                    | numLit v =>
-                      have hal := BranchRefinement.TagIndex.allFalse_eq (ι := ι) ts (.numLit v)
-                      rw [hidx] at hal
-                      dsimp only
-                      rw [hal]
-                      exact (allFalse_eq_notTrue_num (tagIndex_nums_all hidx) v).symm
-                    | _ => rfl
-                  | strs set =>
-                    cases k with
-                    | strLit s =>
-                      have hal := BranchRefinement.TagIndex.allFalse_eq (ι := ι) ts (.strLit s)
-                      rw [hidx] at hal
-                      dsimp only
-                      rw [hal]
-                      exact (allFalse_eq_notTrue_str (tagIndex_strs_all hidx) s).symm
-                    | _ => rfl
-                  | other => rfl
+  | false => rw [memberFieldSliceFilter_eq]
+
+theorem memberFieldSlice_true_candidates (G : NormalGraph ι) (A : Ty ι) (f : PropKey)
+    (ts : List Tag) (c1 c2 : Ty ι) :
+    memberFieldSlice G A f ts true c1 = memberFieldSlice G A f ts true c2 := rfl
+
+/-- `memberFieldSlice` on the false branch using a precomputed `rowIndex`,
+also reporting whether any surviving label was replaced by a restriction. -/
+@[nospecialize] def memberFieldSliceTracked (G : NormalGraph ι) (A : Ty ι) (f : PropKey) (ts : List Tag)
+    (idx : Std.HashMap UInt64 (List (ι × PositiveNormalization.Clause (Ty ι)))) : Ty ι × Bool :=
+  BranchRefinement.uncoveredFieldTracked G (memberFieldSliceFilter G A f ts) f ts idx
+
+theorem memberFieldSliceTracked_fst (G : NormalGraph ι) (A : Ty ι) (f : PropKey) (ts : List Tag)
+    (cands : Ty ι) :
+    (memberFieldSliceTracked G A f ts (BranchRefinement.rowIndex G f (BranchRefinement.stableCandidateRows G f cands))).1 =
+      memberFieldSlice G A f ts false cands := by
+  unfold memberFieldSliceTracked memberFieldSlice
+  simp only [Bool.false_eq_true, ↓reduceIte, memberFieldSliceFilter_eq,
+    BranchRefinement.uncoveredFieldTracked_fst, BranchRefinement.uncoveredField_eq_withIndex]
+
+theorem memberFieldSliceTracked_subset {G : NormalGraph ι} {A : Ty ι} {f : PropKey} {ts : List Tag}
+    {cands cands' : Ty ι}
+    (hsub : ∀ b ∈ cands', b ∈ cands)
+    (hno : (memberFieldSliceTracked G A f ts
+      (BranchRefinement.rowIndex G f (BranchRefinement.stableCandidateRows G f cands))).2 = false) :
+    memberFieldSlice G A f ts false cands' =
+      (memberFieldSliceTracked G A f ts
+        (BranchRefinement.rowIndex G f (BranchRefinement.stableCandidateRows G f cands))).1 := by
+  unfold memberFieldSliceTracked at hno ⊢
+  unfold memberFieldSlice
+  simp only [Bool.false_eq_true, ↓reduceIte, memberFieldSliceFilter_eq]
+  exact BranchRefinement.uncoveredFieldTracked_subset hsub hno
 
 /-- `memberFieldSlice` as a check reads it: the function, or the function's
 values at the keys a check meets, read from a table (`FieldSlices.eq_direct`). -/

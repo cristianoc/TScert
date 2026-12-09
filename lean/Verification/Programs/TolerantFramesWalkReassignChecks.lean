@@ -130,16 +130,82 @@ theorem subtypeSearch_reassign (A B : Ty ι) :
   rw [searching_reassign, instantiationUsing_reassign, rowInstances_reassign, Parametricity.compareUsing_reassign]
   rfl
 
+theorem subtypeSearchCore_reassign (A B : Ty ι) :
+    subtypeSearchCore (reassign G η) (images.reassign η) A B = subtypeSearchCore G images A B := by
+  unfold subtypeSearchCore comparisonUsingCore
+  rw [searching_reassign, instantiationUsing_reassign, rowInstances_reassign,
+    Parametricity.budget_reassign, Parametricity.known_reassign, Parametricity.compareUsingCore_reassign]
+  rfl
+
+theorem subtypeUsingCore_reassign (A B : Ty ι) (s : Answered G) :
+    subtypeUsingCore (reassign G η) (images.reassign η) A B (Answered.reassign s η) =
+      ((subtypeUsingCore G images A B s).1, Answered.reassign (subtypeUsingCore G images A B s).2 η) := by
+  unfold subtypeUsingCore
+  cases hget : s.subtypes.get? (A, B) with
+  | some r =>
+    have hget' : (Answered.reassign s η).subtypes.get? (A, B) = some r := hget
+    rw [hget']
+    rfl
+  | none =>
+    have hget' : (Answered.reassign s η).subtypes.get? (A, B) = none := hget
+    rw [hget']
+    dsimp only
+    simp only [subtypeSearchCore_reassign]
+    by_cases ha : (subtypeSearchCore G images A B).accepted = true
+    · simp only [dite_eq_left_of_eq_true (eq_true ha)]; rfl
+    · simp only [dite_eq_right_of_eq_false (eq_false ha)]; rfl
+
 /-- **A subtype request at a reassigned graph**: the same result, the
 answers reassigned (`Answered.reassign`). -/
 theorem subtypeUsing_reassign (A B : Ty ι) (s : Answered G) :
     subtypeUsing (reassign G η) (images.reassign η) A B (Answered.reassign s η) =
       ((subtypeUsing G images A B s).1, Answered.reassign (subtypeUsing G images A B s).2 η) := by
   unfold subtypeUsing
-  simp only [Answered.reassign, subtypeSearch_reassign]
-  split <;> rename_i h
-  · rfl
-  · split <;> rfl
+  cases hget : s.subtypes.get? (A, B) with
+  | some r =>
+    have hget' : (Answered.reassign s η).subtypes.get? (A, B) = some r := hget
+    rw [hget']
+    rfl
+  | none =>
+    have hget' : (Answered.reassign s η).subtypes.get? (A, B) = none := hget
+    rw [hget']
+    dsimp only
+    by_cases hne : (PositiveCertificates.diffLabels B A).isEmpty = true
+    · simp only [dite_eq_left_of_eq_true (eq_true hne)]; rfl
+    · simp only [dite_eq_right_of_eq_false (eq_false hne)]
+      by_cases hlt : (PositiveCertificates.diffLabels B A).length < A.length
+      · simp only [ite_true, hlt]
+        rw [subtypeUsingCore_reassign]
+        dsimp only
+        by_cases hp : ((subtypeUsingCore G images (PositiveCertificates.diffLabels B A) B s).1.value.isSome &&
+            (subtypeUsingCore G images (PositiveCertificates.diffLabels B A) B s).2.proved.contains
+              (PositiveCertificates.diffLabels B A, B)) = true
+        · have hp' : ((subtypeUsingCore G images (PositiveCertificates.diffLabels B A) B s).1.value.isSome &&
+              (Answered.reassign (subtypeUsingCore G images (PositiveCertificates.diffLabels B A) B s).2 η).proved.contains
+                (PositiveCertificates.diffLabels B A, B)) = true := hp
+          simp only [dite_eq_left_of_eq_true (eq_true hp'), dite_eq_left_of_eq_true (eq_true hp)]; rfl
+        · have hp' : ¬(((subtypeUsingCore G images (PositiveCertificates.diffLabels B A) B s).1.value.isSome &&
+              (Answered.reassign (subtypeUsingCore G images (PositiveCertificates.diffLabels B A) B s).2 η).proved.contains
+                (PositiveCertificates.diffLabels B A, B)) = true) := hp
+          simp only [dite_eq_right_of_eq_false (eq_false hp'), dite_eq_right_of_eq_false (eq_false hp)]
+          by_cases hsh : PositiveCertificates.structurallyHopeless
+              (PositiveRules.reassign G (ParameterAssignment.empty .mixed))
+              (PositiveCertificates.diffLabels B A) B = true
+          · have hsh' : PositiveCertificates.structurallyHopeless
+                (PositiveRules.reassign (reassign G η) (ParameterAssignment.empty .mixed))
+                (PositiveCertificates.diffLabels B A) B = true := hsh
+            simp only [hsh, hsh', ite_true]; rfl
+          · have hsh' : ¬(PositiveCertificates.structurallyHopeless
+                (PositiveRules.reassign (reassign G η) (ParameterAssignment.empty .mixed))
+                (PositiveCertificates.diffLabels B A) B = true) := hsh
+            simp only [hsh, hsh', subtypeSearchCore_reassign]
+            by_cases ha : (subtypeSearchCore G images A B).accepted = true
+            · simp only [dite_eq_left_of_eq_true (eq_true ha)]; rfl
+            · simp only [dite_eq_right_of_eq_false (eq_false ha)]; rfl
+      · simp only [hlt, ite_false, subtypeSearchCore_reassign]
+        by_cases ha : (subtypeSearchCore G images A B).accepted = true
+        · simp only [dite_eq_left_of_eq_true (eq_true ha)]; rfl
+        · simp only [dite_eq_right_of_eq_false (eq_false ha)]; rfl
 
 omit [DecidableEq ι] [Hashable ι] [Instantiates ι] in
 /-- A left fold commuting with a map of its state. -/
