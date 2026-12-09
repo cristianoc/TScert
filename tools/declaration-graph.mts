@@ -54,7 +54,7 @@ import { openFrontEndCompiler, releaseCompiler } from "./compiler-channel.mts";
 import { inDeclarationSession, noteAutomaticCollection } from "./declaration-session.mts";
 
 import {
-  DeclarationError, aliasKey, declarationError, declarationOrigin, declarationSpanOf, expressionAt,
+  DeclarationError, aliasKey, declarationError, declarationOrigin, expressionAt,
   isTypeDeclaration, mergedParameters, moduleIds, refusalAt, statementsOnPath, targetOf,
   type DeclarationObservations, type ExactOptional, type FunctionTerm, type LibraryType, type SeenDiagnostic, type TypeDeclaration,
 } from "./declaration-core.mts";
@@ -78,10 +78,7 @@ import {
   finalizeDeclarations, promisedDefinitions, promisedValues, settleDeclarations,
   type DeclarationStart,
 } from "./declaration-finalize.mts";
-export {
-  declarationSpanOf, expressionAt, layoutFree, libraryArguments, libraryTerm, withoutBounds,
-  type DeclarationObservations, type LibraryType, type SeenDiagnostic,
-};
+export type { DeclarationObservations, LibraryType, SeenDiagnostic } from "./declaration-core.mts";
 
 /** Whether TypeScript's type is the compiler API's `NodeArray<T>`, which the
  * model reads as a dense readonly array of its elements (COMPILER-API.md,

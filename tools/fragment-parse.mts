@@ -42,10 +42,12 @@ import { enclosingBinders } from "./computed-types.mts";
 // named-record.mts reads a named type's record shape, which a mapped type over it maps.
 import { aliasMeaning, definitionKey, deferredInAst, deferredInModule, elaboratePreconditionWithRecords, recordShape, settleTerm, type NamedRecords } from "./named-record.mts";
 // declaration-graph.mts collects the declarations the source reaches: the declaration document the Fragment carries for Lean to lower.
-import { collectDeclarationsFromServices, exactOptionalOf, expressionAt, libraryArguments, libraryTerm, declarationSpanOf, rootedAtModule, type Answered,
-  type BindingAnswers, type BindingRequests, type BlockType, type DeclarationObservations, type DeclarationServices,
-  type EnumAnswers, type EnumRequests, type LibraryType, type OperationAnswers, type OperationRequests,
-  type RootRequests, type SeenDiagnostic, type TypeAnswers, type TypeRequests }
+import { declarationSpanOf, expressionAt, type DeclarationObservations, type LibraryType, type SeenDiagnostic } from "./declaration-core.mts";
+import { libraryArguments, libraryTerm } from "./declaration-elaborate.mts";
+import { collectDeclarationsFromServices, exactOptionalOf, rootedAtModule, type Answered,
+  type BindingAnswers, type BindingRequests, type BlockType, type DeclarationServices,
+  type EnumAnswers, type EnumRequests, type OperationAnswers, type OperationRequests,
+  type RootRequests, type TypeAnswers, type TypeRequests }
   from "./declaration-graph.mts";
 // compiler-channel.mts opens and releases the compiler, every request's failure a tool failure.
 import { openFrontEndCompiler, releaseCompiler } from "./compiler-channel.mts";
