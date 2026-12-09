@@ -793,7 +793,7 @@ def interface (f : FilePlans) (fuel : Nat) (i : Nat) («given» : Option (Std.Ha
 /-- A plan's request at `top` with no throw bound: its walk unbounded. -/
 def openAt (f : FilePlans) (i : Nat) : FilePlans :=
   { f with plans := f.plans.zipIdx.map fun (p, j) => if j != i then p else p.map fun
-    | .graph name pos r => .graph name pos { r with footprint := .top, onThrow := false } }
+    | .graph name pos r => .graph name pos { r with footprint := .top, onThrow := false, stated := none } }
 
 /-- Whether member `i`'s plan runs its main graph with no bound when open
 (`passMember`'s `bounded`): no fresh result stated. -/
@@ -852,7 +852,8 @@ private def runDirectPreparedForProposal (g : FilePlans) (fuel i : Nat)
   match g.plans[i]? with
   | some (.ok (.graph _ _ r)) =>
     if r.regional.isSome || r.poly.isSome || r.qualification.isSome ||
-        r.footprint != .top || r.onThrow || r.fresh || r.freshRegion || r.freshObj || r.freshArrFields ||
+        (r.footprint != .top && !(r.footprint == keepAll && !r.onThrow)) ||
+        r.onThrow || r.fresh || r.freshRegion || r.freshObj || r.freshArrFields ||
         r.preservesPublic || r.preservesPublicHeap || r.noPrivLeak then none
     else if !(RequestJson.asyncEffects r.async r.footprint && (!r.async || !r.fresh) &&
         RequestJson.statedWithin r.async r.footprint r.onThrow r.fresh r.stated) then none
@@ -871,9 +872,11 @@ private def runDirectPreparedForProposal (g : FilePlans) (fuel i : Nat)
       let specG := if checkSpec then
           buildSpecGoal G r (confOwnedOf prep.confinement) prep.freshCodes true
         else none
+      let bounded := r.footprint != .top && !r.program.all fun n => Purity.pureTerm n.expression
+      let bound := if bounded then some (RunBound.ofRequest r.footprint r.onThrow r.fresh) else none
       let runOne (frUse : List (Nat × List Confinement.FrameSpec)) (confUse : Option LocalConfinement.Table) :=
         match SinglePass.runWalk G I prep.pool fuel r.program r.claims r.start r.inputs r.goal r.assertions r.cuts r.candidates
-            r.entryIndices [] (prep.e ++ prep.rendered) codes r.aliases .ordinary prep.freshAnswers #[] 1000000000 none
+            r.entryIndices [] (prep.e ++ prep.rendered) codes r.aliases .ordinary prep.freshAnswers #[] 1000000000 bound
             main.implies main.args r.ensures main.inputs r.entrySeparation none false false none true frUse prep.givenFresh false with
         | .error stop => (stop.outcome.outcome, stop.counts, stop.answers, none)
         | .ok (σ, reachable) =>
@@ -907,6 +910,7 @@ private def runDirectPreparedForProposal (g : FilePlans) (fuel i : Nat)
           | .refused "local confinement" none none => runOne [] none
           | _ => res
         | none => runOne [] none
+      if o matches .outsideBound _ then none else
       let oFinal : SinglePass.Outcome _ := match o.asRefusal with
         | .accepted =>
           if !summariesChecked r after.summaries.toList then .refused "a read summary"
@@ -1318,6 +1322,59 @@ private def staticPreservesPublic {σ ι : Type} [LabelStore.Labels ι] [LabelSt
       r.publicEntry pubForNc r.confinedEntry.modOwned r.confinedEntry.modCells
       r.confinedEntry.modClosure onlyPph
 
+/-- Static check that every control-flow path from `r.start` to a non-empty
+return must pass through a call whose non-path normal footprint is already at
+least `target` and whose non-path throwing footprint is `.top`, so proposal
+inference cannot tighten the written summary `(target, .top)`. -/
+private def staticCannotTightenWritten {σ ι : Type} [LabelStore.Labels ι] [LabelStore.StoreView σ ι]
+    (G : NormalGraph ι) (r : SourceElaboration.SourceRequest σ ι) (target : Footprints.Closed) : Bool := Id.run do
+  if target == keepAll then return true
+  let nodes := r.program.toArray
+  let claimed := r.claims.toArray
+  let n := nodes.size
+  if r.start ≥ n then return false
+  let isAtLeastTarget (l : Nat) : Bool :=
+    match nodes[l]?, claimed[l]? with
+    | some nd, some cl =>
+      match nd.expression with
+      | .invoke (.var fSlot) _ _ =>
+        !ExpressionEffects.emptyType G cl.type &&
+        match PositiveRules.expand G (cl.context.getD fSlot []) with
+        | [.arrs L S] | [.callable _ _ L S _] =>
+          let effs := (L.map (·.effect)) ++ (S.map (·.effect))
+          !effs.isEmpty && effs.all fun eff =>
+            let nonPath := eff.schema.normal.frame.filter fun (reg, _) =>
+              match reg with | .all | .cls _ => true | _ => false
+            let nonPathT := eff.schema.exceptional.frame.filter fun (reg, _) =>
+              match reg with | .all | .cls _ => true | _ => false
+            (match ofFrame nonPath with | some c => Footprints.Closed.le target c | none => false) &&
+            ofFrame nonPathT == some .top
+        | _ => false
+      | _ => false
+    | _, _ => false
+  let mut visited : Array Bool := Array.replicate n false
+  let mut q : List Nat := [r.start]
+  visited := visited.set! r.start true
+  while !q.isEmpty do
+    match q with
+    | [] => break
+    | l :: rest =>
+      q := rest
+      let some nd := nodes[l]? | continue
+      let some cl := claimed[l]? | continue
+      if let some h := nd.handler then
+        if h.label < n && !visited[h.label]! then
+          visited := visited.set! h.label true
+          q := h.label :: q
+      if ExpressionEffects.emptyType G cl.type then continue
+      if isAtLeastTarget l then continue
+      if nd.continuation matches .ret then return false
+      for t in successors nd.continuation do
+        if t.label < n && !visited[t.label]! then
+          visited := visited.set! t.label true
+          q := t.label :: q
+  return true
+
 /-- Fast proposal path for an explicit `Effects<P, T>` member whose return type
 cannot carry a callable and cannot alias a parameter: proposes `freshRegion`,
 `freshObj`, `freshArrFields`, `preservesPublic`, and `preservesPublicHeap`
@@ -1327,37 +1384,61 @@ directly from `LocalConfinement` and `EffectSpecCheck` without running
 private def proposeExplicitSpecFast (f : FilePlans) (i : Nat) : Option Established :=
   match f.plans[i]?, f.fr.units[i]? with
   | some (.ok (.graph _ _ r)), some (fn, tps, none) =>
+    let canReturnFn := (resultWithFootprint f.fr.d.types fn.ret keepAll).isOk
+    let canRetPph := (resultWithFootprint f.fr.d.types fn.ret .top true).isOk
+    if r.async || r.qualification.isSome || r.poly.isSome || r.regional.isSome ||
+        r.fresh || canReturnFn || canRetPph then none
+    else
     match r.effectSpec with
     | some (sp, _) =>
-      let canReturnFn := (resultWithFootprint f.fr.d.types fn.ret keepAll).isOk
-      let canRetPph := (resultWithFootprint f.fr.d.types fn.ret .top true).isOk
-      if r.async || r.qualification.isSome || r.poly.isSome || r.regional.isSome ||
-          r.fresh || canReturnFn || canRetPph then none
+      let G := StoreView.graph f.F.store
+      if !staticMustBeTopNormal G r then none
       else
-        let G := StoreView.graph f.F.store
-        if !staticMustBeTopNormal G r then none
+      let aliasEligible := tps.isEmpty && !fn.async && !fn.convertsReceiver && fn.guard.isNone && !fn.params.any (·.rest)
+      if staticCanReturnAlias G r fn.params.length aliasEligible then none
+      else
+        let nodes := r.program.toArray
+        let claimed := r.claims.toArray
+        let n := nodes.size
+        let retAllInert : Bool :=
+          (List.range n).all fun l =>
+            match nodes[l]?, claimed[l]? with
+            | some nd, some cl => !(nd.continuation matches .ret) || LocalConfinement.inertTy G cl.type
+            | _, _ => true
+        let retNodes := staticReachableReturns r
+        let (freshRegion, freshObj, freshArrFields) := staticFreshSpecs G r retNodes retAllInert true
+        let needsPreservesPublic := !sp.isModStateOnly || !retAllInert
+        let (preservesPublic, preservesPublicHeap) := staticPreservesPublic G r needsPreservesPublic false
+        let nArgs := r.inputs.length - r.siblings.length
+        if sp.hasModState && !sp.isModStateOnly && LocalConfinement.proposeNoPrivLeakOk G r.program r.claims r.start nArgs then
+          none
         else
-        let aliasEligible := tps.isEmpty && !fn.async && !fn.convertsReceiver && fn.guard.isNone && !fn.params.any (·.rest)
-        if staticCanReturnAlias G r fn.params.length aliasEligible then none
+          some ⟨⟨some .top, some .top⟩, .top, false, none, false, freshRegion, freshObj, freshArrFields, preservesPublic, preservesPublicHeap, false, 0⟩
+    | none =>
+      match r.stated with
+      | some st =>
+        if st.onThrow || r.onThrow || r.footprint != st.closed || !r.candidates.all (·.2.isEmpty) then none
         else
-          let nodes := r.program.toArray
-          let claimed := r.claims.toArray
-          let n := nodes.size
-          let retAllInert : Bool :=
-            (List.range n).all fun l =>
-              match nodes[l]?, claimed[l]? with
-              | some nd, some cl => !(nd.continuation matches .ret) || LocalConfinement.inertTy G cl.type
-              | _, _ => true
-          let retNodes := staticReachableReturns r
-          let (freshRegion, freshObj, freshArrFields) := staticFreshSpecs G r retNodes retAllInert true
-          let needsPreservesPublic := !sp.isModStateOnly || !retAllInert
-          let (preservesPublic, preservesPublicHeap) := staticPreservesPublic G r needsPreservesPublic false
-          let nArgs := r.inputs.length - r.siblings.length
-          if sp.hasModState && !sp.isModStateOnly && LocalConfinement.proposeNoPrivLeakOk G r.program r.claims r.start nArgs then
-            none
+          let G := StoreView.graph f.F.store
+          if !staticCannotTightenWritten G r st.closed then none
           else
-            some ⟨⟨some .top, some .top⟩, .top, false, none, false, freshRegion, freshObj, freshArrFields, preservesPublic, preservesPublicHeap, false, 0⟩
-    | none => none
+            let aliasEligible := tps.isEmpty && !fn.async && !fn.convertsReceiver && fn.guard.isNone && !fn.params.any (·.rest)
+            if staticCanReturnAlias G r fn.params.length aliasEligible || staticCanReturnFresh G r then none
+            else
+              let nodes := r.program.toArray
+              let claimed := r.claims.toArray
+              let n := nodes.size
+              let retAllInert : Bool :=
+                (List.range n).all fun l =>
+                  match nodes[l]?, claimed[l]? with
+                  | some nd, some cl => !(nd.continuation matches .ret) || LocalConfinement.inertTy G cl.type
+                  | _, _ => true
+              let retNodes := staticReachableReturns r
+              let (freshRegion, freshObj, freshArrFields) := staticFreshSpecs G r retNodes retAllInert true
+              let needsPreservesPublic := (!retAllInert || st.closed != keepAll) && fn.guard.isNone
+              let (preservesPublic, preservesPublicHeap) := staticPreservesPublic G r needsPreservesPublic retAllInert
+              some ⟨⟨some st.closed, some .top⟩, .top, false, none, false, freshRegion, freshObj, freshArrFields, preservesPublic, preservesPublicHeap, false, 0⟩
+      | none => none
   | _, _ => none
 
 /-- Static check that an unannotated member's `StandIn` must be completely empty

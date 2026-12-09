@@ -3834,6 +3834,9 @@ structure WalkEnv (ι : Type) [DecidableEq ι] [Hashable ι] (G : NormalGraph ι
   /-- Admit polymorphic call derivations (`PolyCalls.polyTree`) when a checked
   `PolyCalls.Goal` validates every polymorphic call node post-walk. -/
   allowPoly : Bool := false
+  /-- Deduplicated flat label list of `pool`, computed once per walk on demand
+  for membership-test field slicing (`nodeYields`). -/
+  poolFlat : Thunk (Ty ι) := Thunk.mk fun _ => (keepFirst {} pool.flatten).2.toList
 
 /-- The fresh slots a head other than the start states (always empty at the start). -/
 def headFreshAt {G : NormalGraph ι} {images : InstanceImageCheck G} (env : WalkEnv ι G images) (l : Nat) : List Nat :=
@@ -4513,7 +4516,7 @@ def stepYields (G : NormalGraph ι) (images : InstanceImageCheck G) (env : WalkE
     if !isRead && !st.copied then
       let slotImpl := slotImplOf entry.names implies
       let (ys, a) := timedKind "yields" fun _ =>
-        (nodeYields G images env.pool c.context slotImpl (derivOf c node st) st.stepOut st.stepK) answers
+        (nodeYields G images env.pool c.context slotImpl (derivOf c node st) st.stepOut st.stepK env.poolFlat) answers
       (some (checkYsAt G images env.codes answers c node st slotImpl ys a.slices), keepSummaries answers a)
     else (none, answers)
 

@@ -75,7 +75,18 @@ theorem subtypeAnswersSound (G : NormalGraph ι) (images : InstanceImageCheck G)
           · have hf : ans.proved.contains (A, B) = false := Bool.eq_false_iff.mpr hp
             exact False.elim (hc ⟨h, hf⟩)
         exact ans.proved_sound A B hp
-    · exact subtypeSearch_sound h
+    · dsimp only at h
+      split at h
+      · exact fun _ => PositiveRules.mixed_subset (PositiveCertificates.mem_of_diffLabels_empty (by assumption))
+      · split at h
+        · split at h
+          · rename_i hp
+            have hp' := ((Bool.and_eq_true _ _).mp hp).2
+            exact fun η => PositiveCertificates.mixed_of_diffLabels ((subtypeUsingCore G images _ B ans).2.proved_sound _ B hp' η)
+          · split at h
+            · cases h
+            · exact subtypeSearchCore_sound h
+        · exact subtypeSearchCore_sound h
   exact hincl G.env n W (.inl v) hv
 
 theorem returnWithin_sound {G : NormalGraph ι} {images : InstanceImageCheck G} {refined : List (Ty ι)}

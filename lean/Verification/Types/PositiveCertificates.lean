@@ -312,6 +312,64 @@ theorem subsetIn_eq [DecidableEq ι] (B A rest : List ι) (h : ∀ x ∈ rest, x
 @[simp] theorem memAll_eq [DecidableEq ι] (B A : List ι) : memAll B A = A.all (· ∈ B) :=
   subsetIn_eq B A B fun _ hx => hx
 
+/-- The labels of `A` absent from `B`, each sought first after where the
+previous one was found, in `rest`: linear for two unions in one order
+(`diffIn_eq`). -/
+@[nospecialize] def diffIn [DecidableEq ι] (B : List ι) : List ι → List ι → List ι
+  | [], _ => []
+  | a :: as, rest => match afterFirst a rest with
+    | some rest' => diffIn B as rest'
+    | none => if a ∈ B then diffIn B as B else a :: diffIn B as rest
+
+theorem diffIn_eq [DecidableEq ι] (B A rest : List ι) (h : ∀ x ∈ rest, x ∈ B) :
+    diffIn B A rest = A.filter (fun a => decide (a ∉ B)) := by
+  induction A generalizing rest with
+  | nil => rfl
+  | cons a as ih =>
+    unfold diffIn
+    split
+    · next rest' hr =>
+      obtain ⟨ha, hr'⟩ := afterFirst_some hr
+      rw [ih rest' fun x hx => h x (hr' x hx)]
+      simp [h a ha]
+    · split
+      · next ha =>
+        rw [ih B fun _ hx => hx]
+        simp [ha]
+      · next ha =>
+        rw [ih rest h]
+        simp [ha]
+
+/-- The labels of `A` absent from `B`, linear where `A` lists `B`'s labels in
+`B`'s order (`diffIn`). -/
+@[nospecialize] def diffLabels [DecidableEq ι] (B A : List ι) : List ι := diffIn B A B
+
+theorem diffLabels_eq [DecidableEq ι] (B A : List ι) :
+    diffLabels B A = A.filter (fun a => decide (a ∉ B)) :=
+  diffIn_eq B A B fun _ hx => hx
+
+theorem mem_of_diffLabels_empty [DecidableEq ι] {B A : List ι}
+    (h : (diffLabels B A).isEmpty = true) : ∀ l ∈ A, l ∈ B := by
+  intro l hl
+  by_cases hmem : l ∈ B
+  · exact hmem
+  · have hm : l ∈ diffLabels B A := by
+      rw [diffLabels_eq, List.mem_filter]
+      exact ⟨hl, by simp [hmem]⟩
+    cases hd : diffLabels B A with
+    | nil => rw [hd] at hm; cases hm
+    | cons _ _ => rw [hd] at h; cases h
+
+theorem mixed_of_diffLabels [DecidableEq ι] {G : NormalGraph ι} {η : MixedAssignment ι} {S T : List ι}
+    (h : FamLe (mixedMeaning G η (diffLabels T S)) (mixedMeaning G η T)) :
+    FamLe (mixedMeaning G η S) (mixedMeaning G η T) := by
+  intro n W x hx
+  obtain ⟨l, hl, hlv⟩ := (mixedMeaning_union G η S n W x).mp hx
+  by_cases hlT : l ∈ T
+  · exact (mixedMeaning_union G η T n W x).mpr ⟨l, hlT, hlv⟩
+  · exact h n W x ((mixedMeaning_union G η (diffLabels T S) n W x).mpr
+      ⟨l, by rw [diffLabels_eq, List.mem_filter]; exact ⟨hl, by simp [hlT]⟩, hlv⟩)
+
 /-- `Tab` and `TabRen`, decided: the renaming is the representation's own
 proposal, checked. -/
 @[nospecialize] def premTable [DecidableEq ι] (G : NormalGraph ι) (sub : Option (Renaming G)) (f : Entry ι)
@@ -2402,7 +2460,17 @@ choose instances for the comparisons requested by the engine. -/
     (S T : List ι) (instantiation : List ι → List ι → Proposals ι)
     (members : Table ι → List (KnownInstance ι)) : ComparisonResult (SubtypeChoices ι) :=
   if images.known S T then .established {} else
-  compareUsingCore G images instantiation members images.budget.rounds [] S T
+  let S' := diffLabels T S
+  if S'.isEmpty then .established {} else
+  if S'.length < S.length then
+    match (if images.known S' T then .established {} else
+      compareUsingCore G images instantiation members images.budget.rounds [] S' T) with
+    | .established p => .established p
+    | _ =>
+      if structurallyHopeless (PositiveRules.reassign G (ParameterAssignment.empty .mixed)) S' T then .notEstablished
+      else compareUsingCore G images instantiation members images.budget.rounds [] S T
+  else
+    compareUsingCore G images instantiation members images.budget.rounds [] S T
 
 theorem compareUsing_sound [DecidableEq ι] {G : NormalGraph ι}
     {images : InstanceImageCheck G} {S T instantiation members}
@@ -2411,13 +2479,27 @@ theorem compareUsing_sound [DecidableEq ι] {G : NormalGraph ι}
   unfold compareUsing at h
   split at h
   · exact images.known_sound S T (by assumption)
-  · exact compareUsingCore_sound h
+  · dsimp only at h
+    split at h
+    · exact fun _ => mixed_subset (mem_of_diffLabels_empty (by assumption))
+    · split at h
+      · split at h
+        · rename_i p hp
+          intro η
+          apply mixed_of_diffLabels
+          split at hp
+          · exact images.known_sound (diffLabels T S) T (by assumption) η
+          · exact compareUsingCore_sound (by rw [hp]; rfl) η
+        · split at h
+          · simp [ComparisonResult.accepted] at h
+          · exact compareUsingCore_sound h
+      · exact compareUsingCore_sound h
 
 /-- Find a supplied instance for the comparison the engine requests. Root choices
 and supporting choices carry the same instance data and receive the same validation. -/
 @[nospecialize] def SubtypeChoices.proposal [DecidableEq ι] (G : NormalGraph ι)
     (S T : List ι) (p : SubtypeChoices ι) (A B : List ι) : Proposals ι :=
-  Proposals.of ((if A == S && B == T then p.instantiation.toList else []) ++
+  Proposals.of ((if (A == S || A == diffLabels T S) && B == T then p.instantiation.toList else []) ++
     (p.members.filter fun k => k.1 == A &&
       ((instanceTarget G B).map fun target => (target.1, target.2.1)) == some (k.2.1, k.2.2.1)).map (·.2.2.2))
 
@@ -2436,6 +2518,8 @@ theorem checkUsing_sound [DecidableEq ι] {G : NormalGraph ι}
 theorem checkUsing_knownExt [DecidableEq ι] {G : NormalGraph ι} {i₁ i₂ : InstanceImageCheck G}
     (hext : KnownExt i₁ i₂) {S T : List ι} {p : SubtypeChoices ι}
     (h : checkUsing G i₁ S T p = true) : checkUsing G i₂ S T p = true := by
+  have hb : i₂.budget = i₁.budget :=
+    show i₂.withoutKnown.budget = i₁.withoutKnown.budget from congrArg InstanceImageCheck.budget hext.1
   unfold checkUsing compareUsing at h ⊢
   split at h
   · rename_i hk
@@ -2443,9 +2527,37 @@ theorem checkUsing_knownExt [DecidableEq ι] {G : NormalGraph ι} {i₁ i₂ : I
     rfl
   · split
     · rfl
-    · have hb : i₂.budget = i₁.budget :=
-        show i₂.withoutKnown.budget = i₁.withoutKnown.budget from congrArg InstanceImageCheck.budget hext.1
-      rw [hb, compareUsingCore_knownExt hext]; exact h
+    · dsimp only at h ⊢
+      split at h
+      · rename_i he
+        simp only [he, ↓reduceIte]
+        rfl
+      · rename_i he
+        simp only [he, Bool.false_eq_true, ↓reduceIte]
+        split at h
+        · rename_i hlt
+          simp only [hlt, ↓reduceIte]
+          split at h
+          · rename_i p' hp'
+            split at hp'
+            · rename_i hk'
+              simp only [hext.2 _ _ hk', ↓reduceIte]
+              rfl
+            · cases hk2 : i₂.known (diffLabels T S) T with
+              | true => rfl
+              | false =>
+                simp only [Bool.false_eq_true, ↓reduceIte, hb, compareUsingCore_knownExt hext, hp']
+                rfl
+          · cases hk2 : i₂.known (diffLabels T S) T with
+            | true => rfl
+            | false =>
+              simp only [Bool.false_eq_true, ↓reduceIte, hb, compareUsingCore_knownExt hext]
+              split
+              · rfl
+              · exact h
+        · rename_i hlt
+          simp only [hlt, ↓reduceIte, hb, compareUsingCore_knownExt hext]
+          exact h
 
 /-- A proved image checker supplies ordinary value subsumption as well as
 mixed inclusion. Program typing uses this interface. -/

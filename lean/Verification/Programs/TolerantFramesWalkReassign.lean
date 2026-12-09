@@ -36,6 +36,11 @@ def Answered.reassign [BEq ι] [Hashable ι] {G : NormalGraph ι} (a : Certifica
   summaryAnswers := a.summaryAnswers
   fieldSlices := a.fieldSlices
   fieldSlices_ok := a.fieldSlices_ok
+  rowIndexCands := a.rowIndexCands
+  rowIndexCandsSet := a.rowIndexCandsSet
+  rowIndexCandsSet_ok := a.rowIndexCandsSet_ok
+  rowIndices := a.rowIndices
+  rowIndices_ok := a.rowIndices_ok
   candidatePasses := a.candidatePasses
   candidatePassesMax := a.candidatePassesMax
   candidatesLeftOut := a.candidatesLeftOut
