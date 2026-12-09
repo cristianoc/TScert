@@ -40,6 +40,11 @@ import all Verification.Programs.OperatorTyping
 import all Verification.Programs.Parametricity
 import all Verification.Programs.PointClaims
 import all Verification.Programs.PolyCalls
+import all Verification.Programs.PolyCalls.Checkers
+import all Verification.Programs.PolyCalls.Defs
+import all Verification.Programs.PolyCalls.EntryCheckers
+import all Verification.Programs.PolyCalls.GoalCheckers
+import all Verification.Programs.PolyCalls.Propose
 import all Verification.Programs.ProgramCertificates
 import all Verification.Programs.ProgramTyping
 import all Verification.Programs.PromiseCalls
