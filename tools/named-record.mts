@@ -5,7 +5,7 @@
  * declaration graph once its collection ends, and the gate for the file's
  * annotations, read after the declaration document is complete. */
 import type { CallEffect, CallPromise, DeclarationDocument, ElementKinds, DeclarationIdentity, GuardTag, IndexFact, PropertyKey, SourceTypeParameter, TypeDefinition, TypeTerm, ValueRoot, WrittenApplication } from "./declaration-types.mts";
-import type { Ast, ModuleAst } from "./fragment.mts";
+import type { Ast, CallbackRequiresAst, ModuleAst } from "./fragment.mts";
 import type { Span } from "./span.mts";
 import { astHolds, documentHolds, moduleHolds } from "./fragment-parts.mts";
 import { effectText } from "./type-graph.mts";
@@ -581,7 +581,7 @@ export function elaborateCallbackRequiresWithRecords(
   rawTags: readonly string[],
   parameters: readonly { name: string; type: TypeTerm | undefined; kept: boolean }[],
   receiver: boolean,
-): Effects<{ values: "any"; spines: "grow" }, { param: number; arity: number; facts: IndexFact[] }[] | string> {
+): Effects<{ values: "any"; spines: "grow" }, CallbackRequiresAst[] | string> {
   if (rawTags.length === 0) return [];
   if (receiver) return "`@callbackRequires` is not supported on functions with an explicit `this` parameter";
   const byCb = new Map<string, { cbParams: readonly string[]; clauses: string[] }>();
@@ -610,7 +610,7 @@ export function elaborateCallbackRequiresWithRecords(
     const p = parameters[i];
     if (p !== undefined && p.name.length > 0) outerNames.add(p.name);
   }
-  const out: { param: number; arity: number; facts: IndexFact[] }[] = [];
+  const out: CallbackRequiresAst[] = [];
   for (let k = 0; k < cbOrder.length; k++) {
     const cbName = cbOrder[k];
     if (cbName === undefined) continue;

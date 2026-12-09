@@ -5436,3 +5436,19 @@ check including it ended in that tool failure.
 
 - **Change:** read the first declaration by index, forming no empty tuple.
 - **Commit:** f704fdb (`tools/fragment-support.mts`).
+
+### Mutable-array element variance in `elaborateCallbackRequiresWithRecords`
+
+`tools/named-record.mts#elaborateCallbackRequiresWithRecords` returned
+`{ param: number; arity: number; facts: IndexFact[] }[] | string` (mutable
+element fields inside a mutable array), which
+`tools/fragment-statements.mts#functionDecl` assigned to
+`let callbackRequires: CallbackRequiresAst[]` (whose element fields are
+`readonly`). TypeScript admits the assignment covariantly, which is unsound
+under aliasing: pushing a `CallbackRequiresAst` through `callbackRequires`
+exposes its `readonly` fields to mutation through a mutable-element alias.
+TScert treats mutable arrays invariantly and refused `callbackRequires = elaboratedCb`.
+
+- **Change:** type `elaborateCallbackRequiresWithRecords`'s return value and
+  accumulator `out` directly as `CallbackRequiresAst[]` in
+  `tools/named-record.mts`.
