@@ -43,7 +43,7 @@ const DECLARATIONS: readonly { type: string; file: string; what: string }[] = [
   },
   {
     type: "StepEvidence",
-    file: "Programs/HeapExpressionRules.lean",
+    file: "Programs/HeapExpressionRules/Defs.lean",
     what: "effect evidence",
   },
 ];
