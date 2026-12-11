@@ -17,7 +17,7 @@
 Tick each box and fill in the `microsoft/TypeScript#...` link as issues are filed (one or two at a time, never in bulk):
 
 ### Wave 1 — Report first (TS 7 Go regression)
-- [ ] **A1 — `for-of` over union iterables misses `TS2763`, `TS2489`, and `TS2490` in TypeScript 7** *(Strada 6.0.3 rejects all three; TS 7.0.2 & `tsgo 7.2.0-dev` accept all three)* — Issue: *(pending)*
+- [x] **A1 — `for-of` over union iterables misses `TS2763`, `TS2489`, and `TS2490` in TypeScript 7** *(Strada 6.0.3 rejects all three; TS 7.0.2 & `tsgo 7.2.0-dev` accept all three)* — Issue: [microsoft/TypeScript#65915](https://github.com/microsoft/TypeScript/issues/65915)
 
 ### Wave 2 — Curated unreported CFA / checker bugs (both Strada 6.0.3 & TS 7 Go)
 - [ ] **A3 — CFA drops `finally` assignments along `break` and `continue` edges** — Issue: *(pending)*
@@ -234,7 +234,7 @@ Antigravity + Skill Version 1.0
 
 | ID | Bug / Root Cause | TScert Case(s) | Strada 6.0.3 | TS 7.0.2 & `tsgo` 7.2-dev | Node v26.13.0 Runtime | Upstream Status | Wave |
 |---|---|---|---|---|---|---|---|
-| **A1** | **TS 7 Go regression:** Union iterable loop passes `errorNode = nil` (swallowing `TS2489`/`TS2490`) and unions contravariant `nextType` (missing `TS2763`) | `invalid-bind-union-host-{arity,optional,non-object,overload}` | **REJECT** | **ACCEPT** | `TypeError` / `undefined` as `number` | Apparently unreported | **Wave 1** |
+| **A1** | **TS 7 Go regression:** Union iterable loop passes `errorNode = nil` (swallowing `TS2489`/`TS2490`) and unions contravariant `nextType` (missing `TS2763`) | `invalid-bind-union-host-{arity,optional,non-object,overload}` | **REJECT** | **ACCEPT** | `TypeError` / `undefined` as `number` | **Filed:** [microsoft/TypeScript#65915](https://github.com/microsoft/TypeScript/issues/65915) | **Wave 1** |
 | **A2** | **CFA:** Out-of-bounds `TypedArray` write (`a[0] = 1`) narrows `a[0]` to `number`, violating `--noUncheckedIndexedAccess` | `invalid-typed-array-write-past-end` | ACCEPT | ACCEPT | `undefined` as `number` (`TypeError`) | Apparently unreported | **Wave 2** |
 | **A3** | **CFA:** `bindTryStatement` omits `break`/`continue` from `finally` flow redirection, dropping `finally` writes | `invalid-try-finally-{jump,continue}` | ACCEPT | ACCEPT | Returns `"b"` typed as `"a"` | Apparently unreported (`#63583` was `switch`/`return`) | **Wave 2** |
 | **A4** | **Checker:** `++`/`--` and compound assignments (`+=`, `-=`, …) skip assignability back to literal/union target types | `invalid-compound-contract`, `invalid-update-closed-expression`, `invalid-annotated-pattern-let-written` | ACCEPT | ACCEPT | `2` as `1`; `"ax"` as `"a"` | **Open:** `#47027` | Do not file |
