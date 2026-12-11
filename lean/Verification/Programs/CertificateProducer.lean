@@ -1,6 +1,7 @@
 module
 
 public import Verification.Programs.ControlFlow
+public import Verification.Programs.WorkTable
 public import Std.Data.HashMap
 
 @[expose] public section
@@ -801,6 +802,7 @@ proved ones (`proved`). Untrusted: the consumer checks every result. -/
   -- (`proved_sound`), as its one writer below records it.
   | some r => (if r.value.isSome && !s.proved.contains (A, B) then { r with value := none } else r, s)
   | none =>
+    SinglePass.tick .subtypeChecks 1 <|
     let A' := PositiveCertificates.diffLabels B A
     if hne : A'.isEmpty then
       let r : CheckResult ι (PositiveCertificates.SubtypeChoices ι) := pure {}

@@ -1709,15 +1709,32 @@ private def resolvePreparedModule (cache : Std.HashMap String PreparedModule) (j
     let pm ← prepareModule rawAst
     return (pm, cache)
 
+private def encodeUnitWork (w : SinglePass.UnitWork) : Json :=
+  Json.mkObj [
+    ("heartbeats", toJson w.heartbeats),
+    ("jsonBytesIn", toJson w.jsonBytesIn),
+    ("graphRuns", toJson w.graphRuns),
+    ("graphSteps", toJson w.graphSteps),
+    ("proposalRuns", toJson w.proposalRuns),
+    ("subtypeChecks", toJson w.subtypeChecks),
+    ("subtypeSteps", toJson w.subtypeSteps),
+    ("narrowSlices", toJson w.narrowSlices),
+    ("elaborationRuns", toJson w.elaborationRuns),
+    ("rowTableRows", toJson w.rowTableRows)
+  ]
+
 private def handleWorkerRequestCached (cache : Std.HashMap String PreparedModule) (line : String) :
-    Except String (String × Std.HashMap String PreparedModule) := do
+    Except String (String × Bool × Std.HashMap String PreparedModule) := do
   let j ← Json.parse line
   match ← j.getObjValAs? String "op" with
   | "check-unit" =>
-    fieldsExactly j ["op", "input"]
+    checkAllowedFields j ["op", "input"] ["withWork"]
+    let withWork : Bool ← match j.getObjVal? "withWork" with
+      | .ok v => fromJson? v
+      | .error _ => pure false
     let u ← decodeUnitInput (← jField j "input")
     let (_, bytes) ← unitResult u
-    return (bytes, cache)
+    return (bytes, withWork, cache)
   | "match-rows" =>
     fieldsExactly j ["op", "callee", "calleeName", "caller", "callerName"]
     let callee ← decodeFullRowTable (← jField j "callee")
@@ -1725,7 +1742,7 @@ private def handleWorkerRequestCached (cache : Std.HashMap String PreparedModule
     let caller ← decodeFullRowTable (← jField j "caller")
     let callerName ← j.getObjValAs? String "callerName"
     let ok := rowTablesAgree callee calleeName caller callerName
-    return ((Json.mkObj [("ok", toJson ok)]).compress, cache)
+    return ((Json.mkObj [("ok", toJson ok)]).compress, false, cache)
   | "inspect-module" =>
     checkAllowedFields j ["op", "location"] ["ast", "moduleId", "hasAbsent"]
     let (pm, cache') ← resolvePreparedModule cache j
@@ -1734,27 +1751,27 @@ private def handleWorkerRequestCached (cache : Std.HashMap String PreparedModule
       | .ok v => fromJson? v
       | .error _ => pure false
     let res ← inspectPreparedModule pm loc hasAbsent
-    return (res.compress, cache')
+    return (res.compress, false, cache')
   | "check-applications" =>
     checkAllowedFields j ["op", "budget"] ["ast", "moduleId"]
     let (pm, cache') ← resolvePreparedModule cache j
     let budget ← decodeBudget (← jField j "budget")
     let res ← checkModuleApplications pm budget
-    return (res.compress, cache')
+    return (res.compress, false, cache')
   | "project-unit" =>
     let (pm, cache') ← resolvePreparedModule cache j
     let payload := match j with
       | .obj kvs => Json.mkObj (kvs.toList.filter (·.1 != "op"))
       | other => other
     let res ← projectUnitWith pm payload
-    return (res.compress, cache')
+    return (res.compress, false, cache')
   | "render-refusal" =>
     let (pm, cache') ← resolvePreparedModule cache j
     let payload := match j with
       | .obj kvs => Json.mkObj (kvs.toList.filter (·.1 != "op"))
       | other => other
     let res ← renderRefusalWith pm payload
-    return (res.compress, cache')
+    return (res.compress, false, cache')
   | "unbound-imports" =>
     fieldsExactly j ["op", "ast"]
     let rawAst ← jField j "ast"
@@ -1762,7 +1779,7 @@ private def handleWorkerRequestCached (cache : Std.HashMap String PreparedModule
     let ast ← Fragment.canonicalSymbols rawAst
     let sc ← ImportScope.of ast
     let unbound := SourceClaimJson.unboundImports sc ast
-    return ((Json.mkObj [("unbound", toJson unbound)]).compress, cache)
+    return ((Json.mkObj [("unbound", toJson unbound)]).compress, false, cache)
   | other => throw s!"unknown unit-worker op '{other}'"
 
 def handleWorkerRequest (line : String) : Except String String :=
@@ -1771,7 +1788,9 @@ def handleWorkerRequest (line : String) : Except String String :=
 /-- Persistent stdin/stdout JSON-line worker (`--unit-worker`). Each input
 line yields one flushed JSON line on stdout (`{"error": ...}` on malformed
 requests) until stdin closes. Caches `PreparedModule` by `moduleId` in memory
-across requests in the same worker. -/
+across requests in the same worker. When a `check-unit` request sets
+`"withWork": true`, wraps the unchanged `unitResult` JSON alongside
+deterministic `UnitWork` counters: `{"output":<bytes>,"work":<UnitWork>}`. -/
 def unitWorker : IO UInt32 := do
   let stdin ← IO.getStdin
   let mut cache : Std.HashMap String PreparedModule := {}
@@ -1780,12 +1799,19 @@ def unitWorker : IO UInt32 := do
     if line.isEmpty then break
     let trimmed := line.trimAscii.toString
     if trimmed.isEmpty then continue
-    let (reply, nextCache) ← IO.lazyPure fun _ =>
+    SinglePass.resetUnitWork
+    let (reply, withWork, nextCache) ← IO.lazyPure fun _ =>
       match handleWorkerRequestCached cache trimmed with
-      | .ok (out, c') => (out, c')
-      | .error msg => ((Json.mkObj [("error", toJson msg)]).compress, cache)
+      | .ok (out, ww, c') => (out, ww, c')
+      | .error msg => ((Json.mkObj [("error", toJson msg)]).compress, false, cache)
+    let work ← SinglePass.snapshotUnitWork trimmed.utf8ByteSize
+    let finalReply :=
+      if withWork then
+        "{\"output\":" ++ reply ++ ",\"work\":" ++ (encodeUnitWork work).compress ++ "}"
+      else
+        reply
     cache := nextCache
-    RequestCli.printFlushed reply
+    RequestCli.printFlushed finalReply
   return 0
 
 end Verification.UnitCheck

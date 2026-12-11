@@ -250,6 +250,8 @@ run_test 30 "Axiom checks cover the library" node tests/axiom-check-imports.mts
 run_test 30 "Rule inventory" node tests/rule-inventory.mts
 # tests/contract-rows.mts checks that each library spec verify-source.mts --contracts names opens one trust row and that row names it.
 run_test 30 "Contract library specs name their trust rows" node tests/contract-rows.mts
+# tests/perf-work.mts checks deterministic UnitWork accounting: 0% variance across cold runs, stage-store/file-fast-path replay preservation, sub-quadratic union narrowing scaling, and fixed ceilings on representative cases.
+run_test 120 "Deterministic work metrics and scaling" node tests/perf-work.mts
 # tests/single-pass-controls.mts runs the controls no case can make, their operations replayed from the stage store: forced proposals, forged fragments,
 # forged declarations, mutations of the pass, the file worker and the family boundary.
 [ "$controls" -eq 1 ] && run_test 360 "Controls" node tests/single-pass-controls.mts

@@ -362,7 +362,7 @@ jobs:
             grep -m1 '^functions:' "$CENSUS/report.txt"
             grep -E '^  (verified|trusted extern|unverified|verifiable code):' "$CENSUS/report.txt" ||
               grep -m1 -E '^ +[0-9.]+% +[0-9]+ of [0-9]+ statements' "$CENSUS/report.txt" | sed 's/^ *//'
-            grep -E '^(verified:|  gained|  lost|own results changed|verified statement coverage:|cpu:)' \
+            grep -E '^(verified:|  gained|  lost|own results changed|verified statement coverage:|work:|cpu:)' \
               "$CENSUS/movement.txt" || true
           } > "$CENSUS/headline.txt"
           corpus_label="Pinned"
