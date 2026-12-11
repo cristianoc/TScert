@@ -110,7 +110,7 @@ const repository = resolve(here, "..");
  * publishes or records attempts, orchestrates stages over inputs their
  * manifests bind, or presents outcomes. */
 export const unkeyed: readonly string[] = [
-  "pipeline/stages.mts", "pipeline/stage-store.mts", "pipeline/unit-scheduler.mts", "pipeline/verify-source.mts", "pipeline/run-cases.mts",
+  "pipeline/stages.mts", "pipeline/stage-store.mts", "pipeline/unit-scheduler.mts", "pipeline/verify-source.mts", "pipeline/inspect-cli.mts", "pipeline/run-cases.mts",
   "pipeline/cases.mts",
   "pipeline/run-example.mts", "pipeline/fixture-links.mts", "tools/diagnostic.mts", "tools/diagnostic-view.mts",
   "tools/claim-text.mts", "tools/fact-text.mts", "tools/unchecked.mts", "tools/shadow-contracts.mts", "tools/strip-types.mts",

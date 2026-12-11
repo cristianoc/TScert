@@ -256,6 +256,7 @@ export type ProjectedUnit = {
   inputBuf: Buffer;
   inputDigest: string;
   declMap: Map<string, Canonical> | null;
+  physicalInputBuf?: Buffer;
 };
 
 export type FunctionInterfaceWire = {
@@ -475,7 +476,13 @@ function decodeProjectedUnit(parsed: Canonical, needDeclMap: boolean): Projected
       }
     }
   }
-  return { inputBuf: jsonBuf(input), inputDigest: sha256(wire), declMap };
+  const physicalInput = obj["physicalInput"];
+  return {
+    inputBuf: jsonBuf(input),
+    inputDigest: sha256(wire),
+    declMap,
+    ...(physicalInput !== undefined && physicalInput !== null ? { physicalInputBuf: jsonBuf(physicalInput) } : {}),
+  };
 }
 
 /** Split the `{"output":<UnitOutput>,"work":<UnitWork>}` envelope emitted when
@@ -1134,6 +1141,10 @@ export type UnitScheduleOptions = {
   program?: string;
   concurrency?: number;
   extraEnv?: Readonly<Record<string, string>>;
+  /** When true, also invoke the read-only `inspect-unit` op on main-file SCCs
+   * to collect lowered calculus graphs, walk facts/implications, and formatted
+   * interfaces/callees for CLI inspection (`-dcalculus`, `-dfacts`, `-deffects`). */
+  inspect?: boolean;
 };
 
 export type ScheduledUnitLine =
@@ -1168,6 +1179,7 @@ export type UnitScheduleResult =
       kind: "verdicts";
       lines: ScheduledUnitLine[];
       log: string[];
+      inspections?: readonly unknown[];
     };
 
 function decodeFileFastPath(raw: string): { lines: ScheduledUnitLine[]; log: string[] } {
@@ -1224,7 +1236,7 @@ export function scheduleUnits(options: UnitScheduleOptions): UnitScheduleResult 
   };
   const fileManifestText = canonical(fileManifest);
   const fileFastPathKey = fastPathEnabled && fileIneligible === null ? sha256(fileManifestText) : null;
-  if (store !== null && !storeForced && fileFastPathKey !== null && !retryingTimeouts()) {
+  if (store !== null && !storeForced && !options.inspect && fileFastPathKey !== null && !retryingTimeouts()) {
     const found = store.finished("unit", fileFastPathKey, fileManifestText);
     if (found) {
       const decoded = decodeFileFastPath(text(found.result.stdout).trim());
@@ -2013,6 +2025,7 @@ export function scheduleUnits(options: UnitScheduleOptions): UnitScheduleResult 
   let inFlightChecks = 0;
   let fatalError: string | null = null;
   const workByNode = new Map<SccNode, UnitWork>();
+  const inspectInputByNode = options.inspect ? new Map<SccNode, { inputBuf: Buffer; physicalInputBuf?: Buffer }>() : null;
 
   const finishNode = (
     prep: PreparedUnit,
@@ -2209,6 +2222,7 @@ export function scheduleUnits(options: UnitScheduleOptions): UnitScheduleResult 
       ["familySelection", jsonBuf(options.familySelection)],
       ["needDeclMap", jsonBuf(node.isMain)],
     ];
+    if (inspectInputByNode !== null && node.isMain) baseReqParts.push(["needPhysical", jsonBuf(true)]);
     if (includeInit) baseReqParts.push(["includeInit", jsonBuf(true)]);
     if (modEntry.absentNames.size > 0) baseReqParts.push(["hasAbsent", jsonBuf(true)]);
     if (modEntry.importedFactories.length > 0) baseReqParts.push(["importedFactories", jsonBuf(modEntry.importedFactories)]);
@@ -2264,6 +2278,12 @@ export function scheduleUnits(options: UnitScheduleOptions): UnitScheduleResult 
         lastClaimCheck: 0,
         release: null,
       };
+      if (inspectInputByNode !== null && node.isMain) {
+        inspectInputByNode.set(node, {
+          inputBuf: projected.inputBuf,
+          ...(projected.physicalInputBuf !== undefined ? { physicalInputBuf: projected.physicalInputBuf } : {}),
+        });
+      }
       if (tryStoreReplay(prep, isRecheck)) {
         prep.inputBuf = null;
         return;
@@ -2737,5 +2757,44 @@ export function scheduleUnits(options: UnitScheduleOptions): UnitScheduleResult 
     });
   }
 
-  return { kind: "verdicts", lines, log };
+  let inspections: unknown[] | undefined;
+  if (inspectInputByNode !== null) {
+    inspections = [];
+    for (const node of reachableNodes) {
+      if (!node.isMain) continue;
+      const entry = inspectInputByNode.get(node);
+      if (entry === undefined) continue;
+      const reqFields: [string, Buffer][] = [
+        ["op", jsonBuf("inspect-unit")],
+        ["input", entry.inputBuf],
+      ];
+      if (entry.physicalInputBuf !== undefined) {
+        reqFields.push(["physicalInput", entry.physicalInputBuf]);
+      }
+      const reply = pool.callSyncRaw(
+        buildJsonLine(reqFields),
+        options.limitMs,
+      );
+      if (reply.kind === "ok") {
+        try {
+          const parsed: unknown = JSON.parse(reply.line);
+          inspections.push(
+            typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)
+              ? { ...parsed, unit: node.wireUnitId }
+              : { unit: node.wireUnitId, error: "malformed inspect-unit JSON" },
+          );
+        } catch {
+          inspections.push({ unit: node.wireUnitId, error: "malformed inspect-unit JSON" });
+        }
+      } else if (reply.kind === "timed-out") {
+        inspections.push({ unit: node.wireUnitId, error: "inspect-unit timed out" });
+      } else if (reply.kind === "memory-limit") {
+        inspections.push({ unit: node.wireUnitId, error: "inspect-unit hit memory limit" });
+      } else {
+        inspections.push({ unit: node.wireUnitId, error: reply.message });
+      }
+    }
+  }
+
+  return { kind: "verdicts", lines, log, ...(inspections !== undefined ? { inspections } : {}) };
 }
