@@ -6,6 +6,7 @@ public import Verification.Semantics.Facts.HeapFacts
 public import Std.Data.HashMap.Lemmas
 -- PointerEquality.lean gives the pointer-equality fast path at a type variable; without it the generic fast equality does not compile.
 public import Verification.Semantics.Calculus.PointerEquality
+public import Verification.Programs.WorkTable
 
 @[expose] public section
 
@@ -904,7 +905,7 @@ replaced by a restriction (`false` means every surviving label had
 `restrictionAt = none`). -/
 @[nospecialize] def uncoveredFieldTracked [DecidableEq ι] (G : NormalGraph ι) (A : Ty ι) (f : PropKey)
     (ts : List Tag) (idx : Std.HashMap UInt64 (List (ι × Clause (Ty ι)))) : Ty ι × Bool :=
-  go A [] false
+  SinglePass.tick .narrowSlices 1 (go A [] false)
 where
   go : List ι → Ty ι → Bool → Ty ι × Bool
     | [], acc, used => (acc.reverse, used)

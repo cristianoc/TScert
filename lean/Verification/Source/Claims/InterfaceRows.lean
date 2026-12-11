@@ -195,7 +195,7 @@ def decodeRowTable (j : Json) (interfaces : List (String × List Nat)) : Except 
       unless inTable proto && inTable unknown do throw "interface built-ins outside their table"
       pure (some { proto, unknown, keys })
   unless interfaces.all (fun (_, A) => inTable A) do throw "an interface type outside its table"
-  return ⟨rows.toArray, builtins, interfaces⟩
+  return SinglePass.tick .rowTableRows n ⟨rows.toArray, builtins, interfaces⟩
 
 /-- Decode a self-contained row table (`RowTable.toWire`). -/
 def decodeFullRowTable (j : Json) : Except String RowTable := do
@@ -218,7 +218,7 @@ def moduleRowsAgree {σ ι : Type} [Labels ι] [StoreView σ ι] (T : σ) (t : R
 /-- Check the root-independent body of the store map `pos` from `T` to the
 decoded table `t` once for the entire module. -/
 def checkModuleTable {σ ι : Type} [Labels ι] [StoreView σ ι] (T : σ) (t : RowTable) (pos : Std.HashMap ι Nat) : Bool :=
-  StoreMaps.checkMapBody (StoreView.graph T) t.graph canonNatList pos
+  SinglePass.tick .rowTableRows t.rows.size (StoreMaps.checkMapBody (StoreView.graph T) t.graph canonNatList pos)
 
 /-- Check one entry's roots against an already-checked module map `pos`. -/
 def checkModuleEntry {ι : Type} [Labels ι] (t : RowTable) (pos : Std.HashMap ι Nat) (name : String) (I : List ι) : Bool :=

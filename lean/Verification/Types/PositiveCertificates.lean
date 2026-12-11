@@ -2,6 +2,7 @@ module
 
 public import Verification.Types.PairFamilies
 public import Verification.Types.ClauseSelection
+public import Verification.Programs.WorkTable
 public import Std.Data.HashMap.Lemmas
 
 @[expose] public section
@@ -2422,22 +2423,23 @@ reassignment changes meanings, while every cached proof holds for all of them. -
     (instantiation : List ι → List ι → Proposals ι)
     (members : Table ι → List (KnownInstance ι))
     (depth : Nat) (path : Table ι) (S T : List ι) : ComparisonResult (SubtypeChoices ι) :=
-  let e := ParameterAssignment.empty .mixed
-  ((compareUsingCoreState (PositiveRules.reassign G e) (images.withoutKnown.reassign e)
-    instantiation members depth path S T []).1).map (·.choices)
+  SinglePass.tick .subtypeSteps 1 <|
+    let e := ParameterAssignment.empty .mixed
+    ((compareUsingCoreState (PositiveRules.reassign G e) (images.withoutKnown.reassign e)
+      instantiation members depth path S T []).1).map (·.choices)
 
 theorem compareUsingCore_knownExt [DecidableEq ι] {G : NormalGraph ι} {i₁ i₂ : InstanceImageCheck G}
     (h : KnownExt i₁ i₂) (instantiation members depth path S T) :
     compareUsingCore G i₂ instantiation members depth path S T =
       compareUsingCore G i₁ instantiation members depth path S T := by
-  simp only [compareUsingCore, h.1]
+  simp only [compareUsingCore, SinglePass.tick_eq, h.1]
 
 theorem compareUsingCore_sound [DecidableEq ι] {G : NormalGraph ι}
     {images : InstanceImageCheck G} {instantiation members depth path S T}
     (h : (compareUsingCore G images instantiation members depth path S T).accepted = true) :
     ∀ η, FamLe (mixedMeaning G η S) (mixedMeaning G η T) := by
   unfold compareUsingCore at h
-  rw [ComparisonResult.accepted_map] at h
+  rw [SinglePass.tick_eq, ComparisonResult.accepted_map] at h
   exact CheckedComparison.result_sound (G := PositiveRules.reassign G (ParameterAssignment.empty .mixed)) h
 
 /-- Explicit type arguments select from supplied instances with the same checked
@@ -2459,18 +2461,19 @@ choose instances for the comparisons requested by the engine. -/
 @[nospecialize] def compareUsing [DecidableEq ι] (G : NormalGraph ι) (images : InstanceImageCheck G)
     (S T : List ι) (instantiation : List ι → List ι → Proposals ι)
     (members : Table ι → List (KnownInstance ι)) : ComparisonResult (SubtypeChoices ι) :=
-  if images.known S T then .established {} else
-  let S' := diffLabels T S
-  if S'.isEmpty then .established {} else
-  if S'.length < S.length then
-    match (if images.known S' T then .established {} else
-      compareUsingCore G images instantiation members images.budget.rounds [] S' T) with
-    | .established p => .established p
-    | _ =>
-      if structurallyHopeless (PositiveRules.reassign G (ParameterAssignment.empty .mixed)) S' T then .notEstablished
-      else compareUsingCore G images instantiation members images.budget.rounds [] S T
-  else
-    compareUsingCore G images instantiation members images.budget.rounds [] S T
+  SinglePass.tick .subtypeChecks 1 <|
+    if images.known S T then .established {} else
+    let S' := diffLabels T S
+    if S'.isEmpty then .established {} else
+    if S'.length < S.length then
+      match (if images.known S' T then .established {} else
+        compareUsingCore G images instantiation members images.budget.rounds [] S' T) with
+      | .established p => .established p
+      | _ =>
+        if structurallyHopeless (PositiveRules.reassign G (ParameterAssignment.empty .mixed)) S' T then .notEstablished
+        else compareUsingCore G images instantiation members images.budget.rounds [] S T
+    else
+      compareUsingCore G images instantiation members images.budget.rounds [] S T
 
 theorem compareUsing_sound [DecidableEq ι] {G : NormalGraph ι}
     {images : InstanceImageCheck G} {S T instantiation members}
