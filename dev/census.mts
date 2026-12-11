@@ -45,7 +45,7 @@ import { releaseDeclarationSession } from "../tools/declaration-session.mts";
 import { syntax as ts, childrenOf, isTypeAlias } from "../tools/syntax.mts";
 import { checkApart, isInitUnitId, RunFailure, invocationLog, memberName, stepTimeoutMs, type CheckProgress,
   type FamilySelectionWire, type UnitResult } from "../pipeline/verify-source.mts";
-import { readInvocationLog, startEviction, storeSetting, type AttemptRecord, type Cpu }
+import { readInvocationLog, readUnitWork, startEviction, storeSetting, type AttemptRecord, type Cpu, type UnitWork }
   from "../pipeline/stages.mts";
 import { memoryLimitBytes, stageNames, type StageName } from "../pipeline/stage-execution.mts";
 import { classify, coverageComparison, coverageReport, inventory, type Outcomes, type Unit,
@@ -68,6 +68,7 @@ type InvocationReference = {
   limitMs: number | null;
   elapsedMs: number;
   cpu: Cpu;
+  work?: UnitWork;
   /** For a replay, the stored attempt's limit and elapsed time, and the
    * replay's own lookup, validation and materialization. */
   replay: { storedAttempt: string; storedLimitMs: number | null; storedElapsedMs: number; lookupMs: number;
@@ -563,6 +564,7 @@ function reference(r: AttemptRecord): InvocationReference {
   return {
     attempt: r.attempt, stage: r.stage, key: r.key, execution: r.execution, limitMs: r.limitMs, elapsedMs: r.elapsedMs,
     cpu: r.cpu,
+    ...(r.work !== undefined ? { work: r.work } : {}),
     replay: r.replay && { storedAttempt: r.replay.stored.attempt, storedLimitMs: r.replay.stored.limitMs,
       storedElapsedMs: r.replay.stored.elapsedMs,
       lookupMs: r.replay.lookupMs, validationMs: r.replay.validationMs, materializationMs: r.replay.materializationMs },
@@ -1196,7 +1198,7 @@ function readUnitResult(value: unknown): UnitResult {
 function readReference(value: unknown): InvocationReference {
   if (typeof value !== "object" || value === null) throw Error("not an invocation reference");
   const v: { [key: string]: unknown } = { ...value };
-  const { attempt, stage, key, execution, limitMs, elapsedMs, cpu, replay } = v;
+  const { attempt, stage, key, execution, limitMs, elapsedMs, cpu, work, replay } = v;
   const executions: readonly AttemptRecord["execution"][] = ["executed", "replayed", "timeout-replayed", "timed-out",
     "failed", "interrupted"];
   const foundStage = recordedStageNames.find((s) => s === stage);
@@ -1207,8 +1209,10 @@ function readReference(value: unknown): InvocationReference {
     : typeof c["userMs"] === "number" && typeof c["systemMs"] === "number" && typeof c["covers"] === "string" &&
         (peak === null || typeof peak === "number")
       ? { userMs: c["userMs"], systemMs: c["systemMs"], peakBytes: peak, covers: c["covers"] } : null;
+  const parsedWork = work === undefined ? null : readUnitWork(work);
   if (typeof attempt !== "string" || !foundStage || !(key === null || typeof key === "string") || !foundExecution ||
-      !(limitMs === null || typeof limitMs === "number") || typeof elapsedMs !== "number" || !readCpu)
+      !(limitMs === null || typeof limitMs === "number") || typeof elapsedMs !== "number" || !readCpu ||
+      (work !== undefined && !parsedWork))
     throw Error(`not an invocation reference: ${String(JSON.stringify(value)).slice(0, 200)}`);
   let readReplay: InvocationReference["replay"] = null;
   if (replay !== null) {
@@ -1221,7 +1225,7 @@ function readReference(value: unknown): InvocationReference {
     readReplay = { storedAttempt, storedLimitMs, storedElapsedMs, lookupMs, validationMs, materializationMs };
   }
   return { attempt, stage: foundStage, key, execution: foundExecution, limitMs, elapsedMs, cpu: readCpu,
-    replay: readReplay };
+    ...(parsedWork !== null ? { work: parsedWork } : {}), replay: readReplay };
 }
 function readFileRun(value: unknown): FileRun {
   const file = field(value, "file"), sourceSha256 = field(value, "sourceSha256"), front = field(value, "front");
@@ -1432,6 +1436,8 @@ function summary(c: Census, perFunction: boolean): string {
       out.push(`  ${r.file}#${r.fn}: ${r.trustedExtern ? "trusted extern" : r.own ? `${r.own.status}/${r.own.phase}` : "not run"}` +
         `${!r.trustedExtern && r.own && !isVerified(r) ? ` ${blocker(r.own.detail)}` : ""}`);
   out.push(costReport(c.runs.values()).trimEnd());
+  const workLine = workSummary(c);
+  if (workLine !== null) out.push(workLine);
   const classified = c.inventory.units.map((u) => ({ ...u, class: classify(u, outcomes(c, rows)) }));
   out.push(coverageReport(c.source.directory, classified, rows.map((r) => ({
     file: r.file,
@@ -1470,9 +1476,73 @@ function comparison(before: Census, after: Census): string {
   out.push(coverageComparison(
     before.inventory.units.map((u) => ({ ...u, class: classify(u, outcomes(before, a)) })),
     after.inventory.units.map((u) => ({ ...u, class: classify(u, outcomes(after, b)) }))).trimEnd());
+  const workDiff = workComparison(before, after);
+  if (workDiff !== null) out.push(workDiff);
   out.push(cpuComparison(before, after));
   out.push("before:", costReport(before.runs.values()).trimEnd(), "after:", costReport(after.runs.values()).trimEnd());
   return out.join("\n") + "\n";
+}
+
+/** Sum deterministic `UnitWork` across unique unit executions (executed or
+ * replayed, keyed by stage key so each unique SCC unit counts once). */
+function sumUnitWork(c: Census): { count: number; total: UnitWork } {
+  const seen = new Map<string, UnitWork>();
+  for (const run of c.runs.values())
+    for (const r of run.invocations) {
+      if (r.stage !== "unit" || r.work === undefined) continue;
+      if (r.execution !== "executed" && r.execution !== "replayed") continue;
+      const id = r.key === null ? r.attempt : r.key;
+      if (!seen.has(id)) seen.set(id, r.work);
+    }
+  const total: UnitWork = {
+    heartbeats: 0, jsonBytesIn: 0, graphRuns: 0, graphSteps: 0, proposalRuns: 0,
+    subtypeChecks: 0, subtypeSteps: 0, narrowSlices: 0, elaborationRuns: 0, rowTableRows: 0,
+  };
+  for (const w of seen.values()) {
+    total.heartbeats += w.heartbeats;
+    total.jsonBytesIn += w.jsonBytesIn;
+    total.graphRuns += w.graphRuns;
+    total.graphSteps += w.graphSteps;
+    total.proposalRuns += w.proposalRuns;
+    total.subtypeChecks += w.subtypeChecks;
+    total.subtypeSteps += w.subtypeSteps;
+    total.narrowSlices += w.narrowSlices;
+    total.elaborationRuns += w.elaborationRuns;
+    total.rowTableRows += w.rowTableRows;
+  }
+  return { count: seen.size, total };
+}
+
+function fmtCount(n: number): string {
+  if (n >= 1_000_000_000) return `${(n / 1_000_000_000).toFixed(2)}G`;
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(2)}M`;
+  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}k`;
+  return `${n}`;
+}
+
+function workSummary(c: Census): string | null {
+  const { count, total: w } = sumUnitWork(c);
+  if (count === 0) return null;
+  return `work (${count} unique units): heartbeats ${fmtCount(w.heartbeats)}; ` +
+    `subtypeSteps ${fmtCount(w.subtypeSteps)} (${fmtCount(w.subtypeChecks)} checks); ` +
+    `narrowSlices ${fmtCount(w.narrowSlices)}; graphSteps ${fmtCount(w.graphSteps)} (${fmtCount(w.graphRuns)} runs, ` +
+    `${fmtCount(w.proposalRuns)} proposals); elab ${fmtCount(w.elaborationRuns)}; ` +
+    `rowRows ${fmtCount(w.rowTableRows)}; jsonIn ${(w.jsonBytesIn / (1024 * 1024)).toFixed(1)} MiB`;
+}
+
+function workComparison(before: Census, after: Census): string | null {
+  const a = sumUnitWork(before);
+  const b = sumUnitWork(after);
+  if (a.count === 0 && b.count === 0) return null;
+  if (a.count === 0) return `work: heartbeats ${fmtCount(b.total.heartbeats)} (${b.count} units; baseline lacks work counters)`;
+  if (b.count === 0) return `work: heartbeats ${fmtCount(a.total.heartbeats)} → n/a (after lacks work counters)`;
+  const ratio = a.total.heartbeats === 0 ? 1 : b.total.heartbeats / a.total.heartbeats;
+  return `work: heartbeats ${fmtCount(a.total.heartbeats)} → ${fmtCount(b.total.heartbeats)} (ratio ${ratio.toFixed(3)}); ` +
+    `subtypeSteps ${fmtCount(a.total.subtypeSteps)} → ${fmtCount(b.total.subtypeSteps)}; ` +
+    `narrowSlices ${fmtCount(a.total.narrowSlices)} → ${fmtCount(b.total.narrowSlices)}; ` +
+    `graphSteps ${fmtCount(a.total.graphSteps)} → ${fmtCount(b.total.graphSteps)}; ` +
+    `elab ${fmtCount(a.total.elaborationRuns)} → ${fmtCount(b.total.elaborationRuns)}; ` +
+    `rowRows ${fmtCount(a.total.rowTableRows)} → ${fmtCount(b.total.rowTableRows)}`;
 }
 
 /** The CPU of the stage executions a census ran, each measured once: a

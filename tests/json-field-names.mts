@@ -194,4 +194,18 @@ const equationReaders = [
   assert.match(graph, /type CellEntry<L = number> = \[IndexClass, StorageRole, Labels<L>\];/);
 }
 
+// Deterministic per-unit work accounting (`UnitWork`): Lean's `encodeUnitWork`
+// writes it; `pipeline/stage-store.mts` declares and validates it.
+{
+  const storeText = read("pipeline/stage-store.mts");
+  const tsFields = new Set([...(storeText.match(/export type UnitWork = \{([^}]*)\}/)?.[1] ?? "")
+    .matchAll(/(\w+)\s*:/g)].flatMap(captured));
+  const unitCheck = read("lean/Verification/Source/UnitCheck.lean");
+  const encodeBlock = unitCheck.match(/private def encodeUnitWork[\s\S]*?\]/)?.[0] ?? "";
+  const leanFields = new Set([...encodeBlock.matchAll(/\("(\w+)",/g)].flatMap(captured));
+  assert.ok(tsFields.size > 0 && leanFields.size > 0, "both sides' UnitWork fields are found");
+  expectSubset("UnitWork fields Lean writes", leanFields, tsFields, {});
+  expectSubset("UnitWork fields TypeScript reads", tsFields, leanFields, {});
+}
+
 process.stdout.write(`JSON field names: ${checked} comparisons agree across TypeScript and Lean\n`);

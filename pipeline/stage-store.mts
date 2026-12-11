@@ -41,8 +41,37 @@ const isReferenceIndex = (part: string | undefined): part is ReferenceIndex => r
  * where there are none; or why nothing is measured. */
 export type Cpu = { userMs: number; systemMs: number; peakBytes: number | null; covers: string } | { unavailable: string };
 
+/** Deterministic per-unit work accounting captured by `--unit-worker`
+ * (`docs/drafts/deterministic-work-metric.md`): outside keys and result
+ * equality, hardware-independent across runs and machines. */
+export type UnitWork = {
+  heartbeats: number;
+  jsonBytesIn: number;
+  graphRuns: number;
+  graphSteps: number;
+  proposalRuns: number;
+  subtypeChecks: number;
+  subtypeSteps: number;
+  narrowSlices: number;
+  elaborationRuns: number;
+  rowTableRows: number;
+};
+
+export const unitWorkFields = [
+  "heartbeats",
+  "jsonBytesIn",
+  "graphRuns",
+  "graphSteps",
+  "proposalRuns",
+  "subtypeChecks",
+  "subtypeSteps",
+  "narrowSlices",
+  "elaborationRuns",
+  "rowTableRows",
+] as const;
+
 /** What an attempt measured: outside keys and result equality. */
-export type Measurement = { attempt: string; elapsedMs: number; limitMs: number | null; cpu: Cpu };
+export type Measurement = { attempt: string; elapsedMs: number; limitMs: number | null; cpu: Cpu; work?: UnitWork };
 
 /** A finished result: the exact input manifest it was computed from (the
  * canonical text whose digest is its key), its exit status, its standard
@@ -78,6 +107,40 @@ const fieldsOf = (value: unknown): Fields | null =>
 const exactly = (fields: Fields, keys: readonly string[]): boolean =>
   Object.keys(fields).sort().join() === [...keys].sort().join();
 
+export function readUnitWork(value: unknown): UnitWork | null {
+  const w = fieldsOf(value);
+  if (!w || !exactly(w, unitWorkFields)) return null;
+  const {
+    heartbeats,
+    jsonBytesIn,
+    graphRuns,
+    graphSteps,
+    proposalRuns,
+    subtypeChecks,
+    subtypeSteps,
+    narrowSlices,
+    elaborationRuns,
+    rowTableRows,
+  } = w;
+  if (typeof heartbeats !== "number" || typeof jsonBytesIn !== "number" || typeof graphRuns !== "number" ||
+      typeof graphSteps !== "number" || typeof proposalRuns !== "number" || typeof subtypeChecks !== "number" ||
+      typeof subtypeSteps !== "number" || typeof narrowSlices !== "number" || typeof elaborationRuns !== "number" ||
+      typeof rowTableRows !== "number")
+    return null;
+  return {
+    heartbeats,
+    jsonBytesIn,
+    graphRuns,
+    graphSteps,
+    proposalRuns,
+    subtypeChecks,
+    subtypeSteps,
+    narrowSlices,
+    elaborationRuns,
+    rowTableRows,
+  };
+}
+
 function readCpu(value: unknown): Cpu | null {
   const c = fieldsOf(value);
   if (!c) return null;
@@ -90,13 +153,17 @@ function readCpu(value: unknown): Cpu | null {
 }
 export function readMeasurement(value: unknown): Measurement | null {
   const m = fieldsOf(value);
-  if (!m || !exactly(m, ["attempt", "elapsedMs", "limitMs", "cpu"])) return null;
+  if (!m) return null;
+  const hasWork = "work" in m && m["work"] !== undefined;
+  const expected = hasWork ? ["attempt", "elapsedMs", "limitMs", "cpu", "work"] : ["attempt", "elapsedMs", "limitMs", "cpu"];
+  if (!exactly(m, expected)) return null;
   const { attempt, elapsedMs, limitMs } = m;
   const cpu = readCpu(m["cpu"]);
+  const work = hasWork ? readUnitWork(m["work"]) : null;
   if (typeof attempt !== "string" || typeof elapsedMs !== "number" || !(limitMs === null || typeof limitMs === "number") ||
-      !cpu)
+      !cpu || (hasWork && !work))
     return null;
-  return { attempt, elapsedMs, limitMs, cpu };
+  return work ? { attempt, elapsedMs, limitMs, cpu, work } : { attempt, elapsedMs, limitMs, cpu };
 }
 
 /** A file's digest and size, as a manifest states it. */

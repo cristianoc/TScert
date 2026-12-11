@@ -19,14 +19,14 @@ import { randomUUID } from "node:crypto";
 import { appendFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
-import { readMeasurement, Store, type Cpu, type Measurement, type StoredResult } from "./stage-store.mts";
+import { readMeasurement, readUnitWork, Store, type Cpu, type Measurement, type StoredResult, type UnitWork } from "./stage-store.mts";
 import { inputRead, isOperation, observationsHold, type Observation } from "../tools/files.mts";
 import { liveCompilers, observeCompilers, type LiveCompiler } from "../tools/compiler-processes.mts";
 import { bindProcess, canonical, codeFailure, deliver, executeProcess, executionDirectory, processCode, isStageName, profileDirectory, readOrAbsent, resourcePolicy, runnerBuild, sha256, stageNames, text, workRole,
   type Canonical, type ProcessCall, type StageName } from "./stage-execution.mts";
 import { bindInProcess, observedInput, runInProcess, type InProcessCall } from "./in-process-execution.mts";
 
-export type { Cpu, Measurement } from "./stage-store.mts";
+export { readUnitWork, unitWorkFields, type Cpu, type Measurement, type UnitWork } from "./stage-store.mts";
 
 /** The stages that replay: every stage. A replayed check is the verifier's
  * result for exactly its key's inputs: the verifier's check mode reads the
@@ -71,6 +71,8 @@ export type AttemptRecord = {
    * from a log, wall time from its start until the log is read. */
   elapsedMs: number;
   cpu: Cpu;
+  /** Deterministic per-unit work accounting where recorded (`"unit"` stage). */
+  work?: UnitWork;
   replay: Replay | null;
 };
 
@@ -619,8 +621,12 @@ export function readAttemptRecord(value: unknown): AttemptRecord {
   };
   if (typeof value !== "object" || value === null) return fail();
   const v: { [key: string]: unknown } = { ...value };
-  const fields = ["attempt", "stage", "key", "ineligible", "manifest", "context", "forced", "limitMs", "execution",
-    "exitStatus", "elapsedMs", "cpu", "replay"];
+  const hasWork = "work" in v && v["work"] !== undefined;
+  const fields = hasWork
+    ? ["attempt", "stage", "key", "ineligible", "manifest", "context", "forced", "limitMs", "execution",
+        "exitStatus", "elapsedMs", "cpu", "work", "replay"]
+    : ["attempt", "stage", "key", "ineligible", "manifest", "context", "forced", "limitMs", "execution",
+        "exitStatus", "elapsedMs", "cpu", "replay"];
   if (Object.keys(v).sort().join() !== [...fields].sort().join()) return fail();
   const nullableString = (x: unknown): x is string | null => x === null || typeof x === "string";
   const nullableNumber = (x: unknown): x is number | null => x === null || typeof x === "number";
@@ -628,9 +634,10 @@ export function readAttemptRecord(value: unknown): AttemptRecord {
   const manifest = readCanonical(v["manifest"]);
   const found = executions.find((e) => e === execution);
   const measured = readMeasurement({ attempt: "", elapsedMs: 0, limitMs: null, cpu: v["cpu"] });
+  const work = hasWork ? readUnitWork(v["work"]) : null;
   if (typeof attempt !== "string" || !isStageName(stage) || !nullableString(key) || !nullableString(ineligible) ||
       typeof forced !== "boolean" || !nullableNumber(limitMs) || found === undefined ||
-      !nullableNumber(exitStatus) || typeof elapsedMs !== "number" || !measured)
+      !nullableNumber(exitStatus) || typeof elapsedMs !== "number" || !measured || (hasWork && !work))
     return fail();
   const c = v["context"];
   let context: AttemptRecord["context"] = null;
@@ -655,7 +662,7 @@ export function readAttemptRecord(value: unknown): AttemptRecord {
     replay = { lookupMs, validationMs, materializationMs, stored };
   }
   return { attempt, stage, key, ineligible, manifest, context, forced, limitMs, execution: found, exitStatus, elapsedMs,
-    cpu: measured.cpu, replay };
+    cpu: measured.cpu, ...(work ? { work } : {}), replay };
 }
 
 /** The attempts of a run's invocation log (`Recorder`), in order; an attempt
