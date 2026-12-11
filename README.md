@@ -141,16 +141,17 @@ Excluded constructs are listed in
 
 ## Verified codebases
 
-At [v1.1.0](https://github.com/cristianoc/TScert/releases/tag/v1.1.0), TScert
-verifies two nontrivial TypeScript codebases:
+At [v2.0.0](https://github.com/cristianoc/TScert/releases/tag/v2.0.0), TScert
+verifies two nontrivial TypeScript codebases under its single proved verifier
+(`mode8Accepted_sound`, zero axioms):
 
-- **TScert's own front end (`tools/`, ~47,000 lines of TypeScript, proved
-  mode):** all 46,638 lines of verifiable code across 52 modules (1,155
-  top-level functions; 25,656 of 25,656 verifiable statements) pass
-  per-function verification against their declared module interfaces (*shallow
-  verification*, [CENSUS.md](docs/CENSUS.md); census of `ff653a638`,
-  2026-12-03). The remaining 504 lines (4 files; 19 of 1,174 top-level
-  functions) are minimal, hand-audited host-boundary wrappers
+- **TScert's own front end (`tools/`, ~48,600 lines of TypeScript):** all
+  48,094 lines of verifiable code across 57 modules (1,178 top-level functions;
+  26,583 of 26,583 verifiable statements) pass per-function verification against
+  their declared module interfaces (*shallow verification*,
+  [CENSUS.md](docs/CENSUS.md); census of `c9a8cfafc`, 2026-12-10). The
+  remaining 504 lines (4 files; 19 of 1,197 top-level functions) are minimal,
+  hand-audited host-boundary wrappers
   ([trusted externs](docs/SOURCE-REWRITES.md#host-boundaries)). CI requires
   100% coverage of verifiable code on `main`. Current status lives in
   [WORK.md](WORK.md#status).
@@ -183,10 +184,10 @@ as GitHub Actions tarballs (`tscert-linux-x64`, `tscert-darwin-arm64`).
 
 `tscert` outputs JSON verdicts (one JSON line per file in `--batch` mode) and
 exits 0 only when all inputs verify. Projects writing effect or arithmetic
-annotations (`Modifies`, `Effects`, `Footprint`, `AtMost`, `Join`, `Fresh`,
-`SafeInt`, `Dense`) add `"@cristianoc/tscert/effects"` to
-`compilerOptions.types`. Full CLI and `--contracts` / `--contracts=ts` output
-documentation lives in [REQUEST-PROTOCOL.md](docs/REQUEST-PROTOCOL.md) and
+annotations (`Effects`, `Footprint`, `AtMost`, `Join`, `Fresh`, `SafeInt`,
+`Dense`) add `"@cristianoc/tscert/effects"` to `compilerOptions.types`. Full
+CLI and `--contracts` / `--contracts=ts` output documentation lives in
+[REQUEST-PROTOCOL.md](docs/REQUEST-PROTOCOL.md) and
 [AGENT-GUIDE.md](docs/AGENT-GUIDE.md).
 
 ## Build and test from source
