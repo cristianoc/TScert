@@ -10,7 +10,7 @@
 // the pass's CPU time (best of 3) above its baseline by more than the CPU
 // tolerance and slack. Prints one table and each regression; exits 1 on any.
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { availableParallelism, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { cases } from "../pipeline/cases.mts";
 import { checkApart, sourceKey } from "../pipeline/verify-source.mts";
@@ -19,6 +19,7 @@ import { scheduleUnits, type ScheduledUnitLine } from "../pipeline/unit-schedule
 
 const root = resolve(import.meta.dirname, "..");
 const baselinePath = join(root, "dev/perf-baseline.json");
+const concurrency = Math.max(1, Math.min(6, availableParallelism()));
 
 /** A unit of the gate: a function of a pretext file or of a pipeline case. */
 type GateUnit = { name: string; unit: string } & ({ pretext: string } | { case: string });
@@ -142,9 +143,9 @@ async function capture(u: GateUnit, pretextRoot: string, workDir: string): Promi
 }
 
 /** The verifier run over a captured unit via `scheduleUnits`, summing CPU time
- * and deterministic `UnitWork` across its executed `"unit"` attempts. */
-function verify(dir: string, key: string, unit: string):
-    { lines: readonly ScheduledUnitLine[]; cpuMs: number; wallMs: number; work: UnitWork } {
+ * and deterministic `UnitWork` across its `"unit"` records. */
+function verify(dir: string, key: string, unit: string, forceCold: boolean):
+    { lines: readonly ScheduledUnitLine[]; cpuMs: number; wallMs: number; work: UnitWork; missingWork: boolean } {
   const fragmentPath = join(dir, "fragment.json");
   const fragmentJson = readFileSync(fragmentPath, "utf8");
   const recorder = new Recorder(join(dir, "invocations.jsonl"));
@@ -157,29 +158,35 @@ function verify(dir: string, key: string, unit: string):
     fuel: 12,
     rounds: 4096,
     force: [],
-    counting: true,
+    counting: false,
     familySelection: "",
     limitMs: 60_000,
-    storeForce: true,
+    storeForce: forceCold,
     recorder,
-    concurrency: 1,
+    concurrency,
   });
   const wallMs = performance.now() - started;
   if (scheduled.kind !== "verdicts") throw Error(`perf-gate ${unit}: ${scheduled.detail}`);
   let cpuMs = 0;
+  let missingWork = false;
   const work = zeroWork();
   for (const r of recorder.records) {
     if (r.stage !== "unit") continue;
     if ("userMs" in r.cpu) cpuMs += r.cpu.userMs + r.cpu.systemMs;
     if (r.work !== undefined) addWork(work, r.work);
+    else if (r.execution === "replayed") missingWork = true;
   }
-  return { lines: scheduled.lines, cpuMs, wallMs, work };
+  return { lines: scheduled.lines, cpuMs, wallMs, work, missingWork };
 }
 
 /** The pass over a captured unit: its verdict, deterministic work, and best CPU
  * time across `repeat` runs (asserting exact integer determinism across runs). */
-function measure(u: GateUnit, dir: string, key: string, repeat: number): Measured {
-  const runs = Array.from({ length: repeat }, () => verify(dir, key, u.unit));
+function measure(u: GateUnit, dir: string, key: string, repeat: number, forceCold: boolean): Measured {
+  const runOnce = (coldRun: boolean) => {
+    const r = verify(dir, key, u.unit, coldRun);
+    return !coldRun && r.missingWork ? verify(dir, key, u.unit, true) : r;
+  };
+  const runs = Array.from({ length: repeat }, () => runOnce(forceCold));
   const first = runs[0];
   if (first === undefined) throw Error(`perf-gate ${u.name}: no runs`);
   for (let i = 1; i < runs.length; i++) {
@@ -207,22 +214,40 @@ function measure(u: GateUnit, dir: string, key: string, repeat: number): Measure
 const args = process.argv.slice(2);
 const add = args.includes("--add");
 const update = args.includes("--update") || add;
+const cold = args.includes("--cold");
 const runsArg = args.find((a) => a.startsWith("--runs="));
 const repeat = runsArg !== undefined ? Math.max(1, Number(runsArg.slice("--runs=".length))) : 1;
 const pretextArg = args.find((a) => !a.startsWith("--"));
 const pretextRoot = resolve(pretextArg ?? join(root, "tests/pretext"));
 const started = performance.now();
 const workDir = mkdtempSync(join(tmpdir(), "perf-gate-"));
+const prevRetry = process.env["TSCERT_RETRY_TIMEOUTS"];
+// Retry any previously cached timeout and bypass file-fast-path so every unit
+// reports its own per-unit CPU time and deterministic UnitWork.
+process.env["TSCERT_RETRY_TIMEOUTS"] = "1";
 try {
-  const captured = await Promise.all(units.map((u) => capture(u, pretextRoot, workDir)));
+  // Capture sequentially for Pretext files so shared callees populate the
+  // content-addressed stage store once instead of racing in parallel, then
+  // capture the remaining independent pipeline cases in parallel.
+  const captured: ({ dir: string; key: string } | undefined)[] = Array.from({ length: units.length }, () => undefined);
+  for (const [i, u] of units.entries()) {
+    if ("pretext" in u) captured[i] = await capture(u, pretextRoot, workDir);
+  }
+  await Promise.all(
+    units.map(async (u, i) => {
+      if (!("pretext" in u)) captured[i] = await capture(u, pretextRoot, workDir);
+    }),
+  );
   const captureMs = performance.now() - started;
   const measured = new Map<string, Measured>();
   for (const [i, u] of units.entries()) {
     const cap = captured[i];
     if (cap === undefined) continue;
-    // Verify exact 0% integer determinism across 2 runs on the first fast unit even when repeat === 1.
-    const count = repeat === 1 && !("pretext" in u) && u.case === "field-equality-union" ? 2 : repeat;
-    measured.set(u.name, measure(u, cap.dir, cap.key, count));
+    // Verify exact 0% integer determinism across 2 cold runs on the first fast unit even when repeat === 1.
+    const determinismCheck = repeat === 1 && !("pretext" in u) && u.case === "field-equality-union";
+    const count = determinismCheck ? 2 : repeat;
+    const forceCold = cold || repeat > 1 || determinismCheck;
+    measured.set(u.name, measure(u, cap.dir, cap.key, count, forceCold));
   }
   const baseline = readBaseline();
   const tolerance = baseline?.tolerance ?? 0.3;
@@ -280,5 +305,7 @@ try {
   for (const r of regressions) process.stdout.write(`regression: ${r}\n`);
   process.exitCode = regressions.length === 0 || update ? 0 : 1;
 } finally {
+  if (prevRetry === undefined) delete process.env["TSCERT_RETRY_TIMEOUTS"];
+  else process.env["TSCERT_RETRY_TIMEOUTS"] = prevRetry;
   rmSync(workDir, { recursive: true, force: true });
 }
