@@ -3,6 +3,7 @@
 **Date:** 2026-12-11
 **Target codebase:** `microsoft/TypeScript`, branch `release-6.0` (v6.0.3, commit `050880ce5`)
 **Verifier:** TScert at `25055e9` (unmodified; `pipeline/verify-source.mts`, `TSCERT_STEP_LIMIT=60`, isolated `TSCERT_STAGE_STORE`)
+**Upstream issue-reporting plan & cross-port audit:** [Responsible Upstream Reporting (`typescript-issue-reporting.md`)](typescript-issue-reporting.md)
 
 ---
 
@@ -243,6 +244,12 @@ With `Effects<{}, Type>` on `CheckerEnv`'s type interning methods (`getUnionType
 | 4 | `src/compiler/sourcemap.ts:557-560` (`stopIterating`) | Unsound `!` assertion to `never` | `function stopIterating(): { value: never; done: true } { done = true; return { value: undefined!, done: true }; }` — returns `undefined` at type `never`. |
 
 *(Also noted in `core.ts:1210` `binarySearchKey`: `(high - low) >> 1` relies on signed 32-bit shift, which wraps negative if `array.length > 2^31 - 1`, and callbacks `keySelector`/`keyComparer` are unconstrained against mutating `array`.)*
+
+### Status in the TypeScript 7 Go Port (`microsoft/TypeScript` `main` @ `146917f31`)
+
+- **Bug #3 (`sourcemap.ts` unchecked VLQ `sourceIndex`):** Ported *with* the OOB panic on 2025-10-03 (`8d8a7795f`, `microsoft/typescript-go#1767`, Gabriela Araujo Britto) and fixed ~12 months later on 2026-10-01 in **PR `#64544`** (`59f5b0233` / `fcc7dbdb0`, Jake Bailey, tagged `Category: Review-discovered; inherited Strada bug`), never backported to `release-6.0`.
+- **Bug #2 (`scanner.ts` `computePositionOfLineAndCharacter`):** Last-line OOB `lineStarts[line + 1]` was fixed during initial Go porting on 2025-10-03 (`8d8a7795f`, Gabriela Araujo Britto); empty `lineStarts` with `allowEdits = true` still panics at `tsc/internal/scanner/scanner.go:2835` if called directly, though `ComputeLineStarts` always returns at least `[0]`.
+- **Bugs #1 (`core.ts`) and #4 (`sourcemap.ts` `stopIterating`):** Eliminated by Go's `slices.Delete`, bounds-checked slice indexing, and `(*Mapping, bool)` return value. See [Responsible Upstream Reporting](typescript-issue-reporting.md#4-status--go-port-provenance-of-bugs-found-in-typescript-603s-own-compiler-source).
 
 ---
 
