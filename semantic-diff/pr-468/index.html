@@ -1,0 +1,301 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Commit Records</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700&display=swap"><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap"><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Source+Code+Pro:wght@400;600&display=swap"><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=STIX+Two+Text:ital,wght@0,400;0,600;1,400&display=swap">
+<style>
+:root { --bg:#fbfcfd; --surface:#ffffff; --ink:#0b1a2e; --muted:#56627a; --rule:#d5dce6; --accent:#8a6410; --code-bg:#eef2f7; --math-bg:#f2f4f8; --ok:#2f6b47; --ok-bg:#e2efe4; --principled:#a0521a; --principled-bg:#f7e6d6; --gap:#6b6f78; --gap-bg:#ecebe6; --neutral:#2c4f7c; --neutral-bg:#e6ebf2; --trust:#7c2f4a; --trust-bg:#f2e1e7; --neg:#9b3524; --neg-bg:#f5e1da; --run:#7a5414; --run-bg:#f3e7cc; --brand-ink:#0b1a2e; --brand-gold:#b8840f;
+  --display:"Bricolage Grotesque","Helvetica Neue",Arial,sans-serif; --body:"Inter","Helvetica Neue",Arial,sans-serif; --mono:"Source Code Pro",Menlo,Consolas,monospace; --math:"STIX Two Text","STIX Two Math","STIXGeneral","Cambria Math","Apple Symbols",Georgia,serif; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --bg:#0e1626; --surface:#16213a; --ink:#efe7d4; --muted:#9aa3b5; --rule:#2a3756; --accent:#e0ac4a; --code-bg:#131d33; --math-bg:#1a2540; --ok:#7fd0a2; --ok-bg:#17322a; --principled:#f0a868; --principled-bg:#3a2a1c; --gap:#9aa3b5; --gap-bg:#1c2639; --neutral:#8fb4e8; --neutral-bg:#1b2b49; --trust:#e79bb6; --trust-bg:#3a2131; --neg:#f0907d; --neg-bg:#3a1f22; --run:#e0ac4a; --run-bg:#2e2a24; --brand-ink:#efe7d4; --brand-gold:#e0ac4a; color-scheme:dark } }
+:root[data-theme="dark"] { --bg:#0e1626; --surface:#16213a; --ink:#efe7d4; --muted:#9aa3b5; --rule:#2a3756; --accent:#e0ac4a; --code-bg:#131d33; --math-bg:#1a2540; --ok:#7fd0a2; --ok-bg:#17322a; --principled:#f0a868; --principled-bg:#3a2a1c; --gap:#9aa3b5; --gap-bg:#1c2639; --neutral:#8fb4e8; --neutral-bg:#1b2b49; --trust:#e79bb6; --trust-bg:#3a2131; --neg:#f0907d; --neg-bg:#3a1f22; --run:#e0ac4a; --run-bg:#2e2a24; --brand-ink:#efe7d4; --brand-gold:#e0ac4a; color-scheme:dark }
+* { box-sizing:border-box } body { margin:0; background:var(--bg); color:var(--ink); font:15px/1.6 var(--body) }
+main { max-width:900px; margin:0 auto; padding-inline:20px; padding-block:32px 64px; display:flex; flex-direction:column; gap:22px }
+h1 { font:600 32px/1.15 var(--display); margin:0 } h2 { font:600 22px/1.2 var(--display); margin:12px 0 8px; padding-top:12px; border-top:2px solid var(--ink) }
+h3 { font:600 19px/1.3 var(--display); margin:2px 0 0; text-wrap:balance }
+h4 { font:600 11px/1 var(--body); letter-spacing:.08em; text-transform:uppercase; color:var(--muted); margin:12px 0 4px }
+p { margin:2px 0; max-width:72ch } .lede { color:var(--muted) }
+code { font:13px/1.5 var(--mono); background:var(--code-bg); padding:1px 4px; border-radius:3px }
+pre { margin:4px 0; padding:12px 14px; border-radius:6px; overflow-x:auto }
+pre.code { font:13px/1.55 var(--mono); background:var(--code-bg) }
+.rules { display:flex; flex-direction:column; gap:14px; background:var(--math-bg); border-left:3px solid var(--accent); border-radius:6px; padding:14px 18px; overflow-x:auto; font:16px/1.6 var(--math) }
+.rules sub, .rules sup { font-size:.72em; line-height:0 }
+.formulas { display:flex; flex-direction:column; gap:4px }
+.formulas .row { display:flex; flex-wrap:wrap; gap:4px 28px } .formulas .row.cont { padding-left:2em }
+.infer { display:flex; align-items:center; gap:12px }
+.frac { display:inline-flex; flex-direction:column; align-items:center; min-width:0 }
+.premises { display:flex; flex-wrap:wrap; justify-content:center; gap:4px 26px; padding:0 6px 3px }
+.bar { align-self:stretch; border-top:1.5px solid var(--ink) }
+.conclusion { padding:3px 6px 0; text-align:center }
+.rule-name { font:15px/1 var(--math); font-variant:small-caps; letter-spacing:.02em; color:var(--accent); white-space:nowrap }
+.card { background:var(--surface); border:1px solid var(--rule); border-radius:8px; padding:20px 22px; display:flex; flex-direction:column; gap:6px; min-width:0 }
+.card > header { display:flex; justify-content:space-between; gap:12px; align-items:flex-start }
+.sha { font:12px/1.4 var(--mono); color:var(--muted) }
+.pill { font:600 11px/1 var(--body); letter-spacing:.06em; text-transform:uppercase; padding:6px 9px; border-radius:99px; white-space:nowrap }
+.pill.ok { color:var(--ok); background:var(--ok-bg) } .pill.principled { color:var(--principled); background:var(--principled-bg) }
+.pill.gap { color:var(--gap); background:var(--gap-bg) } .pill.neutral { color:var(--neutral); background:var(--neutral-bg) }
+.units { display:flex; flex-wrap:wrap; gap:6px } .units span { font:12px/1 var(--mono); border:1px solid var(--rule); border-radius:4px; padding:5px 7px }
+dl.facts { display:grid; grid-template-columns:max-content minmax(0,1fr); gap:6px 16px; margin:12px 0 0; padding-top:12px; border-top:1px solid var(--rule); font-size:13.5px }
+dt { font:600 11px/1.9 var(--body); letter-spacing:.06em; text-transform:uppercase; color:var(--muted) }
+dd { margin:0; min-width:0; display:flex; flex-wrap:wrap; gap:5px; align-items:baseline }
+.chip { font:500 12px/1 var(--body); border:1px solid var(--rule); border-radius:4px; padding:4px 7px } .chip.strong { color:var(--accent); border-color:var(--accent) }
+.trust { color:var(--trust); background:var(--trust-bg); padding:2px 6px; border-radius:4px } .none { color:var(--muted) }
+.test { font:12px/1 var(--mono); padding:4px 7px; border-radius:4px }
+.test.pos { color:var(--ok); background:var(--ok-bg) } .test.pos::before { content:"✓ " }
+.test.neg { color:var(--neg); background:var(--neg-bg) } .test.neg::before { content:"✗ " }
+.test.forged { color:var(--principled); background:var(--principled-bg) } .test.forged::before { content:"forged " }
+.test.forced { color:var(--principled); background:var(--principled-bg) } .test.forced::before { content:"forced " }
+details { margin-top:8px; font-size:13px; color:var(--muted) } summary { cursor:pointer }
+.table-wrap { overflow-x:auto; border:1px solid var(--rule); border-radius:8px; background:var(--surface) }
+table { border-collapse:collapse; width:100%; font-size:13px } th, td { text-align:left; vertical-align:top; padding:8px 10px; border-bottom:1px solid var(--rule) }
+th { font:600 11px/1.2 var(--body); letter-spacing:.06em; text-transform:uppercase; color:var(--muted); white-space:nowrap } td.num { font-variant-numeric:tabular-nums }
+h4.change { display:flex; align-items:center; gap:8px; text-transform:none; letter-spacing:0; font:600 14px/1.3 var(--body); color:var(--ink); margin:16px 0 6px }
+h4.change .target { font-weight:400; color:var(--muted) }
+.act { font:600 10.5px/1 var(--body); letter-spacing:.06em; text-transform:uppercase; padding:4px 7px; border-radius:4px }
+.act.added { color:var(--ok); background:var(--ok-bg) } .act.removed { color:var(--neg); background:var(--neg-bg) }
+.act.modified, .act.replaced { color:var(--principled); background:var(--principled-bg) }
+.versions { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:10px }
+.versions figure { margin:0; min-width:0 } .versions figcaption { font:600 11px/1 var(--body); letter-spacing:.06em; text-transform:uppercase; color:var(--muted); margin:0 0 4px }
+.versions .rules { height:calc(100% - 18px); box-sizing:border-box }
+pre.code .ln { display:block; white-space:pre } pre.code .ln.add { background:var(--ok-bg) } pre.code .ln.del { background:var(--neg-bg) }
+.tk-k { color:#7a3b8c } .tk-s { color:#2f6b47 } .tk-n { color:#a35a12 } .tk-c { color:var(--muted); font-style:italic } .tk-t { color:#2c4f7c }
+.prose p { margin:4px 0 }
+ul.effect, ul.summary { margin:4px 0; padding-left:20px } ul.effect li, ul.summary li { margin:3px 0 } ul.summary ul { padding-left:18px; color:var(--muted) }
+ul.effect .arrow { color:var(--accent); font-weight:600 }
+ul.effect details { margin:0; color:inherit; font-size:inherit } ul.effect summary { list-style-position:outside }
+ul.effect .kind { font-size:11px; text-transform:uppercase; letter-spacing:.04em; padding:1px 6px; border-radius:4px; background:var(--chip, #eee) }
+ul.effect .kind.negative { color:#8a3b12 } ul.effect .kind.positive { color:#22663a } ul.effect .kind.gap { color:#7a5b00 }
+ul.effect .was.unsound { color:#b3261e; font-weight:600 } ul.effect .now { font-weight:500 } ul.effect .why { color:var(--muted) }
+ul.effect mark { background:#ffe08a; color:inherit; border-radius:2px }
+@media (max-width:720px) { .versions { grid-template-columns:minmax(0,1fr) } }
+.lowering { display:flex; flex-direction:column; gap:6px; background:var(--math-bg); border-left:3px solid var(--accent); border-radius:6px; padding:12px 16px; overflow-x:auto }
+.lowering .map, .lowering .cond, .lowering .result { display:flex; flex-wrap:wrap; align-items:baseline; gap:6px 10px }
+.lowering .map:not(:has(.sem)) { flex-direction:column; align-items:stretch; gap:4px }
+.lowering .result { display:grid; grid-template-columns:auto minmax(0,1fr); align-items:baseline; gap:2px 10px; padding-left:1em } .lowering .result .note { grid-column:2 }
+.m-intr { font:14px/1.5 var(--mono); color:#2c4f7c } .m-lit { font:13px/1.5 var(--mono); color:#7a3b8c }
+.lowering code.src { font:13px/1.5 var(--mono); background:var(--surface); border:1px solid var(--rule); padding:2px 6px; border-radius:4px }
+.lowering .to { color:var(--accent); font-weight:600; font-size:17px }
+.lowering .tgt { font:16px/1.5 var(--math) } .rules .lowering { background:none; border:0; padding:0 } .lowering .sem code.src { margin:0 2px }
+var { font-style:italic } .m-op { color:#2c4f7c; font-style:normal } .m-con { color:#8f6416; font-style:normal; font-variant:small-caps }
+.m-kw { color:#7a3b8c; font-weight:600; font-style:normal } .m-bind { color:#7a3b8c } .m-rel { color:var(--accent); padding:0 .12em }
+.m-text { font:14px/1.5 var(--body); color:var(--muted) } code.m-code { font:13px/1.5 var(--mono); background:var(--surface); border:1px solid var(--rule); padding:1px 5px; border-radius:4px }
+.refused { color:var(--neg); font-weight:600 }
+.lowering .refused { color:var(--neg); font-weight:600 }
+.lowering .label { font:600 11px/1 var(--body); letter-spacing:.05em; text-transform:uppercase; color:var(--muted); min-width:7em }
+.lowering .cond { padding-left:1.5em } .lowering .note { color:var(--muted); font:italic 13px/1.4 var(--body) }
+.obligations { display:flex; flex-direction:column; gap:6px; background:var(--math-bg); border-left:3px solid var(--accent); border-radius:6px; padding:12px 16px; overflow-x:auto }
+.obligation { display:flex; flex-wrap:wrap; align-items:baseline; gap:4px 10px } .obligation .tgt { font:16px/1.5 var(--math) } .obligation .m-text { color:var(--ink) }
+.obligation .where { font:500 13px/1.5 var(--body); color:var(--muted) } .obligation .where::after { content:":" } .obligation .at { color:var(--accent); font-weight:600 }
+.control { border:1px solid var(--rule); border-left:3px solid var(--principled); border-radius:6px; padding:10px 14px; display:flex; flex-direction:column; gap:6px; background:var(--surface) }
+.control-head { display:flex; flex-wrap:wrap; align-items:center; gap:8px }
+.control .outcomes { display:flex; flex-wrap:wrap; align-items:baseline; gap:4px 8px } .control .label { font:600 11px/1 var(--body); letter-spacing:.05em; text-transform:uppercase; color:var(--muted) }
+.control .arrow { color:var(--accent); font-weight:600 } .control .why { color:var(--muted) }
+.unit { font:12px/1 var(--mono); border:1px solid var(--rule); border-radius:4px; padding:3px 6px }
+.verdict { font-weight:600 } .verdict.ok { color:var(--ok) } .verdict.principled { color:var(--principled) } .verdict.gap { color:var(--gap) }
+ul.effect .pipeline { color:var(--muted) } ul.effect .now.unsound { color:#b3261e; font-weight:600 }
+a { color:var(--accent) } :focus-visible { outline:2px solid var(--accent); outline-offset:2px }
+@media (max-width:520px) { dl.facts { grid-template-columns:minmax(0,1fr) } .card > header { flex-direction:column } }</style></head><body><main><header><h1>Commit Records</h1><p class="lede">5 commits, rendered from their records.</p></header>
+<section><h2>Branches</h2><ul class="summary"><li><a href="#g-pr-468"><code>25055e9f60508d4d37cef7974521632c0a885b25..pr-468</code></a><ul><li>5 commits</li><li>changes: 3 Tooling, 5 Docs, 1 Theorem, 1 Wire</li><li>parts: <span class="chip">tools</span> <span class="chip">docs</span> <span class="chip">parser</span> <span class="chip">tests</span> <span class="chip">lean-proofs</span> <span class="chip strong">wire</span></li><li>wire: drop constant <code>mode: 8</code> from <code>UnitInput</code> and drop <code>8</code> argument from <code>--check-unit</code> and <code>--unit-worker</code></li></ul></li></ul></section>
+<h2 id="g-pr-468"><code>25055e9f60508d4d37cef7974521632c0a885b25..pr-468</code></h2><article class="card" id="c-cc67ec1e4"><header><div><div class="sha">cc67ec1e4 · Cristiano Calcagno · Dec 04, 03:50</div><h3>Rename shallow/deep census verification terminology to modular/transitive</h3></div><span class="pill neutral">no-behaviour-change</span></header>
+<h4 class="change">Why</h4><div class="prose"><p>The census benchmark called per-unit verification against declared module interfaces &quot;shallow&quot; and whole-closure verification &quot;deep&quot;. Those names are project-internal jargon that also collides with JavaScript shallow-copy semantics. Standard verification terms — modular and transitive (whole-closure) verification — state the distinction directly.</p></div>
+<h4 class="change"><span class="act modified">modified</span>Tooling <span class="target">census CLI and Makefile</span></h4><div class="versions"><figure><figcaption>Before</figcaption><pre class="code"><span class="ln">`make census SHALLOW=1` passed `--shallow` to `dev/census.mts`.</span></pre></figure><figure><figcaption>After</figcaption><pre class="code"><span class="ln">`make census MODULAR=1` passes `--modular` to `dev/census.mts`.</span></pre></figure></div>
+<h4 class="change"><span class="act modified">modified</span>Docs <span class="target">CENSUS.md, GLOSSARY.md, README.md, AGENTS.md, DESIGN.md, WORK.md</span></h4><div class="versions"><figure><figcaption>Before</figcaption><div class="prose"><p>Census docs and metrics used &quot;shallow verified&quot;, &quot;deep verified&quot;, &quot;deep status&quot;, &quot;deep blocker&quot;, and <code>blocked/deep</code>.</p></div></figure><figure><figcaption>After</figcaption><div class="prose"><p>Census docs and metrics use &quot;modularly verified&quot;, &quot;transitively verified&quot;, &quot;transitive status&quot;, &quot;transitive blocker&quot;, and <code>blocked/transitive</code>, leaving JavaScript shallow-copy terminology untouched.</p></div></figure></div>
+<dl class="facts"><dt>Parts</dt><dd><span class="chip">tools</span> <span class="chip">docs</span></dd></dl>
+<details><summary>12 files changed, 56 insertions(+), 54 deletions(-)</summary><pre class="code"> .claude/skills/gap-round/brief.md               |  2 +-
+ AGENTS.md                                       |  4 +-
+ Makefile                                        |  4 +-
+ README.md                                       |  2 +-
+ WORK.md                                         |  2 +-
+ dev/census.mts                                  |  4 +-
+ docs/AGENT-GUIDE.md                             |  2 +-
+ docs/CENSUS.md                                  | 64 +++++++++++++------------
+ docs/DESIGN.md                                  |  4 +-
+ docs/GLOSSARY.md                                |  6 +--
+ docs/SOURCE-REWRITES.md                         | 14 +++---
+ pipeline/examples/blocker-pretext-string-raw.ts |  2 +-</pre></details>
+</article>
+<article class="card" id="c-98a5fccfb"><header><div><div class="sha">98a5fccfb · Cristiano Calcagno · Dec 04, 04:04</div><h3>Rename library contract &quot;overlay&quot; terminology to audited library specifications</h3></div><span class="pill neutral">no-behaviour-change</span></header>
+<h4 class="change">Why</h4><div class="prose"><p>TScert referred to its text-pinned, audited contracts for standard library prototypes, globals, types, and Node modules as &quot;overlays&quot;, which collided with the compiler's in-memory file-system overlay and obscured what the tables actually hold: audited library specifications.</p></div>
+<h4 class="change"><span class="act modified">modified</span>Tooling <span class="target">front-end library specifications, diagnostics, and tests</span></h4><div class="versions"><figure><figcaption>Before</figcaption><pre class="code"><span class="ln">Library specification tables were named `overlay`, `globalsOverlay`,</span><span class="ln">`typesOverlay`, `modulesOverlay`, `primitiveOverlay`, `functionOverlay`,</span><span class="ln">`interfaceOverlay`, `OverlayEntry`, `OverlayLibrary`, `overlayTables`,</span><span class="ln">`ContractOverlay`, and `contractOverlays`, and gate refusals reported</span><span class="ln">&quot;the reviewed overlay of library globals/modules/types&quot;.</span></pre></figure><figure><figcaption>After</figcaption><pre class="code"><span class="ln">The tables are named `arraySpec`, `globalsSpec`, `typesSpec`,</span><span class="ln">`modulesSpec`, `primitiveSpec`, `functionSpec`, `interfaceSpec`,</span><span class="ln">`SpecEntry`, `SpecLibrary`, `specTables`, `ContractSpec`, and</span><span class="ln">`contractSpecs`; gate refusals, `pipeline/cases.mts` regexes, and</span><span class="ln">`tests/trusted-inputs.mts` / `tests/contract-rows.mts` use &quot;library spec&quot;</span><span class="ln">consistently. Compiler file-system overlays (`compilerOverlay`) remain</span><span class="ln">unchanged.</span></pre></figure></div>
+<h4 class="change"><span class="act modified">modified</span>Docs <span class="target">SOURCE-CONTRACTS.md, DESIGN.md, GLOSSARY.md, README.md, TRUST-REDUCTION.md</span></h4><div class="versions"><figure><figcaption>Before</figcaption><div class="prose"><p>Documentation referred to reviewed library overlays (<code>#the-overlay</code>).</p></div></figure><figure><figcaption>After</figcaption><div class="prose"><p>Documentation refers to audited library specifications (<code>#the-library-specifications</code>) and the updated table names.</p></div></figure></div>
+<dl class="facts"><dt>Parts</dt><dd><span class="chip">parser</span> <span class="chip">tools</span> <span class="chip">tests</span> <span class="chip">docs</span></dd></dl>
+<details><summary>49 files changed, 522 insertions(+), 522 deletions(-)</summary><pre class="code"> README.md                                          |   2 +-
+ WORK.md                                            |   6 +-
+ docs/COMPILER-API.md                               |   2 +-
+ docs/DESIGN.md                                     |  32 ++---
+ docs/GLOSSARY.md                                   |   2 +-
+ docs/HOST-FAMILIES.md                              |  10 +-
+ docs/REFERENCES.md                                 |   2 +-
+ docs/SOURCE-CONTRACTS.md                           | 112 +++++++--------
+ docs/SOURCE-ELABORATION.md                         |  16 +--
+ docs/SOURCE-FRAGMENT.md                            |   8 +-
+ docs/SOURCE-MODEL.md                               |   2 +-
+ docs/SOURCE-REWRITES.md                            |  28 ++--
+ docs/TRUST-REDUCTION.md                            |   6 +-
+ docs/drafts/collect-declarations-phases.md         |   2 +-
+ .../Semantics/Footprints/ArithmeticRules.lean      |   2 +-
+ lean/Verification/Source/Equations/Core.lean       |   2 +-
+ lean/Verification/Source/Equations/Interning.lean  |   2 +-
+ lean/Verification/Source/Fragment.lean             |   2 +-
+ pipeline/cases.mts                                 | 156 ++++++++++-----------
+ .../examples/blocker-gap-round-nested-filter.ts    |  14 +-
+ .../examples/invalid-gap-round-nested-filter.ts    |  12 +-
+ pipeline/verify-source.mts                         | 104 +++++++-------
+ test-all.sh                                        |   8 +-
+ tests/README.md                                    |   4 +-
+ tests/builtin-trust.mts                            |   8 +-
+ tests/contract-rows.mts                            |  24 ++--
+ tests/trusted-inputs.mts                           |  28 ++--
+ tools/array-prototype.mts                          |  84 +++++------
+ tools/declaration-core.mts                         |   2 +-
+ tools/declaration-elaborate.mts                    |  16 +--
+ tools/declaration-finalize.mts                     |   8 +-
+ tools/declaration-globals.mts                      |  70 ++++-----
+ tools/declaration-graph.mts                        |  90 ++++++------
+ tools/declaration-resolution.mts                   |  12 +-
+ tools/declaration-types.mts                        |   6 +-
+ tools/fragment-expressions.mts                     |  22 +--
+ tools/fragment-parse.mts                           |  10 +-
+ tools/fragment.mts                                 |   2 +-
+ tools/host-families.mts                            |   2 +-
+ tools/host-operations.mts                          |  14 +-
+ tools/intrinsics.mts                               |   4 +-
+ tools/library-globals.mts                          |  16 +--
+ tools/library-modules.mts                          |  22 +--
+ tools/library-types.mts                            |  22 +--
+ tools/named-record.mts                             |   2 +-
+ tools/namespace-members.mts                        |   4 +-
+ tools/shadow-contracts.mts                         |  36 ++---
+ tools/type-term.mts                                |   2 +-
+ tools/written-applications.mts                     |   2 +-</pre></details>
+</article>
+<article class="card" id="c-1e64b4ccc"><header><div><div class="sha">1e64b4ccc · Cristiano Calcagno · Dec 04, 04:10</div><h3>Rename mode8/mode 8 acceptance names and CLI flags to single-pass unit names</h3></div><span class="pill neutral">no-behaviour-change</span></header>
+<h4 class="change">Why</h4><div class="prose"><p>The single-pass checker was historically called &quot;mode 8&quot; in Lean identifiers (<code>Mode8Accepted</code>, <code>mode8Accepted_sound</code>, <code>passGroupMode8</code>, <code>preparedMode8</code>), verifier CLI flags (<code>--check-unit 8</code>, <code>--unit-worker 8</code>), and <code>UnitInput.mode := 8</code>. Now that there is one single-pass verifier, the historical mode number obscures the headline soundness theorem and CLI.</p></div>
+<h4 class="change"><span class="act modified">modified</span>Theorem <span class="target">single-pass acceptance soundness</span></h4><div class="versions"><figure><figcaption>Before</figcaption><div class="rules"><div class="formulas"><div class="row"><span><span class="m-con">Mode8Accepted</span> <var>f</var> <var>i</var> ⟹ <span class="m-con">PassUnitSafe</span> <var>f</var> <var>i</var></span><span>(<code class="m-code">mode8Accepted_sound</code>), <span class="m-text">with</span></span></div><div class="row"><span><code class="m-code">u.mode = <span class="tk-n">8</span></code> <span class="m-kw">in</span> <code class="m-code"><span class="tk-t">UnitPremise</span></code> <span class="m-text">and</span> <code class="m-code">replayedUnit_sound</code>.</span></div></div></div></figure><figure><figcaption>After</figcaption><div class="rules"><div class="formulas"><div class="row"><span><span class="m-con">UnitAccepted</span> <var>f</var> <var>i</var> ⟹ <span class="m-con">PassUnitSafe</span> <var>f</var> <var>i</var></span><span>(<code class="m-code">unitAccepted_sound</code>), <span class="m-text">without</span></span></div><div class="row"><span><span class="m-text">the redundant constant <code class="m-code"><span class="tk-t">UnitInput</span>.mode = <span class="tk-n">8</span></code> conjunct</span>.</span></div></div></div></figure></div>
+<h4 class="change"><span class="act modified">modified</span>Wire <span class="target">verifier CLI and UnitInput</span></h4><div class="versions"><figure><figcaption>Before</figcaption><div class="prose"><p><code>verifier --check-unit 8 &lt;unit-input.json&gt;</code>, <code>verifier --unit-worker 8</code>, and <code>UnitInput.mode : Nat := 8</code>.</p></div></figure><figure><figcaption>After</figcaption><div class="prose"><p><code>verifier --check-unit &lt;unit-input.json&gt;</code> and <code>verifier --unit-worker</code>, with <code>UnitInput.mode</code> removed across <code>UnitCheck.lean</code>, callers, and tests.</p></div></figure></div>
+<h4 class="change"><span class="act modified">modified</span>Docs <span class="target">README.md, AGENTS.md, GLOSSARY.md, DESIGN.md, REQUEST-PROTOCOL.md, SINGLE-PASS-THEOREM.md</span></h4><div class="versions"><figure><figcaption>Before</figcaption><div class="prose"><p>Documentation cited <code>mode8Accepted_sound</code>, <code>Mode8Accepted</code>, <code>passGroupMode8</code>, <code>preparedMode8</code>, <code>--check-unit 8</code>, and <code>--unit-worker 8</code>.</p></div></figure><figure><figcaption>After</figcaption><div class="prose"><p>Documentation uses <code>unitAccepted_sound</code>, <code>UnitAccepted</code>, <code>passGroupUnit</code>, <code>preparedUnit</code>, <code>--check-unit</code>, and <code>--unit-worker</code>.</p></div></figure></div>
+<dl class="facts"><dt>Parts</dt><dd><span class="chip">lean-proofs</span> <span class="chip strong">wire</span> <span class="chip">tools</span> <span class="chip">tests</span> <span class="chip">docs</span></dd><dt>Lean</dt><dd>SourceClaimJson.PassUnit.UnitAccepted · SourceClaimJson.PassUnit.unitAccepted_sound · SourceClaimJson.PassUnit.replayedUnit_sound · SourceClaimJson.FilePlans.passGroupUnit · SourceClaimJson.FilePlans.passGroupUnitShort · SourceClaimJson.PassUnit.preparedUnit · SourceClaimJson.PassUnit.interfacePrepare · SourceClaimJson.PassUnit.interfaceCheck</dd><dt>Wire</dt><dd>drop constant <code>mode: 8</code> from <code>UnitInput</code> and drop <code>8</code> argument from <code>--check-unit</code> and <code>--unit-worker</code></dd><dt>Trust</dt><dd><span class="none">none</span></dd></dl>
+<details><summary>59 files changed, 411 insertions(+), 420 deletions(-)</summary><pre class="code"> .claude/skills/parity/brief.md                     |   2 +-
+ .claude/skills/review/SKILL.md                     |   2 +-
+ AGENTS.md                                          |   2 +-
+ README.md                                          |  10 +-
+ WORK.md                                            |  10 +-
+ dev/perf-gate.mts                                  |   2 +-
+ docs/ANNOTATIONS.md                                |   2 +-
+ docs/ARITHMETIC.md                                 |   2 +-
+ docs/DESIGN.md                                     |  32 ++--
+ docs/FOOTPRINTS.md                                 |   4 +-
+ docs/FRAGMENT-FORMAT.md                            |   2 +-
+ docs/GLOSSARY.md                                   |   2 +-
+ docs/HOST-FAMILIES.md                              |   6 +-
+ docs/LANGUAGES.md                                  |   4 +-
+ docs/RECURSIVE-EQUATIONS.md                        |   2 +-
+ docs/REQUEST-PROTOCOL.md                           |  28 ++--
+ docs/SEMANTICS.md                                  |   2 +-
+ docs/SINGLE-PASS-CONTROLS.md                       |   2 +-
+ docs/SINGLE-PASS-THEOREM.md                        |  66 ++++----
+ docs/SINGLE-PASS.md                                |  24 +--
+ docs/SOURCE-CLAIMS.md                              |   2 +-
+ docs/SOURCE-CONTRACTS.md                           |  10 +-
+ docs/SOURCE-ELABORATION.md                         |  24 +--
+ docs/SOURCE-REWRITES.md                            |   2 +-
+ docs/STAGE-STORE.md                                |   6 +-
+ docs/STATE-AND-REFINEMENT.md                       |   2 +-
+ docs/TRUST-REDUCTION.md                            |   4 +-
+ lean/Main.lean                                     |  10 +-
+ lean/ProposalsExperiment.lean                      |   4 +-
+ lean/Verification/Source/Claims/Elaboration.lean   |   4 +-
+ lean/Verification/Source/Claims/FragmentFront.lean |  10 +-
+ lean/Verification/Source/Claims/HeadInference.lean |   2 +-
+ lean/Verification/Source/Claims/Imports.lean       |   6 +-
+ lean/Verification/Source/Claims/Json.lean          |   2 +-
+ lean/Verification/Source/Claims/MemberSettle.lean  |  32 ++--
+ lean/Verification/Source/Claims/PassProposals.lean |   4 +-
+ lean/Verification/Source/Claims/PassUnit.lean      |   2 +-
+ lean/Verification/Source/Claims/PassUnitCross.lean |  56 +++----
+ lean/Verification/Source/Claims/PassUnitFile.lean  |   8 +-
+ .../Source/Claims/PassUnitHeadline.lean            |   2 +-
+ .../Source/Claims/PassUnitInferred.lean            |  24 +--
+ .../Source/Claims/PassUnitInterfaces.lean          |  40 ++---
+ lean/Verification/Source/Claims/PassUnitLink.lean  |  12 +-
+ .../Verification/Source/Claims/PassUnitMember.lean |   2 +-
+ lean/Verification/Source/Claims/PassUnitPlans.lean |   8 +-
+ lean/Verification/Source/Claims/PassUnitRun.lean   |  61 ++++----
+ lean/Verification/Source/Claims/PassUnitSafe.lean  |   2 +-
+ .../Source/Claims/PassUnitVerdict.lean             |  14 +-
+ lean/Verification/Source/RequestCli.lean           |   2 +-
+ lean/Verification/Source/UnitCheck.lean            | 172 ++++++++++-----------
+ lean/Verification/Tests/AxiomCheck.lean            |   2 +-
+ papers/tscert/main.tex                             |  34 ++--
+ pipeline/stage-execution.mts                       |   8 +-
+ pipeline/unit-scheduler.mts                        |  16 +-
+ pipeline/verify-source.mts                         |   2 +-
+ tests/json-field-names.mts                         |   2 +-
+ tests/single-pass-control-inputs.mts               |  12 +-
+ tests/single-pass-controls.mts                     |  18 +--
+ tests/stage-store.mts                              |   2 +-</pre></details>
+</article>
+<article class="card" id="c-84e9dfee4"><header><div><div class="sha">84e9dfee4 · Cristiano Calcagno · Dec 04, 04:11</div><h3>Replace opaque doc/glossary jargon (&quot;execution plan&quot;, &quot;plan constructor&quot;) with compiler terms</h3></div><span class="pill neutral">no-behaviour-change</span></header>
+<h4 class="change">Why</h4><div class="prose"><p>User-facing documentation and the glossary used SQL/database phrasing (&quot;execution plans&quot;) instead of standard compiler terminology (&quot;control-flow graphs&quot; / &quot;CFG construction&quot;), and described <code>FunctionPlan</code> variants opaquely as &quot;plan constructors&quot;. README.md also still cited the old theorem name <code>replayedSliceVerdict_sound</code> instead of <code>replayedUnit_sound</code>.</p></div>
+<h4 class="change"><span class="act modified">modified</span>Docs <span class="target">README.md, DESIGN.md, GLOSSARY.md, AGENTS.md, LANGUAGES.md, SOURCE-ELABORATION.md</span></h4><div class="versions"><figure><figcaption>Before</figcaption><div class="prose"><p>Pipeline stages and glossary entries referred to &quot;execution plans&quot; / &quot;execution planning&quot;, &quot;plan constructor&quot;, and <code>replayedSliceVerdict_sound</code>.</p></div></figure><figure><figcaption>After</figcaption><div class="prose"><p>Pipeline stages and glossary entries refer to &quot;control-flow graphs (CFGs)&quot; / &quot;CFG construction&quot;, &quot;verification unit variant (<code>FunctionPlan</code>)&quot;, and <code>replayedUnit_sound</code>.</p></div></figure></div>
+<dl class="facts"><dt>Parts</dt><dd><span class="chip">docs</span></dd></dl>
+<details><summary>9 files changed, 20 insertions(+), 19 deletions(-)</summary><pre class="code"> AGENTS.md                  | 6 +++---
+ README.md                  | 2 +-
+ docs/DESIGN.md             | 9 +++++----
+ docs/FRAGMENT-FORMAT.md    | 4 ++--
+ docs/GLOSSARY.md           | 6 +++---
+ docs/LANGUAGES.md          | 4 ++--
+ docs/SINGLE-PASS-FRONT.md  | 2 +-
+ docs/SOURCE-CLAIMS.md      | 2 +-
+ docs/SOURCE-ELABORATION.md | 4 ++--</pre></details>
+</article>
+<article class="card" id="c-cf0af364c"><header><div><div class="sha">cf0af364c · Cristiano Calcagno · Dec 04, 04:13</div><h3>Rename lean/Verification/Paper/ to lean/Verification/FramingLogic/</h3></div><span class="pill neutral">no-behaviour-change</span></header>
+<h4 class="change">Why</h4><div class="prose"><p><code>lean/Verification/Paper/</code> holds the mechanized Tolerant Frames and Effect Language logics. Naming a Lean library directory &quot;Paper&quot; is uninformative outside the project's drafting history; <code>FramingLogic</code> names the mathematical content directly.</p></div>
+<h4 class="change"><span class="act modified">modified</span>Tooling <span class="target">Lean library namespace, Lake globs, and axiom checks</span></h4><div class="versions"><figure><figcaption>Before</figcaption><pre class="code"><span class="ln">Modules lived under `lean/Verification/Paper/` (`Verification.Paper.*`),</span><span class="ln">excluded in `Verification.Tests.AxiomCheck` via `Verification.Paper` and</span><span class="ln">checked in `Verification.Paper.TolerantFrames.Tests.AxiomCheck`.</span></pre></figure><figure><figcaption>After</figcaption><pre class="code"><span class="ln">Modules live under `lean/Verification/FramingLogic/`</span><span class="ln">(`Verification.FramingLogic.TolerantFrames.*`,</span><span class="ln">`Verification.FramingLogic.EffectLanguage.*`), with `lean/lakefile.toml`,</span><span class="ln">`Verification.Tests.AxiomCheck`,</span><span class="ln">`Verification.FramingLogic.TolerantFrames.Tests.AxiomCheck`, and</span><span class="ln">`tests/axiom-check-imports.mts` updated in lockstep.</span></pre></figure></div>
+<h4 class="change"><span class="act modified">modified</span>Docs <span class="target">AGENTS.md, WORK.md, DESIGN.md, SINGLE-PASS-PROOF.md, SOURCE-ELABORATION.md, drafts</span></h4><div class="versions"><figure><figcaption>Before</figcaption><div class="prose"><p>References named <code>lean/Verification/Paper/</code> and <code>Verification.Paper.*</code>.</p></div></figure><figure><figcaption>After</figcaption><div class="prose"><p>References name <code>lean/Verification/FramingLogic/</code> and <code>Verification.FramingLogic.*</code>.</p></div></figure></div>
+<dl class="facts"><dt>Parts</dt><dd><span class="chip">lean-proofs</span> <span class="chip">tools</span> <span class="chip">tests</span> <span class="chip">docs</span></dd><dt>Lean</dt><dd>Verification.FramingLogic.TolerantFrames.Tests.AxiomCheck · Verification.FramingLogic.EffectLanguage.Rules · Verification.FramingLogic.EffectLanguage.Model</dd><dt>Trust</dt><dd><span class="none">none</span></dd></dl>
+<details><summary>45 files changed, 133 insertions(+), 133 deletions(-)</summary><pre class="code"> .claude/skills/paper-rules/SKILL.md                |  2 +-
+ AGENTS.md                                          |  2 +-
+ WORK.md                                            |  2 +-
+ docs/DESIGN.md                                     |  2 +-
+ docs/REFERENCES.md                                 |  6 +--
+ docs/SINGLE-PASS-PROOF.md                          | 12 ++---
+ docs/SOURCE-ELABORATION.md                         |  2 +-
+ docs/drafts/abstract-confined-regions.md           | 10 ++--
+ docs/drafts/b-against-the-paper.md                 |  2 +-
+ docs/drafts/effect-languages-note/note.tex         |  8 +--
+ docs/drafts/effect-languages.md                    |  2 +-
+ docs/drafts/implementation-and-paper-rules.md      |  6 +--
+ docs/drafts/location-kinds.md                      |  4 +-
+ docs/drafts/modular-architecture-plan.md           |  2 +-
+ docs/drafts/paper-rules-mode.md                    |  4 +-
+ docs/drafts/tolerant-frames-note-errata.md         |  2 +-
+ docs/drafts/tolerant-frames-note/note.tex          |  2 +-
+ docs/drafts/tolerant-frames-patterns-note/note.tex |  2 +-
+ .../EffectLanguage/Model.lean                      |  6 +--
+ .../EffectLanguage/Rules.lean                      |  4 +-
+ .../TolerantFrames/Bridges/ExitProposals.lean      |  4 +-
+ .../TolerantFrames/Bridges/Grow.lean               |  6 +--
+ .../TolerantFrames/Bridges/ModelTyped.lean         |  2 +-
+ .../Bridges/ParityArithmeticBridges.lean           |  2 +-
+ .../TolerantFrames/Bridges/Transfer.lean           |  0
+ .../TolerantFrames/CommandBodies.lean              |  2 +-
+ .../TolerantFrames/CommandComposition.lean         |  2 +-
+ .../TolerantFrames/CommandLoops.lean               |  2 +-
+ .../TolerantFrames/CommandSummaries.lean           |  2 +-
+ .../TolerantFrames/Examples.lean                   |  2 +-
+ .../TolerantFrames/Instances.lean                  |  0
+ .../TolerantFrames/KindsModelRules.lean            |  2 +-
+ .../TolerantFrames/ModelLoop.lean                  |  2 +-
+ .../TolerantFrames/ModelRules.lean                 |  4 +-
+ .../TolerantFrames/NamedCounterexample.lean        |  2 +-
+ .../TolerantFrames/ParityAssertions.lean           |  0
+ .../TolerantFrames/ParityDerivations.lean          |  2 +-
+ .../TolerantFrames/ParityEvidence.lean             |  2 +-
+ .../TolerantFrames/Tests/AxiomCheck.lean           | 58 ++++++++++++++++++++++
+ .../Tests/ParityDerivationTests.lean               |  4 +-
+ .../Paper/TolerantFrames/Tests/AxiomCheck.lean     | 58 ----------------------
+ lean/Verification/Tests/AxiomCheck.lean            |  8 +--
+ lean/lakefile.toml                                 |  2 +-
+ papers/tscert/main.tex                             |  6 +--
+ tests/axiom-check-imports.mts                      | 10 ++--</pre></details>
+</article>
+</main></body></html>
