@@ -77,6 +77,57 @@ structure UnitWork where
   rowTableRows : Nat
   deriving Repr, BEq
 
+/-- A single rendered fact captured during walk inspection (`inspect-unit`). -/
+structure InspectFact where
+  kind : String
+  text : String
+  conditional : Bool := false
+  deriving Repr, BEq, Inhabited
+
+/-- A type-predicate / narrowing implication (`if slot #test is true ⇒ slot #target : type`). -/
+structure InspectImplication where
+  test : Nat
+  target : Nat
+  type : String
+  deriving Repr, BEq, Inhabited
+
+/-- One processed CFG edge of an inspected walk, including whether it is reachable (`meets`). -/
+structure InspectEdge where
+  source : Nat
+  target : String
+  pushed : Bool
+  meets : Bool
+  carried : List InspectImplication := []
+  deriving Repr, BEq, Inhabited
+
+/-- One lowered calculus node and its single-pass walk state for `inspect-unit`. -/
+structure InspectNode where
+  id : Nat
+  term : String
+  continuation : String
+  handler : Option String := none
+  liveSlots : Option (List Nat) := none
+  visited : Bool := false
+  slotsAfter : List (Nat × Nat) := []
+  resultType : Option String := none
+  factsAdded : List InspectFact := []
+  factsDropped : List InspectFact := []
+  factsAfter : List InspectFact := []
+  implies : List InspectImplication := []
+  bounded : Bool := false
+  returned : Bool := false
+  deriving Repr, BEq, Inhabited
+
+/-- Structured walk trace captured when `inspectEnabled` is active (`inspect-unit`). -/
+structure InspectWalk where
+  nodeCount : Nat := 0
+  visited : Nat := 0
+  nodes : Array InspectNode := #[]
+  edges : Array InspectEdge := #[]
+  stopNode : Option Nat := none
+  stopReason : Option String := none
+  deriving Repr, BEq, Inhabited
+
 /-- Whether deterministic per-unit work counting is active for the current
 worker request. -/
 initialize unitWorkEnabled : IO.Ref Bool ← IO.mkRef false
@@ -88,6 +139,29 @@ initialize unitWorkCounters : IO.Ref (Array Nat) ← IO.mkRef (Array.replicate w
 /-- Lean runtime heartbeat count captured at the start of the current unit
 request. -/
 initialize unitWorkStartHb : IO.Ref Nat ← IO.mkRef 0
+
+/-- Whether structured walk capture is active (`inspect-unit` only). -/
+initialize inspectEnabled : IO.Ref Bool ← IO.mkRef false
+
+/-- Walks captured during the current `inspect-unit` request. -/
+initialize inspectWalks : IO.Ref (Array InspectWalk) ← IO.mkRef #[]
+
+/-- Begin capturing structured walk traces for one `inspect-unit` request. -/
+def resetInspectWalks : BaseIO Unit := do
+  inspectWalks.set #[]
+  inspectEnabled.set true
+
+/-- Finish capturing structured walk traces and return them. -/
+def takeInspectWalks : BaseIO (Array InspectWalk) := do
+  inspectEnabled.set false
+  let ws ← inspectWalks.get
+  inspectWalks.set #[]
+  pure ws
+
+/-- Record one captured walk if `inspectEnabled` is active. -/
+def recordInspectWalk (w : InspectWalk) : BaseIO Unit := do
+  if ← inspectEnabled.get then
+    inspectWalks.modify (·.push w)
 
 private def bumpCounter (k : WorkKind) (n : Nat) : BaseIO Unit := do
   if ← unitWorkEnabled.get then
