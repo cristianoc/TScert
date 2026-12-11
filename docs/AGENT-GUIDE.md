@@ -40,6 +40,17 @@ npx tscert src/file.ts --project . --typescript-errors
 npx tscert src/file.ts --project . --contracts
 npx tscert src/file.ts --project . --contracts=ts
 
+# Human-readable summary of verdicts, effects, ensures, dependencies, and deterministic work
+npx tscert src/file.ts --project . --explain
+
+# Focus on one or more functions and inspect progressive compiler dumps
+npx tscert src/file.ts --project . --fn myFn -dcalculus -dfacts
+npx tscert src/file.ts --project . --fn myFn -dlowering -deffects -dwork
+npx tscert src/file.ts --project . --fn myFn -dall
+
+# Print a concise reference card of TScert's lowered core calculus
+npx tscert --lang
+
 # While iterating: trust specific functions at their declared signatures so you
 # can isolate and check their callers independently (remove before finishing)
 npx tscert src/file.ts --project . --omit slowFn,brokenFn

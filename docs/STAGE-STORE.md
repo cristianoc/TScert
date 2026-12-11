@@ -63,6 +63,10 @@ Excluded from every key (`unkeyed`), by role:
   cleanup;
 - `pipeline/verify-source.mts`: the orchestration of file checks, passing
   values to the stages' calls, and their outcomes;
+- `pipeline/inspect-cli.mts`: presentation of progressive CLI inspection
+  views (`--explain`, `--lang`, `-dlowering`, `-dcalculus`, `-dfacts`,
+  `-deffects`, `-dwork`, `-dcontracts`) from run artifacts and read-only
+  `inspect-unit` outputs;
 - `pipeline/run-cases.mts`, `pipeline/cases.mts`: the case runner and the
   case inventory;
 - `pipeline/run-example.mts`, `pipeline/fixture-links.mts`: running an
