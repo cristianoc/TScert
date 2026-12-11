@@ -23,7 +23,7 @@ import {
   type PersistentProcess,
   type UnitImplementation,
 } from "./stage-execution.mts";
-import { claimWaitMs, currentStore, retryingTimeouts, type AttemptRecord, type Cpu, type Execution, type Recorder, type Replay, type UnitVerdict } from "./stages.mts";
+import { claimWaitMs, currentStore, readUnitWork, retryingTimeouts, type AttemptRecord, type Cpu, type Execution, type Recorder, type Replay, type UnitVerdict, type UnitWork } from "./stages.mts";
 import type { Store } from "./stage-store.mts";
 
 // ---------------------------------------------------------------------------
@@ -476,6 +476,27 @@ function decodeProjectedUnit(parsed: Canonical, needDeclMap: boolean): Projected
     }
   }
   return { inputBuf: jsonBuf(input), inputDigest: sha256(wire), declMap };
+}
+
+/** Split the `{"output":<UnitOutput>,"work":<UnitWork>}` envelope emitted when
+ * `check-unit` sets `"withWork": true`, keeping the exact raw `UnitOutput`
+ * JSON slice verbatim for stage-store `stdout`. */
+function splitUnitWorkEnvelope(rawLine: string): { outputLine: string; work: UnitWork | null } {
+  const prefix = "{\"output\":";
+  const marker = ",\"work\":";
+  if (!rawLine.startsWith(prefix) || !rawLine.endsWith("}")) return { outputLine: rawLine, work: null };
+  const idx = rawLine.lastIndexOf(marker);
+  if (idx < prefix.length) return { outputLine: rawLine, work: null };
+  const workRaw = rawLine.slice(idx + marker.length, -1);
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(workRaw);
+  } catch {
+    return { outputLine: rawLine, work: null };
+  }
+  const work = readUnitWork(parsed);
+  if (work === null) return { outputLine: rawLine, work: null };
+  return { outputLine: rawLine.slice(prefix.length, idx), work };
 }
 
 function decodeUnitOutput(rawLine: string, keepContracts: boolean): UnitOutputWire {
@@ -1220,6 +1241,7 @@ export function scheduleUnits(options: UnitScheduleOptions): UnitScheduleResult 
         exitStatus: found.result.exitStatus,
         elapsedMs: performance.now() - scheduleStartedAt,
         cpu: found.result.measurement.cpu,
+        ...(found.result.measurement.work !== undefined ? { work: found.result.measurement.work } : {}),
         replay: {
           lookupMs: found.lookupMs,
           validationMs: found.validationMs,
@@ -1950,21 +1972,26 @@ export function scheduleUnits(options: UnitScheduleOptions): UnitScheduleResult 
     elapsedMs: number,
     cpu: Cpu,
     replay: Replay | null,
-  ): AttemptRecord => ({
-    attempt: prep.attempt,
-    stage: "unit",
-    key: prep.key,
-    ineligible: prep.ineligible,
-    manifest: prep.manifest,
-    context: execution === "replayed" || execution === "timeout-replayed" ? null : { program, directory: "unit-worker" },
-    forced: storeForced,
-    limitMs: options.limitMs,
-    execution,
-    exitStatus,
-    elapsedMs,
-    cpu: replay ? replay.stored.cpu : cpu,
-    replay,
-  });
+    work?: UnitWork,
+  ): AttemptRecord => {
+    const effectiveWork = replay ? replay.stored.work : work;
+    return {
+      attempt: prep.attempt,
+      stage: "unit",
+      key: prep.key,
+      ineligible: prep.ineligible,
+      manifest: prep.manifest,
+      context: execution === "replayed" || execution === "timeout-replayed" ? null : { program, directory: "unit-worker" },
+      forced: storeForced,
+      limitMs: options.limitMs,
+      execution,
+      exitStatus,
+      elapsedMs,
+      cpu: replay ? replay.stored.cpu : cpu,
+      ...(effectiveWork !== undefined ? { work: effectiveWork } : {}),
+      replay,
+    };
+  };
 
   const verdictKindOf = (node: SccNode): UnitVerdict => {
     if (node.execution === "timed-out" || node.execution === "timeout-replayed") return "timed-out";
@@ -1985,6 +2012,7 @@ export function scheduleUnits(options: UnitScheduleOptions): UnitScheduleResult 
   let inFlightProjects = 0;
   let inFlightChecks = 0;
   let fatalError: string | null = null;
+  const workByNode = new Map<SccNode, UnitWork>();
 
   const finishNode = (
     prep: PreparedUnit,
@@ -1994,12 +2022,15 @@ export function scheduleUnits(options: UnitScheduleOptions): UnitScheduleResult 
     cpu: Cpu,
     replay: Replay | null,
     isRecheck: boolean,
+    work?: UnitWork,
   ): void => {
     prep.release?.();
     prep.release = null;
     prep.inputBuf = null;
     const node = prep.node;
     node.execution = execution;
+    const effectiveWork = replay ? replay.stored.work : work;
+    if (effectiveWork !== undefined) workByNode.set(node, effectiveWork);
     if (node.isMain && node.output !== null) {
       const declMap = prep.declMap ?? new Map<string, Canonical>();
       node.remappedContracts = node.output.verdict.contracts
@@ -2008,7 +2039,7 @@ export function scheduleUnits(options: UnitScheduleOptions): UnitScheduleResult 
       node.output.verdict.contracts = [];
     }
     prep.declMap = null;
-    const record = makeAttemptRecord(prep, execution, exitStatus, elapsedMs, cpu, replay);
+    const record = makeAttemptRecord(prep, execution, exitStatus, elapsedMs, cpu, replay, work);
     if (node.isMain) {
       if (!isRecheck) mainCompletedUnits++;
       options.recorder?.finishUnit(record, node.wireUnitId, verdictKindOf(node), mainCompletedUnits, mainTotalUnits);
@@ -2043,6 +2074,7 @@ export function scheduleUnits(options: UnitScheduleOptions): UnitScheduleResult 
           stored: found.result.measurement,
         },
         isRecheck,
+        found.result.measurement.work,
       );
       return true;
     }
@@ -2087,6 +2119,7 @@ export function scheduleUnits(options: UnitScheduleOptions): UnitScheduleResult 
     pool.submitRaw(
       buildJsonLine([
         ["op", jsonBuf("check-unit")],
+        ["withWork", jsonBuf(true)],
         ["input", inputBuf],
       ]),
       options.limitMs,
@@ -2098,20 +2131,27 @@ export function scheduleUnits(options: UnitScheduleOptions): UnitScheduleResult 
       const publishKey = ineligible === null ? prep.key : null;
       if (reply.kind === "ok") {
         try {
-          const out = decodeUnitOutput(reply.line, prep.node.isMain);
+          const { outputLine, work } = splitUnitWorkEnvelope(reply.line);
+          const out = decodeUnitOutput(outputLine, prep.node.isMain);
           prep.node.output = out;
           prep.node.lastInterfaceDigest = out.interfaceDigest;
           if (store !== null && publishKey !== null) {
             store.publishFinished("unit", publishKey, {
               input: prep.manifestText,
               exitStatus: 0,
-              stdout: Buffer.from(reply.line + "\n", "utf8"),
+              stdout: Buffer.from(outputLine + "\n", "utf8"),
               stderr: Buffer.alloc(0),
               outputs: [],
-              measurement: { attempt: prep.attempt, elapsedMs, limitMs: options.limitMs, cpu: reply.cpu },
+              measurement: {
+                attempt: prep.attempt,
+                elapsedMs,
+                limitMs: options.limitMs,
+                cpu: reply.cpu,
+                ...(work !== null ? { work } : {}),
+              },
             });
           }
-          finishNode(prep, "executed", 0, elapsedMs, reply.cpu, null, isRecheck);
+          finishNode(prep, "executed", 0, elapsedMs, reply.cpu, null, isRecheck, work ?? undefined);
         } catch (error) {
           prep.node.output = null;
           prep.node.toolError = error instanceof Error ? error.message : String(error);
@@ -2662,6 +2702,25 @@ export function scheduleUnits(options: UnitScheduleOptions): UnitScheduleResult 
 
   if (canPublishFastPath && store !== null && fileFastPathKey !== null) {
     const elapsedMs = performance.now() - scheduleStartedAt;
+    let totalWork: UnitWork | undefined;
+    if (workByNode.size > 0) {
+      totalWork = {
+        heartbeats: 0, jsonBytesIn: 0, graphRuns: 0, graphSteps: 0, proposalRuns: 0,
+        subtypeChecks: 0, subtypeSteps: 0, narrowSlices: 0, elaborationRuns: 0, rowTableRows: 0,
+      };
+      for (const w of workByNode.values()) {
+        totalWork.heartbeats += w.heartbeats;
+        totalWork.jsonBytesIn += w.jsonBytesIn;
+        totalWork.graphRuns += w.graphRuns;
+        totalWork.graphSteps += w.graphSteps;
+        totalWork.proposalRuns += w.proposalRuns;
+        totalWork.subtypeChecks += w.subtypeChecks;
+        totalWork.subtypeSteps += w.subtypeSteps;
+        totalWork.narrowSlices += w.narrowSlices;
+        totalWork.elaborationRuns += w.elaborationRuns;
+        totalWork.rowTableRows += w.rowTableRows;
+      }
+    }
     store.publishFinished("unit", fileFastPathKey, {
       input: fileManifestText,
       exitStatus: 0,
@@ -2673,6 +2732,7 @@ export function scheduleUnits(options: UnitScheduleOptions): UnitScheduleResult 
         elapsedMs,
         limitMs: options.limitMs,
         cpu: { userMs: 0, systemMs: 0, peakBytes: null, covers: "file-fast-path" },
+        ...(totalWork !== undefined ? { work: totalWork } : {}),
       },
     });
   }
