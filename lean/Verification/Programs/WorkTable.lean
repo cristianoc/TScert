@@ -5,8 +5,9 @@ public import Std.Data.HashMap
 @[expose] public section
 
 /-! The work table of a profiled process (`TSCERT_PROFILE`,
-docs/drafts/on-demand-processing.md, "Accounting"): a measurement, which no
-result reads. -/
+docs/drafts/on-demand-processing.md, "Accounting") and deterministic per-unit
+work counters (`docs/drafts/deterministic-work-metric.md`): measurements that
+no verification result reads. -/
 namespace Verification.SinglePass
 
 /-- Whether `timedKind` and `work` measure (`TSCERT_PROFILE`): off, they run
@@ -35,6 +36,109 @@ initialize workStack : IO.Ref (List String) ← IO.mkRef []
 /-- The works opened in the process so far. -/
 initialize workSeq : IO.Ref Nat ← IO.mkRef 0
 
+/-- Algorithmic work axes counted deterministically per unit check, outside
+`TSCERT_PROFILE` and independent of wall-clock or CPU timing. -/
+inductive WorkKind where
+  | graphRuns
+  | graphSteps
+  | proposalRuns
+  | subtypeChecks
+  | subtypeSteps
+  | narrowSlices
+  | elaborationRuns
+  | rowTableRows
+  deriving Repr, BEq
+
+def WorkKind.idx : WorkKind → Nat
+  | .graphRuns => 0
+  | .graphSteps => 1
+  | .proposalRuns => 2
+  | .subtypeChecks => 3
+  | .subtypeSteps => 4
+  | .narrowSlices => 5
+  | .elaborationRuns => 6
+  | .rowTableRows => 7
+
+def workKindCount : Nat := 8
+
+/-- Deterministic work measurement for one `check-unit` request: Lean runtime
+heartbeats (small-object allocations), incoming JSON bytes, and the eight
+algorithmic work counters. -/
+structure UnitWork where
+  heartbeats : Nat
+  jsonBytesIn : Nat
+  graphRuns : Nat
+  graphSteps : Nat
+  proposalRuns : Nat
+  subtypeChecks : Nat
+  subtypeSteps : Nat
+  narrowSlices : Nat
+  elaborationRuns : Nat
+  rowTableRows : Nat
+  deriving Repr, BEq
+
+/-- Whether deterministic per-unit work counting is active for the current
+worker request. -/
+initialize unitWorkEnabled : IO.Ref Bool ← IO.mkRef false
+
+/-- Fixed-size counter array indexed by `WorkKind.idx` for the current unit
+request. -/
+initialize unitWorkCounters : IO.Ref (Array Nat) ← IO.mkRef (Array.replicate workKindCount 0)
+
+/-- Lean runtime heartbeat count captured at the start of the current unit
+request. -/
+initialize unitWorkStartHb : IO.Ref Nat ← IO.mkRef 0
+
+private def bumpCounter (k : WorkKind) (n : Nat) : BaseIO Unit := do
+  if ← unitWorkEnabled.get then
+    let idx := k.idx
+    unitWorkCounters.modify fun arr =>
+      if h : idx < arr.size then arr.set idx (arr[idx] + n) h else arr
+
+/-- Begin deterministic work accounting for one unit request. -/
+def resetUnitWork : BaseIO Unit := do
+  unitWorkCounters.set (Array.replicate workKindCount 0)
+  let hb ← IO.getNumHeartbeats
+  unitWorkStartHb.set hb
+  unitWorkEnabled.set true
+
+/-- Finish deterministic work accounting for one unit request and return the
+captured `UnitWork`. -/
+def snapshotUnitWork (jsonBytesIn : Nat) : BaseIO UnitWork := do
+  unitWorkEnabled.set false
+  let hbEnd ← IO.getNumHeartbeats
+  let hbStart ← unitWorkStartHb.get
+  let arr ← unitWorkCounters.get
+  pure {
+    heartbeats := hbEnd - hbStart
+    jsonBytesIn
+    graphRuns := arr.getD WorkKind.graphRuns.idx 0
+    graphSteps := arr.getD WorkKind.graphSteps.idx 0
+    proposalRuns := arr.getD WorkKind.proposalRuns.idx 0
+    subtypeChecks := arr.getD WorkKind.subtypeChecks.idx 0
+    subtypeSteps := arr.getD WorkKind.subtypeSteps.idx 0
+    narrowSlices := arr.getD WorkKind.narrowSlices.idx 0
+    elaborationRuns := arr.getD WorkKind.elaborationRuns.idx 0
+    rowTableRows := arr.getD WorkKind.rowTableRows.idx 0
+  }
+
+private unsafe def tickImpl (k : WorkKind) (n : Nat) {α : Type} (x : α) : α :=
+  if !(unsafeBaseIO unitWorkEnabled.get) then x else
+  unsafeBaseIO do
+    let idx := k.idx
+    unitWorkCounters.modify fun arr =>
+      if h : idx < arr.size then arr.set idx (arr[idx] + n) h else arr
+    pure x
+
+/-- Identity in Lean's logic; at runtime increments the deterministic counter
+`k` by `n` when per-unit work counting is active. -/
+@[implemented_by tickImpl] def tick (_k : WorkKind) (_n : Nat) {α : Type} (x : α) : α := x
+
+@[simp] theorem tick_eq (k : WorkKind) (n : Nat) {α : Type} (x : α) : tick k n x = x := rfl
+
+private def isElaborationWorkKind (kind : String) : Bool :=
+  kind == "prepare: elaboration" || kind == "walk: instances" || kind == "walk: retype"
+
 /-- `f ()` timed as work on `item`, its row's kind computed from its result
 (`kindOf`): the row is counted, its nanoseconds and those outside the work
 nested in it added. -/
@@ -57,8 +161,16 @@ private unsafe def workKindImpl {α : Type} (name : String) (kindOf : α → Str
   pure a
 
 private unsafe def workImpl {α : Type} (kind item : String) (f : Unit → α) : α :=
-  if !(unsafeBaseIO profiling.get) then f () else
+  let prof := unsafeBaseIO profiling.get
+  let countElab := isElaborationWorkKind kind && unsafeBaseIO unitWorkEnabled.get
+  if !prof && !countElab then f ()
+  else if !prof then
+    unsafeBaseIO do
+      bumpCounter .elaborationRuns 1
+      pure (f ())
+  else
   match unsafeIO (do
+      if countElab then bumpCounter .elaborationRuns 1
       let seq ← workSeq.modifyGet fun n => (n, n + 1)
       workNested.modify ((item, 0) :: ·)
       workStack.modify ((s!"{kind}@{seq}") :: ·)
@@ -98,7 +210,17 @@ def digestOf (s : String) : String :=
 
 private unsafe def runRecordedImpl {α : Type} (purpose route : String) (digests : Unit → String × String)
     (visits : α → Nat) (f : Unit → α) : α :=
-  if !(unsafeBaseIO profiling.get) then f () else
+  let prof := unsafeBaseIO profiling.get
+  let countWork := unsafeBaseIO unitWorkEnabled.get
+  if !prof && !countWork then f ()
+  else if !prof then
+    unsafeBaseIO do
+      let a := f ()
+      bumpCounter .graphRuns 1
+      bumpCounter .graphSteps (visits a)
+      if purpose == "propose-walk" then bumpCounter .proposalRuns 1
+      pure a
+  else
   match unsafeIO (do
       let item := match ← workNested.get with
         | (i, _) :: _ => i
@@ -112,6 +234,10 @@ private unsafe def runRecordedImpl {α : Type} (purpose route : String) (digests
       let t0 ← IO.monoNanosNow
       let a ← IO.lazyPure f
       let t1 ← IO.monoNanosNow
+      if countWork then
+        bumpCounter .graphRuns 1
+        bumpCounter .graphSteps (visits a)
+        if purpose == "propose-walk" then bumpCounter .proposalRuns 1
       let kind := "run: " ++ String.intercalate "\t"
         [toString seq, purpose, route, body, whole, toString (visits a), context]
       workTable.modify fun m =>
