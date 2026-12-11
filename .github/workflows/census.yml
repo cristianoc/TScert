@@ -42,7 +42,7 @@ concurrency:
 
 env:
   # Pinned tools/ corpus and per-stage limits.
-  CENSUS_CORPUS: "e9d74b7a1bbe3e3a4210184d2821ac52ad57441a"
+  CENSUS_CORPUS: "c9a8cfafc9f8783757bc81bec7535f56a00bb067"
   TSCERT_STEP_LIMIT: "1800"
   TSCERT_STAGE_MEMORY: "4"
   TSCERT_STORE_BUDGET: "3G"
