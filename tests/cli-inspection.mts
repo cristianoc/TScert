@@ -44,6 +44,13 @@ function main(): void {
     assert.match(lang.stdout, /Node Continuations/);
     assert.match(lang.stdout, /Facts & Implications/);
     assert.match(lang.stdout, /Deterministic Work/);
+    assert.doesNotMatch(lang.stdout, /\x1b\[/);
+
+    // 1b. --color emits ANSI escapes; --no-color disables them even with FORCE_COLOR=1
+    const langColor = runCliProc(["--lang", "--color"], 0, env);
+    assert.match(langColor.stdout, /\x1b\[/);
+    const langNoColor = runCliProc(["--lang", "--no-color"], 0, { ...env, FORCE_COLOR: "1" });
+    assert.doesNotMatch(langNoColor.stdout, /\x1b\[/);
 
     // 2. --help lists all inspection flags and preserves contract/guide notes
     const help = runCliProc(["--help"], 0, env);
