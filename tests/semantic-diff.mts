@@ -48,7 +48,7 @@ function main(): void {
     "  Before:",
     "    ✗ unverified  pipeline/examples/field-equality-union.ts (1 units, 1.85M heartbeats, 140 ms CPU)",
     "      ✗ kindOf@362  [unverified]",
-    "          work: 1.85M hb · 1 graph (13 steps) · 28/50 subtype · 2 narrow · 0 proposals",
+    "          work: 1.85M hb · 13 steps (1×) · subtype 50 (28 core, 44% fast) · 2 narrow · 0 proposals",
     "          reason: expression at L8 is not assignable to \"a\" | null",
     "    ── calculus & facts ──",
     "      body kindOf  (entry n15, 16 nodes; visited 13/16, STOPPED at n5)",
@@ -58,7 +58,7 @@ function main(): void {
     "  After:",
     "    ✓ verified  pipeline/examples/field-equality-union.ts (1 units, 1.76M heartbeats, 130 ms CPU)",
     "      ✓ kindOf@362  [verified]  certified pure ({}) · onThrow",
-    "          work: 1.76M hb · 1 graph (16 steps) · 24/44 subtype · 2 narrow · 0 proposals",
+    "          work: 1.76M hb · 16 steps (1×) · subtype 44 (24 core, 45% fast) · 2 narrow · 0 proposals",
     "    ── calculus & facts ──",
     "      body kindOf  (entry n15, 16 nodes; visited 16/16)",
     "      …",
@@ -71,8 +71,8 @@ function main(): void {
     "            ⇒ if n7 is true: n12 : null",
     "            edge → n4[0, 0, 1, 2, 3]  carries: if n7: n12 : null",
     "    ── deterministic work (`UnitWork`) ──",
-    "      unit        heartbeats  graph  subtype (ratio)  narrow  prop  elab  rows  bytesIn  mode",
-    "      kindOf@362  1,760,125   16/1   24/44 (0.55)     2       0     4     690   564.0k   inspected",
+    "      unit        heartbeats  steps (runs)  subtype (core, fast%)  narrow  prop  elab  rows  bytesIn  mode",
+    "      kindOf@362  1,760,125   16 (1×)       44 (24 core, 45% fast)  2       0     4     690   564.0k   inspected",
     "",
     "Inspection (stated-field-region-key#pairAt -dlowering -deffects -dcontracts):",
     "    ── lowering (source execution CFG & operand plans) ──",
@@ -124,14 +124,14 @@ function main(): void {
   assert.match(html, /<details class="ins-src"><summary>Source: <code>pipeline\/examples\/field-equality-union\.ts<\/code><\/summary>/);
   assert.match(html, /<details class="ins-src"><summary>Source: <code>pipeline\/examples\/stated-field-region-key\.ts<\/code><\/summary>/);
 
-  // Automatic Before -> After delta bar (verdict, walk, heartbeats, subtype, graph)
+  // Automatic Before -> After delta bar (verdict, walk, heartbeats, subtype, steps)
   assert.match(html, /<div class="ins-delta">/);
   assert.match(html, /verdict<\/span> unverified <span class="arrow">→<\/span> verified/);
   assert.match(html, /walk<\/span> STOPPED at n5 <span class="arrow">→<\/span> visited 16\/16/);
   assert.match(html, /heartbeats<\/span> 1\.85M <span class="arrow">→<\/span> 1\.76M \(-4\.9%\)/);
-  assert.match(html, /subtype<\/span> 28\/50 <span class="arrow">→<\/span> 24\/44/);
+  assert.match(html, /subtype<\/span> 50 \(28 core, 44% fast\) <span class="arrow">→<\/span> 44 \(24 core, 45% fast\)/);
 
-  // Verdict banners, unit cards, stopped node, facts, implications, elision, work table
+  // Verdict banners, unit cards, stopped node, facts, implications, elision, work table + tooltips
   assert.match(html, /ins-banner fail/);
   assert.match(html, /ins-banner ok/);
   assert.match(html, /ins-node stopped/);
@@ -144,6 +144,7 @@ function main(): void {
   assert.match(html, /ins-impl-arrow">⇒<\/span>/);
   assert.match(html, /ins-elide">⋯ unchanged nodes elided ⋯<\/div>/);
   assert.match(html, /<table class="ins-work-table">/);
+  assert.match(html, /title="Total subtype queries S &lt;: T, how many entered the recursive core solver \(core\), and % resolved on the fast path \(fast%\) — not a pass\/fail rate"/);
   assert.match(html, /1,760,125/);
 
   // Lowering, effects/callees, and contracts panels

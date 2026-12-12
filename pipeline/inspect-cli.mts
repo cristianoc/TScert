@@ -187,6 +187,13 @@ export function calculusLanguageReference(): string {
     "   certified / stated / sameFile / ordinary",
     "                                How each callee's effect & `@ensures` were assumed.",
     "",
+    "6. Deterministic Work (`-dwork`)",
+    "   heartbeats                   Deterministic Lean runtime heartbeats (0% noise across runs).",
+    "   steps (runs)                 CFG node visits across SinglePass graph runs (e.g. `22 (1×)`).",
+    "   subtype (core, fast%)        Total subtype queries `S <: T`, how many entered the recursive",
+    "                                core solver (`core`), and % resolved on the fast path (`fast%`).",
+    "   narrow / prop / elab / rows  Union-narrow slices, proposal passes, elaborations, RowTable rows.",
+    "",
     "Try: tscert file.ts --explain -dcalculus -dfacts -dwork",
     "     tscert file.ts --fn myFunc -dall",
     "",
@@ -814,8 +821,8 @@ export function formatExplainSummary(
       const w = ins.work;
       lines.push(
         `      work: ${formatCompactCount(w.heartbeats)} hb · ` +
-        `${w.graphRuns} graph (${w.graphSteps} steps) · ` +
-        `${w.subtypeSteps}/${w.subtypeChecks} subtype · ` +
+        `${w.graphSteps} steps (${w.graphRuns}×) · ` +
+        `subtype ${formatSubtypeSummary(w.subtypeSteps, w.subtypeChecks)} · ` +
         `${w.narrowSlices} narrow · ${w.proposalRuns} proposals`,
       );
     }
@@ -1242,6 +1249,15 @@ export function formatEffectsSection(
   return out.join("\n") + "\n";
 }
 
+function formatSubtypeSummary(steps: number, checks: number): string {
+  if (checks <= 0) return steps > 0 ? `0 (${steps} core)` : "0";
+  if (steps <= checks) {
+    const fastPct = Math.round(((checks - steps) / checks) * 100);
+    return `${checks} (${steps} core, ${fastPct}% fast)`;
+  }
+  return `${checks} (${steps} core)`;
+}
+
 // ── Section 6: -dwork (deterministic UnitWork table) ───────────────────────
 
 export function formatWorkSection(
@@ -1288,7 +1304,7 @@ export function formatWorkSection(
   // Enrich CPU time from invocation records if available
   const { total: recTotal, cpuMs: recCpuMs } = sumRecordsWork(records);
   const header = [
-    "unit", "heartbeats", "graph", "subtype (ratio)", "narrow", "prop", "elab", "rows", "bytesIn", "mode",
+    "unit", "heartbeats", "steps (runs)", "subtype (core, fast%)", "narrow", "prop", "elab", "rows", "bytesIn", "mode",
   ];
   const table: string[][] = [header];
   const sum: UnitWork = {
@@ -1307,12 +1323,11 @@ export function formatWorkSection(
     sum.narrowSlices += w.narrowSlices;
     sum.elaborationRuns += w.elaborationRuns;
     sum.rowTableRows += w.rowTableRows;
-    const ratio = w.subtypeChecks > 0 ? (w.subtypeSteps / w.subtypeChecks).toFixed(2) : "0.00";
     table.push([
       r.label,
       w.heartbeats.toLocaleString("en-US"),
-      `${w.graphSteps}/${w.graphRuns}`,
-      `${w.subtypeSteps}/${w.subtypeChecks} (${ratio})`,
+      `${w.graphSteps} (${w.graphRuns}×)`,
+      formatSubtypeSummary(w.subtypeSteps, w.subtypeChecks),
       String(w.narrowSlices),
       String(w.proposalRuns),
       String(w.elaborationRuns),
@@ -1322,12 +1337,11 @@ export function formatWorkSection(
     ]);
   }
   if (rows.length > 1) {
-    const ratio = sum.subtypeChecks > 0 ? (sum.subtypeSteps / sum.subtypeChecks).toFixed(2) : "0.00";
     table.push([
       "TOTAL",
       sum.heartbeats.toLocaleString("en-US"),
-      `${sum.graphSteps}/${sum.graphRuns}`,
-      `${sum.subtypeSteps}/${sum.subtypeChecks} (${ratio})`,
+      `${sum.graphSteps} (${sum.graphRuns}×)`,
+      formatSubtypeSummary(sum.subtypeSteps, sum.subtypeChecks),
       String(sum.narrowSlices),
       String(sum.proposalRuns),
       String(sum.elaborationRuns),
