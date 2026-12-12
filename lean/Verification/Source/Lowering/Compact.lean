@@ -72,6 +72,11 @@ private def passOn (P : Array Node) (claims : Array (PointClaim Tree)) (c : Comp
 private def keepAt {α : Type} (gone : Array Bool) (xs : List α) : List α :=
   (xs.zipIdx.filter fun (_, l) => !gone.getD l false).map (·.1)
 
+private def contTargets : Continuation → List Target
+  | .ret => []
+  | .bind t | .effect t => [t]
+  | .branch y m | .branchBind y m | .tagBind _ y m => [y, m]
+
 /-- The program without the nodes that do nothing, its claims, source map,
 assertions, candidates and statement entries renumbered, and the new label
 of each kept node. -/
@@ -82,8 +87,29 @@ def compactGraph (c : Compaction) (program : List Node) (claims : List (PointCla
       List (Nat × List HeapKnowledge.Candidate) × List Nat × (Nat → Nat) := Id.run do
   let P := program.toArray
   let C := claims.toArray
-  let pinned : Std.HashSet Nat := ((entry :: cuts) ++ assertions.map (·.1) ++ candidates.map (·.1)).foldl
+  let mut inDeg : Array Nat := Array.replicate P.size 0
+  let mut fromNarrow : Array Bool := Array.replicate P.size false
+  for n in P do
+    for t in contTargets n.continuation do
+      if t.label < P.size then inDeg := inDeg.modify t.label (· + 1)
+    match n.continuation with
+    | .tagBind _ y m | .branchBind y m =>
+      if y.label < P.size then fromNarrow := fromNarrow.set! y.label true
+      if m.label < P.size then fromNarrow := fromNarrow.set! m.label true
+    | _ => pure ()
+    if let some h := n.handler then
+      if h.label < P.size then inDeg := inDeg.modify h.label (· + 1)
+  -- Only merge/loop statement entries (`inDeg ≥ 2`) need to stay as cuts;
+  -- straight-line `flow-entry` stubs without assertions or candidates forward cleanly.
+  let keptCuts := (cuts.filter fun l => inDeg.getD l 0 ≥ 2).eraseDups
+  let pinned : Std.HashSet Nat := ((entry :: keptCuts) ++ assertions.map (·.1) ++ candidates.map (·.1)).foldl
     (·.insert ·) {}
+  let hasDup (A : Array Nat) : Bool := Id.run do
+    let mut seen : Std.HashSet Nat := {}
+    for x in A do
+      if seen.contains x then return true
+      seen := seen.insert x
+    return false
   -- For each left-out node, where its edge ends past left-out nodes, and the
   -- slot of the node's context each slot there reads: computed once each.
   let mut final : Array (Option (Nat × Array Nat)) := Array.replicate P.size none
@@ -116,17 +142,50 @@ def compactGraph (c : Compaction) (program : List Node) (claims : List (PointCla
         let M := match acc with
           | none => A
           | some M => M.map fun j => A.getD j 0
+        -- Do not fold a node directly after a narrowing branch/tagBind if the
+        -- composed mapping duplicates a slot (duplicating edge subtype checks).
+        if fromNarrow.getD l false && hasDup M then break
         final := final.set! l (some (f, M))
         gone := gone.set! l true
         acc := some M
   let resolve := fun (t : Target) => match final[t.label]?.join with
     | some (f, M) => let a1 := t.mapping.map List.toArray; (⟨f, some (M.toList.map fun j => through a1 j)⟩ : Target)
     | none => t
+  -- If `entry` is itself an unannotated `.nul` `.effect t` stub with no incoming
+  -- edges, identity mapping, matching context, and its resolved target has no
+  -- other incoming edges (preserving `startEntered = false`), advance `entry`
+  -- directly to that target and drop the empty entry stub.
+  let hasMeta : Std.HashSet Nat :=
+    (keptCuts ++ assertions.map (·.1) ++ candidates.map (·.1)).foldl (·.insert ·) {}
+  let entrySkip : Option Nat := Id.run do
+    if !c.discards || hasMeta.contains entry || inDeg.getD entry 0 != 0 then return none
+    let some n := P[entry]? | return none
+    let some cl := C[entry]? | return none
+    if n.handler.isSome then return none
+    let (.nul, .effect t) := (n.expression, n.continuation) | return none
+    let r := resolve t
+    if r.label == entry || gone.getD r.label false then return none
+    let some rcl := C[r.label]? | return none
+    if rcl.context != cl.context then return none
+    let idMap := match r.mapping with
+      | none => true
+      | some m => m == List.range cl.context.length
+    if !idMap then return none
+    for l in [0:P.size] do
+      if l == entry || gone.getD l false then continue
+      let some nd := P[l]? | continue
+      if (contTargets nd.continuation ++ nd.handler.toList).any (fun u => (resolve u).label == r.label) then
+        return none
+    return some r.label
+  if entrySkip.isSome then
+    gone := gone.set! entry true
   let mut newLabel : Array Nat := Array.mkEmpty P.size
   let mut count := 0
   for l in [0:P.size] do
     newLabel := newLabel.push count
     if !gone[l]! then count := count + 1
+  if let some tgt := entrySkip then
+    newLabel := newLabel.set! entry (newLabel.getD tgt 0)
   let relabel := fun (t : Target) => let r := resolve t; (⟨newLabel.getD r.label 0, r.mapping⟩ : Target)
   let fix : Continuation → Continuation
     | .ret => .ret
@@ -139,7 +198,7 @@ def compactGraph (c : Compaction) (program : List Node) (claims : List (PointCla
   let program' := keepAt gone (program.map fixNode)
   let lab := fun l => newLabel.getD l 0
   return (program', keepAt gone claims, keepAt gone sourceMap, assertions.map fun (l, k) => (lab l, k),
-    candidates.map fun (l, a) => (lab l, a), cuts.map lab, lab)
+    candidates.map fun (l, a) => (lab l, a), keptCuts.map lab, lab)
 
 /-- Whether a slot descriptor names a synthetic expression temporary (`%eval@...%`). -/
 private def isTempDescriptor (d : Descriptor) : Bool :=
