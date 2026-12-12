@@ -87,7 +87,7 @@ function main(): void {
     assert.match(allDump.stdout, /── calculus & facts ──/);
     assert.match(allDump.stdout, /#0:h/);
     assert.match(allDump.stdout, /#1:c/);
-    assert.match(allDump.stdout, /L\d+:/);
+    assert.match(allDump.stdout, /line \d+:/);
     // Readable numbers (2, 1), never raw IEEE-754 uint64 bits
     assert.doesNotMatch(allDump.stdout, /num\(46\d{17}\)/);
     assert.match(allDump.stdout, /facts:\s+\d+ active/);
@@ -142,7 +142,7 @@ function main(): void {
     assert.match(refused.stdout, /── deterministic work \(`UnitWork`\) ──/);
 
     // 10. Faithfulness: -dlowering prints clean ANF (no observe wrappers, no fabricated
-    //     subexpression duplicates) and post-step `names:` shifts entry slot labels past #0.
+    //     subexpression duplicates), binds function params in header, and shifts post-step `names:`.
     const helloFile = join(badProj, "hello.ts");
     writeFileSync(
       helloFile,
@@ -155,6 +155,8 @@ function main(): void {
     );
     const helloOut = runCliProc([helloFile, "--project", badProj, "-dlowering", "-dcalculus", "-dfacts"], 0, env);
     assert.doesNotMatch(helloOut.stdout, /\bobserve\b/);
+    assert.match(helloOut.stdout, /function greet\(name\)/);
+    assert.match(helloOut.stdout, /function greet@\d+\s+\(name: string\) => string/);
     const topLevelLets = helloOut.stdout.match(/^        let /gm) ?? [];
     assert.equal(topLevelLets.length, 0, `expected 0 ANF let temporaries for atomic operands, got ${topLevelLets.length}:\n${helloOut.stdout}`);
     assert.match(helloOut.stdout, /^        eval "hello, " \+ name$/m);

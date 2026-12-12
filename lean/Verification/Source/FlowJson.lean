@@ -249,9 +249,10 @@ private partial def bindingPlanJson : SourceExecution.BindingPlan → Json
       ("source",toJson source),("array",savedJson array),("start",toJson start),("slice",toJson slice),
       ("value",savedJson value),("next",bindingPlanJson next)]
 
-def Graph.json (g : Graph) (defaults : List (String × Span × Nat × Option Expr) := []) : Json :=
-  Json.mkObj [("owner",toJson g.owner),("bodySpans",toJson g.bodySpans),("entry",toJson g.entry),
-    ("cells",scopeJson g.cells),("moduleReads",toJson g.moduleReads),
+def Graph.json (g : Graph) (defaults : List (String × Span × Nat × Option Expr) := [])
+    (params : List String := []) : Json :=
+  Json.mkObj [("owner",toJson g.owner),("params",toJson params),("bodySpans",toJson g.bodySpans),
+    ("entry",toJson g.entry),("cells",scopeJson g.cells),("moduleReads",toJson g.moduleReads),
     ("prologue",(SourceExecution.bindingPrologue g.owner defaults).map bindingPlanJson |>.getD .null),
     ("nodes",toJson (g.nodes.toList.zipIdx.map fun (node,id) =>
       let plans := SourceExecution.actionPlans node.action
@@ -296,10 +297,8 @@ private def bodyGraph (owner : Span) (params : List String) (body : List Stmt)
     fun (name, source) => (⟨name, some (source.getD owner)⟩ : Descriptor)
   return { graph with cells := cells, moduleReads := SourceElaboration.moduleReadNames body }
 
-/-- Nested executable bodies have their own owner, independent of the point
-where their closure is created or of the signatures proposed for that closure. -/
-partial def nestedGraphs : Json → Except String (List Graph)
-  | .arr xs => do return (← xs.toList.mapM nestedGraphs).flatten
+private partial def nestedGraphsWithParams : Json → Except String (List (Graph × List String))
+  | .arr xs => do return (← xs.toList.mapM nestedGraphsWithParams).flatten
   | .obj fields => do
     let j := Json.obj fields
     let own ← if (j.getObjValAs? String "k").toOption == some "lambda" then do
@@ -311,28 +310,38 @@ partial def nestedGraphs : Json → Except String (List Graph)
       let params := match lam with
         | .lambda _ _ _ ps .. => ps.map Prod.fst
         | _ => []
-      pure [← bodyGraph body.span params statements]
+      pure [(← bodyGraph body.span params statements, params)]
     else pure []
-    return own ++ (← fields.toList.mapM (fun (_,v) => nestedGraphs v)).flatten
+    return own ++ (← fields.toList.mapM (fun (_,v) => nestedGraphsWithParams v)).flatten
   | _ => pure []
+
+/-- Nested executable bodies have their own owner, independent of the point
+where their closure is created or of the signatures proposed for that closure. -/
+partial def nestedGraphs (j : Json) : Except String (List Graph) := do
+  return (← nestedGraphsWithParams j).map Prod.fst
 
 /-- Decode only execution syntax. Annotations remain uninterpreted payloads;
 no producer claim or declaration-type lowering chooses a control edge. -/
-def graphs (ast : Json) : Except String (List Graph) := do
+private def graphsWithParams (ast : Json) : Except String (List (Graph × List String)) := do
   let functions ← jArr ast "functions"
   let top ← functions.mapM fun raw => do
     let (f, _) ← decodeFn raw
-    bodyGraph f.namePos (f.params.map (·.name)) f.body
+    let ps := f.params.map (·.name)
+    pure (← bodyGraph f.namePos ps f.body, ps)
   let init ← decodeInit ast
-  let initial ← if init.isEmpty then pure [] else do pure [← bodyGraph (0,0) [] init (module := true)]
-  let nested ← nestedGraphs (Json.arr ((← jArr ast "init") ++ functions).toArray)
+  let initial ← if init.isEmpty then pure [] else do pure [(← bodyGraph (0,0) [] init (module := true), [])]
+  let nested ← nestedGraphsWithParams (Json.arr ((← jArr ast "init") ++ functions).toArray)
   let all := initial ++ top ++ nested
-  if (all.map (·.owner)).eraseDups.length != all.length then
+  if (all.map (·.1.owner)).eraseDups.length != all.length then
     throw "duplicate executable body identities"
   return all
 
+def graphs (ast : Json) : Except String (List Graph) := do
+  return (← graphsWithParams ast).map Prod.fst
+
 def document (ast : Json) : Except String Json := do
   let defaults ← defaultPrologues ast
-  return toJson ((← graphs ast).map fun graph => graph.json ((defaults.lookup graph.owner).getD []))
+  return toJson ((← graphsWithParams ast).map fun (graph, params) =>
+    graph.json ((defaults.lookup graph.owner).getD []) params)
 
 end Verification.SourceFlow
