@@ -645,7 +645,7 @@ function renderInspectionDelta(before: readonly string[], after: readonly string
 
 /** Highlight a core-calculus term (`#i`, `nK`, keywords, strings, numbers) cleanly. */
 function highlightCalculusTerm(text: string): string {
-  const tok = /("(?:[^"\\]|\\.)*")|(\b(?:null|undefined|true|false|new|throw|let|in|test|len|merge|sym|goto|frame|arr|view)\b)|(#\d+(?::[^\s,()[\]{}]+)?|\bn\d+(?:@entry)?\b)|(-?\b\d+(?:\.\d+)?n?\b)/g;
+  const tok = /("(?:[^"\\]|\\.)*")|(\b(?:null|undefined|true|false|new|throw|let|in|test|len|merge|sym|goto|frame|arr|view)\b)|(#\d+(?::[^\s,()[\]{}]+)?|\b[nv]\d+(?:@entry)?\b)|(-?\b\d+(?:\.\d+)?n?\b)/g;
   let out = "";
   let last = 0;
   for (const m of text.matchAll(tok)) {
@@ -880,9 +880,9 @@ function formatInspectionLine(line: string, panelKind: string, diffCls: string):
     const cont = calcNode[4];
     let tail = (calcNode[5] ?? "").trim();
 
-    // Split optional trailing `[L8: source snippet]` (allowing brackets inside snippet like `xs[i]`)
+    // Split optional trailing `[line 8: source snippet]` (or legacy `[L8: ...]`)
     let locHtml = "";
-    const locM = /^(.*?)\s*\[(L\d+:\s*(?:[^[\]]|\[[^[\]]*\])+)\]$/.exec(tail);
+    const locM = /^(.*?)\s*\[((?:line |L)\d+:\s*(?:[^[\]]|\[[^[\]]*\])+)\]$/.exec(tail);
     if (locM && locM[2] !== undefined) {
       tail = (locM[1] ?? "").trim();
       const colon = locM[2].indexOf(":");
@@ -922,7 +922,7 @@ function formatInspectionLine(line: string, panelKind: string, diffCls: string):
     );
   }
 
-  // 11. Lowering CFG node (`-dlowering`): `▸ n0  branch  yes → n1, no → n2  [L8: ...]`
+  // 11. Lowering CFG node (`-dlowering`): `▸ n0  branch  yes → n1, no → n2  (line 8)`
   if (panelKind === "lowering") {
     const lowHead = /^([^(]+?)\s+\((entry n\d+,\s*\d+\s*nodes)\)(?:\s+cells:\s*(.*))?$/.exec(t);
     if (lowHead && lowHead[1] !== undefined && lowHead[2] !== undefined) {
@@ -932,15 +932,19 @@ function formatInspectionLine(line: string, panelKind: string, diffCls: string):
           (lowHead[3] !== undefined ? ` <span class="ins-chip run">cells: ${esc(lowHead[3])}</span>` : ""),
       );
     }
-    const lowNode = /^([▸ ])?\s*(n\d+)\s+([A-Za-z]+)\s+(.*)$/.exec(t);
-    if (lowNode && lowNode[2] !== undefined && lowNode[3] !== undefined && lowNode[4] !== undefined) {
-      let rest = lowNode[4].trim();
+    const lowNode = /^([▸ ])?\s*(n\d+)\s+([A-Za-z]+)(?:\s+(.*))?$/.exec(t);
+    if (lowNode && lowNode[2] !== undefined && lowNode[3] !== undefined) {
+      let rest = (lowNode[4] ?? "").trim();
       let locHtml = "";
-      const locM = /^(.*?)\s+\[(L\d+:\s*(?:[^[\]]|\[[^[\]]*\])+)\]$/.exec(rest);
+      const locM = /^(.*?)\s*\[((?:line |L)\d+:\s*(?:[^[\]]|\[[^[\]]*\])+)\]$/.exec(rest);
+      const parenLoc = locM === null ? /^(.*?)\s*\((line \d+)\)$/.exec(rest) : null;
       if (locM && locM[2] !== undefined) {
         rest = (locM[1] ?? "").trim();
         const colon = locM[2].indexOf(":");
         locHtml = `<span class="ins-loc"><span class="ins-line">${esc(locM[2].slice(0, colon))}</span> <code>${highlight(locM[2].slice(colon + 1).trim())}</code></span>`;
+      } else if (parenLoc && parenLoc[2] !== undefined) {
+        rest = (parenLoc[1] ?? "").trim();
+        locHtml = `<span class="ins-loc"><span class="ins-line">${esc(parenLoc[2])}</span></span>`;
       }
       const isEntry = lowNode[1] === "▸";
       return wrap(

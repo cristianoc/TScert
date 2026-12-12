@@ -5523,10 +5523,10 @@ def visitBodyFast (G : NormalGraph ι) (images : InstanceImageCheck G) (env : Wa
 /-- Structured fact record for `inspect-unit`. -/
 def Atom.inspectFact : Atom → InspectFact
   | .index a => { kind := "index", text := DebugText.indexAtom a, conditional := a.cond.isSome }
-  | .value f => { kind := "value", text := s!"n{f.slot} ∈ {DebugText.valueSet f.contents}" }
-  | .cell f => { kind := "cell", text := s!"cell n{f.slot}.{DebugText.key f.field} ∈ {DebugText.valueSet f.contents}" }
+  | .value f => { kind := "value", text := s!"v{f.slot} ∈ {DebugText.valueSet f.contents}" }
+  | .cell f => { kind := "cell", text := s!"cell v{f.slot}.{DebugText.key f.field} ∈ {DebugText.valueSet f.contents}" }
   | .link g => { kind := "link", text := DebugText.link g }
-  | .elem e => { kind := "elem", text := s!"elem n{e.slot}: {DebugText.oneLine e.pred}" }
+  | .elem e => { kind := "elem", text := s!"elem v{e.slot}: {DebugText.elemPred e.pred}" }
   | .sep f => { kind := "sep", text := DebugText.sep f }
 
 /-- Structured walk trace captured for `inspect-unit` (`-dcalculus`, `-dfacts`). -/
@@ -5604,11 +5604,11 @@ def visitFast (G : NormalGraph ι) (images : InstanceImageCheck G) (env : WalkEn
 /-- A fact of a store as one line (`DebugText`). -/
 def Atom.text : Atom → String
   | .index a => DebugText.indexAtom a
-  | .value f => s!"n{f.slot}.{DebugText.key f.field} ∈ {DebugText.oneLine f.contents}"
-  | .cell f => s!"cell n{f.slot}.{DebugText.key f.field} ∈ {DebugText.oneLine f.contents}"
-  | .link g => s!"link {DebugText.oneLine g}"
-  | .elem e => s!"elem {DebugText.oneLine e}"
-  | .sep f => s!"sep {DebugText.oneLine f}"
+  | .value f => s!"v{f.slot}.{DebugText.key f.field} ∈ {DebugText.valueSet f.contents}"
+  | .cell f => s!"cell v{f.slot}.{DebugText.key f.field} ∈ {DebugText.valueSet f.contents}"
+  | .link g => s!"link {DebugText.link g}"
+  | .elem e => s!"elem v{e.slot}: {DebugText.elemPred e.pred}"
+  | .sep f => s!"sep {DebugText.sep f}"
 
 /-- A completed walk as text (`TSCERT_DUMP`): each node's term and
 continuation, the slots it or a later node reads (`liveSlots`, `all` for
@@ -5629,7 +5629,7 @@ def walkText (nodes : Array Node) (live : Array LiveSlots) (w : Walk ι) : Strin
       let after := a.store.live.toList.map Atom.text
       let added := after.filter (!before.contains ·)
       let dropped := before.filter (!after.contains ·)
-      let slots := String.intercalate " " ((a.names.zipIdx).map fun (n, i) => s!"#{i}=n{n}")
+      let slots := String.intercalate " " ((a.names.zipIdx).map fun (n, i) => s!"#{i}=v{n}")
       out := out ++ s!"\n  slots after: {slots}\n  facts after: {after.length} (+{added.length} -{dropped.length})"
       for f in (after.toArray.qsort (· < ·)).toList do
         out := out ++ s!"\n    {if added.contains f then "+" else " "} {f}"

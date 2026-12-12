@@ -160,8 +160,9 @@ function main(): void {
     const topLevelLets = helloOut.stdout.match(/^        let /gm) ?? [];
     assert.equal(topLevelLets.length, 0, `expected 0 ANF let temporaries for atomic operands, got ${topLevelLets.length}:\n${helloOut.stdout}`);
     assert.match(helloOut.stdout, /^        eval "hello, " \+ name$/m);
-    assert.match(helloOut.stdout, /names:\s+#0=n\d+\s+#1:name=n\d+/);
+    assert.match(helloOut.stdout, /names:\s+#0=v\d+\s+#1:name=v\d+/);
     assert.doesNotMatch(helloOut.stdout, /names:\s+#0:name=/);
+    assert.doesNotMatch(allDump.stdout, /Verification\./);
 
     process.stdout.write("cli-inspection: --lang, --help, --explain, --fn, -dlowering/-dcalculus/-dfacts/-deffects/-dwork/-dcontracts/-dall, --json, and refused-unit STOPPED trace all passed\n");
   } finally {
