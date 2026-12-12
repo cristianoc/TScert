@@ -83,13 +83,14 @@ export const forcedProposals: readonly ForcedProposal[] = [
   // Each parameter proposed at `undefined`, narrower than its annotation: refused at the edge into the
   // unit's entry. An `unknown` parameter; a `void` one; a dictionary with a named view; a `keyof`
   // naming a unique symbol.
-  { file: "type-guards", unit: "describe@1103", force: "annotations", positive: true, at: /edge from node \d+ to node 0/ },
+  { file: "type-guards", unit: "describe@1103", force: "annotations", positive: true,
+    at: /source incoming edge obligation at \[\d+,\d+\):.*edge from node \d+ to node \d+/s },
   { file: "void-source-values", unit: "compareArguments@169", force: "annotations", positive: true,
-    at: /edge from node \d+ to node 0/ },
+    at: /source incoming edge obligation at \[\d+,\d+\):.*edge from node \d+ to node \d+/s },
   { file: "index-signature-uninherited-key", unit: "preserveMixed@877", force: "annotations", positive: true,
-    at: /edge from node \d+ to node 0/ },
+    at: /source incoming edge obligation at \[\d+,\d+\):.*edge from node \d+ to node \d+/s },
   { file: "keyof-unique-symbol", unit: "nameOf@901", force: "annotations", positive: true,
-    at: /edge from node \d+ to node 0/ },
+    at: /source incoming edge obligation at \[\d+,\d+\):.*edge from node \d+ to node \d+/s },
   // An array literal's spread of strings proposed at its number[] contract, refused at the literal
   // (no positive unit: the force skips a check that compatible operands pass).
   { file: "invalid-array-literal-spread", unit: "mixed@16", force: "array-spreads", at: /expression at node \d+: Verification\.Tm\.arrLit/ },
