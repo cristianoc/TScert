@@ -545,6 +545,16 @@ export const arraySpec: readonly SpecEntry[] = [
  * values the host converts, running an object's own `toString`, is dropped,
  * so a call must omit it. A string owns `length` and its indices, which are
  * not the prototype's. */
+/** `trim`, `trimStart` and `trimEnd` strip only leading/trailing whitespace
+ * (ECMA-262 TrimString), so the result's UTF-16 length is at most the
+ * receiver's on normal return. */
+const trimLengthEffect: CallEffect = footprintEffect(emptyFootprint, {
+  ensures: [
+    { linear: { fact: { le: { form: [[{ kind: "strLength", slot: 0, path: [] }, 1],
+      [{ kind: "strLength", slot: 1, path: [] }, -1]], bound: 0 } } } },
+  ],
+});
+
 const primitiveSpec: Readonly<Record<string, readonly SpecEntry[]>> &
   Readonly<Record<PrimitiveKind, readonly SpecEntry[]>> = {
   string: [
@@ -629,7 +639,7 @@ const primitiveSpec: Readonly<Record<string, readonly SpecEntry[]>> &
     { name: "substring", from: "String", trust: withinB("ECMA-262 sec-string.prototype.substring", "top"), signature: "substring(start: number, end?: number): string;" },
     { name: "toLowerCase", from: "String", trust: withinB("ECMA-262 sec-string.prototype.tolowercase", "top"), signature: "toLowerCase(): string;" },
     { name: "toUpperCase", from: "String", trust: withinB("ECMA-262 sec-string.prototype.touppercase", "top"), signature: "toUpperCase(): string;" },
-    { name: "trim", from: "String", trust: withinB("ECMA-262 sec-string.prototype.trim", "top"), signature: "trim(): string;" },
+    { name: "trim", from: "String", trust: withinB("ECMA-262 sec-string.prototype.trim", "top"), signature: "trim(): string;", effect: trimLengthEffect },
     { name: "includes", from: "String", trust: withinB("ECMA-262 sec-string.prototype.includes", "top"), signature: "includes(searchString: string, position?: number): boolean;" },
     { name: "startsWith", from: "String", trust: withinB("ECMA-262 sec-string.prototype.startswith", "top"),
       signature: "startsWith(searchString: string, position?: number): boolean;" },
@@ -687,8 +697,8 @@ const primitiveSpec: Readonly<Record<string, readonly SpecEntry[]>> &
               bound: 0xffff - 0x100000 } } } },
           ] }) },
       ] },
-    { name: "trimStart", from: "String", trust: withinB("ECMA-262 sec-string.prototype.trimstart", "top"), signature: "trimStart(): string;" },
-    { name: "trimEnd", from: "String", trust: withinB("ECMA-262 sec-string.prototype.trimend", "top"), signature: "trimEnd(): string;" },
+    { name: "trimStart", from: "String", trust: withinB("ECMA-262 sec-string.prototype.trimstart", "top"), signature: "trimStart(): string;", effect: trimLengthEffect },
+    { name: "trimEnd", from: "String", trust: withinB("ECMA-262 sec-string.prototype.trimend", "top"), signature: "trimEnd(): string;", effect: trimLengthEffect },
     // The pad is a string; a length past the host's string limit is a
     // `RangeError`.
     { name: "padStart", from: "String", trust: withinB("ECMA-262 sec-string.prototype.padstart", "top"), signature: "padStart(targetLength: number, padString?: string): string;" },
