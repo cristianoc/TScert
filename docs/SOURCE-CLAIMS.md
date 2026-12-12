@@ -353,7 +353,6 @@ saved-value references; their original expressions are read from the Fragment.
 
 | Plan kind | Other fields | Evaluation |
 | --- | --- | --- |
-| `observe` | `source`, `evaluate` | Check the expression result and its contents observation at its source site |
 | `atom` | `source`, `operation` | Perform one operation |
 | `sequence` | `source`, `binding`, `evaluate`, `next` | Evaluate, bind its result, then continue |
 | `choose` | `source`, `condition`, `test`, `binding`, `evaluate`, `yes`, `no` | Evaluate and save the condition, then choose a branch |

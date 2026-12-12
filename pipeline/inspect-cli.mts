@@ -910,10 +910,6 @@ function formatOperation(op: ExecutionOperation, idx: SourceIndex): string {
 
 function formatPlanLines(plan: ExecutionPlan, idx: SourceIndex, indent: string, out: string[]): void {
   switch (plan.kind) {
-    case "observe":
-      out.push(`${indent}observe «${idx.snippet(plan.source, 52)}»`);
-      formatPlanLines(plan.evaluate, idx, indent + "  ", out);
-      return;
     case "atom":
       out.push(`${indent}${formatOperation(plan.operation, idx)}`);
       return;
@@ -1672,9 +1668,9 @@ function colorizeInspectionLine(line: string, inWorkTable: boolean, inLang: bool
   }
   if (t === "(not visited)") return lead + dim(t);
 
-  // Lowering operand and binding plans (`observe`, `let`, `eval`, `if`, `bind`, ...)
+  // Lowering operand and binding plans (`let`, `eval`, `if`, `bind`, ...)
   if (t === "prologue:") return lead + dim(t);
-  const planM = /^(observe|let|if|eval|read|write|invoke|methodRead|update|posRead|arrayRest|objectRest|emptyObject|addField|merge|outcome|default|bind|input)\b(.*)$/.exec(t);
+  const planM = /^(let|if|eval|read|write|invoke|methodRead|update|posRead|arrayRest|objectRest|emptyObject|addField|merge|outcome|default|bind|input)\b(.*)$/.exec(t);
   if (planM && planM[1] !== undefined) {
     const rest = replaceMatches(planM[2] ?? "", /«([^»]+)»/g, (m) => `${dim("«")}${bold(m[1] ?? "")}${dim("»")}`);
     return lead + cyan(planM[1]) + rest;

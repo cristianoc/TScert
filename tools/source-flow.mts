@@ -139,7 +139,6 @@ export type ExecutionOperation =
     }
   | { kind: "outcome"; source: Span; truth: boolean };
 export type ExecutionPlan =
-  | { kind: "observe"; source: Span; evaluate: ExecutionPlan }
   | { kind: "atom"; source: Span; operation: ExecutionOperation }
   | {
       kind: "sequence";
@@ -504,11 +503,6 @@ function planOf(value: JsonRead): ExecutionPlan {
   const source = span(p.source);
   const kind = p.kind;
   switch (kind) {
-    case "observe": {
-      exact(p, ["kind", "source", "evaluate"]);
-      const evaluate = planOf(p.evaluate);
-      return { kind: "observe", source, evaluate };
-    }
     case "atom": {
       exact(p, ["kind", "source", "operation"]);
       const operation = operationOf(p.operation);
