@@ -26,6 +26,8 @@ structure Compaction where
   copies : Bool := true
   /-- A `nul` whose value is discarded. -/
   discards : Bool := true
+  /-- Fusing `e [bind → r]` into `e [return]` when `r` is a same-type `#0 [return]` stub. -/
+  fuseReturns : Bool := true
 
 /-- The slot of the source context target slot `k` reads, through a mapping
 (none: the same slot). -/
@@ -33,6 +35,15 @@ private def through (m : Option (Array Nat)) (k : Nat) : Nat :=
   match m with
   | none => k
   | some slots => slots.getD k 0
+
+/-- Whether a closed literal's claimed type is its own singleton (never a forged widening). -/
+private def isSelfTypedLit (e : Tm) (ty : ProgramTyping.Ty Tree) : Bool :=
+  match e with
+  | .nul => ty == [LabelStore.Labels.nul]
+  | .undef => ty == [LabelStore.Labels.undef]
+  | .tru => ty == [LabelStore.Labels.tru]
+  | .fls => ty == [LabelStore.Labels.fls]
+  | _ => false
 
 /-- How an edge into a left-out node continues: the node's own edge, with
 the incoming mapping composed. `none` where the node is kept. -/
@@ -65,6 +76,18 @@ private def passOn (P : Array Node) (claims : Array (PointClaim Tree)) (c : Comp
         | none => claim.context.length + 1)).map fun k =>
           let s := through a2 k
           through a1 (if s == 0 then i else s - 1)))
+    else none
+  | e, .bind t =>
+    -- A pure self-typed literal whose pushed result (slot 0) is never read by
+    -- `t` (such as an unused `condition-result` `true`/`false` node) does nothing.
+    if c.discards && isSelfTypedLit e claim.type then
+      match t.mapping with
+      | some s =>
+        if !s.contains 0 then
+          some (t, fun m1 => let a1 := m1.map List.toArray
+            some (s.map fun k => through a1 (k - 1)))
+        else none
+      | none => none
     else none
   | _, _ => none
 
@@ -179,6 +202,45 @@ def compactGraph (c : Compaction) (program : List Node) (claims : List (PointCla
     return some r.label
   if entrySkip.isSome then
     gone := gone.set! entry true
+  let effEntry := entrySkip.getD entry
+  -- Fuse `u: e [bind → r]` into `u: e [return]` when `r` is an unpinned
+  -- `#0 [return]` stub at the exact same type (`context[0] == type == u.type`)
+  -- returning `u`'s pushed result (`mapping[0] == 0`), and drop any such return
+  -- stub whose incoming edges all fused.
+  let isRetStub (l : Nat) : Bool :=
+    if !c.fuseReturns || !c.copies || l == effEntry || gone.getD l false || hasMeta.contains l then false
+    else match P[l]?, C[l]? with
+      | some nd, some cl =>
+        nd.expression == .var 0 && nd.continuation == .ret && nd.handler.isNone &&
+          cl.context[0]? == some cl.type
+      | _, _ => false
+  let mut fusedRet : Array Bool := Array.replicate P.size false
+  for l in [0:P.size] do
+    if gone.getD l false then continue
+    let some nd := P[l]? | continue
+    let some cl := C[l]? | continue
+    match nd.continuation with
+    | .bind t =>
+      let r := resolve t
+      if isRetStub r.label && through (r.mapping.map List.toArray) 0 == 0 then
+        if let some rcl := C[r.label]? then
+          if cl.type == rcl.type then
+            fusedRet := fusedRet.set! l true
+    | _ => pure ()
+  let mut stubRef : Array Bool := Array.replicate P.size false
+  for l in [0:P.size] do
+    if gone.getD l false then continue
+    let some nd := P[l]? | continue
+    if !fusedRet.getD l false then
+      for t in contTargets nd.continuation do
+        let r := resolve t
+        if r.label < P.size then stubRef := stubRef.set! r.label true
+    if let some h := nd.handler then
+      let r := resolve h
+      if r.label < P.size then stubRef := stubRef.set! r.label true
+  for l in [0:P.size] do
+    if isRetStub l && !stubRef.getD l false then
+      gone := gone.set! l true
   let mut newLabel : Array Nat := Array.mkEmpty P.size
   let mut count := 0
   for l in [0:P.size] do
@@ -194,8 +256,10 @@ def compactGraph (c : Compaction) (program : List Node) (claims : List (PointCla
     | .branch y m => .branch (relabel y) (relabel m)
     | .branchBind y m => .branchBind (relabel y) (relabel m)
     | .tagBind tg y m => .tagBind tg (relabel y) (relabel m)
-  let fixNode := fun (n : Node) => ({ n with continuation := fix n.continuation, handler := n.handler.map relabel } : Node)
-  let program' := keepAt gone (program.map fixNode)
+  let fixNode := fun (l : Nat) (n : Node) =>
+    ({ n with continuation := if fusedRet.getD l false then .ret else fix n.continuation,
+              handler := n.handler.map relabel } : Node)
+  let program' := keepAt gone (program.zipIdx.map fun (n, l) => fixNode l n)
   let lab := fun l => newLabel.getD l 0
   return (program', keepAt gone claims, keepAt gone sourceMap, assertions.map fun (l, k) => (lab l, k),
     candidates.map fun (l, a) => (lab l, a), keptCuts.map lab, lab)
@@ -780,20 +844,24 @@ def pruneDeadSlots (program : List Node) (claims : List (PointClaim Tree)) (sour
     { source with sourceMap := newSM.toList, polyCallArgs := remappedPolyCallArgs }, remappedPlans)
 
 /-- The nodes the lowering leaves out (each kind its own step of the work). -/
-def compaction : Compaction := ⟨true, true, true⟩
+def compaction : Compaction := ⟨true, true, true, true⟩
 
 /-- A lowered graph with its source account, without the nodes that do
 nothing and without dead synthetic expression temporaries, its entry's new
 label, and its `DirectProof.Plan` entries remapped to the compacted contexts. -/
 def compactLowered (program : List Node) (claims : List (PointClaim Tree)) (source : CodeSource) (entry : Nat)
-    (graphPlans : List (Nat × DirectProof.Plan Tree) := []) :
+    (graphPlans : List (Nat × DirectProof.Plan Tree) := []) (c : Compaction := compaction) :
     List Node × List (PointClaim Tree) × CodeSource × Nat × List (DirectProof.Plan Tree) :=
-  let (p, c, sm, a, ca, cu, lab) := compactGraph compaction program claims source.sourceMap source.assertions
+  let (p, c1, sm, a, ca, cu, lab1) := compactGraph c program claims source.sourceMap source.assertions
     source.candidates source.cuts entry
-  let entry' := lab entry
-  let plans' := graphPlans.map fun (l, plan) => (lab l, plan)
-  let pca' := source.polyCallArgs.map fun (l, args) => (lab l, args)
-  let (p, c, src, remapped) := pruneDeadSlots p c ⟨sm, a, ca, cu, pca'⟩ entry' plans'
-  (p, c, src, entry', remapped)
+  let entry1 := lab1 entry
+  let plans1 := graphPlans.map fun (l, plan) => (lab1 l, plan)
+  let pca1 := source.polyCallArgs.map fun (l, args) => (lab1 l, args)
+  let (p, c1, src, remapped) := pruneDeadSlots p c1 ⟨sm, a, ca, cu, pca1⟩ entry1 plans1
+  let (p2, c2, sm2, a2, ca2, cu2, lab2) := compactGraph c p c1 src.sourceMap src.assertions
+    src.candidates src.cuts entry1
+  let entry2 := lab2 entry1
+  let pca2 := src.polyCallArgs.map fun (l, args) => (lab2 l, args)
+  (p2, c2, ⟨sm2, a2, ca2, cu2, pca2⟩, entry2, remapped)
 
 end Verification.SourceElaboration

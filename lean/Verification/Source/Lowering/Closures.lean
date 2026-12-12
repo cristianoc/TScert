@@ -49,7 +49,7 @@ state resume afterwards. -/
     (params : List (String × Ty Tree)) (rest : Option (String × (RestEntry Tree)))
     (defaults : List (Nat × Fragment.Expr)) (order : List Nat)
     (captures : List (ScopeBinding Tree)) (Cs : List (Ty Tree)) (Rt R : Ty Tree) (bodyExpr : Fragment.Expr)
-    (answers : Bool) (selfEntry : Option (ScopeBinding Tree × Ty Tree) := none) :
+    (answers : Bool) (selfEntry : Option (ScopeBinding Tree × Ty Tree) := none) (multiSig : Bool := false) :
     Compiler (Program × Nat × List (PointClaim Tree) × CodeSource) := withFreshGraph <| withAnswers answers <|
     -- The entry frame (`codeFrame`): the receiver at slot 0, each parameter
     -- after it, past the spine of the further actuals where the code collects
@@ -150,7 +150,8 @@ state resume afterwards. -/
       emitAt pos .nul (.effect first) frameInputs [Labels.nul] "closure-entry" (scope := frameScope)
     | _, none => pure first
   let graph ← graphResult
-  let (program, claims, source, start, plans) := compactLowered graph.program graph.claims graph.source entry.label graph.graphPlans
+  let comp := if multiSig then { compaction with fuseReturns := false } else compaction
+  let (program, claims, source, start, plans) := compactLowered graph.program graph.claims graph.source entry.label graph.graphPlans comp
   recordNodePlans plans
   return (program, start, claims, source)
 
@@ -169,6 +170,7 @@ signature's frame, whose certificate the unit's code table records. -/
     self.map fun name => ({ source := ⟨name, some s.pos⟩ }, A)
   let Cs := s.capSlots.map Prod.fst
   let mut code : Option (Program × Nat) := none
+  let multiSig := s.rows.length > 1
   for ((sig, spine, restTy), i) in s.rows.zipIdx do
     let ⟨Rt, Di, Ri, effect⟩ := sig
     -- A promise signature's result operand is the promise's type; its body
@@ -191,7 +193,7 @@ signature's frame, whose certificate the unit's code table records. -/
         pure (name, .tuple ((Di.drop s.fixedParams.length).take s.restElements) S restTy)
     let (P, start, claims, source) ←
       closureCode recursive row s.pos receiver ps restEntry s.defaults s.order s.captures Cs Rt Ri s.body
-        (match effect.promise with | some (.guards _) => true | _ => false) selfEntry
+        (match effect.promise with | some (.guards _) => true | _ => false) selfEntry multiSig
     match code with
     | some c =>
       if c != (P, start) then
