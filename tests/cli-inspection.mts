@@ -43,6 +43,7 @@ function main(): void {
     assert.match(lang.stdout, /Core Calculus Terms/);
     assert.match(lang.stdout, /Node Continuations/);
     assert.match(lang.stdout, /Facts & Implications/);
+    assert.match(lang.stdout, /Deterministic Work/);
 
     // 2. --help lists all inspection flags and preserves contract/guide notes
     const help = runCliProc(["--help"], 0, env);
@@ -87,7 +88,8 @@ function main(): void {
     assert.match(allDump.stdout, /callee assumptions:/);
     assert.match(allDump.stdout, /moveTo/);
     assert.match(allDump.stdout, /── deterministic work \(`UnitWork`\) ──/);
-    assert.match(allDump.stdout, /subtype \(ratio\)/);
+    assert.match(allDump.stdout, /steps \(runs\)/);
+    assert.match(allDump.stdout, /subtype \(core, fast%\)/);
     assert.match(allDump.stdout, /── external contracts relied on ──/);
 
     // 7. Discriminated union narrowing (-dcalculus -dfacts)

@@ -573,12 +573,16 @@ function summarizeInspection(lines: readonly string[]): InspectionSummary {
       }
     }
     if (out.subtype === undefined) {
-      const sm = /(\d+\/\d+)\s+subtype\b/.exec(t);
-      if (sm && sm[1] !== undefined) out.subtype = sm[1];
+      const smNew = /subtype\s+(\d+\s*\([^)]+\))/.exec(t);
+      const smOld = /(\d+\/\d+)\s+subtype\b/.exec(t);
+      if (smNew && smNew[1] !== undefined) out.subtype = smNew[1];
+      else if (smOld && smOld[1] !== undefined) out.subtype = smOld[1];
     }
     if (out.graph === undefined) {
-      const gm = /(\d+)\s+graphs?\s+\((\d+)\s+steps\)/.exec(t);
-      if (gm && gm[1] !== undefined && gm[2] !== undefined) out.graph = `${gm[2]}/${gm[1]}`;
+      const gmNew = /(\d+)\s+steps\s+\((\d+)×\)/.exec(t);
+      const gmOld = /(\d+)\s+graphs?\s+\((\d+)\s+steps\)/.exec(t);
+      if (gmNew && gmNew[1] !== undefined && gmNew[2] !== undefined) out.graph = `${gmNew[1]} (${gmNew[2]}×)`;
+      else if (gmOld && gmOld[1] !== undefined && gmOld[2] !== undefined) out.graph = `${gmOld[2]} (${gmOld[1]}×)`;
     }
     const stopM = /STOPPED at (n\d+)/.exec(t) ?? /✗ STOPPED AT (n\d+):/.exec(t);
     if (stopM && stopM[1] !== undefined) out.stoppedAt = stopM[1];
@@ -632,7 +636,7 @@ function renderInspectionDelta(before: readonly string[], after: readonly string
   }
   if (b.graph !== undefined && a.graph !== undefined && b.graph !== a.graph) {
     chips.push(
-      `<span class="ins-delta-chip neutral"><span class="ins-delta-label">graph steps/runs</span> ` +
+      `<span class="ins-delta-chip neutral"><span class="ins-delta-label">steps (runs)</span> ` +
         `${esc(b.graph)} <span class="arrow">→</span> ${esc(a.graph)}</span>`,
     );
   }
@@ -659,6 +663,21 @@ function highlightCalculusTerm(text: string): string {
   return out;
 }
 
+const WORK_COL_TOOLTIPS: Readonly<Record<string, string>> = {
+  unit: "Verification unit (SCC leader function or module init)",
+  heartbeats: "Deterministic Lean runtime heartbeats (0% variance across runs)",
+  "steps (runs)": "CFG node visits across SinglePass graph runs (e.g. 22 (1×))",
+  graph: "CFG node visits / SinglePass graph runs",
+  "subtype (core, fast%)": "Total subtype queries S <: T, how many entered the recursive core solver (core), and % resolved on the fast path (fast%) — not a pass/fail rate",
+  "subtype (ratio)": "Core solver invocations / total subtype queries (fast-path miss ratio, not a pass/fail rate)",
+  narrow: "Union-narrowing slice operations",
+  prop: "Proposal / settling passes",
+  elab: "Elaboration runs",
+  rows: "Published RowTable rows",
+  bytesIn: "Serialized unit input bytes",
+  mode: "Execution mode (inspected, executed, replayed)",
+};
+
 /** Render an aligned `UnitWork` table emitted by `-dwork` into a real HTML `<table>`. */
 function renderWorkTable(rows: readonly string[]): string {
   if (rows.length === 0) return "";
@@ -666,7 +685,13 @@ function renderWorkTable(rows: readonly string[]): string {
   const head = splitRow(rows[0] ?? "");
   const body = rows.slice(1).map(splitRow);
   const isNumCol = (j: number): boolean => j > 0 && j < head.length - 1;
-  const ths = head.map((h, j) => `<th${isNumCol(j) ? ' class="num"' : ""}>${esc(h)}</th>`).join("");
+  const ths = head
+    .map((h, j) => {
+      const tip = WORK_COL_TOOLTIPS[h];
+      const titleAttr = tip !== undefined ? ` title="${esc(tip)}"` : "";
+      return `<th${isNumCol(j) ? ' class="num"' : ""}${titleAttr}>${esc(h)}</th>`;
+    })
+    .join("");
   const trs = body
     .map((cells) => {
       const total = (cells[0] ?? "") === "TOTAL";
@@ -1328,7 +1353,8 @@ ul.effect .pipeline { color:var(--muted) } ul.effect .now.unsound { color:${SYNT
 .ins-contract-line { white-space:pre-wrap; font-size:12px; color:var(--ink) }
 .ins-raw { padding:1px 8px; font-size:12px; color:var(--muted) }
 .ins-work-table { font:11.5px/1.35 var(--mono) } .ins-work-table th, .ins-work-table td { padding:5px 6px; white-space:nowrap }
-.ins-work-table th { font-size:10px } .ins-work-table th.num, .ins-work-table td.num { text-align:right }
+.ins-work-table th { font-size:10px } .ins-work-table th[title] { cursor:help; text-decoration:underline dotted; text-underline-offset:3px }
+.ins-work-table th.num, .ins-work-table td.num { text-align:right }
 .ins-work-table tr.ins-total td { font-weight:700; border-top:1.5px solid var(--ink); border-bottom:0 }
 .ins-diff-add { box-shadow:inset 3px 0 0 var(--ok) } .ins-diff-del { box-shadow:inset 3px 0 0 var(--neg) }
 .ins-unit.ins-diff-add, .ins-unit.ins-diff-del, .ins-graph-head.ins-diff-add, .ins-graph-head.ins-diff-del { padding-left:10px }
