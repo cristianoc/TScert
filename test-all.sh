@@ -254,6 +254,8 @@ run_test 30 "Contract library specs name their trust rows" node tests/contract-r
 run_test 120 "Deterministic work metrics and scaling" node tests/perf-work.mts
 # tests/cli-inspection.mts checks the progressive CLI inspection experience: --lang, --explain, --fn, -dlowering, -dcalculus, -dfacts, -deffects, -dwork, -dall, refused walk stop nodes, and default JSON compatibility.
 run_test 120 "CLI progressive inspection" node tests/cli-inspection.mts
+# tests/semantic-diff.mts checks rendering of Inspection sections (Before/After deltas, calculus/facts/lowering/effects/work/contracts panels) in dev/record-render.mts and commit_record.sh.
+run_test 30 "Semantic diff inspection rendering" node tests/semantic-diff.mts
 # tests/single-pass-controls.mts runs the controls no case can make, their operations replayed from the stage store: forced proposals, forged fragments,
 # forged declarations, mutations of the pass, the file worker and the family boundary.
 [ "$controls" -eq 1 ] && run_test 360 "Controls" node tests/single-pass-controls.mts
