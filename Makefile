@@ -26,8 +26,11 @@ $(RUNNER): pipeline/runner/stage-runner.c
 	mkdir -p $(dir $@)
 	cc -O2 -Wall -Wextra -Werror -o $@ $<
 
-build-lean: ## build the Lean verifier
-	cd lean && lake build --log-level=warning
+LEAN_RECORD_READS ?= 1
+LAKE_READ_CUTOFF ?= 1
+
+build-lean: ## build the Lean verifier [TARGET=verifier]
+	cd lean && LEAN_RECORD_READS=$(LEAN_RECORD_READS) LAKE_READ_CUTOFF=$(LAKE_READ_CUTOFF) lake build --log-level=warning $(TARGET)
 
 CLI_VERSION ?= 1.0.0-dev
 CLI_ARCHIVE = _build/npm/tscert-$(CLI_VERSION)-$(shell node -p 'process.platform + "-" + process.arch').tgz
