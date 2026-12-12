@@ -158,7 +158,7 @@ export type ExecutionPlan =
       yes: ExecutionPlan;
       no: ExecutionPlan;
     };
-type BindingPlan =
+export type BindingPlan =
   | { kind: "finish" }
   | {
       kind: "evaluate";

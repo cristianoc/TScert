@@ -141,6 +141,24 @@ function main(): void {
     assert.match(refused.stdout, /✗ STOPPED AT n\d+:/);
     assert.match(refused.stdout, /── deterministic work \(`UnitWork`\) ──/);
 
+    // 10. Faithfulness: -dlowering prints only the root plan lowering runs (no fabricated
+    //     subexpression duplicates) and post-step `names:` shifts entry slot labels past #0.
+    const helloFile = join(badProj, "hello.ts");
+    writeFileSync(
+      helloFile,
+      [
+        "export function greet(name: string): string {",
+        '  return "hello, " + name;',
+        "}",
+        "",
+      ].join("\n"),
+    );
+    const helloOut = runCliProc([helloFile, "--project", badProj, "-dlowering", "-dcalculus", "-dfacts"], 0, env);
+    const topLevelObserves = helloOut.stdout.match(/^        observe /gm) ?? [];
+    assert.equal(topLevelObserves.length, 1, `expected 1 root observe plan, got ${topLevelObserves.length}:\n${helloOut.stdout}`);
+    assert.match(helloOut.stdout, /names:\s+#0=n\d+\s+#1:name=n\d+/);
+    assert.doesNotMatch(helloOut.stdout, /names:\s+#0:name=/);
+
     process.stdout.write("cli-inspection: --lang, --help, --explain, --fn, -dlowering/-dcalculus/-dfacts/-deffects/-dwork/-dcontracts/-dall, --json, and refused-unit STOPPED trace all passed\n");
   } finally {
     rmSync(workDir, { recursive: true, force: true });

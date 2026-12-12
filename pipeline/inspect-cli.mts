@@ -13,7 +13,7 @@
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import type { Json } from "../tools/calculus.mts";
-import { decodeFlowDocument, type ExecutionOperation, type ExecutionPlan } from "../tools/source-flow.mts";
+import { decodeFlowDocument, type BindingPlan, type ExecutionOperation, type ExecutionPlan } from "../tools/source-flow.mts";
 import { readInvocationLog, type AttemptRecord, type UnitWork } from "./stages.mts";
 
 export type DumpSection = "lowering" | "calculus" | "facts" | "effects" | "work" | "contracts";
@@ -931,6 +931,47 @@ function formatPlanLines(plan: ExecutionPlan, idx: SourceIndex, indent: string, 
   }
 }
 
+function formatBindingPlanLines(plan: BindingPlan, idx: SourceIndex, indent: string, out: string[]): void {
+  switch (plan.kind) {
+    case "finish":
+      return;
+    case "evaluate":
+      out.push(`${indent}let ${plan.value.name} (${plan.value.role}) =`);
+      formatPlanLines(plan.plan, idx, indent + "  ", out);
+      formatBindingPlanLines(plan.next, idx, indent, out);
+      return;
+    case "defaultValue":
+      out.push(`${indent}default ${plan.result.name} = ${plan.value.name} ??`);
+      formatPlanLines(plan.fallback, idx, indent + "  ", out);
+      formatBindingPlanLines(plan.next, idx, indent, out);
+      return;
+    case "bind":
+      out.push(`${indent}bind ${plan.name} = ${plan.value.name}`);
+      formatBindingPlanLines(plan.next, idx, indent, out);
+      return;
+    case "input":
+      out.push(`${indent}input ${plan.value.name} = param[${plan.index}] (${plan.name})`);
+      formatBindingPlanLines(plan.next, idx, indent, out);
+      return;
+    case "readField":
+      out.push(`${indent}read ${plan.value.name} = ${plan.receiver.name}.${plan.field}`);
+      formatBindingPlanLines(plan.next, idx, indent, out);
+      return;
+    case "readPosition":
+      out.push(`${indent}posRead ${plan.value.name} = ${plan.array.name}[${plan.index}]`);
+      formatBindingPlanLines(plan.next, idx, indent, out);
+      return;
+    case "objectRest":
+      out.push(`${indent}objectRest ${plan.value.name} = ${plan.receiver.name} \\ {${plan.drop.join(", ")}}`);
+      formatBindingPlanLines(plan.next, idx, indent, out);
+      return;
+    case "arrayRest":
+      out.push(`${indent}arrayRest ${plan.value.name} = ${plan.array.name}[${plan.start}..]${plan.slice ? " (slice)" : ""}`);
+      formatBindingPlanLines(plan.next, idx, indent, out);
+      return;
+  }
+}
+
 export function formatLoweringSection(
   source: string,
   fragmentPath: string,
@@ -953,6 +994,10 @@ export function formatLoweringSection(
     shown++;
     const cells = g.cells.length === 0 ? "" : `  cells: ${g.cells.map((c) => c.name).join(", ")}`;
     out.push(`\n  ${name}  (entry n${g.entry}, ${g.nodes.length} nodes)${cells}`);
+    if (g.prologue !== null) {
+      out.push("    prologue:");
+      formatBindingPlanLines(g.prologue, idx, "      ", out);
+    }
     for (const n of g.nodes) {
       const a = n.action;
       const step = a.kind === "end" ? "end"
@@ -965,6 +1010,9 @@ export function formatLoweringSection(
       const handler = n.handler === null ? "" : `  throws → n${n.handler.target}`;
       const marker = n.id === g.entry ? "▸" : " ";
       out.push(`  ${marker} n${String(n.id).padEnd(3)} ${a.kind.padEnd(13)} ${step}${handler}${at}`);
+      if (n.bindingPlan !== null) {
+        formatBindingPlanLines(n.bindingPlan, idx, "        ", out);
+      }
       for (const e of n.executions) {
         formatPlanLines(e.plan, idx, "        ", out);
       }
@@ -986,6 +1034,18 @@ function labelSlot(slotIndex: number, slotNames: readonly string[]): string {
   const raw = slotNames[slotIndex];
   if (raw === undefined || raw === "") return `#${slotIndex}`;
   return `#${slotIndex}:${cleanSlotName(raw)}`;
+}
+
+/** Label a post-step slot index in `slotsAfter`: `SinglePass` prepends the
+ * step's result at slot `#0` and shifts each entry slot `i` to `#(i+1)`. */
+function labelSlotAfter(slotIndex: number, slotNames: readonly string[], afterCount: number): string {
+  if (afterCount === slotNames.length + 1) {
+    if (slotIndex === 0) return "#0";
+    const raw = slotNames[slotIndex - 1];
+    return raw === undefined || raw === "" ? `#${slotIndex}` : `#${slotIndex}:${cleanSlotName(raw)}`;
+  }
+  if (afterCount === slotNames.length) return labelSlot(slotIndex, slotNames);
+  return `#${slotIndex}`;
 }
 
 function extractTargetIds(text: string): number[] {
@@ -1113,7 +1173,7 @@ function formatGraphNodes(
       } else {
         if (wn.slotsAfter.length > 0) {
           const binds = wn.slotsAfter
-            .map(([s, nm]) => `${labelSlot(s, sn.slotNames)}=n${nm}`)
+            .map(([s, nm]) => `${labelSlotAfter(s, sn.slotNames, wn.slotsAfter.length)}=n${nm}`)
             .join(" ");
           out.push(`        names:  ${binds}`);
         }
@@ -1612,8 +1672,9 @@ function colorizeInspectionLine(line: string, inWorkTable: boolean, inLang: bool
   }
   if (t === "(not visited)") return lead + dim(t);
 
-  // Lowering operand plans (`observe`, `let`, `eval`, `if`)
-  const planM = /^(observe|let|if|eval|read|write|invoke|methodRead|update|posRead|arrayRest|emptyObject|addField|merge|outcome)\b(.*)$/.exec(t);
+  // Lowering operand and binding plans (`observe`, `let`, `eval`, `if`, `bind`, ...)
+  if (t === "prologue:") return lead + dim(t);
+  const planM = /^(observe|let|if|eval|read|write|invoke|methodRead|update|posRead|arrayRest|objectRest|emptyObject|addField|merge|outcome|default|bind|input)\b(.*)$/.exec(t);
   if (planM && planM[1] !== undefined) {
     const rest = replaceMatches(planM[2] ?? "", /«([^»]+)»/g, (m) => `${dim("«")}${bold(m[1] ?? "")}${dim("»")}`);
     return lead + cyan(planM[1]) + rest;
