@@ -518,6 +518,568 @@ export function versions(lines: string[]): { before: string[]; after: string[] }
 
 export { MATH_KINDS, CODE_KINDS, PLAIN_KINDS };
 
+/** Kinds whose blocks hold `tscert --explain` / `-d*` progressive CLI inspection output. */
+export const INSPECTION_KINDS: ReadonlySet<string> = new Set(["Inspection", "Trace", "Walk"]);
+
+/** Parse a compact count like `5.55M`, `1.69k`, `2.05G`, or `4,914,700` into a number. */
+function parseCompactNumber(raw: string): number | null {
+  const cleaned = raw.trim().replace(/,/g, "");
+  const m = /^(\d+(?:\.\d+)?)([kMG])?$/.exec(cleaned);
+  if (!m || m[1] === undefined) return null;
+  const base = Number(m[1]);
+  if (!Number.isFinite(base)) return null;
+  const mult = m[2] === "G" ? 1e9 : m[2] === "M" ? 1e6 : m[2] === "k" ? 1e3 : 1;
+  return base * mult;
+}
+
+type InspectionSummary = {
+  verdict?: string;
+  heartbeats?: number;
+  heartbeatsText?: string;
+  subtype?: string;
+  graph?: string;
+  stoppedAt?: string;
+  visited?: string;
+};
+
+/** Extract headline metrics from an inspection excerpt for Before/After delta badges. */
+function summarizeInspection(lines: readonly string[]): InspectionSummary {
+  const out: InspectionSummary = {};
+  for (const raw of lines) {
+    const t = raw.trim();
+    if (!t) continue;
+    if (out.verdict === undefined) {
+      const vm = /^[✓✗]\s+(verified|unverified|unsupported|exhausted|error)\b(.*)$/.exec(t);
+      if (vm && vm[1] !== undefined) {
+        out.verdict = vm[1];
+        const hb = /([\d.,]+[kMG]?)\s+heartbeats\b/.exec(vm[2] ?? "");
+        if (hb && hb[1] !== undefined) {
+          const n = parseCompactNumber(hb[1]);
+          if (n !== null) {
+            out.heartbeats = n;
+            out.heartbeatsText = hb[1];
+          }
+        }
+      }
+    }
+    if (out.heartbeats === undefined) {
+      const wm = /^work:\s+([\d.,]+[kMG]?)\s+hb\b/.exec(t);
+      if (wm && wm[1] !== undefined) {
+        const n = parseCompactNumber(wm[1]);
+        if (n !== null) {
+          out.heartbeats = n;
+          out.heartbeatsText = wm[1];
+        }
+      }
+    }
+    if (out.subtype === undefined) {
+      const smNew = /subtype\s+(\d+\s*\([^)]+\))/.exec(t);
+      const smOld = /(\d+\/\d+)\s+subtype\b/.exec(t);
+      if (smNew && smNew[1] !== undefined) out.subtype = smNew[1];
+      else if (smOld && smOld[1] !== undefined) out.subtype = smOld[1];
+    }
+    if (out.graph === undefined) {
+      const gmNew = /(\d+)\s+steps\s+\((\d+)×\)/.exec(t);
+      const gmOld = /(\d+)\s+graphs?\s+\((\d+)\s+steps\)/.exec(t);
+      if (gmNew && gmNew[1] !== undefined && gmNew[2] !== undefined) out.graph = `${gmNew[1]} (${gmNew[2]}×)`;
+      else if (gmOld && gmOld[1] !== undefined && gmOld[2] !== undefined) out.graph = `${gmOld[2]} (${gmOld[1]}×)`;
+    }
+    const stopM = /STOPPED at (n\d+)/.exec(t) ?? /✗ STOPPED AT (n\d+):/.exec(t);
+    if (stopM && stopM[1] !== undefined) out.stoppedAt = stopM[1];
+    if (out.visited === undefined) {
+      const visM = /\bvisited (\d+\/\d+)\b/.exec(t);
+      if (visM && visM[1] !== undefined) out.visited = visM[1];
+    }
+  }
+  return out;
+}
+
+/** Render a compact delta strip comparing Before and After inspection summaries. */
+function renderInspectionDelta(before: readonly string[], after: readonly string[]): string {
+  const b = summarizeInspection(before);
+  const a = summarizeInspection(after);
+  const chips: string[] = [];
+  if (b.verdict !== undefined && a.verdict !== undefined && b.verdict !== a.verdict) {
+    const cls = a.verdict === "verified" ? "ok" : "neg";
+    chips.push(
+      `<span class="ins-delta-chip ${cls}"><span class="ins-delta-label">verdict</span> ` +
+        `${esc(b.verdict)} <span class="arrow">→</span> ${esc(a.verdict)}</span>`,
+    );
+  }
+  if (b.stoppedAt !== undefined && a.stoppedAt === undefined && a.visited !== undefined) {
+    chips.push(
+      `<span class="ins-delta-chip ok"><span class="ins-delta-label">walk</span> ` +
+        `STOPPED at ${esc(b.stoppedAt)} <span class="arrow">→</span> visited ${esc(a.visited)}</span>`,
+    );
+  } else if (b.stoppedAt === undefined && a.stoppedAt !== undefined) {
+    chips.push(
+      `<span class="ins-delta-chip neg"><span class="ins-delta-label">walk</span> ` +
+        `visited ${esc(b.visited ?? "?")} <span class="arrow">→</span> STOPPED at ${esc(a.stoppedAt)}</span>`,
+    );
+  }
+  if (b.heartbeats !== undefined && a.heartbeats !== undefined && b.heartbeats > 0 && b.heartbeats !== a.heartbeats) {
+    const pct = ((a.heartbeats - b.heartbeats) / b.heartbeats) * 100;
+    const sign = pct > 0 ? "+" : "";
+    const newlyVerified = b.verdict !== undefined && b.verdict !== "verified" && a.verdict === "verified";
+    const cls = pct < -1 ? "ok" : pct > 1 && !newlyVerified ? "neg" : "neutral";
+    chips.push(
+      `<span class="ins-delta-chip ${cls}"><span class="ins-delta-label">heartbeats</span> ` +
+        `${esc(b.heartbeatsText ?? String(b.heartbeats))} <span class="arrow">→</span> ${esc(a.heartbeatsText ?? String(a.heartbeats))} ` +
+        `(${sign}${pct.toFixed(1)}%)</span>`,
+    );
+  }
+  if (b.subtype !== undefined && a.subtype !== undefined && b.subtype !== a.subtype) {
+    chips.push(
+      `<span class="ins-delta-chip neutral"><span class="ins-delta-label">subtype</span> ` +
+        `${esc(b.subtype)} <span class="arrow">→</span> ${esc(a.subtype)}</span>`,
+    );
+  }
+  if (b.graph !== undefined && a.graph !== undefined && b.graph !== a.graph) {
+    chips.push(
+      `<span class="ins-delta-chip neutral"><span class="ins-delta-label">steps (runs)</span> ` +
+        `${esc(b.graph)} <span class="arrow">→</span> ${esc(a.graph)}</span>`,
+    );
+  }
+  return chips.length ? `<div class="ins-delta">${chips.join("")}</div>` : "";
+}
+
+/** Highlight a core-calculus term (`#i`, `nK`, keywords, strings, numbers) cleanly. */
+function highlightCalculusTerm(text: string): string {
+  const tok = /("(?:[^"\\]|\\.)*")|(\b(?:null|undefined|true|false|new|throw|let|in|test|len|merge|sym|goto|frame|arr|view)\b)|(#\d+(?::[^\s,()[\]{}]+)?|\bn\d+(?:@entry)?\b)|(-?\b\d+(?:\.\d+)?n?\b)/g;
+  let out = "";
+  let last = 0;
+  for (const m of text.matchAll(tok)) {
+    const idx = m.index ?? 0;
+    if (idx > last) out += esc(text.slice(last, idx));
+    const [full, str, kw, slot, num] = m;
+    if (str !== undefined) out += `<span class="tk-s">${esc(full)}</span>`;
+    else if (kw !== undefined) out += `<span class="tk-k">${esc(full)}</span>`;
+    else if (slot !== undefined) out += `<span class="ins-slot">${esc(full)}</span>`;
+    else if (num !== undefined) out += `<span class="tk-n">${esc(full)}</span>`;
+    else out += esc(full);
+    last = idx + full.length;
+  }
+  if (last < text.length) out += esc(text.slice(last));
+  return out;
+}
+
+const WORK_COL_TOOLTIPS: Readonly<Record<string, string>> = {
+  unit: "Verification unit (SCC leader function or module init)",
+  heartbeats: "Deterministic Lean runtime heartbeats (0% variance across runs)",
+  "steps (runs)": "CFG node visits across SinglePass graph runs (e.g. 22 (1×))",
+  graph: "CFG node visits / SinglePass graph runs",
+  "subtype (core, fast%)": "Total subtype queries S <: T, how many entered the recursive core solver (core), and % resolved on the fast path (fast%) — not a pass/fail rate",
+  "subtype (ratio)": "Core solver invocations / total subtype queries (fast-path miss ratio, not a pass/fail rate)",
+  narrow: "Union-narrowing slice operations",
+  prop: "Proposal / settling passes",
+  elab: "Elaboration runs",
+  rows: "Published RowTable rows",
+  bytesIn: "Serialized unit input bytes",
+  mode: "Execution mode (inspected, executed, replayed)",
+};
+
+/** Render an aligned `UnitWork` table emitted by `-dwork` into a real HTML `<table>`. */
+function renderWorkTable(rows: readonly string[]): string {
+  if (rows.length === 0) return "";
+  const splitRow = (line: string): string[] => line.trim().split(/\s{2,}/);
+  const head = splitRow(rows[0] ?? "");
+  const body = rows.slice(1).map(splitRow);
+  const isNumCol = (j: number): boolean => j > 0 && j < head.length - 1;
+  const ths = head
+    .map((h, j) => {
+      const tip = WORK_COL_TOOLTIPS[h];
+      const titleAttr = tip !== undefined ? ` title="${esc(tip)}"` : "";
+      return `<th${isNumCol(j) ? ' class="num"' : ""}${titleAttr}>${esc(h)}</th>`;
+    })
+    .join("");
+  const trs = body
+    .map((cells) => {
+      const total = (cells[0] ?? "") === "TOTAL";
+      const tds = head
+        .map((_, j) => {
+          const val = cells[j] ?? "";
+          return `<td${isNumCol(j) ? ' class="num"' : ""}>${j === 0 ? `<code>${esc(val)}</code>` : esc(val)}</td>`;
+        })
+        .join("");
+      return `<tr${total ? ' class="ins-total"' : ""}>${tds}</tr>`;
+    })
+    .join("");
+  return `<div class="table-wrap"><table class="ins-work-table"><thead><tr>${ths}</tr></thead><tbody>${trs}</tbody></table></div>`;
+}
+
+/** Format a single inspection line inside its current panel context. */
+function formatInspectionLine(line: string, panelKind: string, diffCls: string): string {
+  const t = line.trim();
+  const wrap = (cls: string, inner: string): string => `<div class="${cls}${diffCls ? ` ${diffCls}` : ""}">${inner}</div>`;
+  if (!t) return "";
+  if (t === "…" || t === "...") return wrap("ins-elide", "⋯ unchanged nodes elided ⋯");
+
+  // 1. Top verdict banner: `✓ verified  file.ts (2 units, 5.55M heartbeats, 460 ms CPU)`
+  const banner = /^([✓✗])\s+(verified|unverified|unsupported|exhausted|error)\s+(\S+)(?:\s+\(([^)]+)\))?(.*)$/.exec(t);
+  if (banner && banner[1] !== undefined && banner[2] !== undefined && banner[3] !== undefined) {
+    const ok = banner[2] === "verified";
+    const stats = (banner[4] ?? "")
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean)
+      .map((s) => `<span class="ins-metric">${esc(s)}</span>`)
+      .join("");
+    const tail = (banner[5] ?? "").trim();
+    return wrap(
+      `ins-banner ${ok ? "ok" : "fail"}`,
+      `<span class="pill ${ok ? "ok" : "neg"}">${esc(banner[1])} ${esc(banner[2])}</span>` +
+        `<code class="ins-file">${esc(banner[3])}</code>` +
+        (stats ? `<span class="ins-metrics">${stats}</span>` : "") +
+        (tail ? `<span class="ins-tail">${esc(tail)}</span>` : ""),
+    );
+  }
+
+  // 2. Unit summary row: `✓ moveTo@569  [verified]  certified ...  ensures: ...  depends: ...`
+  const unitRow = /^([✓✗])\s+(\S+)\s+\[(verified|unverified|exhausted|error|refused)\](.*)$/.exec(t);
+  if (unitRow && unitRow[1] !== undefined && unitRow[2] !== undefined && unitRow[3] !== undefined) {
+    const ok = unitRow[3] === "verified";
+    let rest = (unitRow[4] ?? "").trim();
+    let depsHtml = "";
+    const depIdx = rest.indexOf("  depends:");
+    if (depIdx >= 0) {
+      const deps = rest
+        .slice(depIdx + "  depends:".length)
+        .trim()
+        .split(/,\s*/)
+        .filter(Boolean);
+      depsHtml = `<span class="ins-meta-tag">depends:</span> ${deps.map((d) => `<span class="unit">${esc(d)}</span>`).join(" ")}`;
+      rest = rest.slice(0, depIdx).trim();
+    }
+    let ensHtml = "";
+    const ensIdx = rest.indexOf("  ensures:");
+    if (ensIdx >= 0) {
+      const ens = rest.slice(ensIdx + "  ensures:".length).trim();
+      ensHtml = `<span class="ins-meta-tag">ensures:</span> <code class="ins-ens">${esc(ens)}</code>`;
+      rest = rest.slice(0, ensIdx).trim();
+    }
+    let certHtml = "";
+    const certM = /^(certified|sameFile|stated|ordinary)\b(.*)$/.exec(rest);
+    if (certM && certM[1] !== undefined) {
+      const cCls = certM[1] === "certified" ? "ok" : "gap";
+      certHtml = `<span class="ins-chip ${cCls}">${esc(certM[1])}</span>`;
+      rest = (certM[2] ?? "").trim();
+    }
+    return wrap(
+      "ins-unit",
+      `<span class="ins-mark ${ok ? "ok" : "fail"}">${esc(unitRow[1])}</span>` +
+        `<span class="unit">${esc(unitRow[2])}</span>` +
+        `<span class="verdict ${ok ? "ok" : "principled"}">[${esc(unitRow[3])}]</span>` +
+        certHtml +
+        (rest ? `<span class="ins-eff-text">${highlightCalculusTerm(rest)}</span>` : "") +
+        (ensHtml ? `<span class="ins-inline-meta">${ensHtml}</span>` : "") +
+        (depsHtml ? `<span class="ins-inline-meta">${depsHtml}</span>` : ""),
+    );
+  }
+
+  // 3. Unit summary work / reason sublines
+  if (t.startsWith("work:")) {
+    return wrap("ins-sub ins-work-line", `<span class="ins-k">work</span><span class="ins-v">${esc(t.slice(5).trim())}</span>`);
+  }
+  if (t.startsWith("reason:")) {
+    return wrap("ins-sub ins-reason", `<span class="ins-k">reason</span><span class="ins-v">${esc(t.slice(7).trim())}</span>`);
+  }
+
+  // 4. Refusal stop line: `✗ STOPPED AT n4: reason`
+  const stopLine = /^✗\s+STOPPED AT\s+(n\d+):\s*(.*)$/.exec(t);
+  if (stopLine && stopLine[1] !== undefined) {
+    return wrap(
+      "ins-stop",
+      `<span class="ins-stop-badge">✗ STOPPED AT ${esc(stopLine[1])}</span> <span class="ins-stop-why">${esc(stopLine[2] ?? "")}</span>`,
+    );
+  }
+
+  // 5. Legend line
+  if (t.startsWith("legend:")) {
+    return wrap("ins-legend", inline(t));
+  }
+
+  // 6. Function signature header: `function kindOf@362  (...) => ...`
+  const fnHead = /^function\s+(\S+)\s+(.*)$/.exec(t);
+  if (fnHead && fnHead[1] !== undefined) {
+    return wrap(
+      "ins-fn-head",
+      `<span class="ins-k">function</span> <span class="unit">${esc(fnHead[1])}</span> ` +
+        `<code class="ins-sig">${highlight(fnHead[2] ?? "")}</code>`,
+    );
+  }
+
+  // 7. Function / unit metadata lines: `effect:`, `requires:`, `ensures:`, `guard:`
+  const fnMeta = /^(effect|requires|ensures|guard):\s+(.*)$/.exec(t);
+  if (fnMeta && fnMeta[1] !== undefined) {
+    return wrap(
+      "ins-fn-meta",
+      `<span class="ins-k">${esc(fnMeta[1])}</span><span class="ins-v">${highlightCalculusTerm(fnMeta[2] ?? "")}</span>`,
+    );
+  }
+
+  // 8. Graph / unit sub-headers: `body kindOf  (entry n15, 16 nodes; visited 16/16)`, `closure #0 ...`, `unit pairAt@740  [verified]`
+  const graphHead = /^(body\s+\S+|closure\s+#\d+\s+\([^)]+\))\s+\(([^)]+)\)$/.exec(t);
+  if (graphHead && graphHead[1] !== undefined && graphHead[2] !== undefined) {
+    const info = graphHead[2];
+    const hasStop = info.includes("STOPPED");
+    return wrap(
+      "ins-graph-head",
+      `<span class="ins-graph-name">${esc(graphHead[1])}</span> ` +
+        `<span class="ins-chip ${hasStop ? "neg" : "neutral"}">${esc(info)}</span>`,
+    );
+  }
+  const effUnitHead = /^unit\s+(\S+)\s+\[(verified|refused)\]$/.exec(t);
+  if (effUnitHead && effUnitHead[1] !== undefined && effUnitHead[2] !== undefined) {
+    const ok = effUnitHead[2] === "verified";
+    return wrap(
+      "ins-graph-head",
+      `<span class="ins-k">unit</span> <span class="unit">${esc(effUnitHead[1])}</span> ` +
+        `<span class="pill ${ok ? "ok" : "neg"}">${esc(effUnitHead[2])}</span>`,
+    );
+  }
+
+  // 9. Published interface & callee assumptions (`-deffects`)
+  const pubFn = /^pub fn\s+(\S+)\s+\[([^\]]+)\]:\s*(.*)$/.exec(t);
+  if (pubFn && pubFn[1] !== undefined && pubFn[2] !== undefined) {
+    const cert = pubFn[2].startsWith("certified");
+    return wrap(
+      "ins-eff-row",
+      `<span class="ins-k">pub fn</span> <code>${esc(pubFn[1])}</code> ` +
+        `<span class="ins-chip ${cert ? "ok" : "gap"}">${esc(pubFn[2])}</span> ` +
+        `<span class="ins-eff-text">${highlightCalculusTerm(pubFn[3] ?? "")}</span>`,
+    );
+  }
+  const pubBind = /^pub binding\s+(\S+)\s+\[([^\]]+)\]$/.exec(t);
+  if (pubBind && pubBind[1] !== undefined && pubBind[2] !== undefined) {
+    return wrap(
+      "ins-eff-row",
+      `<span class="ins-k">pub binding</span> <code>${esc(pubBind[1])}</code> <span class="ins-chip neutral">${esc(pubBind[2])}</span>`,
+    );
+  }
+  if (t === "callee assumptions:" || t === "published interface: (none)") {
+    return wrap("ins-subhead", esc(t));
+  }
+  const calleeRow = /^•\s+(\S+)(?:\s+\(([^)]+)\))?\s+\[([^\]]+)\]:\s*(.*)$/.exec(t);
+  if (calleeRow && calleeRow[1] !== undefined && calleeRow[3] !== undefined) {
+    const cert = calleeRow[3].startsWith("certified");
+    return wrap(
+      "ins-callee",
+      `<span class="ins-bullet">•</span> <code>${esc(calleeRow[1])}</code>` +
+        (calleeRow[2] !== undefined ? ` <span class="unit">${esc(calleeRow[2])}</span>` : "") +
+        ` <span class="ins-chip ${cert ? "ok" : "run"}">${esc(calleeRow[3])}</span> ` +
+        `<span class="ins-eff-text">${highlightCalculusTerm(calleeRow[4] ?? "")}</span>`,
+    );
+  }
+
+  // 10. Lowered core calculus node (`-dcalculus` / `-dfacts`)
+  const calcNode = /^([▸✗·])?\s*(n\d+)\s+(.*?)\s{3}\[((?:[^[\]]|\[[^[\]]*\])+)\](.*)$/.exec(t);
+  if (calcNode && calcNode[2] !== undefined && calcNode[3] !== undefined && calcNode[4] !== undefined) {
+    const marker = calcNode[1] ?? "";
+    const nid = calcNode[2];
+    const termPart = calcNode[3];
+    const cont = calcNode[4];
+    let tail = (calcNode[5] ?? "").trim();
+
+    // Split optional trailing `[L8: source snippet]` (allowing brackets inside snippet like `xs[i]`)
+    let locHtml = "";
+    const locM = /^(.*?)\s*\[(L\d+:\s*(?:[^[\]]|\[[^[\]]*\])+)\]$/.exec(tail);
+    if (locM && locM[2] !== undefined) {
+      tail = (locM[1] ?? "").trim();
+      const colon = locM[2].indexOf(":");
+      const ln = locM[2].slice(0, colon);
+      const snip = locM[2].slice(colon + 1).trim();
+      locHtml = `<span class="ins-loc"><span class="ins-line">${esc(ln)}</span> <code>${highlight(snip)}</code></span>`;
+    }
+    // Split optional `(role)`
+    let roleHtml = "";
+    const roleM = /^(.*?)\s*\(([a-z-]+)\)$/.exec(tail);
+    if (roleM && roleM[2] !== undefined) {
+      tail = (roleM[1] ?? "").trim();
+      roleHtml = `<span class="ins-role">${esc(roleM[2])}</span>`;
+    }
+    // Split optional `throws → nH`
+    const throwHtml = tail ? `<span class="ins-chip neg">${esc(tail)}</span>` : "";
+
+    // Split optional `: ResultType` from `termPart` (avoid splitting `:` inside `? a : b` or `{ k: v }`)
+    let termHtml = highlightCalculusTerm(termPart);
+    const tySep = termPart.indexOf(" : ");
+    if (tySep > 0 && !termPart.slice(0, tySep).includes("?")) {
+      const expr = termPart.slice(0, tySep);
+      const ty = termPart.slice(tySep + 3);
+      termHtml = `${highlightCalculusTerm(expr)} <span class="ins-ty-colon">:</span> <span class="ins-ty">${highlight(ty)}</span>`;
+    }
+
+    const nodeCls = marker === "✗" ? "ins-node stopped" : marker === "▸" ? "ins-node entry" : marker === "·" ? "ins-node unvisited" : "ins-node";
+    return wrap(
+      nodeCls,
+      `<span class="ins-nmark">${esc(marker || " ")}</span>` +
+        `<span class="ins-nid">${esc(nid)}</span>` +
+        `<span class="ins-term">${termHtml}</span>` +
+        `<span class="ins-cont">${esc(cont)}</span>` +
+        throwHtml +
+        roleHtml +
+        locHtml,
+    );
+  }
+
+  // 11. Lowering CFG node (`-dlowering`): `▸ n0  branch  yes → n1, no → n2  [L8: ...]`
+  if (panelKind === "lowering") {
+    const lowHead = /^([^(]+?)\s+\((entry n\d+,\s*\d+\s*nodes)\)(?:\s+cells:\s*(.*))?$/.exec(t);
+    if (lowHead && lowHead[1] !== undefined && lowHead[2] !== undefined) {
+      return wrap(
+        "ins-graph-head",
+        `<code class="ins-sig">${highlight(lowHead[1].trim())}</code> <span class="ins-chip neutral">${esc(lowHead[2])}</span>` +
+          (lowHead[3] !== undefined ? ` <span class="ins-chip run">cells: ${esc(lowHead[3])}</span>` : ""),
+      );
+    }
+    const lowNode = /^([▸ ])?\s*(n\d+)\s+([A-Za-z]+)\s+(.*)$/.exec(t);
+    if (lowNode && lowNode[2] !== undefined && lowNode[3] !== undefined && lowNode[4] !== undefined) {
+      let rest = lowNode[4].trim();
+      let locHtml = "";
+      const locM = /^(.*?)\s+\[(L\d+:\s*(?:[^[\]]|\[[^[\]]*\])+)\]$/.exec(rest);
+      if (locM && locM[2] !== undefined) {
+        rest = (locM[1] ?? "").trim();
+        const colon = locM[2].indexOf(":");
+        locHtml = `<span class="ins-loc"><span class="ins-line">${esc(locM[2].slice(0, colon))}</span> <code>${highlight(locM[2].slice(colon + 1).trim())}</code></span>`;
+      }
+      const isEntry = lowNode[1] === "▸";
+      return wrap(
+        isEntry ? "ins-node entry" : "ins-node",
+        `<span class="ins-nmark">${isEntry ? "▸" : " "}</span>` +
+          `<span class="ins-nid">${esc(lowNode[2])}</span>` +
+          `<span class="ins-chip run">${esc(lowNode[3])}</span>` +
+          `<span class="ins-cont">${esc(rest)}</span>` +
+          locHtml,
+      );
+    }
+    // Operand evaluation plan line
+    const indent = /^ */.exec(line)?.[0].length ?? 0;
+    const pad = Math.max(0, Math.min(8, Math.floor((indent - 6) / 2)));
+    return wrap(`ins-plan pad-${pad}`, highlightCalculusTerm(t));
+  }
+
+  // 12. Node sub-details: slots / reads / names / assert / facts / + / - / ⇒ / edge
+  const detailMeta = /^(slots|reads|names|assert):\s+(.*)$/.exec(t);
+  if (detailMeta && detailMeta[1] !== undefined && detailMeta[2] !== undefined) {
+    const k = detailMeta[1];
+    return wrap(
+      `ins-detail ins-detail-${k}`,
+      `<span class="ins-k">${esc(k)}</span><span class="ins-v">${highlightCalculusTerm(detailMeta[2])}</span>`,
+    );
+  }
+  if (t.startsWith("⇒ ")) {
+    return wrap("ins-impl", `<span class="ins-impl-arrow">⇒</span> <span>${highlightCalculusTerm(t.slice(2))}</span>`);
+  }
+  const factsHead = /^facts:\s+(\d+\s+active)\s+\((\+\d+)\s+(-\d+)\)$/.exec(t);
+  if (factsHead && factsHead[1] !== undefined && factsHead[2] !== undefined && factsHead[3] !== undefined) {
+    return wrap(
+      "ins-facts-head",
+      `<span class="ins-k">facts</span> <span>${esc(factsHead[1])}</span> ` +
+        `<span class="ins-fcount add">${esc(factsHead[2])}</span> <span class="ins-fcount drop">${esc(factsHead[3])}</span>`,
+    );
+  }
+  const factLine = /^([+-])\s+(?:\[([a-z]+)\]\s+)?(.*)$/.exec(t);
+  if (factLine && factLine[1] !== undefined && factLine[3] !== undefined) {
+    const add = factLine[1] === "+";
+    const kindChip = factLine[2] !== undefined ? `<span class="ins-fkind">${esc(factLine[2])}</span> ` : "";
+    return wrap(
+      `ins-fact ${add ? "add" : "drop"}`,
+      `<span class="ins-fsign">${esc(factLine[1])}</span> ${kindChip}<span>${highlightCalculusTerm(factLine[3])}</span>`,
+    );
+  }
+  const edgeLine = /^edge\s+→\s+(\S+)\s+(.*)$/.exec(t);
+  if (edgeLine && edgeLine[1] !== undefined && edgeLine[2] !== undefined) {
+    const pruned = edgeLine[2].includes("pruned");
+    return wrap(
+      `ins-edge${pruned ? " pruned" : ""}`,
+      `<span class="ins-k">edge</span> <span class="ins-cont">→ ${esc(edgeLine[1])}</span> ` +
+        (pruned ? `<span class="ins-chip gap">${esc(edgeLine[2])}</span>` : `<span>${highlightCalculusTerm(edgeLine[2])}</span>`),
+    );
+  }
+  if (t === "(not visited)") {
+    return wrap("ins-detail ins-unvis-note", "(not visited)");
+  }
+  if (panelKind === "contracts") {
+    return wrap("ins-contract-line", esc(line));
+  }
+  return wrap("ins-raw", highlightCalculusTerm(t));
+}
+
+/** Render a complete CLI inspection excerpt (`--explain`, `-dlowering`, `-dcalculus`,
+ * `-dfacts`, `-deffects`, `-dwork`, `-dcontracts`) as structured HTML panels. */
+export function renderInspection(lines: readonly string[], mark: "add" | "del" | "" = "", other: readonly string[] = []): string {
+  const otherTrimmed = new Set(other.map((l) => l.trim()).filter(Boolean));
+  const diffFor = (line: string): string => {
+    const t = line.trim();
+    if (!mark || !t || t.startsWith("── ") || t.startsWith("legend:") || t === "…" || t === "...") return "";
+    return otherTrimmed.has(t) ? "" : mark === "add" ? "ins-diff-add" : "ins-diff-del";
+  };
+
+  type Panel = { title: string | null; kind: string; lines: string[] };
+  const panels: Panel[] = [];
+  let cur: Panel = { title: null, kind: "summary", lines: [] };
+  panels.push(cur);
+
+  for (const line of lines) {
+    const sec = /^──\s+(.*?)\s+──$/.exec(line.trim());
+    if (sec && sec[1] !== undefined) {
+      const title = sec[1];
+      const kind = title.startsWith("lowering")
+        ? "lowering"
+        : title.startsWith("deterministic work")
+          ? "work"
+          : title.startsWith("effects")
+            ? "effects"
+            : title.startsWith("external contracts")
+              ? "contracts"
+              : "calculus";
+      cur = { title, kind, lines: [] };
+      panels.push(cur);
+    } else {
+      cur.lines.push(line);
+    }
+  }
+
+  const renderedPanels = panels
+    .filter((p) => p.title !== null || p.lines.some((l) => l.trim() !== ""))
+    .map((p) => {
+      const headHtml = p.title !== null ? `<div class="ins-panel-head">${inline(p.title)}</div>` : "";
+      if (p.kind === "work") {
+        const prefix: string[] = [];
+        const tableRows: string[] = [];
+        let inTable = false;
+        for (const l of p.lines) {
+          const t = l.trim();
+          if (!t) continue;
+          if (!inTable && /^unit\s{2,}heartbeats\b/.test(t)) {
+            inTable = true;
+            tableRows.push(l);
+          } else if (inTable) {
+            tableRows.push(l);
+          } else {
+            prefix.push(formatInspectionLine(l, p.kind, diffFor(l)));
+          }
+        }
+        return `<div class="ins-panel work">${headHtml}${prefix.join("")}${renderWorkTable(tableRows)}</div>`;
+      }
+      const bodyHtml = p.lines.map((l) => formatInspectionLine(l, p.kind, diffFor(l))).filter(Boolean).join("");
+      return `<div class="ins-panel ${p.kind}">${headHtml}${bodyHtml}</div>`;
+    });
+
+  return `<div class="inspection">${renderedPanels.join("")}</div>`;
+}
+
+/** Resolve an optional pipeline case named in an `Inspection (...)` heading. */
+function inspectionExample(target: string, examples: Map<string, Example>): { name: string; example: Example } | null {
+  const token = target.trim().split(/\s+/)[0] ?? "";
+  const cleaned = token
+    .replace(/^pipeline\/examples\//, "")
+    .replace(/#.*$/, "")
+    .replace(/\.ts$/, "");
+  const ex = examples.get(cleaned);
+  return ex !== undefined ? { name: cleaned, example: ex } : null;
+}
+
 function section(s: Section, examples: Map<string, Example> = new Map()): string {
   const { kind, action, target } = changeHead(s.name);
   const lines = dedent(s.block);
@@ -528,14 +1090,27 @@ function section(s: Section, examples: Map<string, Example> = new Map()): string
   if (!lines.length) return head + text;
   if (kind === "Effect") return head + text + effects(lines, examples);
   const split = versions(lines);
+  const isInspection = INSPECTION_KINDS.has(kind);
+  const srcToggle = isInspection
+    ? (() => {
+        const hit = inspectionExample(target, examples);
+        return hit !== null
+          ? `<details class="ins-src"><summary>Source: <code>pipeline/examples/${esc(hit.name)}.ts</code></summary>${program(hit.example)}</details>`
+          : "";
+      })()
+    : "";
   const draw = (body: string[], mark: "add" | "del" | "" = "", other: string[] = []): string =>
-    kind === "Lowering" ? lowering(body) : kind === "Proposal" ? proposal(body) : kind === "Check" ? check(body)
+    isInspection ? renderInspection(body, mark, other)
+    : kind === "Lowering" ? lowering(body) : kind === "Proposal" ? proposal(body) : kind === "Check" ? check(body)
     : kind === "Control" ? control(body, target) : MATH_KINDS.has(kind) ? rules(body, kind) : CODE_KINDS.has(kind) ? codeBlock(body, mark, other)
     : PLAIN_KINDS.has(kind) ? `<pre class="code">${body.map(l => `<span class="ln">${esc(l) || " "}</span>`).join("")}</pre>`
     : `<div class="prose">${body.join("\n").split(/\n\s*\n/).map(p => `<p>${inline(p.replace(/\s+/g, " ").trim())}</p>`).join("")}</div>`;
-  if (!split) return head + text + draw(lines);
+  if (!split) return head + text + srcToggle + draw(lines);
   const b = split.before, a = split.after;
-  return head + text + `<div class="versions">` +
+  const delta = isInspection && b.length && a.length ? renderInspectionDelta(b, a) : "";
+  const maxLen = Math.max(0, ...b.map((l) => l.length), ...a.map((l) => l.length));
+  const versionsCls = isInspection && maxLen > 72 ? "versions stacked" : "versions";
+  return head + text + srcToggle + delta + `<div class="${versionsCls}">` +
     (b.length ? `<figure><figcaption>Before</figcaption>${draw(b, "del", a)}</figure>` : "") +
     (a.length ? `<figure><figcaption>After</figcaption>${draw(a, "add", b)}</figure>` : "") + `</div>`;
 }
@@ -698,6 +1273,93 @@ var { font-style:italic } .m-op { color:${SYNTAX.op}; font-style:normal } .m-con
 .unit { font:12px/1 var(--mono); border:1px solid var(--rule); border-radius:4px; padding:3px 6px }
 .verdict { font-weight:600 } .verdict.ok { color:var(--ok) } .verdict.principled { color:var(--principled) } .verdict.gap { color:var(--gap) }
 ul.effect .pipeline { color:var(--muted) } ul.effect .now.unsound { color:${SYNTAX.unsound}; font-weight:600 }
+.pill.neg { color:var(--neg); background:var(--neg-bg) }
+.versions.stacked { grid-template-columns:minmax(0,1fr) }
+.ins-src { margin:0 0 8px } .ins-src summary { font:500 12.5px/1.4 var(--body); color:var(--muted) }
+.ins-delta { display:flex; flex-wrap:wrap; gap:6px; margin:0 0 8px }
+.ins-delta-chip { display:inline-flex; align-items:baseline; gap:5px; font:500 12px/1.3 var(--mono); padding:4px 8px; border-radius:6px; border:1px solid var(--rule); background:var(--surface) }
+.ins-delta-chip.ok { color:var(--ok); background:var(--ok-bg); border-color:transparent }
+.ins-delta-chip.neg { color:var(--neg); background:var(--neg-bg); border-color:transparent }
+.ins-delta-chip.neutral { color:var(--neutral); background:var(--neutral-bg); border-color:transparent }
+.ins-delta-chip .ins-delta-label { font:600 10px/1 var(--body); letter-spacing:.06em; text-transform:uppercase; opacity:.8 }
+.ins-delta-chip .arrow { font-weight:700 }
+.inspection { display:flex; flex-direction:column; gap:8px; border:1px solid var(--rule); border-radius:8px; background:var(--code-bg); padding:10px 12px; font:12.5px/1.5 var(--mono); overflow-x:auto }
+.ins-panel { display:flex; flex-direction:column; gap:3px }
+.ins-panel + .ins-panel { padding-top:8px; border-top:1px solid var(--rule) }
+.ins-panel.contracts { border-left:3px solid var(--trust); padding-left:10px }
+.ins-panel-head { font:600 11px/1.2 var(--body); letter-spacing:.07em; text-transform:uppercase; color:var(--accent); margin:0 0 4px }
+.ins-banner { display:flex; flex-wrap:wrap; align-items:center; gap:6px 10px; padding:6px 8px; border-radius:6px; background:var(--surface); border:1px solid var(--rule) }
+.ins-banner.ok { border-left:3px solid var(--ok) } .ins-banner.fail { border-left:3px solid var(--neg) }
+.ins-file { background:none; padding:0; font-weight:600 }
+.ins-metrics { display:inline-flex; flex-wrap:wrap; gap:5px; margin-left:auto }
+.ins-metric { font:500 11.5px/1.2 var(--mono); color:var(--muted); background:var(--code-bg); border:1px solid var(--rule); border-radius:4px; padding:2px 6px; font-variant-numeric:tabular-nums }
+.ins-unit { display:flex; flex-wrap:wrap; align-items:baseline; gap:5px 8px; padding:4px 6px; border-radius:5px; background:var(--surface) }
+.ins-mark.ok { color:var(--ok); font-weight:700 } .ins-mark.fail { color:var(--neg); font-weight:700 }
+.ins-chip { font:600 10.5px/1.2 var(--body); letter-spacing:.03em; padding:2px 6px; border-radius:4px; white-space:nowrap }
+.ins-chip.ok { color:var(--ok); background:var(--ok-bg) } .ins-chip.neg { color:var(--neg); background:var(--neg-bg) }
+.ins-chip.gap { color:var(--gap); background:var(--gap-bg) } .ins-chip.neutral { color:var(--neutral); background:var(--neutral-bg) }
+.ins-chip.run { color:var(--run); background:var(--run-bg) }
+.ins-eff-text { color:var(--ink) }
+.ins-inline-meta { display:inline-flex; flex-wrap:wrap; align-items:baseline; gap:4px; font-size:12px }
+.ins-meta-tag { font:600 10.5px/1 var(--body); letter-spacing:.04em; text-transform:uppercase; color:var(--muted) }
+.ins-ens { font-size:11.5px }
+.ins-sub { display:flex; gap:8px; align-items:baseline; padding:2px 6px 2px 24px; font-size:12px }
+.ins-work-line .ins-v { color:var(--muted); font-variant-numeric:tabular-nums }
+.ins-reason { color:var(--neg); background:var(--neg-bg); border-radius:4px; padding:4px 8px 4px 24px }
+.ins-k { font:600 10.5px/1.3 var(--body); letter-spacing:.05em; text-transform:uppercase; color:var(--muted); min-width:5.2em; flex-shrink:0 }
+.ins-legend { font:12px/1.4 var(--body); color:var(--muted); padding:2px 0 4px }
+.ins-fn-head { display:flex; flex-wrap:wrap; align-items:baseline; gap:6px 8px; padding:5px 8px; border-radius:6px; background:var(--surface); border:1px solid var(--rule); margin-top:4px }
+.ins-sig { background:none; padding:0; font-size:12px; overflow-wrap:anywhere }
+.ins-fn-meta { display:flex; gap:8px; align-items:baseline; padding:1px 8px; font-size:12px }
+.ins-graph-head { display:flex; flex-wrap:wrap; align-items:center; gap:6px 8px; padding:6px 4px 2px; font-weight:600; color:var(--ink) }
+.ins-graph-name { font:600 13px/1.3 var(--body) }
+.ins-subhead { font:600 11px/1.3 var(--body); letter-spacing:.05em; text-transform:uppercase; color:var(--muted); padding:4px 4px 1px }
+.ins-eff-row, .ins-callee { display:flex; flex-wrap:wrap; align-items:baseline; gap:5px 8px; padding:4px 8px; border-radius:5px; background:var(--surface) }
+.ins-callee { margin-left:12px; border-left:2px solid var(--run) }
+.ins-bullet { color:var(--run); font-weight:700 }
+.ins-node { display:flex; flex-wrap:wrap; align-items:baseline; gap:4px 8px; padding:4px 8px; border-radius:5px; background:var(--surface); border-left:2px solid var(--rule); margin-top:3px }
+.ins-node.entry { border-left:3px solid var(--accent) }
+.ins-node.stopped { border-left:3px solid var(--neg); background:var(--neg-bg) }
+.ins-node.unvisited { opacity:.6 }
+.ins-nmark { width:1em; text-align:center; font-weight:700; color:var(--accent) }
+.ins-node.stopped .ins-nmark { color:var(--neg) }
+.ins-nid { font-weight:700; color:var(--neutral); min-width:2.6em }
+.ins-term { color:var(--ink); overflow-wrap:anywhere }
+.ins-slot { color:var(--neutral); font-weight:600 }
+.ins-ty-colon { color:var(--muted) } .ins-ty { color:${SYNTAX.t} }
+.ins-cont { font-size:11.5px; color:var(--run); background:var(--run-bg); padding:1px 6px; border-radius:4px }
+.ins-role { font:500 10.5px/1.2 var(--body); color:var(--muted); background:var(--code-bg); padding:1px 5px; border-radius:4px }
+.ins-loc { display:inline-flex; align-items:baseline; gap:4px; margin-left:auto; font-size:11.5px; background:var(--code-bg); border:1px solid var(--rule); border-radius:4px; padding:1px 6px }
+.ins-loc code { background:none; padding:0; font-size:11.5px }
+.ins-line { font-weight:700; color:var(--accent) }
+.ins-detail { display:flex; gap:8px; align-items:baseline; padding:1px 8px 1px 28px; font-size:11.5px; color:var(--muted) }
+.ins-detail-assert { color:var(--ink); border-left:2px solid var(--accent); margin-left:24px; padding-left:8px }
+.ins-impl { display:flex; gap:6px; align-items:baseline; margin-left:24px; padding:2px 8px; border-radius:4px; background:var(--math-bg); border-left:2px solid var(--accent); font-size:12px }
+.ins-impl-arrow { color:var(--accent); font-weight:700 }
+.ins-facts-head { display:flex; gap:6px; align-items:baseline; padding:2px 8px 0 28px; font-size:11.5px; color:var(--muted) }
+.ins-fcount { font-weight:600; padding:0 4px; border-radius:3px }
+.ins-fcount.add { color:var(--ok); background:var(--ok-bg) } .ins-fcount.drop { color:var(--neg); background:var(--neg-bg) }
+.ins-fact { display:flex; gap:6px; align-items:baseline; margin-left:36px; padding:1px 7px; border-radius:4px; font-size:12px }
+.ins-fact.add { background:var(--ok-bg); color:var(--ink) } .ins-fact.add .ins-fsign { color:var(--ok); font-weight:700 }
+.ins-fact.drop { background:var(--neg-bg); color:var(--ink) } .ins-fact.drop .ins-fsign { color:var(--neg); font-weight:700 }
+.ins-fkind { font:600 10px/1.2 var(--body); text-transform:uppercase; letter-spacing:.04em; color:var(--muted); background:var(--surface); border:1px solid var(--rule); padding:0 4px; border-radius:3px }
+.ins-edge { display:flex; flex-wrap:wrap; gap:6px; align-items:baseline; padding:2px 8px 2px 28px; font-size:11.5px }
+.ins-stop { display:flex; flex-wrap:wrap; gap:8px; align-items:baseline; margin:3px 0 3px 24px; padding:5px 10px; border-radius:5px; background:var(--neg-bg); border-left:3px solid var(--neg); color:var(--neg); font-weight:600 }
+.ins-stop-why { font-weight:400; color:var(--ink) }
+.ins-elide { text-align:center; color:var(--muted); font:italic 12px/1.4 var(--body); padding:4px 0 }
+.ins-plan { padding:1px 8px 1px 32px; font-size:12px; color:var(--ink) }
+.ins-plan.pad-1 { padding-left:44px } .ins-plan.pad-2 { padding-left:56px } .ins-plan.pad-3 { padding-left:68px }
+.ins-plan.pad-4 { padding-left:80px } .ins-plan.pad-5 { padding-left:92px } .ins-plan.pad-6 { padding-left:104px }
+.ins-contract-line { white-space:pre-wrap; font-size:12px; color:var(--ink) }
+.ins-raw { padding:1px 8px; font-size:12px; color:var(--muted) }
+.ins-work-table { font:11.5px/1.35 var(--mono) } .ins-work-table th, .ins-work-table td { padding:5px 6px; white-space:nowrap }
+.ins-work-table th { font-size:10px } .ins-work-table th[title] { cursor:help; text-decoration:underline dotted; text-underline-offset:3px }
+.ins-work-table th.num, .ins-work-table td.num { text-align:right }
+.ins-work-table tr.ins-total td { font-weight:700; border-top:1.5px solid var(--ink); border-bottom:0 }
+.ins-diff-add { box-shadow:inset 3px 0 0 var(--ok) } .ins-diff-del { box-shadow:inset 3px 0 0 var(--neg) }
+.ins-unit.ins-diff-add, .ins-unit.ins-diff-del, .ins-graph-head.ins-diff-add, .ins-graph-head.ins-diff-del { padding-left:10px }
+.ins-facts-head.ins-diff-add, .ins-facts-head.ins-diff-del { padding-left:12px; margin-left:20px }
+.ins-banner.ins-diff-add, .ins-banner.ins-diff-del, .ins-node.stopped.ins-diff-del, .ins-stop.ins-diff-del, .ins-fact.ins-diff-add, .ins-fact.ins-diff-del { box-shadow:none }
 a { color:var(--accent) } :focus-visible { outline:2px solid var(--accent); outline-offset:2px }
 @media (max-width:520px) { dl.facts { grid-template-columns:minmax(0,1fr) } .card > header { flex-direction:column } }`;
 

@@ -164,7 +164,6 @@ held in a slot. -/
 @[nospecialize] partial def executionRebound (scope : List (ScopeBinding Tree)) :
     SourceExecution.Plan → List String
   | .atom _ operation => ((rebound scope operation).bind (scope[·]?)).toList.map (·.source.name)
-  | .observe _ evaluate => executionRebound scope evaluate
   | .sequence _ _ evaluate next => executionRebound scope evaluate ++ executionRebound scope next
   | .choose _ _ _ _ evaluate yes no =>
     executionRebound scope evaluate ++ executionRebound scope yes ++ executionRebound scope no
@@ -241,20 +240,18 @@ held in a slot. -/
     (scope : List (ScopeBinding Tree)) (Γ : List (Ty Tree))
     (plan : SourceExecution.Plan) : Compiler (Ty Tree) := do
   match plan with
-  | .observe source evaluate => executionClaim fc source (executionPlanType fc scope Γ evaluate)
   | .atom _ operation => executionOperationType fc scope Γ operation
   | .sequence _ binding evaluate next =>
     let A ← executionPlanType fc scope Γ evaluate
     let scope := { source := ⟨binding.name, some binding.source⟩, fixed := some A : ScopeBinding Tree } :: scope
     withExecutionType binding.name A (executionPlanType fc scope (A::Γ) next)
-  | .choose source _ _ binding evaluate yes no =>
-    executionClaim fc source (do
-      let A ← executionPlanType fc scope Γ evaluate
-      let scope := { source := ⟨binding.name, some binding.source⟩, fixed := some A : ScopeBinding Tree } :: scope
-      withExecutionType binding.name A do
-        let Y ← executionPlanType fc scope (A::Γ) yes
-        let N ← executionPlanType fc scope (A::Γ) no
-        pure (Y ++ N).eraseDups)
+  | .choose _ _ _ binding evaluate yes no =>
+    let A ← executionPlanType fc scope Γ evaluate
+    let scope := { source := ⟨binding.name, some binding.source⟩, fixed := some A : ScopeBinding Tree } :: scope
+    withExecutionType binding.name A do
+      let Y ← executionPlanType fc scope (A::Γ) yes
+      let N ← executionPlanType fc scope (A::Γ) no
+      pure (Y ++ N).eraseDups
 
 /-- A key-adding write on an owned object, as its copy: the slot and storage
 of each binding holding the object, the saved receiver's and right side's slots, the one-key allocation in the
@@ -849,9 +846,31 @@ private def knownAnswer (G : PositiveGraphs.NormalGraph Tree) (scope : List (Sco
 
 private partial def executionBranches : SourceExecution.Plan → Bool
   | .atom .. => false
-  | .observe _ evaluate => executionBranches evaluate
   | .sequence _ _ evaluate next => executionBranches evaluate || executionBranches next
   | .choose .. => true
+
+/-- Left-to-right read of `name` inside a prepared expression whose atomic
+    operands (`.var` / `.lit`) were kept inline by `ExpressionPlan`. -/
+private partial def exprEntryRead (name : String) (immutable : Bool) : Fragment.Expr → Option Span × Bool
+  | .var p n => (if n == name then some p else none, true)
+  | .lit .. => (none, true)
+  | .not _ a | .unary _ _ a | .cast _ _ a | .shapeTest _ _ _ a | .read _ _ a =>
+      exprEntryRead name immutable a
+  | .equality _ _ l r | .singletonTest _ _ _ _ l r | .arith _ _ l r
+  | .index _ _ l r | .elemAt _ l r | .inKeys _ l r =>
+      let (found, more) := exprEntryRead name immutable l
+      if found.isSome || !more then (found, false) else exprEntryRead name immutable r
+  | .assign _ _ _ rhs =>
+      let (found, _) := exprEntryRead name immutable rhs
+      (found, false)
+  | .elemWrite _ r k v =>
+      let (f1, m1) := exprEntryRead name immutable r
+      if f1.isSome || !m1 then (f1, false) else
+        let (f2, m2) := exprEntryRead name immutable k
+        if f2.isSome || !m2 then (f2, false) else
+          let (f3, _) := exprEntryRead name immutable v
+          (f3, false)
+  | _ => (none, immutable)
 
 /-- A source read in the unconditional, effect-free prefix of a shared plan.
 Its claim is an entry candidate checked by the incoming branch edge. A value
@@ -862,14 +881,18 @@ assertion does, ends the prefix, but a call of a native intrinsic (a `%`
 name no source declares), whose contract states no promise. -/
 private partial def executionEntryRead (name : String) (immutable : Bool := false) :
     SourceExecution.Plan → Option Span × Bool
-  | .observe _ evaluate => executionEntryRead name immutable evaluate
-  | .atom _ (.evaluate original _ .none) =>
+  | .atom _ (.evaluate original prepared .none) =>
     match original with
     | .var p n => (if n == name then some p else none, true)
     | .lit .. => (none, true)
-    | _ => (none, immutable)
+    | _ =>
+      let (found, more) := exprEntryRead name immutable prepared
+      if found.isSome then (found, false) else (none, immutable && more)
   | .atom _ (.methodRead ..) | .atom _ (.referenceRead ..) | .atom _ (.positionRead ..) => (none, immutable)
   | .atom _ (.evaluate (.call _ (.var _ callee) ..) _ _) => (none, immutable && callee.startsWith "%")
+  | .atom _ (.evaluate _ prepared _) =>
+      let (found, _) := exprEntryRead name immutable prepared
+      (found, false)
   | .sequence _ _ evaluate next =>
     let (found, more) := executionEntryRead name immutable evaluate
     if found.isSome || !more then (found, false) else executionEntryRead name immutable next
@@ -929,7 +952,6 @@ read link references an intermediate temporary allocated while evaluating the
 plan (so dropping that temporary before the result is consumed would sever the
 read-link chain before `Store.drop` / `restateReads` can restate facts on it). -/
 private def planEndsInRead : SourceExecution.Plan → Bool
-  | .observe _ e => planEndsInRead e
   | .sequence _ _ _ next => planEndsInRead next
   | .choose _ _ _ _ _ yes no => planEndsInRead yes || planEndsInRead no
   | .atom _ op => match op with
@@ -1362,7 +1384,7 @@ the one the graph checker computes for the dispatch. -/
   let missing := (testedPaths plan).eraseDups.filter fun p => !scope.any (·.witness == some p)
   if !missing.isEmpty then
     let source := match plan with
-      | .observe p _ | .atom p _ | .sequence p _ _ _ | .choose p _ _ _ _ _ _ => p
+      | .atom p _ | .sequence p _ _ _ | .choose p _ _ _ _ _ _ => p
     let top ← lower (SourceTypes.use .source)
     let witnesses : List (ScopeBinding Tree) := missing.zipIdx.map fun (p,i) =>
       { source := ⟨s!".path:{source.1}:{source.2}:{scope.length}:{i}", some source⟩,
@@ -1374,39 +1396,35 @@ the one the graph checker computes for the dispatch. -/
         (List.replicate (witnesses.length-i-1) [top] ++ Γ) [top]
         "path-witness" (scope := witnesses.drop (i+1) ++ scope)
     return target
-  match plan with
-  | .observe source evaluate =>
-    let observeCont := fun scope' Δ origin => do
-      let some A := Δ.head? | throw "internal execution plan: no observed result"
-      let C ← executionClaim fc source (pure A)
-      let next ← k scope' Δ origin
-      let next ← LoweringAtoms.observeExprCurrent fc scope'.tail Δ.tail source A next
-      emitAt source (.var 0) (.effect next) Δ C "expression-claim" (scope := scope')
-    if let some (arraySpan, _, prepared, steps) := matchArrayLitChain (LoweringAtoms.arrayChunkSize + 1) evaluate then
+  let finishAt (source : Span) := fun scope' Δ origin => do
+    let some A := Δ.head? | throw "internal execution plan: no observed result"
+    let next ← k scope' Δ origin
+    LoweringAtoms.observeExprCurrent fc scope'.tail Δ.tail source A next
+  if let some (arraySpan, _, prepared, steps) := matchArrayLitChain (LoweringAtoms.arrayChunkSize + 1) plan then
+    let G := SourceTypes.graph (← table)
+    let finalB ← exprType fc prepared
+    if let some S := spineOf G finalB then
+      if let [.list ⟨[], [], some E, _, _⟩ []] := PositiveRules.expand G S then
+        return ← compileChunkedArrayPlan
+          (fun sc ctx p cont => executePlanTail recursive fc sc ctx p cont none true)
+          fc scope Γ arraySpan finalB S E steps (finishAt arraySpan)
+  if collapsePure then
+    if let some (allocSpan, original@(.alloc _ ns _), prepared, fieldSteps) := matchAllocChain plan then
       let G := SourceTypes.graph (← table)
       let finalB ← exprType fc prepared
-      if let some S := spineOf G finalB then
-        if let [.list ⟨[], [], some E, _, _⟩ []] := PositiveRules.expand G S then
-          return ← compileChunkedArrayPlan
+      if LoweringAtoms.allocShapeOk G ns finalB && (fc.exprCurrent.lookup original.span).isNone then
+        let marked ← markInlinable fc scope fieldSteps fun s => some s.origExpr
+        if marked.any (·.2) then
+          return ← compileCollapsedAllocPlan
             (fun sc ctx p cont => executePlanTail recursive fc sc ctx p cont none true)
-            fc scope Γ arraySpan finalB S E steps observeCont
-    if collapsePure then
-      if let some (allocSpan, original@(.alloc _ ns _), prepared, fieldSteps) := matchAllocChain evaluate then
-        let G := SourceTypes.graph (← table)
-        let finalB ← exprType fc prepared
-        if LoweringAtoms.allocShapeOk G ns finalB && (fc.exprCurrent.lookup original.span).isNone then
-          let marked ← markInlinable fc scope fieldSteps fun s => some s.origExpr
-          if marked.any (·.2) then
-            return ← compileCollapsedAllocPlan
-              (fun sc ctx p cont => executePlanTail recursive fc sc ctx p cont none true)
-              fc scope Γ allocSpan finalB marked observeCont
-      if let some (arraySpan, original@(.arrayLit _ _ []), _, _) := matchArrayLitChain 1 evaluate then
-        if ← LoweringAtoms.canPlanPure fc scope true original then
-          if let some plan ← LoweringAtoms.pureStructuralPlan? fc scope Γ true original then
-            let A ← executionClaim fc arraySpan (pure plan.type)
-            let after ← observeCont (held ⟨"", some arraySpan⟩ :: scope) (A :: Γ) (Fragment.Expr.var arraySpan "")
-            return ← emitPlanned arraySpan plan (.bind after) Γ A (scope := scope)
-    executePlanTail recursive fc scope Γ evaluate observeCont none false
+            fc scope Γ allocSpan finalB marked (finishAt allocSpan)
+    if let some (arraySpan, original@(.arrayLit _ _ []), _, _) := matchArrayLitChain 1 plan then
+      if ← LoweringAtoms.canPlanPure fc scope true original then
+        if let some purePlan ← LoweringAtoms.pureStructuralPlan? fc scope Γ true original then
+          let A ← executionClaim fc arraySpan (pure purePlan.type)
+          let after ← finishAt arraySpan (held ⟨"", some arraySpan⟩ :: scope) (A :: Γ) (Fragment.Expr.var arraySpan "")
+          return ← emitPlanned arraySpan purePlan (.bind after) Γ A (scope := scope)
+  match plan with
   | .atom source operation =>
     -- A path's read whose receiver was read just before, into the prefix's
     -- witness as well, reads its field from the witness: the two slots hold
@@ -1471,8 +1489,13 @@ the one the graph checker computes for the dispatch. -/
       let after := match witness with | some i => after.set i A | none => after
       -- A rebound slot no longer holds what an alias saved of it, and a
       -- saved value read from it is no longer the slot's.
-      let continued := withExecutionOrigins (if changed || (rebound scope operation).isSome then [] else retained)
-        (k (held ⟨"",some source⟩ :: scope) (A::after) origin)
+      let continued := withExecutionOrigins (if changed || (rebound scope operation).isSome then [] else retained) do
+        let target ← k (held ⟨"",some source⟩ :: scope) (A::after) origin
+        let alreadyObserved ← match operation with
+          | .evaluate _ prepared _ => do pure !(← isPreparedAtom prepared)
+          | _ => pure false
+        if alreadyObserved then pure target
+        else LoweringAtoms.observeExprCurrent fc scope after source A target
       match (rebound scope operation).bind (scope[·]?) with
       | some written =>
         let bindings ← executionBindings

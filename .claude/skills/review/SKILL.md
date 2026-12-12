@@ -29,10 +29,12 @@ description: Commit records and review pages for verification work. Use when com
 6. **The author uses discretion; tools guide.** A semantic diff is written
    with judgement: what to show, what to hide, pseudo-code where it explains
    better than the exact form. Tools extract the exact facts the author starts
-   from (`make lowering FILE=<file.ts> [FN=<function>]`, which runs
-   `node dev/lowering-dump.mts`, prints the program graph the verifier
-   checks); every abstraction in the record must
-   be one those facts support.
+   from (`node pipeline/verify-source.mts <file.ts> --fn <fn> --explain -dcalculus -dfacts -deffects -dwork`,
+   or `-dlowering`, or `make lowering FILE=<file.ts> [FN=<function>]`); every
+   abstraction in the record must be one those facts support, and commits that
+   change verification behaviour, lowering, facts, effects, refusals or work
+   include a focused `Inspection` excerpt so the semantic diff shows the effect
+   by example.
 7. **The record states history; documents do not.** A commit is where "what
    was wrong" and "what changed" belong. The global writing rules (present
    facts, claims as strong as their evidence, numbers labelled by what
@@ -57,7 +59,13 @@ Why:
 Effect:
     <case>   <kind>   <old outcome> → <new outcome>   <reason>
 
-Example (ts):   (only for a program that is no pipeline case)
+Inspection (<case>#<fn> <flags>):   (when behaviour, lowering, facts, effects, refusals or work change)
+  Before:
+    <concise excerpt from `node pipeline/verify-source.mts ... --fn <fn> --explain -d...`>
+  After:
+    <concise excerpt after the change (use `…` to elide unchanged nodes)>
+
+Example (ts):   (only for a program that is no case)
     <the program, at most 10 lines>
 
 Gap:        (optional) what stays unsupported, and what it needs
@@ -186,6 +194,43 @@ Co-Authored-By: <attribution>
   unit named goes in `Validation:`. The case exists at the commit.
   A unit the pass accepts where the pipeline refuses is marked `⚠` after
   the new verdict unless the record's `Soundness:` reviews it.
+- **`Inspection (<case>#<fn> <flags>):` shows the change's effect on a
+  concrete program using the CLI inspection output.** Whenever a commit
+  changes verification outcomes, lowering, core calculus, facts or
+  implications, effects/frames, refusals or deterministic `UnitWork`, run
+  `node pipeline/verify-source.mts <file.ts> --fn <fn> --explain` with the
+  flags that show the change (`-dlowering`, `-dcalculus`, `-dfacts`,
+  `-deffects`, `-dwork`) and include a focused excerpt (typically 10–35 lines,
+  using `…` on its own line to elide unchanged middle nodes). Use `Before:`
+  and `After:` when comparing a change; use a single block when illustrating
+  a newly added case or construct. Name the pipeline case in parentheses
+  (`<case>#<fn> -dcalculus -dfacts`) so the semantic diff renderer
+  (`dev/commit-records.mts`) attaches the case's collapsible source, renders
+  styled verdict/effect/fact/implication/stop/work panels, highlights
+  changed lines, and computes Before → After verdict and `UnitWork` deltas:
+
+  ```
+  Inspection (field-equality-union#kindOf -dcalculus -dfacts -dwork):
+    Before:
+      ✗ unverified  pipeline/examples/field-equality-union.ts (1 units, 1.85M heartbeats)
+        ✗ kindOf@362  [unverified]
+      ── calculus & facts ──
+        body kindOf  (entry n15, 16 nodes; visited 13/16, STOPPED at n5)
+        …
+        ✗ n5   #0   [→ n3[0, 3, 4, 5]] (storage-contract)  [L8: mode = c.kind]
+              ✗ STOPPED AT n5: string | number | ... is not assignable to "a" | null
+    After:
+      ✓ verified  pipeline/examples/field-equality-union.ts (1 units, 1.76M heartbeats)
+        ✓ kindOf@362  [verified]  certified pure ({}) · onThrow
+      ── calculus & facts ──
+        body kindOf  (entry n15, 16 nodes; visited 16/16)
+        …
+          n5   #0 : null | "a"   [→ n3[0, 3, 4, 5]] (storage-contract)  [L8: mode = c.kind]
+              facts:  4 active (+2 -1)
+                + -slen(n7) ≤ -1
+                + slen(n7) ≤ 1
+                - [value] n7 ∈ defined-or-null
+  ```
 - **`Mirrors:`** (optional) names the existing rule or lowering a
   `Proposal` restates, by file and lines.
   **`Validation:`** (optional) states what was run on the commit and what it
@@ -272,6 +317,7 @@ Project-process and commit-record terms used in records and review pages:
 - **forged:** (in `Tests:`): a control feeding the verifier a tampered document or claim ([the record](#the-record)).
 - **Gap**: what stays unsupported after the change, and what it needs ([the record](#the-record)).
 - **gap**: a case or construct unsupported for a tracked reason in `WORK.md` rather than a principled refusal ([the record](#the-record)).
+- **Inspection**: a commit-record section carrying a focused excerpt of `verify-source.mts --explain` / `-d*` output (Before and After when comparing a change), rendered as styled panels and delta badges by `dev/commit-records.mts` ([the record](#the-record)).
 - **investigation**: a `WORK.md` row for a failure whose cause is not yet established ([AGENTS.md](../../../AGENTS.md#conventions)).
 - **kind** (of a change): one of the closed change-block kinds listed in [the record](#the-record).
 - **Measured**: a numeric measurement before and after, with its source and date ([the record](#the-record)).

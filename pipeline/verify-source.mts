@@ -31,6 +31,21 @@ import { moduleEntries } from "../tools/library-modules.mts";
 import { libraryRegExpNames } from "../tools/regexp.mts";
 import { currentStore, invokeInProcess, invokeProcess, Recorder, readInvocationLog, type AttemptRecord, type Execution, type ProgressEvent, type UnitVerdict } from "./stages.mts";
 import { isInitUnitId, scheduleUnits } from "./unit-scheduler.mts";
+import {
+  calculusLanguageReference,
+  colorizeInspection,
+  decodeUnitInspections,
+  formatCalculusAndFactsSection,
+  formatEffectsSection,
+  formatExplainSummary,
+  formatLoweringSection,
+  formatWorkSection,
+  needsUnitInspection,
+  parseInspectArgs,
+  readArtifactSource,
+  shouldColorize,
+  wantsHumanOutput,
+} from "./inspect-cli.mts";
 import { canonical, decodeContractRead, decodeVerdictLine, isStageName, type ContractRead, type VerdictLine } from "./stage-execution.mts";
 import { refusalEnd, verifier, verifierProtocol, type ProcessCall, type Protocol } from "./stage-execution.mts";
 
@@ -81,6 +96,7 @@ export type Outcome =
       phase: "check";
       units?: UnitResult[];
       contractReads?: UnitContracts[];
+      inspections?: readonly unknown[];
     }
   | {
       status: "unsupported" | "unverified" | "exhausted" | "error";
@@ -91,6 +107,7 @@ export type Outcome =
        * null where the file's front refused every unit. */
       units?: UnitResult[] | null;
       contractReads?: UnitContracts[];
+      inspections?: readonly unknown[];
     };
 /** The contracts a unit's check read, as its verdict line records them
  * (`VerdictLine`'s `contracts`): reported beside the verdict, read by none. */
@@ -101,7 +118,7 @@ export type UnitContracts = { unit: string; reads: ContractRead[] };
  * initialization), or all: a selection lifts the check's overall time
  * limit, each stage keeping its own. */
 export type FamilySelectionWire = Readonly<Record<string, readonly (string | number)[]>>;
-export type UnitSelection = { omitted: string[]; select: string[] | null; selection?: FamilySelectionWire };
+export type UnitSelection = { omitted: string[]; select: string[] | null; selection?: FamilySelectionWire; inspect?: boolean };
 /** A unit member's name as a selection names it. */
 export { isInitUnitId };
 export const memberName = (member: string): string => isInitUnitId(member) ? initOmission : member.replace(/@\d+$/, "");
@@ -385,6 +402,7 @@ function singlePass(recorder: Recorder, artifacts: string, ast: string, fileKey:
     limitMs: stepTimeoutMs,
     storeForce: false,
     recorder,
+    ...(units.inspect ? { inspect: true } : {}),
     ...(process.argv.includes("--serve") && !process.env["TSCERT_UNIT_JOBS"] ? { concurrency: 2 } : {}),
   });
   writeFileSync(join(artifacts, "pass.log"), scheduled.log.join("\n"));
@@ -396,6 +414,7 @@ function singlePass(recorder: Recorder, artifacts: string, ast: string, fileKey:
   if (scheduled.kind === "tool-failure") {
     return { status: "error", artifacts, phase: "check", units: null, detail: scheduled.detail };
   }
+  const inspectionsField = scheduled.inspections === undefined ? {} : { inspections: scheduled.inspections };
   const decoded: VerdictLine[] = scheduled.lines;
   // The file's refusal beside its units': the first elaboration refusal
   // among the selected groups, as their units' lines state it, in the order
@@ -476,16 +495,16 @@ function singlePass(recorder: Recorder, artifacts: string, ast: string, fileKey:
     });
   const first = results.find((u) => u.status !== "verified");
   if (first === undefined && refusal === null)
-    return { status: "verified", artifacts, phase: "check", functions, initialization, units: results, contractReads };
+    return { status: "verified", artifacts, phase: "check", functions, initialization, units: results, contractReads, ...inspectionsField };
   if (first === undefined)
     return { status: "unsupported", artifacts, phase: "proposal", detail: named(refusal ?? ""), units: results,
-      contractReads };
+      contractReads, ...inspectionsField };
   if (first.detail.includes("the declarations required by this unit cannot be interpreted:") &&
       readDiagnostic(first.detail)?.kind !== "direct-obligation")
     return { status: "unsupported", artifacts, phase: "proposal", detail: named(first.detail), units: results,
-      contractReads };
+      contractReads, ...inspectionsField };
   return { status: first.status === "verified" ? "error" : first.status, artifacts, phase: "search", detail: first.detail,
-    units: results, contractReads };
+    units: results, contractReads, ...inspectionsField };
 }
 
 const phases: readonly Phase[] = ["source", "proposal", "search", "check"];
@@ -1509,29 +1528,60 @@ if (isEntryPoint && process.argv[2] === "--serve") {
 
 /** Run the ordinary `tscert` CLI over `rawArgs`. */
 export async function runCli(rawArgs: readonly string[]): Promise<void> {
-  const all = [...rawArgs];
+  const inspectParsed = parseInspectArgs(rawArgs);
+  if (inspectParsed.error !== null) {
+    process.stderr.write(`error: ${inspectParsed.error}\n`);
+    process.exitCode = 2;
+    return;
+  }
+  const useColor = shouldColorize(inspectParsed);
+  if (inspectParsed.lang) {
+    process.stdout.write(colorizeInspection(calculusLanguageReference(), useColor));
+    return;
+  }
+  const all = [...inspectParsed.rest];
   const budgetAt = all.indexOf("--subtype-rounds");
   const subtypeRounds = budgetAt < 0 ? undefined : Number(all.splice(budgetAt, 2)[1]);
   // `--omit f,g` reads those functions at their declared signatures.
   const omitAt = all.indexOf("--omit");
   const omitted = omitAt < 0 ? [] : (all.splice(omitAt, 2)[1] ?? "").split(",").filter((n) => n !== "");
-  const units = { omitted, select: null };
+  const wantInspect = needsUnitInspection(inspectParsed);
+  const units: UnitSelection = {
+    omitted,
+    select: inspectParsed.select,
+    ...(wantInspect ? { inspect: true } : {}),
+  };
   const typescriptErrors = all.includes("--typescript-errors");
   // `--contracts` adds the contracts the verdict relies on, as its units'
   // verdict lines record them, each with its library spec and trust row
   // (`contractsOf`), to the outcome, and writes them by trust row to
   // standard error: as text, or with `--contracts=ts` as a TypeScript
   // declaration file (`contractsDeclarations`).
-  const contracts = all.includes("--contracts=ts") ? "ts" : all.includes("--contracts") ? "text" : null;
+  const contracts = inspectParsed.contractsFormat;
   const usage = "tscert [--batch] file.ts [more-files.ts ...] [--project tsconfig-or-directory]" +
+    " [--fn f,g] [--explain] [-dlowering] [-dcalculus] [-dfacts] [-deffects] [-dwork] [-dcontracts] [-dall] [--color|--no-color] [--json] [--lang]" +
     " [--typescript-errors] [--subtype-rounds n] [--omit f,g] [--contracts[=ts]]";
   const batch = all.includes("--batch");
+  const human = !batch && wantsHumanOutput(inspectParsed);
   const args = all.filter((a) => a !== "--batch" && a !== "--typescript-errors" && a !== "--contracts" && a !== "--contracts=ts");
   const projectAt = args.indexOf("--project");
   const sources = projectAt === -1 ? args : args.slice(0, projectAt);
   const project = projectAt === -1 ? undefined : args[projectAt + 1];
-  if (all.length === 1 && (all[0] === "--help" || all[0] === "-h")) {
+  if (rawArgs.length === 1 && (rawArgs[0] === "--help" || rawArgs[0] === "-h")) {
     process.stdout.write(`Usage: ${usage}\n\n` +
+      "Inspection flags (OCaml -dlambda style, progressive detail on stdout):\n" +
+      "  --explain / --human    Human-readable summary of units, effects, work, and refusals\n" +
+      "  --fn f,g               Focus verification and dumps on specific function(s)\n" +
+      "  --lang                 Print the lowered core calculus reference card and exit\n" +
+      "  -dlowering             Source execution CFG & operand evaluation plans\n" +
+      "  -dcalculus             Lowered core calculus (Tm + Continuation + live slots + TS spans)\n" +
+      "  -dfacts                Per-node facts gained/dropped, implications, dead edges, refusal node\n" +
+      "  -deffects              Published interfaces, frames/effects, ensures, guards, callee assumptions\n" +
+      "  -dwork                 Deterministic UnitWork operation counts alongside CPU time\n" +
+      "  -dcontracts            External/library/host contracts relied on by the verdict\n" +
+      "  -dall / --dump=a,b     Combine dump sections (default without --explain/-d* is JSON)\n" +
+      "  --color / --no-color   Force or disable ANSI colors (auto on TTY; respects NO_COLOR)\n" +
+      "  --json                 Emit JSON even when combined with --explain or -d*\n\n" +
       "Use --batch for one JSON line per input file. Options apply to every file.\n\n" +
       "A verified result applies to the checked units under the contracts used for that run.\n" +
       "Use --contracts to inspect those contracts.\n" +
@@ -1558,6 +1608,7 @@ export async function runCli(rawArgs: readonly string[]): Promise<void> {
               ...(typescriptErrors ? ["--typescript-errors"] : []),
               ...(subtypeRounds === undefined ? [] : ["--subtype-rounds", String(subtypeRounds)]),
               ...(omitted.length === 0 ? [] : ["--omit", omitted.join(",")]),
+              ...(inspectParsed.select === null ? [] : ["--fn", inspectParsed.select.join(",")]),
               ...(contracts === null ? [] : [contracts === "ts" ? "--contracts=ts" : "--contracts"]),
             ]);
             if (status === 1) process.exitCode = 1;
@@ -1566,24 +1617,64 @@ export async function runCli(rawArgs: readonly string[]): Promise<void> {
 
           const result = check(source, project ? tsconfigOf(project) : undefined, typescriptErrors, subtypeRounds, false,
             units);
-          const output = batch ? { source, ...result } : result;
-          const print = (value: object): void => {
-            process.stdout.write(JSON.stringify(value, null, batch ? undefined : 2) + "\n");
-          };
-          if (contracts !== null) {
-            const reads = result.contractReads;
-            const document = reads === undefined ? null : readFragmentFile(join(result.artifacts, "fragment.json")).declarations;
-            const relied = reads === undefined || document === null ? null : contractsOf(reads, document);
-            const report = reads === undefined || document === null || relied === null
-              ? `${batch && contracts === "ts" ? "// " : ""}Contracts: no unit's check recorded its reads\n`
-              : contracts === "ts" ? contractsDeclarations(reads, document) : contractsText(relied);
-            print({ ...output, contracts: relied });
-            if (batch) {
-              const label = JSON.stringify(source).replace(/[\u2028\u2029]/gu, (s) => `\\u${s.charCodeAt(0).toString(16)}`);
-              process.stderr.write(`${contracts === "ts" ? "// " : ""}Contracts for ${label}\n`);
+          if (human) {
+            const inspections = decodeUnitInspections(result.inspections);
+            const invPath = join(result.artifacts, invocationLog);
+            const srcText = readArtifactSource(source) || readArtifactSource(join(result.artifacts, "source.ts"));
+            const explainInput = result.status === "verified"
+              ? { status: result.status, phase: result.phase, functions: result.functions, units: result.units ?? [] }
+              : { status: result.status, phase: result.phase, detail: result.detail, units: result.units ?? [] };
+            const chunks: string[] = [formatExplainSummary(source, explainInput, invPath, inspections)];
+            if (inspectParsed.dumps.has("lowering")) {
+              chunks.push(formatLoweringSection(srcText, join(result.artifacts, "fragment.json"), verifier, inspectParsed.select));
             }
-            process.stderr.write(report);
-          } else print(output);
+            if (inspectParsed.dumps.has("calculus") || inspectParsed.dumps.has("facts")) {
+              chunks.push(
+                formatCalculusAndFactsSection(
+                  srcText,
+                  inspections,
+                  inspectParsed.dumps.has("calculus"),
+                  inspectParsed.dumps.has("facts"),
+                  inspectParsed.select,
+                ),
+              );
+            }
+            if (inspectParsed.dumps.has("effects")) {
+              chunks.push(formatEffectsSection(inspections, inspectParsed.select));
+            }
+            if (inspectParsed.dumps.has("work")) {
+              chunks.push(formatWorkSection(invPath, inspections, inspectParsed.select));
+            }
+            if (inspectParsed.dumps.has("contracts") || contracts !== null) {
+              const reads = result.contractReads;
+              const document = reads === undefined ? null : readFragmentFile(join(result.artifacts, "fragment.json")).declarations;
+              const relied = reads === undefined || document === null ? null : contractsOf(reads, document);
+              const report = reads === undefined || document === null || relied === null
+                ? "Contracts: no unit's check recorded its reads\n"
+                : contracts === "ts" ? contractsDeclarations(reads, document) : contractsText(relied);
+              chunks.push(`\n── external contracts relied on ──\n${report}`);
+            }
+            process.stdout.write(colorizeInspection(chunks.join(""), useColor));
+          } else {
+            const output = batch ? { source, ...result } : result;
+            const print = (value: object): void => {
+              process.stdout.write(JSON.stringify(value, null, batch ? undefined : 2) + "\n");
+            };
+            if (contracts !== null) {
+              const reads = result.contractReads;
+              const document = reads === undefined ? null : readFragmentFile(join(result.artifacts, "fragment.json")).declarations;
+              const relied = reads === undefined || document === null ? null : contractsOf(reads, document);
+              const report = reads === undefined || document === null || relied === null
+                ? `${batch && contracts === "ts" ? "// " : ""}Contracts: no unit's check recorded its reads\n`
+                : contracts === "ts" ? contractsDeclarations(reads, document) : contractsText(relied);
+              print({ ...output, contracts: relied });
+              if (batch) {
+                const label = JSON.stringify(source).replace(/[\u2028\u2029]/gu, (s) => `\\u${s.charCodeAt(0).toString(16)}`);
+                process.stderr.write(`${contracts === "ts" ? "// " : ""}Contracts for ${label}\n`);
+              }
+              process.stderr.write(report);
+            } else print(output);
+          }
           if (result.status !== "verified") process.exitCode = 1;
         } catch (error) {
           const detail = messageOf(error);

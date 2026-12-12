@@ -395,12 +395,31 @@ private unsafe def clockImpl (kind : String) (since : Nat) (_ : Nat) : Nat :=
 the time now; `at` orders the call after what computed it. -/
 @[implemented_by clockImpl] def clock (_kind : String) (_since : Nat) (_at : Nat) : Nat := 0
 
-private unsafe def dumpWalkImpl {α : Type} (text : Unit → String) (a : α) : α :=
-  if !(unsafeBaseIO dumping.get) then a else dbgTrace (text ()) fun _ => a
+private unsafe def dumpWalkImpl {α : Type} (text : Unit → String) (a : α) (inspect : Unit → InspectWalk) : α :=
+  let a := unsafeBaseIO do
+    if ← inspectEnabled.get then recordInspectWalk (inspect ())
+    pure a
+  unsafeBaseIO do
+    if ← dumping.get then
+      let _ := dbgTrace (text ()) fun _ => ()
+      pure a
+    else pure a
 
 /-- `a`, after printing `text ()` where walks are dumped (`dumping`,
-`TSCERT_DUMP`). -/
-@[implemented_by dumpWalkImpl] def dumpWalk {α : Type} (_text : Unit → String) (a : α) : α := a
+`TSCERT_DUMP`) and capturing structured walk data where `inspectEnabled` is
+active (`inspect-unit`). -/
+@[implemented_by dumpWalkImpl] def dumpWalk {α : Type} (_text : Unit → String) (a : α)
+    (_inspect : Unit → InspectWalk) : α := a
+
+private unsafe def recordWalkInspectImpl {α : Type} (inspect : Unit → InspectWalk) (a : α) : α :=
+  unsafeBaseIO do
+    if ← inspectEnabled.get then recordInspectWalk (inspect ())
+    pure a
+
+/-- Logical identity; records a partial or completed `InspectWalk` when
+`inspectEnabled` is active (`inspect-unit`), without printing `TSCERT_DUMP`. -/
+@[implemented_by recordWalkInspectImpl] def recordWalkInspect {α : Type}
+    (_inspect : Unit → InspectWalk) (a : α) : α := a
 
 /-- `f ()`, its time added to `kind`'s. -/
 @[implemented_by timedKindImpl] def timedKind {α : Type} (_kind : String) (f : Unit → α) : α := f ()
@@ -5426,6 +5445,146 @@ def visitBodyFast (G : NormalGraph ι) (images : InstanceImageCheck G) (env : Wa
       simp only [keptDone_light, visitExits_light]
       split <;> rfl
 
+/-- Exhaustive human-readable rendering of a normalized `Ty ι` against `G`. -/
+@[nospecialize] partial def tyText {ι : Type} (G : NormalGraph ι) (depth : Nat) (A : Ty ι) : String :=
+  if A.isEmpty then "never"
+  else if depth == 0 then "…"
+  else
+    let go := tyText G (depth - 1)
+    let renderField := fun (k : PropKey) (v : Ty ι) => s!"{DebugText.key k}: {go v}"
+    let renderObj := fun (first : List (PropKey × StorageRole × Ty ι)) (views : List (PropKey × Ty ι))
+        (opt : List (OptionalField (Ty ι))) (extra : String) =>
+      let fs := (first.take 4).map fun (k, _, v) => renderField k v
+      let vs := (views.take 4).map fun (k, t) => s!"readonly {renderField k t}"
+      let os := (opt.take 3).map fun o => s!"{DebugText.key o.key}?: {go o.type}"
+      let parts := fs ++ vs ++ os ++ (if extra.isEmpty then [] else [extra])
+      let more := if first.length > 4 || views.length > 4 || opt.length > 3 then ", …" else ""
+      if parts.isEmpty then "{}" else "{ " ++ String.intercalate "; " parts ++ more ++ " }"
+    let renderClause : PositiveNormalization.Clause (Ty ι) → String
+      | .nul => "null"
+      | .undef => "undefined"
+      | .bool => "boolean"
+      | .boolLit b => if b then "true" else "false"
+      | .num => "number"
+      | .numLit bits => DebugText.numBits bits
+      | .numIn bits => String.intercalate " | " (bits.take 6 |>.map DebugText.numBits) ++ (if bits.length > 6 then " | …" else "")
+      | .int => "SafeInt"
+      | .str => "string"
+      | .strLit s => s.quote
+      | .strIn ss => String.intercalate " | " (ss.take 6 |>.map String.quote) ++ (if ss.length > 6 then " | …" else "")
+      | .bigint => "bigint"
+      | .bigintLit v => s!"{v}n"
+      | .symbol => "symbol"
+      | .symbolLit id => s!"unique symbol({id})"
+      | .top => "unknown"
+      | .source => "value"
+      | .refs first _ views opt _ _ _ => renderObj first views opt ""
+      | .dict first _ views idxs opt _ _ _ _ =>
+          let ix := if idxs.isEmpty then "" else "[index]"
+          renderObj first views opt ix
+      | .arrs arrows variadic =>
+          match arrows.head?, variadic.head? with
+          | some a, _ =>
+              let ps := String.intercalate ", " (a.arguments.take 4 |>.map go) ++ (if a.arguments.length > 4 then ", …" else "")
+              s!"({ps}) => {go a.result}"
+          | none, some v =>
+              let ps := String.intercalate ", " ((v.arguments.1.take 3 |>.map go) ++ [s!"...{go v.arguments.2}[]"])
+              s!"({ps}) => {go v.result}"
+          | none, none => "Function"
+      | .callable first _ arrows variadic _ =>
+          let sig := match arrows.head?, variadic.head? with
+            | some a, _ => s!"({String.intercalate ", " (a.arguments.take 3 |>.map go)}) => {go a.result}"
+            | none, some v => s!"(...{go v.arguments.2}[]) => {go v.result}"
+            | none, none => "callable"
+          if first.isEmpty then sig else s!"{sig} & {renderObj first [] [] ""}"
+      | .ctors sigs _ _ _ _ =>
+          match sigs.head? with
+          | some s => s!"new ({String.intercalate ", " (s.arguments.take 3 |>.map go)}) => {go s.result}"
+          | none => "constructor"
+      | .list first _ =>
+          let prefixT := if first.readonly then "readonly " else ""
+          match first.required.isEmpty && first.optional.isEmpty, first.rest with
+          | true, some r => s!"{prefixT}{go r}[]"
+          | _, _ =>
+              let elems := (first.required.take 4 |>.map go) ++
+                (first.optional.take 2 |>.map fun o => s!"{go o}?") ++
+                (match first.rest with | some r => [s!"...{go r}[]"] | none => [])
+              s!"{prefixT}[" ++ String.intercalate ", " elems ++ (if first.required.length > 4 then ", …" else "") ++ "]"
+      | .pack first _ =>
+          match first.rest with
+          | some r => s!"...{go r}[]"
+          | none => "...[" ++ String.intercalate ", " (first.required.take 4 |>.map go) ++ "]"
+      | .view fmt _ => (DebugText.oneLine fmt).replace "Verification.ViewFormat." ""
+    let allClauses := A.flatMap (fun a => G a)
+    let pieces := (allClauses.take 8).map renderClause |>.eraseDups
+    let body := String.intercalate " | " pieces
+    if allClauses.length > 8 then body ++ s!" | … ({allClauses.length} arms)" else body
+
+/-- Structured fact record for `inspect-unit`. -/
+def Atom.inspectFact : Atom → InspectFact
+  | .index a => { kind := "index", text := DebugText.indexAtom a, conditional := a.cond.isSome }
+  | .value f => { kind := "value", text := s!"n{f.slot} ∈ {DebugText.valueSet f.contents}" }
+  | .cell f => { kind := "cell", text := s!"cell n{f.slot}.{DebugText.key f.field} ∈ {DebugText.valueSet f.contents}" }
+  | .link g => { kind := "link", text := DebugText.link g }
+  | .elem e => { kind := "elem", text := s!"elem n{e.slot}: {DebugText.oneLine e.pred}" }
+  | .sep f => { kind := "sep", text := DebugText.sep f }
+
+/-- Structured walk trace captured for `inspect-unit` (`-dcalculus`, `-dfacts`). -/
+@[nospecialize] def walkInspect {ι : Type} (G : NormalGraph ι) (nodes : Array Node) (live : Array LiveSlots)
+    (w : Walk ι) (stopNode : Option Nat := none) (stopReason : Option String := none) : InspectWalk := Id.run do
+  let renderImpl (im : PromiseCalls.Implication ι) : InspectImplication :=
+    { test := im.test, target := im.target, type := tyText G 2 im.type }
+  let mut outNodes : Array InspectNode := Array.mkEmpty nodes.size
+  for l in [0:nodes.size] do
+    let nd := nodes[l]?
+    let lw := w.labels[l]?
+    let termStr := (nd.map fun n => DebugText.term 8 n.expression).getD "?"
+    let contStr := (nd.map fun n => DebugText.continuation n.continuation).getD "?"
+    let handlerStr := nd.bind (fun n => n.handler.map DebugText.target)
+    let liveList := (live[l]?).bind (·.slots) |>.map fun L => (L.toList.toArray.qsort (· < ·)).toList
+    let visited := (lw.map (·.visited)).getD false
+    let resTy := (lw.bind (·.stepped)).bind (·.stepDeriv) |>.map fun ev => tyText G 2 (ProgramCertificates.claim ev).type
+    let impls := (lw.map fun x => x.implies.map renderImpl).getD []
+    let bounded := (lw.map (·.bounded)).getD false
+    let returned := (lw.map (·.returned)).getD false
+    let (slotsAfter, added, dropped, afterAll) :=
+      match lw.bind (·.entry), lw.bind (·.after) with
+      | some e, some a =>
+        let beforeFs := e.store.live.toList.map Atom.inspectFact
+        let afterFs := a.store.live.toList.map Atom.inspectFact
+        let beforeKeys := beforeFs.map (·.text)
+        let afterKeys := afterFs.map (·.text)
+        let addFs := afterFs.filter fun f => !beforeKeys.contains f.text
+        let dropFs := beforeFs.filter fun f => !afterKeys.contains f.text
+        let slots := a.names.zipIdx.map fun (n, i) => (i, n)
+        (slots, addFs, dropFs, afterFs)
+      | some e, none =>
+        let entryFs := e.store.live.toList.map Atom.inspectFact
+        let slots := e.names.zipIdx.map fun (n, i) => (i, n)
+        (slots, [], [], entryFs)
+      | _, _ => ([], [], [], [])
+    outNodes := outNodes.push {
+      id := l, term := termStr, continuation := contStr, handler := handlerStr,
+      liveSlots := liveList, visited, slotsAfter, resultType := resTy,
+      factsAdded := added, factsDropped := dropped, factsAfter := afterAll,
+      implies := impls, bounded, returned
+    }
+  let outEdges : Array InspectEdge := w.edges.map fun e => {
+    source := e.source,
+    target := DebugText.target e.target,
+    pushed := e.pushed,
+    meets := e.meets,
+    carried := e.carried.map renderImpl
+  }
+  return {
+    nodeCount := nodes.size,
+    visited := w.visited,
+    nodes := outNodes,
+    edges := outEdges,
+    stopNode,
+    stopReason
+  }
+
 /-- `visit`, holding of the walk's state it started from its read-summary
 table alone. -/
 def visitFast (G : NormalGraph ι) (images : InstanceImageCheck G) (env : WalkEnv ι G images) (σ : WalkState ι G)
@@ -5433,7 +5592,10 @@ def visitFast (G : NormalGraph ι) (images : InstanceImageCheck G) (env : WalkEn
   let pre := σ.answers.summaries
   match visitBody G images env σ l with
   | .ok σ' => .ok { σ' with answers := keepSummariesOf pre σ'.answers }
-  | .error stop => .error { stop with answers := keepSummariesOf pre stop.answers }
+  | .error stop =>
+    recordWalkInspect
+      (fun _ => walkInspect G env.nodes env.live σ.walk (some l) (some (toString stop.outcome.outcome)))
+      (.error { stop with answers := keepSummariesOf pre stop.answers })
 
 @[csimp] theorem visit_eq_fast : @visit = @visitFast := by
   funext ι _ _ _ G images env σ l
@@ -5504,6 +5666,7 @@ def runWalk (G : NormalGraph ι) (images : InstanceImageCheck G) (pool : List (T
   let _ := clock σ.lastKind σ.lastStamp σ.walk.visited
   let reachable := (env.reached.toList.filter id).length
   return dumpWalk (fun _ => walkText env.nodes env.live σ.walk) (σ, reachable)
+    (fun _ => walkInspect G env.nodes env.live σ.walk)
 
 /-- Check the start node of a local-confinement table: owned/holder sets are
 empty, and `publicSlots` is empty when `modHolders = none` or consists only of

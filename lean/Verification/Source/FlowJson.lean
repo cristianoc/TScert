@@ -9,6 +9,7 @@ public import Verification.Source.ExecutionRoots
 public import Verification.Source.BindingPlan
 -- SourceFacts decides which mutable bindings a body holds in cells.
 public import Verification.Source.SourceFacts
+public import Verification.Programs.DebugText
 
 public section
 
@@ -45,14 +46,113 @@ private def resultJson : Fragment.Expr → Json
   | .indexWrite _ _ _ _ value | .elemWrite _ _ _ value => resultJson value
   | _ => Json.mkObj [("kind",toJson "unknown")]
 
+private def valText : Claim.Val → String
+  | .vnull => "null"
+  | .vundef => "undefined"
+  | .vnum bits => DebugText.numBits bits
+  | .vstr s => s.quote
+  | .vbool true => "true"
+  | .vbool false => "false"
+  | .vbigint v => s!"{v}n"
+
+private def unaryText : UnaryOp → String
+  | .neg => "-"
+  | .plus => "+"
+  | .bitNot => "~"
+  | .typeof => "typeof "
+
+private def logicalText : LogicalOp → String
+  | .nullish => "??="
+  | .orElse => "||="
+  | .andAlso => "&&="
+
+private partial def exprText : Fragment.Expr → String
+  | .var _ name => name
+  | .lit _ v => valText v
+  | .logical _ andOp l r => s!"({exprText l} {if andOp then "&&" else "||"} {exprText r})"
+  | .coalesce _ l r => s!"({exprText l} ?? {exprText r})"
+  | .optional _ _ r b => s!"({exprText r}?. {exprText b})"
+  | .withObject _ _ o b => s!"withObject({exprText o}, {exprText b})"
+  | .shapeTest _ tag eq a => s!"{if eq then "" else "!"}test({DebugText.tag tag}, {exprText a})"
+  | .tagMember _ _ fld tags _ a =>
+      let f := match fld with | some k => s!".{DebugText.key k}" | none => ""
+      let ts := String.intercalate "|" (tags.map DebugText.tag)
+      s!"guard({exprText a}{f} ∈ {ts})"
+  | .equality _ eq l r => s!"{exprText l} {if eq then "===" else "!=="} {exprText r}"
+  | .singletonTest _ _ eq _ l r => s!"{exprText l} {if eq then "===" else "!=="} {exprText r}"
+  | .not _ a => s!"!{exprText a}"
+  | .cast _ _ a => s!"cast({exprText a})"
+  | .alloc _ ns es =>
+      let pairs := (ns.zip es).map fun (k, e) => s!"{DebugText.key k}: {exprText e}"
+      s!"\{{String.intercalate ", " pairs}}"
+  | .build _ ns es =>
+      let parts := (ns.zip es).map fun (k, e) => match k with
+        | some s => s!"{s}: {exprText e}"
+        | none => s!"...{exprText e}"
+      s!"\{{String.intercalate ", " parts}}"
+  | .read _ fld a => s!"{exprText a}.{DebugText.key fld}"
+  | .write _ fld r v => s!"{exprText r}.{DebugText.key fld} = {exprText v}"
+  | .index _ _ r k | .elemAt _ r k => s!"{exprText r}[{exprText k}]"
+  | .indexWrite _ _ r k v | .elemWrite _ r k v => s!"{exprText r}[{exprText k}] = {exprText v}"
+  | .arrayLit _ es spreads =>
+      let parts := es.zipIdx.map fun (e, i) =>
+        if spreads.contains i then s!"...{exprText e}" else exprText e
+      s!"[{String.intercalate ", " parts}]"
+  | .arrayAssign _ _ _ rhs => s!"[...] = {exprText rhs}"
+  | .arith _ op l r => s!"{exprText l} {DebugText.arith op} {exprText r}"
+  | .inKeys _ k o => s!"{exprText k} in {exprText o}"
+  | .comma _ l r => s!"({exprText l}, {exprText r})"
+  | .unary _ op a => s!"{unaryText op}{exprText a}"
+  | .update _ op target rhs post =>
+      match rhs with
+      | some r => s!"{exprText target} {DebugText.arith op}= {exprText r}"
+      | none =>
+          let sym := if op == .add then "++" else "--"
+          if post then s!"{exprText target}{sym}" else s!"{sym}{exprText target}"
+  | .logicalAssign _ op target rhs => s!"{exprText target} {logicalText op} {exprText rhs}"
+  | .nullishAssign _ name _ rhs => s!"{name} ??= {exprText rhs}"
+  | .assign _ name _ rhs => s!"{name} = {exprText rhs}"
+  | .withValue _ fn init .. => s!"withValue({exprText fn}, {exprText init})"
+  | .objectAssign _ target sources =>
+      let parts := target :: sources
+      s!"Object.assign({String.intercalate ", " (parts.map exprText)})"
+  | .lambda _ _ _ params .. =>
+      s!"fn({String.intercalate ", " (params.map Prod.fst)})"
+  | .ctor .. => "class"
+  | .construct _ callee args spreads _ =>
+      let parts := args.zipIdx.map fun (e, i) =>
+        if spreads.contains i then s!"...{exprText e}" else exprText e
+      s!"new {exprText callee}({String.intercalate ", " parts})"
+  | .bindWithReceiver _ callee receiver args =>
+      let parts := receiver :: args
+      s!"{exprText callee}.bind({String.intercalate ", " (parts.map exprText)})"
+  | .callWithReceiver _ callee receiver args =>
+      let parts := receiver :: args
+      s!"{exprText callee}.call({String.intercalate ", " (parts.map exprText)})"
+  | .applyWithReceiver _ callee receiver list _ =>
+      let tail := match list with | some l => s!", {exprText l}" | none => ""
+      s!"{exprText callee}.apply({exprText receiver}{tail})"
+  | .call _ callee args spreads _ _ =>
+      let parts := args.zipIdx.map fun (e, i) =>
+        if spreads.contains i then s!"...{exprText e}" else exprText e
+      s!"{exprText callee}({String.intercalate ", " parts})"
+  | .invoke _ callee args spreads _ =>
+      let parts := args.zipIdx.map fun (e, i) =>
+        if spreads.contains i then s!"...{exprText e}" else exprText e
+      s!"{exprText callee}({String.intercalate ", " parts})"
+  | .ifBody _ c t e => s!"({exprText c} ? {exprText t} : {exprText e})"
+  | .block .. => "{ ... }"
+
 private def operationJson : SourceExecution.Operation → Json
   | .evaluate original prepared effect => Json.mkObj [("kind",toJson "evaluate"),
-      ("source",toJson original.span),("effect",effectJson effect),("result",resultJson prepared)]
+      ("source",toJson original.span),("effect",effectJson effect),("result",resultJson prepared),
+      ("prepared",toJson (exprText prepared))]
   | .methodRead original receiver key call => Json.mkObj [("kind",toJson "methodRead"),
       ("source",toJson original.span),("receiver",savedJson receiver),
       ("key",key.map savedJson |>.getD .null),("call",toJson call.span)]
-  | .invokeSaved original _ receiver method => Json.mkObj [("kind",toJson "invokeSaved"),
-      ("source",toJson original.span),("receiver",savedJson receiver),("method",savedJson method)]
+  | .invokeSaved original prepared receiver method => Json.mkObj [("kind",toJson "invokeSaved"),
+      ("source",toJson original.span),("receiver",savedJson receiver),("method",savedJson method),
+      ("prepared",toJson (exprText prepared))]
   | .snapshotSpread original value call => Json.mkObj [("kind",toJson "snapshotSpread"),
       ("source",toJson original.span),("value",savedJson value),("call",toJson call.span)]
   | .snapshotObject original value => Json.mkObj [("kind",toJson "snapshotObject"),
@@ -82,8 +182,6 @@ private def testJson : SourceExecution.Test → Json
   | .defined => toJson "defined"
 
 private partial def planJson : SourceExecution.Plan → Json
-  | .observe source evaluate => Json.mkObj [("kind",toJson "observe"),
-      ("source",toJson source),("evaluate",planJson evaluate)]
   | .atom source operation => Json.mkObj [("kind",toJson "atom"),
       ("source",toJson source),("operation",operationJson operation)]
   | .sequence source binding evaluate next => Json.mkObj [("kind",toJson "sequence"),
@@ -151,20 +249,20 @@ private partial def bindingPlanJson : SourceExecution.BindingPlan → Json
       ("source",toJson source),("array",savedJson array),("start",toJson start),("slice",toJson slice),
       ("value",savedJson value),("next",bindingPlanJson next)]
 
-def Graph.json (g : Graph) (defaults : List (String × Span × Nat × Option Expr) := []) : Json :=
-  Json.mkObj [("owner",toJson g.owner),("bodySpans",toJson g.bodySpans),("entry",toJson g.entry),
-    ("cells",scopeJson g.cells),("moduleReads",toJson g.moduleReads),
+def Graph.json (g : Graph) (defaults : List (String × Span × Nat × Option Expr) := [])
+    (params : List String := []) : Json :=
+  Json.mkObj [("owner",toJson g.owner),("params",toJson params),("bodySpans",toJson g.bodySpans),
+    ("entry",toJson g.entry),("cells",scopeJson g.cells),("moduleReads",toJson g.moduleReads),
     ("prologue",(SourceExecution.bindingPrologue g.owner defaults).map bindingPlanJson |>.getD .null),
     ("nodes",toJson (g.nodes.toList.zipIdx.map fun (node,id) =>
-      let expressions := SourceExecution.actionExpressions node.action
-        (if id == g.entry then defaults.filterMap (fun (p : String × Span × Nat × Option Expr) => p.2.2.2) else [])
+      let plans := SourceExecution.actionPlans node.action
       Json.mkObj [
         ("id",toJson id),("point",toJson (pointId g.owner id)),("source",toJson node.source),
         ("scope",scopeJson node.scope),("handler",node.handler.map handlerJson |>.getD .null),
         ("action",actionJson node.action),
         ("bindingPlan",(SourceExecution.bindingAction node.action).map bindingPlanJson |>.getD .null),
-        ("executions",toJson (expressions.map fun (e : Expr) =>
-          Json.mkObj [("source",toJson e.span),("plan",planJson (SourceExecution.build e))]))]))]
+        ("executions",toJson (plans.map fun ((source, plan) : Span × SourceExecution.Plan) =>
+          Json.mkObj [("source",toJson source),("plan",planJson plan)]))]))]
 
 /-- Expression-bodied closures execute parameter defaults on entry. A block
     body carries its default prologue as ordinary graph statements. -/
@@ -199,10 +297,8 @@ private def bodyGraph (owner : Span) (params : List String) (body : List Stmt)
     fun (name, source) => (⟨name, some (source.getD owner)⟩ : Descriptor)
   return { graph with cells := cells, moduleReads := SourceElaboration.moduleReadNames body }
 
-/-- Nested executable bodies have their own owner, independent of the point
-where their closure is created or of the signatures proposed for that closure. -/
-partial def nestedGraphs : Json → Except String (List Graph)
-  | .arr xs => do return (← xs.toList.mapM nestedGraphs).flatten
+private partial def nestedGraphsWithParams : Json → Except String (List (Graph × List String))
+  | .arr xs => do return (← xs.toList.mapM nestedGraphsWithParams).flatten
   | .obj fields => do
     let j := Json.obj fields
     let own ← if (j.getObjValAs? String "k").toOption == some "lambda" then do
@@ -214,28 +310,38 @@ partial def nestedGraphs : Json → Except String (List Graph)
       let params := match lam with
         | .lambda _ _ _ ps .. => ps.map Prod.fst
         | _ => []
-      pure [← bodyGraph body.span params statements]
+      pure [(← bodyGraph body.span params statements, params)]
     else pure []
-    return own ++ (← fields.toList.mapM (fun (_,v) => nestedGraphs v)).flatten
+    return own ++ (← fields.toList.mapM (fun (_,v) => nestedGraphsWithParams v)).flatten
   | _ => pure []
+
+/-- Nested executable bodies have their own owner, independent of the point
+where their closure is created or of the signatures proposed for that closure. -/
+partial def nestedGraphs (j : Json) : Except String (List Graph) := do
+  return (← nestedGraphsWithParams j).map Prod.fst
 
 /-- Decode only execution syntax. Annotations remain uninterpreted payloads;
 no producer claim or declaration-type lowering chooses a control edge. -/
-def graphs (ast : Json) : Except String (List Graph) := do
+private def graphsWithParams (ast : Json) : Except String (List (Graph × List String)) := do
   let functions ← jArr ast "functions"
   let top ← functions.mapM fun raw => do
     let (f, _) ← decodeFn raw
-    bodyGraph f.namePos (f.params.map (·.name)) f.body
+    let ps := f.params.map (·.name)
+    pure (← bodyGraph f.namePos ps f.body, ps)
   let init ← decodeInit ast
-  let initial ← if init.isEmpty then pure [] else do pure [← bodyGraph (0,0) [] init (module := true)]
-  let nested ← nestedGraphs (Json.arr ((← jArr ast "init") ++ functions).toArray)
+  let initial ← if init.isEmpty then pure [] else do pure [(← bodyGraph (0,0) [] init (module := true), [])]
+  let nested ← nestedGraphsWithParams (Json.arr ((← jArr ast "init") ++ functions).toArray)
   let all := initial ++ top ++ nested
-  if (all.map (·.owner)).eraseDups.length != all.length then
+  if (all.map (·.1.owner)).eraseDups.length != all.length then
     throw "duplicate executable body identities"
   return all
 
+def graphs (ast : Json) : Except String (List Graph) := do
+  return (← graphsWithParams ast).map Prod.fst
+
 def document (ast : Json) : Except String Json := do
   let defaults ← defaultPrologues ast
-  return toJson ((← graphs ast).map fun graph => graph.json ((defaults.lookup graph.owner).getD []))
+  return toJson ((← graphsWithParams ast).map fun (graph, params) =>
+    graph.json ((defaults.lookup graph.owner).getD []) params)
 
 end Verification.SourceFlow

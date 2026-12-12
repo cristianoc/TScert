@@ -337,14 +337,14 @@ names a node in its graph. The verifier builds the graph from the Fragment
 for claim association and lowering; the printed document is for
 inspection (`make lowering`) and carries no acceptance authority.
 
-Each node's `executions` array contains `{source, plan}` for its expressions
+Each node's `executions` array contains `{source, plan}` for the exact root
+expression plan(s) lowering executes at that action
 ([ExecutionRoots.lean](../lean/Verification/Source/ExecutionRoots.lean),
-`actionExpressions`): every expression its action evaluates, in source
-preorder, one per source span (the outer expression where a wrapper and its
-operand share a span). A closure's value belongs to the node creating it, and
-its defaults and body to its own graph; the entry node of an expression-bodied
-closure lists its parameters' defaults first, which run before the body
-expression.
+`actionPlans`): `buildCondition` for a `branch` action, `build` for every
+other expression-evaluating action, and empty when an action runs no standalone
+expression plan (destructuring runs `bindingPlan` and expression-bodied closure
+defaults run the graph's `prologue`). A closure's value belongs to the node
+creating it, and its defaults and body to its own graph.
 A saved value is an intermediate result retained for later operations. Its
 descriptor is `{id, name, source, role}`; `id` is a local identity, `name` is
 the internal binding name, `source` records its origin, and `role` records
@@ -353,7 +353,6 @@ saved-value references; their original expressions are read from the Fragment.
 
 | Plan kind | Other fields | Evaluation |
 | --- | --- | --- |
-| `observe` | `source`, `evaluate` | Check the expression result and its contents observation at its source site |
 | `atom` | `source`, `operation` | Perform one operation |
 | `sequence` | `source`, `binding`, `evaluate`, `next` | Evaluate, bind its result, then continue |
 | `choose` | `source`, `condition`, `test`, `binding`, `evaluate`, `yes`, `no` | Evaluate and save the condition, then choose a branch |

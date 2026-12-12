@@ -82,6 +82,7 @@ export type ExecutionOperation =
       source: Span;
       effect: ExecutionEffect;
       result: ExecutionResult;
+      prepared: string;
     }
   | {
       kind: "methodRead";
@@ -95,6 +96,7 @@ export type ExecutionOperation =
       source: Span;
       receiver: SavedValue;
       method: SavedValue;
+      prepared: string;
     }
   | { kind: "snapshotSpread"; source: Span; value: SavedValue; call: Span }
   | { kind: "snapshotObject"; source: Span; value: SavedValue }
@@ -139,7 +141,6 @@ export type ExecutionOperation =
     }
   | { kind: "outcome"; source: Span; truth: boolean };
 export type ExecutionPlan =
-  | { kind: "observe"; source: Span; evaluate: ExecutionPlan }
   | { kind: "atom"; source: Span; operation: ExecutionOperation }
   | {
       kind: "sequence";
@@ -158,7 +159,7 @@ export type ExecutionPlan =
       yes: ExecutionPlan;
       no: ExecutionPlan;
     };
-type BindingPlan =
+export type BindingPlan =
   | { kind: "finish" }
   | {
       kind: "evaluate";
@@ -239,6 +240,7 @@ interface FlowNode {
  * mutable binding is a slot of the body's activation. */
 interface FlowGraph {
   owner: Span;
+  params: string[];
   bodySpans: Span[];
   moduleReads: string[];
   entry: number;
@@ -390,10 +392,11 @@ function operationOf(value: JsonRead): ExecutionOperation {
   const kind = op.kind;
   switch (kind) {
     case "evaluate": {
-      exact(op, ["kind", "source", "effect", "result"]);
+      exact(op, ["kind", "source", "effect", "result", "prepared"]);
       const result = executionResult(op.result);
       const effect = executionEffect(op.effect);
-      return { kind: "evaluate", source, effect, result };
+      const prepared = text(op.prepared);
+      return { kind: "evaluate", source, effect, result, prepared };
     }
     case "methodRead": {
       exact(op, ["kind", "source", "receiver", "key", "call"]);
@@ -404,10 +407,11 @@ function operationOf(value: JsonRead): ExecutionOperation {
       return { kind: "methodRead", source, receiver, key, call };
     }
     case "invokeSaved": {
-      exact(op, ["kind", "source", "receiver", "method"]);
+      exact(op, ["kind", "source", "receiver", "method", "prepared"]);
       const receiver = saved(op.receiver);
       const method = saved(op.method);
-      return { kind: "invokeSaved", source, receiver, method };
+      const prepared = text(op.prepared);
+      return { kind: "invokeSaved", source, receiver, method, prepared };
     }
     case "snapshotSpread": {
       exact(op, ["kind", "source", "value", "call"]);
@@ -504,11 +508,6 @@ function planOf(value: JsonRead): ExecutionPlan {
   const source = span(p.source);
   const kind = p.kind;
   switch (kind) {
-    case "observe": {
-      exact(p, ["kind", "source", "evaluate"]);
-      const evaluate = planOf(p.evaluate);
-      return { kind: "observe", source, evaluate };
-    }
     case "atom": {
       exact(p, ["kind", "source", "operation"]);
       const operation = operationOf(p.operation);
@@ -784,8 +783,10 @@ export function decodeFlowDocument(value: Json): FlowDocument {
   const document: FlowDocument = [];
   for (const raw of array(value)) {
     const graph = object(raw);
-    exact(graph, ["owner", "bodySpans", "entry", "cells", "prologue", "nodes", "moduleReads"]);
+    exact(graph, ["owner", "params", "bodySpans", "entry", "cells", "prologue", "nodes", "moduleReads"]);
     const ownerSpan = span(graph.owner);
+    const params: string[] = [];
+    for (const rawParam of array(graph.params)) params.push(text(rawParam));
     const prologue =
       graph.prologue === null ? null : bindingPlan(graph.prologue);
     const bodySpans: Span[] = [];
@@ -855,6 +856,7 @@ export function decodeFlowDocument(value: Json): FlowDocument {
     for (const rawRead of array(graph.moduleReads)) moduleReads.push(text(rawRead));
     document.push({
       owner: ownerSpan,
+      params,
       prologue,
       bodySpans,
       moduleReads,

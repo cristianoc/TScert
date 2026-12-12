@@ -56,7 +56,6 @@ inductive Operation where
   deriving Nonempty
 
 inductive Plan where
-  | observe (source : Span) (evaluate : Plan)
   | atom (source : Span) (operation : Operation)
   | sequence (source : Span) (binding : Saved) (evaluate next : Plan)
   | choose (source condition : Span) (test : Test) (binding : Saved)
@@ -117,12 +116,30 @@ private def optionalMemberTest : Expr → Bool
   | .shapeTest _ _ _ (.optional _ _ (.read ..) _) => true
   | _ => false
 
+/-- An expression that is already atomic (a closed literal or a local variable
+    read) and therefore needs no ANF `let` temporary when nothing after it can
+    mutate bindings or throw before the enclosing primitive runs. -/
+private def isAtomicExpr : Expr → Bool
+  | .lit .. | .var .. => true
+  | _ => false
+
 mutual
 private partial def operand (root : Span) (e : Expr) (role : String)
     (next : Saved → Builder Plan) : Builder Plan := do
   let binding ← saved root e.span role
   let value ← expression root e
   return .sequence root binding value (← next binding)
+
+/-- Evaluate an operand into `next`: closed literals stay inline
+    unconditionally; local variable reads stay inline when every subsequent
+    operand of the same primitive is also atomic (so nothing can mutate
+    bindings or throw between reading it and running the primitive). -/
+private partial def exprOperand (root : Span) (e : Expr) (role : String)
+    (trailingAtomic : Bool) (next : Expr → Builder Plan) : Builder Plan :=
+  match e with
+  | .lit .. => next e
+  | .var .. => if trailingAtomic then next e else operand root e role fun s => next (readSaved s)
+  | _ => operand root e role fun s => next (readSaved s)
 
 private partial def operands (root : Span) (es : List Expr)
     (next : List Saved → Builder Plan) : Builder Plan :=
@@ -142,44 +159,45 @@ private partial def reference (root : Span) (target : Expr)
         operand root key "key" fun key => next (.field target receiver (some key))
   | _ => next (.local "" target.span)
 
-/-- `e`'s plan, observed at its span unless `e` is derived from the source
-    expression of the same span whose value it computes, `b && c` of
-    `(a, b) && c`, which that expression's observation covers. -/
-private partial def expression (root : Span) (e : Expr) (observed : Bool := true) : Builder Plan := do
+/-- `e`'s execution plan in ANF (`sequence`, `choose`, `atom`). -/
+private partial def expression (root : Span) (e : Expr) : Builder Plan := do
   let atom := fun prepared => Plan.atom e.span (.evaluate e prepared (effect e))
-  let core : Plan ← match e with
+  match e with
     | .var .. | .lit .. | .lambda .. | .ctor .. | .block .. => pure (atom e)
-    | .not pos a => operand root a "value" fun a => do pure (atom (.not pos (readSaved a)))
-    | .unary pos op a => operand root a "value" fun a => do pure (atom (.unary pos op (readSaved a)))
-    | .cast pos annot a => operand root a "value" fun a => do pure (atom (.cast pos annot (readSaved a)))
-    | .shapeTest pos tag equal a => operand root a "value" fun a => do
-        pure (atom (.shapeTest pos tag equal (readSaved a)))
+    | .not pos a => exprOperand root a "value" true fun a => do pure (atom (.not pos a))
+    | .unary pos op a => exprOperand root a "value" true fun a => do pure (atom (.unary pos op a))
+    | .cast pos annot a => exprOperand root a "value" true fun a => do pure (atom (.cast pos annot a))
+    | .shapeTest pos tag equal a => exprOperand root a "value" true fun a => do
+        pure (atom (.shapeTest pos tag equal a))
     | .tagMember pos domain field tags u a => operand root a "value" fun a => do
         pure (atom (.tagMember pos domain field tags u (readSaved a)))
-    | .read pos field a => operand root a "receiver" fun a => do pure (atom (.read pos field (readSaved a)))
-    | .equality pos equal left right => operand root left "value" fun left => do
-        operand root right "value" fun right => do pure (atom (.equality pos equal (readSaved left) (readSaved right)))
-    | .singletonTest pos tag equal testLeft left right => operand root left "value" fun left => do
-        operand root right "value" fun right => do
-          pure (atom (.singletonTest pos tag equal testLeft (readSaved left) (readSaved right)))
-    | .arith pos op left right => operand root left "value" fun left => do
-        operand root right "value" fun right => do pure (atom (.arith pos op (readSaved left) (readSaved right)))
-    | .index pos field receiver key => operand root receiver "receiver" fun receiver => do
-        operand root key "key" fun key => do pure (atom (.index pos field (readSaved receiver) (readSaved key)))
-    | .elemAt pos receiver key => operand root receiver "receiver" fun receiver => do
-        operand root key "key" fun key => do pure (atom (.elemAt pos (readSaved receiver) (readSaved key)))
-    | .inKeys pos key object => operand root key "key" fun key => do
-        operand root object "receiver" fun object => do pure (atom (.inKeys pos (readSaved key) (readSaved object)))
-    | .assign pos name namePos rhs => operand root rhs "value" fun rhs => do
-        pure (atom (.assign pos name namePos (readSaved rhs)))
+    | .read pos field a => exprOperand root a "receiver" true fun a => do pure (atom (.read pos field a))
+    | .equality pos equal left right => exprOperand root left "value" (isAtomicExpr right) fun left => do
+        exprOperand root right "value" true fun right => do pure (atom (.equality pos equal left right))
+    | .singletonTest pos tag equal testLeft left right =>
+        exprOperand root left "value" (isAtomicExpr right) fun left => do
+          exprOperand root right "value" true fun right => do
+            pure (atom (.singletonTest pos tag equal testLeft left right))
+    | .arith pos op left right => exprOperand root left "value" (isAtomicExpr right) fun left => do
+        exprOperand root right "value" true fun right => do pure (atom (.arith pos op left right))
+    | .index pos field receiver key => exprOperand root receiver "receiver" (isAtomicExpr key) fun receiver => do
+        exprOperand root key "key" true fun key => do pure (atom (.index pos field receiver key))
+    | .elemAt pos receiver key => exprOperand root receiver "receiver" (isAtomicExpr key) fun receiver => do
+        exprOperand root key "key" true fun key => do pure (atom (.elemAt pos receiver key))
+    | .inKeys pos key object => exprOperand root key "key" (isAtomicExpr object) fun key => do
+        exprOperand root object "receiver" true fun object => do pure (atom (.inKeys pos key object))
+    | .assign pos name namePos rhs => exprOperand root rhs "value" true fun rhs => do
+        pure (atom (.assign pos name namePos rhs))
     | .write pos field receiver rhs => operand root receiver "receiver" fun receiver => do
         operand root rhs "value" fun rhs => do pure (atom (.write pos field (readSaved receiver) (readSaved rhs)))
     | .indexWrite pos field receiver key rhs => operand root receiver "receiver" fun receiver => do
         operand root key "key" fun key => do operand root rhs "value" fun rhs => do
           pure (atom (.indexWrite pos field (readSaved receiver) (readSaved key) (readSaved rhs)))
-    | .elemWrite pos receiver key rhs => operand root receiver "receiver" fun receiver => do
-        operand root key "key" fun key => do operand root rhs "value" fun rhs => do
-          pure (atom (.elemWrite pos (readSaved receiver) (readSaved key) (readSaved rhs)))
+    | .elemWrite pos receiver key rhs =>
+        exprOperand root receiver "receiver" (isAtomicExpr key && isAtomicExpr rhs) fun receiver => do
+          exprOperand root key "key" (isAtomicExpr rhs) fun key => do
+            exprOperand root rhs "value" true fun rhs => do
+              pure (atom (.elemWrite pos receiver key rhs))
     | .alloc pos names es => operands root es fun es => do pure (atom (.alloc pos names (es.map readSaved)))
     -- A spread followed by an element that runs code is copied where it is
     -- written, as a call's is.
@@ -189,11 +207,9 @@ private partial def expression (root : Span) (e : Expr) (observed : Bool := true
     | .comma _ left right => operand root left "discard" fun _ => do
         operand root right "value" fun right => do pure (atom (.var e.span right.name))
     -- `(a, b) && c` is `a, (b && c)`, `||` alike: `a` runs, then the
-    -- operator over `b`, whose test then refines `c`'s operands. `b && c`
-    -- computes the whole's value, at the whole's claim, and is observed
-    -- only as the whole, around `a` and itself.
+    -- operator over `b`, whose test then refines `c`'s operands.
     | .logical p andOp (.comma _ l r) right =>
-        operand root l "discard" fun _ => expression root (.logical p andOp r right) (observed := false)
+        operand root l "discard" fun _ => expression root (.logical p andOp r right)
     | .logical _ andOp left right => logical root e left right andOp "condition"
     | .coalesce _ left right =>
         let binding ← saved root left.span "condition"
@@ -295,7 +311,6 @@ private partial def expression (root : Span) (e : Expr) (observed : Bool := true
         objectSources root e sources target
     | .arrayAssign _ targets rest rhs => operand root rhs "receiver" fun array => do
         arrayAssignments root e array targets rest
-  return if observed then .observe e.span core else core
 
 /-- `a && b` and `a || b`: right-associates same-operator chains (`(a && b) && c`
     has the same evaluation order and value as `a && (b && c)` in JavaScript,

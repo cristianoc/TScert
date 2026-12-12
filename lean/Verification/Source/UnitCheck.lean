@@ -1581,19 +1581,22 @@ private def projectUnitRaw (pm : PreparedModule) (req : Json) (extraOptional : L
 remapping table (`declMap`), and physical `unitIds` for one SCC of a parsed
 module AST. -/
 private def projectUnitWith (pm : PreparedModule) (req : Json) : Except String Json := do
-  let p ← projectUnitRaw pm req
+  let p ← projectUnitRaw pm req ["needPhysical"]
   let needDeclMap : Bool ← match req.getObjVal? "needDeclMap" with
     | .ok v => fromJson? v
     | .error _ => pure true
+  let needPhysical : Bool ← match req.getObjVal? "needPhysical" with
+    | .ok v => fromJson? v
+    | .error _ => pure false
   let declMap := if needDeclMap then
       p.sites.declarations.toList.map fun (canon, phys) => toJson (canon, phys)
     else []
-  return Json.mkObj [
+  return Json.mkObj ([
     ("input", encodeUnitInput p.input),
     ("wire", toJson p.input.wire),
     ("declMap", Json.arr declMap.toArray),
     ("unitIds", toJson p.unitIds)
-  ]
+  ] ++ if needPhysical then [("physicalInput", encodeUnitInput p.physicalInput)] else [])
 
 def projectUnit (req : Json) : Except String Json := do
   let pm ← prepareModule (← jField req "ast")
@@ -1723,6 +1726,236 @@ private def encodeUnitWork (w : SinglePass.UnitWork) : Json :=
     ("rowTableRows", toJson w.rowTableRows)
   ]
 
+private def encodeInspectFact (f : SinglePass.InspectFact) : Json :=
+  Json.mkObj [
+    ("kind", toJson f.kind),
+    ("text", toJson f.text),
+    ("conditional", toJson f.conditional)
+  ]
+
+private def encodeInspectImplication (im : SinglePass.InspectImplication) : Json :=
+  Json.mkObj [
+    ("test", toJson im.test),
+    ("target", toJson im.target),
+    ("type", toJson im.type)
+  ]
+
+private def encodeInspectEdge (e : SinglePass.InspectEdge) : Json :=
+  Json.mkObj [
+    ("source", toJson e.source),
+    ("target", toJson e.target),
+    ("pushed", toJson e.pushed),
+    ("meets", toJson e.meets),
+    ("carried", Json.arr (e.carried.map encodeInspectImplication).toArray)
+  ]
+
+private def encodeInspectNode (n : SinglePass.InspectNode) : Json :=
+  Json.mkObj [
+    ("id", toJson n.id),
+    ("term", toJson n.term),
+    ("continuation", toJson n.continuation),
+    ("handler", toJson n.handler),
+    ("liveSlots", toJson n.liveSlots),
+    ("visited", toJson n.visited),
+    ("slotsAfter", Json.arr (n.slotsAfter.map fun (s, nm) => Json.arr #[toJson s, toJson nm]).toArray),
+    ("resultType", toJson n.resultType),
+    ("factsAdded", Json.arr (n.factsAdded.map encodeInspectFact).toArray),
+    ("factsDropped", Json.arr (n.factsDropped.map encodeInspectFact).toArray),
+    ("factsAfter", Json.arr (n.factsAfter.map encodeInspectFact).toArray),
+    ("implies", Json.arr (n.implies.map encodeInspectImplication).toArray),
+    ("bounded", toJson n.bounded),
+    ("returned", toJson n.returned)
+  ]
+
+private def encodeInspectWalk (w : SinglePass.InspectWalk) : Json :=
+  Json.mkObj [
+    ("nodeCount", toJson w.nodeCount),
+    ("visited", toJson w.visited),
+    ("stopNode", toJson w.stopNode),
+    ("stopReason", toJson w.stopReason),
+    ("nodes", Json.arr (w.nodes.map encodeInspectNode)),
+    ("edges", Json.arr (w.edges.map encodeInspectEdge))
+  ]
+
+private def formatClosedFootprint (c : Footprints.Closed) : String :=
+  if c == Footprints.Closed.top then "any"
+  else if c.value == .keep && c.array == .keep && c.view == .keep then "pure ({})"
+  else
+    let parts :=
+      (if c.value != .keep then [s!"values: {EffectJson.changeName c.value}"] else []) ++
+      (if c.array != .keep then [s!"spines: {EffectJson.changeName c.array}"] else []) ++
+      (if c.view != .keep then [s!"views: {EffectJson.changeName c.view}"] else [])
+    "{ " ++ String.intercalate "; " parts ++ " }"
+
+private def formatTypePromise : CallEffects.TypePromise → String
+  | .guards p => s!"guards param #{p}"
+  | .asserts p => s!"asserts param #{p}"
+
+private def encodeStaticNodes (prog : ControlFlow.Program) (smap : RequestJson.SourceMap) : Json :=
+  Json.arr <| (prog.zipIdx.map fun (nd, idx) =>
+    let sm := (smap[idx]?).bind id
+    let spanJ : Json := match sm with
+      | some e => Json.arr #[toJson e.pos.1, toJson e.pos.2]
+      | none => .null
+    let roleJ : Json := match sm with
+      | some e => toJson e.role
+      | none => .null
+    let slotNamesJ : Json := match sm with
+      | some e => toJson (e.context.map (·.name))
+      | none => Json.arr #[]
+    Json.mkObj [
+      ("id", toJson idx),
+      ("term", toJson (DebugText.term 8 nd.expression)),
+      ("continuation", toJson (DebugText.continuation nd.continuation)),
+      ("handler", toJson (nd.handler.map DebugText.target)),
+      ("sourceSpan", spanJ),
+      ("role", roleJ),
+      ("slotNames", slotNamesJ)
+    ]).toArray
+
+private def encodeInspectInterface (ui : UnitInterface) : Json :=
+  Json.arr <| (ui.members.map fun (_, mi) =>
+    match mi with
+    | .function fi =>
+      Json.mkObj [
+        ("kind", toJson "function"),
+        ("name", toJson fi.name),
+        ("unit", toJson fi.unit),
+        ("certified", toJson fi.certified),
+        ("effect", encodeQualifiedEffect fi.effect),
+        ("ensures", toJson (fi.ensures.map DebugText.indexFact)),
+        ("guard", toJson (fi.guard.map formatTypePromise)),
+        ("rowTableRows", toJson fi.rowTable.rows.size)
+      ]
+    | .binding bi =>
+      Json.mkObj [
+        ("kind", toJson "binding"),
+        ("name", toJson bi.name),
+        ("bindingKind", toJson (match bi.kind with | .written => "written" | .claimed => "claimed" | .cell => "cell")),
+        ("ownedCell", toJson bi.ownedCell)
+      ]).toArray
+
+private def encodeInspectCallees (callees : List (String × CalleeAssumption)) : Json :=
+  Json.arr <| (callees.map fun (name, ca) =>
+    match ca with
+    | .ordinary =>
+      Json.mkObj [
+        ("name", toJson name),
+        ("kind", toJson "ordinary"),
+        ("unit", toJson ""),
+        ("effect", Json.null),
+        ("ensures", Json.arr #[]),
+        ("guard", Json.null),
+        ("rowTableRows", toJson 0)
+      ]
+    | .stated eff post prom unit =>
+      Json.mkObj [
+        ("name", toJson name),
+        ("kind", toJson "stated"),
+        ("unit", toJson unit),
+        ("effect", encodeQualifiedEffect eff),
+        ("ensures", toJson (post.map DebugText.indexFact)),
+        ("guard", toJson (prom.map formatTypePromise)),
+        ("rowTableRows", toJson 0)
+      ]
+    | .certified eff post prom rt unit =>
+      Json.mkObj [
+        ("name", toJson name),
+        ("kind", toJson "certified"),
+        ("unit", toJson unit),
+        ("effect", encodeQualifiedEffect eff),
+        ("ensures", toJson (post.map DebugText.indexFact)),
+        ("guard", toJson (prom.map formatTypePromise)),
+        ("rowTableRows", toJson rt.rows.size)
+      ]
+    | .sameFile eff post prom unit =>
+      Json.mkObj [
+        ("name", toJson name),
+        ("kind", toJson "sameFile"),
+        ("unit", toJson unit),
+        ("effect", encodeQualifiedEffect eff),
+        ("ensures", toJson (post.map DebugText.indexFact)),
+        ("guard", toJson (prom.map formatTypePromise)),
+        ("rowTableRows", toJson 0)
+      ]).toArray
+
+/-- Read-only extraction of lowered core calculus graphs, source maps, and
+member declarations for `inspect-unit` (`-dcalculus`, `-dfacts`, `-deffects`).
+Never affects `computeUnit`, `unitResult`, or any acceptance theorem. -/
+private def inspectUnitPlans (u : UnitInput) : Except String Json := do
+  let (claims, raw) ← unitFront u
+  let hasInit := u.members.any UnitRef.isInit
+  let owned := (u.ownedCells ++ (u.bindings.filter (·.2.ownedCell)).map (·.1)).eraseDups
+  let initOrd := if hasInit then u.initOrder <|> raw.initOrder else u.initOrder
+  let fr₀ := { raw with moduleOwned := owned, moduleConfined := u.confinedBindings, initOrder := initOrd, initRef := unitInitRef u.members }
+  let refs := (UnitNames.ofFront fr₀).references
+  let some leaderRef := u.members.head? | throw "empty unit member list"
+  let some idx := refs.finIdxOf? leaderRef | throw "missing unit leader"
+  let i := idx.val
+  let indices := Std.HashMap.ofList refs.toList.zipIdx
+  let indexOf (id : UnitRef) : Except String Nat := match indices.get? id with
+    | some j => .ok j
+    | none => .error s!"missing unit member {repr id}"
+  let membersIdx ← u.members.mapM indexOf
+  let fr := { fr₀ with groupTable := membersIdx.foldl (fun gs j => gs.setIfInBounds j membersIdx) fr₀.groupTable }
+  let imp := unitImports u fr membersIdx
+  let order := (PassProposals.calleesFirst fr membersIdx).filter (!fr.isInitialization ·)
+  let front : PlanningFront u.force := {
+    claims, raw := fr, qualified := imp.imports.qualified,
+    proposalInputs := some ⟨order, fr.init.flatMap SourceElaboration.stmtNames, imp.known, false⟩
+  }
+  let names := some [memberName (fr.unitId i)]
+  let (f₀, _) ← unitPlan u imp.imports imp.est imp.tables imp.sameFileChecks names front imp.known
+  let f := PassUnit.preparedUnit u.force {} true f₀
+  let mut memberJsons : Array Json := #[]
+  for j in f.fr.group i do
+    match f.plans[j]? with
+    | some (.ok (.graph name namePos r)) =>
+      let G := RequestJson.graph r.toRequest
+      let inputTypes := r.inputs.map (SinglePass.tyText G 2)
+      let goalStr := match r.promise with
+        | some (isAsserts, slot, ty) =>
+          s!"{if isAsserts then "asserts" else "guards"} #{slot} is {SinglePass.tyText G 2 ty}"
+        | none => SinglePass.tyText G 2 r.result
+      let assertionsJ := Json.arr <| (r.assertions.filterMap fun (lbl, k) =>
+        let fs := k.indices.map DebugText.indexAtom
+        if fs.isEmpty then none
+        else some (Json.mkObj [("label", toJson lbl), ("facts", toJson fs)])).toArray
+      let codesJ := Json.arr <| (r.codes.zipIdx.map fun (cr, cidx) =>
+        let cprog := GraphCode.program cr.entry.exprs cr.entry.conts
+        let csmap := ((r.codeSources[cidx]?).map (·.sourceMap)).getD []
+        Json.mkObj [
+          ("index", toJson cidx),
+          ("arity", toJson cr.entry.arity),
+          ("start", toJson cr.entry.start),
+          ("nodes", encodeStaticNodes cprog csmap)
+        ]).toArray
+      memberJsons := memberJsons.push <| Json.mkObj [
+        ("name", toJson name),
+        ("unit", toJson (f.fr.unitId j)),
+        ("namePos", Json.arr #[toJson namePos.1, toJson namePos.2]),
+        ("start", toJson r.start),
+        ("cuts", toJson r.cuts),
+        ("inputs", toJson inputTypes),
+        ("goal", toJson goalStr),
+        ("footprint", toJson (formatClosedFootprint r.footprint)),
+        ("onThrow", toJson r.onThrow),
+        ("fresh", toJson r.fresh),
+        ("entryIndices", toJson (r.entryIndices.map DebugText.indexAtom)),
+        ("ensures", toJson (r.ensures.map DebugText.indexFact)),
+        ("assertions", assertionsJ),
+        ("nodes", encodeStaticNodes r.program r.sourceMap),
+        ("codes", codesJ)
+      ]
+    | some (.error err) =>
+      memberJsons := memberJsons.push <| Json.mkObj [
+        ("name", toJson (memberName (f.fr.unitId j))),
+        ("unit", toJson (f.fr.unitId j)),
+        ("error", toJson err)
+      ]
+    | none => pure ()
+  return Json.arr memberJsons
+
 private def handleWorkerRequestCached (cache : Std.HashMap String PreparedModule) (line : String) :
     Except String (String × Bool × Std.HashMap String PreparedModule) := do
   let j ← Json.parse line
@@ -1785,6 +2018,53 @@ private def handleWorkerRequestCached (cache : Std.HashMap String PreparedModule
 def handleWorkerRequest (line : String) : Except String String :=
   Prod.fst <$> handleWorkerRequestCached {} line
 
+private def isInspectUnitRequest (line : String) : Bool :=
+  match Json.parse line with
+  | .ok j =>
+    match j.getObjValAs? String "op" with
+    | .ok "inspect-unit" => true
+    | _ => false
+  | .error _ => false
+
+private def handleInspectUnit (trimmed : String) : IO String := do
+  match Json.parse trimmed with
+  | .error msg => return (Json.mkObj [("error", toJson msg)]).compress
+  | .ok j =>
+    let decoded : Except String (UnitInput × Option UnitInput) := do
+      checkAllowedFields j ["op", "input"] ["physicalInput"]
+      let u ← decodeUnitInput (← jField j "input")
+      let phys ← match j.getObjVal? "physicalInput" with
+        | .ok .null | .error _ => pure none
+        | .ok pv => some <$> decodeUnitInput pv
+      return (u, phys)
+    match decoded with
+    | .error msg => return (Json.mkObj [("error", toJson msg)]).compress
+    | .ok (u, phys) =>
+      SinglePass.resetInspectWalks
+      SinglePass.resetUnitWork
+      let out ← IO.lazyPure fun _ => (computeUnit u).1
+      let walks ← SinglePass.takeInspectWalks
+      let work ← SinglePass.snapshotUnitWork trimmed.utf8ByteSize
+      let membersJ ← IO.lazyPure fun _ =>
+        match inspectUnitPlans (phys.getD u) with
+        | .ok ms => ms
+        | .error _ =>
+          match inspectUnitPlans u with
+          | .ok ms => ms
+          | .error _ => Json.arr #[]
+      let (unitJ, accepted) := match out.verdict with
+        | .accepted leader .. => (toJson leader, true)
+        | .refused leader .. => (toJson leader, false)
+      return (Json.mkObj [
+        ("unit", unitJ),
+        ("accepted", toJson accepted),
+        ("members", membersJ),
+        ("interface", encodeInspectInterface out.interface),
+        ("callees", encodeInspectCallees u.callees),
+        ("walks", Json.arr (walks.map encodeInspectWalk)),
+        ("work", encodeUnitWork work)
+      ]).compress
+
 /-- Persistent stdin/stdout JSON-line worker (`--unit-worker`). Each input
 line yields one flushed JSON line on stdout (`{"error": ...}` on malformed
 requests) until stdin closes. Caches `PreparedModule` by `moduleId` in memory
@@ -1799,6 +2079,10 @@ def unitWorker : IO UInt32 := do
     if line.isEmpty then break
     let trimmed := line.trimAscii.toString
     if trimmed.isEmpty then continue
+    if isInspectUnitRequest trimmed then
+      let reply ← handleInspectUnit trimmed
+      RequestCli.printFlushed reply
+      continue
     SinglePass.resetUnitWork
     let (reply, withWork, nextCache) ← IO.lazyPure fun _ =>
       match handleWorkerRequestCached cache trimmed with

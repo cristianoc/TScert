@@ -160,7 +160,6 @@ ends at that write. -/
 
 /-- Read paths in an execution plan, including both arms and their tests. -/
 partial def planPaths : SourceExecution.Plan → List (String × List PropKey)
-  | .observe _ p => planPaths p
   | .sequence _ _ p q => planPaths p ++ planPaths q
   | .choose _ _ _ _ p y n => planPaths p ++ planPaths y ++ planPaths n
   | .atom _ (.evaluate e _ _) =>
@@ -170,7 +169,6 @@ partial def planPaths : SourceExecution.Plan → List (String × List PropKey)
   | .atom .. => []
 
 partial def testedPaths : SourceExecution.Plan → List (String × List PropKey)
-  | .observe _ p => testedPaths p
   | .sequence _ _ p q => testedPaths p ++ testedPaths q
   | .choose _ _ _ _ p y n => planPaths p ++ testedPaths y ++ testedPaths n
   | .atom .. => []
