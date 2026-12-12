@@ -871,12 +871,12 @@ function formatOperation(op: ExecutionOperation, idx: SourceIndex): string {
         : op.effect.kind === "cellWrite" ? ` [cellWrite ${op.effect.name}]`
         : op.effect.kind === "cellUpdate" ? ` [cellUpdate ${op.effect.name}]`
         : "";
-      return `eval «${idx.snippet(op.source, 48)}»${eff}`;
+      return `eval ${op.prepared}${eff}`;
     }
     case "methodRead":
       return `methodRead ${op.receiver.name}${op.key ? `[${op.key.name}]` : ""} «${idx.snippet(op.source, 44)}»`;
     case "invokeSaved":
-      return `invoke ${op.receiver.name}.${op.method.name} «${idx.snippet(op.source, 44)}»`;
+      return `invoke ${op.receiver.name}.${op.method.name}  (${op.prepared})`;
     case "snapshotSpread":
       return `snapshotSpread ${op.value.name} «${idx.snippet(op.source, 44)}»`;
     case "snapshotObject":
