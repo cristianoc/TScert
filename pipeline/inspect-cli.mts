@@ -160,10 +160,11 @@ export function calculusLanguageReference(): string {
     "core calculus nodes (`ControlFlow.Node`), then verifies every node in a single",
     "proved Lean pass (`SinglePass`) over normalized types, heap facts, and frames.",
     "",
-    "1. Slots & Value Names",
+    "1. Slots, Nodes & Value Names",
     "   #i           Context slot i (aligned with `#i:varName` from the TS source map).",
-    "   nK           SSA-like value name K created by the walk; facts are stated over nK.",
-    "   nK@entry     Value of name nK at function entry (used in `@ensures` and framing).",
+    "   nL           CFG node ID L (entry marked `▸`, jump targets `→ nL`, `yes → nA`).",
+    "   vK           SSA-like value name K created by the walk; facts are stated over vK.",
+    "   vK@entry     Value of name vK at function entry (used in `@ensures` and framing).",
     "",
     "2. Core Calculus Terms (`Tm`)",
     "   null | undefined | true | false | 42 | \"s\" | 1n | sym(id)",
@@ -174,7 +175,7 @@ export function calculusLanguageReference(): string {
     "   a[i]         Checked dense/typed-array element read; `a[i] := v` element write.",
     "   len(a)       Array or typed-array length (`a.length`).",
     "   f.call(r, …) Function or method call with explicit receiver `r`; `new f(…)` construct.",
-    "   test(T, e)   Runtime tag/value test (e.g. `==\"k0\"`, `null`, `number`, `string`).",
+    "   test(T, e)   Runtime tag/value test (e.g. `===\"k0\"`, `===null`, `typeof===string`).",
     "   (a op b)     Primitive arithmetic / comparison / bitwise operator (`+`, `<`, `===`, …).",
     "   throw e      Explicit throw (transfers to the node's `handler → nH` if present).",
     "   goto[N]      Nested closure / lambda execution graph of N calculus nodes.",
@@ -191,12 +192,12 @@ export function calculusLanguageReference(): string {
     "",
     "4. Facts & Implications (`-dfacts`)",
     "   + / -                        Facts gained / dropped by executing this node.",
-    "   n1 < len(n0), n1 ≤ n2        Linear arithmetic & array-bounds inequalities.",
-    "   int(nK), index(nK)           Safe-integer and non-negative array-index proofs.",
-    "   [if nC] F / [unless nC] F    Conditional fact: F holds when boolean nC is true / false.",
-    "   ⇒ if nTest: nTarget : T      Type-predicate / guard implication carried along edges.",
-    "   n0.f ∈ S / cell n0.f ∈ S     Known field or mutable-cell value sets.",
-    "   apart(nA.p, nB.q)            Heap-separation / non-aliasing proof between paths.",
+    "   v1 < len(v0), v1 ≤ v2        Linear arithmetic & array-bounds inequalities.",
+    "   int(vK), index(vK)           Safe-integer and non-negative array-index proofs.",
+    "   [if vC] F / [unless vC] F    Conditional fact: F holds when boolean vC is true / false.",
+    "   ⇒ if vTest: vTarget : T      Type-predicate / guard implication carried along edges.",
+    "   v0.f ∈ S / cell v0.f ∈ S     Known field or mutable-cell value sets.",
+    "   apart(vA.p, vB.q)            Heap-separation / non-aliasing proof between paths.",
     "   [pruned/unreachable]         CFG edge whose narrowed context is unsatisfiable.",
     "",
     "5. Effects & Frames (`-deffects`)",
@@ -1172,13 +1173,13 @@ function formatGraphNodes(
       } else {
         if (wn.slotsAfter.length > 0) {
           const binds = wn.slotsAfter
-            .map(([s, nm]) => `${labelSlotAfter(s, sn.slotNames, wn.slotsAfter.length)}=n${nm}`)
+            .map(([s, nm]) => `${labelSlotAfter(s, sn.slotNames, wn.slotsAfter.length)}=v${nm}`)
             .join(" ");
           out.push(`        names:  ${binds}`);
         }
         if (wn.implies.length > 0) {
           for (const im of wn.implies) {
-            out.push(`        ⇒ if n${im.test} is true: n${im.target} : ${im.type}`);
+            out.push(`        ⇒ if v${im.test} is true: v${im.target} : ${im.type}`);
           }
         }
         if (wn.factsAdded.length > 0 || wn.factsDropped.length > 0) {
@@ -1198,7 +1199,7 @@ function formatGraphNodes(
             out.push(`        edge → ${e.target}  [pruned / unreachable]`);
           } else if (e.carried.length > 0) {
             const cText = e.carried
-              .map((im) => `if n${im.test}: n${im.target} : ${im.type}`)
+              .map((im) => `if v${im.test}: v${im.target} : ${im.type}`)
               .join("; ");
             out.push(`        edge → ${e.target}  carries: ${cText}`);
           }
@@ -1225,7 +1226,7 @@ export function formatCalculusAndFactsSection(
     : "facts & implications";
   const out: string[] = [
     `\n── ${label} ──`,
-    "  legend: #i:name = context slot, nK = value name, + / - = facts gained / dropped, ⇒ = implication (`tscert --lang` for syntax)",
+    "  legend: #i:name = context slot, nL = node ID, vK = value name, + / - = facts gained / dropped, ⇒ = implication (`tscert --lang` for syntax)",
   ];
   let shown = 0;
   for (const ins of inspections) {
@@ -1485,7 +1486,7 @@ function replaceMatches(text: string, re: RegExp, fn: (m: RegExpExecArray) => st
 }
 
 function colorizeSlotsAndStrings(text: string): string {
-  const re = /("(?:[^"\\]|\\.)*")|(#\d+(?::[^\s,()[\]{}=]+)?|\bn\d+(?:@entry)?\b)|(\b(?:null|undefined|true|false|new|throw|test|len|merge)\b)/g;
+  const re = /("(?:[^"\\]|\\.)*")|(#\d+(?::[^\s,()[\]{}=]+)?|\b[nv]\d+(?:@entry)?\b)|(\b(?:null|undefined|true|false|new|throw|test|len|merge)\b)/g;
   return replaceMatches(text, re, (m) => {
     if (m[1] !== undefined) return green(m[0]);
     if (m[2] !== undefined) return cyan(m[0]);

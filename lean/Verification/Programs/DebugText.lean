@@ -13,9 +13,9 @@ public import Verification.Semantics.Facts.HeapSeparation
 
 One-line text of a node's term and of the facts a state holds, read by the
 pass's dump (`TSCERT_DUMP`, docs/REQUEST-PROTOCOL.md). A slot `#i` is the
-`i`-th slot of the node's context; a name `nK` is the name a state gives a
-value, which facts are stated over. The text is for reading only: nothing
-parses it and no check reads it.
+`i`-th slot of the node's context; a CFG node is `nL`; a value name `vK` is
+the SSA-like name a state gives a value, which facts are stated over. The text
+is for reading only: nothing parses it and no check reads it.
 -/
 
 namespace Verification.DebugText
@@ -23,7 +23,7 @@ namespace Verification.DebugText
 open ControlFlow
 
 /-- A single-line rendering of a value's derived `Repr`. -/
-def oneLine {α : Type} [Repr α] (a : α) : String := (repr a).pretty 100000
+def oneLine {α : Type} [Repr α] (a : α) : String := (repr a).pretty 10000
 
 /-- Render an IEEE-754 number bit pattern as a readable decimal/integer literal. -/
 def numBits (bits : UInt64) : String :=
@@ -36,22 +36,36 @@ def numBits (bits : UInt64) : String :=
       if f < 0.0 then s!"-{(-f).toUInt64}" else s!"{f.toUInt64}"
     else toString f
 
+def key (k : PropKey) : String :=
+  match k with
+  | .str s => s
+  | .sym id => s!"[sym#{id}]"
+
 def tag : Tag → String
-  | .numEq bits => s!"=={numBits bits}"
-  | .strEq v => s!"=={v.quote}"
-  | t => oneLine t |>.replace "Verification.Tag." ""
+  | .isNul => "===null"
+  | .isUndef => "===undefined"
+  | .isNullish => "==null"
+  | .isBool => "typeof===boolean"
+  | .isNum => "typeof===number"
+  | .isStr => "typeof===string"
+  | .isBigint => "typeof===bigint"
+  | .isSymbol => "typeof===symbol"
+  | .isFun => "typeof===function"
+  | .typeofObject => "typeof===object"
+  | .isRef => "isObject"
+  | .isArray => "Array.isArray"
+  | .truthy => "truthy"
+  | .numEq bits => s!"==={numBits bits}"
+  | .strEq v => s!"==={v.quote}"
+  | .boolEq b => s!"==={b}"
+  | .bigintEq i => s!"==={i}n"
+  | .hasKey k => s!"hasKey({key k})"
 
 def arith (op : Arith) : String :=
   match op with
   | .add => "+" | .sub => "-" | .mul => "*" | .div => "/" | .pow => "**" | .xor => "^" | .rem => "%"
   | .bitAnd => "&" | .bitOr => "|" | .shl => "<<" | .shr => ">>" | .ushr => ">>>"
-  | .lt => "<" | .le => "<=" | .gt => ">" | .ge => ">=" | .eq => "==="
-  | o => oneLine o |>.replace "Verification.Arith." ""
-
-def key (k : PropKey) : String :=
-  match k with
-  | .str s => s
-  | .sym id => s!"[sym#{id}]"
+  | .lt => "<" | .le => "<=" | .gt => ">" | .ge => ">=" | .eq => "===" | .looseEq => "=="
 
 /-- A term, at most `depth` constructors deep (`…` below). -/
 partial def term (depth : Nat := 6) : Tm → String
@@ -107,16 +121,28 @@ def node (n : ControlFlow.Node) : String :=
   s!"{term 8 n.expression}   [{continuation n.continuation}]" ++
     (match n.handler with | some h => s!" handler → {target h}" | none => "")
 
-def heapTerm (t : HeapKnowledge.Term) : String :=
-  let base := s!"n{t.slot}" ++ String.join (t.path.map ("." ++ ·)) ++ (if t.atEntry then "@entry" else "")
-  match t.kind with
-  | .value => base | .length => s!"len({base})" | .view => s!"view({base})" | .strLength => s!"slen({base})"
+def termKind (base : String) : HeapKnowledge.Term.Kind → String
+  | .value => base
+  | .length => s!"len({base})"
+  | .view => s!"view({base})"
+  | .strLength => s!"slen({base})"
   | .bitMask m => s!"mask{m}({base})"
 
-def form (F : Linear.Form HeapKnowledge.Term) : String :=
+def heapTerm (t : HeapKnowledge.Term) : String :=
+  let base := s!"v{t.slot}" ++ String.join (t.path.map ("." ++ ·)) ++ (if t.atEntry then "@entry" else "")
+  termKind base t.kind
+
+def formOf {V : Type} (fmt : V → String) (F : Linear.Form V) : String :=
   if F.isEmpty then "0" else
   String.intercalate " + " (F.map fun (x, c) =>
-    if c == 1 then heapTerm x else if c == -1 then s!"-{heapTerm x}" else s!"{c}·{heapTerm x}")
+    if c == 1 then fmt x else if c == -1 then s!"-{fmt x}" else s!"{c}·{fmt x}")
+
+def form (F : Linear.Form HeapKnowledge.Term) : String :=
+  formOf heapTerm F
+
+def linearFactOf {V : Type} (fmt : V → String) : Linear.Fact V → String
+  | .le F d => s!"{formOf fmt F} ≤ {d}"
+  | .ne F d => s!"{formOf fmt F} ≠ {d}"
 
 def guardTag : HeapKnowledge.GuardTag → String
   | .null => "=== null"
@@ -129,7 +155,7 @@ def guardTag : HeapKnowledge.GuardTag → String
   | .notFls => "!== false"
 
 def pathStr (slot : Nat) (path : List String) : String :=
-  s!"n{slot}" ++ String.join (path.map ("." ++ ·))
+  s!"v{slot}" ++ String.join (path.map ("." ++ ·))
 
 def indexShift (sh : HeapKnowledge.IndexShift) : String :=
   if sh.terms.isEmpty then toString sh.offset
@@ -137,31 +163,72 @@ def indexShift (sh : HeapKnowledge.IndexShift) : String :=
   else if sh.offset > 0 then s!"{form sh.terms} + {sh.offset}"
   else s!"{form sh.terms} - {-sh.offset}"
 
-partial def indexFact : HeapKnowledge.IndexFact → String
-  | .linear (.le F d) => s!"{form F} ≤ {d}"
-  | .linear (.ne F d) => s!"{form F} ≠ {d}"
-  | .int n => s!"int(n{n})"
-  | .index n => s!"index(n{n})"
-  | .pastSafe n => s!"pastSafe(n{n})"
-  | .length a l => s!"length(n{a}) = n{l}"
-  | .bound a i strict => s!"n{i} {if strict then "<" else "≤"} len(n{a})"
+def indexBound (b : HeapKnowledge.IndexBound) : String :=
+  match b.base with
+  | none => toString b.offset
+  | some t =>
+    if b.offset == 0 then heapTerm t
+    else if b.offset > 0 then s!"{heapTerm t} + {b.offset}"
+    else s!"{heapTerm t} - {-b.offset}"
+
+def boundVar : HeapKnowledge.Bound → String
+  | .index => "k"
+  | .elem => "elem"
+  | .offset d => s!"k+{d}"
+  | .project k path =>
+    let base := "elem" ++ String.join (path.map ("." ++ ·))
+    termKind base k
+  | .parallel slot path sh k elemPath =>
+    let base := s!"{pathStr slot path}[{indexShift sh}]" ++ String.join (elemPath.map ("." ++ ·))
+    termKind base k
+  | .free t => heapTerm t
+
+def linearClause (fmt : V → String) : HeapKnowledge.LinearClause V → String
+  | .atom F => linearFactOf fmt F
+  | .either a b => s!"({linearClause fmt a}) ∨ ({linearClause fmt b})"
+
+def elemTarget : HeapKnowledge.ElemTarget → String
+  | .self path => "elem" ++ String.join (path.map ("." ++ ·))
+  | .parallel slot path sh elemPath =>
+    s!"{pathStr slot path}[{indexShift sh}]" ++ String.join (elemPath.map ("." ++ ·))
+
+def bodyClause : HeapKnowledge.BodyClause → String
+  | .clause c => linearClause boundVar c
+  | .guarded t g b => s!"({elemTarget t} {guardTag g}) ∨ ({bodyClause b})"
+  | .either a b => s!"({bodyClause a}) ∨ ({bodyClause b})"
+
+def indexFact : HeapKnowledge.IndexFact → String
+  | .linear F => linearFactOf heapTerm F
+  | .int n => s!"int(v{n})"
+  | .index n => s!"index(v{n})"
+  | .pastSafe n => s!"pastSafe(v{n})"
+  | .length a l => s!"length(v{a}) = v{l}"
+  | .bound a i strict => s!"v{i} {if strict then "<" else "≤"} len(v{a})"
   | .either a b => s!"({indexFact a}) ∨ ({indexFact b})"
   | .guarded x p g b => s!"({pathStr x p} {guardTag g}) ∨ ({indexFact b})"
-  | .element v a sh => s!"n{v} = n{a}[{indexShift sh}]"
-  | .fieldRead v o f => s!"n{v} = n{o}.{f}"
+  | .element v a sh => s!"v{v} = v{a}[{indexShift sh}]"
+  | .fieldRead v o f => s!"v{v} = v{o}.{f}"
+  | .every s p lo hi body =>
+    let cs := String.intercalate " ∧ " (body.map bodyClause)
+    s!"∀k ∈ [{indexBound lo}, {indexBound hi}) of {pathStr s p}: {cs}"
+  | .atIndex s p sh g body =>
+    let elem := s!"{pathStr s p}[{indexShift sh}]"
+    let rhs := linearClause boundVar body
+    match g with
+    | none => s!"at {elem}: {rhs}"
+    | some gt => s!"at {elem}: ({elem} {guardTag gt}) ∨ ({rhs})"
   | .apart a p b q => s!"apart({pathStr a p}, {pathStr b q})"
   | .spineApart a p b q => s!"spineApart({pathStr a p}, {pathStr b q})"
   | .elemSpineApart a p b q => s!"elemSpineApart({pathStr a p}, {pathStr b q})"
   | .bufferApart a p b q => s!"bufferApart({pathStr a p}, {pathStr b q})"
-  | .same a b => s!"same(n{a}, n{b})"
-  | f => oneLine f |>.replace "Verification.HeapKnowledge.IndexFact." ""
+  | .same a b => s!"same(v{a}, v{b})"
 
-/-- An index atom with its condition: `[if nC]` holds where the Boolean `nC`
-is true, `[unless nC]` where it is false. -/
+/-- An index atom with its condition: `[if vC]` holds where the Boolean `vC`
+is true, `[unless vC]` where it is false. -/
 def indexAtom (a : HeapKnowledge.IndexAtom) : String :=
   (match a.cond with
    | none => ""
-   | some c => if a.negated then s!"[unless n{c}] " else s!"[if n{c}] ") ++ indexFact a.fact
+   | some c => if a.negated then s!"[unless v{c}] " else s!"[if v{c}] ") ++ indexFact a.fact
 
 def litSet {α : Type} (kind : String) (fmt : α → String) : ValueSets.Lit α → Option String
   | .these [] => none
@@ -194,18 +261,40 @@ def valueSet (s : ValueSets.ValueSet) : String :=
        | some ks => [s!"object ({ks.length} constraints)"])
     if parts.isEmpty then "never" else String.intercalate " | " parts
 
+/-- Human-readable summary of a `CallEffects.ElemPred`. -/
+def elemPred (p : CallEffects.ElemPred) : String :=
+  let allNonNullish := p.bool && p.num && p.str && p.big && p.sym && p.obj
+  if allNonNullish && p.nul && p.undef then "any"
+  else if allNonNullish && !p.nul && !p.undef then "non-nullish"
+  else if allNonNullish && !p.nul && p.undef then "non-null"
+  else if allNonNullish && p.nul && !p.undef then "defined-or-null"
+  else
+    let parts : List String :=
+      (if p.nul then ["null"] else []) ++
+      (if p.undef then ["undefined"] else []) ++
+      (if p.bool then ["boolean"] else []) ++
+      (if p.num then ["number"] else []) ++
+      (if p.str then ["string"] else []) ++
+      (if p.big then ["bigint"] else []) ++
+      (if p.sym then ["symbol"] else []) ++
+      (if p.obj then ["object"] else [])
+    if parts.isEmpty then "never" else String.intercalate " | " parts
+
 /-- Human-readable summary of a `HeapLinks.Link`. -/
 def link (g : HeapLinks.Link) : String :=
-  if g.alias then s!"n{g.cell} = n{g.value}"
-  else s!"n{g.cell}.{key g.field}{if g.optional then "?" else ""} = n{g.value}"
+  if g.alias then s!"v{g.cell} = v{g.value}"
+  else s!"v{g.cell}.{key g.field}{if g.optional then "?" else ""} = v{g.value}"
 
 /-- Human-readable summary of a `HeapSeparation.Fact`. -/
 def sep (f : HeapSeparation.Fact) : String :=
   let fieldsStr (ks : Option (List PropKey)) : String := match ks with
     | none => ".*"
     | some [k] => s!".{key k}"
-    | some ls => ".{" ++ String.intercalate "," (ls.map key) ++ "}"
-  let ps := f.partners.map fun (p, ks) => s!"n{p}{fieldsStr (some ks)}"
-  s!"apart(n{f.slot}{fieldsStr f.fields}, {String.intercalate ", " ps})"
+    | some ls =>
+      if ls.length ≤ 5 then ".{" ++ String.intercalate "," (ls.map key) ++ "}"
+      else ".{" ++ String.intercalate "," (ls.take 4 |>.map key) ++ s!",… (+{ls.length - 4})}"
+  let ps := f.partners.map fun (p, ks) => s!"v{p}{fieldsStr (some ks)}"
+  s!"apart(v{f.slot}{fieldsStr f.fields}, {String.intercalate ", " ps})"
 
 end Verification.DebugText
+
