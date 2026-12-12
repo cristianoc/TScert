@@ -156,9 +156,8 @@ function main(): void {
     const helloOut = runCliProc([helloFile, "--project", badProj, "-dlowering", "-dcalculus", "-dfacts"], 0, env);
     assert.doesNotMatch(helloOut.stdout, /\bobserve\b/);
     const topLevelLets = helloOut.stdout.match(/^        let /gm) ?? [];
-    assert.equal(topLevelLets.length, 2, `expected 2 root ANF bindings, got ${topLevelLets.length}:\n${helloOut.stdout}`);
-    const topLevelEvals = helloOut.stdout.match(/^        eval /gm) ?? [];
-    assert.equal(topLevelEvals.length, 1, `expected 1 root eval, got ${topLevelEvals.length}:\n${helloOut.stdout}`);
+    assert.equal(topLevelLets.length, 0, `expected 0 ANF let temporaries for atomic operands, got ${topLevelLets.length}:\n${helloOut.stdout}`);
+    assert.match(helloOut.stdout, /^        eval "hello, " \+ name$/m);
     assert.match(helloOut.stdout, /names:\s+#0=n\d+\s+#1:name=n\d+/);
     assert.doesNotMatch(helloOut.stdout, /names:\s+#0:name=/);
 

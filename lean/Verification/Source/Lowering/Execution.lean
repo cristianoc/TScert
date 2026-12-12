@@ -849,6 +849,29 @@ private partial def executionBranches : SourceExecution.Plan → Bool
   | .sequence _ _ evaluate next => executionBranches evaluate || executionBranches next
   | .choose .. => true
 
+/-- Left-to-right read of `name` inside a prepared expression whose atomic
+    operands (`.var` / `.lit`) were kept inline by `ExpressionPlan`. -/
+private partial def exprEntryRead (name : String) (immutable : Bool) : Fragment.Expr → Option Span × Bool
+  | .var p n => (if n == name then some p else none, true)
+  | .lit .. => (none, true)
+  | .not _ a | .unary _ _ a | .cast _ _ a | .shapeTest _ _ _ a | .read _ _ a =>
+      exprEntryRead name immutable a
+  | .equality _ _ l r | .singletonTest _ _ _ _ l r | .arith _ _ l r
+  | .index _ _ l r | .elemAt _ l r | .inKeys _ l r =>
+      let (found, more) := exprEntryRead name immutable l
+      if found.isSome || !more then (found, false) else exprEntryRead name immutable r
+  | .assign _ _ _ rhs =>
+      let (found, _) := exprEntryRead name immutable rhs
+      (found, false)
+  | .elemWrite _ r k v =>
+      let (f1, m1) := exprEntryRead name immutable r
+      if f1.isSome || !m1 then (f1, false) else
+        let (f2, m2) := exprEntryRead name immutable k
+        if f2.isSome || !m2 then (f2, false) else
+          let (f3, _) := exprEntryRead name immutable v
+          (f3, false)
+  | _ => (none, immutable)
+
 /-- A source read in the unconditional, effect-free prefix of a shared plan.
 Its claim is an entry candidate checked by the incoming branch edge. A value
 binding (`immutable`) holds one value throughout, so a read of it past other
@@ -858,13 +881,18 @@ assertion does, ends the prefix, but a call of a native intrinsic (a `%`
 name no source declares), whose contract states no promise. -/
 private partial def executionEntryRead (name : String) (immutable : Bool := false) :
     SourceExecution.Plan → Option Span × Bool
-  | .atom _ (.evaluate original _ .none) =>
+  | .atom _ (.evaluate original prepared .none) =>
     match original with
     | .var p n => (if n == name then some p else none, true)
     | .lit .. => (none, true)
-    | _ => (none, immutable)
+    | _ =>
+      let (found, more) := exprEntryRead name immutable prepared
+      if found.isSome then (found, false) else (none, immutable && more)
   | .atom _ (.methodRead ..) | .atom _ (.referenceRead ..) | .atom _ (.positionRead ..) => (none, immutable)
   | .atom _ (.evaluate (.call _ (.var _ callee) ..) _ _) => (none, immutable && callee.startsWith "%")
+  | .atom _ (.evaluate _ prepared _) =>
+      let (found, _) := exprEntryRead name immutable prepared
+      (found, false)
   | .sequence _ _ evaluate next =>
     let (found, more) := executionEntryRead name immutable evaluate
     if found.isSome || !more then (found, false) else executionEntryRead name immutable next
