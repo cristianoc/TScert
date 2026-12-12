@@ -352,7 +352,12 @@ discharges ([review obligations](docs/SOURCE-CONTRACTS.md#review-obligations)):
 - Every commit carries a commit record in the format of the
   [review skill](.claude/skills/review/SKILL.md), which the `commit-msg`
   hook (`make setup-git-hooks`) checks; a review of agent work is rendered
-  from records (`node dev/commit-records.mts`), never written by hand. A
+  from records (`node dev/commit-records.mts`), never written by hand.
+  When a commit changes verification behaviour, lowering, facts or
+  implications, effects/frames, refusals, or work, include a focused
+  `Inspection (<case>#<fn> <flags>):` excerpt from `verify-source.mts`
+  (Before and After when comparing a change) so the semantic diff renders
+  its effect by example. A
   record uses only the [glossary](docs/GLOSSARY.md)'s terms, plain words
   and the terms of TypeScript and the code, explaining any other where it
   first appears; before a push, any deep dive the range calls for is

@@ -21,16 +21,29 @@ function at(rev: string, path: string): string | undefined {
   try { return git(["show", `${rev}:${path}`]); } catch { return undefined; }
 }
 
-/** The pipeline cases an Effect section names, as the commit has them (a
- * removed case as its parent had it): the program, its kind, and the span its
- * expected diagnostic names, from `pipeline/cases.mts`. */
+/** The pipeline cases an Effect section or Inspection heading names, as the
+ * commit has them (a removed case as its parent had it): the program, its kind,
+ * and the span its expected diagnostic names, from `pipeline/cases.mts`. */
 function examplesOf(rev: string, text: string): Map<string, Example> {
   const found = new Map<string, Example>();
+  const names = new Set<string>();
   const effect = /^Effect:\s*\n((?: {2,}.*\n?|\s*\n)*)/m.exec(text);
-  if (!effect) return found;
-  // A line's first field, or "" for a line with none, which no name matches;
-  // an agreement line's first field is the case, then its unit.
-  const names = effect[1].split("\n").map(l => (l.trim().split(/\s{3,}/)[0] ?? "").split(/\s+/)[0] ?? "").filter(n => n && /^[\w/.-]+$/.test(n));
+  if (effect) {
+    // A line's first field, or "" for a line with none, which no name matches;
+    // an agreement line's first field is the case, then its unit.
+    for (const l of effect[1].split("\n")) {
+      const n = (l.trim().split(/\s{3,}/)[0] ?? "").split(/\s+/)[0] ?? "";
+      if (n && /^[\w/.-]+$/.test(n)) names.add(n);
+    }
+  }
+  for (const m of text.matchAll(/^(?:Inspection|Trace|Walk)\s*\(([^)]+)\):/gm)) {
+    const token = (m[1] ?? "").trim().split(/\s+/)[0] ?? "";
+    const cleaned = token
+      .replace(/^pipeline\/examples\//, "")
+      .replace(/#.*$/, "")
+      .replace(/\.ts$/, "");
+    if (cleaned && /^[\w/.-]+$/.test(cleaned)) names.add(cleaned);
+  }
   for (const name of names) {
     for (const r of [rev, `${rev}^`]) {
       const source = at(r, `pipeline/examples/${name}.ts`);
