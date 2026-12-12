@@ -616,7 +616,8 @@ function renderInspectionDelta(before: readonly string[], after: readonly string
   if (b.heartbeats !== undefined && a.heartbeats !== undefined && b.heartbeats > 0 && b.heartbeats !== a.heartbeats) {
     const pct = ((a.heartbeats - b.heartbeats) / b.heartbeats) * 100;
     const sign = pct > 0 ? "+" : "";
-    const cls = pct < -1 ? "ok" : pct > 1 ? "neg" : "neutral";
+    const newlyVerified = b.verdict !== undefined && b.verdict !== "verified" && a.verdict === "verified";
+    const cls = pct < -1 ? "ok" : pct > 1 && !newlyVerified ? "neg" : "neutral";
     chips.push(
       `<span class="ins-delta-chip ${cls}"><span class="ins-delta-label">heartbeats</span> ` +
         `${esc(b.heartbeatsText ?? String(b.heartbeats))} <span class="arrow">→</span> ${esc(a.heartbeatsText ?? String(a.heartbeats))} ` +
@@ -1326,9 +1327,13 @@ ul.effect .pipeline { color:var(--muted) } ul.effect .now.unsound { color:${SYNT
 .ins-plan.pad-4 { padding-left:80px } .ins-plan.pad-5 { padding-left:92px } .ins-plan.pad-6 { padding-left:104px }
 .ins-contract-line { white-space:pre-wrap; font-size:12px; color:var(--ink) }
 .ins-raw { padding:1px 8px; font-size:12px; color:var(--muted) }
-.ins-work-table { font:12px/1.4 var(--mono) } .ins-work-table th.num, .ins-work-table td.num { text-align:right }
+.ins-work-table { font:11.5px/1.35 var(--mono) } .ins-work-table th, .ins-work-table td { padding:5px 6px; white-space:nowrap }
+.ins-work-table th { font-size:10px } .ins-work-table th.num, .ins-work-table td.num { text-align:right }
 .ins-work-table tr.ins-total td { font-weight:700; border-top:1.5px solid var(--ink); border-bottom:0 }
 .ins-diff-add { box-shadow:inset 3px 0 0 var(--ok) } .ins-diff-del { box-shadow:inset 3px 0 0 var(--neg) }
+.ins-unit.ins-diff-add, .ins-unit.ins-diff-del, .ins-graph-head.ins-diff-add, .ins-graph-head.ins-diff-del { padding-left:10px }
+.ins-facts-head.ins-diff-add, .ins-facts-head.ins-diff-del { padding-left:12px; margin-left:20px }
+.ins-banner.ins-diff-add, .ins-banner.ins-diff-del, .ins-node.stopped.ins-diff-del, .ins-stop.ins-diff-del, .ins-fact.ins-diff-add, .ins-fact.ins-diff-del { box-shadow:none }
 a { color:var(--accent) } :focus-visible { outline:2px solid var(--accent); outline-offset:2px }
 @media (max-width:520px) { dl.facts { grid-template-columns:minmax(0,1fr) } .card > header { flex-direction:column } }`;
 
