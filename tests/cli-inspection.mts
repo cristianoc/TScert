@@ -104,7 +104,8 @@ function main(): void {
     const unionOut = runCliProc([unionFile, "--fn", "kindOf", "-dcalculus", "-dfacts"], 0, env);
     assert.match(unionOut.stdout, /✓ verified/);
     assert.match(unionOut.stdout, /── calculus & facts ──/);
-    assert.match(unionOut.stdout, /test\(/);
+    assert.match(unionOut.stdout, /test ==="a":/);
+    assert.doesNotMatch(unionOut.stdout, /test\(==="a"/);
 
     // 8. --explain --json emits structured JSON containing inspections
     const jsonIns = runCliProc([statedFile, "--fn", "pairAt", "--explain", "--json"], 0, env);

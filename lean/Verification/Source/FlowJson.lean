@@ -180,6 +180,7 @@ private def testJson : SourceExecution.Test → Json
   | .truthy => toJson "truthy"
   | .nullish => toJson "nullish"
   | .defined => toJson "defined"
+  | .tag tg eq => toJson (if eq then DebugText.tag tg else s!"!({DebugText.tag tg})")
 
 private partial def planJson : SourceExecution.Plan → Json
   | .atom source operation => Json.mkObj [("kind",toJson "atom"),

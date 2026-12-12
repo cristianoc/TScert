@@ -820,7 +820,7 @@ it recorded for an inner chain does not denote an outer chain's binding. -/
       if x.freeNames.all fun n => !newer.contains n && scope.countP (·.source.name == n) ≤ 1 then x else e
     | none => e
   | .not p e => .not p (executionPredicate G Γ scope origins e)
-  | .shapeTest p tag eq e => .shapeTest p tag eq (executionPredicate G Γ scope origins e)
+  | .shapeTest p tag eq e => .shapeTest p tag eq (operand e)
   | .tagMember p d f ts u e => .tagMember p d f ts u (executionPredicate G Γ scope origins e)
   | .singletonTest p tag eq side l r => .singletonTest p tag eq side (operand l) (operand r)
   | .arith p op l r => .arith p op (operand l) (operand r)
@@ -1589,32 +1589,52 @@ the one the graph checker computes for the dispatch. -/
       match witness with
       | some w => withExecutionWitness binding.name w rest
       | none => rest
-  | .choose source _ test binding evaluate yes no =>
-    executePlanTail recursive fc scope Γ evaluate fun scope' Δ origin => do
+  | .choose source condSpan test binding evaluate yes no =>
+    executePlanTail recursive fc scope Γ evaluate fun scope' Δ rawOrigin => do
       let some result := Δ.head? | throw "internal execution plan: no condition result"
       -- A tag dispatch splits clauses, including those inside a named union.
       -- Its value expression must prove this equivalent expanded type.
       let A ← byClause result
       let previous ← executionBindings
       let witnesses ← executionWitnesses
-      let origin := executionPredicate (SourceTypes.graph (← table)) Δ scope' previous.origins origin
       let G := SourceTypes.graph (← table)
-      let tag := match test with
-        | .truthy => Tag.truthy | .nullish => .isNullish | .defined => .isUndef
-      let answer := test != .defined
+      let isTagTest := match test with | .tag .. => true | _ => false
+      let (tag, answer, origin, rawExpanded) := match test with
+        | .truthy =>
+          let exp := executionPredicate G Δ scope' previous.origins rawOrigin
+          (Tag.truthy, true, exp, exp)
+        | .nullish =>
+          let exp := executionPredicate G Δ scope' previous.origins rawOrigin
+          (.isNullish, true, exp, exp)
+        | .defined =>
+          let exp := executionPredicate G Δ scope' previous.origins rawOrigin
+          (.isUndef, false, exp, exp)
+        | .tag tg eq =>
+          let exp := executionPredicate G Δ scope' previous.origins (.shapeTest condSpan tg eq rawOrigin)
+          let inner := match exp with | .shapeTest _ _ _ e => e | e => e
+          (tg, eq, exp, inner)
+      if let .tag tg _ := test then
+        inOperand condSpan tg A
       let Y ← observedSlice A tag answer
       let N ← observedSlice A tag (!answer)
-      let alias := match origin with
+      let alias1 := match rawOrigin with
         | .var _ name => valueSlot scope' name
         | _ => none
+      let alias2 := match rawExpanded with
+        | .var _ name => valueSlot scope' name
+        | _ => none
+      let longerOf : Fragment.Expr → Option Nat
+        | .read _ f (.var _ w) => (valueSlot scope' w).bind (longerWitness scope' · f)
+        | _ => none
+      let longer : Option Nat := longerOf rawExpanded <|> longerOf rawOrigin
       -- A tested Boolean is correlated: each arm is reached by the tested
       -- expression's own dispatch and rebinds the outcome. So is a left
       -- operand read for its truthiness alone (role `truth`,
       -- `SourceExecution.buildCondition`), whatever its type: its arms
       -- rebind the outcome, a Boolean, which is all a reader sees.
       let truthOnly := binding.role == "truth"
-      let correlated := test == .truthy && !Y.isEmpty && !N.isEmpty &&
-        (BranchRefinement.onlyBoolean G A || truthOnly) && readOnly origin && !origin.freeNames.contains ""
+      let correlated := (test == .truthy || isTagTest) && !Y.isEmpty && !N.isEmpty &&
+        (BranchRefinement.onlyBoolean G A || truthOnly || isTagTest) && readOnly origin && !origin.freeNames.contains ""
       let arrays ← if correlated && arrayTested origin then some <$> builtinArrayTy else pure none
       let singles ← if correlated then conditionSingletons G scope' Δ origin else pure []
       let kinds ← if correlated then sourceKindLabels Δ else pure []
@@ -1635,9 +1655,8 @@ the one the graph checker computes for the dispatch. -/
         let constants ← conditionConstants
         let implied := constantImplications G scope' Δ constants arrays (singletonOf singles) kinds
         let base := if correlated then conditionContext G scope' Δ origin truth arrays (singletonOf singles) original kinds implied typed else
-          match alias with
-          | some i => Δ.set i T
-          | none => Δ
+          let b := match alias1 with | some i => Δ.set i T | none => Δ
+          match alias2 with | some i => b.set i T | none => b
         -- Where a guard's call answered `true`, its actual is at the promise's
         -- type, which the edge's yields establish (`promiseCall_sound`).
         let base := if correlated || !truth then base else
@@ -1672,12 +1691,18 @@ the one the graph checker computes for the dispatch. -/
         match exit, body with
         | some destination, .atom _ (.outcome _ outcome) => destination scope' Δ outcome
         | _, _ => arm truth T body
+      let isOutcome := fun (b : SourceExecution.Plan) => match exit, b with
+        | some _, .atom _ (.outcome ..) => true
+        | _, _ => false
       -- A proved answer admits only its selected execution. Keeping A retains
       -- the evaluated value and avoids lowering observations in a dead arm.
-      if decide (Answers G A tag answer) then
+      -- For `Test.tag`, keep the `tagBind` when the dead arm is only an
+      -- `.outcome` destination so a closure lowered under multiple signatures
+      -- keeps one CFG shape (`SinglePass` prunes the unreachable edge).
+      if decide (Answers G A tag answer) && (!isTagTest || !isOutcome no) then
         let selected ← arm true A yes
         return ← emitAt source (.var 0) (.effect selected) Δ A "expression-dispatch" (scope := scope')
-      if decide (Answers G A tag (!answer)) then
+      if decide (Answers G A tag (!answer)) && (!isTagTest || !isOutcome yes) then
         let selected ← arm false A no
         return ← emitAt source (.var 0) (.effect selected) Δ A "expression-dispatch" (scope := scope')
       -- So does a read of an immutable binding whose slot type, the
@@ -1686,23 +1711,70 @@ the one the graph checker computes for the dispatch. -/
       -- slot, at the slot's type, so it reads it as narrowly as the slot
       -- states, as `xs ?? f()` does where an earlier `xs ?? f()` on the same
       -- path narrowed `xs`.
-      if let some (i, truth) := knownAnswer G scope' Δ origin tag answer then
-        let body := if truth then yes else no
-        if let (some destination, .atom _ (.outcome _ outcome)) := (exit, body) then
-          let selected ← destination scope' Δ outcome
-          return ← emitAt source (.var 0) (.effect selected) Δ A "expression-dispatch" (scope := scope')
-        let some S := Δ[i]? | throw "internal execution plan: missing tested slot"
-        let selected ← arm truth S body
-        let fromSlot := (selected.mapping.getD (List.range Δ.length)).map fun j => if j == 0 then i else j
-        return ← emitAt source (.var 0) (.effect ⟨selected.label,some fromSlot⟩) Δ A "expression-dispatch" (scope := scope')
+      if !isTagTest then
+        if let some (i, truth) := knownAnswer G scope' Δ rawExpanded tag answer then
+          let body := if truth then yes else no
+          if let (some destination, .atom _ (.outcome _ outcome)) := (exit, body) then
+            let selected ← destination scope' Δ outcome
+            return ← emitAt source (.var 0) (.effect selected) Δ A "expression-dispatch" (scope := scope')
+          let some S := Δ[i]? | throw "internal execution plan: missing tested slot"
+          let selected ← arm truth S body
+          let fromSlot := (selected.mapping.getD (List.range Δ.length)).map fun j => if j == 0 then i else j
+          return ← emitAt source (.var 0) (.effect ⟨selected.label,some fromSlot⟩) Δ A "expression-dispatch" (scope := scope')
       let yes ← arm true Y yes
       let no ← arm false N no
+      if isTagTest then
+        let adapt := fun (target : Target) =>
+          ⟨target.label, some ((target.mapping.getD (List.range Δ.length)).map
+            (fun i => if i == 0 || alias1 == some i || alias2 == some i || longer == some i then 0 else i+1))⟩
+        let continuation := if answer then Continuation.tagBind tag (adapt yes) (adapt no)
+          else .tagBind tag (adapt no) (adapt yes)
+        return ← emitAt source (.var 0) continuation Δ A "tag-dispatch" (scope := scope')
       if correlated then
+        -- When `evaluate` already computed the tested value or Boolean into
+        -- `scope'`/`Δ`, dispatch directly on that slot instead of re-evaluating
+        -- `origin` from scratch in `compileConditionAtom`.
+        if let some (i, tg, eq) := conditionTag G scope' Δ rawOrigin then
+          let some C := Δ[i]? | throw "internal tag-guard slot mismatch"
+          let unwrapNot : Fragment.Expr → Fragment.Expr
+            | .not _ e => e
+            | e => e
+          let testedRead : Fragment.Expr := match unwrapNot origin with
+            | .shapeTest _ _ _ r => r
+            | .singletonTest _ _ _ true l _ => l
+            | .singletonTest _ _ _ false _ r => r
+            | e => e
+          let longerTag : Option Nat := match testedRead with
+            | .read _ f (.var _ w) => (valueSlot scope' w).bind (longerWitness scope' · f)
+            | .var _ w => valueSlot scope' w
+            | _ => none
+          let adapt := fun (target : Target) =>
+            ⟨target.label, some ((target.mapping.getD (List.range Δ.length)).map
+              (fun j => if j == i || longerTag == some j then 0 else j+1))⟩
+          let continuation := if eq then Continuation.tagBind tg (adapt yes) (adapt no)
+            else .tagBind tg (adapt no) (adapt yes)
+          return ← emitAt source (.var i) continuation Δ C "tag-dispatch" (scope := scope')
+        let needsRecompile : Bool := match rawOrigin with
+          | .var _ name => match origin with | .var _ name' => name != name' | _ => true
+          | .tagMember .. | .arith _ .eq .. | .logical .. | .not .. => true
+          | _ => false
+        if !needsRecompile then
+          let isFieldRead := match rawOrigin with | .read .. => true | _ => false
+          let tested : Option Nat := match alias1 <|> alias2 with
+            | some i => if Δ[i]? == some [Labels.tru] || Δ[i]? == some [Labels.fls] then none else some i
+            | none => longer
+          let adapt := fun (target : Target) =>
+            ⟨target.label, some ((target.mapping.getD (List.range Δ.length)).map
+              (fun j => if (j == 0 && tested.isNone) || tested == some j || longer == some j then 0 else j+1))⟩
+          let transfer := if !isFieldRead && BranchRefinement.onlyBoolean G A
+            then Continuation.branchBind (adapt yes) (adapt no)
+            else .tagBind .truthy (adapt yes) (adapt no)
+          return ← emitAt source (.var 0) transfer Δ A (scope := scope')
         return ← withPredicateWitnessTypes scope' Δ
           (LoweringAtoms.compileConditionAtom recursive fc scope' Δ origin yes no)
       let adapt := fun (target : Target) =>
         ⟨target.label,some ((target.mapping.getD (List.range Δ.length)).map
-          (fun i => if i == 0 || alias == some i then 0 else i+1))⟩
+          (fun i => if i == 0 || alias1 == some i || alias2 == some i then 0 else i+1))⟩
       let continuation := if answer then Continuation.tagBind tag (adapt yes) (adapt no)
         else .tagBind tag (adapt no) (adapt yes)
       emitAt source (.var 0) continuation Δ A "expression-dispatch" (scope := scope')
