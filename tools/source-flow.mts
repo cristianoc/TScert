@@ -82,6 +82,7 @@ export type ExecutionOperation =
       source: Span;
       effect: ExecutionEffect;
       result: ExecutionResult;
+      prepared: string;
     }
   | {
       kind: "methodRead";
@@ -95,6 +96,7 @@ export type ExecutionOperation =
       source: Span;
       receiver: SavedValue;
       method: SavedValue;
+      prepared: string;
     }
   | { kind: "snapshotSpread"; source: Span; value: SavedValue; call: Span }
   | { kind: "snapshotObject"; source: Span; value: SavedValue }
@@ -389,10 +391,11 @@ function operationOf(value: JsonRead): ExecutionOperation {
   const kind = op.kind;
   switch (kind) {
     case "evaluate": {
-      exact(op, ["kind", "source", "effect", "result"]);
+      exact(op, ["kind", "source", "effect", "result", "prepared"]);
       const result = executionResult(op.result);
       const effect = executionEffect(op.effect);
-      return { kind: "evaluate", source, effect, result };
+      const prepared = text(op.prepared);
+      return { kind: "evaluate", source, effect, result, prepared };
     }
     case "methodRead": {
       exact(op, ["kind", "source", "receiver", "key", "call"]);
@@ -403,10 +406,11 @@ function operationOf(value: JsonRead): ExecutionOperation {
       return { kind: "methodRead", source, receiver, key, call };
     }
     case "invokeSaved": {
-      exact(op, ["kind", "source", "receiver", "method"]);
+      exact(op, ["kind", "source", "receiver", "method", "prepared"]);
       const receiver = saved(op.receiver);
       const method = saved(op.method);
-      return { kind: "invokeSaved", source, receiver, method };
+      const prepared = text(op.prepared);
+      return { kind: "invokeSaved", source, receiver, method, prepared };
     }
     case "snapshotSpread": {
       exact(op, ["kind", "source", "value", "call"]);
