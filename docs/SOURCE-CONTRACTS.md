@@ -4100,6 +4100,11 @@ algorithms. Each postcondition concerns normal return; allocation failure may th
   `search_bounds` proves the inclusive bounds from failure or a matching
   substring's start. Position conversion and clamping, including NaN and
   infinities, preserve that conclusion. No RegExp protocol is consulted.
+- `trim`, `trimStart`, and `trimEnd` strip only leading or trailing whitespace
+  code units (`TrimString` in [ECMA-262](REFERENCES.md#ecma-262)), so each
+  returns a string of length $`\mathrm{strLength}(r)\le\mathrm{strLength}(s)`$
+  on normal return (`string-trim-length-bound`,
+  `invalid-string-trim-length-bound`).
 
 These native results are audited host contracts, consumed by the proved
 call-postcondition rule. The arithmetic lemmas do not prove a native engine's
