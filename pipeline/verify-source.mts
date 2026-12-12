@@ -33,6 +33,7 @@ import { currentStore, invokeInProcess, invokeProcess, Recorder, readInvocationL
 import { isInitUnitId, scheduleUnits } from "./unit-scheduler.mts";
 import {
   calculusLanguageReference,
+  colorizeInspection,
   decodeUnitInspections,
   formatCalculusAndFactsSection,
   formatEffectsSection,
@@ -42,6 +43,7 @@ import {
   needsUnitInspection,
   parseInspectArgs,
   readArtifactSource,
+  shouldColorize,
   wantsHumanOutput,
 } from "./inspect-cli.mts";
 import { canonical, decodeContractRead, decodeVerdictLine, isStageName, type ContractRead, type VerdictLine } from "./stage-execution.mts";
@@ -1532,8 +1534,9 @@ export async function runCli(rawArgs: readonly string[]): Promise<void> {
     process.exitCode = 2;
     return;
   }
+  const useColor = shouldColorize(inspectParsed);
   if (inspectParsed.lang) {
-    process.stdout.write(calculusLanguageReference());
+    process.stdout.write(colorizeInspection(calculusLanguageReference(), useColor));
     return;
   }
   const all = [...inspectParsed.rest];
@@ -1556,7 +1559,7 @@ export async function runCli(rawArgs: readonly string[]): Promise<void> {
   // declaration file (`contractsDeclarations`).
   const contracts = inspectParsed.contractsFormat;
   const usage = "tscert [--batch] file.ts [more-files.ts ...] [--project tsconfig-or-directory]" +
-    " [--fn f,g] [--explain] [-dlowering] [-dcalculus] [-dfacts] [-deffects] [-dwork] [-dcontracts] [-dall] [--json] [--lang]" +
+    " [--fn f,g] [--explain] [-dlowering] [-dcalculus] [-dfacts] [-deffects] [-dwork] [-dcontracts] [-dall] [--color|--no-color] [--json] [--lang]" +
     " [--typescript-errors] [--subtype-rounds n] [--omit f,g] [--contracts[=ts]]";
   const batch = all.includes("--batch");
   const human = !batch && wantsHumanOutput(inspectParsed);
@@ -1577,6 +1580,7 @@ export async function runCli(rawArgs: readonly string[]): Promise<void> {
       "  -dwork                 Deterministic UnitWork operation counts alongside CPU time\n" +
       "  -dcontracts            External/library/host contracts relied on by the verdict\n" +
       "  -dall / --dump=a,b     Combine dump sections (default without --explain/-d* is JSON)\n" +
+      "  --color / --no-color   Force or disable ANSI colors (auto on TTY; respects NO_COLOR)\n" +
       "  --json                 Emit JSON even when combined with --explain or -d*\n\n" +
       "Use --batch for one JSON line per input file. Options apply to every file.\n\n" +
       "A verified result applies to the checked units under the contracts used for that run.\n" +
@@ -1620,12 +1624,12 @@ export async function runCli(rawArgs: readonly string[]): Promise<void> {
             const explainInput = result.status === "verified"
               ? { status: result.status, phase: result.phase, functions: result.functions, units: result.units ?? [] }
               : { status: result.status, phase: result.phase, detail: result.detail, units: result.units ?? [] };
-            process.stdout.write(formatExplainSummary(source, explainInput, invPath, inspections));
+            const chunks: string[] = [formatExplainSummary(source, explainInput, invPath, inspections)];
             if (inspectParsed.dumps.has("lowering")) {
-              process.stdout.write(formatLoweringSection(srcText, join(result.artifacts, "fragment.json"), verifier, inspectParsed.select));
+              chunks.push(formatLoweringSection(srcText, join(result.artifacts, "fragment.json"), verifier, inspectParsed.select));
             }
             if (inspectParsed.dumps.has("calculus") || inspectParsed.dumps.has("facts")) {
-              process.stdout.write(
+              chunks.push(
                 formatCalculusAndFactsSection(
                   srcText,
                   inspections,
@@ -1636,10 +1640,10 @@ export async function runCli(rawArgs: readonly string[]): Promise<void> {
               );
             }
             if (inspectParsed.dumps.has("effects")) {
-              process.stdout.write(formatEffectsSection(inspections, inspectParsed.select));
+              chunks.push(formatEffectsSection(inspections, inspectParsed.select));
             }
             if (inspectParsed.dumps.has("work")) {
-              process.stdout.write(formatWorkSection(invPath, inspections, inspectParsed.select));
+              chunks.push(formatWorkSection(invPath, inspections, inspectParsed.select));
             }
             if (inspectParsed.dumps.has("contracts") || contracts !== null) {
               const reads = result.contractReads;
@@ -1648,8 +1652,9 @@ export async function runCli(rawArgs: readonly string[]): Promise<void> {
               const report = reads === undefined || document === null || relied === null
                 ? "Contracts: no unit's check recorded its reads\n"
                 : contracts === "ts" ? contractsDeclarations(reads, document) : contractsText(relied);
-              process.stdout.write(`\n── external contracts relied on ──\n${report}`);
+              chunks.push(`\n── external contracts relied on ──\n${report}`);
             }
+            process.stdout.write(colorizeInspection(chunks.join(""), useColor));
           } else {
             const output = batch ? { source, ...result } : result;
             const print = (value: object): void => {

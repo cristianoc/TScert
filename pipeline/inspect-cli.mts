@@ -31,6 +31,7 @@ export type ParsedCliInspect = {
   explain: boolean;
   json: boolean;
   lang: boolean;
+  color: "auto" | "always" | "never";
   select: string[] | null;
   dumps: Set<DumpSection>;
   contractsFormat: "text" | "ts" | null;
@@ -52,11 +53,13 @@ const dumpNameMap: Readonly<Record<string, readonly DumpSection[]>> = {
 };
 
 /** Parse progressive inspection flags (`--explain`, `--lang`, `--fn`, `-d*`,
- * `--dump=...`, `--json`) while leaving all existing CLI flags untouched. */
+ * `--dump=...`, `--json`, `--color`, `--no-color`) while leaving all existing
+ * CLI flags untouched. */
 export function parseInspectArgs(rawArgs: readonly string[]): ParsedCliInspect {
   let explain = false;
   let json = false;
   let lang = false;
+  let color: "auto" | "always" | "never" = "auto";
   let select: string[] | null = null;
   const dumps = new Set<DumpSection>();
   let contractsFormat: "text" | "ts" | null = null;
@@ -71,10 +74,16 @@ export function parseInspectArgs(rawArgs: readonly string[]): ParsedCliInspect {
       json = true;
     } else if (arg === "--lang" || arg === "--help-calculus") {
       lang = true;
+    } else if (arg === "--color" || arg === "--color=always") {
+      color = "always";
+    } else if (arg === "--no-color" || arg === "--color=never") {
+      color = "never";
+    } else if (arg === "--color=auto") {
+      color = "auto";
     } else if (arg === "--fn" || arg === "--select") {
       const next = rawArgs[i + 1];
       if (next === undefined || next.startsWith("-")) {
-        return { explain, json, lang, select, dumps, contractsFormat, rest, error: `${arg} expects a comma-separated list of function names` };
+        return { explain, json, lang, color, select, dumps, contractsFormat, rest, error: `${arg} expects a comma-separated list of function names` };
       }
       const names = next.split(",").map((s) => s.trim()).filter((s) => s !== "");
       select = select === null ? names : [...select, ...names];
@@ -96,19 +105,19 @@ export function parseInspectArgs(rawArgs: readonly string[]): ParsedCliInspect {
       const key = arg.slice(2);
       const mapped = dumpNameMap[key];
       if (mapped === undefined) {
-        return { explain, json, lang, select, dumps, contractsFormat, rest, error: `unknown dump flag '${arg}' (expected -dlowering, -dcalculus, -dfacts, -deffects, -dwork, -dcontracts, -dall)` };
+        return { explain, json, lang, color, select, dumps, contractsFormat, rest, error: `unknown dump flag '${arg}' (expected -dlowering, -dcalculus, -dfacts, -deffects, -dwork, -dcontracts, -dall)` };
       }
       for (const s of mapped) dumps.add(s);
       if (mapped.includes("contracts") && contractsFormat === null) contractsFormat = "text";
     } else if (arg.startsWith("--dump=")) {
       const items = arg.slice("--dump=".length).split(",").map((s) => s.trim()).filter((s) => s !== "");
       if (items.length === 0) {
-        return { explain, json, lang, select, dumps, contractsFormat, rest, error: "--dump= expects at least one section (lowering,calculus,facts,effects,work,contracts,all)" };
+        return { explain, json, lang, color, select, dumps, contractsFormat, rest, error: "--dump= expects at least one section (lowering,calculus,facts,effects,work,contracts,all)" };
       }
       for (const item of items) {
         const mapped = dumpNameMap[item];
         if (mapped === undefined) {
-          return { explain, json, lang, select, dumps, contractsFormat, rest, error: `unknown --dump section '${item}' (expected lowering, calculus, facts, effects, work, contracts, all)` };
+          return { explain, json, lang, color, select, dumps, contractsFormat, rest, error: `unknown --dump section '${item}' (expected lowering, calculus, facts, effects, work, contracts, all)` };
         }
         for (const s of mapped) dumps.add(s);
         if (mapped.includes("contracts") && contractsFormat === null) contractsFormat = "text";
@@ -118,7 +127,17 @@ export function parseInspectArgs(rawArgs: readonly string[]): ParsedCliInspect {
     }
   }
 
-  return { explain, json, lang, select, dumps, contractsFormat, rest, error: null };
+  return { explain, json, lang, color, select, dumps, contractsFormat, rest, error: null };
+}
+
+/** Whether ANSI color escapes should be emitted for human-readable output. */
+export function shouldColorize(parsed: ParsedCliInspect): boolean {
+  if (parsed.color === "always") return true;
+  if (parsed.color === "never") return false;
+  if (process.env["NO_COLOR"] !== undefined && process.env["NO_COLOR"] !== "") return false;
+  const force = process.env["FORCE_COLOR"];
+  if (force !== undefined && force !== "" && force !== "0") return true;
+  return process.stdout.isTTY === true && process.env["TERM"] !== "dumb";
 }
 
 /** Whether the CLI invocation requests Lean's read-only `inspect-unit` pass. */
@@ -1367,4 +1386,255 @@ export function readArtifactSource(path: string): string {
   } catch {
     return "";
   }
+}
+
+// ── ANSI terminal colorization (dark/light safe, preserves column layout) ──
+
+const ansi = (code: string, s: string): string => `\x1b[${code}m${s}\x1b[0m`;
+const bold = (s: string): string => ansi("1", s);
+const dim = (s: string): string => ansi("2", s);
+const green = (s: string): string => ansi("32", s);
+const boldGreen = (s: string): string => ansi("1;32", s);
+const red = (s: string): string => ansi("31", s);
+const boldRed = (s: string): string => ansi("1;31", s);
+const yellow = (s: string): string => ansi("33", s);
+const boldYellow = (s: string): string => ansi("1;33", s);
+const cyan = (s: string): string => ansi("36", s);
+const boldCyan = (s: string): string => ansi("1;36", s);
+const magenta = (s: string): string => ansi("35", s);
+
+function replaceMatches(text: string, re: RegExp, fn: (m: RegExpExecArray) => string): string {
+  let out = "";
+  let last = 0;
+  for (const m of text.matchAll(re)) {
+    const idx = m.index ?? 0;
+    if (idx > last) out += text.slice(last, idx);
+    out += fn(m);
+    last = idx + m[0].length;
+  }
+  if (last < text.length) out += text.slice(last);
+  return out;
+}
+
+function colorizeSlotsAndStrings(text: string): string {
+  const re = /("(?:[^"\\]|\\.)*")|(#\d+(?::[^\s,()[\]{}=]+)?|\bn\d+(?:@entry)?\b)|(\b(?:null|undefined|true|false|new|throw|test|len|merge)\b)/g;
+  return replaceMatches(text, re, (m) => {
+    if (m[1] !== undefined) return green(m[0]);
+    if (m[2] !== undefined) return cyan(m[0]);
+    if (m[3] !== undefined) return magenta(m[0]);
+    return m[0];
+  });
+}
+
+function colorizeSourceLocs(text: string): string {
+  return replaceMatches(text, /\[(L\d+:)(\s*(?:[^[\]]|\[[^[\]]*\])+)\]/g, (m) =>
+    `${dim("[")}${boldYellow(m[1] ?? "")}${bold(m[2] ?? "")}${dim("]")}`,
+  );
+}
+
+function colorizeEffectText(text: string): string {
+  return text
+    .replace(/\bpure \(\{\}\)/g, (m) => green(m))
+    .replace(/\b(certified)\b/g, (m) => green(m))
+    .replace(/\b(sameFile\/ordinary|sameFile|stated|ordinary)\b/g, (m) => yellow(m))
+    .replace(/\b(onThrow|preservesPublicHeap|preservesPublic|noPrivLeak|FreshRegion|FreshObj|FreshArrFields|Fresh)\b/g, (m) => magenta(m))
+    .replace(/\b(ensures:|depends:|guard:)/g, (m) => dim(m));
+}
+
+function colorizeInspectionLine(line: string, inWorkTable: boolean, inLang: boolean): string {
+  if (line.trim() === "") return line;
+
+  // --lang reference card formatting
+  if (inLang) {
+    if (/^TScert Lowered Core Calculus/.test(line) || /^=+$/.test(line)) return boldYellow(line);
+    if (/^\d+\.\s+/.test(line)) return boldCyan(line);
+    if (/^Try:/.test(line) || /^     tscert /.test(line)) return green(line);
+    const col = /^(   )(\S+(?: [^\s]+)*?)(\s{2,})(.*)$/.exec(line);
+    if (col && col[1] !== undefined && col[2] !== undefined && col[3] !== undefined && col[4] !== undefined) {
+      return col[1] + boldCyan(col[2]) + col[3] + col[4];
+    }
+    return line;
+  }
+
+  const lead = /^ */.exec(line)?.[0] ?? "";
+  const t = line.slice(lead.length);
+
+  // Section divider: `── calculus & facts ──`
+  if (/^──\s+.*\s+──$/.test(t)) return lead + boldYellow(t);
+
+  // Top verdict banner: `✓ verified  file.ts (...)`
+  const banner = /^([✓✗])\s+(verified|unverified|unsupported|exhausted|error)(\s+)(\S+)(.*)$/.exec(t);
+  if (banner && banner[1] !== undefined && banner[2] !== undefined && banner[3] !== undefined && banner[4] !== undefined) {
+    const ok = banner[2] === "verified";
+    const statusText = ok ? boldGreen(`${banner[1]} ${banner[2]}`) : boldRed(`${banner[1]} ${banner[2]}`);
+    const rest = replaceMatches(
+      banner[5] ?? "",
+      /([\d.,]+[kMG]?\s+heartbeats|\d+\s+units|\d+\s+ms CPU)|([(),])/g,
+      (m) => (m[1] !== undefined ? cyan(m[0]) : dim(m[0])),
+    );
+    return lead + statusText + banner[3] + bold(banner[4]) + rest;
+  }
+
+  // Unit summary row: `✓ greet@16  [verified]  ...`
+  const unitRow = /^([✓✗])(\s+)(\S+)(\s+)(\[(?:verified|unverified|exhausted|error|refused)\])(.*)$/.exec(t);
+  if (unitRow && unitRow[1] !== undefined && unitRow[2] !== undefined && unitRow[3] !== undefined && unitRow[4] !== undefined && unitRow[5] !== undefined) {
+    const ok = unitRow[5] === "[verified]";
+    const icon = ok ? boldGreen(unitRow[1]) : boldRed(unitRow[1]);
+    const badge = ok ? green(unitRow[5]) : boldRed(unitRow[5]);
+    return lead + icon + unitRow[2] + boldCyan(unitRow[3]) + unitRow[4] + badge + colorizeEffectText(unitRow[6] ?? "");
+  }
+
+  // Unit work / reason sublines
+  if (t.startsWith("work:")) {
+    const body = replaceMatches(
+      t.slice(5),
+      /([\d.,]+[kMG]?\s+hb)|(\d+%\s+fast)|(·)/g,
+      (m) => (m[1] !== undefined ? cyan(m[0]) : m[2] !== undefined ? green(m[0]) : dim(m[0])),
+    );
+    return lead + dim("work:") + body;
+  }
+  if (t.startsWith("reason:")) {
+    return lead + boldRed("reason:") + red(t.slice(7));
+  }
+
+  // Refusal stop banner
+  const stopM = /^(✗\s+STOPPED AT\s+n\d+:)(.*)$/.exec(t);
+  if (stopM && stopM[1] !== undefined) {
+    return lead + boldRed(stopM[1]) + red(stopM[2] ?? "");
+  }
+
+  // Work table rows (preserves exact column alignment)
+  if (inWorkTable) {
+    if (/^unit\s{2,}heartbeats\b/.test(t)) return lead + ansi("1;4", t);
+    if (/^\(total pipeline CPU/.test(t)) return lead + dim(t);
+    const rowM = /^(\S+)(\s{2,})(.*)$/.exec(t);
+    if (rowM && rowM[1] !== undefined && rowM[2] !== undefined && rowM[3] !== undefined) {
+      const label = rowM[1] === "TOTAL" ? boldYellow(rowM[1]) : boldCyan(rowM[1]);
+      const rest = rowM[3].replace(/(\d+%\s+fast)/g, (m) => green(m));
+      return lead + label + rowM[2] + (rowM[1] === "TOTAL" ? bold(rest) : rest);
+    }
+    return line;
+  }
+
+  // Legend
+  if (t.startsWith("legend:")) return lead + dim(t);
+
+  // Function header & metadata
+  const fnM = /^(function)(\s+)(\S+)(\s+)(.*)$/.exec(t);
+  if (fnM && fnM[1] !== undefined && fnM[2] !== undefined && fnM[3] !== undefined && fnM[4] !== undefined) {
+    return lead + dim(fnM[1]) + fnM[2] + boldCyan(fnM[3]) + fnM[4] + magenta(fnM[5] ?? "");
+  }
+  const metaM = /^(effect:|requires:|ensures:|guard:)(\s+)(.*)$/.exec(t);
+  if (metaM && metaM[1] !== undefined && metaM[2] !== undefined) {
+    return lead + yellow(metaM[1]) + metaM[2] + colorizeEffectText(colorizeSlotsAndStrings(metaM[3] ?? ""));
+  }
+
+  // Graph & effects headers
+  const graphM = /^(body\s+\S+|closure\s+#\d+\s+\([^)]+\))(\s+)(\([^)]+\))$/.exec(t);
+  if (graphM && graphM[1] !== undefined && graphM[2] !== undefined && graphM[3] !== undefined) {
+    const info = graphM[3].includes("STOPPED") ? boldRed(graphM[3]) : dim(graphM[3]);
+    return lead + bold(graphM[1]) + graphM[2] + info;
+  }
+  const effUnitM = /^(unit)(\s+)(\S+)(\s+)(\[(?:verified|refused)\])$/.exec(t);
+  if (effUnitM && effUnitM[1] !== undefined && effUnitM[2] !== undefined && effUnitM[3] !== undefined && effUnitM[4] !== undefined && effUnitM[5] !== undefined) {
+    const badge = effUnitM[5] === "[verified]" ? boldGreen(effUnitM[5]) : boldRed(effUnitM[5]);
+    return lead + dim(effUnitM[1]) + effUnitM[2] + boldCyan(effUnitM[3]) + effUnitM[4] + badge;
+  }
+  const pubM = /^(pub fn|pub binding)(\s+)(\S+)(\s+)(\[[^\]]+\])(.*)$/.exec(t);
+  if (pubM && pubM[1] !== undefined && pubM[2] !== undefined && pubM[3] !== undefined && pubM[4] !== undefined && pubM[5] !== undefined) {
+    const mode = pubM[5].startsWith("[certified") ? green(pubM[5]) : yellow(pubM[5]);
+    return lead + dim(pubM[1]) + pubM[2] + boldCyan(pubM[3]) + pubM[4] + mode + colorizeEffectText(pubM[6] ?? "");
+  }
+  if (t === "callee assumptions:" || t === "published interface: (none)") return lead + dim(t);
+  const calleeM = /^(•)(\s+)(\S+)(\s+(?:\([^)]+\)\s+)?)(\[[^\]]+\])(.*)$/.exec(t);
+  if (calleeM && calleeM[1] !== undefined && calleeM[2] !== undefined && calleeM[3] !== undefined && calleeM[4] !== undefined && calleeM[5] !== undefined) {
+    const mode = calleeM[5].startsWith("[certified") ? green(calleeM[5]) : yellow(calleeM[5]);
+    return lead + yellow(calleeM[1]) + calleeM[2] + boldCyan(calleeM[3]) + dim(calleeM[4]) + mode + colorizeEffectText(calleeM[6] ?? "");
+  }
+
+  // Lowered calculus node: `▸ n4   null : null   [→ n0] (flow-entry)  [L2: ...]`
+  const nodeM = /^([▸✗·])?(\s*)(n\d+)(\s+)(.*?)(\s{3})(\[(?:[^[\]]|\[[^[\]]*\])+\])(.*)$/.exec(t);
+  if (nodeM && nodeM[3] !== undefined && nodeM[4] !== undefined && nodeM[5] !== undefined && nodeM[6] !== undefined && nodeM[7] !== undefined) {
+    const marker = nodeM[1] ?? "";
+    if (marker === "·") return dim(line);
+    const mCol = marker === "✗" ? boldRed(marker) : marker === "▸" ? boldYellow(marker) : "";
+    const nidCol = marker === "✗" ? boldRed(nodeM[3]) : boldCyan(nodeM[3]);
+    const termText = nodeM[5];
+    const tySep = termText.indexOf(" : ");
+    let termCol = colorizeSlotsAndStrings(termText);
+    if (tySep > 0 && !termText.slice(0, tySep).includes("?")) {
+      termCol = colorizeSlotsAndStrings(termText.slice(0, tySep)) + dim(" : ") + magenta(termText.slice(tySep + 3));
+    }
+    const contCol = yellow(nodeM[7]);
+    let tail = colorizeSourceLocs(nodeM[8] ?? "");
+    tail = tail.replace(/\(([a-z-]+)\)/g, (m) => dim(m));
+    tail = tail.replace(/throws → \S+/g, (m) => boldRed(m));
+    return lead + mCol + (nodeM[2] ?? "") + nidCol + nodeM[4] + termCol + nodeM[6] + contCol + tail;
+  }
+
+  // Lowering CFG node: `▸ n1   return        exit  [L2: ...]`
+  const lowM = /^([▸ ])?(\s*)(n\d+)(\s+)([A-Za-z]+)(\s+)(.*)$/.exec(t);
+  if (lowM && lowM[3] !== undefined && lowM[4] !== undefined && lowM[5] !== undefined && lowM[6] !== undefined && lowM[7] !== undefined) {
+    const mCol = lowM[1] === "▸" ? boldYellow("▸") : lowM[1] ?? "";
+    const locIdx = lowM[7].search(/\s+\[L\d+:/);
+    const rest =
+      locIdx >= 0
+        ? yellow(lowM[7].slice(0, locIdx)) + colorizeSourceLocs(lowM[7].slice(locIdx))
+        : yellow(lowM[7]);
+    return lead + mCol + (lowM[2] ?? "") + boldCyan(lowM[3]) + lowM[4] + magenta(lowM[5]) + lowM[6] + rest;
+  }
+
+  // Node sub-details: slots / reads / names / assert / ⇒ / facts / + / - / edge
+  const subMeta = /^(slots:|reads:|names:|assert:)(\s+)(.*)$/.exec(t);
+  if (subMeta && subMeta[1] !== undefined && subMeta[2] !== undefined && subMeta[3] !== undefined) {
+    if (subMeta[1] === "assert:") return lead + boldYellow(subMeta[1]) + subMeta[2] + colorizeSlotsAndStrings(subMeta[3]);
+    return lead + dim(subMeta[1]) + subMeta[2] + dim(subMeta[3]);
+  }
+  if (t.startsWith("⇒ ")) {
+    return lead + boldYellow("⇒ ") + colorizeSlotsAndStrings(t.slice(2));
+  }
+  const fHead = /^(facts:)(\s+)(\d+\s+active)(\s+\()(\+\d+)(\s+)(-\d+)(\))$/.exec(t);
+  if (fHead && fHead[1] !== undefined && fHead[3] !== undefined && fHead[5] !== undefined && fHead[7] !== undefined) {
+    return lead + dim(fHead[1] + (fHead[2] ?? "") + fHead[3] + (fHead[4] ?? "")) + green(fHead[5]) + (fHead[6] ?? "") + red(fHead[7]) + dim(fHead[8] ?? "");
+  }
+  const factM = /^([+-])(\s+)(\[[a-z]+\]\s+)?(.*)$/.exec(t);
+  if (factM && factM[1] !== undefined && factM[2] !== undefined && factM[4] !== undefined) {
+    const isAdd = factM[1] === "+";
+    const sign = isAdd ? boldGreen("+") : boldRed("-");
+    const kind = factM[3] !== undefined ? yellow(factM[3]) : "";
+    const body = isAdd ? green(factM[4]) : red(factM[4]);
+    return lead + sign + factM[2] + kind + body;
+  }
+  const edgeM = /^(edge)(\s+)(→\s+\S+)(\s+)(.*)$/.exec(t);
+  if (edgeM && edgeM[1] !== undefined && edgeM[3] !== undefined && edgeM[5] !== undefined) {
+    const rest = edgeM[5].includes("pruned") ? ansi("2;33", edgeM[5]) : colorizeSlotsAndStrings(edgeM[5]);
+    return lead + dim(edgeM[1]) + (edgeM[2] ?? "") + yellow(edgeM[3]) + (edgeM[4] ?? "") + rest;
+  }
+  if (t === "(not visited)") return lead + dim(t);
+
+  // Lowering operand plans (`observe`, `let`, `eval`, `if`)
+  const planM = /^(observe|let|if|eval|read|write|invoke|methodRead|update|posRead|arrayRest|emptyObject|addField|merge|outcome)\b(.*)$/.exec(t);
+  if (planM && planM[1] !== undefined) {
+    const rest = replaceMatches(planM[2] ?? "", /«([^»]+)»/g, (m) => `${dim("«")}${bold(m[1] ?? "")}${dim("»")}`);
+    return lead + cyan(planM[1]) + rest;
+  }
+
+  return line;
+}
+
+/** Apply readable ANSI terminal colors to progressive inspection text while
+ * keeping plain text untouched when `enabled` is false (pipes, `NO_COLOR`, tests). */
+export function colorizeInspection(text: string, enabled: boolean): string {
+  if (!enabled) return text;
+  const isLang = text.startsWith("TScert Lowered Core Calculus");
+  let inWorkTable = false;
+  return text
+    .split("\n")
+    .map((line) => {
+      const t = line.trim();
+      if (/^──\s+deterministic work\b/.test(t)) inWorkTable = true;
+      else if (/^──\s+/.test(t)) inWorkTable = false;
+      return colorizeInspectionLine(line, inWorkTable, isLang);
+    })
+    .join("\n");
 }
