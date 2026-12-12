@@ -153,7 +153,7 @@ export type ExecutionPlan =
       kind: "choose";
       source: Span;
       condition: Span;
-      test: "truthy" | "nullish" | "defined";
+      test: string;
       binding: SavedValue;
       evaluate: ExecutionPlan;
       yes: ExecutionPlan;
@@ -533,7 +533,7 @@ function planOf(value: JsonRead): ExecutionPlan {
       ]);
       const condition = span(p.condition);
       const test = p.test;
-      if (test !== "truthy" && test !== "nullish" && test !== "defined")
+      if (typeof test !== "string" || test.length === 0)
         invalid("branch test");
       const binding = saved(p.binding);
       const evaluate = planOf(p.evaluate);

@@ -26,6 +26,7 @@ inductive Test where
   | truthy
   | nullish
   | defined
+  | tag (tag : Tag) (equal : Bool)
   deriving BEq
 
 inductive Reference where
@@ -405,6 +406,39 @@ private partial def jump (root place : Span) (cond : Expr) (yes no : Plan) : Bui
       let onNullish := if equal == tagHolds tag .undef then yes else no
       let onPresent ← jump root place (.shapeTest p tag equal body) yes no
       pure (.choose place receiver.span .nullish binding (← expression root receiver) onNullish onPresent)
+  | .equality p equal operand lit@(.lit _ v) => do
+    let tag? : Option Tag := match v with
+      | .vnull => some .isNul | .vundef => some .isUndef | .vbool b => some (.boolEq b)
+      | .vstr s => some (.strEq s) | .vbigint n => some (.bigintEq n)
+      | .vnum bits => if (Float.ofBits bits).isNaN then none else some (.numEq bits)
+    match tag? with
+    | some tag =>
+      let binding ← saved root operand.span "truth"
+      pure (.choose place p (.tag tag equal) binding (← expression root operand) yes no)
+    | none =>
+      let binding ← saved root p "truth"
+      pure (.choose place p .truthy binding (← expression root (.equality p equal operand lit)) yes no)
+  | .equality p equal lit@(.lit _ v) operand => do
+    let tag? : Option Tag := match v with
+      | .vnull => some .isNul | .vundef => some .isUndef | .vbool b => some (.boolEq b)
+      | .vstr s => some (.strEq s) | .vbigint n => some (.bigintEq n)
+      | .vnum bits => if (Float.ofBits bits).isNaN then none else some (.numEq bits)
+    match tag? with
+    | some tag =>
+      let binding ← saved root operand.span "truth"
+      pure (.choose place p (.tag tag equal) binding (← expression root operand) yes no)
+    | none =>
+      let binding ← saved root p "truth"
+      pure (.choose place p .truthy binding (← expression root (.equality p equal lit operand)) yes no)
+  | .shapeTest p tag equal operand => do
+    let binding ← saved root operand.span "truth"
+    pure (.choose place p (.tag tag equal) binding (← expression root operand) yes no)
+  | .singletonTest p tag equal true operand (.lit _ _) => do
+    let binding ← saved root operand.span "truth"
+    pure (.choose place p (.tag tag equal) binding (← expression root operand) yes no)
+  | .singletonTest p tag equal false (.lit _ _) operand => do
+    let binding ← saved root operand.span "truth"
+    pure (.choose place p (.tag tag equal) binding (← expression root operand) yes no)
   | e => do
     let binding ← saved root e.span "truth"
     pure (.choose place e.span .truthy binding (← expression root e) yes no)

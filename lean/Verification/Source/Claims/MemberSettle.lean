@@ -77,10 +77,11 @@ def branchImplications {σ ι : Type} [LabelStore.Labels ι] [LabelStore.StoreVi
       | some c, some cy, some e, some ey =>
         let Γ := c.type :: c.context
         let width := cy.context.length
-        match (List.range width).find? (PointClaims.slot y.mapping · == 0) with
+        match (List.range width).find? fun i =>
+            PointClaims.slot y.mapping i == 0 && (ey.context[i]?.map (·.describes)).getD false with
         | none => []
         | some tested => match ey.context[tested]? with
-          | some dt => if !dt.describes then [] else
+          | some dt =>
             (List.range width).filterMap fun a => do
               guard (a != tested)
               let B ← cy.context[a]?
