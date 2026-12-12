@@ -315,7 +315,7 @@ class SourceIndex {
   }
 
   located(span: readonly [number, number], maxLen: number = 60): string {
-    return `L${this.lineOf(span[0])}: ${this.snippet(span, maxLen)}`;
+    return `line ${this.lineOf(span[0])}: ${this.snippet(span, maxLen)}`;
   }
 }
 
@@ -985,27 +985,28 @@ export function formatLoweringSection(
   const out: string[] = ["\n── lowering (source execution CFG & operand plans) ──"];
   let shown = 0;
   for (const g of graphs) {
-    const name = idx.snippet(g.owner, 60);
-    if (!matchesSelection(name, select)) continue;
+    const rawName = g.owner[0] === 0 && g.owner[1] === 0 ? "<module init>" : idx.snippet(g.owner, 60);
+    if (!matchesSelection(rawName, select)) continue;
     shown++;
+    const header = rawName === "<module init>" ? rawName : `function ${rawName}(${g.params.join(", ")})`;
     const cells = g.cells.length === 0 ? "" : `  cells: ${g.cells.map((c) => c.name).join(", ")}`;
-    out.push(`\n  ${name}  (entry n${g.entry}, ${g.nodes.length} nodes)${cells}`);
+    out.push(`\n  ${header}  (entry n${g.entry}, ${g.nodes.length} nodes)${cells}`);
     if (g.prologue !== null) {
       out.push("    prologue:");
       formatBindingPlanLines(g.prologue, idx, "      ", out);
     }
     for (const n of g.nodes) {
       const a = n.action;
-      const step = a.kind === "end" ? "end"
+      const step = a.kind === "end" || a.kind === "return" || a.kind === "returnHeld" || a.kind === "rethrow" ? ""
         : a.kind === "jump" ? `→ n${a.target}`
         : a.kind === "branch" || a.kind === "iteratorStep" ? `yes → n${a.yes}, no → n${a.no}`
-        : a.kind === "return" || a.kind === "returnHeld" || a.kind === "rethrow" ? "exit"
         : `→ n${a.next}`;
-      const at = "statement" in a ? `  [${idx.located(a.statement, 54)}]`
+      const at = "statement" in a ? `  (line ${idx.lineOf(a.statement[0])})`
         : "binding" in a ? `  ${a.binding.name}` : "";
       const handler = n.handler === null ? "" : `  throws → n${n.handler.target}`;
       const marker = n.id === g.entry ? "▸" : " ";
-      out.push(`  ${marker} n${String(n.id).padEnd(3)} ${a.kind.padEnd(13)} ${step}${handler}${at}`);
+      const stepPart = step === "" ? "" : `  ${step}`;
+      out.push(`  ${marker} n${String(n.id).padEnd(3)} ${a.kind}${stepPart}${handler}${at}`);
       if (n.bindingPlan !== null) {
         formatBindingPlanLines(n.bindingPlan, idx, "        ", out);
       }
@@ -1237,7 +1238,15 @@ export function formatCalculusAndFactsSection(
         out.push(`\n  ${m.unit}: (lowering/planning error: ${m.error})`);
         continue;
       }
-      const sig = `(${m.inputs.join(", ")}) => ${m.goal}`;
+      const entryNames =
+        m.nodes.find((n) => n.id === m.start && n.slotNames.length === m.inputs.length)?.slotNames
+        ?? m.nodes.find((n) => n.role === "flow-entry" && n.slotNames.length === m.inputs.length)?.slotNames
+        ?? null;
+      const typedParams = m.inputs.map((ty, i) => {
+        const nm = entryNames?.[i];
+        return nm !== undefined && nm !== "" ? `${nm}: ${ty}` : ty;
+      });
+      const sig = `(${typedParams.join(", ")}) => ${m.goal}`;
       const fp = `${m.footprint}${m.onThrow ? " [onThrow]" : ""}${m.fresh ? " [Fresh]" : ""}`;
       out.push(`\n  function ${m.unit}  ${sig}`);
       out.push(`    effect: ${fp}`);
@@ -1483,7 +1492,7 @@ function colorizeSlotsAndStrings(text: string): string {
 }
 
 function colorizeSourceLocs(text: string): string {
-  return replaceMatches(text, /\[(L\d+:)(\s*(?:[^[\]]|\[[^[\]]*\])+)\]/g, (m) =>
+  return replaceMatches(text, /\[(line \d+:)(\s*(?:[^[\]]|\[[^[\]]*\])+)\]/g, (m) =>
     `${dim("[")}${boldYellow(m[1] ?? "")}${bold(m[2] ?? "")}${dim("]")}`,
   );
 }
@@ -1576,6 +1585,10 @@ function colorizeInspectionLine(line: string, inWorkTable: boolean, inLang: bool
   if (t.startsWith("legend:")) return lead + dim(t);
 
   // Function header & metadata
+  const lowFnM = /^(function)(\s+)([^(\s]+)(\([^)]*\))(\s+)(\(entry [^)]+\).*)$/.exec(t);
+  if (lowFnM && lowFnM[1] !== undefined && lowFnM[2] !== undefined && lowFnM[3] !== undefined && lowFnM[4] !== undefined && lowFnM[5] !== undefined && lowFnM[6] !== undefined) {
+    return lead + dim(lowFnM[1]) + lowFnM[2] + boldCyan(lowFnM[3]) + bold(lowFnM[4]) + lowFnM[5] + dim(lowFnM[6]);
+  }
   const fnM = /^(function)(\s+)(\S+)(\s+)(.*)$/.exec(t);
   if (fnM && fnM[1] !== undefined && fnM[2] !== undefined && fnM[3] !== undefined && fnM[4] !== undefined) {
     return lead + dim(fnM[1]) + fnM[2] + boldCyan(fnM[3]) + fnM[4] + magenta(fnM[5] ?? "");
@@ -1608,7 +1621,7 @@ function colorizeInspectionLine(line: string, inWorkTable: boolean, inLang: bool
     return lead + yellow(calleeM[1]) + calleeM[2] + boldCyan(calleeM[3]) + dim(calleeM[4]) + mode + colorizeEffectText(calleeM[6] ?? "");
   }
 
-  // Lowered calculus node: `▸ n4   null : null   [→ n0] (flow-entry)  [L2: ...]`
+  // Lowered calculus node: `▸ n4   null : null   [→ n0] (flow-entry)  [line 2: ...]`
   const nodeM = /^([▸✗·])?(\s*)(n\d+)(\s+)(.*?)(\s{3})(\[(?:[^[\]]|\[[^[\]]*\])+\])(.*)$/.exec(t);
   if (nodeM && nodeM[3] !== undefined && nodeM[4] !== undefined && nodeM[5] !== undefined && nodeM[6] !== undefined && nodeM[7] !== undefined) {
     const marker = nodeM[1] ?? "";
@@ -1628,16 +1641,17 @@ function colorizeInspectionLine(line: string, inWorkTable: boolean, inLang: bool
     return lead + mCol + (nodeM[2] ?? "") + nidCol + nodeM[4] + termCol + nodeM[6] + contCol + tail;
   }
 
-  // Lowering CFG node: `▸ n1   return        exit  [L2: ...]`
-  const lowM = /^([▸ ])?(\s*)(n\d+)(\s+)([A-Za-z]+)(\s+)(.*)$/.exec(t);
-  if (lowM && lowM[3] !== undefined && lowM[4] !== undefined && lowM[5] !== undefined && lowM[6] !== undefined && lowM[7] !== undefined) {
+  // Lowering CFG node: `▸ n1   return  (line 2)` or `n0   end`
+  const lowM = /^([▸ ])?(\s*)(n\d+)(\s+)([A-Za-z]+)(.*)$/.exec(t);
+  if (lowM && lowM[3] !== undefined && lowM[4] !== undefined && lowM[5] !== undefined) {
     const mCol = lowM[1] === "▸" ? boldYellow("▸") : lowM[1] ?? "";
-    const locIdx = lowM[7].search(/\s+\[L\d+:/);
+    const restRaw = lowM[6] ?? "";
+    const locIdx = restRaw.search(/\s+\(line \d+\)$/);
     const rest =
       locIdx >= 0
-        ? yellow(lowM[7].slice(0, locIdx)) + colorizeSourceLocs(lowM[7].slice(locIdx))
-        : yellow(lowM[7]);
-    return lead + mCol + (lowM[2] ?? "") + boldCyan(lowM[3]) + lowM[4] + magenta(lowM[5]) + lowM[6] + rest;
+        ? (locIdx > 0 ? yellow(restRaw.slice(0, locIdx)) : "") + dim(restRaw.slice(locIdx))
+        : restRaw !== "" ? yellow(restRaw) : "";
+    return lead + mCol + (lowM[2] ?? "") + boldCyan(lowM[3]) + lowM[4] + magenta(lowM[5]) + rest;
   }
 
   // Node sub-details: slots / reads / names / assert / ⇒ / facts / + / - / edge

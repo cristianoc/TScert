@@ -240,6 +240,7 @@ interface FlowNode {
  * mutable binding is a slot of the body's activation. */
 interface FlowGraph {
   owner: Span;
+  params: string[];
   bodySpans: Span[];
   moduleReads: string[];
   entry: number;
@@ -782,8 +783,10 @@ export function decodeFlowDocument(value: Json): FlowDocument {
   const document: FlowDocument = [];
   for (const raw of array(value)) {
     const graph = object(raw);
-    exact(graph, ["owner", "bodySpans", "entry", "cells", "prologue", "nodes", "moduleReads"]);
+    exact(graph, ["owner", "params", "bodySpans", "entry", "cells", "prologue", "nodes", "moduleReads"]);
     const ownerSpan = span(graph.owner);
+    const params: string[] = [];
+    for (const rawParam of array(graph.params)) params.push(text(rawParam));
     const prologue =
       graph.prologue === null ? null : bindingPlan(graph.prologue);
     const bodySpans: Span[] = [];
@@ -853,6 +856,7 @@ export function decodeFlowDocument(value: Json): FlowDocument {
     for (const rawRead of array(graph.moduleReads)) moduleReads.push(text(rawRead));
     document.push({
       owner: ownerSpan,
+      params,
       prologue,
       bodySpans,
       moduleReads,
