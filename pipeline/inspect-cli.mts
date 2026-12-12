@@ -741,9 +741,11 @@ function formatEffectJson(raw: unknown): string {
     }
     if (isObj(exc)) {
       const excStr = formatFrameEntries(exc["frame"]);
-      if (excStr !== "any") {
-        parts.push(excStr === normalStr ? "onThrow" : `onThrow=${excStr}`);
+      if (excStr !== normalStr) {
+        parts.push(`on throw: ${excStr}`);
       }
+    } else if (normalStr !== "any") {
+      parts.push("on throw: any");
     }
   }
   if (raw["poly"] !== undefined) parts.push("poly");
@@ -1247,7 +1249,8 @@ export function formatCalculusAndFactsSection(
         return nm !== undefined && nm !== "" ? `${nm}: ${ty}` : ty;
       });
       const sig = `(${typedParams.join(", ")}) => ${m.goal}`;
-      const fp = `${m.footprint}${m.onThrow ? " [onThrow]" : ""}${m.fresh ? " [Fresh]" : ""}`;
+      const throwNote = !m.onThrow && m.footprint !== "any" ? " (on throw: any)" : "";
+      const fp = `${m.footprint}${throwNote}${m.fresh ? " [Fresh]" : ""}`;
       out.push(`\n  function ${m.unit}  ${sig}`);
       out.push(`    effect: ${fp}`);
       if (m.entryIndices.length > 0) out.push(`    requires: ${m.entryIndices.join("; ")}`);
@@ -1502,6 +1505,7 @@ function colorizeEffectText(text: string): string {
     .replace(/\bpure \(\{\}\)/g, (m) => green(m))
     .replace(/\b(certified)\b/g, (m) => green(m))
     .replace(/\b(sameFile\/ordinary|sameFile|stated|ordinary)\b/g, (m) => yellow(m))
+    .replace(/\bon throw: [^·)\n]+/g, (m) => yellow(m))
     .replace(/\b(onThrow|preservesPublicHeap|preservesPublic|noPrivLeak|FreshRegion|FreshObj|FreshArrFields|Fresh)\b/g, (m) => magenta(m))
     .replace(/\b(ensures:|depends:|guard:)/g, (m) => dim(m));
 }
