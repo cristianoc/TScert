@@ -1208,7 +1208,11 @@ function formatGraphNodes(
     }
 
     if (isStopped && walk?.stopReason !== null && walk?.stopReason !== undefined) {
-      out.push(`        ✗ STOPPED AT n${sn.id}: ${walk.stopReason}`);
+      const cleanReason = walk.stopReason.replace(
+        /^(refused: expression at node \d+: )Verification\.Tm\..+$/,
+        `$1${sn.term}`,
+      );
+      out.push(`        ✗ STOPPED AT n${sn.id}: ${cleanReason}`);
     }
   }
 }
@@ -1243,7 +1247,13 @@ export function formatCalculusAndFactsSection(
       }
       const entryNames =
         m.nodes.find((n) => n.id === m.start && n.slotNames.length === m.inputs.length)?.slotNames
+        ?? m.nodes.find((n) => n.role === "path-witness" && n.slotNames.length === m.inputs.length)?.slotNames
         ?? m.nodes.find((n) => n.role === "flow-entry" && n.slotNames.length === m.inputs.length)?.slotNames
+        ?? m.nodes.find(
+          (n) =>
+            n.slotNames.length === m.inputs.length &&
+            n.slotNames.every((s) => s !== "" && !s.startsWith("%eval@") && !s.startsWith(".path:")),
+        )?.slotNames
         ?? null;
       const typedParams = m.inputs.map((ty, i) => {
         const nm = entryNames?.[i];
@@ -1338,12 +1348,12 @@ export function formatEffectsSection(
 }
 
 function formatSubtypeSummary(steps: number, checks: number): string {
-  if (checks <= 0) return steps > 0 ? `0 (${steps} core)` : "0";
+  if (checks <= 0) return steps > 0 ? `0 (${steps} core calls)` : "0";
   if (steps <= checks) {
     const fastPct = Math.round(((checks - steps) / checks) * 100);
     return `${checks} (${steps} core, ${fastPct}% fast)`;
   }
-  return `${checks} (${steps} core)`;
+  return `${checks} (${steps} core calls)`;
 }
 
 // ── Section 6: -dwork (deterministic UnitWork table) ───────────────────────

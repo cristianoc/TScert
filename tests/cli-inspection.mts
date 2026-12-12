@@ -139,7 +139,9 @@ function main(): void {
     const refused = runCliProc([badFile, "--project", badProj, "-dcalculus", "-dfacts", "-dwork"], 1, env);
     assert.match(refused.stdout, /✗ unverified/);
     assert.match(refused.stdout, /── calculus & facts ──/);
-    assert.match(refused.stdout, /✗ STOPPED AT n\d+:/);
+    assert.match(refused.stdout, /function oob@\d+\s+\(xs:/);
+    assert.match(refused.stdout, /✗ STOPPED AT n\d+: refused: expression at node \d+: #0/);
+    assert.doesNotMatch(refused.stdout, /✗ STOPPED AT n\d+:.*Verification\.Tm\./);
     assert.match(refused.stdout, /── deterministic work \(`UnitWork`\) ──/);
 
     // 10. Faithfulness: -dlowering prints clean ANF (no observe wrappers, no fabricated
