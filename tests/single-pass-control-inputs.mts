@@ -149,9 +149,9 @@ export const forcedProposals: readonly ForcedProposal[] = [
   // An enum's reverse key read, `Open[k]`.
   { file: "enum-reverse-keys", unit: "openName@708", force: "point@756-763", positive: true,
     at: /source expression obligation at \[756,763\): evidence search failed: no derivation of its node-typing claim/ },
-  // The receiver `b` of `b.n`, a parameter that may be `undefined`.
-  { file: "nullish-member-reads", unit: "size@534", force: "point@646-647", positive: true,
-    at: /source expression obligation at \[646,647\): evidence search failed: no derivation of its node-typing claim/ },
+  // The nullish member read `b.n`, whose receiver `b` is a parameter that may be `undefined`.
+  { file: "nullish-member-reads", unit: "size@534", force: "point@646-649", positive: true,
+    at: /source expression obligation at \[646,649\): evidence search failed: no derivation of its node-typing claim/ },
   // `value.toString()`, read from `Function.prototype`.
   { file: "blocker-function-member-read", unit: "runs@561", force: "point@647-663", positive: true,
     at: /source expression obligation at \[647,663\): evidence search failed: no derivation of its node-typing claim/ }
