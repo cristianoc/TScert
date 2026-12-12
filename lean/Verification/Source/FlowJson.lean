@@ -156,15 +156,14 @@ def Graph.json (g : Graph) (defaults : List (String × Span × Nat × Option Exp
     ("cells",scopeJson g.cells),("moduleReads",toJson g.moduleReads),
     ("prologue",(SourceExecution.bindingPrologue g.owner defaults).map bindingPlanJson |>.getD .null),
     ("nodes",toJson (g.nodes.toList.zipIdx.map fun (node,id) =>
-      let expressions := SourceExecution.actionExpressions node.action
-        (if id == g.entry then defaults.filterMap (fun (p : String × Span × Nat × Option Expr) => p.2.2.2) else [])
+      let plans := SourceExecution.actionPlans node.action
       Json.mkObj [
         ("id",toJson id),("point",toJson (pointId g.owner id)),("source",toJson node.source),
         ("scope",scopeJson node.scope),("handler",node.handler.map handlerJson |>.getD .null),
         ("action",actionJson node.action),
         ("bindingPlan",(SourceExecution.bindingAction node.action).map bindingPlanJson |>.getD .null),
-        ("executions",toJson (expressions.map fun (e : Expr) =>
-          Json.mkObj [("source",toJson e.span),("plan",planJson (SourceExecution.build e))]))]))]
+        ("executions",toJson (plans.map fun ((source, plan) : Span × SourceExecution.Plan) =>
+          Json.mkObj [("source",toJson source),("plan",planJson plan)]))]))]
 
 /-- Expression-bodied closures execute parameter defaults on entry. A block
     body carries its default prologue as ordinary graph statements. -/
