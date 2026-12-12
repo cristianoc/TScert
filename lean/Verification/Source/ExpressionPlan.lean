@@ -56,7 +56,6 @@ inductive Operation where
   deriving Nonempty
 
 inductive Plan where
-  | observe (source : Span) (evaluate : Plan)
   | atom (source : Span) (operation : Operation)
   | sequence (source : Span) (binding : Saved) (evaluate next : Plan)
   | choose (source condition : Span) (test : Test) (binding : Saved)
@@ -142,12 +141,10 @@ private partial def reference (root : Span) (target : Expr)
         operand root key "key" fun key => next (.field target receiver (some key))
   | _ => next (.local "" target.span)
 
-/-- `e`'s plan, observed at its span unless `e` is derived from the source
-    expression of the same span whose value it computes, `b && c` of
-    `(a, b) && c`, which that expression's observation covers. -/
-private partial def expression (root : Span) (e : Expr) (observed : Bool := true) : Builder Plan := do
+/-- `e`'s execution plan in ANF (`sequence`, `choose`, `atom`). -/
+private partial def expression (root : Span) (e : Expr) : Builder Plan := do
   let atom := fun prepared => Plan.atom e.span (.evaluate e prepared (effect e))
-  let core : Plan ← match e with
+  match e with
     | .var .. | .lit .. | .lambda .. | .ctor .. | .block .. => pure (atom e)
     | .not pos a => operand root a "value" fun a => do pure (atom (.not pos (readSaved a)))
     | .unary pos op a => operand root a "value" fun a => do pure (atom (.unary pos op (readSaved a)))
@@ -189,11 +186,9 @@ private partial def expression (root : Span) (e : Expr) (observed : Bool := true
     | .comma _ left right => operand root left "discard" fun _ => do
         operand root right "value" fun right => do pure (atom (.var e.span right.name))
     -- `(a, b) && c` is `a, (b && c)`, `||` alike: `a` runs, then the
-    -- operator over `b`, whose test then refines `c`'s operands. `b && c`
-    -- computes the whole's value, at the whole's claim, and is observed
-    -- only as the whole, around `a` and itself.
+    -- operator over `b`, whose test then refines `c`'s operands.
     | .logical p andOp (.comma _ l r) right =>
-        operand root l "discard" fun _ => expression root (.logical p andOp r right) (observed := false)
+        operand root l "discard" fun _ => expression root (.logical p andOp r right)
     | .logical _ andOp left right => logical root e left right andOp "condition"
     | .coalesce _ left right =>
         let binding ← saved root left.span "condition"
@@ -295,7 +290,6 @@ private partial def expression (root : Span) (e : Expr) (observed : Bool := true
         objectSources root e sources target
     | .arrayAssign _ targets rest rhs => operand root rhs "receiver" fun array => do
         arrayAssignments root e array targets rest
-  return if observed then .observe e.span core else core
 
 /-- `a && b` and `a || b`: right-associates same-operator chains (`(a && b) && c`
     has the same evaluation order and value as `a && (b && c)` in JavaScript,

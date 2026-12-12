@@ -82,8 +82,6 @@ private def testJson : SourceExecution.Test → Json
   | .defined => toJson "defined"
 
 private partial def planJson : SourceExecution.Plan → Json
-  | .observe source evaluate => Json.mkObj [("kind",toJson "observe"),
-      ("source",toJson source),("evaluate",planJson evaluate)]
   | .atom source operation => Json.mkObj [("kind",toJson "atom"),
       ("source",toJson source),("operation",operationJson operation)]
   | .sequence source binding evaluate next => Json.mkObj [("kind",toJson "sequence"),
