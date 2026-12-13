@@ -3294,21 +3294,29 @@ audited key is an open read on a family's union of kinds too
 
 ## Prototype contracts
 
-A reviewed native contract states its arithmetic, guard, and quantified bounds
-in the [annotation clause language](ANNOTATIONS.md#the-clause-language) through
-`nativeBounds` (`tools/named-record.mts`), shared by prototype specs
-(`tools/array-prototype.mts`, with `nativeMethod` as a thin signature wrapper),
-library globals (`tools/library-globals.mts`), and intrinsics
-(`tools/intrinsics.mts`). When `receiver` is present, `this` binds call slot 0
-and parameters bind `1..`; without `receiver` (plain functions and intrinsics),
-parameters still bind `1..`; on normal return, `result` binds slot 0 and every
-call slot shifts by 1. Clauses elaborate as pure integer facts (`checkSteps =
-false`) and fail at load time if malformed or ill-typed; only internal facts
-outside the clause language (`pastSafe`, `bound`, `element`, and `exactWritePre`
-which matches Lean's `ElementKind.preFacts`) stay in structured form. The
-[trusted input controls](../tests/trusted-inputs.mts) check the emitted facts
-against Node on generated calls; the specification audit establishes the
-general claim.
+Reviewed foreign contracts can be declared directly as `.d.ts` files under
+`tools/contracts/` (typechecked by `tools/tsconfig.json` against
+`tools/resolvable.d.ts` and loaded by `tools/foreign-contracts.mts`), writing
+standard TypeScript signatures with `Effects<P, T>`, `Fresh<T>`, `Dense<T>`,
+`SafeInt`, and JSDoc tags (`@spec`, `@reviewed`, `@from`, `@onThrow`,
+`@requires`, `@ensures`): `tools/contracts/primitives.d.ts` owns all primitive
+prototype contracts (`primitiveSpec` in `tools/array-prototype.mts`), and
+`tools/contracts/globals.d.ts` owns the `Number.*` namespace contracts
+(`globalsSpec` in `tools/library-globals.mts`). Imperative specs that still
+build generic or callback families (`arraySpec`, `interfaceSpec`, `intrinsics`)
+share the same clause elaborator, `nativeBounds` (`tools/named-record.mts`):
+when `receiver` is present, `this` binds call slot 0 and parameters bind `1..`;
+without `receiver`, parameters still bind `1..`; on normal return, `result`
+binds slot 0 and every call slot shifts by 1. Clauses elaborate as pure integer
+facts (`checkSteps = false`) and fail at load time if malformed or ill-typed;
+only internal facts outside the clause language (`pastSafe`, `bound`,
+`element`, and `exactWritePre` which matches Lean's `ElementKind.preFacts`)
+stay in structured form. The [native contract checks](../tests/native-contracts.mts)
+automatically enumerate every native contract carrying `IndexFact` bounds across
+all registries and enforce that every one is checked against Node on generated
+calls (or explicitly exempted when Node lacks the host API); `--contracts=ts`
+renders both `requires` and `ensures` on external signatures. The specification
+audit establishes the general claim.
 
 `ArrayProto`, `StringProto`, `NumberProto`, `BigIntProto` and `BooleanProto`
 are records of readonly members read from TypeScript's `ReadonlyArray`/`Array`

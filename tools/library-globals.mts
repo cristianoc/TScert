@@ -23,6 +23,7 @@
  *
  * A global declared outside the standard library, such as Node's `process`,
  * is read as its declaration states, member by member (`selectGlobal`). */
+import { join } from "node:path";
 import { obligated, transparent, type HostClass } from "./host-operations.mts";
 import type { DeclarationIdentity, LinearTerm, TypeDefinition, TypeTerm } from "./declaration-types.mts";
 import type { Span } from "./span.mts";
@@ -33,6 +34,8 @@ import type { CallEffect } from "./type-graph.mts";
 import { checkTrust, withinB, type BuiltinTrust } from "./builtin-trust.mts";
 import { arrayBuffer, buffer, bytes, canvas, computedStyle, dataView, definitions as stated, documentType, element, navigatorType, textDecoder, url, viewDefinitions, viewKinds, views } from "./library-types.mts";
 import { nativeBounds } from "./named-record.mts";
+import { loadGlobalContracts } from "./foreign-contracts.mts";
+import { moduleLocation } from "./url-strings.mts";
 
 type AtomName = Extract<TypeTerm, { k: "atom" }>["name"];
 
@@ -695,27 +698,8 @@ export const globalsSpec: readonly GlobalEntry[] = [
   // raw strings makes at its own `+` (`templateTag`). Read nowhere else.
   { host: contract, trust: withinB("ECMA-262 sec-string.raw", "top"), global: "String", member: "raw", templateTag: "raw", effect: emptyEffect,
     signature: "raw(template: { raw: readonly string[] | ArrayLike<string>; }, ...substitutions: any[]): string;" },
-  // Tests of a number that convert nothing: `false` for any argument that is
-  // not a number, an object included, whose methods are never read. They
-  // write nothing.
-  { host: contract, trust: withinB("ECMA-262 sec-number.isfinite", "top"), global: "Number", member: "isFinite", signature: "isFinite(number: unknown): boolean;", effect: emptyEffect },
-  { host: contract, trust: withinB("ECMA-262 sec-number.isinteger", "top"), global: "Number", member: "isInteger", signature: "isInteger(number: unknown): boolean;", effect: emptyEffect },
-  // `Number.isSafeInteger(x)` answers `true` exactly of a number that is an
-  // integer `n` with |n| ≤ 2^53 − 1 (ECMA-262, "Number.isSafeInteger"), both
-  // zeros included: its argument is a safe integer where it answers other
-  // than `false`, the guarded fact `int(2)` at the return's positions (0 the
-  // result, 2 the argument), which a branch on the result's truth makes
-  // unconditional (ARITHMETIC.md, `guard-eliminate`).
-  { host: contract, trust: withinB("ECMA-262 sec-number.issafeinteger", "top"), global: "Number", member: "isSafeInteger", signature: "isSafeInteger(number: unknown): boolean;",
-    effect: footprintEffect(emptyFootprint, nativeBounds({
-      params: [["x", atom("unknown")]],
-      result: atom("boolean"),
-      ensures: ["result === false || safeInteger(x)"],
-    })) },
-  { host: contract, trust: withinB("ECMA-262 sec-number.isnan", "top"), global: "Number", member: "isNaN", signature: "isNaN(number: unknown): boolean;", effect: emptyEffect },
-  // `Number.POSITIVE_INFINITY`, a non-writable, non-configurable data
-  // property of `Number` holding the number +∞: its read runs no code.
-  { host: contract, trust: withinB("ECMA-262 sec-number.positive_infinity", "top"), global: "Number", member: "POSITIVE_INFINITY", signature: "readonly POSITIVE_INFINITY: number;" },
+  // Declarative global namespace contracts (`Number.*`: `tools/contracts/globals.d.ts`).
+  ...loadGlobalContracts(join(moduleLocation(import.meta.dirname), "contracts", "globals.d.ts")),
   // The global `Infinity`, a non-writable, non-configurable data property of
   // the global object holding the number +∞: its read runs no code, and no
   // code reassigns it. Read only as a value of its stated type.

@@ -24,6 +24,7 @@
  * Each entry records the declaration text it was reviewed against. A member
  * is read only from a declaration with exactly that text, so a changed
  * library is refused here and reviewed again, never trusted silently. */
+import { join } from "node:path";
 import { SymbolFlags, type Checker } from "typescript/unstable/sync";
 import * as ts from "typescript/unstable/ast";
 import type { Node } from "typescript/unstable/ast";
@@ -35,6 +36,8 @@ import { emptyFootprint, topFootprint, closedFootprints, emptyEffect, footprintE
   receiverExtendFrame } from "./type-graph.mts";
 import type { CallEffect, ArrayPresence, ClosedFootprint } from "./type-graph.mts";
 import { checkTrust, withinB, type BuiltinTrust } from "./builtin-trust.mts";
+import { loadPrimitiveContracts } from "./foreign-contracts.mts";
+import { moduleLocation } from "./url-strings.mts";
 
 export type SpecEntry = {
   /** The trust fields of the member (`builtin-trust.mts`), checked when the
@@ -87,16 +90,10 @@ export type SpecEntry = {
 type Effect = CallEffect;
 /** A reviewed replacement signature of a library-spec entry. */
 type StatedSignature = { receiver?: TypeTerm; params: TypeTerm[]; rest?: TypeTerm; result: TypeTerm; effect?: Effect };
-/** A stated signature with its own effect. */
-type EffectSignature = { params: TypeTerm[]; result: TypeTerm; effect: Effect };
 
 const at: [number, number] = [0, 0];
 const atomOf = (name: "string" | "number" | "undefined" | "unknown" | "boolean" | "null" | "bigint" | "symbol"): TypeTerm => ({ k: "atom", name, span: at });
 const optionalNumber: TypeTerm = { k: "union", parts: [atomOf("number"), atomOf("undefined")], span: at };
-/** `locales`, as the host reads it without running client code: a tag, or a
- * readonly array of tags read by index; a malformed tag is a `RangeError`. */
-const locales: TypeTerm = { k: "union", span: at, parts: [atomOf("string"),
-  { k: "array", presence: "dense", readonly: true, element: atomOf("string"), span: at }, atomOf("undefined")] };
 
 // Native conversion of a primitive runs no client code. This is a bound on
 // the receiver's element type, not a claim that a readonly alias is immutable.
@@ -524,171 +521,11 @@ export const arraySpec: readonly SpecEntry[] = [
 ];
 
 
-/** A reviewed method signature with the same bound clauses as source
- * annotations (`nativeBounds`). */
-type NativeMethod = {
-  receiver: TypeTerm;
-  params: readonly (readonly [string, TypeTerm])[];
-  result: TypeTerm;
-  footprint: ClosedFootprint;
-  requires?: readonly string[];
-  ensures: readonly string[];
-};
-function nativeMethod(spec: NativeMethod): EffectSignature {
-  return { params: spec.params.map(([, type]) => type), result: spec.result,
-    effect: footprintEffect(spec.footprint, nativeBounds(spec)) };
-}
-
-const search = {
-  receiver: atomOf("string"),
-  params: [["needle", atomOf("string")], ["position", optionalNumber]],
-  result: atomOf("number"),
-  footprint: emptyFootprint,
-} satisfies Omit<NativeMethod, "ensures">;
-const searchSignatures = [
-  nativeMethod({ ...search, requires: ["0 < needle.length"],
-    ensures: ["safeInteger(result) && -1 <= result && result < this.length"] }),
-  nativeMethod({ ...search,
-    ensures: ["safeInteger(result) && -1 <= result && result <= this.length"] }),
-];
-
-const trimSignature = nativeMethod({
-  receiver: atomOf("string"),
-  params: [],
-  result: atomOf("string"),
-  footprint: emptyFootprint,
-  ensures: ["result.length <= this.length"],
-});
-
-/** The members of the primitive wrappers' prototypes. Each is an own property
- * of that prototype (so `String.prototype.toLocaleString`, which is
- * `Object.prototype`'s, is not listed). A member that throws on some
- * arguments (`repeat(-1)`) is read as declared; one whose declaration admits
- * a `RegExp` is stated at the strings (`split`, `replace`); members only a
- * `RegExp` or an `any` callback serves (`match`, `search`, `replace` with a
- * replacer) are not listed. `locales` is stated at a string or a readonly
- * array of strings, read by index; `options`, an `Intl` interface whose
- * values the host converts, running an object's own `toString`, is dropped,
- * so a call must omit it. A string owns `length` and its indices, which are
- * not the prototype's. */
+/** The members of the primitive wrappers' prototypes, loaded from the
+ * declarative `.d.ts` contract file `tools/contracts/primitives.d.ts`. */
 export const primitiveSpec: Readonly<Record<string, readonly SpecEntry[]>> &
-  Readonly<Record<PrimitiveKind, readonly SpecEntry[]>> = {
-  string: [
-    { name: "toString", from: "String", trust: withinB("ECMA-262 sec-string.prototype.tostring", "top"), signature: "toString(): string;" },
-    { name: "valueOf", from: "String", trust: withinB("ECMA-262 sec-string.prototype.valueof", "top"), signature: "valueOf(): string;" },
-    { name: "charAt", from: "String", trust: withinB("ECMA-262 sec-string.prototype.charat", "top"), signature: "charAt(pos: number): string;" },
-    // Primitive receiver and numeric position have no coercion callbacks.
-    // The bounded form returns a safe integer code unit; the general form
-    // includes NaN for an out-of-range converted position.
-    { name: "charCodeAt", from: "String", trust: withinB("ECMA-262 sec-string.prototype.charcodeat", "top"), signature: "charCodeAt(index: number): number;",
-      stated: [
-        nativeMethod({
-          receiver: atomOf("string"), params: [["index", atomOf("number")]], result: atomOf("number"), footprint: emptyFootprint,
-          requires: ["safeInteger(index) && 0 <= index && index < this.length"],
-          ensures: ["safeInteger(result) && 0 <= result && result <= 0xffff"],
-        }),
-        { params: [atomOf("number")], result: atomOf("number") }
-      ] },
-    { name: "concat", from: "String", trust: withinB("ECMA-262 sec-string.prototype.concat", "top"), signature: "concat(...strings: string[]): string;" },
-    { name: "indexOf", from: "String", trust: withinB("ECMA-262 sec-string.prototype.indexof", "top"), signature: "indexOf(searchString: string, position?: number): number;",
-      stated: searchSignatures },
-    { name: "lastIndexOf", from: "String", trust: withinB("ECMA-262 sec-string.prototype.lastindexof", "top"),
-      signature: "lastIndexOf(searchString: string, position?: number): number;",
-      stated: searchSignatures },
-    { name: "localeCompare", from: "String", trust: withinB("ECMA-262 sec-string.prototype.localecompare", "top"), signature: "localeCompare(that: string): number;" },
-    { name: "slice", from: "String", trust: withinB("ECMA-262 sec-string.prototype.slice", "top"), signature: "slice(start?: number, end?: number): string;",
-      stated: [
-        nativeMethod({
-          receiver: atomOf("string"), params: [["start", atomOf("number")], ["end", atomOf("number")]], result: atomOf("string"), footprint: emptyFootprint,
-          requires: ["safeInteger(start) && safeInteger(end) && 0 <= start && start <= end && end <= this.length"],
-          ensures: ["result.length === end - start"],
-        }),
-        { params: [optionalNumber, optionalNumber], result: atomOf("string") }
-      ] },
-    { name: "substring", from: "String", trust: withinB("ECMA-262 sec-string.prototype.substring", "top"), signature: "substring(start: number, end?: number): string;" },
-    { name: "toLowerCase", from: "String", trust: withinB("ECMA-262 sec-string.prototype.tolowercase", "top"), signature: "toLowerCase(): string;" },
-    { name: "toUpperCase", from: "String", trust: withinB("ECMA-262 sec-string.prototype.touppercase", "top"), signature: "toUpperCase(): string;" },
-    { name: "trim", from: "String", trust: withinB("ECMA-262 sec-string.prototype.trim", "top"), signature: "trim(): string;", stated: [trimSignature] },
-    { name: "includes", from: "String", trust: withinB("ECMA-262 sec-string.prototype.includes", "top"), signature: "includes(searchString: string, position?: number): boolean;" },
-    { name: "startsWith", from: "String", trust: withinB("ECMA-262 sec-string.prototype.startswith", "top"),
-      signature: "startsWith(searchString: string, position?: number): boolean;" },
-    { name: "endsWith", from: "String", trust: withinB("ECMA-262 sec-string.prototype.endswith", "top"), signature: "endsWith(searchString: string, endPosition?: number): boolean;" },
-    // Any other form is a `RangeError`, an outcome: the overload taking any
-    // string, or none, is read.
-    { name: "normalize", from: "String", trust: withinB("ECMA-262 sec-string.prototype.normalize", "top"), signature: "normalize(form?: string): string;" },
-    // A negative or infinite count is a `RangeError`.
-    { name: "repeat", from: "String", trust: withinB("ECMA-262 sec-string.prototype.repeat", "top"), signature: "repeat(count: number): string;" },
-    // With a string pattern, the host reads no `[Symbol.split]` or
-    // `[Symbol.replace]` of the client's (a string primitive's lookup ends at
-    // `String.prototype`, which has none), and `$` patterns in a string
-    // replacement are string operations. A `RegExp`, and a replacer
-    // callback, are not stated. `split` gives a fresh array of strings,
-    // whose spine its result is; `replaceAll` of a non-global `RegExp` would
-    // throw.
-    { name: "split", from: "String", trust: withinB("ECMA-262 sec-string.prototype.split", "top"), signature: "split(separator: string | RegExp, limit?: number): string[];",
-      effect: footprintEffect(emptyFootprint, { fresh: true }),
-      stated: [{ params: [atomOf("string"), optionalNumber],
-        result: { k: "array", presence: "dense", readonly: false, element: atomOf("string"), span: at } }] },
-    { name: "replace", from: "String", trust: withinB("ECMA-262 sec-string.prototype.replace", "top"), signature: "replace(searchValue: string | RegExp, replaceValue: string): string;",
-      stated: [{ params: [atomOf("string"), atomOf("string")], result: atomOf("string") }] },
-    { name: "replaceAll", from: "String", trust: withinB("ECMA-262 sec-string.prototype.replaceall", "top"),
-      signature: "replaceAll(searchValue: string | RegExp, replaceValue: string): string;",
-      stated: [{ params: [atomOf("string"), atomOf("string")], result: atomOf("string") }] },
-    // `codePointAt` of a string primitive at a number: RequireObjectCoercible
-    // and ToString of the receiver, and ToIntegerOrInfinity of the position,
-    // run no code; `undefined` where the integer is outside [0, length), the
-    // code point starting there otherwise (CodePointAt), a code unit where it
-    // is no leading surrogate followed by a trailing one. Two signatures: any
-    // position, a number or `undefined`; and a safe integer `pos`,
-    // `0 ≤ pos < this.length`, a number in `[0, 0x10FFFF]`.
-    { name: "codePointAt", from: "String", trust: withinB("ECMA-262 sec-string.prototype.codepointat", "top"), signature: "codePointAt(pos: number): number | undefined;",
-      stated: [
-        { params: [atomOf("number")], result: optionalNumber },
-        nativeMethod({
-          receiver: atomOf("string"), params: [["pos", atomOf("number")]], result: atomOf("number"), footprint: emptyFootprint,
-          requires: ["safeInteger(pos) && 0 <= pos && pos < this.length"],
-          ensures: [
-            "safeInteger(result) && 0 <= result && result <= 0x10ffff",
-            // A code point past 0xFFFF is a surrogate pair's, two code units
-            // from `pos`: `r ≤ 0xFFFF + 0x100000·(this.length − pos − 1)`, so
-            // `0xFFFF < r` gives `pos + 2 ≤ this.length`.
-            "result + 0x100000 * pos - 0x100000 * this.length <= 0xffff - 0x100000",
-          ],
-        }),
-      ] },
-    { name: "trimStart", from: "String", trust: withinB("ECMA-262 sec-string.prototype.trimstart", "top"), signature: "trimStart(): string;", stated: [trimSignature] },
-    { name: "trimEnd", from: "String", trust: withinB("ECMA-262 sec-string.prototype.trimend", "top"), signature: "trimEnd(): string;", stated: [trimSignature] },
-    // The pad is a string; a length past the host's string limit is a
-    // `RangeError`.
-    { name: "padStart", from: "String", trust: withinB("ECMA-262 sec-string.prototype.padstart", "top"), signature: "padStart(targetLength: number, padString?: string): string;" },
-    { name: "padEnd", from: "String", trust: withinB("ECMA-262 sec-string.prototype.padend", "top"), signature: "padEnd(targetLength: number, padString?: string): string;" },
-    { name: "at", from: "String", trust: withinB("ECMA-262 sec-string.prototype.at", "top"), signature: "at(index: number): string | undefined;" },
-  ],
-  number: [
-    // Each throws a `RangeError` outside 2..36 radixes, 0..100 digits, 1..100
-    // precision: an outcome, not a wrong value.
-    { name: "toString", from: "Number", trust: withinB("ECMA-262 sec-number.prototype.tostring", "top"), signature: "toString(radix?: number): string;" },
-    { name: "valueOf", from: "Number", trust: withinB("ECMA-262 sec-number.prototype.valueof", "top"), signature: "valueOf(): number;" },
-    { name: "toFixed", from: "Number", trust: withinB("ECMA-262 sec-number.prototype.tofixed", "top"), signature: "toFixed(fractionDigits?: number): string;" },
-    { name: "toExponential", from: "Number", trust: withinB("ECMA-262 sec-number.prototype.toexponential", "top"), signature: "toExponential(fractionDigits?: number): string;" },
-    { name: "toPrecision", from: "Number", trust: withinB("ECMA-262 sec-number.prototype.toprecision", "top"), signature: "toPrecision(precision?: number): string;" },
-    { name: "toLocaleString", from: "Number", trust: withinB("ECMA-262 sec-number.prototype.tolocalestring", "top"),
-      signature: "toLocaleString(locales?: string | string[], options?: Intl.NumberFormatOptions): string;",
-      stated: [{ params: [locales], result: atomOf("string") }] },
-  ],
-  bigint: [
-    { name: "toString", from: "BigInt", trust: withinB("ECMA-262 sec-bigint.prototype.tostring", "top"), signature: "toString(radix?: number): string;" },
-    { name: "valueOf", from: "BigInt", trust: withinB("ECMA-262 sec-bigint.prototype.valueof", "top"), signature: "valueOf(): bigint;" },
-    { name: "toLocaleString", from: "BigInt", trust: withinB("ECMA-262 sec-bigint.prototype.tolocalestring", "top"),
-      signature: "toLocaleString(locales?: Intl.LocalesArgument, options?: BigIntToLocaleStringOptions): string;",
-      stated: [{ params: [locales], result: atomOf("string") }] },
-  ],
-  boolean: [
-    { name: "valueOf", from: "Boolean", trust: withinB("ECMA-262 sec-boolean.prototype.valueof", "top"), signature: "valueOf(): boolean;" },
-    // TypeScript reads it from `Object`; `Boolean.prototype` owns it.
-    { name: "toString", from: "Object", trust: withinB("ECMA-262 sec-boolean.prototype.tostring", "top"), signature: "toString(): string;" },
-  ],
-};
+  Readonly<Record<PrimitiveKind, readonly SpecEntry[]>> =
+  loadPrimitiveContracts(join(moduleLocation(import.meta.dirname), "contracts", "primitives.d.ts"));
 
 /** Standard library interfaces read through the library spec rather than as
  * declared (SOURCE-CONTRACTS.md, "Prototype contracts"): a reference to
