@@ -9,7 +9,7 @@ import { checkStatedTrust, checkTrust, outsideCode, withinB, type BuiltinTrust }
 import { globalsSpec } from "../tools/library-globals.mts";
 import { intrinsicTrust, iterationIntrinsic } from "../tools/intrinsics.mts";
 import { typeMemberTrust } from "../tools/library-types.mts";
-import { hashMemberTrust, modulesSpec } from "../tools/library-modules.mts";
+import { modulesSpec } from "../tools/library-modules.mts";
 import { compilerApiFamily } from "../tools/compiler-api.mts";
 import { close as closeParser, openText } from "../tools/fragment-parse.mts";
 import { runDirectory } from "../pipeline/run-directory.mts";
@@ -207,7 +207,7 @@ const named = <T,>(entries: readonly T[], name: (e: T) => string, trust: (e: T) 
   entries.map((e): [string, BuiltinTrust] => [name(e), trust(e)]);
 const outside: [string, BuiltinTrust][] = [
   ...named(globalsSpec, e => `${e.global}${e.member === undefined ? "" : `.${e.member}`}`, e => e.trust),
-  ...intrinsicTrust.entries(), ...typeMemberTrust.entries(), ...hashMemberTrust.entries(),
+  ...intrinsicTrust.entries(), ...typeMemberTrust.entries(),
   ...named(modulesSpec, e => `${e.module}.${e.member ?? e.name}`, e => e.trust),
   ...named(compilerApiFamily.footprints, e => `${e.owner}.${e.member}`, e => e.trust),
 ].filter(([, trust]) => outsideCode(trust));

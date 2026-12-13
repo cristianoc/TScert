@@ -1,0 +1,20 @@
+{
+  // Strict typecheck of TScert's declarative foreign contract files
+  // (`tools/contracts/*.d.ts`) against `tools/resolvable.d.ts`, isolated from
+  // `tools/tsconfig.json` so ambient `declare module "node:*"` declarations do
+  // not shadow `@types/node` for the front end itself.
+  "compilerOptions": {
+    "target": "es2022",
+    "module": "preserve",
+    "moduleResolution": "bundler",
+    "allowImportingTsExtensions": true,
+    "noEmit": true,
+    "strict": true,
+    "exactOptionalPropertyTypes": true,
+    "skipLibCheck": false,
+    "skipDefaultLibCheck": true,
+    "lib": ["es2022"],
+    "types": []
+  },
+  "include": ["../resolvable.d.ts", "*.d.ts"]
+}

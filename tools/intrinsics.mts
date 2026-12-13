@@ -94,11 +94,12 @@
  * `undefined`: neither reads its receiver, and a string or a symbol argument
  * converts without running code. */
 import { join } from "node:path";
-import type { CallEffect, SourceTypeParameter, TypeDefinition, TypeTerm } from "./declaration-types.mts";
+import type { SourceTypeParameter, TypeDefinition, TypeTerm } from "./declaration-types.mts";
 import { resolutionSlots, resolvableSlots } from "./type-term.mts";
 import { emptyFootprint, emptyEffect, exactWritePre, footprintEffect, frameEffect, ordinaryEffect, viewBufferWriteFrame } from "./type-graph.mts";
-import { buffer, viewKinds, views, canvasContext, canvasGetters, canvasSetters, domSetters, dateTimeFormat, privateArrayBuffer, privateDataView, segmentData, segmenter, segments } from "./library-types.mts";
+import { viewKinds, views, canvasContext, canvasGetters, canvasSetters, domSetters, segmentData, segments, typeCompanions, typeRegistry } from "./library-types.mts";
 import { nativeBounds } from "./named-record.mts";
+import { loadIntrinsicContracts, type IntrinsicContract } from "./foreign-contracts.mts";
 import { moduleLocation } from "./url-strings.mts";
 import { checkTrust, signatureEffects, throwBound, withinB, type BuiltinTrust } from "./builtin-trust.mts";
 
@@ -219,7 +220,6 @@ const span: [number, number] = [0, 0];
 const atom = (name: AtomName): Effects<{ values: "any"; spines: "grow" }, TypeTerm> => ({ k: "atom", name, span });
 const binder: TypeTerm = { k: "binder", name: "T", span };
 const either = (...parts: TypeTerm[]): TypeTerm => ({ k: "union", span, parts });
-const literalOf = (text: string): TypeTerm => ({ k: "literal", name: "string", text, span });
 const fn = (params: TypeTerm[], result: TypeTerm): Effects<{ values: "any"; spines: "grow" }, Signature> =>
   ({ k: "function", effect: ordinaryEffect, receiver: null, params, rest: null, result, span });
 /** The values no object is: a promise resolved with one settles to it. */
@@ -555,90 +555,48 @@ export function enumIntrinsic(name: string, members: readonly EnumMemberValue[])
   return { name: enumIntrinsicName(name), typeParams: [], type };
 }
 
-/** `%InstanceOf:Map%` and `%InstanceOf:Set%`: OrdinaryHasInstance walks the
- * operand's prototype chain for the realm's `Map.prototype` or
- * `Set.prototype`, which runs no code, no object being a proxy, and writes
- * nothing; `Map` and `Set` own no `[Symbol.hasInstance]`, and
- * `Function.prototype`'s cannot be replaced. Two signatures: the Boolean,
- * and the promise about the operand, the guard `(v: unknown) => v is
- * NativeMapView<unknown, unknown>` (`NativeSetView<unknown>`). The promise
- * is the host assumption DESIGN.md's trust surface states (collections
- * passing `instanceof`): a value with `Map.prototype` (`Set.prototype`) on
- * its chain is a host collection, with the internal slots its methods read
- * and its standard, unshadowed `[Symbol.iterator]`, `keys`, `values`,
- * `entries`, `size` and `[Symbol.toStringTag]`, and external code keeps it
- * so. The view states no member taking an element, so the test establishes
- * no element contract to write by, and reads the contents at `unknown`. */
-function instanceOfCollection(view: TypeTerm): TypeTerm {
-  const plain: Signature = { ...fn([atom("unknown")], atom("boolean")), effect: emptyEffect };
-  return { k: "intersection", span, parts: [plain,
-    { ...plain, effect: footprintEffect(emptyFootprint, { promise: { guards: { param: 0 } } }), result: view }] };
-}
+/** Static/fixed-signature verifier intrinsics loaded from the declarative
+ * contract file `tools/contracts/intrinsics.d.ts`. */
+const staticIntrinsics: readonly IntrinsicContract[] = loadIntrinsicContracts(
+  join(moduleLocation(import.meta.dirname), "contracts", "intrinsics.d.ts"),
+  { definitions: typeRegistry, companions: typeCompanions, viewsUnion: views },
+);
+const staticIntrinsicsByName: ReadonlyMap<string, IntrinsicContract> = new Map(
+  staticIntrinsics.map(c => [c.name, c]),
+);
 
-/** **The intrinsics' trust fields** (`builtin-trust.mts`), by name, each
- * checked when the intrinsic is loaded (`intrinsics`). A promise's reaction
- * or job record is storage a run allocates and stores into storage that
- * existed before it (the promise's reactions, the realm's job queue):
- * `stores: "other"`. */
+/** **The intrinsics' trust fields** (`builtin-trust.mts`), by name: the 38
+ * static intrinsics from `tools/contracts/intrinsics.d.ts`, the 9 host
+ * accessors from `tools/contracts/types.d.ts`, and the 7 built-in calculus
+ * primitives below (`%Await%`, `%AsyncReturn%`, `%PromiseResolve%`,
+ * `%Iterate%`, `%ElementAt%`, `%ByteAt%`, `%ByteSet%`). */
 export const intrinsicTrust: ReadonlyMap<string, BuiltinTrust> = new Map<string, BuiltinTrust>([
+  // Built-in resolution intrinsics (bound to Lean's Resolvable/Awaitable descriptors)
   [awaitName, { onThrow: "footprint", stores: "other", callsArgs: "during", passesOwnAllocations: false,
     spec: "ECMA-262 sec-await, sec-performpromisethen" }],
   [asyncReturnName, { onThrow: "footprint", stores: "other", callsArgs: "during", passesOwnAllocations: false,
     spec: "ECMA-262 sec-promise-resolve-functions, sec-newpromiseresolvethenablejob" }],
   [promiseResolveName, withinB("ECMA-262 sec-promise-resolve", "footprint")],
-  [asyncCompleteName, withinB("ECMA-262 sec-promise.resolve", "footprint")],
+  // Built-in array iterator primitive (paired with parametric iterationIntrinsic)
   [iterateName, withinB("ECMA-262 sec-createarrayiterator, sec-%arrayiteratorprototype%.next", "top")],
-  [promiseAllName, { onThrow: "footprint", stores: "other", callsArgs: "during", passesOwnAllocations: false,
-    spec: "ECMA-262 sec-promise.all, sec-performpromiseall, sec-performpromisethen" }],
-  [promiseRejectName, withinB("ECMA-262 sec-promise.reject", "footprint")],
-  [newDateTimeFormatName, withinB("ECMA-402 sec-intl-datetimeformat-constructor", "top")],
-  [newSegmenterName, withinB("ECMA-402 sec-intl-segmenter-constructor", "top")],
-  [newPrivateBufferName, withinB("ECMA-262 sec-arraybuffer-length", "top")],
-  [newPrivateDataViewName, withinB("ECMA-262 sec-dataview-buffer-byteoffset-bytelength", "top")],
-  [newPromiseName, { onThrow: "footprint", stores: "operands", callsArgs: "during", passesOwnAllocations: true,
-    spec: "ECMA-262 sec-promise-executor, sec-createresolvingfunctions" }],
-  [iterateForInName, withinB("ECMA-262 sec-enumerate-object-properties, sec-createlistiteratorrecord", "footprint")],
-  [forInName, withinB("ECMA-262 sec-enumerate-object-properties", "footprint")],
-  [hasPropertyName, withinB("ECMA-262 sec-hasproperty", "top")],
-  [throwUninitializedName, withinB("ECMA-262 sec-getbindingvalue", "footprint")],
-  [symbolForName, withinB("ECMA-262 sec-symbol.for", "footprint")],
-  [importMetaUrlName, withinB("Node.js import.meta.url", "footprint")],
-  [importMetaDirnameName, withinB("Node.js import.meta.dirname", "footprint")],
-  [importMetaFilenameName, withinB("Node.js import.meta.filename", "footprint")],
-  [importMetaResolveName, withinB("Node.js import.meta.resolve", "footprint")],
-  [arrayLengthName, withinB("ECMA-262 sec-array, sec-arraycreate", "top")],
-  [arrayFilledName, withinB("ECMA-262 sec-array, sec-array.prototype.fill", "top")],
-  [urlHrefName, withinB("WHATWG URL href getter", "top")],
-  [pathToFileHrefName, withinB("Node.js url.pathToFileURL", "footprint")],
-  [assertionFailureName, withinB("Node.js assert.AssertionError", "footprint")],
-  [instanceOfErrorName, withinB("ECMA-262 sec-instanceofoperator, sec-ordinaryhasinstance", "top")],
-  [ordinaryHasInstanceName, withinB("ECMA-262 sec-ordinaryhasinstance", "top")],
-  [instanceOfMapName, withinB("ECMA-262 sec-instanceofoperator, sec-ordinaryhasinstance", "top")],
-  [instanceOfSetName, withinB("ECMA-262 sec-instanceofoperator, sec-ordinaryhasinstance", "top")],
-  [ownKeysName, withinB("ECMA-262 sec-object.keys, sec-enumerableownproperties", "top")],
-  [prototypeIsObjectName, withinB("ECMA-262 sec-object.getprototypeof", "top")],
-  [ownStringName, withinB("ECMA-262 sec-object.getownpropertydescriptor", "top")],
-  [symbolKeyForName, withinB("ECMA-262 sec-symbol.keyfor", "footprint")],
-  [byteAtName, withinB("ECMA-262 sec-typedarray-exotic-objects-get-p-receiver, sec-typedarraygetelement", "top")],
-  [byteLengthName, withinB("ECMA-262 sec-get-%typedarray%.prototype.length", "top")],
-  [byteSetName, withinB("ECMA-262 sec-typedarray-exotic-objects-set-p-v-receiver, sec-typedarraysetelement", "top")],
-  [byteSubarrayName, withinB("ECMA-262 sec-%typedarray%.prototype.subarray, sec-typedarrayspeciescreate", "top")],
-  [byteFillName, withinB("ECMA-262 sec-%typedarray%.prototype.fill", "top")],
-  [byteCopyWithinName, withinB("ECMA-262 sec-%typedarray%.prototype.copywithin", "top")],
-  [byteCopyName, withinB("ECMA-262 sec-%typedarray%.prototype.set", "top")],
-  [typeOfDocumentName, withinB("ECMA-262 sec-typeof-operator; WHATWG HTML document", "top")],
-  [typeOfNavigatorName, withinB("ECMA-262 sec-typeof-operator; WHATWG HTML navigator", "top")],
-  [typeOfOffscreenCanvasName, withinB("ECMA-262 sec-typeof-operator; WHATWG HTML OffscreenCanvas", "top")],
+  // Built-in indexed element read/write primitives (emit IndexFact.element / bound / exactWritePre)
   [elementAtName, withinB("ECMA-262 sec-array-exotic-objects, sec-ordinaryget", "top")],
-  ...canvasGetters.map((g): [string, BuiltinTrust] => [g.intrinsic, withinB(`WHATWG HTML CanvasRenderingContext2D ${g.member}`, "top")]),
-  ...canvasSetters.map((g): [string, BuiltinTrust] => [g.intrinsic, withinB(`WHATWG HTML CanvasRenderingContext2D ${g.member}`, "top")]),
-  ...domSetters.map((g): [string, BuiltinTrust] => [g.intrinsic, withinB(`CSSOM and WHATWG DOM ${g.member}`, "top")]),
+  [byteAtName, withinB("ECMA-262 sec-typedarray-exotic-objects-get-p-receiver, sec-typedarraygetelement", "top")],
+  [byteSetName, withinB("ECMA-262 sec-typedarray-exotic-objects-set-p-v-receiver, sec-typedarraysetelement", "top")],
+  // Declarative static intrinsics (`tools/contracts/intrinsics.d.ts`)
+  ...staticIntrinsics.map((c): [string, BuiltinTrust] => [c.name, c.trust]),
+  // Declarative host getters/setters (`tools/contracts/types.d.ts`)
+  ...canvasGetters.map((g): [string, BuiltinTrust] => [g.intrinsic, g.trust]),
+  ...canvasSetters.map((g): [string, BuiltinTrust] => [g.intrinsic, g.trust]),
+  ...domSetters.map((g): [string, BuiltinTrust] => [g.intrinsic, g.trust]),
 ]);
-
 
 /** The intrinsics' binders and signatures, given the standard library's
  * `Promise` applied to an argument and a host collection's reading view at
- * arguments. */
+ * arguments. Static intrinsics come from `tools/contracts/intrinsics.d.ts` and
+ * host accessors from `tools/contracts/types.d.ts`; only the built-in
+ * resolution, array-iterator, and indexed element/byte primitives are
+ * constructed here (`tools/contracts/README.md`, "Built-in exceptions"). */
 export function intrinsics(promise: (argument: TypeTerm) => TypeTerm, needed: ReadonlySet<string>,
     view: (kind: "Set" | "Map", args: TypeTerm[]) => TypeTerm):
   { name: string; typeParams: SourceTypeParameter<TypeTerm>[]; type: TypeTerm }[] {
@@ -651,191 +609,43 @@ export function intrinsics(promise: (argument: TypeTerm) => TypeTerm, needed: Re
   const input: TypeTerm = { k: "binder", name: "X", span };
   const observed: TypeTerm = { k: "binder", name: awaitableSlots.observation, span };
   const result: TypeTerm = { k: "binder", name: resolvedSlots.result, span };
-  const definitions: Record<string, () => { typeParams: SourceTypeParameter<TypeTerm>[]; type: TypeTerm }> = {
-    // `await` yields the input's observation.
+
+  const builtinDefinitions: Record<string, () => { typeParams: SourceTypeParameter<TypeTerm>[]; type: TypeTerm }> = {
+    // Built-in resolution intrinsics (`Resolvable`/`Awaitable` descriptors)
     [awaitName]: () => ({ typeParams: [awaitable], type: fn([input], observed) }),
-    // Fresh resolution settles to the input's result.
     [asyncReturnName]: () => ({ typeParams: [resolvable], type: fn([input], promise(result)) }),
-    // PromiseResolve returns a native input itself and wraps a stable one in
-    // a fresh promise: a promise of the input's observation.
     [promiseResolveName]: () => ({ typeParams: [awaitable], type: fn([input], promise(observed)) }),
-    [asyncCompleteName]: () => ({ typeParams: [], type: fn([], promise(atom("void"))) }),
-    // The array's iterator, a fresh object: creating it changes nothing
-    // that existed, and its state (its position and whether it is done) is
-    // held at its own locations. Each step, called with the iterator as its
-    // receiver, reads the array's current length and an element, and
-    // changes no old location but the iterator's own: the empty footprint
-    // with `receiverFields` (SOURCE-CONTRACTS.md, "Native footprints").
+    // Built-in array iterator (`receiverFields` on freshly allocated iterator)
     [iterateName]: () => ({ typeParams: [{ name: "T", bound: null, resolution: null }],
       type: { ...fn([{ k: "array", presence: "readable", readonly: true, element: binder, span }],
-        { ...step, effect: footprintEffect(emptyFootprint, { receiverFields: true, preservesPublic: true, preservesPublicHeap: true }) }), effect: footprintEffect(emptyFootprint, { freshObject: true, preservesPublic: true, preservesPublicHeap: true }) } }),
-    [promiseAllName]: () => ({ typeParams: [{ name: "T", bound: null, resolution: null }],
-      type: fn([{ k: "array", presence: "readable", readonly: true, element: promise(binder), span }],
-        promise({ k: "array", presence: "dense", readonly: false, element: binder, span })) }),
-    // A promise rejected with the reason: awaiting it throws, so it is a
-    // promise of every type, never settling to a value.
-    [promiseRejectName]: () => ({ typeParams: [{ name: "T", bound: null, resolution: null }],
-      type: fn([atom("unknown")], promise(binder)) }),
-    // `new Promise(executor)`: the executor runs at once, given functions
-    // that settle the promise to their argument, or reject it; a throw out
-    // of the executor rejects it. This constructor contract admits primitive
-    // payloads; resolving with a thenable would adopt it instead.
-    // `new Intl.Segmenter(locales, options)` (ECMA-402, "The Intl.Segmenter
-    // Constructor"): CanonicalizeLocaleList of `undefined` or a string, its
-    // own value, which validates the tag and throws a `RangeError` on an
-    // ill-formed one; GetOptionsObject of `undefined` or an object; and
-    // GetOption of `localeMatcher` and `granularity`, each a [[Get]] of a
-    // field the stated record holds as a data property or not at all, where
-    // `Object.prototype` holds neither, and ToString of a string, throwing a
-    // `RangeError` on a value outside the option's list. NewTarget is the
-    // constructor itself, whose `prototype` is a non-writable data property.
-    // It runs no code and allocates the segmenter alone.
-    // `new Intl.DateTimeFormat()` (ECMA-402, `CreateDateTimeFormat`): an empty
-    // locale list and options read from an object it creates with a `null`
-    // prototype, so it runs no code and allocates the formatter alone.
-    [newDateTimeFormatName]: () => ({ typeParams: [], type: { ...fn([], dateTimeFormat), effect: emptyEffect } }),
-    [newPrivateBufferName]: () => ({ typeParams: [],
-      type: { ...fn([atom("number")], privateArrayBuffer), effect: emptyEffect } }),
-    [newPrivateDataViewName]: () => ({ typeParams: [],
-      type: { ...fn([privateArrayBuffer, either(atom("number"), atom("undefined")), either(atom("number"), atom("undefined"))],
-        privateDataView), effect: emptyEffect } }),
-    [newSegmenterName]: () => {
-      const lit = (text: string): TypeTerm => ({ k: "literal", name: "string", text, span });
-      const fields: Extract<TypeTerm, { k: "object" }>["fields"] = [
-        { name: "localeMatcher", optional: true, readonly: true, span,
-          type: either(lit("best fit"), lit("lookup"), atom("undefined")) },
-        { name: "granularity", optional: true, readonly: true, span,
-          type: either(lit("grapheme"), lit("word"), lit("sentence"), atom("undefined")) },
-      ];
-      const options: TypeTerm = { k: "object", stringIndex: null, calls: [], span, fields };
-      return { typeParams: [], type: { ...fn([either(atom("undefined"), atom("string")), either(options, atom("undefined"))],
-        segmenter), effect: footprintEffect(emptyFootprint, { freshObject: true, preservesPublic: true }) } };
+        { ...step, effect: footprintEffect(emptyFootprint, { receiverFields: true, preservesPublic: true, preservesPublicHeap: true }) }),
+        effect: footprintEffect(emptyFootprint, { freshObject: true, preservesPublic: true, preservesPublicHeap: true }) } }),
+    // Built-in indexed element read (`IndexFact.bound` + `IndexFact.element`)
+    [elementAtName]: () => {
+      const params: TypeTerm[] = [{ k: "array", presence: "readable", readonly: true, element: binder, span }, atom("number")];
+      return { typeParams: [{ name: "T", bound: null, resolution: null }],
+        type: { k: "intersection", span, parts: [
+          { ...fn(params, either(binder, atom("undefined"))), effect: footprintEffect(emptyFootprint, { noPrivLeak: true }) },
+          { ...fn(params, binder), effect: footprintEffect(emptyFootprint, { preservesPublic: true, noPrivLeak: true, pre: [{ bound: { array: 1, index: 2, strict: true } }],
+            ensures: [{ element: { value: 0, array: 2, index: { terms: [[{ kind: "value", slot: 3, path: [] }, 1]], offset: 0 } } }] }) },
+        ] } };
     },
-    [newPromiseName]: () => ({ typeParams: [{ name: "T", bound: primitive, resolution: null }],
-      type: fn([fn([fn([binder], atom("void")), fn([atom("unknown")], atom("void"))], atom("void"))],
-        promise(binder)) }),
-    // The entries a `for...in` over a dictionary visits, each read at its
-    // step: a fresh `[key, value]` array per key, then `null`.
-    [iterateForInName]: () => ({ typeParams: [{ name: "V", bound: null, resolution: null }],
-      type: fn([{ k: "object", span, fields: [], calls: [],
-        stringIndex: { readonly: true, value: { k: "binder", name: "V", span }, span } }],
-        stepOf({ k: "tuple", presence: "dense", readonly: false,
-          required: [atom("string"), { k: "binder", name: "V", span }], optional: [], rest: null, span })) }),
-    [forInName]: () => ({ typeParams: [],
-      type: fn([atom("unknown")], { k: "array", presence: "readable", readonly: true, element: atom("string"), span }) }),
-    // The lookup runs no code, no object being a proxy, and writes nothing.
-    [hasPropertyName]: () => ({ typeParams: [],
-      type: { ...fn([either(atom("string"), atom("number"), atom("symbol")), atom("object")], atom("boolean")),
-        effect: emptyEffect } }),
-    // It returns nothing and allocates the error it throws: within the
-    // empty footprint over storage that existed before it, on its throw.
-    [throwUninitializedName]: () => ({ typeParams: [],
-      type: { ...fn([], atom("never")), effect: footprintEffect(emptyFootprint, { onThrow: true }) } }),
-    [symbolForName]: () => ({ typeParams: [], type: fn([atom("string")], atom("symbol")) }),
-    // The first evaluation of `import.meta` in a module fills the object
-    // from the module's wrapper, which other code reaches
-    // (`require.cache[p]`): its `url` may hold any value, and a getter it
-    // defines there runs. A member's value is `unknown`, and no effect is
-    // stated; `resolve` runs the resolve hooks as well.
-    [importMetaUrlName]: () => ({ typeParams: [], type: fn([], atom("unknown")) }),
-    [importMetaDirnameName]: () => ({ typeParams: [], type: fn([], atom("unknown")) }),
-    [importMetaFilenameName]: () => ({ typeParams: [], type: fn([], atom("unknown")) }),
-    [importMetaResolveName]: () => ({ typeParams: [], type: fn([atom("string")], atom("unknown")) }),
-    // ArrayCreate's check runs no code: a number either is an array length
-    // (ToUint32(n) = n) or a RangeError is thrown. It writes nothing.
-    [arrayLengthName]: () => ({ typeParams: [], type: { ...fn([atom("number")], atom("number")),
-      effect: footprintEffect(emptyFootprint, nativeBounds({
-        params: [["n", atom("number")]],
-        result: atom("number"),
-        ensures: ["safeInteger(result) && safeInteger(n) && 0 <= result && result <= 0xffffffff && result === n"],
-      })) } }),
-    // An array filled before it escapes has the fill value at each index.
-    // The effect language can state each of its value tags using a guarded
-    // postcondition: when the actual has that tag, every cell has it.
-    [arrayFilledName]: () => {
-      const result: TypeTerm = { k: "array", presence: "dense", readonly: false, element: binder, span };
-      return {
-        typeParams: [{ name: "T", bound: null, resolution: null }],
-        type: { ...fn([atom("number"), binder], result),
-          effect: footprintEffect(emptyFootprint, {
-            fresh: true, freshRegion: true, preservesPublic: true,
-            ...nativeBounds({
-              params: [["size", atom("number")], ["value", binder]],
-              result,
-              ensures: [
-                "safeInteger(size) && result.length === size",
-                ...["null", "undefined", "true", "false"].map(
-                  tag => `value !== ${tag} || forall i in result: result[i] === ${tag}`),
-              ],
-            }),
-          }) },
-      };
-    },
-    [urlHrefName]: () => ({ typeParams: [],
-      type: { ...fn([atom("string"), either(atom("string"), atom("undefined"))], atom("string")), effect: emptyEffect } }),
-    [pathToFileHrefName]: () => ({ typeParams: [], type: fn([atom("string")], atom("string")) }),
-    // OrdinaryHasInstance walks the operand's prototype chain, which runs no
-    // code, no object being a proxy, and writes nothing.
-    // Building the error reads no argument but the message, a string, yet
-    // runs a program's `Error.prepareStackTrace` and sets and restores
-    // `Error.stackTraceLimit`: it states no effect.
-    [assertionFailureName]: () => ({ typeParams: [],
-      type: fn([either(atom("string"), atom("undefined"))], atom("unknown")) }),
-    [instanceOfErrorName]: () => ({ typeParams: [],
-      type: { ...fn([atom("unknown")], atom("boolean")), effect: emptyEffect } }),
-    // OrdinaryHasInstance compares each object of the operand's chain with
-    // the prototype by identity, each step a [[GetPrototypeOf]]: it runs no
-    // code and writes nothing on the condition of the trust surface's
-    // no-proxy row (DESIGN.md), which a proxy's trap would break.
-    [ordinaryHasInstanceName]: () => ({ typeParams: [],
-      type: { ...fn([atom("unknown"), atom("unknown")], atom("boolean")), effect: emptyEffect } }),
-    [instanceOfMapName]: () => ({ typeParams: [],
-      type: instanceOfCollection(view("Map", [atom("unknown"), atom("unknown")])) }),
-    [instanceOfSetName]: () => ({ typeParams: [], type: instanceOfCollection(view("Set", [atom("unknown")])) }),
-    [ownKeysName]: () => ({ typeParams: [],
-      type: { ...fn([atom("nonHost")], { k: "array", presence: "dense", readonly: false,
-        element: either(atom("string"), atom("symbol")), span }), effect: emptyEffect } }),
-    [prototypeIsObjectName]: () => ({ typeParams: [], type: { ...fn([atom("nonHost")], atom("boolean")), effect: emptyEffect } }),
-    [ownStringName]: () => ({ typeParams: [], type: { ...fn([atom("unknown"),
-      either(atom("string"), atom("number"), atom("symbol"))], either(atom("string"), atom("undefined"))), effect: emptyEffect } }),
-    [symbolKeyForName]: () => ({ typeParams: [], type: fn([atom("symbol")], either(atom("string"), atom("undefined"))) }),
-    // The read runs no code and writes nothing: an own numeric key of an
-    // array holds a data property (`numericOwn`), and neither
-    // `Array.prototype` nor `Object.prototype` owns one, so no getter runs.
-    // A view of bytes's [[Get]] at a number, ToPropertyKey's canonical
-    // numeric string (ECMA-262, "TypedArray Objects", TypedArrayGetElement;
-    // the note *Tolerant frames*, View-Read): the element at a valid index,
-    // an integer `0 ≤ k < view(b)` (`-0` the index 0), a number of the
-    // view's format, and `undefined` at any other number, the prototype
-    // chain never read. It runs no code, writes nothing and throws nothing.
-    // Two signatures: any read, an element or `undefined`; and a read at a
-    // safe integer `k`, `0 ≤ k < view(b)`, a valid index (every typed
-    // array's length is below 2^53), the element there, a number (a
-    // `Float64Array`'s any double, `NaN` included). The second states its
-    // result the element the view's elements hold at the index
-    // (`IndexFact.element`, at the return's positions: 0 the result, 2 the
-    // view, 3 the index): a typed array's elements are the cells its view
-    // spine lists, the view spine its descriptor names, one per index below
-    // its fixed length, each holding the element (DESIGN.md, "Trust
-    // surface"); that the element is a number of the format follows from
-    // the view spine's canonical contract (`HeapOk.view_cell_stored`).
+    // Built-in typed-array indexed read (`IndexFact.element` per view format)
     [byteAtName]: () => {
-      const bounded = (view: TypeTerm, range: readonly [number, number] | null): TypeTerm => {
+      const bounded = (viewType: TypeTerm, range: readonly [number, number] | null): TypeTerm => {
         const bounds = nativeBounds({
-          params: [["view", view], ["index", atom("number")]],
+          params: [["view", viewType], ["index", atom("number")]],
           result: atom("number"),
           requires: ["safeInteger(index) && 0 <= index && index < view.length"],
           ensures: range === null ? [] : [`safeInteger(result) && ${range[0]} <= result && result <= ${range[1]}`],
         });
-        return { ...fn([view, atom("number")], atom("number")),
+        return { ...fn([viewType, atom("number")], atom("number")),
           effect: footprintEffect(emptyFootprint, {
             noPrivLeak: true,
             pre: bounds.pre,
             ensures: [...bounds.ensures, { element: { value: 0, array: 2, index: { terms: [[{ kind: "value", slot: 3, path: [] }, 1]], offset: 0 } } }],
           }) };
       };
-      // By ECMA-262 TypedArrayGetElement, a read that returns a value other than
-      // `undefined` read a valid integer index `0 <= k < view(b)` (a safe integer).
       return { typeParams: [], type: { k: "intersection", span, parts: [
         { ...fn([views, atom("number")], either(atom("number"), atom("undefined"))),
           effect: footprintEffect(emptyFootprint, { noPrivLeak: true, ...nativeBounds({
@@ -847,46 +657,7 @@ export function intrinsics(promise: (argument: TypeTerm) => TypeTerm, needed: Re
         bounded(views, null),
       ] } };
     },
-    // `%TypedArray%.prototype`'s `length` getter, the view's length, 0 where
-    // its buffer is detached: it reads the view's slots, runs no code, writes
-    // nothing and throws nothing. Every view's buffer being of fixed size and
-    // never detached (DESIGN.md, "Trust surface"), the length is the view's
-    // typed-array length (the note *Tolerant frames*, View-Length), which it
-    // states of its result: a safe integer equal to `view(b)`.
-    [byteLengthName]: () => ({ typeParams: [], type: { ...fn([views], atom("number")),
-      effect: footprintEffect(emptyFootprint, { noPrivLeak: true, ...nativeBounds({
-        params: [["view", views]],
-        result: atom("number"),
-        ensures: ["safeInteger(result) && result === view.length"],
-      }) }) } }),
-    // A view of bytes's [[Set]] at a number, ToPropertyKey's canonical
-    // numeric string, of a number (ECMA-262, "TypedArray Objects",
-    // TypedArraySetElement; the note *Tolerant frames*, View-Write): ToNumber
-    // of the number, which runs no code, and at a valid index the element set
-    // to the format's total conversion of it (`ViewFormat.conv`: a number
-    // that is not finite is 0, any other its integer part modulo 2^8, 2^16
-    // or 2^32 of `Uint8`, `Uint16` and `Int32`, the last read in
-    // [−2^31, 2^31); the number itself of `Float64`, a NaN read back as a NaN),
-    // every other index of the view reading what it read; at a number that
-    // is no valid index no element changes. It throws nothing and answers
-    // the number, the value the assignment is. Each typed array's elements
-    // are its view spine's cells, and the views over one buffer share its
-    // bytes: a write sets the element's entry of the view spine of every
-    // typed array over the written bytes to a fresh location holding what
-    // that view now reads there, which changes view spines alone and keeps
-    // their lengths: the effect `{all-views: grow}` (`elementWrite`,
-    // `Kinds.ViewWrite.frame_iff`), its frame (`viewWriteFrame`). Its
-    // first signature states this of every element assignment, with the
-    // element write at the view's own format and the value as the result
-    // (`"assign"`, `CallEffects.ViewAssign`).
-    // Then, for each element type, the exact write at a safe integer `k`,
-    // `0 ≤ k < view(b)`, a valid integer index, of a safe integer within the
-    // element type's range (0 to 255 of a `Uint8Array`, 0 to 65535 of a
-    // `Uint16Array`, −2^31 to 2^31 − 1 of an `Int32Array`, any of a
-    // `Float64Array`): the effect states the write's rule for every number
-    // (`CallEffects.ExactWrite`), and the precondition the range the pass
-    // reads it at, where the conversion keeps the value's integer, +0 of −0
-    // for an integer type (`exactWritePre` matches Lean's `ElementKind.preFacts`).
+    // Built-in typed-array indexed write (`CallEffects.ElementKind` / `exactWritePre`)
     [byteSetName]: () => {
       const byteWriteFrame = viewBufferWriteFrame(1);
       return { typeParams: [], type: { k: "intersection", span, parts: [
@@ -896,101 +667,22 @@ export function intrinsics(promise: (argument: TypeTerm) => TypeTerm, needed: Re
           effect: frameEffect(byteWriteFrame, { elementWrite: write, preservesPublic: true, preservesPublicHeap: true, noPrivLeak: true, pre: exactWritePre(write) }) })),
       ] } };
     },
-    // `%TypedArray%.prototype.subarray(begin, end)` (ECMA-262): allocates a
-    // view of the same kind over the same underlying `ArrayBuffer` within the
-    // empty footprint. Unconditionally accepts optional numbers (clamping as
-    // ECMA-262 specifies). When both bounds are safe integers with
-    // `0 <= begin <= end <= view.length`, neither clamps and the returned view
-    // has length `end - begin`. No buffer disjointness is stated: the result
-    // shares `view`'s buffer.
-    [byteSubarrayName]: () => {
-      const optionalNumber = either(atom("number"), atom("undefined"));
-      const boundedEffect = footprintEffect(emptyFootprint, {
-        preservesPublic: true,
-        preservesPublicHeap: true,
-        ...nativeBounds({
-          params: [["view", views], ["begin", atom("number")], ["end", atom("number")]],
-          result: views,
-          requires: ["safeInteger(begin) && safeInteger(end) && 0 <= begin && begin <= end && end <= view.length"],
-          ensures: ["result.length === end - begin"],
-        }),
-      });
-      const subarrayEmptyEffect = footprintEffect(emptyFootprint, { preservesPublic: true, preservesPublicHeap: true });
-      const allViews: TypeTerm[] = [buffer, ...viewKinds.map(v => v.type), views];
-      return { typeParams: [], type: { k: "intersection", span, parts: [
-        ...allViews.map((type): TypeTerm => ({ ...fn([type, optionalNumber, optionalNumber], type), effect: subarrayEmptyEffect })),
-        ...allViews.map((type): TypeTerm => ({ ...fn([type, atom("number"), atom("number")], type), effect: boundedEffect })),
-      ] } };
-    },
-    // `%TypedArray%.prototype.fill`, `.copyWithin`, and `.set` (ECMA-262), called
-    // with the typed array as receiver (`callWithReceiver`): each writes only
-    // views over the receiver's backing buffer (`viewBuffer(0)`), and
-    // `fill` and `copyWithin` return the receiver (`returnsReceiver: true`).
-    [byteFillName]: () => {
-      const optionalNumber = either(atom("number"), atom("undefined"));
-      const eff = frameEffect(viewBufferWriteFrame(0), { elementWrite: "spines", returnsReceiver: true, preservesPublic: true, preservesPublicHeap: true, noPrivLeak: true });
-      const allViews: TypeTerm[] = [buffer, ...viewKinds.map(v => v.type), views];
-      return { typeParams: [], type: { k: "intersection", span, parts: allViews.map((type): TypeTerm =>
-        ({ k: "function", effect: eff, receiver: type, params: [atom("number"), optionalNumber, optionalNumber], rest: null, result: type, span })) } };
-    },
-    [byteCopyWithinName]: () => {
-      const optionalNumber = either(atom("number"), atom("undefined"));
-      const eff = frameEffect(viewBufferWriteFrame(0), { elementWrite: "spines", returnsReceiver: true, preservesPublic: true, preservesPublicHeap: true, noPrivLeak: true });
-      const allViews: TypeTerm[] = [buffer, ...viewKinds.map(v => v.type), views];
-      return { typeParams: [], type: { k: "intersection", span, parts: allViews.map((type): TypeTerm =>
-        ({ k: "function", effect: eff, receiver: type, params: [atom("number"), atom("number"), optionalNumber], rest: null, result: type, span })) } };
-    },
-    [byteCopyName]: () => {
-      const optionalNumber = either(atom("number"), atom("undefined"));
-      const eff = frameEffect(viewBufferWriteFrame(0), { elementWrite: "spines", preservesPublic: true, preservesPublicHeap: true, noPrivLeak: true });
-      return { typeParams: [], type: { k: "function", effect: eff, receiver: views,
-        params: [views, optionalNumber], rest: null, result: atom("undefined"), span } };
-    },
-    // `typeof X` of a DOM global some hosts define (`GlobalEntry.typeOf`):
-    // the lookup of the binding runs no code, no global being a getter of
-    // the program's under the untampered-standard-objects policy, and
-    // answers `"undefined"` where the host defines none, else the value's
-    // `typeof`, an object's or a constructor's.
-    [typeOfDocumentName]: () => ({ typeParams: [],
-      type: { ...fn([], either(literalOf("undefined"), literalOf("object"))), effect: footprintEffect(emptyFootprint, { noPrivLeak: true }) } }),
-    [typeOfNavigatorName]: () => ({ typeParams: [],
-      type: { ...fn([], either(literalOf("undefined"), literalOf("object"))), effect: footprintEffect(emptyFootprint, { noPrivLeak: true }) } }),
-    [typeOfOffscreenCanvasName]: () => ({ typeParams: [],
-      type: { ...fn([], either(literalOf("undefined"), literalOf("function"))), effect: footprintEffect(emptyFootprint, { noPrivLeak: true }) } }),
-    // Two signatures: any read, an element or `undefined`; and a read at an
-    // index below the length of the array's spine, the element at that
-    // index, which a readable spine holds at its element type, a hole only
-    // where the element type admits `undefined` (`Types.SpinePresence`). The
-    // second states its result the value the spine holds at the index, the
-    // present element's or `undefined` at a hole (`IndexFact.element`, at the
-    // return's positions: 0 the result, 2 the array, 3 the index): an
-    // ordinary array's element read runs no code (DESIGN.md, "Trust surface").
-    [elementAtName]: () => {
-      const params: TypeTerm[] = [{ k: "array", presence: "readable", readonly: true, element: binder, span }, atom("number")];
-      return { typeParams: [{ name: "T", bound: null, resolution: null }],
-        type: { k: "intersection", span, parts: [
-          { ...fn(params, either(binder, atom("undefined"))), effect: footprintEffect(emptyFootprint, { noPrivLeak: true }) },
-          { ...fn(params, binder), effect: footprintEffect(emptyFootprint, { preservesPublic: true, noPrivLeak: true, pre: [{ bound: { array: 1, index: 2, strict: true } }],
-            ensures: [{ element: { value: 0, array: 2, index: { terms: [[{ kind: "value", slot: 3, path: [] }, 1]], offset: 0 } } }] }) },
-        ] } };
-    },
   };
+
   // Each needed name is looked up in a Map, which holds no inherited member.
-  const byName = new Map(Object.entries(definitions));
-  // A 2D context's getter (`canvasGetters`): it serializes the context's
-  // state, runs no code and writes nothing.
+  const byName = new Map<string, () => { typeParams: SourceTypeParameter<TypeTerm>[]; type: TypeTerm }>(
+    Object.entries(builtinDefinitions),
+  );
+  for (const [name, contract] of staticIntrinsicsByName) {
+    byName.set(name, () => ({ typeParams: contract.typeParams, type: contract.build(promise, view) }));
+  }
   for (const g of canvasGetters)
     byName.set(g.intrinsic, () => ({ typeParams: [], type: { ...fn([canvasContext], g.type), effect: emptyEffect } }));
-  // An element's setter (`domSetters`): it changes the element's style
-  // attribute or children, host slots, and answers the value.
   for (const s of domSetters)
     byName.set(s.intrinsic, () => ({ typeParams: [], type: { ...fn([s.receiver, s.value], s.value), effect: emptyEffect } }));
-  // A 2D context's setter (`canvasSetters`): Web IDL converts the value,
-  // a string, to a DOMString, which runs no code, and the setter changes
-  // the context's state alone, which the model holds no location of. It
-  // answers the value, the value the assignment is.
   for (const s of canvasSetters)
     byName.set(s.intrinsic, () => ({ typeParams: [], type: { ...fn([canvasContext, s.value], s.value), effect: emptyEffect } }));
+
   const names = [...needed];
   const made: { name: string; typeParams: SourceTypeParameter<TypeTerm>[]; type: TypeTerm }[] = [];
   for (const name of names) {

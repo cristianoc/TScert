@@ -29,14 +29,13 @@ import { SymbolFlags, type Checker } from "typescript/unstable/sync";
 import * as ts from "typescript/unstable/ast";
 import type { Node } from "typescript/unstable/ast";
 import { oneTerm, signatures, typeTerm, type TermScope } from "./type-term.mts";
-import { nativeBounds, termText } from "./named-record.mts";
+import { termText } from "./named-record.mts";
 import type { JsonObject } from "./calculus.mts";
-import type { DeclarationIdentity, ElementKind, IndexFact, PropertyKey, TypeDefinition, TypeTerm } from "./declaration-types.mts";
-import { emptyFootprint, topFootprint, closedFootprints, emptyEffect, footprintEffect, frameEffect, ordinaryEffect,
-  receiverExtendFrame } from "./type-graph.mts";
-import type { CallEffect, ArrayPresence, ClosedFootprint } from "./type-graph.mts";
-import { checkTrust, withinB, type BuiltinTrust } from "./builtin-trust.mts";
-import { loadPrimitiveContracts } from "./foreign-contracts.mts";
+import type { DeclarationIdentity, PropertyKey, TypeDefinition, TypeTerm } from "./declaration-types.mts";
+import { emptyEffect, ordinaryEffect } from "./type-graph.mts";
+import type { CallEffect } from "./type-graph.mts";
+import { checkTrust, type BuiltinTrust } from "./builtin-trust.mts";
+import { loadForeignContracts, loadPrimitiveContracts } from "./foreign-contracts.mts";
 import { moduleLocation } from "./url-strings.mts";
 
 export type SpecEntry = {
@@ -93,7 +92,7 @@ type StatedSignature = { receiver?: TypeTerm; params: TypeTerm[]; rest?: TypeTer
 
 const at: [number, number] = [0, 0];
 const atomOf = (name: "string" | "number" | "undefined" | "unknown" | "boolean" | "null" | "bigint" | "symbol"): TypeTerm => ({ k: "atom", name, span: at });
-const optionalNumber: TypeTerm = { k: "union", parts: [atomOf("number"), atomOf("undefined")], span: at };
+const contractsDir: string = join(moduleLocation(import.meta.dirname), "contracts");
 
 // Native conversion of a primitive runs no client code. This is a bound on
 // the receiver's element type, not a claim that a readonly alias is immutable.
@@ -105,572 +104,37 @@ const stringConvertibleIdentity: DeclarationIdentity =
   { module: "tscert/array-conversion", name: "StringConvertible", span: [0, 0] };
 const stringConvertible: TypeTerm = { k: "reference", args: [], span: at,
   reference: { name: "StringConvertible", span: at, arguments: [], target: stringConvertibleIdentity } };
-const element: TypeTerm = { k: "binder", name: "T", span: at };
-const maybeElement: TypeTerm = { k: "union", parts: [element, atomOf("undefined")], span: at };
-const arrayOf = (value: TypeTerm, readonly: boolean, presence: ArrayPresence = "readable"): TypeTerm =>
-  ({ k: "array", presence, readonly, element: value, span: at });
-/** The three presences of an array contract (`Types.ArrayPresence`). */
-const presences: readonly ArrayPresence[] = ["dense", "readable", "sparse"];
-const callback = (value: TypeTerm, result: TypeTerm,
-    effect: CallEffect, presence: ArrayPresence = "readable"): TypeTerm =>
-  ({ k: "function", effect, receiver: null, rest: null, span: at,
-     params: [value, atomOf("number"), arrayOf(element, true, presence)], result });
-/** `find` and `findIndex` visit every index below the length they read
- * first, present or not. At a callback that changes no array spine, the
- * receiver's spine, and so its length, stays as it was, and each visit reads
- * an element at the receiver's contract; at any other, a spine may shrink
- * (`grow` may drop indices past a hole), and a visit past the new length
- * passes `undefined`. */
-const findCallback = (effect: CallEffect, footprint: ClosedFootprint): TypeTerm =>
-  callback(footprint.spine === "keep" ? element : maybeElement, atomOf("unknown"), effect);
-const mappedElement: TypeTerm = { k: "binder", name: "U", span: at };
-/** `reduce`'s and `reduceRight`'s callback: the accumulator, a present
- * element, its index and the receiver, returning the next accumulator. */
-const reducer = (effect: CallEffect): TypeTerm =>
-  ({ k: "function", effect, receiver: null, rest: null, span: at,
-     params: [mappedElement, element, atomOf("number"), arrayOf(element, true)], result: mappedElement });
-/** The predicates `every` and `map` state an elements fact at, each with the
- * type of the values it admits (`CallEffects.ElemPred`). */
-const elementPredicates: readonly { kind: ElementKind; type: TypeTerm }[] = [
-  { kind: "string", type: atomOf("string") }, { kind: "number", type: atomOf("number") },
-  { kind: "boolean", type: atomOf("boolean") },
-];
-const guarded: TypeTerm = { k: "binder", name: "S", span: at };
-/** A destructive member's: changes only its receiver's element cells and its
- * receiver's spine (`receiverSpine`). */
-const receiverSpineEffect: CallEffect = frameEffect(
-  [{ region: { cells: { x: 0 } }, change: "any" }],
-  { receiverSpine: true, preservesPublic: true },
-);
-/** `sort`'s at a comparator whose spine changes are at most `grow`: its
- * writeback grows the receiver's spine over the whole call (`sort_grow`) and
- * changes element contents. */
-const sortGrowEffect: CallEffect = footprintEffect({ value: "any", spine: "grow" });
-/** The closed footprints that keep an array's dense prefixes: those whose
- * change to array spines is at most `grow`, smallest first
- * (FOOTPRINTS.md, "The stable set for density"). */
-const stableForDensity = closedFootprints.filter((f) => f.spine !== "any");
-/** A callback member's signatures, one per closed footprint `ε`: called at a
- * callback within `ε`, the member is within `ε`, since besides the callback
- * it reads the receiver and allocates only its result. */
-function atEachFootprint(signature: (effect: CallEffect, footprint: ClosedFootprint) =>
-    Effects<{}, { params: TypeTerm[]; result: TypeTerm }>, fresh: boolean = false): StatedSignature[] {
-  const out: StatedSignature[] = [];
-  for (const footprint of closedFootprints) {
-    const effect = footprintEffect(footprint);
-    const sig = signature(effect, footprint);
-    out.push({ params: sig.params, result: sig.result, effect: footprintEffect(footprint, { fresh }) });
-  }
-  return out;
-}
+const arrayOf = (value: TypeTerm, readonly: boolean): TypeTerm =>
+  ({ k: "array", presence: "readable", readonly, element: value, span: at });
 
-/** Map allocates at the captured length. A callback preserving spines
- * keeps that length equal to the receiver's final length; growth gives an
- * upper bound on the result instead. Ordinary construction fixes species. */
-const mapEnsures = (spine: ClosedFootprint["spine"]): IndexFact[] =>
-  spine === "any" ? [] : nativeBounds({
-    receiver: arrayOf(element, true),
-    result: arrayOf(mappedElement, false),
-    ensures: [spine === "keep" ? "result.length === this.length" : "result.length <= this.length"],
-  }).ensures;
+const loadedArrays = loadForeignContracts(join(contractsDir, "arrays.d.ts"));
+const loadedCollections = loadForeignContracts(join(contractsDir, "collections.d.ts"));
+const requireEntries = (map: ReadonlyMap<string, readonly SpecEntry[]>, name: string, file: string): readonly SpecEntry[] => {
+  const entries = map.get(name);
+  if (entries === undefined) throw Error(`${file}: missing interface ${name}`);
+  return entries;
+};
 
-export const arraySpec: readonly SpecEntry[] = [
-  // `forEach` reads the length once and the present elements, data
-  // properties, and writes nothing beside its callback's calls, as `every`
-  // below: within the callback's footprint.
-  { name: "forEach", from: "ReadonlyArray", trust: withinB("ECMA-262 sec-array.prototype.foreach", "top"),
-    signature: "forEach(callbackfn: (value: T, index: number, array: readonly T[]) => void, thisArg?: any): void;",
-    stated: [
-      ...atEachFootprint((effect) => ({ params: [callback(element, atomOf("unknown"), effect)],
-        result: atomOf("undefined") })),
-      ...atEachFootprint((effect) => ({ params: [callback(element, atomOf("unknown"), effect, "sparse")],
-        result: atomOf("undefined") })).map((signature) =>
-          ({ ...signature, receiver: arrayOf(element, true, "sparse") })),
-    ] },
-  { name: "map", from: "ReadonlyArray", trust: withinB("ECMA-262 sec-array.prototype.map", "top"),
-    signature: "map<U>(callbackfn: (value: T, index: number, array: readonly T[]) => U, thisArg?: any): U[];",
-    // `map` relies on every index below the length it captured staying
-    // present until it tests it. A callback whose footprint changes array
-    // spines at most by `grow` keeps that fact (FOOTPRINTS.md, "Natives":
-    // `map_rely`), so at each such footprint a dense
-    // receiver gives a dense result, and the call's own footprint is the
-    // callback's: `map` reads the receiver and allocates its result, a fresh
-    // array, whose spine its result is (each signature states it). Any
-    // other callback gives a result that may hold holes. A sparse receiver
-    // is tested for presence before each visit, skips holes and leaves them
-    // in its fresh sparse result; its callback's third argument stays sparse.
-    // These are ordinary per-signature call contracts.
-    stated: [
-      ...stableForDensity.map((footprint) => ({
-        receiver: arrayOf(element, true, "dense"),
-        params: [callback(element, mappedElement, footprintEffect(footprint))],
-        result: arrayOf(mappedElement, false), effect: footprintEffect(footprint, { fresh: true, freshRegion: true, ensures: mapEnsures(footprint.spine) }) })),
-      { params: [callback(element, mappedElement, ordinaryEffect)],
-        result: arrayOf(mappedElement, false, "sparse"), effect: footprintEffect(topFootprint, { fresh: true, freshRegion: true }) },
-      ...closedFootprints.map((footprint) => ({
-        receiver: arrayOf(element, true, "sparse"),
-        params: [callback(element, mappedElement, footprintEffect(footprint), "sparse")],
-        result: arrayOf(mappedElement, false, "sparse"),
-        effect: footprintEffect(footprint, { fresh: true, freshRegion: true, ensures: mapEnsures(footprint.spine) }) })),
-      // At a receiver whose present elements all have the predicate's kind
-      // when the call starts (`requires`), and a callback within the empty
-      // footprint, every element `map` passes has it: the callback changes
-      // no location, so the spine and each element keep their contents
-      // between visits (`elems_rely`), and `map` passes only present
-      // elements, skipping a hole and leaving it in its fresh result. So the
-      // callback is called at the predicate's type; the result's presence
-      // is the receiver's.
-      ...elementPredicates.flatMap(({ kind, type }) => [
-        { receiver: arrayOf(element, true, "dense"), params: [callback(type, mappedElement, emptyEffect)],
-          result: arrayOf(mappedElement, false), effect: footprintEffect(emptyFootprint, { fresh: true, freshRegion: true, requires: [kind], ensures: mapEnsures("keep") }) },
-        { params: [callback(type, mappedElement, emptyEffect)],
-          result: arrayOf(mappedElement, false, "sparse"), effect: footprintEffect(emptyFootprint, { fresh: true, freshRegion: true, requires: [kind], ensures: mapEnsures("keep") }) },
-        { receiver: arrayOf(element, true, "sparse"), params: [callback(type, mappedElement, emptyEffect, "sparse")],
-          result: arrayOf(mappedElement, false, "sparse"), effect: footprintEffect(emptyFootprint, { fresh: true, freshRegion: true, requires: [kind], ensures: mapEnsures("keep") }) },
-      ]),
-    ] },
-  // `flatMap` calls the callback at each position still present when
-  // visited, below the length read before the first call, and appends the
-  // present elements of each array it returns, in order, to a fresh array:
-  // the result holds no hole whatever the callback does. A result that is
-  // no array is appended as it is, and one that is an array is flattened,
-  // so the declared `U | ReadonlyArray<U>` is unsound where `U` admits an
-  // array (`U := number[]` with a callback returning `[x]` gives numbers at
-  // `number[]`). Stated at a callback returning an array, whose holes are
-  // skipped; `thisArg` is not stated, so a call must omit it. The sparse
-  // receiver signature also passes a sparse array as the callback's third
-  // argument: visiting a present entry does not establish other entries.
-  { name: "flatMap", from: "ReadonlyArray", trust: withinB("ECMA-262 sec-array.prototype.flatmap", "top"),
-    signature: "flatMap<U, This = undefined>(\n" +
-      "        callback: (this: This, value: T, index: number, array: T[]) => U | ReadonlyArray<U>,\n" +
-      "        thisArg?: This,\n" +
-      "    ): U[];",
-    unbound: ["This"],
-    stated: [
-      ...atEachFootprint((effect) => ({ params: [callback(element, arrayOf(mappedElement, true, "sparse"), effect, "sparse")],
-        result: arrayOf(mappedElement, false) }), true).map(signature =>
-          ({ ...signature, receiver: arrayOf(element, true, "sparse") })),
-    ] },
-  // Only the overload with an initial value. The one without, `reduce(cb)`,
-  // is a second signature of the member beside the generic `reduce<U>`,
-  // and a prototype member is read as one scheme with one signature
-  // (SOURCE-CONTRACTS.md, "Prototype contracts"). Its throw on an empty
-  // array is no reason: a throw is an outcome (SOURCE-MODEL.md, "Throws").
-  // With an initial value each reads the length once, tests and reads the
-  // receiver's own numeric keys, data properties (`numericOwn`), in
-  // ascending (`reduce`) or descending (`reduceRight`) order, passes each
-  // present element with the accumulator, and returns the last answer: it
-  // writes nothing and allocates nothing, so beside the callback's calls it
-  // runs no client code, and it is within the callback's footprint.
-  { name: "reduce", from: "ReadonlyArray", trust: withinB("ECMA-262 sec-array.prototype.reduce", "top"),
-    signature: "reduce<U>(callbackfn: (previousValue: U, currentValue: T, currentIndex: number, array: readonly T[]) => U, initialValue: U): U;",
-    stated: atEachFootprint((effect) => ({ params: [reducer(effect), mappedElement], result: mappedElement })) },
-  { name: "reduceRight", from: "ReadonlyArray", trust: withinB("ECMA-262 sec-array.prototype.reduceright", "top"),
-    signature: "reduceRight<U>(callbackfn: (previousValue: U, currentValue: T, currentIndex: number, array: readonly T[]) => U, initialValue: U): U;",
-    stated: atEachFootprint((effect) => ({ params: [reducer(effect), mappedElement], result: mappedElement })) },
-  // These callbacks run only for properties still present when visited.
-  // find/findIndex below instead visit every index in the original range.
-  // Beside each callback's call, the member reads the length once, tests and
-  // reads the receiver's own numeric keys, data properties (`numericOwn`),
-  // and `filter` defines the kept elements on a fresh array (ordinary
-  // construction), whose spine its result is: it runs no other client code
-  // and writes no existing location. So at a callback within a footprint the
-  // member is: a signature per closed footprint; `thisArg` is not stated.
-  // At a guard within the empty footprint promising a predicate's type,
-  // `every` visits every element present when it is called, each keeping
-  // its contents until it returns, and answers `true` only where the guard
-  // answered `true` of each: a guard's answer is a Boolean, which `every`'s
-  // test reads as itself. So a `true` result leaves every present element
-  // of the receiver of the guard's type (`elements`, `native-guard-every`).
-  { name: "every", from: "ReadonlyArray", trust: withinB("ECMA-262 sec-array.prototype.every", "top"),
-    signature: "every(predicate: (value: T, index: number, array: readonly T[]) => unknown, thisArg?: any): boolean;",
-    stated: [
-      ...atEachFootprint((effect) => ({ params: [callback(element, atomOf("unknown"), effect)],
-        result: atomOf("boolean") })),
-      ...elementPredicates.map(({ kind, type }) => ({
-        params: [callback(element, type, footprintEffect(emptyFootprint, { promise: { guards: { param: 0 } } }))],
-        result: atomOf("boolean"), effect: footprintEffect(emptyFootprint, { elements: [kind] }) })),
-      ...atEachFootprint((effect) => ({ params: [callback(element, atomOf("unknown"), effect, "sparse")],
-        result: atomOf("boolean") })).map((signature) =>
-          ({ ...signature, receiver: arrayOf(element, true, "sparse") })),
-      ...elementPredicates.map(({ kind, type }) => ({
-        receiver: arrayOf(element, true, "sparse"),
-        params: [callback(element, type, footprintEffect(emptyFootprint, { promise: { guards: { param: 0 } } }), "sparse")],
-        result: atomOf("boolean"), effect: footprintEffect(emptyFootprint, { elements: [kind] }) })),
-    ] },
-  { name: "some", from: "ReadonlyArray", trust: withinB("ECMA-262 sec-array.prototype.some", "top"),
-    signature: "some(predicate: (value: T, index: number, array: readonly T[]) => unknown, thisArg?: any): boolean;",
-    // `some` visits only present positions, including on a sparse receiver.
-    // Its third callback argument is that same array and retains its holes.
-    stated: atEachFootprint((effect) => ({ params: [callback(element, atomOf("unknown"), effect, "sparse")],
-        result: atomOf("boolean") })).map(signature =>
-          ({ ...signature, receiver: arrayOf(element, true, "sparse") })) },
-  // `filter` is reviewed against its guard overload, whose declaration binds
-  // `S`, and states both of TypeScript's: the predicate one at each
-  // footprint, and the guard one at a callback promising `S` of the value it
-  // is passed (`native-guard-filter`). The native appends the very value it
-  // passed where the answer is `true`, which the promise leaves an `S`, and
-  // type membership survives every write the callbacks after it make; so
-  // the result holds `S`s, without the bound `S extends T`. Each closed
-  // footprint bounds both the callback's promise signature and the call;
-  // collection itself only reads and writes its fresh result. A sparse
-  // receiver is tested for presence before each visit too; its callback's
-  // third argument stays sparse.
-  { name: "filter", from: "ReadonlyArray", trust: withinB("ECMA-262 sec-array.prototype.filter", "top"),
-    signature: "filter<S extends T>(predicate: (value: T, index: number, array: readonly T[]) => value is S, thisArg?: any): S[];",
-    stated: [
-      ...atEachFootprint((effect) => ({ params: [callback(element, atomOf("unknown"), effect)],
-        result: arrayOf(element, false) }), true),
-      ...atEachFootprint((_effect, footprint) => ({
-        params: [callback(element, guarded, footprintEffect(footprint, { promise: { guards: { param: 0 } } }))],
-        result: arrayOf(guarded, false) }), true),
-      ...atEachFootprint((effect) => ({ params: [callback(element, atomOf("unknown"), effect, "sparse")],
-        result: arrayOf(element, false) }), true).map((signature) =>
-          ({ ...signature, receiver: arrayOf(element, true, "sparse") })),
-      ...atEachFootprint((_effect, footprint) => ({
-        params: [callback(element, guarded, footprintEffect(footprint, { promise: { guards: { param: 0 } } }), "sparse")],
-        result: arrayOf(guarded, false) }), true).map((signature) =>
-          ({ ...signature, receiver: arrayOf(element, true, "sparse") })),
-    ] },
-  // `flat()`, at its default depth 1, visits the receiver's present
-  // elements below the length it read first and, for each array, appends
-  // that array's present elements, as they are, to a fresh array (ordinary
-  // construction): the result holds no hole, and an element is flattened
-  // one level only, whatever its own type. Stated at a receiver of arrays,
-  // where each element of the result is an element of one of them; `depth`
-  // is not stated, so a call must omit it. The receiver's elements are read
-  // as `IsArray` and the arrays' own data properties; it runs no client code
-  // and writes no existing location.
-  { name: "flat", from: "ReadonlyArray", trust: withinB("ECMA-262 sec-array.prototype.flat", "top"),
-    signature: "flat<A, D extends number = 1>(\n" +
-      "        this: A,\n" +
-      "        depth?: D,\n" +
-      "    ): FlatArray<A, D>[];",
-    binders: ["U"],
-    stated: [{ receiver: arrayOf(arrayOf(mappedElement, true, "sparse"), true, "sparse"), params: [],
-      result: arrayOf(mappedElement, false, "dense"), effect: footprintEffect(emptyFootprint, { fresh: true }) }] },
-  // The members below, through `at`, read the receiver's elements, convert
-  // only numbers (an index, a bound) and, for `join` and `toString`,
-  // elements meeting the standard conversion contract, compare by strict
-  // equality or SameValueZero, and allocate only their result: they run no
-  // client code and write no existing location.
-  //
-  // `slice()` copies its receiver: it reads the length once, then for each
-  // index below it tests presence and, where present, reads the element and
-  // defines it at that index of a fresh array of that length (ordinary
-  // construction: no own `constructor`, the standard species), which it
-  // returns. It runs no client code (the indices are no arguments to
-  // convert), so the receiver keeps its contents throughout: the result
-  // has the receiver's length, a hole of the receiver is a hole of the
-  // result and each present element is the receiver's own value, a shallow
-  // copy. Stated per receiver presence, the result at the receiver's
-  // presence and length (ECMA-262, `Array.prototype.slice`, audited).
-  // With arguments it copies a range, its result readable.
-  { name: "slice", from: "ReadonlyArray", trust: withinB("ECMA-262 sec-array.prototype.slice", "top"), signature: "slice(start?: number, end?: number): T[];",
-    effect: footprintEffect(emptyFootprint, { fresh: true, preservesPublic: true }),
-    stated: [
-      ...presences.map((presence): StatedSignature => ({ receiver: arrayOf(element, true, presence), params: [],
-        result: arrayOf(element, false, presence), effect: footprintEffect(emptyFootprint, {
-          fresh: true, freshRegion: true, shallowCopy: true, preservesPublic: true,
-          ...nativeBounds({ receiver: arrayOf(element, true, presence), result: arrayOf(element, false, presence), ensures: ["result.length === this.length"] }),
-        }) })),
-      { params: [optionalNumber], result: arrayOf(element, false) },
-      { params: [optionalNumber, optionalNumber], result: arrayOf(element, false) }] },
-  { name: "join", from: "ReadonlyArray", trust: withinB("ECMA-262 sec-array.prototype.join", "top"), signature: "join(separator?: string): string;",
-    bounds: new Map([["T", stringConvertible]]), effect: emptyEffect,
-    // Get at a missing numeric key yields undefined, converted to empty text.
-    // Present elements meet the same conversion bound as a readable array.
-    stated: [
-      { receiver: arrayOf(element, true, "sparse"), params: [], result: atomOf("string") },
-      { receiver: arrayOf(element, true, "sparse"),
-        params: [{ k: "union", parts: [atomOf("string"), atomOf("undefined")], span: at }], result: atomOf("string") }] },
-  { name: "toString", from: "ReadonlyArray", trust: withinB("ECMA-262 sec-array.prototype.tostring", "top"), signature: "toString(): string;",
-    bounds: new Map([["T", stringConvertible]]), effect: emptyEffect },
-  { name: "indexOf", from: "ReadonlyArray", trust: withinB("ECMA-262 sec-array.prototype.indexof", "top"),
-    signature: "indexOf(searchElement: T, fromIndex?: number): number;",
-    // Strict equality invokes no conversion; the numeric start invokes no
-    // client code. The receiver keeps its captured length throughout.
-    effect: footprintEffect(emptyFootprint, nativeBounds({
-      receiver: arrayOf(element, true),
-      result: atomOf("number"),
-      ensures: ["safeInteger(result) && -1 <= result && result < this.length"],
-    })) },
-  { name: "lastIndexOf", from: "ReadonlyArray", trust: withinB("ECMA-262 sec-array.prototype.lastindexof", "top"),
-    signature: "lastIndexOf(searchElement: T, fromIndex?: number): number;", effect: emptyEffect },
-  { name: "includes", from: "ReadonlyArray", trust: withinB("ECMA-262 sec-array.prototype.includes", "top"),
-    signature: "includes(searchElement: T, fromIndex?: number): boolean;", effect: emptyEffect },
-  { name: "at", from: "ReadonlyArray", trust: withinB("ECMA-262 sec-array.prototype.at", "top"), signature: "at(index: number): T | undefined;",
-    effect: emptyEffect },
-  // `find` is reviewed against its guard overload, whose declaration binds
-  // `S`, and states both of TypeScript's: the predicate one at each
-  // footprint, and the guard one at each footprint keeping array spines
-  // (`native-guard-find`), plus both at each density-preserving footprint
-  // (`stableForDensity`, `spine <= grow`) on a dense receiver, where every
-  // index below the captured length stays present (`map_rely`). There every
-  // visit passes an element at the receiver's contract, and where the answer
-  // is `true` the native returns that very value, which the promise leaves an
-  // `S`, running no client code after the callback's call; where none answers
-  // `true`, `undefined`.
-  { name: "find", from: "ReadonlyArray", trust: withinB("ECMA-262 sec-array.prototype.find", "top"),
-    signature: "find<S extends T>(predicate: (value: T, index: number, obj: readonly T[]) => value is S, thisArg?: any): S | undefined;",
-    stated: [
-      ...atEachFootprint((effect, footprint) => ({ params: [findCallback(effect, footprint)],
-        result: maybeElement })),
-      ...stableForDensity.filter((footprint) => footprint.spine !== "keep").map((footprint) => ({
-        receiver: arrayOf(element, true, "dense"),
-        params: [callback(element, atomOf("unknown"), footprintEffect(footprint))],
-        result: maybeElement,
-        effect: footprintEffect(footprint) })),
-      ...closedFootprints.filter((footprint) => footprint.spine === "keep").map((footprint) => ({
-        params: [callback(element, guarded, footprintEffect(footprint, { promise: { guards: { param: 0 } } }))],
-        result: { k: "union", parts: [guarded, atomOf("undefined")], span: at } satisfies TypeTerm,
-        effect: footprintEffect(footprint) })),
-      ...stableForDensity.filter((footprint) => footprint.spine !== "keep").map((footprint) => ({
-        receiver: arrayOf(element, true, "dense"),
-        params: [callback(element, guarded, footprintEffect(footprint, { promise: { guards: { param: 0 } } }))],
-        result: { k: "union", parts: [guarded, atomOf("undefined")], span: at } satisfies TypeTerm,
-        effect: footprintEffect(footprint) })),
-    ] },
-  { name: "findIndex", from: "ReadonlyArray", trust: withinB("ECMA-262 sec-array.prototype.findindex", "top"),
-    signature: "findIndex(predicate: (value: T, index: number, obj: readonly T[]) => unknown, thisArg?: any): number;",
-    stated: [
-      ...atEachFootprint((effect, footprint) => ({ params: [findCallback(effect, footprint)],
-        result: atomOf("number") })),
-      ...stableForDensity.filter((footprint) => footprint.spine !== "keep").map((footprint) => ({
-        receiver: arrayOf(element, true, "dense"),
-        params: [callback(element, atomOf("unknown"), footprintEffect(footprint))],
-        result: atomOf("number"),
-        effect: footprintEffect(footprint) })),
-    ] },
-  // Mutators take a mutable array.
-  { name: "sort", from: "Array", trust: withinB("ECMA-262 sec-array.prototype.sort", "top"),
-    signature: "sort(compareFn?: (a: T, b: T) => number): this;",
-    // These are independent call contracts, not a restriction on every T.
-    // An explicit comparator avoids element coercion. Omitted/undefined
-    // comparison instead requires the recursive standard-conversion view.
-    // Beside its comparator's calls, `sort` reads the length and the present
-    // elements, data properties, calls the comparator only on the values it
-    // snapshot, converts its numeric answer, and writes back to its own
-    // receiver: `Set` of each index below the snapshot's count, then `Delete`
-    // of each later one, changing only the receiver's spine and element
-    // contents. At a comparator whose spine changes are at most `grow`, the
-    // receiver's spine changes by `grow` over the whole call (`sort_grow`),
-    // so the call is within `{value: any, spine: grow}`: a signature per
-    // such footprint of the comparator. At any other it states no footprint.
-    stated: [
-      ...stableForDensity.map((footprint) => ({
-        params: [{ k: "function", effect: footprintEffect(footprint), receiver: null, params: [element, element],
-          rest: null, result: atomOf("number"), span: at } satisfies TypeTerm],
-        result: arrayOf(element, false), effect: sortGrowEffect })),
-      { params: [{ k: "function", effect: ordinaryEffect, receiver: null, params: [element, element], rest: null,
-          result: atomOf("number"), span: at }],
-        result: { k: "array", presence: "readable", readonly: false, element, span: at } },
-      { receiver: { k: "intersection", parts: [
-          { k: "array", presence: "readable", readonly: false, element, span: at },
-          { k: "array", presence: "readable", readonly: true, element: stringConvertible, span: at }], span: at },
-        params: [atomOf("undefined")], result: { k: "array", presence: "readable", readonly: false, element, span: at } },
-    ] },
-  // Footprints (SOURCE-CONTRACTS.md, "Native footprints"): `push` changes
-  // the receiver's spine by `extend` and nothing else (`receiverExtendFrame`,
-  // the frame its growth and append postconditions imply); `unshift`
-  // changes the receiver's spine by `grow` and only element contents beside
-  // it; `pop`, `shift` and `reverse` change the receiver's
-  // spine arbitrarily and only element contents beside it: within
-  // `{value: any, spine: keep}` but for the receiver's spine
-  // (`receiverSpine`); `sort` grows it over the whole call when its
-  // comparator's spine changes do. The spine relations are proved of the
-  // specification steps (FootprintNatives.lean); that each native changes
-  // nothing but its spine and element contents is this entry's audit.
-  { name: "push", from: "Array", trust: withinB("ECMA-262 sec-array.prototype.push", "top"), signature: "push(...items: T[]): number;",
-    effect: frameEffect(receiverExtendFrame, { receiverGrows: true, preservesPublic: true }) },
-  { name: "pop", from: "Array", trust: withinB("ECMA-262 sec-array.prototype.pop", "top"), signature: "pop(): T | undefined;", effect: receiverSpineEffect },
-  { name: "shift", from: "Array", trust: withinB("ECMA-262 sec-array.prototype.shift", "top"), signature: "shift(): T | undefined;", effect: receiverSpineEffect },
-  { name: "unshift", from: "Array", trust: withinB("ECMA-262 sec-array.prototype.unshift", "top"), signature: "unshift(...items: T[]): number;",
-    effect: frameEffect([{ region: { field: { x: 0, key: "[]" } }, change: "grow" }, { region: { cells: { x: 0 } }, change: "any" }], { preservesPublic: true }) },
-  { name: "reverse", from: "Array", trust: withinB("ECMA-262 sec-array.prototype.reverse", "top"), signature: "reverse(): T[];", effect: receiverSpineEffect },
-  // `splice` converts primitive numeric offsets, copies the removed range
-  // with its holes to fresh array storage, shifts the remaining indices and
-  // writes the already evaluated inserted values. Only its receiver's spine
-  // and existing element values may change. One variadic contract covers
-  // both installed overloads: omission of deleteCount and explicit undefined
-  // have different deletion counts but the same result and effect contracts.
-  { name: "splice", from: "Array", trust: withinB("ECMA-262 sec-array.prototype.splice", "top"), signature: "splice(start: number, deleteCount: number, ...items: T[]): T[];",
-    stated: [{ params: [atomOf("number"), optionalNumber], rest: element, result: arrayOf(element, false),
-      effect: frameEffect([{ region: { cells: { x: 0 } }, change: "any" }], { receiverSpine: true, fresh: true }) }] },
-  // Iteration: `ArrayIterator<T>` extends `IteratorObject<T,
-  // BuiltinIteratorReturn, unknown>`, an `Iterator<T, BuiltinIteratorReturn,
-  // unknown>`, which meets `Iterator<T>`, the result `Iterable<T>` asks for.
-  { name: "[Symbol.iterator]", from: "ReadonlyArray", trust: withinB("ECMA-262 sec-array.prototype-%symbol.iterator%", "top"),
-    signature: "[Symbol.iterator](): ArrayIterator<T>;", resultAs: "Iterator", effect: emptyEffect },
-  // `values` is the same function as `[Symbol.iterator]`; `keys` and
-  // `entries` are iterators of the same kind (CreateArrayIterator), each step
-  // reading the receiver's current length (its own data property) and, for
-  // `entries`, its element at the index as `[Symbol.iterator]`'s does,
-  // yielding the index or a fresh pair (CreateArrayFromList). Each call
-  // allocates a fresh iterator and runs no code. The result is read as an
-  // `IterableIterator`: the iterator is its own (`%IteratorPrototype%`'s
-  // `[Symbol.iterator]` returns it), and a loop steps it by the iterator
-  // protocol, its chain holding no `return` (DESIGN.md, "Trust surface").
-  { name: "values", from: "ReadonlyArray", trust: withinB("ECMA-262 sec-array.prototype.values", "top"), signature: "values(): ArrayIterator<T>;", resultAs: "IterableIterator",
-    effect: emptyEffect },
-  { name: "keys", from: "ReadonlyArray", trust: withinB("ECMA-262 sec-array.prototype.keys", "top"), signature: "keys(): ArrayIterator<number>;", resultAs: "IterableIterator",
-    effect: emptyEffect },
-  { name: "entries", from: "ReadonlyArray", trust: withinB("ECMA-262 sec-array.prototype.entries", "top"), signature: "entries(): ArrayIterator<[number, T]>;",
-    resultAs: "IterableIterator", effect: emptyEffect },
-  // Not listed: `concat` names `ConcatArray`.
-];
+/** The contracts of `Array.prototype` and `ReadonlyArray.prototype`, loaded
+ * from `tools/contracts/arrays.d.ts`. */
+export const arraySpec: readonly SpecEntry[] = requireEntries(loadedArrays.interfaces, "Array", "arrays.d.ts");
 
-
-/** The members of the primitive wrappers' prototypes, loaded from the
- * declarative `.d.ts` contract file `tools/contracts/primitives.d.ts`. */
+/** The members of the primitive wrappers' prototypes, loaded from
+ * `tools/contracts/primitives.d.ts`. */
 export const primitiveSpec: Readonly<Record<string, readonly SpecEntry[]>> &
   Readonly<Record<PrimitiveKind, readonly SpecEntry[]>> =
-  loadPrimitiveContracts(join(moduleLocation(import.meta.dirname), "contracts", "primitives.d.ts"));
+  loadPrimitiveContracts(join(contractsDir, "primitives.d.ts"));
 
-/** Standard library interfaces read through the library spec rather than as
- * declared (SOURCE-CONTRACTS.md, "Prototype contracts"): a reference to
- * `Set<T>`, `Map<K, V>` or `Date` is the interface with only the members
- * listed, each a host-relative method on the object it is read from (its
- * prototype's, at run time), a property a readonly view. Every other member,
- * overload and base is left out, which gives a supertype of the declared
- * interface. A `this` result is the receiver (`resultIsReceiver`), the
- * interface at its own parameters, which the library's declared methods do
- * return. `thisArg` is dropped, as for arrays.
- *
- * The host's collections hold their elements in internal slots the model
- * does not see; a method's contract is what it returns. `Set<T>` and
- * `Map<K, V>` are invariant in their parameters, since `add` and `set` take
- * them and `has`, `get` and `forEach` give them. `keys`, `values` and
- * `entries` give a `SetIterator` or `MapIterator`, read as an `Iterator` of
- * its argument. Not listed: `[Symbol.toStringTag]`. Of `Date`, the getters,
- * `setTime`, `valueOf`, `toString` and `toISOString` (a `RangeError` for an
- * invalid date, an outcome); `[Symbol.toPrimitive]`, whose overloads take
- * hints, is not listed, nor the members taking locales.
- *
- * The readers state the empty footprint: `has` and `get` compare by
- * SameValueZero and run no code, `keys`, `values`, `entries` and
- * `[Symbol.iterator]` allocate a fresh iterator, and `Date`'s getters,
- * `valueOf`, `toString` and `toISOString` read its time value. The members
- * that change a `Set` or a `Map` (`add`, `set`, `delete`, `clear`) state
- * `{this.size: scalar}` (`changesSize`, whose closed bound is
- * `{value: scalar, spine: keep}`): they compare keys by SameValueZero, run no
- * code, and write only the receiver's internal slots, which no location of the
- * model holds, and the receiver's own `size`, a readonly view holding a
- * number, which they set to a number. `Date`'s `setTime` takes a number, runs
- * no code, and states `{value: scalar, spine: keep}` (`changesValues`). A
- * `WeakMap`'s `set` and `delete` state the empty footprint: it has no `size`.
- * `forEach`, which calls its callback, states none (SOURCE-CONTRACTS.md,
- * "Native footprints"). */
-const changesValues = footprintEffect({ value: "scalar", spine: "keep" });
-const changesSize = frameEffect([{ region: { field: { x: 0, key: "size" } }, change: "scalar" }], { preservesPublic: true });
-const changesSizeRemove = frameEffect([{ region: { field: { x: 0, key: "size" } }, change: "scalar" }], { preservesPublic: true, preservesPublicHeap: true });
-const emptyPublicEffect = footprintEffect(emptyFootprint, { preservesPublic: true, preservesPublicHeap: true });
-const emptyPublicHeapEffect = footprintEffect(emptyFootprint, { preservesPublicHeap: true });
-const emptyPublicWriteEffect = footprintEffect(emptyFootprint, { preservesPublic: true });
+/** Standard library interfaces read through declarative contracts in
+ * `tools/contracts/collections.d.ts` (`Set`, `WeakMap`, `Map`, `ReadonlySet`,
+ * `ReadonlyMap`, `Date`). */
 export const interfaceSpec: Map<string, readonly SpecEntry[]> = new Map<string, readonly SpecEntry[]>([
-  ["Set", [
-    { name: "add", from: "Set", trust: withinB("ECMA-262 sec-set.prototype.add", "top"), signature: "add(value: T): this;", resultIsReceiver: true, effect: changesSize },
-    { name: "clear", from: "Set", trust: withinB("ECMA-262 sec-set.prototype.clear", "top"), signature: "clear(): void;", effect: changesSizeRemove },
-    { name: "delete", from: "Set", trust: withinB("ECMA-262 sec-set.prototype.delete", "top"), signature: "delete(value: T): boolean;", effect: changesSizeRemove },
-    { name: "forEach", from: "Set", trust: withinB("ECMA-262 sec-set.prototype.foreach", "top"),
-      signature: "forEach(callbackfn: (value: T, value2: T, set: Set<T>) => void, thisArg?: any): void;",
-      drop: ["thisArg"] },
-    { name: "has", from: "Set", trust: withinB("ECMA-262 sec-set.prototype.has", "top"), signature: "has(value: T): boolean;", effect: emptyPublicHeapEffect },
-    { name: "size", from: "Set", trust: withinB("ECMA-262 sec-get-set.prototype.size", "top"), signature: "readonly size: number;" },
-    // A host collection's tag, which its prototype holds: no object the
-    // fragment builds has one (a literal or class writes no well-known
-    // symbol key but `Symbol.iterator`), so none passes for a host `Set`,
-    // whose iteration is the host's (`%Iterate:Set%`).
-    { name: "[Symbol.toStringTag]", from: "Set", trust: withinB("ECMA-262 sec-set.prototype-%symbol.tostringtag%", "top"), signature: "readonly [Symbol.toStringTag]: string;" },
-    // As for arrays: `SetIterator<T>` is an `Iterator<T>`.
-    { name: "[Symbol.iterator]", from: "Set", trust: withinB("ECMA-262 sec-set.prototype-%symbol.iterator%", "top"), signature: "[Symbol.iterator](): SetIterator<T>;",
-      resultAs: "NativeIterator", effect: emptyEffect },
-    // A `SetIterator<T>` is read as an `Iterator<T>` too; a `for...of` over
-    // one steps it as the host's (`intrinsics.mts`).
-    { name: "keys", from: "Set", trust: withinB("ECMA-262 sec-set.prototype.keys", "top"), signature: "keys(): SetIterator<T>;", resultAs: "NativeIterator", effect: emptyEffect },
-    { name: "values", from: "Set", trust: withinB("ECMA-262 sec-set.prototype.values", "top"), signature: "values(): SetIterator<T>;", resultAs: "NativeIterator", effect: emptyEffect },
-    { name: "entries", from: "Set", trust: withinB("ECMA-262 sec-set.prototype.entries", "top"), signature: "entries(): SetIterator<[T, T]>;", resultAs: "NativeIterator", effect: emptyEffect },
-  ]],
-  // Results describe normal returns. Native set throws TypeError for keys
-  // other than objects and non-registered symbols; get/has/delete return
-  // undefined/false for those keys. The declared K limits admitted calls.
-  // `set` and `delete` write only the table, the receiver's
-  // `[[WeakMapData]]`, which no location of the model holds: a weak map
-  // states no property but its tag, which neither changes. So both state
-  // the empty footprint, as `%ByteSet%` does (SOURCE-CONTRACTS.md, "Weak
-  // tables").
-  ["WeakMap", [
-    { name: "get", from: "WeakMap", trust: withinB("ECMA-262 sec-weakmap.prototype.get", "top"), signature: "get(key: K): V | undefined;", effect: emptyPublicEffect },
-    { name: "has", from: "WeakMap", trust: withinB("ECMA-262 sec-weakmap.prototype.has", "top"), signature: "has(key: K): boolean;", effect: emptyPublicEffect },
-    { name: "set", from: "WeakMap", trust: withinB("ECMA-262 sec-weakmap.prototype.set", "top"), signature: "set(key: K, value: V): this;", resultIsReceiver: true,
-      effect: emptyPublicWriteEffect },
-    { name: "delete", from: "WeakMap", trust: withinB("ECMA-262 sec-weakmap.prototype.delete", "top"), signature: "delete(key: K): boolean;", effect: emptyPublicEffect },
-    { name: "[Symbol.toStringTag]", from: "WeakMap", trust: withinB("ECMA-262 sec-weakmap.prototype-%symbol.tostringtag%", "top"), signature: "readonly [Symbol.toStringTag]: string;" },
-  ]],
-  ["Map", [
-    { name: "clear", from: "Map", trust: withinB("ECMA-262 sec-map.prototype.clear", "top"), signature: "clear(): void;", effect: changesSizeRemove },
-    { name: "delete", from: "Map", trust: withinB("ECMA-262 sec-map.prototype.delete", "top"), signature: "delete(key: K): boolean;", effect: changesSizeRemove },
-    { name: "forEach", from: "Map", trust: withinB("ECMA-262 sec-map.prototype.foreach", "top"),
-      signature: "forEach(callbackfn: (value: V, key: K, map: Map<K, V>) => void, thisArg?: any): void;",
-      drop: ["thisArg"] },
-    // TypeScript's own `V | undefined`: a key the map lacks reads nothing.
-    { name: "get", from: "Map", trust: withinB("ECMA-262 sec-map.prototype.get", "top"), signature: "get(key: K): V | undefined;", effect: emptyPublicHeapEffect },
-    { name: "has", from: "Map", trust: withinB("ECMA-262 sec-map.prototype.has", "top"), signature: "has(key: K): boolean;", effect: emptyPublicHeapEffect },
-    { name: "set", from: "Map", trust: withinB("ECMA-262 sec-map.prototype.set", "top"), signature: "set(key: K, value: V): this;", resultIsReceiver: true,
-      effect: changesSize },
-    { name: "size", from: "Map", trust: withinB("ECMA-262 sec-get-map.prototype.size", "top"), signature: "readonly size: number;" },
-    { name: "[Symbol.toStringTag]", from: "Map", trust: withinB("ECMA-262 sec-map.prototype-%symbol.tostringtag%", "top"), signature: "readonly [Symbol.toStringTag]: string;" },
-    { name: "[Symbol.iterator]", from: "Map", trust: withinB("ECMA-262 sec-map.prototype-%symbol.iterator%", "top"), signature: "[Symbol.iterator](): MapIterator<[K, V]>;",
-      resultAs: "NativeIterator", effect: emptyEffect },
-    { name: "keys", from: "Map", trust: withinB("ECMA-262 sec-map.prototype.keys", "top"), signature: "keys(): MapIterator<K>;", resultAs: "NativeIterator", effect: emptyEffect },
-    { name: "values", from: "Map", trust: withinB("ECMA-262 sec-map.prototype.values", "top"), signature: "values(): MapIterator<V>;", resultAs: "NativeIterator", effect: emptyEffect },
-    { name: "entries", from: "Map", trust: withinB("ECMA-262 sec-map.prototype.entries", "top"), signature: "entries(): MapIterator<[K, V]>;", resultAs: "NativeIterator", effect: emptyEffect },
-  ]],
-  // The readers' views of a `Set` and a `Map`, read through the library spec as
-  // `ReadonlyArray` is through `ArrayProto`, at the restriction of the
-  // collection's own readers (`thisArg` dropped, `[Symbol.iterator]`'s
-  // result read as an `Iterator`, and `keys`', `values`' and `entries'` as
-  // an `IterableIterator`, its own `[Symbol.iterator]` kept, which the native
-  // collection iterator meets), so that a `Set<T>` is a `ReadonlySet<T>` and
-  // a `Map<K, V>` a `ReadonlyMap<K, V>`. A program's object may meet these
-  // interfaces, which state no `[Symbol.toStringTag]`: each member keeps the
-  // effect its declaration states, and an iteration runs the iterator
-  // protocol (`iterationKind` in `declaration-graph.mts` picks it for a call
-  // of `keys`, `values` or `entries`).
-  ["ReadonlySet", [
-    { name: "forEach", from: "ReadonlySet", trust: withinB("ECMA-262 sec-set.prototype.foreach", "top"),
-      signature: "forEach(callbackfn: (value: T, value2: T, set: ReadonlySet<T>) => void, thisArg?: any): void;",
-      drop: ["thisArg"] },
-    { name: "has", from: "ReadonlySet", trust: withinB("ECMA-262 sec-set.prototype.has", "top"), signature: "has(value: T): boolean;" },
-    { name: "size", from: "ReadonlySet", trust: withinB("ECMA-262 sec-get-set.prototype.size", "top"), signature: "readonly size: number;" },
-    { name: "[Symbol.iterator]", from: "ReadonlySet", trust: withinB("ECMA-262 sec-set.prototype-%symbol.iterator%", "top"), signature: "[Symbol.iterator](): SetIterator<T>;",
-      resultAs: "Iterator" },
-    { name: "keys", from: "ReadonlySet", trust: withinB("ECMA-262 sec-set.prototype.keys", "top"), signature: "keys(): SetIterator<T>;", resultAs: "IterableIterator" },
-    { name: "values", from: "ReadonlySet", trust: withinB("ECMA-262 sec-set.prototype.values", "top"), signature: "values(): SetIterator<T>;", resultAs: "IterableIterator" },
-    { name: "entries", from: "ReadonlySet", trust: withinB("ECMA-262 sec-set.prototype.entries", "top"), signature: "entries(): SetIterator<[T, T]>;", resultAs: "IterableIterator" },
-  ]],
-  ["ReadonlyMap", [
-    { name: "forEach", from: "ReadonlyMap", trust: withinB("ECMA-262 sec-map.prototype.foreach", "top"),
-      signature: "forEach(callbackfn: (value: V, key: K, map: ReadonlyMap<K, V>) => void, thisArg?: any): void;",
-      drop: ["thisArg"] },
-    { name: "get", from: "ReadonlyMap", trust: withinB("ECMA-262 sec-map.prototype.get", "top"), signature: "get(key: K): V | undefined;" },
-    { name: "has", from: "ReadonlyMap", trust: withinB("ECMA-262 sec-map.prototype.has", "top"), signature: "has(key: K): boolean;" },
-    { name: "size", from: "ReadonlyMap", trust: withinB("ECMA-262 sec-get-map.prototype.size", "top"), signature: "readonly size: number;" },
-    { name: "[Symbol.iterator]", from: "ReadonlyMap", trust: withinB("ECMA-262 sec-map.prototype-%symbol.iterator%", "top"), signature: "[Symbol.iterator](): MapIterator<[K, V]>;",
-      resultAs: "Iterator" },
-    { name: "keys", from: "ReadonlyMap", trust: withinB("ECMA-262 sec-map.prototype.keys", "top"), signature: "keys(): MapIterator<K>;", resultAs: "IterableIterator" },
-    { name: "values", from: "ReadonlyMap", trust: withinB("ECMA-262 sec-map.prototype.values", "top"), signature: "values(): MapIterator<V>;", resultAs: "IterableIterator" },
-    { name: "entries", from: "ReadonlyMap", trust: withinB("ECMA-262 sec-map.prototype.entries", "top"), signature: "entries(): MapIterator<[K, V]>;", resultAs: "IterableIterator" },
-  ]],
-  ["Date", [
-    ...["valueOf", "getTime", "getFullYear", "getUTCFullYear", "getMonth", "getUTCMonth", "getDate",
-      "getUTCDate", "getDay", "getUTCDay", "getHours", "getUTCHours", "getMinutes", "getUTCMinutes",
-      "getSeconds", "getUTCSeconds", "getMilliseconds", "getUTCMilliseconds", "getTimezoneOffset"]
-      .map((name): SpecEntry => ({ name, from: "Date", trust: withinB(`ECMA-262 sec-date.prototype.${name.toLowerCase()}`, "top"), signature: `${name}(): number;`, effect: emptyEffect })),
-    { name: "setTime", from: "Date", trust: withinB("ECMA-262 sec-date.prototype.settime", "top"), signature: "setTime(time: number): number;", effect: changesValues },
-    ...["toString", "toISOString"]
-      .map((name): SpecEntry => ({ name, from: "Date", trust: withinB(`ECMA-262 sec-date.prototype.${name.toLowerCase()}`, "top"), signature: `${name}(): string;`, effect: emptyEffect })),
-  ]],
+  ["Set", requireEntries(loadedCollections.interfaces, "Set", "collections.d.ts")],
+  ["WeakMap", requireEntries(loadedCollections.interfaces, "WeakMap", "collections.d.ts")],
+  ["Map", requireEntries(loadedCollections.interfaces, "Map", "collections.d.ts")],
+  ["ReadonlySet", requireEntries(loadedCollections.interfaces, "ReadonlySet", "collections.d.ts")],
+  ["ReadonlyMap", requireEntries(loadedCollections.interfaces, "ReadonlyMap", "collections.d.ts")],
+  ["Date", requireEntries(loadedCollections.interfaces, "Date", "collections.d.ts")],
 ]);
 
 /** The native collection iterator `NativeCollectionIterator<T>`, what a
@@ -896,7 +360,7 @@ export function primitivePrototype(checker: Checker, at: Node, library: SpecLibr
  * (SOURCE-CONTRACTS.md, "Function.prototype.toString"), and external code's
  * are assumed to (DESIGN.md, "Trust surface"). */
 const functionSpec: readonly SpecEntry[] =
-  [{ name: "toString", from: "Function", trust: withinB("ECMA-262 sec-function.prototype.tostring", "top"), signature: "toString(): string;" }];
+  requireEntries(loadedCollections.interfaces, "Function", "collections.d.ts");
 const functionProtoIdentity: DeclarationIdentity =
   { module: "tscert/function-prototype", name: "FunctionProto", span: [0, 0] };
 export const functionPrototypeName = "[[Function.prototype]]";
