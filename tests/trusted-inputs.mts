@@ -275,6 +275,9 @@ function checkNative<T extends readonly unknown[]>(name: string, samples: Iterab
   checkEffects(byteSubarrayName, [subarrayBounded], subarraySamples,
     ([v, begin, end]) => v.subarray(begin, end), { hasReceiver: false, requireAllCovered: false });
 
+  for (const name of ["trim", "trimStart", "trimEnd"] as const)
+    checkNative(name, strings.map((s): [string] => [s]), ([s]) => s[name]());
+
   // nativeBounds refuses malformed, ill-typed, duplicate, or result-less specs at load time.
   const num: TypeTerm = { k: "atom", name: "number", span: [0, 0] };
   assert.throws(() => nativeBounds({ params: [["x", num]], requires: ["0 < missing.length"] }), /no parameter/);
