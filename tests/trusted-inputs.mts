@@ -9,10 +9,10 @@ import { join, resolve } from "node:path";
 import { close as closeParser, parseFile } from "../tools/fragment-parse.mts";
 import { declarationSpanOf } from "../tools/declaration-core.mts";
 import { collectDeclarations, tsconfigOf } from "../tools/declaration-graph.mts";
-import { arraySpec } from "../tools/array-prototype.mts";
+import { arraySpec, primitiveSpec } from "../tools/array-prototype.mts";
 import { withinB } from "../tools/builtin-trust.mts";
 import { runDirectory } from "../pipeline/run-directory.mts";
-import type { DeclarationDocument } from "../tools/declaration-types.mts";
+import type { CallEffect, DeclarationDocument, IndexFact } from "../tools/declaration-types.mts";
 import type { Ast } from "../tools/fragment.mts";
 const pipelineDir = resolve(import.meta.dirname, "../pipeline");
 const libraryConfig = tsconfigOf(resolve(pipelineDir, "library-project"));
@@ -21,6 +21,67 @@ function must<T>(value: T | null | undefined, message: string): T {
   assert.ok(value !== null && value !== undefined, message);
   return value;
 }
+// Evaluate the emitted comparisons independently of annotation elaboration.
+// Fail on an unexpected fact so a change cannot silently drop an obligation.
+function holds(f: IndexFact, slots: readonly unknown[]): boolean {
+  if (f.int) return Number.isSafeInteger(slots[f.int.slot]);
+  const comparison = must(f.linear?.fact.le, "expected an integer upper bound");
+  let sum = 0n;
+  for (const [term, coefficient] of comparison.form) {
+    assert.equal(term.path.length, 0);
+    assert.equal(term.atEntry, undefined);
+    const value = slots[term.slot];
+    let n: number;
+    if (term.kind === "strLength") {
+      assert.ok(typeof value === "string");
+      n = value.length;
+    } else {
+      assert.equal(term.kind, "value");
+      assert.ok(typeof value === "number" && Number.isSafeInteger(value));
+      n = value;
+    }
+    sum += BigInt(coefficient) * BigInt(n);
+  }
+  return sum <= BigInt(comparison.bound);
+}
+
+function checkNative<T extends readonly unknown[]>(name: string, samples: Iterable<T>,
+    invoke: (inputs: T) => unknown): void {
+  const signatures = must(primitiveSpec.string.find(e => e.name === name)?.stated, name);
+  const exercised = new Set<CallEffect>();
+  for (const inputs of samples) {
+    const result = invoke(inputs);
+    let covered = false;
+    for (const signature of signatures) {
+      const effect = must(signature.effect, name);
+      if (!effect.pre.every(f => holds(f, inputs))) continue;
+      covered = true;
+      exercised.add(effect);
+      assert.ok(effect.exits.normal.ensures.length > 0);
+      for (const formula of effect.exits.normal.ensures) {
+        assert.ok(typeof formula === "object" && "operation" in formula);
+        const post = must(formula.operation?.post.fact, name);
+        assert.equal(post.phase, "after");
+        assert.equal(post.lift, 0);
+        assert.ok(holds(post.fact, [result, ...inputs]),
+          `${name} on ${JSON.stringify(inputs)} returned ${JSON.stringify(result)}`);
+      }
+    }
+    assert.ok(covered, name);
+  }
+  assert.equal(exercised.size, signatures.length, name);
+}
+
+const pieces = ["", "a", " ", "\n", "\u00a0", "\ufeff", "🌿", "\ud800", "\udc00"];
+const strings = pieces.flatMap(a => pieces.map(b => a + b));
+const searches: [string, string, number | undefined][] = [];
+for (const s of strings)
+  for (const needle of pieces)
+    for (const pos of [undefined, -Infinity, -1, 0, 1.5, s.length, Infinity, NaN])
+      searches.push([s, needle, pos]);
+for (const name of ["indexOf", "lastIndexOf"] as const)
+  checkNative(name, searches, ([s, needle, pos]) => s[name](needle, pos));
+
 /** A TypeScript project of `files`, strict, with `@fixture/NAME` mapped to
  * `NAME.ts`; `graphOf` collects the declaration graph of a client importing
  * from it, `parse` parses such a client. */
