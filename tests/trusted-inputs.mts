@@ -10,9 +10,12 @@ import { close as closeParser, parseFile } from "../tools/fragment-parse.mts";
 import { declarationSpanOf } from "../tools/declaration-core.mts";
 import { collectDeclarations, tsconfigOf } from "../tools/declaration-graph.mts";
 import { arraySpec, primitiveSpec } from "../tools/array-prototype.mts";
+import { globalsSpec } from "../tools/library-globals.mts";
+import { arrayFilledName, arrayLengthName, byteAtName, byteLengthName, byteSubarrayName, intrinsics } from "../tools/intrinsics.mts";
+import { nativeBounds } from "../tools/named-record.mts";
 import { withinB } from "../tools/builtin-trust.mts";
 import { runDirectory } from "../pipeline/run-directory.mts";
-import type { CallEffect, DeclarationDocument, IndexFact } from "../tools/declaration-types.mts";
+import type { CallEffect, DeclarationDocument, GuardTag, IndexFact, TypeTerm } from "../tools/declaration-types.mts";
 import type { Ast } from "../tools/fragment.mts";
 const pipelineDir = resolve(import.meta.dirname, "../pipeline");
 const libraryConfig = tsconfigOf(resolve(pipelineDir, "library-project"));
@@ -21,66 +24,266 @@ function must<T>(value: T | null | undefined, message: string): T {
   assert.ok(value !== null && value !== undefined, message);
   return value;
 }
-// Evaluate the emitted comparisons independently of annotation elaboration.
-// Fail on an unexpected fact so a change cannot silently drop an obligation.
-function holds(f: IndexFact, slots: readonly unknown[]): boolean {
-  if (f.int) return Number.isSafeInteger(slots[f.int.slot]);
-  const comparison = must(f.linear?.fact.le, "expected an integer upper bound");
-  let sum = 0n;
-  for (const [term, coefficient] of comparison.form) {
-    assert.equal(term.path.length, 0);
-    assert.equal(term.atEntry, undefined);
-    const value = slots[term.slot];
-    let n: number;
-    if (term.kind === "strLength") {
-      assert.ok(typeof value === "string");
-      n = value.length;
-    } else {
-      assert.equal(term.kind, "value");
-      assert.ok(typeof value === "number" && Number.isSafeInteger(value));
-      n = value;
-    }
-    sum += BigInt(coefficient) * BigInt(n);
-  }
-  return sum <= BigInt(comparison.bound);
+
+function matchesTag(value: unknown, tag: GuardTag): boolean {
+  if (tag === "null") return value === null;
+  if (tag === "undefined") return value === undefined;
+  if (tag === "true") return value === true;
+  if (tag === "false") return value === false;
+  if (tag === "notNull") return value !== null;
+  if (tag === "notUndefined") return value !== undefined;
+  if (tag === "notTrue") return value !== true;
+  return value !== false;
 }
 
-function checkNative<T extends readonly unknown[]>(name: string, samples: Iterable<T>,
-    invoke: (inputs: T) => unknown): void {
-  const signatures = must(primitiveSpec.string.find(e => e.name === name)?.stated, name);
+function viewLength(value: unknown): number | undefined {
+  if (value instanceof Uint8Array || value instanceof Uint16Array ||
+      value instanceof Int32Array || value instanceof Float64Array) return value.length;
+  return undefined;
+}
+
+function readTerm(kind: string, value: unknown): number {
+  if (kind === "strLength") {
+    assert.ok(typeof value === "string");
+    return value.length;
+  }
+  if (kind === "length") {
+    assert.ok(Array.isArray(value));
+    return value.length;
+  }
+  if (kind === "view") {
+    return must(viewLength(value), "expected a typed array view");
+  }
+  assert.equal(kind, "value");
+  assert.ok(typeof value === "number" && Number.isSafeInteger(value));
+  return value;
+}
+
+// Evaluate emitted facts independently of annotation elaboration.
+// Fail on an unexpected fact shape so a change cannot silently drop an obligation.
+function holds(f: IndexFact, slots: readonly unknown[]): boolean {
+  if (f.int) return Number.isSafeInteger(slots[f.int.slot]);
+  if (f.guarded) {
+    assert.equal(f.guarded.path.length, 0);
+    if (matchesTag(slots[f.guarded.slot], f.guarded.tag)) return true;
+    return holds(f.guarded.body, slots);
+  }
+  if (f.linear) {
+    const comparison = must(f.linear.fact.le, "expected an integer upper bound");
+    let sum = 0n;
+    for (const [term, coefficient] of comparison.form) {
+      assert.equal(term.path.length, 0);
+      assert.equal(term.atEntry, undefined);
+      assert.equal(typeof term.kind, "string");
+      sum += BigInt(coefficient) * BigInt(readTerm(String(term.kind), slots[term.slot]));
+    }
+    return sum <= BigInt(comparison.bound);
+  }
+  if (f.every) {
+    assert.equal(f.every.path.length, 0);
+    const seq = slots[f.every.slot];
+    assert.ok(Array.isArray(seq));
+    const bound = (b: typeof f.every.start): number => {
+      if (b.base === null) return b.offset;
+      assert.equal(b.base.path.length, 0);
+      assert.equal(typeof b.base.kind, "string");
+      return readTerm(String(b.base.kind), slots[b.base.slot]) + b.offset;
+    };
+    const start = bound(f.every.start);
+    const stop = bound(f.every.stop);
+    for (let i = start; i < stop; i++) {
+      const elem: unknown = seq[i];
+      for (const bf of f.every.body) {
+        const g = must(bf.guarded, "expected guarded element tag fact");
+        assert.ok(g.target.self && g.target.self.path.length === 0);
+        assert.ok(g.body.le && g.body.le.form.length === 0 && BigInt(g.body.le.bound) < 0n);
+        if (!matchesTag(elem, g.tag)) return false;
+      }
+    }
+    return true;
+  }
+  if (f.element) {
+    const seq = slots[f.element.array];
+    const indexTerms = f.element.index.terms;
+    assert.equal(indexTerms.length, 1);
+    const first = must(indexTerms[0], "element index term");
+    assert.equal(first[1], 1);
+    assert.equal(typeof first[0].kind, "string");
+    const idx = readTerm(String(first[0].kind), slots[first[0].slot]) + Number(f.element.index.offset);
+    const expected: unknown = Array.isArray(seq) ? seq[idx]
+      : seq instanceof Uint8Array || seq instanceof Uint16Array || seq instanceof Int32Array || seq instanceof Float64Array
+        ? seq[idx] : assert.fail("expected array or typed array");
+    return Object.is(slots[f.element.value], expected);
+  }
+  assert.fail(`unexpected fact shape: ${JSON.stringify(f)}`);
+}
+
+function checkEffects<T extends readonly unknown[]>(
+    name: string,
+    effects: readonly CallEffect[],
+    samples: Iterable<T>,
+    invoke: (inputs: T) => unknown,
+    options?: { hasReceiver?: boolean; allowThrow?: boolean; requireAllCovered?: boolean }): void {
+  const hasReceiver = options?.hasReceiver ?? true;
+  const allowThrow = options?.allowThrow ?? false;
+  const requireAllCovered = options?.requireAllCovered ?? true;
   const exercised = new Set<CallEffect>();
   for (const inputs of samples) {
-    const result = invoke(inputs);
+    let result: unknown;
+    try {
+      result = invoke(inputs);
+    } catch (e) {
+      if (allowThrow) continue;
+      throw e;
+    }
+    const callSlots: unknown[] = hasReceiver ? [...inputs] : [undefined, ...inputs];
     let covered = false;
-    for (const signature of signatures) {
-      const effect = must(signature.effect, name);
-      if (!effect.pre.every(f => holds(f, inputs))) continue;
+    for (const effect of effects) {
+      if (!effect.pre.every(f => holds(f, callSlots))) continue;
       covered = true;
       exercised.add(effect);
-      assert.ok(effect.exits.normal.ensures.length > 0);
-      for (const formula of effect.exits.normal.ensures) {
-        assert.ok(typeof formula === "object" && "operation" in formula);
-        const post = must(formula.operation?.post.fact, name);
+      const factPosts = effect.exits.normal.ensures.flatMap(formula =>
+        typeof formula === "object" && "operation" in formula && formula.operation?.post.fact ? [formula.operation.post.fact] : []);
+      assert.ok(factPosts.length > 0, `${name} expected at least one fact postcondition`);
+      for (const post of factPosts) {
         assert.equal(post.phase, "after");
         assert.equal(post.lift, 0);
-        assert.ok(holds(post.fact, [result, ...inputs]),
+        assert.ok(holds(post.fact, [result, ...callSlots]),
           `${name} on ${JSON.stringify(inputs)} returned ${JSON.stringify(result)}`);
       }
     }
-    assert.ok(covered, name);
+    if (requireAllCovered) assert.ok(covered, name);
   }
-  assert.equal(exercised.size, signatures.length, name);
+  assert.equal(exercised.size, effects.length, `${name}: exercised ${exercised.size}/${effects.length} signatures`);
 }
 
-const pieces = ["", "a", " ", "\n", "\u00a0", "\ufeff", "🌿", "\ud800", "\udc00"];
-const strings = pieces.flatMap(a => pieces.map(b => a + b));
-const searches: [string, string, number | undefined][] = [];
-for (const s of strings)
-  for (const needle of pieces)
-    for (const pos of [undefined, -Infinity, -1, 0, 1.5, s.length, Infinity, NaN])
-      searches.push([s, needle, pos]);
-for (const name of ["indexOf", "lastIndexOf"] as const)
-  checkNative(name, searches, ([s, needle, pos]) => s[name](needle, pos));
+function checkNative<T extends readonly unknown[]>(name: string, samples: Iterable<T>,
+    invoke: (inputs: T) => unknown, requireAllCovered: boolean = true): void {
+  const effects = must(primitiveSpec.string.find(e => e.name === name)?.stated, name)
+    .flatMap(s => s.effect ? [s.effect] : []);
+  assert.ok(effects.length > 0, name);
+  checkEffects(`String.prototype.${name}`, effects, samples, invoke, { requireAllCovered });
+}
+
+{
+  // Native bound contracts checked against Node on generated calls.
+  const pieces = ["", "a", " ", "\n", "\u00a0", "\ufeff", "🌿", "\ud800", "\udc00"];
+  const strings = pieces.flatMap(a => pieces.map(b => a + b));
+  const indices = [-Infinity, -1, 0, 1, 1.5, 2, 3, 4, Infinity, NaN];
+
+  const searches: [string, string, number | undefined][] = [];
+  for (const s of strings)
+    for (const needle of pieces)
+      for (const pos of [undefined, -Infinity, -1, 0, 1.5, s.length, Infinity, NaN])
+        searches.push([s, needle, pos]);
+  for (const name of ["indexOf", "lastIndexOf"] as const)
+    checkNative(name, searches, ([s, needle, pos]) => s[name](needle, pos));
+
+  const charReads: [string, number][] = [];
+  for (const s of strings) for (const i of indices) charReads.push([s, i]);
+  checkNative("charCodeAt", charReads, ([s, i]) => s.charCodeAt(i), false);
+  checkNative("codePointAt", charReads, ([s, i]) => s.codePointAt(i), false);
+
+  const slices: [string, number, number][] = [];
+  for (const s of pieces)
+    for (const start of [-1, 0, 1, 1.5, s.length, s.length + 1, NaN])
+      for (const end of [-1, 0, 1, 1.5, s.length, s.length + 1, NaN])
+        slices.push([s, start, end]);
+  checkNative("slice", slices, ([s, start, end]) => s.slice(start, end), false);
+
+  const arrayIndexOfEffect = must(arraySpec.find(e => e.name === "indexOf")?.effect, "Array.prototype.indexOf");
+  const arrays: number[][] = [[], [1], [1, 2], [1, 2, 1]];
+  const arraySearches: [number[], number, number | undefined][] = [];
+  for (const a of arrays)
+    for (const x of [0, 1, 2])
+      for (const from of [undefined, -2, 0, 1, 5])
+        arraySearches.push([a, x, from]);
+  checkEffects("Array.prototype.indexOf", [arrayIndexOfEffect], arraySearches,
+    ([a, x, from]) => a.indexOf(x, from));
+
+  const arraySliceEffect = must(arraySpec.find(e => e.name === "slice")?.stated?.[0]?.effect, "Array.prototype.slice");
+  checkEffects("Array.prototype.slice", [arraySliceEffect], arrays.map((a): [number[]] => [a]), ([a]) => a.slice());
+
+  const arrayMapKeep = must(arraySpec.find(e => e.name === "map")?.stated?.[0]?.effect, "Array.prototype.map(keep)");
+  checkEffects("Array.prototype.map(keep)", [arrayMapKeep], arrays.map((a): [number[]] => [a]),
+    ([a]) => a.map(x => x + 1));
+  const arrayMapGrow = must(arraySpec.find(e => e.name === "map")?.stated?.find(
+    s => s.effect && s.effect.exits.normal.ensures.filter(f => typeof f === "object" && "operation" in f && f.operation?.post.fact).length === 1)?.effect,
+    "Array.prototype.map(grow)");
+  checkEffects("Array.prototype.map(grow)", [arrayMapGrow], arrays.map((a): [number[]] => [[...a]]),
+    ([a]) => a.map(x => { a.push(x); return x; }));
+
+  const isSafeIntEffect = must(globalsSpec.find(e => e.global === "Number" && e.member === "isSafeInteger")?.effect, "Number.isSafeInteger");
+  const values: unknown[] = [-Infinity, -9007199254740992, -9007199254740991, -1, -0, 0, 1, 1.5, 9007199254740991, 9007199254740992, Infinity, NaN, "1", null, undefined, true, false, {}];
+  checkEffects("Number.isSafeInteger", [isSafeIntEffect], values.map((v): [unknown] => [v]),
+    ([v]) => Number.isSafeInteger(v), { hasReceiver: false });
+
+  const dummyPromise = (arg: TypeTerm): TypeTerm => arg;
+  const dummyView = (): TypeTerm => ({ k: "atom", name: "unknown", span: [0, 0] });
+  const intrinsicMap = new Map(intrinsics(dummyPromise,
+    new Set([arrayLengthName, arrayFilledName, byteAtName, byteLengthName, byteSubarrayName]),
+    dummyView).map(d => [d.name, d.type]));
+  const fnEffects = (name: string): CallEffect[] => {
+    const t = must(intrinsicMap.get(name), name);
+    if (t.k === "function") return t.effect ? [t.effect] : [];
+    if (t.k === "intersection") return t.parts.flatMap(p => p.k === "function" && p.effect ? [p.effect] : []);
+    return [];
+  };
+
+  checkEffects(arrayLengthName, fnEffects(arrayLengthName),
+    [[-1], [0], [1], [1.5], [7], [0xffffffff], [0x100000000], [NaN]],
+    ([n]) => new Array(n).length, { hasReceiver: false, allowThrow: true });
+
+  const fillSamples: [number, unknown][] = [];
+  for (const n of [0, 1, 3])
+    for (const v of [null, undefined, true, false, 0, "a"])
+      fillSamples.push([n, v]);
+  checkEffects(arrayFilledName, fnEffects(arrayFilledName), fillSamples,
+    ([n, v]) => new Array(n).fill(v), { hasReceiver: false });
+
+  const typedViews = [
+    new Uint8Array([0, 255]),
+    new Uint16Array([0, 65535]),
+    new Int32Array([-2147483648, 0, 2147483647]),
+    new Float64Array([-1.5, 0, NaN]),
+  ];
+  checkEffects(byteLengthName, fnEffects(byteLengthName),
+    typedViews.map((v): [typeof typedViews[number]] => [v]), ([v]) => v.length, { hasReceiver: false });
+
+  const byteAtEffects = fnEffects(byteAtName);
+  const byteAtUnbounded = must(byteAtEffects[0], "%ByteAt% unbounded");
+  const byteAtSamples: [typeof typedViews[number], number][] = [];
+  for (const v of typedViews) for (const i of [-1, 0, 1, 1.5, v.length, NaN]) byteAtSamples.push([v, i]);
+  checkEffects(`${byteAtName}(unbounded)`, [byteAtUnbounded], byteAtSamples,
+    ([v, i]) => v[i], { hasReceiver: false });
+  const byteAtBounded = byteAtEffects.slice(1);
+  assert.equal(byteAtBounded.length, 4);
+  for (let k = 0; k < typedViews.length; k++) {
+    const view = must(typedViews[k], "view");
+    const eff = must(byteAtBounded[k], "bounded byteAt effect");
+    checkEffects(`${byteAtName}(view#${k})`, [eff],
+      [-1, 0, 1, view.length, NaN].map((i): [typeof view, number] => [view, i]),
+      ([v, i]) => v[i], { hasReceiver: false, requireAllCovered: false });
+  }
+
+  const subarrayBounded = must(fnEffects(byteSubarrayName).find(e => e.pre.length > 0), "%ByteSubarray% bounded");
+  const subarraySamples: [typeof typedViews[number], number, number][] = [];
+  for (const v of typedViews)
+    for (const begin of [-1, 0, 1, v.length])
+      for (const end of [-1, 0, 1, v.length, v.length + 1])
+        subarraySamples.push([v, begin, end]);
+  checkEffects(byteSubarrayName, [subarrayBounded], subarraySamples,
+    ([v, begin, end]) => v.subarray(begin, end), { hasReceiver: false, requireAllCovered: false });
+
+  // nativeBounds refuses malformed, ill-typed, duplicate, or result-less specs at load time.
+  const num: TypeTerm = { k: "atom", name: "number", span: [0, 0] };
+  assert.throws(() => nativeBounds({ params: [["x", num]], requires: ["0 < missing.length"] }), /no parameter/);
+  assert.throws(() => nativeBounds({ params: [["x", num]], requires: ["0 < x.length"] }), /no record type/);
+  assert.throws(() => nativeBounds({ params: [["x", num], ["x", num]], requires: ["safeInteger(x)"] }), /duplicate/);
+  assert.throws(() => nativeBounds({ params: [["this", num]], requires: ["safeInteger(this)"] }), /duplicate/);
+  assert.throws(() => nativeBounds({ params: [["x", num]], ensures: ["safeInteger(result)"] }), /result type/);
+  process.stdout.write("native bound contracts: elaborated clauses agree with Node and invalid clauses are refused\n");
+}
 
 /** A TypeScript project of `files`, strict, with `@fixture/NAME` mapped to
  * `NAME.ts`; `graphOf` collects the declaration graph of a client importing

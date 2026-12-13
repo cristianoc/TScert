@@ -930,8 +930,12 @@ export function loopBindings(loop: ts.Node, names: readonly string[]): Effects<{
 
 /** The facts a clause elaborates to, or its refusal. The optional entry
  * assumptions permit safe-integer value terms in postconditions; their facts
- * are not part of the result, whose facts the return obligation proves. */
-export function elaborateRequires(clauses: readonly string[], params: readonly ClauseParameter[], assumptions: readonly string[] = []):
+ * are not part of the result, whose facts the return obligation proves. When
+ * `checkSteps` is true (source annotations), each computed subexpression also
+ * emits safe-integer bounds so JavaScript evaluation agrees with integer
+ * arithmetic; native specifications pass `false` to state pure integer facts. */
+export function elaborateRequires(clauses: readonly string[], params: readonly ClauseParameter[],
+    assumptions: readonly string[] = [], checkSteps: boolean = true):
     Effects<{ values: "any"; spines: "grow" }, { facts: IndexFact[]; refused?: never } | { refused: string; facts?: never }> {
   let refused: string | null = null;
   const getRefused = (): Effects<{}, string | null> => refused;
@@ -1239,6 +1243,7 @@ export function elaborateRequires(clauses: readonly string[], params: readonly C
       atoms,
       (terms, bound): Effects<{ values: "any"; spines: "grow" }, void> => linearFact(terms, bound, false),
       (terms, bound): Effects<{ values: "any"; spines: "grow" }, void> => linearFact(terms, bound, true),
+      checkSteps,
     );
     if (getRefused() !== null) return null;
     for (const elem of negElemTags.keys()) {
@@ -1466,7 +1471,7 @@ export function elaborateRequires(clauses: readonly string[], params: readonly C
             form.push([v, c]);
           }
           body.push({ ne: { form, bound } });
-        });
+        }, checkSteps);
         if (getRefused() !== null) return null;
         return body;
       };
@@ -1598,10 +1603,12 @@ export function elaborateRequires(clauses: readonly string[], params: readonly C
 }
 
 /** The facts the comparison atoms state (`lessEq`, `notEq`): each computed
- * subexpression a safe integer, then the comparison over the integers. */
+ * subexpression a safe integer (when `checkSteps`), then the comparison over
+ * the integers. */
 function compareAtoms(atoms: readonly Atom[],
     lessEq: (terms: Map<string, number>, bound: number) => Effects<{ values: "any"; spines: "grow" }, void>,
-    notEq: (terms: Map<string, number>, bound: number) => Effects<{ values: "any"; spines: "grow" }, void>):
+    notEq: (terms: Map<string, number>, bound: number) => Effects<{ values: "any"; spines: "grow" }, void>,
+    checkSteps: boolean = true):
     Effects<{ values: "any"; spines: "grow" }, void> {
     const compare = (l: Linear, r: Linear, strict: boolean): void => {
       const d = add(l, r, -1);
@@ -1615,14 +1622,16 @@ function compareAtoms(atoms: readonly Atom[],
       // bound at most 2^53 − 1: stronger where c's sign would raise it. A
       // range of one term with coefficient ±1 at 2^53 − 1 is what the term's
       // own range states, and is left out.
-      for (const e of [...left.steps, ...right.steps]) {
-        const range = (terms: Map<string, number>, bound: number): void => {
-          const nonzero = [...terms].filter(([, c]) => c !== 0);
-          const own = nonzero.length === 1 && Math.abs(nonzero[0]?.[1] ?? 0) === 1 && bound >= MAX_SAFE;
-          if (!own) lessEq(terms, Math.min(bound, MAX_SAFE));
-        };
-        range(e.terms, MAX_SAFE - e.constant);
-        range(scale(e, -1).terms, MAX_SAFE + e.constant);
+      if (checkSteps) {
+        for (const e of [...left.steps, ...right.steps]) {
+          const range = (terms: Map<string, number>, bound: number): void => {
+            const nonzero = [...terms].filter(([, c]) => c !== 0);
+            const own = nonzero.length === 1 && Math.abs(nonzero[0]?.[1] ?? 0) === 1 && bound >= MAX_SAFE;
+            if (!own) lessEq(terms, Math.min(bound, MAX_SAFE));
+          };
+          range(e.terms, MAX_SAFE - e.constant);
+          range(scale(e, -1).terms, MAX_SAFE + e.constant);
+        }
       }
       if (op === "<") compare(left, right, true);
       else if (op === "<=") compare(left, right, false);

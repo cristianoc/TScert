@@ -28,8 +28,7 @@ import { SymbolFlags, type Checker } from "typescript/unstable/sync";
 import * as ts from "typescript/unstable/ast";
 import type { Node } from "typescript/unstable/ast";
 import { oneTerm, signatures, typeTerm, type TermScope } from "./type-term.mts";
-import { elaborateRequires } from "./bound-annotations.mts";
-import { clauseParameterWithRecords, termText } from "./named-record.mts";
+import { nativeBounds, termText } from "./named-record.mts";
 import type { JsonObject } from "./calculus.mts";
 import type { DeclarationIdentity, ElementKind, IndexFact, PropertyKey, TypeDefinition, TypeTerm } from "./declaration-types.mts";
 import { emptyFootprint, topFootprint, closedFootprints, emptyEffect, footprintEffect, frameEffect, ordinaryEffect,
@@ -171,19 +170,12 @@ function atEachFootprint(signature: (effect: CallEffect, footprint: ClosedFootpr
 /** Map allocates at the captured length. A callback preserving spines
  * keeps that length equal to the receiver's final length; growth gives an
  * upper bound on the result instead. Ordinary construction fixes species. */
-function mapEnsures(spine: ClosedFootprint["spine"]): IndexFact[] {
-  if (spine === "any") return [];
-  const out: IndexFact[] = [
-    { linear: { fact: { le: { form: [[{ kind: "length", slot: 0, path: [] }, 1],
-      [{ kind: "length", slot: 1, path: [] }, -1]], bound: 0 } } } },
-  ];
-  if (spine === "keep") {
-    out.push({ linear: { fact: { le: { form: [
-      [{ kind: "length", slot: 0, path: [] }, -1],
-      [{ kind: "length", slot: 1, path: [] }, 1]], bound: 0 } } } });
-  }
-  return out;
-}
+const mapEnsures = (spine: ClosedFootprint["spine"]): IndexFact[] =>
+  spine === "any" ? [] : nativeBounds({
+    receiver: arrayOf(element, true),
+    result: arrayOf(mappedElement, false),
+    ensures: [spine === "keep" ? "result.length === this.length" : "result.length <= this.length"],
+  }).ensures;
 
 export const arraySpec: readonly SpecEntry[] = [
   // `forEach` reads the length once and the present elements, data
@@ -381,12 +373,10 @@ export const arraySpec: readonly SpecEntry[] = [
     effect: footprintEffect(emptyFootprint, { fresh: true, preservesPublic: true }),
     stated: [
       ...presences.map((presence): StatedSignature => ({ receiver: arrayOf(element, true, presence), params: [],
-        result: arrayOf(element, false, presence), effect: footprintEffect(emptyFootprint, { fresh: true, freshRegion: true, shallowCopy: true, preservesPublic: true, ensures: [
-          { linear: { fact: { le: { form: [[{ kind: "length", slot: 0, path: [] }, 1],
-            [{ kind: "length", slot: 1, path: [] }, -1]], bound: 0 } } } },
-          { linear: { fact: { le: { form: [[{ kind: "length", slot: 0, path: [] }, -1],
-            [{ kind: "length", slot: 1, path: [] }, 1]], bound: 0 } } } },
-        ] }) })),
+        result: arrayOf(element, false, presence), effect: footprintEffect(emptyFootprint, {
+          fresh: true, freshRegion: true, shallowCopy: true, preservesPublic: true,
+          ...nativeBounds({ receiver: arrayOf(element, true, presence), result: arrayOf(element, false, presence), ensures: ["result.length === this.length"] }),
+        }) })),
       { params: [optionalNumber], result: arrayOf(element, false) },
       { params: [optionalNumber, optionalNumber], result: arrayOf(element, false) }] },
   { name: "join", from: "ReadonlyArray", trust: withinB("ECMA-262 sec-array.prototype.join", "top"), signature: "join(separator?: string): string;",
@@ -403,12 +393,11 @@ export const arraySpec: readonly SpecEntry[] = [
     signature: "indexOf(searchElement: T, fromIndex?: number): number;",
     // Strict equality invokes no conversion; the numeric start invokes no
     // client code. The receiver keeps its captured length throughout.
-    effect: footprintEffect(emptyFootprint, { ensures: [
-      { int: { slot: 0 } },
-      { linear: { fact: { le: { form: [[{ kind: "value", slot: 0, path: [] }, -1]], bound: 1 } } } },
-      { linear: { fact: { le: { form: [[{ kind: "value", slot: 0, path: [] }, 1],
-        [{ kind: "length", slot: 1, path: [] }, -1]], bound: -1 } } } },
-    ] }) },
+    effect: footprintEffect(emptyFootprint, nativeBounds({
+      receiver: arrayOf(element, true),
+      result: atomOf("number"),
+      ensures: ["safeInteger(result) && -1 <= result && result < this.length"],
+    })) },
   { name: "lastIndexOf", from: "ReadonlyArray", trust: withinB("ECMA-262 sec-array.prototype.lastindexof", "top"),
     signature: "lastIndexOf(searchElement: T, fromIndex?: number): number;", effect: emptyEffect },
   { name: "includes", from: "ReadonlyArray", trust: withinB("ECMA-262 sec-array.prototype.includes", "top"),
@@ -536,8 +525,7 @@ export const arraySpec: readonly SpecEntry[] = [
 
 
 /** A reviewed method signature with the same bound clauses as source
- * annotations. The receiver precedes arguments and the result precedes
- * both on normal return. */
+ * annotations (`nativeBounds`). */
 type NativeMethod = {
   receiver: TypeTerm;
   params: readonly (readonly [string, TypeTerm])[];
@@ -547,24 +535,8 @@ type NativeMethod = {
   ensures: readonly string[];
 };
 function nativeMethod(spec: NativeMethod): EffectSignature {
-  const inputs: [string, TypeTerm][] = [["this", spec.receiver]];
-  const names = new Set(["this", "result"]);
-  for (const [name, type] of spec.params) {
-    if (names.has(name)) throw Error(`duplicate native binding ${name}`);
-    names.add(name);
-    inputs.push([name, type]);
-  }
-  const facts = (clauses: readonly string[], bindings: [string, TypeTerm][], assumptions: readonly string[]): IndexFact[] => {
-    const named = bindings.map(([name, type], i) => clauseParameterWithRecords(null, name, i, type));
-    const parsed = elaborateRequires(clauses, named, assumptions);
-    if (parsed.refused !== undefined) throw Error(`native contract ${clauses.join(" && ")}: ${parsed.refused}`);
-    return parsed.facts;
-  };
-  const requires = spec.requires ?? [];
-  const pre = facts(requires, inputs, []);
-  const ensures = facts(spec.ensures, [["result", spec.result], ...inputs], requires);
   return { params: spec.params.map(([, type]) => type), result: spec.result,
-    effect: footprintEffect(spec.footprint, { pre, ensures }) };
+    effect: footprintEffect(spec.footprint, nativeBounds(spec)) };
 }
 
 const search = {
@@ -602,19 +574,11 @@ export const primitiveSpec: Readonly<Record<string, readonly SpecEntry[]>> &
     // includes NaN for an out-of-range converted position.
     { name: "charCodeAt", from: "String", trust: withinB("ECMA-262 sec-string.prototype.charcodeat", "top"), signature: "charCodeAt(index: number): number;",
       stated: [
-        { params: [atomOf("number")], result: atomOf("number"), effect: footprintEffect(emptyFootprint, {
-          pre: [
-            { int: { slot: 1 } },
-            { linear: { fact: { le: { form: [[{ kind: "value", slot: 1, path: [] }, -1]], bound: 0 } } } },
-            { linear: { fact: { le: { form: [[{ kind: "value", slot: 1, path: [] }, 1],
-              [{ kind: "strLength", slot: 0, path: [] }, -1]], bound: -1 } } } },
-          ],
-          ensures: [
-            { int: { slot: 0 } },
-            { linear: { fact: { le: { form: [[{ kind: "value", slot: 0, path: [] }, -1]], bound: 0 } } } },
-            { linear: { fact: { le: { form: [[{ kind: "value", slot: 0, path: [] }, 1]], bound: 0xffff } } } },
-          ],
-        }) },
+        nativeMethod({
+          receiver: atomOf("string"), params: [["index", atomOf("number")]], result: atomOf("number"), footprint: emptyFootprint,
+          requires: ["safeInteger(index) && 0 <= index && index < this.length"],
+          ensures: ["safeInteger(result) && 0 <= result && result <= 0xffff"],
+        }),
         { params: [atomOf("number")], result: atomOf("number") }
       ] },
     { name: "concat", from: "String", trust: withinB("ECMA-262 sec-string.prototype.concat", "top"), signature: "concat(...strings: string[]): string;" },
@@ -626,20 +590,11 @@ export const primitiveSpec: Readonly<Record<string, readonly SpecEntry[]>> &
     { name: "localeCompare", from: "String", trust: withinB("ECMA-262 sec-string.prototype.localecompare", "top"), signature: "localeCompare(that: string): number;" },
     { name: "slice", from: "String", trust: withinB("ECMA-262 sec-string.prototype.slice", "top"), signature: "slice(start?: number, end?: number): string;",
       stated: [
-        { params: [atomOf("number"), atomOf("number")], result: atomOf("string"),
-          effect: footprintEffect(emptyFootprint, {
-            pre: [
-              { int: { slot: 1 } },
-              { int: { slot: 2 } },
-              { linear: { fact: { le: { form: [[{ kind: "value", slot: 1, path: [] }, -1]], bound: 0 } } } },
-              { linear: { fact: { le: { form: [[{ kind: "value", slot: 1, path: [] }, 1], [{ kind: "value", slot: 2, path: [] }, -1]], bound: 0 } } } },
-              { linear: { fact: { le: { form: [[{ kind: "value", slot: 2, path: [] }, 1], [{ kind: "strLength", slot: 0, path: [] }, -1]], bound: 0 } } } }
-            ],
-            ensures: [
-              { linear: { fact: { le: { form: [[{ kind: "strLength", slot: 0, path: [] }, 1], [{ kind: "value", slot: 3, path: [] }, -1], [{ kind: "value", slot: 2, path: [] }, 1]], bound: 0 } } } },
-              { linear: { fact: { le: { form: [[{ kind: "strLength", slot: 0, path: [] }, -1], [{ kind: "value", slot: 3, path: [] }, 1], [{ kind: "value", slot: 2, path: [] }, -1]], bound: 0 } } } }
-            ],
-          }) },
+        nativeMethod({
+          receiver: atomOf("string"), params: [["start", atomOf("number")], ["end", atomOf("number")]], result: atomOf("string"), footprint: emptyFootprint,
+          requires: ["safeInteger(start) && safeInteger(end) && 0 <= start && start <= end && end <= this.length"],
+          ensures: ["result.length === end - start"],
+        }),
         { params: [optionalNumber, optionalNumber], result: atomOf("string") }
       ] },
     { name: "substring", from: "String", trust: withinB("ECMA-262 sec-string.prototype.substring", "top"), signature: "substring(start: number, end?: number): string;" },
@@ -676,32 +631,22 @@ export const primitiveSpec: Readonly<Record<string, readonly SpecEntry[]>> &
     // run no code; `undefined` where the integer is outside [0, length), the
     // code point starting there otherwise (CodePointAt), a code unit where it
     // is no leading surrogate followed by a trailing one. Two signatures: any
-    // position, a number or `undefined`; and a safe integer `i`,
-    // `0 ≤ i < strLength(s)`, a number, a safe integer in [0, 0x10FFFF]: such
-    // an `i` is its own ToIntegerOrInfinity and inside the string (the
-    // receiver at position 0, the position at 1; the result at 0 of the
-    // postcondition).
+    // position, a number or `undefined`; and a safe integer `pos`,
+    // `0 ≤ pos < this.length`, a number in `[0, 0x10FFFF]`.
     { name: "codePointAt", from: "String", trust: withinB("ECMA-262 sec-string.prototype.codepointat", "top"), signature: "codePointAt(pos: number): number | undefined;",
       stated: [
         { params: [atomOf("number")], result: optionalNumber },
-        { params: [atomOf("number")], result: atomOf("number"), effect: footprintEffect(emptyFootprint, {
-          pre: [
-            { int: { slot: 1 } },
-            { linear: { fact: { le: { form: [[{ kind: "value", slot: 1, path: [] }, -1]], bound: 0 } } } },
-            { linear: { fact: { le: { form: [[{ kind: "value", slot: 1, path: [] }, 1],
-              [{ kind: "strLength", slot: 0, path: [] }, -1]], bound: -1 } } } },
-          ],
+        nativeMethod({
+          receiver: atomOf("string"), params: [["pos", atomOf("number")]], result: atomOf("number"), footprint: emptyFootprint,
+          requires: ["safeInteger(pos) && 0 <= pos && pos < this.length"],
           ensures: [
-            { int: { slot: 0 } },
-            { linear: { fact: { le: { form: [[{ kind: "value", slot: 0, path: [] }, -1]], bound: 0 } } } },
-            { linear: { fact: { le: { form: [[{ kind: "value", slot: 0, path: [] }, 1]], bound: 0x10ffff } } } },
+            "safeInteger(result) && 0 <= result && result <= 0x10ffff",
             // A code point past 0xFFFF is a surrogate pair's, two code units
-            // from `i`: `r ≤ 0xFFFF + 0x100000·(strLength(s) − i − 1)`, so
-            // `0xFFFF < r` gives `i + 2 ≤ strLength(s)`.
-            { linear: { fact: { le: { form: [[{ kind: "value", slot: 0, path: [] }, 1],
-              [{ kind: "value", slot: 2, path: [] }, 0x100000], [{ kind: "strLength", slot: 1, path: [] }, -0x100000]],
-              bound: 0xffff - 0x100000 } } } },
-          ] }) },
+            // from `pos`: `r ≤ 0xFFFF + 0x100000·(this.length − pos − 1)`, so
+            // `0xFFFF < r` gives `pos + 2 ≤ this.length`.
+            "result + 0x100000 * pos - 0x100000 * this.length <= 0xffff - 0x100000",
+          ],
+        }),
       ] },
     { name: "trimStart", from: "String", trust: withinB("ECMA-262 sec-string.prototype.trimstart", "top"), signature: "trimStart(): string;" },
     { name: "trimEnd", from: "String", trust: withinB("ECMA-262 sec-string.prototype.trimend", "top"), signature: "trimEnd(): string;" },
