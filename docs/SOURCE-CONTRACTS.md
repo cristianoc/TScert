@@ -3294,15 +3294,21 @@ audited key is an open read on a family's union of kinds too
 
 ## Prototype contracts
 
-A reviewed method can state bounds in the [annotation clause
-language](ANNOTATIONS.md#the-clause-language). In `tools/array-prototype.mts`,
-`nativeMethod` binds `this` and the named arguments in order for `requires`.
-For `ensures` it prepends `result`. The annotation elaborator rejects invalid
-clauses when the spec loads. For example, `0 < needle.length` selects the
-strict search bound `result < this.length`. The general bound includes
-equality because `"a".lastIndexOf("")` returns 1. The [trusted input
-controls](../tests/trusted-inputs.mts) check the emitted facts against Node
-on generated calls. The specification audit establishes the general claim.
+A reviewed native contract states its arithmetic, guard, and quantified bounds
+in the [annotation clause language](ANNOTATIONS.md#the-clause-language) through
+`nativeBounds` (`tools/named-record.mts`), shared by prototype specs
+(`tools/array-prototype.mts`, with `nativeMethod` as a thin signature wrapper),
+library globals (`tools/library-globals.mts`), and intrinsics
+(`tools/intrinsics.mts`). When `receiver` is present, `this` binds call slot 0
+and parameters bind `1..`; without `receiver` (plain functions and intrinsics),
+parameters still bind `1..`; on normal return, `result` binds slot 0 and every
+call slot shifts by 1. Clauses elaborate as pure integer facts (`checkSteps =
+false`) and fail at load time if malformed or ill-typed; only internal facts
+outside the clause language (`pastSafe`, `bound`, `element`, and `exactWritePre`
+which matches Lean's `ElementKind.preFacts`) stay in structured form. The
+[trusted input controls](../tests/trusted-inputs.mts) check the emitted facts
+against Node on generated calls; the specification audit establishes the
+general claim.
 
 `ArrayProto`, `StringProto`, `NumberProto`, `BigIntProto` and `BooleanProto`
 are records of readonly members read from TypeScript's `ReadonlyArray`/`Array`

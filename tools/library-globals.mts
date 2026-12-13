@@ -31,7 +31,8 @@ import { asyncCompleteName, instanceOfErrorName, instanceOfMapName, instanceOfSe
 import { footprintEffect, emptyFootprint, emptyEffect, ordinaryEffect } from "./type-graph.mts";
 import type { CallEffect } from "./type-graph.mts";
 import { checkTrust, withinB, type BuiltinTrust } from "./builtin-trust.mts";
-import { arrayBuffer, buffer, bytes, canvas, computedStyle, dataView, definitions as stated, documentType, element, navigatorType, textDecoder, url, viewDefinitions, viewKinds } from "./library-types.mts";
+import { arrayBuffer, buffer, bytes, canvas, computedStyle, dataView, definitions as stated, documentType, element, navigatorType, textDecoder, url, viewDefinitions, viewKinds, views } from "./library-types.mts";
+import { nativeBounds } from "./named-record.mts";
 
 type AtomName = Extract<TypeTerm, { k: "atom" }>["name"];
 
@@ -441,11 +442,15 @@ const viewOfLength: CallEffect = footprintEffect(emptyFootprint, {
   pre: [{ either: { left: { int: { slot: 1 } }, right: { pastSafe: { slot: 1 } } } },
     { either: { left: { linear: { fact: { le: { form: [[lengthTerm("value", 1), -1]], bound: 0 } } } },
       right: { pastSafe: { slot: 1 } } } }],
-  // At a return's positions: 0 the view, 2 the length, `view(0) = 2`.
+  // On normal return, ToIndex did not throw (so length is a safe integer) and
+  // `view(result) === length`. The empty-body `every` seeds the view spine.
   ensures: [
     { every: { slot: 0, path: [], start: { base: null, offset: 0 }, stop: { base: lengthTerm("view", 0), offset: 0 }, body: [] } },
-    { linear: { fact: { le: { form: [[lengthTerm("view", 0), 1], [lengthTerm("value", 2), -1]], bound: 0 } } } },
-    { linear: { fact: { le: { form: [[lengthTerm("view", 0), -1], [lengthTerm("value", 2), 1]], bound: 0 } } } }] });
+    ...nativeBounds({
+      params: [["length", atom("number")]],
+      result: views,
+      ensures: ["safeInteger(length) && result.length === length"],
+    }).ensures] });
 const freshViewEffect: CallEffect = footprintEffect(emptyFootprint, { freshBuffer: true, freshObject: true, preservesPublic: true, preservesPublicHeap: true });
 const typedArrayEntries: GlobalEntry[] = viewKinds.map(({ name, type }): GlobalEntry => (
   { host: transparent("a length or an array of numbers, which no node list is"), trust: withinB("ECMA-262 sec-typedarray-constructors", "top"), global: name,
@@ -702,8 +707,11 @@ export const globalsSpec: readonly GlobalEntry[] = [
   // result, 2 the argument), which a branch on the result's truth makes
   // unconditional (ARITHMETIC.md, `guard-eliminate`).
   { host: contract, trust: withinB("ECMA-262 sec-number.issafeinteger", "top"), global: "Number", member: "isSafeInteger", signature: "isSafeInteger(number: unknown): boolean;",
-    effect: footprintEffect(emptyFootprint, { ensures: [
-      { guarded: { slot: 0, path: [], tag: "false", body: { int: { slot: 2 } } } }] }) },
+    effect: footprintEffect(emptyFootprint, nativeBounds({
+      params: [["x", atom("unknown")]],
+      result: atom("boolean"),
+      ensures: ["result === false || safeInteger(x)"],
+    })) },
   { host: contract, trust: withinB("ECMA-262 sec-number.isnan", "top"), global: "Number", member: "isNaN", signature: "isNaN(number: unknown): boolean;", effect: emptyEffect },
   // `Number.POSITIVE_INFINITY`, a non-writable, non-configurable data
   // property of `Number` holding the number +∞: its read runs no code.

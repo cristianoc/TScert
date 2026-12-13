@@ -479,7 +479,7 @@ function clauseIntegral(records: NamedRecords | null, t: TypeTerm, depth: number
 }
 
 function clauseFieldType(records: NamedRecords | null, t: TypeTerm, f: string, depth: number = 0, optional: boolean = false): Effects<{ values: "any"; spines: "grow" }, TypeTerm | null> {
-  if (records === null || depth > 16) return null;
+  if (depth > 16) return null;
   if (f === "[]" && t.k === "array") return t.element;
   if (t.k === "object") {
     for (const x of t.fields) {
@@ -495,7 +495,7 @@ function clauseFieldType(records: NamedRecords | null, t: TypeTerm, f: string, d
     }
     return found.length === 1 ? found[0] ?? null : null;
   }
-  if (t.k === "reference") {
+  if (t.k === "reference" && records !== null) {
     const meaning = tryAliasMeaning(t, records);
     if (meaning === null) return null;
     const next = meaning === "record" ? tryRecordShape(t, records) : meaning;
@@ -524,6 +524,55 @@ export function clauseParameterWithRecords(records: NamedRecords | null, name: s
         : t.k === "atom" && t.name === "string" ? "string" : clauseIntegral(records, t) ? "int" : "other";
     },
   };
+}
+
+/** Named bindings and annotation clauses for a reviewed native contract:
+ * when `receiver` is present, `this` sits at call slot 0 and parameters at
+ * `1..`; without `receiver` (plain functions and intrinsics), parameters still
+ * sit at `1..`. On normal return, `result` sits at slot 0 and every call slot
+ * shifts by 1. */
+export type NativeBoundsSpec = {
+  readonly receiver?: TypeTerm;
+  readonly params?: readonly (readonly [string, TypeTerm])[];
+  readonly result?: TypeTerm;
+  readonly requires?: readonly string[];
+  readonly ensures?: readonly string[];
+};
+
+/** Elaborates reviewed native `requires` and `ensures` clauses in the
+ * annotation clause language (`ANNOTATIONS.md`), failing at load time if any
+ * clause is malformed or ill-typed. */
+export function nativeBounds(spec: NativeBoundsSpec): Effects<{ values: "any"; spines: "grow" }, { pre: IndexFact[]; ensures: IndexFact[] }> {
+  const preBindings: ClauseParameter[] = [];
+  const postBindings: ClauseParameter[] = [];
+  const names = new Set(["this", "result"]);
+  if (spec.receiver !== undefined) {
+    preBindings.push(clauseParameterWithRecords(null, "this", 0, spec.receiver));
+    postBindings.push(clauseParameterWithRecords(null, "this", 1, spec.receiver));
+  }
+  const params = spec.params ?? [];
+  for (let i = 0; i < params.length; i++) {
+    const entry = params[i];
+    if (entry === undefined) continue;
+    const [name, type] = entry;
+    if (names.has(name)) throw Error(`duplicate native binding ${name}`);
+    names.add(name);
+    preBindings.push(clauseParameterWithRecords(null, name, i + 1, type));
+    postBindings.push(clauseParameterWithRecords(null, name, i + 2, type));
+  }
+  const requires = spec.requires ?? [];
+  const ensuresClauses = spec.ensures ?? [];
+  const elaborate = (clauses: readonly string[], bindings: readonly ClauseParameter[], assumptions: readonly string[]): IndexFact[] => {
+    if (clauses.length === 0) return [];
+    const parsed = elaborateRequires(clauses, bindings, assumptions, false);
+    if (parsed.refused !== undefined) throw Error(`native contract ${clauses.join(" && ")}: ${parsed.refused}`);
+    return parsed.facts;
+  };
+  const pre = elaborate(requires, preBindings, []);
+  if (ensuresClauses.length === 0) return { pre, ensures: [] };
+  if (spec.result === undefined) throw Error(`native contract ${ensuresClauses.join(" && ")}: ensures requires a result type`);
+  const ensures = elaborate(ensuresClauses, [clauseParameterWithRecords(null, "result", 0, spec.result), ...postBindings], requires);
+  return { pre, ensures };
 }
 
 /** Elaborates `@requires` clauses over named parameters at call positions

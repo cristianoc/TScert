@@ -94,10 +94,11 @@
  * `undefined`: neither reads its receiver, and a string or a symbol argument
  * converts without running code. */
 import { join } from "node:path";
-import type { CallEffect, GuardTag, IndexFact, LinearTerm, SourceTypeParameter, TypeDefinition, TypeTerm } from "./declaration-types.mts";
+import type { CallEffect, SourceTypeParameter, TypeDefinition, TypeTerm } from "./declaration-types.mts";
 import { resolutionSlots, resolvableSlots } from "./type-term.mts";
-import { emptyFootprint, emptyEffect, footprintEffect, frameEffect, ordinaryEffect, viewBufferWriteFrame } from "./type-graph.mts";
+import { emptyFootprint, emptyEffect, exactWritePre, footprintEffect, frameEffect, ordinaryEffect, viewBufferWriteFrame } from "./type-graph.mts";
 import { buffer, viewKinds, views, canvasContext, canvasGetters, canvasSetters, domSetters, dateTimeFormat, privateArrayBuffer, privateDataView, segmentData, segmenter, segments } from "./library-types.mts";
+import { nativeBounds } from "./named-record.mts";
 import { moduleLocation } from "./url-strings.mts";
 import { checkTrust, signatureEffects, throwBound, withinB, type BuiltinTrust } from "./builtin-trust.mts";
 
@@ -743,39 +744,31 @@ export function intrinsics(promise: (argument: TypeTerm) => TypeTerm, needed: Re
     // ArrayCreate's check runs no code: a number either is an array length
     // (ToUint32(n) = n) or a RangeError is thrown. It writes nothing.
     [arrayLengthName]: () => ({ typeParams: [], type: { ...fn([atom("number")], atom("number")),
-      effect: footprintEffect(emptyFootprint, { ensures: [
-        { int: { slot: 0 } },
-        { linear: { fact: { le: { form: [[{ kind: "value", slot: 0, path: [] }, -1]], bound: 0 } } } },
-        { linear: { fact: { le: { form: [[{ kind: "value", slot: 0, path: [] }, 1]], bound: 0xffffffff } } } },
-        { linear: { fact: { le: { form: [[{ kind: "value", slot: 0, path: [] }, 1],
-          [{ kind: "value", slot: 2, path: [] }, -1]], bound: 0 } } } },
-        { linear: { fact: { le: { form: [[{ kind: "value", slot: 0, path: [] }, -1],
-          [{ kind: "value", slot: 2, path: [] }, 1]], bound: 0 } } } },
-      ] }) } }),
+      effect: footprintEffect(emptyFootprint, nativeBounds({
+        params: [["n", atom("number")]],
+        result: atom("number"),
+        ensures: ["safeInteger(result) && safeInteger(n) && 0 <= result && result <= 0xffffffff && result === n"],
+      })) } }),
     // An array filled before it escapes has the fill value at each index.
     // The effect language can state each of its value tags using a guarded
     // postcondition: when the actual has that tag, every cell has it.
     [arrayFilledName]: () => {
-      const guards: ReadonlyArray<readonly [GuardTag, GuardTag]> = [
-        ["null", "notNull"], ["undefined", "notUndefined"], ["true", "notTrue"], ["false", "notFalse"],
-      ];
-      const length: LinearTerm = { kind: "length", slot: 0, path: [] };
-      const size: LinearTerm = { kind: "value", slot: 2, path: [] };
-      const elements: IndexFact[] = guards.map(([tag, complement]) => ({
-        guarded: { slot: 3, path: [], tag: complement, body: {
-          every: { slot: 0, path: [], start: { base: null, offset: 0 }, stop: { base: length, offset: 0 }, body: [
-            { guarded: { target: { self: { path: [] } }, tag, body: { le: { form: [], bound: -1 } } } },
-          ] },
-        } },
-      }));
+      const result: TypeTerm = { k: "array", presence: "dense", readonly: false, element: binder, span };
       return {
         typeParams: [{ name: "T", bound: null, resolution: null }],
-        type: { ...fn([atom("number"), binder], { k: "array", presence: "dense", readonly: false, element: binder, span }),
-          effect: footprintEffect(emptyFootprint, { fresh: true, freshRegion: true, preservesPublic: true, ensures: [
-            { linear: { fact: { le: { form: [[length, 1], [size, -1]], bound: 0 } } } },
-            { linear: { fact: { le: { form: [[length, -1], [size, 1]], bound: 0 } } } },
-            ...elements,
-          ] }) },
+        type: { ...fn([atom("number"), binder], result),
+          effect: footprintEffect(emptyFootprint, {
+            fresh: true, freshRegion: true, preservesPublic: true,
+            ...nativeBounds({
+              params: [["size", atom("number")], ["value", binder]],
+              result,
+              ensures: [
+                "safeInteger(size) && result.length === size",
+                ...["null", "undefined", "true", "false"].map(
+                  tag => `value !== ${tag} || forall i in result: result[i] === ${tag}`),
+              ],
+            }),
+          }) },
       };
     },
     [urlHrefName]: () => ({ typeParams: [],
@@ -827,25 +820,31 @@ export function intrinsics(promise: (argument: TypeTerm) => TypeTerm, needed: Re
     // surface"); that the element is a number of the format follows from
     // the view spine's canonical contract (`HeapOk.view_cell_stored`).
     [byteAtName]: () => {
-      const value = (slot: number): LinearTerm => ({ kind: "value", slot, path: [] });
-      const le = (form: [LinearTerm, number][], bound: number): IndexFact => ({ linear: { fact: { le: { form, bound } } } });
-      const bounded = (view: TypeTerm, stored: IndexFact[]): TypeTerm => ({ ...fn([view, atom("number")], atom("number")),
-        effect: footprintEffect(emptyFootprint, { noPrivLeak: true, pre: [{ int: { slot: 2 } }, le([[value(2), -1]], 0),
-          le([[value(2), 1], [{ kind: "view", slot: 1, path: [] }, -1]], -1)],
-        ensures: [...stored, { element: { value: 0, array: 2, index: { terms: [[value(3), 1]], offset: 0 } } }] }) });
+      const bounded = (view: TypeTerm, range: readonly [number, number] | null): TypeTerm => {
+        const bounds = nativeBounds({
+          params: [["view", view], ["index", atom("number")]],
+          result: atom("number"),
+          requires: ["safeInteger(index) && 0 <= index && index < view.length"],
+          ensures: range === null ? [] : [`safeInteger(result) && ${range[0]} <= result && result <= ${range[1]}`],
+        });
+        return { ...fn([view, atom("number")], atom("number")),
+          effect: footprintEffect(emptyFootprint, {
+            noPrivLeak: true,
+            pre: bounds.pre,
+            ensures: [...bounds.ensures, { element: { value: 0, array: 2, index: { terms: [[{ kind: "value", slot: 3, path: [] }, 1]], offset: 0 } } }],
+          }) };
+      };
       // By ECMA-262 TypedArrayGetElement, a read that returns a value other than
       // `undefined` read a valid integer index `0 <= k < view(b)` (a safe integer).
-      const whenDefined = (body: IndexFact): IndexFact => ({ guarded: { slot: 0, path: [], tag: "undefined", body } });
       return { typeParams: [], type: { k: "intersection", span, parts: [
         { ...fn([views, atom("number")], either(atom("number"), atom("undefined"))),
-          effect: footprintEffect(emptyFootprint, { noPrivLeak: true, ensures: [
-            whenDefined({ int: { slot: 3 } }),
-            whenDefined(le([[value(3), -1]], 0)),
-            whenDefined(le([[value(3), 1], [{ kind: "view", slot: 2, path: [] }, -1]], -1)),
-          ] }) },
-        ...viewKinds.flatMap(({ type, range }): TypeTerm[] => range === null ? [] :
-          [bounded(type, [{ int: { slot: 0 } }, le([[value(0), -1]], -range[0]), le([[value(0), 1]], range[1])])]),
-        bounded(views, []),
+          effect: footprintEffect(emptyFootprint, { noPrivLeak: true, ...nativeBounds({
+            params: [["view", views], ["index", atom("number")]],
+            result: either(atom("number"), atom("undefined")),
+            ensures: ["result === undefined || (safeInteger(index) && 0 <= index && index < view.length)"],
+          }) }) },
+        ...viewKinds.flatMap(({ type, range }): TypeTerm[] => range === null ? [] : [bounded(type, range)]),
+        bounded(views, null),
       ] } };
     },
     // `%TypedArray%.prototype`'s `length` getter, the view's length, 0 where
@@ -853,16 +852,13 @@ export function intrinsics(promise: (argument: TypeTerm) => TypeTerm, needed: Re
     // nothing and throws nothing. Every view's buffer being of fixed size and
     // never detached (DESIGN.md, "Trust surface"), the length is the view's
     // typed-array length (the note *Tolerant frames*, View-Length), which it
-    // states of its result: a safe integer equal to `view(b)`, at the
-    // return's positions (0 the result, 2 the view, the call's first actual).
+    // states of its result: a safe integer equal to `view(b)`.
     [byteLengthName]: () => ({ typeParams: [], type: { ...fn([views], atom("number")),
-      effect: footprintEffect(emptyFootprint, { noPrivLeak: true, ensures: [
-        { int: { slot: 0 } },
-        { linear: { fact: { le: { form: [[{ kind: "value", slot: 0, path: [] }, 1],
-          [{ kind: "view", slot: 2, path: [] }, -1]], bound: 0 } } } },
-        { linear: { fact: { le: { form: [[{ kind: "value", slot: 0, path: [] }, -1],
-          [{ kind: "view", slot: 2, path: [] }, 1]], bound: 0 } } } },
-      ] }) } }),
+      effect: footprintEffect(emptyFootprint, { noPrivLeak: true, ...nativeBounds({
+        params: [["view", views]],
+        result: atom("number"),
+        ensures: ["safeInteger(result) && result === view.length"],
+      }) }) } }),
     // A view of bytes's [[Set]] at a number, ToPropertyKey's canonical
     // numeric string, of a number (ECMA-262, "TypedArray Objects",
     // TypedArraySetElement; the note *Tolerant frames*, View-Write): ToNumber
@@ -890,48 +886,34 @@ export function intrinsics(promise: (argument: TypeTerm) => TypeTerm, needed: Re
     // `Float64Array`): the effect states the write's rule for every number
     // (`CallEffects.ExactWrite`), and the precondition the range the pass
     // reads it at, where the conversion keeps the value's integer, +0 of −0
-    // for an integer type (`elementWrite` of the element type, at the call's
-    // positions: 1 the view, 2 the index, 3 the value).
+    // for an integer type (`exactWritePre` matches Lean's `ElementKind.preFacts`).
     [byteSetName]: () => {
-      const value = (slot: number): LinearTerm => ({ kind: "value", slot, path: [] });
-      const le = (form: [LinearTerm, number][], bound: number): IndexFact => ({ linear: { fact: { le: { form, bound } } } });
-      const index: IndexFact[] = [{ int: { slot: 2 } }, le([[value(2), -1]], 0),
-        le([[value(2), 1], [{ kind: "view", slot: 1, path: [] }, -1]], -1), { int: { slot: 3 } }];
       const byteWriteFrame = viewBufferWriteFrame(1);
       return { typeParams: [], type: { k: "intersection", span, parts: [
         { ...fn([views, atom("number"), atom("number")], atom("number")),
           effect: frameEffect(byteWriteFrame, { elementWrite: "assign", preservesPublic: true, preservesPublicHeap: true, noPrivLeak: true }) },
-        ...viewKinds.map(({ type, range, write }): TypeTerm => ({ ...fn([type, atom("number"), atom("number")], atom("number")),
-          effect: frameEffect(byteWriteFrame, { elementWrite: write, preservesPublic: true, preservesPublicHeap: true, noPrivLeak: true, pre: [...index,
-            ...(range === null ? [] : [le([[value(3), -1]], -range[0]), le([[value(3), 1]], range[1])])] }) })),
+        ...viewKinds.map(({ type, write }): TypeTerm => ({ ...fn([type, atom("number"), atom("number")], atom("number")),
+          effect: frameEffect(byteWriteFrame, { elementWrite: write, preservesPublic: true, preservesPublicHeap: true, noPrivLeak: true, pre: exactWritePre(write) }) })),
       ] } };
     },
     // `%TypedArray%.prototype.subarray(begin, end)` (ECMA-262): allocates a
     // view of the same kind over the same underlying `ArrayBuffer` within the
     // empty footprint. Unconditionally accepts optional numbers (clamping as
     // ECMA-262 specifies). When both bounds are safe integers with
-    // `0 <= begin <= end <= view(b)` (call positions: 1 the view, 2 `begin`,
-    // 3 `end`), neither clamps and the returned view has length `end - begin`
-    // (return positions: 0 the result, 2 the view, 3 `begin`, 4 `end`). No
-    // buffer disjointness is stated: the result shares `b`'s buffer.
+    // `0 <= begin <= end <= view.length`, neither clamps and the returned view
+    // has length `end - begin`. No buffer disjointness is stated: the result
+    // shares `view`'s buffer.
     [byteSubarrayName]: () => {
       const optionalNumber = either(atom("number"), atom("undefined"));
-      const value = (slot: number): LinearTerm => ({ kind: "value", slot, path: [] });
-      const le = (form: [LinearTerm, number][], bound: number): IndexFact => ({ linear: { fact: { le: { form, bound } } } });
       const boundedEffect = footprintEffect(emptyFootprint, {
         preservesPublic: true,
         preservesPublicHeap: true,
-        pre: [
-          { int: { slot: 2 } },
-          { int: { slot: 3 } },
-          le([[value(2), -1]], 0),
-          le([[value(2), 1], [value(3), -1]], 0),
-          le([[value(3), 1], [{ kind: "view", slot: 1, path: [] }, -1]], 0),
-        ],
-        ensures: [
-          le([[{ kind: "view", slot: 0, path: [] }, 1], [value(4), -1], [value(3), 1]], 0),
-          le([[{ kind: "view", slot: 0, path: [] }, -1], [value(4), 1], [value(3), -1]], 0),
-        ],
+        ...nativeBounds({
+          params: [["view", views], ["begin", atom("number")], ["end", atom("number")]],
+          result: views,
+          requires: ["safeInteger(begin) && safeInteger(end) && 0 <= begin && begin <= end && end <= view.length"],
+          ensures: ["result.length === end - begin"],
+        }),
       });
       const subarrayEmptyEffect = footprintEffect(emptyFootprint, { preservesPublic: true, preservesPublicHeap: true });
       const allViews: TypeTerm[] = [buffer, ...viewKinds.map(v => v.type), views];
