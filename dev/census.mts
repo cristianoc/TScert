@@ -509,6 +509,8 @@ export function prepare(out: string, directory: string, sourceRoot: string = rep
   };
   copy(join(sourceRoot, "tools"), join(out, "tools"),
     (n) => n.endsWith(".mts") || n.endsWith(".d.ts") || n === "tsconfig.json");
+  if (existsSync(join(sourceRoot, "tools", "contracts")))
+    copy(join(sourceRoot, "tools", "contracts"), join(out, "tools", "contracts"), (n) => n.endsWith(".d.ts"));
   const installation = join(out, "tools", "node_modules");
   const verifierInstallation = join(repository, "tools", "node_modules");
   if (!existsSync(installation)) {

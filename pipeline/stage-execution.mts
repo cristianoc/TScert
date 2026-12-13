@@ -121,15 +121,16 @@ export const inProcessOnly: readonly string[] = [
   "pipeline/parse-stage.mts", "pipeline/in-process-execution.mts",
 ];
 
-/** The digests, by sorted repository path, of the executable modules directly in
- * `directories` of `root` but `excluded`; or why they are not read. */
+/** The digests, by sorted repository path, of the executable modules (and
+ * declarative `.d.ts` contract files) directly in `directories` of `root` but
+ * `excluded`; or why they are not read. */
 export function directoryIdentity(directories: readonly string[], excluded: readonly string[], root: string = repository):
     { identity: Canonical } | { unidentified: string } {
   try {
     const extension = installed ? ".mjs" : ".mts";
     const skip = new Set(excluded.map((path) => installed ? path.replace(/\.mts$/, ".mjs") : path));
     const files = directories.flatMap((d) => readdirSync(join(root, d), { withFileTypes: true })
-      .filter((e) => e.name.endsWith(extension)).map((e) => {
+      .filter((e) => e.name.endsWith(extension) || (d === "tools/contracts" && e.name.endsWith(".d.ts"))).map((e) => {
         const path = `${d}/${e.name}`;
         if (!e.isFile()) throw Error(`${path} is no file`);
         return path;
@@ -159,8 +160,10 @@ function captureIdentity(directories: readonly string[], excluded: readonly stri
 export const processCode: LoadedCode | { unidentified: string } =
   captureIdentity(["pipeline"], [...unkeyed, ...inProcessOnly]);
 /** An in-process stage's code: the executable modules directly in `pipeline/` and
- * `tools/` but the unkeyed ones. */
-export const inProcessCode: LoadedCode | { unidentified: string } = captureIdentity(["pipeline", "tools"], unkeyed);
+ * `tools/` (plus declarative `.d.ts` contracts in `tools/contracts/`) but the
+ * unkeyed ones. */
+export const inProcessCode: LoadedCode | { unidentified: string } =
+  captureIdentity(["pipeline", "tools", "tools/contracts"], unkeyed);
 /** Why a captured code identity gives no key now, or null. */
 export const codeFailure = (code: LoadedCode | { unidentified: string }): string | null =>
   "unidentified" in code ? code.unidentified : code.changed() ? "loaded node-side modules differ from disk" : null;

@@ -1,0 +1,463 @@
+// Enforced Node-test coverage for every native bound contract across the
+// entire front end (`primitiveSpec`, `arraySpec`, `interfaceSpec`,
+// `globalsSpec`, `modulesSpec`, and `intrinsics`), plus unit and refusal tests
+// for the declarative `.d.ts` foreign contract loader (`tools/foreign-contracts.mts`).
+//
+// Mirrors `tests/builtin-trust.mts`: every native contract carrying any
+// `IndexFact` (`pre` or normal-return `fact after 0` postcondition) MUST have
+// a live Node check exercising every bounded signature, or an explicit
+// `notInNode` exemption. Adding a new bound contract without a Node test
+// fails this suite automatically.
+import assert from "node:assert/strict";
+import { arraySpec, interfaceSpec, primitiveSpec } from "../tools/array-prototype.mts";
+import { globalsSpec } from "../tools/library-globals.mts";
+import { modulesSpec } from "../tools/library-modules.mts";
+import {
+  arrayFilledName, arrayLengthName, byteAtName, byteLengthName, byteSetName,
+  byteSubarrayName, elementAtName, intrinsicTrust, intrinsics,
+} from "../tools/intrinsics.mts";
+import { parseForeignContracts } from "../tools/foreign-contracts.mts";
+import { nativeBounds } from "../tools/named-record.mts";
+import { signatureEffects } from "../tools/builtin-trust.mts";
+import type { CallEffect, GuardTag, IndexFact, TypeTerm } from "../tools/declaration-types.mts";
+
+function must<T>(value: T | null | undefined, message: string): T {
+  assert.ok(value !== null && value !== undefined, message);
+  return value;
+}
+
+function matchesTag(value: unknown, tag: GuardTag): boolean {
+  if (tag === "null") return value === null;
+  if (tag === "undefined") return value === undefined;
+  if (tag === "true") return value === true;
+  if (tag === "false") return value === false;
+  if (tag === "notNull") return value !== null;
+  if (tag === "notUndefined") return value !== undefined;
+  if (tag === "notTrue") return value !== true;
+  return value !== false;
+}
+
+type AnyTypedView = Uint8Array | Uint16Array | Int32Array | Float64Array;
+
+function isTypedView(value: unknown): value is AnyTypedView {
+  return value instanceof Uint8Array || value instanceof Uint16Array ||
+    value instanceof Int32Array || value instanceof Float64Array;
+}
+
+function readTerm(kind: string, value: unknown): number {
+  if (kind === "strLength") {
+    assert.ok(typeof value === "string");
+    return value.length;
+  }
+  if (kind === "length") {
+    assert.ok(Array.isArray(value));
+    return value.length;
+  }
+  if (kind === "view") {
+    assert.ok(isTypedView(value), "expected a typed array view");
+    return value.length;
+  }
+  assert.equal(kind, "value");
+  assert.ok(typeof value === "number" && Number.isSafeInteger(value));
+  return value;
+}
+
+// Evaluate emitted facts independently of annotation elaboration.
+// Fail on an unexpected fact shape so a change cannot silently drop an obligation.
+function holds(f: IndexFact, slots: readonly unknown[]): boolean {
+  if (f.int) return Number.isSafeInteger(slots[f.int.slot]);
+  if (f.pastSafe) return slots[f.pastSafe.slot] === 2 ** 53;
+  if (f.either) return holds(f.either.left, slots) || holds(f.either.right, slots);
+  if (f.bound) {
+    const arr = slots[f.bound.array];
+    const idx = slots[f.bound.index];
+    if (!Array.isArray(arr) || typeof idx !== "number" || !Number.isSafeInteger(idx) || idx < 0) return false;
+    return f.bound.strict ? idx < arr.length : idx <= arr.length;
+  }
+  if (f.guarded) {
+    assert.equal(f.guarded.path.length, 0);
+    if (matchesTag(slots[f.guarded.slot], f.guarded.tag)) return true;
+    return holds(f.guarded.body, slots);
+  }
+  if (f.linear) {
+    const comparison = must(f.linear.fact.le, "expected an integer upper bound");
+    let sum = 0n;
+    for (const [term, coefficient] of comparison.form) {
+      assert.equal(term.path.length, 0);
+      assert.equal(term.atEntry, undefined);
+      assert.equal(typeof term.kind, "string");
+      sum += BigInt(coefficient) * BigInt(readTerm(String(term.kind), slots[term.slot]));
+    }
+    return sum <= BigInt(comparison.bound);
+  }
+  if (f.every) {
+    assert.equal(f.every.path.length, 0);
+    const seq = slots[f.every.slot];
+    assert.ok(Array.isArray(seq) || isTypedView(seq));
+    const bound = (b: typeof f.every.start): number => {
+      if (b.base === null) return b.offset;
+      assert.equal(b.base.path.length, 0);
+      assert.equal(typeof b.base.kind, "string");
+      return readTerm(String(b.base.kind), slots[b.base.slot]) + b.offset;
+    };
+    const start = bound(f.every.start);
+    const stop = bound(f.every.stop);
+    for (let i = start; i < stop; i++) {
+      const elem: unknown = seq[i];
+      for (const bf of f.every.body) {
+        const g = must(bf.guarded, "expected guarded element tag fact");
+        assert.ok(g.target.self && g.target.self.path.length === 0);
+        assert.ok(g.body.le && g.body.le.form.length === 0 && BigInt(g.body.le.bound) < 0n);
+        if (!matchesTag(elem, g.tag)) return false;
+      }
+    }
+    return true;
+  }
+  if (f.element) {
+    const seq = slots[f.element.array];
+    const indexTerms = f.element.index.terms;
+    assert.equal(indexTerms.length, 1);
+    const first = must(indexTerms[0], "element index term");
+    assert.equal(first[1], 1);
+    assert.equal(typeof first[0].kind, "string");
+    const idx = readTerm(String(first[0].kind), slots[first[0].slot]) + Number(f.element.index.offset);
+    const expected: unknown = Array.isArray(seq) ? seq[idx]
+      : isTypedView(seq) ? seq[idx] : assert.fail("expected array or typed array");
+    return Object.is(slots[f.element.value], expected);
+  }
+  assert.fail(`unexpected fact shape: ${JSON.stringify(f)}`);
+}
+
+function afterFacts(effect: CallEffect): IndexFact[] {
+  const out: IndexFact[] = [];
+  for (const formula of effect.exits.normal.ensures) {
+    if (typeof formula !== "object" || formula.operation === undefined) continue;
+    const post = formula.operation.post.fact;
+    if (post === undefined) continue;
+    if (post.phase === "after") {
+      assert.equal(post.lift, 0);
+      out.push(post.fact);
+    }
+  }
+  return out;
+}
+
+function hasIndexFacts(effect: CallEffect): boolean {
+  return effect.pre.length > 0 || afterFacts(effect).length > 0;
+}
+
+function checkEffects<T extends readonly unknown[]>(
+    name: string,
+    effects: readonly CallEffect[],
+    samples: Iterable<T>,
+    invoke: (inputs: T) => unknown,
+    options?: { hasReceiver?: boolean; allowThrow?: boolean; requireAllCovered?: boolean }): void {
+  const hasReceiver = options?.hasReceiver ?? true;
+  const allowThrow = options?.allowThrow ?? false;
+  const requireAllCovered = options?.requireAllCovered ?? true;
+  const exercised = new Set<CallEffect>();
+  for (const inputs of samples) {
+    let result: unknown;
+    try {
+      result = invoke(inputs);
+    } catch (e) {
+      if (allowThrow) continue;
+      throw e;
+    }
+    const callSlots: unknown[] = hasReceiver ? [...inputs] : [undefined, ...inputs];
+    let covered = false;
+    for (const effect of effects) {
+      if (!effect.pre.every(f => holds(f, callSlots))) continue;
+      covered = true;
+      exercised.add(effect);
+      for (const fact of afterFacts(effect)) {
+        assert.ok(holds(fact, [result, ...callSlots]),
+          `${name} on ${JSON.stringify(inputs)} returned ${JSON.stringify(result)}`);
+      }
+    }
+    if (requireAllCovered) assert.ok(covered, name);
+  }
+  assert.equal(exercised.size, effects.length, `${name}: exercised ${exercised.size}/${effects.length} signatures`);
+}
+
+// ---------------------------------------------------------------------------
+// 1. Collect EVERY native contract carrying IndexFacts across all registries
+// ---------------------------------------------------------------------------
+
+const discovered = new Map<string, CallEffect[]>();
+function recordBounded(name: string, effects: readonly (CallEffect | undefined)[]): void {
+  const bounded = effects.filter((e): e is CallEffect => e !== undefined && hasIndexFacts(e));
+  if (bounded.length === 0) return;
+  const existing = discovered.get(name) ?? [];
+  for (const eff of bounded) {
+    if (!existing.includes(eff)) existing.push(eff);
+  }
+  discovered.set(name, existing);
+}
+
+for (const [kind, entries] of Object.entries(primitiveSpec)) {
+  const label = kind === "string" ? "String" : kind === "number" ? "Number" : kind === "bigint" ? "BigInt" : "Boolean";
+  for (const entry of entries) {
+    const effects = entry.stated ? entry.stated.map(s => s.effect ?? entry.effect) : [entry.effect];
+    recordBounded(`${label}.prototype.${entry.name}`, effects);
+  }
+}
+for (const entry of arraySpec) {
+  const effects = entry.stated ? entry.stated.map(s => s.effect ?? entry.effect) : [entry.effect];
+  recordBounded(`Array.prototype.${entry.name}`, effects);
+}
+for (const [iface, entries] of interfaceSpec.entries()) {
+  for (const entry of entries) {
+    const effects = entry.stated ? entry.stated.map(s => s.effect ?? entry.effect) : [entry.effect];
+    recordBounded(`${iface}.prototype.${entry.name}`, effects);
+  }
+}
+const dummyRef = (): TypeTerm => ({ k: "atom", name: "unknown", span: [0, 0] });
+for (const entry of globalsSpec) {
+  const name = entry.member === undefined ? entry.global : `${entry.global}.${entry.member}`;
+  const forms = entry.forms === undefined ? undefined
+    : Array.isArray(entry.forms) ? entry.forms : entry.forms(dummyRef, dummyRef);
+  const effects = forms ? forms.map(f => f.effect ?? entry.effect) : [entry.effect];
+  recordBounded(name, effects);
+}
+for (const entry of modulesSpec) {
+  const name = `${entry.module}.${entry.member ?? entry.name}`;
+  recordBounded(name, [entry.effect]);
+}
+const dummyPromise = (arg: TypeTerm): TypeTerm => arg;
+const dummyView = (): TypeTerm => ({ k: "atom", name: "unknown", span: [0, 0] });
+for (const def of intrinsics(dummyPromise, new Set(intrinsicTrust.keys()), dummyView)) {
+  recordBounded(def.name, signatureEffects(def.type));
+}
+
+// ---------------------------------------------------------------------------
+// 2. Live Node checks for every discovered bound contract
+// ---------------------------------------------------------------------------
+
+const pieces = ["", "a", " ", "\n", "\u00a0", "\ufeff", "🌿", "\ud800", "\udc00"];
+const strings = pieces.flatMap(a => pieces.map(b => a + b));
+const indices = [-Infinity, -1, 0, 1, 1.5, 2, 3, 4, Infinity, NaN];
+const arrays: number[][] = [[], [1], [1, 2], [1, 2, 1]];
+const typedViews: AnyTypedView[] = [
+  new Uint8Array([0, 255]),
+  new Uint16Array([0, 65535]),
+  new Int32Array([-2147483648, 0, 2147483647]),
+  new Float64Array([-1.5, 0, NaN]),
+];
+
+const searches: [string, string, number | undefined][] = [];
+for (const s of strings)
+  for (const needle of pieces)
+    for (const pos of [undefined, -Infinity, -1, 0, 1.5, s.length, Infinity, NaN])
+      searches.push([s, needle, pos]);
+const charReads: [string, number][] = [];
+for (const s of strings) for (const i of indices) charReads.push([s, i]);
+const slices: [string, number, number][] = [];
+for (const s of pieces)
+  for (const start of [-1, 0, 1, 1.5, s.length, s.length + 1, NaN])
+    for (const end of [-1, 0, 1, 1.5, s.length, s.length + 1, NaN])
+      slices.push([s, start, end]);
+
+function checkTypedCtor(name: string, ctor: new (len: number) => AnyTypedView, effects: readonly CallEffect[]): void {
+  // Exercise normal safe-integer lengths and 2^53 (which satisfies `pastSafe` and throws RangeError).
+  checkEffects(name, effects, [[-1], [0], [1], [3], [1.5], [2 ** 53], [NaN]],
+    ([n]) => new ctor(n), { hasReceiver: false, allowThrow: true, requireAllCovered: false });
+}
+
+const boundChecks: Readonly<Record<string, (effects: readonly CallEffect[]) => void>> = {
+  "String.prototype.charCodeAt": effects =>
+    checkEffects("String.prototype.charCodeAt", effects, charReads, ([s, i]) => s.charCodeAt(i), { requireAllCovered: false }),
+  "String.prototype.indexOf": effects =>
+    checkEffects("String.prototype.indexOf", effects, searches, ([s, needle, pos]) => s.indexOf(needle, pos)),
+  "String.prototype.lastIndexOf": effects =>
+    checkEffects("String.prototype.lastIndexOf", effects, searches, ([s, needle, pos]) => s.lastIndexOf(needle, pos)),
+  "String.prototype.slice": effects =>
+    checkEffects("String.prototype.slice", effects, slices, ([s, start, end]) => s.slice(start, end), { requireAllCovered: false }),
+  "String.prototype.codePointAt": effects =>
+    checkEffects("String.prototype.codePointAt", effects, charReads, ([s, i]) => s.codePointAt(i), { requireAllCovered: false }),
+  "String.prototype.trim": effects =>
+    checkEffects("String.prototype.trim", effects, strings.map((s): [string] => [s]), ([s]) => s.trim()),
+  "String.prototype.trimStart": effects =>
+    checkEffects("String.prototype.trimStart", effects, strings.map((s): [string] => [s]), ([s]) => s.trimStart()),
+  "String.prototype.trimEnd": effects =>
+    checkEffects("String.prototype.trimEnd", effects, strings.map((s): [string] => [s]), ([s]) => s.trimEnd()),
+  "Array.prototype.indexOf": effects => {
+    const samples: [number[], number, number | undefined][] = [];
+    for (const a of arrays) for (const x of [0, 1, 2]) for (const from of [undefined, -2, 0, 1, 5]) samples.push([a, x, from]);
+    checkEffects("Array.prototype.indexOf", effects, samples, ([a, x, from]) => a.indexOf(x, from));
+  },
+  "Array.prototype.slice": effects =>
+    checkEffects("Array.prototype.slice", effects, arrays.map((a): [number[]] => [a]), ([a]) => a.slice()),
+  "Array.prototype.map": effects => {
+    const keepEffects = effects.filter(e => afterFacts(e).length === 2);
+    const growEffects = effects.filter(e => afterFacts(e).length === 1);
+    assert.equal(keepEffects.length + growEffects.length, effects.length);
+    checkEffects("Array.prototype.map(keep)", keepEffects, arrays.map((a): [number[]] => [a]), ([a]) => a.map(x => x + 1));
+    checkEffects("Array.prototype.map(grow)", growEffects, arrays.map((a): [number[]] => [[...a]]), ([a]) => a.map(x => { a.push(x); return x; }));
+  },
+  "Number.isSafeInteger": effects => {
+    const values: unknown[] = [-Infinity, -9007199254740992, -9007199254740991, -1, -0, 0, 1, 1.5, 9007199254740991, 9007199254740992, Infinity, NaN, "1", null, undefined, true, false, {}];
+    checkEffects("Number.isSafeInteger", effects, values.map((v): [unknown] => [v]),
+      ([v]) => Number.isSafeInteger(v), { hasReceiver: false });
+  },
+  "Uint8Array": effects => checkTypedCtor("Uint8Array", Uint8Array, effects),
+  "Uint16Array": effects => checkTypedCtor("Uint16Array", Uint16Array, effects),
+  "Int32Array": effects => checkTypedCtor("Int32Array", Int32Array, effects),
+  "Float64Array": effects => checkTypedCtor("Float64Array", Float64Array, effects),
+  [arrayLengthName]: effects =>
+    checkEffects(arrayLengthName, effects,
+      [[-1], [0], [1], [1.5], [7], [0xffffffff], [0x100000000], [NaN]],
+      ([n]) => new Array(n).length, { hasReceiver: false, allowThrow: true }),
+  [arrayFilledName]: effects => {
+    const fillSamples: [number, unknown][] = [];
+    for (const n of [0, 1, 3]) for (const v of [null, undefined, true, false, 0, "a"]) fillSamples.push([n, v]);
+    checkEffects(arrayFilledName, effects, fillSamples, ([n, v]) => new Array(n).fill(v), { hasReceiver: false });
+  },
+  [byteLengthName]: effects =>
+    checkEffects(byteLengthName, effects, typedViews.map((v): [AnyTypedView] => [v]), ([v]) => v.length, { hasReceiver: false }),
+  [byteAtName]: effects => {
+    const unbounded = must(effects[0], "%ByteAt% unbounded");
+    const samples: [AnyTypedView, number][] = [];
+    for (const v of typedViews) for (const i of [-1, 0, 1, 1.5, v.length, NaN]) samples.push([v, i]);
+    checkEffects(`${byteAtName}(unbounded)`, [unbounded], samples, ([v, i]) => v[i], { hasReceiver: false });
+    const bounded = effects.slice(1);
+    assert.equal(bounded.length, 4);
+    for (let k = 0; k < typedViews.length; k++) {
+      const view = must(typedViews[k], "view");
+      const eff = must(bounded[k], "bounded byteAt effect");
+      checkEffects(`${byteAtName}(view#${k})`, [eff],
+        [-1, 0, 1, view.length, NaN].map((i): [AnyTypedView, number] => [view, i]),
+        ([v, i]) => v[i], { hasReceiver: false, requireAllCovered: false });
+    }
+  },
+  [byteSetName]: effects => {
+    assert.equal(effects.length, 4);
+    const writes: [AnyTypedView, number[]][] = [
+      [new Uint8Array(2), [-1, 0, 255, 256]],
+      [new Uint16Array(2), [-1, 0, 65535, 65536]],
+      [new Int32Array(2), [-2147483649, -2147483648, 0, 2147483647, 2147483648]],
+      [new Float64Array(2), [-1, 0, 42]],
+    ];
+    for (let k = 0; k < writes.length; k++) {
+      const [view, vals] = must(writes[k], "write view");
+      const eff = must(effects[k], "byteSet effect");
+      const samples: [AnyTypedView, number, number][] = [];
+      for (const i of [-1, 0, 1, view.length]) for (const val of vals) samples.push([view, i, val]);
+      checkEffects(`${byteSetName}(view#${k})`, [eff], samples,
+        ([v, i, val]) => {
+          v[i] = val;
+          if (eff.pre.every(f => holds(f, [undefined, v, i, val]))) assert.equal(v[i], val);
+          return val;
+        },
+        { hasReceiver: false, requireAllCovered: false });
+    }
+  },
+  [byteSubarrayName]: effects => {
+    const samples: [AnyTypedView, number, number][] = [];
+    for (const v of typedViews)
+      for (const begin of [-1, 0, 1, v.length])
+        for (const end of [-1, 0, 1, v.length, v.length + 1])
+          samples.push([v, begin, end]);
+    checkEffects(byteSubarrayName, effects, samples,
+      ([v, begin, end]) => v.subarray(begin, end), { hasReceiver: false, requireAllCovered: false });
+  },
+  [elementAtName]: effects => {
+    const samples: [number[], number][] = [];
+    for (const a of arrays) for (const i of [-1, 0, 1, 1.5, a.length, NaN]) samples.push([a, i]);
+    checkEffects(elementAtName, effects, samples, ([a, i]) => a[i], { hasReceiver: false, requireAllCovered: false });
+  },
+};
+
+/** Bound contracts that Node does not provide (e.g. browser-only DOM APIs),
+ * each with the specification section showing why it cannot run under Node. */
+const notInNode: Readonly<Record<string, string>> = {};
+
+// Completeness enforcement: every discovered bound contract MUST be checked
+// under Node (or explicitly exempted in `notInNode`), and no stale checks exist.
+for (const [name, effects] of discovered.entries()) {
+  const check = boundChecks[name];
+  if (check === undefined) {
+    assert.ok(notInNode[name] !== undefined && notInNode[name].trim().length > 0,
+      `native bound contract ${name} has no Node check in tests/native-contracts.mts (and no notInNode exemption)`);
+    continue;
+  }
+  check(effects);
+}
+for (const name of Object.keys(boundChecks)) {
+  assert.ok(discovered.has(name), `stale Node bound check in tests/native-contracts.mts: ${name} has no bound contract`);
+}
+for (const name of Object.keys(notInNode)) {
+  assert.ok(discovered.has(name), `stale notInNode exemption in tests/native-contracts.mts: ${name} has no bound contract`);
+}
+
+// ---------------------------------------------------------------------------
+// 3. Declarative `.d.ts` foreign contract loader tests & load-time refusals
+// ---------------------------------------------------------------------------
+
+{
+  // Positive: interface, namespace, and module declarations with Effects, Fresh,
+  // Dense, SafeInt, @requires, @ensures, @onThrow, and local type aliases.
+  const loaded = parseForeignContracts(`
+    export {};
+    type TagList = string | Dense<readonly string[]>;
+    interface String {
+      /**
+       * @spec ECMA-262 sec-string.prototype.slice
+       * @reviewed slice(start?: number, end?: number): string;
+       * @requires safeInteger(start) && safeInteger(end) && 0 <= start && start <= end && end <= this.length
+       * @ensures result.length === end - start
+       */
+      slice(start: number, end: number): Effects<{}, string>;
+      slice(start?: number, end?: number): string;
+    }
+    declare namespace Math {
+      /**
+       * @spec ECMA-262 sec-math.abs
+       * @reviewed abs(x: number): number;
+       * @requires safeInteger(x) && 0 <= x
+       * @ensures safeInteger(result) && result === x
+       */
+      function abs(x: number): Effects<{}, number>;
+    }
+    declare module "node:path" {
+      /**
+       * @spec Node.js path.basename
+       * @onThrow footprint
+       * @reviewed export function basename(path: string, suffix?: string): string;
+       * @ensures result.length <= path.length
+       */
+      export function basename(path: string, suffix?: string): Effects<{ onThrow: true }, string>;
+    }
+  `, "fixture.d.ts");
+  assert.equal(loaded.interfaces.get("String")?.length, 1);
+  assert.equal(loaded.globals.length, 1);
+  assert.equal(loaded.modules.length, 1);
+  const pathEntry = must(loaded.modules[0], "node:path module entry");
+  assert.equal(pathEntry.module, "path");
+  assert.equal(pathEntry.name, "basename");
+  assert.equal(pathEntry.trust.onThrow, "footprint");
+  assert.equal(afterFacts(must(pathEntry.effect, "basename effect")).length, 1);
+
+  // Refusals: missing @spec, typo tag, @onThrow mismatch, bad clause, duplicate binding.
+  assert.throws(() => parseForeignContracts(`interface String { toString(): string; }`, "bad.d.ts"),
+    /states no spec/);
+  assert.throws(() => parseForeignContracts(`interface String { /** @spec s\n * @ensure result.length <= this.length */ trim(): Effects<{}, string>; }`, "bad.d.ts"),
+    /unknown foreign-contract tag @ensure/);
+  assert.throws(() => parseForeignContracts(`interface String { /** @spec s\n * @onThrow footprint */ trim(): Effects<{}, string>; }`, "bad.d.ts"),
+    /states onThrow footprint, its effects top/);
+  assert.throws(() => parseForeignContracts(`interface String { /** @spec s */ trim(): Effects<{ onThrow: true }, string>; }`, "bad.d.ts"),
+    /states onThrow top, its effects footprint/);
+  assert.throws(() => parseForeignContracts(`interface String { /** @spec s\n * @requires 0 < nope.length */ trim(): Effects<{}, string>; }`, "bad.d.ts"),
+    /no parameter/);
+  assert.throws(() => parseForeignContracts(`interface String { /** @spec s */ trim(): string; /** @spec s2 */ trim(): string; }`, "bad.d.ts"),
+    /first overload only/);
+
+  const num: TypeTerm = { k: "atom", name: "number", span: [0, 0] };
+  assert.throws(() => nativeBounds({ params: [["x", num]], requires: ["0 < missing.length"] }), /no parameter/);
+  assert.throws(() => nativeBounds({ params: [["x", num]], requires: ["0 < x.length"] }), /no record type/);
+  assert.throws(() => nativeBounds({ params: [["x", num], ["x", num]], requires: ["safeInteger(x)"] }), /duplicate/);
+  assert.throws(() => nativeBounds({ params: [["this", num]], requires: ["safeInteger(this)"] }), /duplicate/);
+  assert.throws(() => nativeBounds({ params: [["x", num]], ensures: ["safeInteger(result)"] }), /result type/);
+}
+
+process.stdout.write(`native contracts: ${discovered.size} bound contracts discovered, ${discovered.size - Object.keys(notInNode).length} checked under Node, ${Object.keys(notInNode).length} exempted; declarative .d.ts loader verified\n`);

@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fieldOf } from "../tools/thrown.mts";
@@ -48,6 +48,11 @@ try {
   chmodSync(join(artifact, "dev/tscert-cli.mjs"), 0o755);
   chmodSync(join(artifact, "pipeline/verify-source.mjs"), 0o755);
   copyFileSync(join(repo, "tools/resolvable.d.ts"), join(artifact, "tools/resolvable.d.ts"));
+  mkdirSync(join(artifact, "tools/contracts"), { recursive: true });
+  for (const name of readdirSync(join(repo, "tools/contracts"))) {
+    if (name.endsWith(".d.ts"))
+      copyFileSync(join(repo, "tools/contracts", name), join(artifact, "tools/contracts", name));
+  }
   copyFileSync(join(repo, "LICENSE"), join(artifact, "LICENSE"));
   copyFileSync(join(repo, "README.md"), join(artifact, "README.md"));
   copyFileSync(join(repo, "docs/AGENT-GUIDE.md"), join(artifact, "AGENT-GUIDE.md"));

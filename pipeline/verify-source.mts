@@ -1157,7 +1157,12 @@ class TypeTexts {
       result = around === "…" ? promised : `${promised} /* ${around} */`;
     } else result = this.effect(t.effect, promised ?? returned);
     const requires = this.precondition(t.effect);
-    if (requires !== null) result += ` /* requires ${requires} */`;
+    const ensures = this.postcondition(t.effect);
+    const clauses = [
+      ...(requires === null ? [] : [`requires ${requires}`]),
+      ...(ensures === null ? [] : [`ensures ${ensures}`]),
+    ];
+    if (clauses.length > 0) result += ` /* ${clauses.join("; ")} */`;
     return `(${[...receiver, ...params, ...rest].join(", ")})${arrow}${result}`;
   }
   /** A construct signature as a type, `new (…) => B`, with the static fields
@@ -1176,6 +1181,20 @@ class TypeTexts {
       ...(e.requires === null ? [] : [`every element of this is ${e.requires.join(" | ")}`]),
       ...e.pre.map((f) => indexFact(factOf(f), named) ?? "true"),
     ];
+    return facts.length === 0 ? null : facts.join(" && ");
+  }
+  /** A signature's normal-return fact postconditions (`fact after 0`) over
+   * `result` (slot 0) and the shifted entry positions (`this`, `p0`, …). */
+  postcondition(e: CallEffect): string | null {
+    const named = (slot: number): string => slot === 0 ? "result" : positionText(slot - 1);
+    const facts: string[] = [];
+    for (const formula of e.exits.normal.ensures) {
+      if (typeof formula !== "object" || formula.operation === undefined) continue;
+      const post = formula.operation.post.fact;
+      if (post === undefined || post.phase !== "after" || post.lift !== 0) continue;
+      const text = indexFact(factOf(post.fact), named);
+      if (text !== null) facts.push(text);
+    }
     return facts.length === 0 ? null : facts.join(" && ");
   }
   /** A result with its normal return's frame and freshness: the changes
