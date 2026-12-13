@@ -612,7 +612,7 @@ proceeds by induction on the index as for the dictionary arm.
 #### Operations and their obligations
 
 Each source form the fragment admits and each entry of the reviewed library
-library specs (`library-globals.mts`, `array-prototype.mts`) has one
+specs (`tools/contracts/*.d.ts`) has one
 classification: **transparent**, its model holding of a restricted value as
 of any value of its operand's type (a callback the operation calls keeps its
 own callable contract and effect); **obligated**, a step stuck on a host
@@ -632,7 +632,9 @@ model does not describe, and an `unknown` result does not stop its later
 refinement and reflection.
 
 The classifications are recorded in `host-operations.mts` and in each
-library-spec entry's required `host` field (`library-globals.mts`). The tables
+global contract entry's `@host` tag (`tools/contracts/globals.d.ts`,
+`tools/contracts/node-globals.d.ts`, defaulting to transparent when omitted
+and validated as a required `host` field on `GlobalEntry`). The tables
 of source forms are keyed by the parser's unions of expression, statement
 and pattern kinds, so a form added to the fragment is a type error there
 until it is classified; the table of intrinsics is keyed by name, and its

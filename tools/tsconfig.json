@@ -22,7 +22,6 @@
   "include": [
     "*.mts",
     "resolvable.d.ts",
-    "contracts/*.d.ts",
     "../tests/*.mts",
     "../pipeline/*.mts",
     "../dev/*.mts",

@@ -71,6 +71,57 @@ example alone does not establish that a simplification preserves project
 support. General mechanisms remain reusable; library-specific work follows
 the project's useful calls rather than hypothetical uses of every export.
 
+### Declarative foreign contracts
+
+All audited foreign-code contracts—primitive prototypes, `Array.prototype`,
+standard collection and `Function` prototypes, stated standard-library/Node/DOM
+types and host accessors, standard and Node globals, Node built-in modules, and
+static verifier intrinsics—are authored through one declarative mechanism:
+strictly typechecked `.d.ts` files under
+[`tools/contracts/`](../tools/contracts/README.md), loaded by
+[`tools/foreign-contracts.mts`](../tools/foreign-contracts.mts).
+
+- **Typechecking and stage identity.**
+  [`tools/contracts/tsconfig.json`](../tools/contracts/tsconfig.json)
+  (`skipLibCheck: false`, `types: []`) checks every `.d.ts` file against
+  [`tools/resolvable.d.ts`](../tools/resolvable.d.ts) and
+  [`tools/contracts/helpers.d.ts`](../tools/contracts/helpers.d.ts) in
+  `test-all.sh` and CI. Every `.d.ts` file in `tools/contracts/` is hashed into
+  `inProcessCode` (`pipeline/stage-execution.mts`), so any edit invalidates
+  cached parse stages.
+- **Signatures, effects, bounds, and trust.**
+  Each entry pins its upstream declaration verbatim with `@reviewed` (repeatable
+  for alternative pinned installations), states its reviewed signature using
+  TScert's type wrappers (`Effects<P, T>`, `AtMost<P>`, `Fresh<T>`,
+  `FreshRegion<T>`, `FreshObject<T>`, `FreshBuffer<T>`, `Dense<T>`,
+  `Sparse<T>`, `SafeInt`, `NonHost`, `NonHostObject`, `Callable`,
+  `NativeIterator`, `NativeSetView`, `NativeMapView`, `Guards<i, T>`,
+  `Asserts<i, T>`, `Self`), states integer/range clauses with `@requires` and
+  `@ensures` (elaborated by `nativeBounds` in `tools/named-record.mts`),
+  carries its trust tags (`@spec`, `@onThrow`, `@stores`, `@callsArgs`,
+  `@passesOwnAllocations`, checked at load time by `checkTrust` /
+  `checkStatedTrust`), and explicitly tags any parser AST rewrite with
+  `@lowering`.
+- **Enforced Node coverage.**
+  [`tests/native-contracts.mts`](../tests/native-contracts.mts) enumerates
+  every native contract carrying `IndexFact` bounds across all registries and
+  requires a live Node check exercising every bounded signature (or an explicit
+  exemption where Node lacks the host API); `--contracts=ts` prints both
+  `requires` and `ensures`.
+- **Built-in exceptions.**
+  Only contracts that bind to internal calculus descriptors, depend
+  parametrically on each checked file's AST/types/symbols, or derive
+  programmatically from an installed package remain in code: the resolution
+  intrinsics (`%Await%`, `%AsyncReturn%`, `%PromiseResolve%`, `%Stable%`), the
+  indexed element/byte primitives (`%ElementAt%`, `%ByteAt%`, `%ByteSet%`), the
+  parametric intrinsic families (`%Iterate*` / `%Spread:*%`, `%RestFrom:k%`,
+  `%Freeze:K%`, `%Enum:E%`, `%Read:k%`), RegExp literal/dispatch generators
+  (`tools/regexp.mts`), per-file `split` and document-symbol collection
+  specializations (`tools/array-prototype.mts`), the compiler-API host family
+  (`tools/compiler-api.mts`), and the parser AST rewrites triggered by
+  `@lowering`. See the complete inventory in
+  [`tools/contracts/README.md`](../tools/contracts/README.md#built-in-exceptions).
+
 ### A built-in's trust fields
 
 Every built-in's contract (an `Array.prototype` member, an intrinsic, a
@@ -89,21 +140,22 @@ push: {
 }
 ```
 
-The fields are each library-spec entry's, each global entry's and each Node
-module entry's `trust` (`tools/array-prototype.mts`,
-`tools/library-globals.mts`, `tools/library-modules.mts`), each footprint
-method's of a host family (`FootprintMember.trust`,
-`tools/host-families.mts`), the tables of the intrinsics
-(`intrinsicTrust`, `tools/intrinsics.mts`, and the iteration, spread,
-rest, open-read and enum intrinsics where each is made) and of the stated
-library types' methods (`typeMemberTrust`, `tools/library-types.mts`;
-`hashMemberTrust`), of the type `BuiltinTrust`
+The fields are declared via JSDoc tags (`@spec`, `@onThrow`, `@stores`,
+`@callsArgs`, `@passesOwnAllocations`) directly on every entry of
+[`tools/contracts/*.d.ts`](../tools/contracts/README.md) (loaded into
+`tools/array-prototype.mts`, `tools/library-globals.mts`,
+`tools/library-modules.mts`, `tools/library-types.mts`, and
+`tools/intrinsics.mts` by `tools/foreign-contracts.mts`), alongside each
+footprint method of a host family (`FootprintMember.trust`,
+`tools/host-families.mts`) and the built-in intrinsic exceptions in
+`tools/intrinsics.mts` (the resolution, indexed-access, iteration, spread,
+rest, open-read, freeze, and enum intrinsics), all of type `BuiltinTrust`
 (`tools/builtin-trust.mts`). They are checked when the contracts are
-loaded (`checkTrust`; `checkStatedTrust` for a stated type, every method
-it states with its entry and every entry naming one): a contract missing
-one, or stating an `onThrow` its effects do not, is refused. A built-in
-whose contract states `stores: "other"`, `callsArgs: "later"` or
-`passesOwnAllocations: true` is read as outside code:
+loaded (`checkTrust`; `checkStatedTrust` for every stated type in
+`tools/contracts/types.d.ts`, every method it states with its entry and every
+entry naming one): a contract missing one, or stating an `onThrow` its effects
+do not, is refused. A built-in whose contract states `stores: "other"`,
+`callsArgs: "later"` or `passesOwnAllocations: true` is read as outside code:
 `Error.captureStackTrace` (`stores: "other"`), `setTimeout`
 (`callsArgs: "later"`), `JSON.stringify` with a replacer and `JSON.parse`
 with a reviver (`passesOwnAllocations: true`), `assert.throws` with a
@@ -2104,7 +2156,8 @@ runs of `tests/node-runs.mts`).
 A type name some host values have, whose declarations the reader does not
 read as those values are (`Buffer` names the conditional type
 `ImplicitArrayBuffer` and the indexed access `ArrayBufferLike`), is read
-through the reviewed library-types spec (`library-types.mts`). An
+through the reviewed library-types spec (`tools/contracts/types.d.ts`, loaded
+by `tools/library-types.mts`). An
 entry $`\theta`$ names the type, reviews each of its declaration parts by
 the part's origin ([library globals](#library-globals): the standard
 library, or an installed package by its name) and heading, the part's text
@@ -3294,34 +3347,35 @@ audited key is an open read on a family's union of kinds too
 
 ## Prototype contracts
 
-Reviewed foreign contracts can be declared directly as `.d.ts` files under
-`tools/contracts/` (typechecked by `tools/tsconfig.json` against
-`tools/resolvable.d.ts` and loaded by `tools/foreign-contracts.mts`), writing
-standard TypeScript signatures with `Effects<P, T>`, `Fresh<T>`, `Dense<T>`,
-`SafeInt`, and JSDoc tags (`@spec`, `@reviewed`, `@from`, `@onThrow`,
-`@requires`, `@ensures`): `tools/contracts/primitives.d.ts` owns all primitive
-prototype contracts (`primitiveSpec` in `tools/array-prototype.mts`), and
-`tools/contracts/globals.d.ts` owns the `Number.*` namespace contracts
-(`globalsSpec` in `tools/library-globals.mts`). Imperative specs that still
-build generic or callback families (`arraySpec`, `interfaceSpec`, `intrinsics`)
-share the same clause elaborator, `nativeBounds` (`tools/named-record.mts`):
-when `receiver` is present, `this` binds call slot 0 and parameters bind `1..`;
-without `receiver`, parameters still bind `1..`; on normal return, `result`
-binds slot 0 and every call slot shifts by 1. Clauses elaborate as pure integer
-facts (`checkSteps = false`) and fail at load time if malformed or ill-typed;
-only internal facts outside the clause language (`pastSafe`, `bound`,
-`element`, and `exactWritePre` which matches Lean's `ElementKind.preFacts`)
-stay in structured form. The [native contract checks](../tests/native-contracts.mts)
-automatically enumerate every native contract carrying `IndexFact` bounds across
-all registries and enforce that every one is checked against Node on generated
-calls (or explicitly exempted when Node lacks the host API); `--contracts=ts`
-renders both `requires` and `ensures` on external signatures. The specification
-audit establishes the general claim.
+All prototype, collection, global, module, stated-type, and static-intrinsic
+contracts are authored as declarative `.d.ts` files under
+[`tools/contracts/`](../tools/contracts/README.md) ([Declarative foreign
+contracts](#declarative-foreign-contracts)): `tools/contracts/primitives.d.ts`
+owns all primitive prototype contracts, `tools/contracts/arrays.d.ts` owns
+`Array.prototype` / `ReadonlyArray.prototype`, and
+`tools/contracts/collections.d.ts` owns `Set`, `WeakMap`, `Map`, `ReadonlySet`,
+`ReadonlyMap`, `Date`, and `Function.prototype.toString`. Every `@requires` /
+`@ensures` clause across the `.d.ts` contracts (and the built-in indexed-access
+primitives in `tools/intrinsics.mts`) shares one elaborator, `nativeBounds`
+(`tools/named-record.mts`): when `receiver` is present, `this` binds call slot 0
+and parameters bind `1..`; without `receiver`, parameters still bind `1..`; on
+normal return, `result` binds slot 0 and every call slot shifts by 1. Clauses
+elaborate as pure integer facts (`checkSteps = false`) and fail at load time if
+malformed or ill-typed; only internal facts outside the clause language
+(`pastSafe`, `bound`, `element`, and `exactWritePre` which matches Lean's
+`ElementKind.preFacts`) stay in structured form. The
+[native contract checks](../tests/native-contracts.mts) automatically enumerate
+every native contract carrying `IndexFact` bounds across all registries and
+enforce that every one is checked against Node on generated calls (or
+explicitly exempted when Node lacks the host API); `--contracts=ts` renders
+both `requires` and `ensures` on external signatures. The specification audit
+establishes the general claim.
 
 `ArrayProto`, `StringProto`, `NumberProto`, `BigIntProto` and `BooleanProto`
 are records of readonly members read from TypeScript's `ReadonlyArray`/`Array`
-and `String`, `Number`, `BigInt`, `Boolean` through the library spec
-(`array-prototype.mts`): only listed members, each read from the declaration
+and `String`, `Number`, `BigInt`, `Boolean` through the declarative contracts
+(`tools/contracts/arrays.d.ts` and `tools/contracts/primitives.d.ts`, loaded by
+`tools/array-prototype.mts`): only listed members, each read from the declaration
 whose text is the reviewed one, at the receiver the entry names (`readonly
 T[]` for `ReadonlyArray`, `T[]` for a mutator, the primitive for a
 primitive's member), without dropped parameters. `ArrayProto` joins a
@@ -3674,7 +3728,7 @@ mutable array contract throughout. Selecting one signature never erases the
 other signature or its receiver condition from the declared scheme.
 
 `Set<T>`, `Map<K, V>`, `WeakMap<K, V>` and `Date` are read through the same mechanism
-(`interfaceSpec`), as an interface with only its listed members:
+(`tools/contracts/collections.d.ts`, loaded into `interfaceSpec`), as an interface with only its listed members:
 
 ```math
 \frac{\mathit{lib}(I)\quad \Omega_I=[\omega_1,\ldots,\omega_n]\quad
@@ -3787,7 +3841,7 @@ over one runs the [iterator protocol](SOURCE-ELABORATION.md#the-iterator-protoco
 ### Function.prototype.toString
 
 `FunctionProto` is the record of one readonly member, `toString`, read from
-TypeScript's `Function` through the library spec (`functionSpec`), at the
+TypeScript's `Function` through `tools/contracts/collections.d.ts`, at the
 receiver `Function` and the empty footprint:
 
 ```math
@@ -3965,9 +4019,9 @@ continues to depend on the receiver and callback as the
 
 The contracts of the library functions the note *Tolerant frames* states
 (§6, "Library functions"), each assumed of the declaration the pass reads
-it from: an entry of the prototype library spec (`tools/array-prototype.mts`)
-or the typed arrays' construction form (`viewOfLength`,
-`tools/library-globals.mts`, [the standard library's typed
+it from: an entry of `tools/contracts/primitives.d.ts` or
+`tools/contracts/arrays.d.ts` or the typed arrays' construction form in
+`tools/contracts/globals.d.ts` ([the standard library's typed
 arrays](#the-standard-librarys-typed-arrays)). Each has the empty effect on
 its normal exit, and the construction allocates its result; where the Lean
 model of UTF-16 strings proves a contract's arithmetic, its comment names
@@ -4222,16 +4276,19 @@ What is proved and what is audited:
 `pipeline/library-project/package.json`); host behaviour observed under Node 25.2.1
 (2026-10-19) and Node 26.13.0 (2026-11-05).
 
-The library-spec files (`library-globals.mts` here, `library-modules.mts` for
-[library modules](#library-modules), `array-prototype.mts` for
-[prototype contracts](#prototype-contracts)) restate this review in a
-comment beside each entry; the catalogue owns it, and each file's header
-cites the section it implements.
+The declarative contract files (`tools/contracts/globals.d.ts` and
+`tools/contracts/node-globals.d.ts` here, `tools/contracts/node-modules.d.ts`
+for [library modules](#library-modules), `tools/contracts/arrays.d.ts`,
+`primitives.d.ts`, and `collections.d.ts` for
+[prototype contracts](#prototype-contracts)) carry each reviewed declaration
+and trust annotation beside its entry; the catalogue here owns the prose
+rationale, and each file's header cites the section it implements.
 
 ### The library specifications
 
 A standard library global is read only through the audited library spec
-(`library-globals.mts`), one entry per signature, with exactly the
+(`tools/contracts/globals.d.ts` and `tools/contracts/node-globals.d.ts`, loaded
+by `tools/library-globals.mts`), one entry per signature, with exactly the
 declaration text it was reviewed against. With $`s`$ a selected signature,
 $`\Omega`$ the library spec and $`\omega`$ an entry:
 
@@ -5891,7 +5948,8 @@ and Node 26.13.0 (2026-11-05).
 
 A value a client imports from one of Node's built-in modules (`node:fs`, or
 `fs`; a specifier Node's `isBuiltin` answers true of) is read through the
-reviewed library-modules spec (`library-modules.mts`), and only where
+reviewed library-modules spec (`tools/contracts/node-modules.d.ts`, loaded by
+`tools/library-modules.mts`), and only where
 an entry lists it: any other value of such a module, named, a namespace's
 member or a default object's member, is refused where it is imported. The module is the one whose
 ambient declaration (`declare module "os"`) holds the value's declarations,

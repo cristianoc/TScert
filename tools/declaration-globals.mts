@@ -882,7 +882,7 @@ function selectGlobalConstructs(checker: Checker, name: string, parts: readonly 
         if ((expression.arguments?.length ?? 0) > most || expression.arguments?.some(ts.isSpreadElement))
           throw Error(`${whatNew} is read with at most ${most} argument(s)`);
       for (const stated of entryForms) {
-        const type: Extract<TypeTerm, { k: "constructor" }> = { k: "constructor", effect: entry.effect ?? ordinaryEffect,
+        const type: Extract<TypeTerm, { k: "constructor" }> = { k: "constructor", effect: stated.effect ?? entry.effect ?? ordinaryEffect,
           params: stated.params, rest: null, result: stated.result, span };
         constructForms.push({ binders: stated.binders, type });
       }

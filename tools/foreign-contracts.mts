@@ -1,46 +1,96 @@
-/** Declarative `.d.ts` foreign contract loader (docs/drafts/declarative-foreign-contracts.md;
- * SOURCE-CONTRACTS.md, "Prototype contracts", "Library globals", "Library modules").
+/** Declarative `.d.ts` foreign contract loader (SOURCE-CONTRACTS.md,
+ * "Declarative foreign contracts", "Prototype contracts", "Library globals",
+ * "Library modules", "Stated library types").
  *
- * Reads standard `.d.ts` files (typechecked by `tools/tsconfig.json` against
- * `tools/resolvable.d.ts`) containing `interface`, `declare namespace`, and
- * `declare module` declarations annotated with TScert's type wrappers
- * (`Effects<P, T>`, `Fresh<T>`, `Dense<T>`, `Sparse<T>`, `SafeInt`, `NonHost`)
- * and JSDoc tags (`@spec`, `@reviewed`, `@from`, `@onThrow`, `@stores`,
- * `@callsArgs`, `@passesOwnAllocations`, `@requires`, `@ensures`, `@host`).
+ * Reads standard `.d.ts` files in `tools/contracts/` (checked by
+ * `tools/contracts/tsconfig.json` against `tools/resolvable.d.ts` and
+ * `tools/contracts/helpers.d.ts`) containing `interface`, `type`, `declare
+ * namespace`, `declare const`, `declare function`, and `declare module`
+ * declarations annotated with TScert's type wrappers (`Effects<P, T>`,
+ * `AtMost<P>`, `Fresh<T>`, `FreshRegion<T>`, `FreshObject<T>`,
+ * `FreshBuffer<T>`, `Dense<T>`, `Sparse<T>`, `SafeInt`, `NonHost`,
+ * `NonHostObject`, `Guards<i, T>`, `Asserts<i, T>`) and JSDoc tags.
  *
  * Uses TypeScript 7's official lexical scanner (`typescript/unstable/ast/scanner`)
  * synchronously so loading static contract files never spawns a `tsgo` process
  * or perturbs compiler telemetry, while delegating clause elaboration to
  * `nativeBounds` (`tools/named-record.mts`), effect attachment to
- * `withConditions` / `footprintEffect` (`tools/type-graph.mts`), and trust
- * checks to `checkTrust` (`tools/builtin-trust.mts`). */
+ * `withConditions` / `footprintEffect` / `frameEffect` (`tools/type-graph.mts`),
+ * and trust checks to `checkTrust` (`tools/builtin-trust.mts`). */
 import { SyntaxKind } from "typescript/unstable/ast";
 import { createScanner, type Scanner } from "typescript/unstable/ast/scanner";
 import { readBytes } from "./files.mts";
-import type { CallEffect, ClosedFootprint, TypeTerm } from "./declaration-types.mts";
-import { emptyEffect, footprintEffect, ordinaryEffect, withConditions, type ArrayPresence } from "./type-graph.mts";
+import type {
+  CallEffect, CallPromise, ClosedFootprint, DeclarationIdentity, ElementKind, ElementWrite,
+  Frame, IndexFact, LinearTerm, SourceTypeParameter, TypeDefinition, TypeTerm,
+} from "./declaration-types.mts";
+import {
+  closedFootprints, emptyEffect, emptyFootprint, footprintEffect, frameEffect, ordinaryEffect,
+  receiverExtendFrame, topFootprint, viewBufferWriteFrame, viewWriteFrame, withConditions,
+  type ArrayPresence, type EffectOptions, type ViewFormat,
+} from "./type-graph.mts";
 import { ensuresTags, requiresTags } from "./bound-annotations.mts";
 import { nativeBounds } from "./named-record.mts";
-import { checkTrust, type BuiltinTrust } from "./builtin-trust.mts";
-import { transparent, type HostClass } from "./host-operations.mts";
+import { checkTrust, signatureEffects, throwBound, type BuiltinTrust } from "./builtin-trust.mts";
+import type { HostClass } from "./host-operations.mts";
 import type { PrimitiveKind, SpecEntry } from "./array-prototype.mts";
-import type { GlobalEntry } from "./library-globals.mts";
+import type { GlobalEntry, Stated } from "./library-globals.mts";
 import type { ModuleEntry } from "./library-modules.mts";
+import type { TypeEntry } from "./library-types.mts";
 
 type AtomName = Extract<TypeTerm, { k: "atom" }>["name"];
+type Field = Extract<TypeTerm, { k: "object" }>["fields"][number];
+type FunctionTerm = Extract<TypeTerm, { k: "function" }>;
+type FrameEntry = Frame[number];
 type Change = "keep" | "init" | "scalar" | "extend" | "grow" | "any";
+type ResultAs = NonNullable<SpecEntry["resultAs"]>;
+type SpineChange = ClosedFootprint["spine"];
 
 const spanZero: [number, number] = [0, 0];
-const contractHost: HostClass = transparent("its contract holds of any value of its parameter types");
+const transparentHost = (why: string): HostClass => ({ k: "transparent", why });
+const obligatedHost = (operands: string, why: string): HostClass => ({ k: "obligated", operands, why });
+const contractHost: HostClass = transparentHost("its contract holds of any value of its parameter types");
 const atom = (name: AtomName): TypeTerm => ({ k: "atom", name, span: spanZero });
 const optionalTerm = (type: TypeTerm): TypeTerm =>
-  type.k === "union" ? { k: "union", parts: [...type.parts, atom("undefined")], span: spanZero }
+  type.k === "atom" && type.name === "undefined" ? type
+  : type.k === "union" && type.parts.some(p => p.k === "atom" && p.name === "undefined") ? type
+  : type.k === "union" ? { k: "union", parts: [...type.parts, atom("undefined")], span: spanZero }
   : { k: "union", parts: [type, atom("undefined")], span: spanZero };
 
+const changeOrder: Readonly<Record<Change, number>> = {
+  keep: 0, init: 1, scalar: 2, extend: 3, grow: 4, any: 5,
+};
+const spineOrder: Readonly<Record<SpineChange, number>> = { keep: 0, extend: 1, grow: 2, any: 3 };
+
+const parseChange = (text: string): Change | null =>
+  text === "keep" || text === "init" || text === "scalar" || text === "extend" || text === "grow" || text === "any" ? text : null;
+const onValue = (c: Change): ClosedFootprint["value"] => c === "extend" || c === "grow" ? "scalar" : c;
+const onSpine = (c: Change): SpineChange => c === "init" || c === "scalar" ? "keep" : c;
+
 const knownTags = new Set([
-  "spec", "reviewed", "from", "onThrow", "stores", "callsArgs",
-  "passesOwnAllocations", "requires", "ensures", "host",
+  // Trust metadata
+  "spec", "onThrow", "stores", "callsArgs", "passesOwnAllocations",
+  // Upstream pinning & declaration metadata
+  "reviewed", "origin", "from", "drop", "unbound", "binders", "bound", "typeArgs",
+  "value", "constructs", "construct", "constant",
+  // Nominal / stated type / host / intrinsic metadata
+  "nominal", "typeModule", "view", "hostTag", "prototype", "intrinsic", "also",
+  "lowering", "host", "globalName", "memberName",
+  // Bounds
+  "requires", "ensures", "viewLengthPre", "seedViewSpine",
+  // Explicit internal effect options
+  "preservesPublic", "preservesPublicHeap", "publicResult", "noPrivLeak",
+  "shallowCopy", "receiverGrows", "returnsReceiver", "elementWrite",
+  "elements", "requiresElements", "minSpine",
 ]);
+
+/** Library placeholder module names rewritten when a GlobalEntry or Intrinsic
+ * resolves standard library / collection view / Promise references. */
+const libPlaceholderModule = "tscert/$lib";
+const viewPlaceholderModule = "tscert/$view";
+const promisePlaceholderModule = "tscert/$promise";
+
+const libraryTypeNames = new Set(["Set", "Map", "WeakMap", "ReadonlySet", "ReadonlyMap", "Date", "RegExp"]);
 
 type ParsedJsDoc = {
   readonly tags: Map<string, string[]>;
@@ -90,6 +140,22 @@ function singleTag(doc: ParsedJsDoc, name: string, where: string): string | unde
   return values[0];
 }
 
+function multiTag(doc: ParsedJsDoc, name: string): readonly string[] {
+  return doc.tags.get(name) ?? [];
+}
+
+function hostFromDoc(doc: ParsedJsDoc, where: string): HostClass {
+  const raw = singleTag(doc, "host", where);
+  if (raw === undefined) return contractHost;
+  if (raw.startsWith("obligated ")) {
+    const rest = raw.slice("obligated ".length);
+    const colon = rest.indexOf(":");
+    if (colon < 0) throw Error(`${where}: @host obligated requires '<operands>: <reason>'`);
+    return obligatedHost(rest.slice(0, colon).trim(), rest.slice(colon + 1).trim());
+  }
+  return transparentHost(raw);
+}
+
 function trustFromDoc(doc: ParsedJsDoc, where: string, effects: readonly (CallEffect | undefined)[]): BuiltinTrust {
   const spec = singleTag(doc, "spec", where);
   const onThrowRaw = singleTag(doc, "onThrow", where) ?? "top";
@@ -99,37 +165,554 @@ function trustFromDoc(doc: ParsedJsDoc, where: string, effects: readonly (CallEf
   return checkTrust(where, { onThrow: onThrowRaw, stores: storesRaw, callsArgs: callsArgsRaw, passesOwnAllocations, spec }, effects);
 }
 
-const parseChange = (text: string): Change | null =>
-  text === "keep" || text === "init" || text === "scalar" || text === "extend" || text === "grow" || text === "any" ? text : null;
-const onValue = (c: Change): ClosedFootprint["value"] => c === "extend" || c === "grow" ? "scalar" : c;
-const onSpine = (c: Change): ClosedFootprint["spine"] => c === "init" || c === "scalar" ? "keep" : c;
-
 const primitiveReceivers: ReadonlyMap<string, TypeTerm> = new Map<string, TypeTerm>([
   ["String", atom("string")],
   ["Number", atom("number")],
   ["BigInt", atom("bigint")],
   ["Boolean", atom("boolean")],
+  ["Function", { k: "callable", span: spanZero }],
 ]);
+
+type ParsedFrame =
+  | { readonly kind: "closed"; readonly footprint: ClosedFootprint; readonly onThrow: boolean }
+  | { readonly kind: "frame"; readonly entries: Frame; readonly onThrow: boolean; readonly receiverSpine: boolean }
+  | { readonly kind: "var"; readonly name: string; readonly onThrow: boolean };
+
+type ParsedPromise = {
+  readonly kind: "guards" | "asserts";
+  readonly param: number;
+  readonly type: TypeTerm;
+};
 
 type ParsedReturn = {
   readonly result: TypeTerm;
-  readonly effect: CallEffect | undefined;
+  readonly frame: ParsedFrame | null;
+  readonly fresh: boolean;
+  readonly freshRegion: boolean;
+  readonly freshObject: boolean;
+  readonly freshBuffer: boolean;
+  readonly promise: ParsedPromise | null;
+  readonly resultAs: ResultAs | null;
+  readonly resultIsReceiver: boolean;
   readonly hasWrapper: boolean;
 };
 
+type ParsedTypeParam =
+  | { readonly kind: "type"; readonly name: string; readonly bound: TypeTerm | null }
+  | { readonly kind: "effect"; readonly name: string; readonly max: ClosedFootprint };
+
 type ParsedCallable = {
   readonly name: string;
-  readonly binders: string[];
+  readonly isConstruct: boolean;
+  readonly isCall: boolean;
+  readonly isProperty: boolean;
+  readonly typeParams: ParsedTypeParam[];
+  readonly explicitReceiver: TypeTerm | null;
   readonly paramNames: string[];
   readonly params: TypeTerm[];
   readonly rest: TypeTerm | null;
-  readonly result: TypeTerm;
-  readonly effect: CallEffect | undefined;
-  readonly explicitEffect: boolean;
-  readonly hasBounds: boolean;
-  readonly hasWrapper: boolean;
+  readonly ret: ParsedReturn;
   readonly doc: ParsedJsDoc;
   readonly rawText: string;
+};
+
+type EffectVarBinding = {
+  readonly name: string;
+  readonly footprint: ClosedFootprint;
+};
+
+type LoweringSpec = {
+  readonly test?: "isArray";
+  readonly freezes?: true;
+  readonly receiverApply?: true;
+  readonly templateTag?: "raw";
+  readonly lowering?: "test";
+  readonly intrinsic?: string;
+  readonly typeOf?: string;
+  readonly serialized?: string;
+  readonly prototypeTest?: string;
+  readonly ownString?: string;
+  readonly filled?: { length: string; fill: string };
+  readonly privateView?: { buffer: string; view: string };
+};
+
+function parseLoweringTag(raw: string | undefined, where: string): LoweringSpec {
+  if (raw === undefined) return {};
+  if (raw === "isArray") return { test: "isArray" };
+  if (raw === "freezes") return { freezes: true };
+  if (raw === "receiverApply") return { receiverApply: true };
+  if (raw === "templateTag:raw") return { templateTag: "raw" };
+  if (raw === "test") return { lowering: "test" };
+  const colon = raw.indexOf(":");
+  if (colon < 0) throw Error(`${where}: unsupported @lowering ${raw}`);
+  const kind = raw.slice(0, colon);
+  const arg = raw.slice(colon + 1);
+  if (kind === "intrinsic") return { intrinsic: arg };
+  if (kind === "typeOf") return { typeOf: arg };
+  if (kind === "serialized") return { serialized: arg };
+  if (kind === "prototypeTest") return { prototypeTest: arg };
+  if (kind === "ownString") return { ownString: arg };
+  if (kind === "filled") {
+    const [length, fill] = arg.split(",");
+    if (!length || !fill) throw Error(`${where}: @lowering filled requires length,fill`);
+    return { filled: { length, fill } };
+  }
+  if (kind === "privateView") {
+    const [buffer, view] = arg.split(",");
+    if (!buffer || !view) throw Error(`${where}: @lowering privateView requires buffer,view`);
+    return { privateView: { buffer, view } };
+  }
+  throw Error(`${where}: unsupported @lowering ${raw}`);
+}
+
+function parseElementKind(raw: string, where: string): ElementKind {
+  if (raw === "string" || raw === "number" || raw === "boolean") return raw;
+  throw Error(`${where}: unsupported element kind ${raw}`);
+}
+
+function parseElementWrite(raw: string, where: string): ElementWrite {
+  if (raw === "spines" || raw === "assign" || raw === "exactUint8" || raw === "exactUint16" ||
+      raw === "exactInt32" || raw === "exactFloat64") return raw;
+  throw Error(`${where}: unsupported @elementWrite ${raw}`);
+}
+
+function parseViewFormat(raw: string, where: string): ViewFormat {
+  if (raw === "uint8" || raw === "uint16" || raw === "int32" || raw === "float64") return raw;
+  throw Error(`${where}: unsupported @view format ${raw}`);
+}
+
+/** Check whether `term` contains any placeholder reference (`tscert/$lib`,
+ * `tscert/$view`, or `tscert/$promise`). */
+function hasPlaceholder(term: TypeTerm): boolean {
+  switch (term.k) {
+    case "reference":
+      return term.reference.target.module === libPlaceholderModule ||
+        term.reference.target.module === viewPlaceholderModule ||
+        term.reference.target.module === promisePlaceholderModule ||
+        term.args.some(hasPlaceholder);
+    case "array": return hasPlaceholder(term.element);
+    case "union":
+    case "intersection": return term.parts.some(hasPlaceholder);
+    case "tuple":
+      return term.required.some(hasPlaceholder) || term.optional.some(hasPlaceholder) ||
+        (term.rest !== null && hasPlaceholder(term.rest));
+    case "object":
+      return term.fields.some(f => hasPlaceholder(f.type)) ||
+        (term.stringIndex !== null && hasPlaceholder(term.stringIndex.value)) ||
+        term.calls.some(hasPlaceholder) ||
+        (term.prototype !== undefined && hasPlaceholder(term.prototype));
+    case "function":
+      return (term.receiver !== null && hasPlaceholder(term.receiver)) ||
+        term.params.some(hasPlaceholder) ||
+        (term.rest !== null && hasPlaceholder(term.rest)) ||
+        hasPlaceholder(term.result);
+    case "constructor":
+      return term.params.some(hasPlaceholder) ||
+        (term.rest !== null && hasPlaceholder(term.rest)) ||
+        hasPlaceholder(term.result);
+    case "scheme":
+      return term.binders.some(b => b.bound !== null && hasPlaceholder(b.bound)) ||
+        term.signatures.some(hasPlaceholder);
+    default: return false;
+  }
+}
+
+/** Rewrite placeholder references to standard library interfaces, collection
+ * views, and `Promise` using the caller's resolver callbacks. */
+function resolvePlaceholders(
+    term: TypeTerm,
+    library?: (name: string, args: TypeTerm[]) => TypeTerm,
+    view?: (kind: "Set" | "Map", args: TypeTerm[]) => TypeTerm,
+    promise?: (arg: TypeTerm) => TypeTerm,
+): TypeTerm {
+  const go = (t: TypeTerm): TypeTerm => resolvePlaceholders(t, library, view, promise);
+  switch (term.k) {
+    case "reference": {
+      const args = term.args.map(go);
+      const mod = term.reference.target.module;
+      const name = term.reference.target.name;
+      if (mod === libPlaceholderModule) {
+        if (!library) throw Error(`unresolved library reference ${name}`);
+        return library(name, args);
+      }
+      if (mod === viewPlaceholderModule) {
+        if (!view) throw Error(`unresolved collection view reference ${name}`);
+        const kind = name === "NativeSetView" ? "Set" : "Map";
+        return view(kind, args);
+      }
+      if (mod === promisePlaceholderModule) {
+        if (!promise) throw Error("unresolved Promise reference");
+        const [arg] = args;
+        if (!arg) throw Error("Promise requires one type argument");
+        return promise(arg);
+      }
+      return args.some((a, i) => a !== term.args[i]) ? { ...term, args } : term;
+    }
+    case "array": return { ...term, element: go(term.element) };
+    case "union": return { ...term, parts: term.parts.map(go) };
+    case "intersection": return { ...term, parts: term.parts.map(go) };
+    case "tuple":
+      return {
+        ...term,
+        required: term.required.map(go),
+        optional: term.optional.map(go),
+        rest: term.rest === null ? null : go(term.rest),
+      };
+    case "object":
+      return {
+        ...term,
+        fields: term.fields.map(f => ({ ...f, type: go(f.type) })),
+        stringIndex: term.stringIndex === null ? null : { ...term.stringIndex, value: go(term.stringIndex.value) },
+        calls: term.calls.map(c => {
+          const r = go(c);
+          if (r.k !== "function") throw Error("call signature resolved to non-function");
+          return r;
+        }),
+        ...(term.prototype === undefined ? {} : { prototype: go(term.prototype) }),
+      };
+    case "function":
+      return {
+        ...term,
+        receiver: term.receiver === null ? null : go(term.receiver),
+        params: term.params.map(go),
+        rest: term.rest === null ? null : go(term.rest),
+        result: go(term.result),
+      };
+    case "constructor":
+      return {
+        ...term,
+        params: term.params.map(go),
+        rest: term.rest === null ? null : go(term.rest),
+        result: go(term.result),
+      };
+    case "scheme":
+      return {
+        ...term,
+        binders: term.binders.map(b => ({ ...b, bound: b.bound === null ? null : go(b.bound) })),
+        signatures: term.signatures.map(s => {
+          const r = go(s);
+          if (r.k !== "function" && r.k !== "constructor") throw Error("scheme signature resolved to non-callable");
+          return r;
+        }),
+      };
+    default: return term;
+  }
+}
+
+/** Collect all definitions referenced by `terms` (transitively, including any
+ * `@also` companion definitions) from `registry`. */
+export function collectDefinitions(
+    terms: readonly TypeTerm[],
+    registry: ReadonlyMap<string, TypeDefinition>,
+    companions?: ReadonlyMap<string, readonly string[]>,
+): TypeDefinition[] {
+  const seen = new Set<string>();
+  const out: TypeDefinition[] = [];
+  const visitTerm = (t: TypeTerm): void => {
+    switch (t.k) {
+      case "reference": {
+        const key = `${t.reference.target.module}#${t.reference.target.name}`;
+        const def = registry.get(t.reference.target.name);
+        if (def !== undefined && `${def.declaration.module}#${def.declaration.name}` === key && !seen.has(key)) {
+          seen.add(key);
+          out.push(def);
+          if (def.expression !== null) visitTerm(def.expression);
+          for (const extra of companions?.get(def.declaration.name) ?? []) {
+            const cDef = registry.get(extra);
+            if (cDef !== undefined) {
+              const cKey = `${cDef.declaration.module}#${cDef.declaration.name}`;
+              if (!seen.has(cKey)) {
+                seen.add(cKey);
+                out.push(cDef);
+                if (cDef.expression !== null) visitTerm(cDef.expression);
+              }
+            }
+          }
+        }
+        for (const a of t.args) visitTerm(a);
+        break;
+      }
+      case "array": visitTerm(t.element); break;
+      case "union":
+      case "intersection": for (const p of t.parts) visitTerm(p); break;
+      case "tuple":
+        for (const r of t.required) visitTerm(r);
+        for (const o of t.optional) visitTerm(o);
+        if (t.rest !== null) visitTerm(t.rest);
+        break;
+      case "object":
+        for (const f of t.fields) visitTerm(f.type);
+        if (t.stringIndex !== null) visitTerm(t.stringIndex.value);
+        for (const c of t.calls) visitTerm(c);
+        if (t.prototype !== undefined) visitTerm(t.prototype);
+        break;
+      case "function":
+        if (t.receiver !== null) visitTerm(t.receiver);
+        for (const p of t.params) visitTerm(p);
+        if (t.rest !== null) visitTerm(t.rest);
+        visitTerm(t.result);
+        break;
+      case "constructor":
+        for (const p of t.params) visitTerm(p);
+        if (t.rest !== null) visitTerm(t.rest);
+        visitTerm(t.result);
+        break;
+      case "scheme":
+        for (const b of t.binders) if (b.bound !== null) visitTerm(b.bound);
+        for (const s of t.signatures) visitTerm(s);
+        break;
+      default: break;
+    }
+  };
+  for (const t of terms) visitTerm(t);
+  return out;
+}
+
+/** Match closed footprints within `max`, optionally restricted by `@minSpine`. */
+function matchingFootprints(max: ClosedFootprint, minSpine?: SpineChange): ClosedFootprint[] {
+  const maxVal = changeOrder[max.value];
+  const maxSp = spineOrder[max.spine];
+  const minSp = minSpine === undefined ? 0 : spineOrder[minSpine];
+  return closedFootprints.filter(fp =>
+    changeOrder[fp.value] <= maxVal &&
+    spineOrder[fp.spine] <= maxSp &&
+    spineOrder[fp.spine] >= minSp);
+}
+
+/** Instantiate an effect variable inside any nested function types of `term`. */
+function instantiateEffectVar(term: TypeTerm, ev: EffectVarBinding): TypeTerm {
+  const go = (t: TypeTerm): TypeTerm => instantiateEffectVar(t, ev);
+  switch (term.k) {
+    case "function": {
+      const params = term.params.map(go);
+      const rest = term.rest === null ? null : go(term.rest);
+      const result = go(term.result);
+      const receiver = term.receiver === null ? null : go(term.receiver);
+      const pending = pendingEffectVars.get(term.effect);
+      const effect = pending !== undefined && pending.varName === ev.name
+        ? footprintEffect(ev.footprint, pending.options)
+        : term.effect;
+      return { ...term, receiver, params, rest, result, effect };
+    }
+    case "array": return { ...term, element: go(term.element) };
+    case "union": return { ...term, parts: term.parts.map(go) };
+    case "intersection": return { ...term, parts: term.parts.map(go) };
+    case "tuple":
+      return {
+        ...term,
+        required: term.required.map(go),
+        optional: term.optional.map(go),
+        rest: term.rest === null ? null : go(term.rest),
+      };
+    case "object":
+      return {
+        ...term,
+        fields: term.fields.map(f => ({ ...f, type: go(f.type) })),
+        stringIndex: term.stringIndex === null ? null : { ...term.stringIndex, value: go(term.stringIndex.value) },
+        calls: term.calls.map(c => {
+          const r = go(c);
+          if (r.k !== "function") throw Error("call signature resolved to non-function");
+          return r;
+        }),
+        ...(term.prototype === undefined ? {} : { prototype: go(term.prototype) }),
+      };
+    default: return term;
+  }
+}
+
+/** Side table linking temporary sentinel `CallEffect` instances on callback
+ * types to their effect variable name + options, instantiated when the
+ * enclosing `<E extends AtMost<P>>` signature expands. */
+const pendingEffectVars = new WeakMap<CallEffect, { readonly varName: string; readonly options: EffectOptions }>();
+
+function makePendingEffect(varName: string, options: EffectOptions): CallEffect {
+  const sentinel: CallEffect = { ...footprintEffect(topFootprint, options) };
+  pendingEffectVars.set(sentinel, { varName, options });
+  return sentinel;
+}
+
+/** Build the `CallEffect` for a parsed return + JSDoc options, optionally
+ * instantiating an effect variable `ev`. */
+function buildEffect(
+    ret: ParsedReturn,
+    doc: ParsedJsDoc,
+    where: string,
+    ev: EffectVarBinding | null,
+    isModulePromise: boolean,
+): CallEffect | undefined {
+  const preservesPublic = doc.tags.has("preservesPublic");
+  const preservesPublicHeap = doc.tags.has("preservesPublicHeap");
+  const publicResult = doc.tags.has("publicResult");
+  const noPrivLeak = doc.tags.has("noPrivLeak");
+  const shallowCopy = doc.tags.has("shallowCopy");
+  const receiverGrows = doc.tags.has("receiverGrows");
+  const returnsReceiver = doc.tags.has("returnsReceiver");
+  const elementWriteTag = singleTag(doc, "elementWrite", where);
+  const elementWrite = elementWriteTag === undefined ? undefined : parseElementWrite(elementWriteTag, where);
+  const elementsTags = multiTag(doc, "elements");
+  const elements = elementsTags.length ? elementsTags.map(t => parseElementKind(t, where)) : undefined;
+  const reqElemTags = multiTag(doc, "requiresElements");
+  const requires = reqElemTags.length ? reqElemTags.map(t => parseElementKind(t, where)) : undefined;
+  const promise: CallPromise | undefined = !isModulePromise && ret.promise !== null
+    ? (ret.promise.kind === "guards" ? { guards: { param: ret.promise.param } } : { asserts: { param: ret.promise.param } })
+    : undefined;
+
+  const hasExtraOptions = preservesPublic || preservesPublicHeap || publicResult || noPrivLeak ||
+    shallowCopy || receiverGrows || returnsReceiver || elementWrite !== undefined ||
+    elements !== undefined || requires !== undefined || promise !== undefined ||
+    ret.fresh || ret.freshRegion || ret.freshObject || ret.freshBuffer;
+
+  if (ret.frame === null && !hasExtraOptions) return undefined;
+
+  const baseOpts: EffectOptions = {
+    ...(ret.fresh ? { fresh: true } : {}),
+    ...(ret.freshRegion ? { freshRegion: true } : {}),
+    ...(ret.freshObject ? { freshObject: true } : {}),
+    ...(ret.freshBuffer ? { freshBuffer: true } : {}),
+    ...(preservesPublic ? { preservesPublic: true } : {}),
+    ...(preservesPublicHeap ? { preservesPublicHeap: true } : {}),
+    ...(publicResult ? { publicResult: true } : {}),
+    ...(noPrivLeak ? { noPrivLeak: true } : {}),
+    ...(shallowCopy ? { shallowCopy: true } : {}),
+    ...(receiverGrows ? { receiverGrows: true } : {}),
+    ...(returnsReceiver ? { returnsReceiver: true } : {}),
+    ...(elementWrite === undefined ? {} : { elementWrite }),
+    ...(elements === undefined ? {} : { elements }),
+    ...(requires === undefined ? {} : { requires }),
+    ...(promise === undefined ? {} : { promise }),
+  };
+
+  if (ret.frame === null) {
+    return footprintEffect(topFootprint, baseOpts);
+  }
+  if (ret.frame.kind === "var") {
+    const opts: EffectOptions = { ...baseOpts, ...(ret.frame.onThrow ? { onThrow: true } : {}) };
+    if (ev !== null && ev.name === ret.frame.name) {
+      return footprintEffect(ev.footprint, opts);
+    }
+    return makePendingEffect(ret.frame.name, opts);
+  }
+  if (ret.frame.kind === "frame") {
+    return frameEffect(ret.frame.entries, {
+      ...baseOpts,
+      ...(ret.frame.onThrow ? { onThrow: true } : {}),
+      ...(ret.frame.receiverSpine ? { receiverSpine: true } : {}),
+    });
+  }
+  const fp = ret.frame.footprint;
+  if (!hasExtraOptions && !ret.frame.onThrow && fp.value === "keep" && fp.spine === "keep" && fp.view === undefined) {
+    return emptyEffect;
+  }
+  return footprintEffect(fp, { ...baseOpts, ...(ret.frame.onThrow ? { onThrow: true } : {}) });
+}
+
+/** Attach `@requires`, `@ensures`, `@viewLengthPre`, and `@seedViewSpine`
+ * conditions to a signature's effect. */
+function attachBounds(
+    effect: CallEffect | undefined,
+    doc: ParsedJsDoc,
+    receiver: TypeTerm | undefined,
+    paramNames: readonly string[],
+    params: readonly TypeTerm[],
+    rest: TypeTerm | null,
+    result: TypeTerm,
+    where: string,
+    viewsUnion?: TypeTerm,
+): CallEffect | undefined {
+  const hasClauses = doc.requires.length > 0 || doc.ensures.length > 0;
+  const viewLengthPre = singleTag(doc, "viewLengthPre", where);
+  const seedViewSpine = doc.tags.has("seedViewSpine");
+  if (!hasClauses && viewLengthPre === undefined && !seedViewSpine) return effect;
+  if (rest !== null) throw Error(`${where}: bound clauses require plain fixed parameters`);
+
+  const extraPre: IndexFact[] = [];
+  const extraEnsures: IndexFact[] = [];
+  if (viewLengthPre !== undefined) {
+    const idx = paramNames.indexOf(viewLengthPre);
+    if (idx < 0) throw Error(`${where}: @viewLengthPre names unknown parameter ${viewLengthPre}`);
+    const slot = idx + 1;
+    const term: LinearTerm = { kind: "value", slot, path: [] };
+    extraPre.push(
+      { either: { left: { int: { slot } }, right: { pastSafe: { slot } } } },
+      { either: { left: { linear: { fact: { le: { form: [[term, -1]], bound: 0 } } } }, right: { pastSafe: { slot } } } },
+    );
+  }
+  if (seedViewSpine) {
+    extraEnsures.push({
+      every: {
+        slot: 0,
+        path: [],
+        start: { base: null, offset: 0 },
+        stop: { base: { kind: "view", slot: 0, path: [] }, offset: 0 },
+        body: [],
+      },
+    });
+  }
+  if (hasClauses) {
+    const namedParams: [string, TypeTerm][] = [];
+    for (let i = 0; i < paramNames.length; i++) {
+      const pn = paramNames[i];
+      const pt = params[i];
+      if (pn !== undefined && pt !== undefined) namedParams.push([pn, pt]);
+    }
+    const boundsResult = seedViewSpine && viewsUnion !== undefined ? viewsUnion : result;
+    const bounds = nativeBounds({
+      ...(receiver === undefined ? {} : { receiver }),
+      params: namedParams,
+      result: boundsResult,
+      requires: doc.requires,
+      ensures: doc.ensures,
+    });
+    extraPre.push(...bounds.pre);
+    extraEnsures.push(...bounds.ensures);
+  }
+  return withConditions(effect ?? ordinaryEffect, extraPre, extraEnsures);
+}
+
+export type IntrinsicContract = {
+  readonly name: string;
+  readonly trust: BuiltinTrust;
+  readonly typeParams: SourceTypeParameter<TypeTerm>[];
+  readonly build: (
+    promise: (argument: TypeTerm) => TypeTerm,
+    view: (kind: "Set" | "Map", args: TypeTerm[]) => TypeTerm,
+  ) => TypeTerm;
+};
+
+export type HostGetterContract = {
+  readonly owner: string;
+  readonly member: string;
+  readonly type: TypeTerm;
+  readonly intrinsic: string;
+  readonly trust: BuiltinTrust;
+};
+
+export type HostSetterContract = {
+  readonly owner: string;
+  readonly member: string;
+  readonly value: TypeTerm;
+  readonly receiver: TypeTerm;
+  readonly intrinsic: string;
+  readonly trust: BuiltinTrust;
+};
+
+export type ForeignContracts = {
+  readonly interfaces: ReadonlyMap<string, readonly SpecEntry[]>;
+  readonly globals: readonly GlobalEntry[];
+  readonly modules: readonly ModuleEntry[];
+  readonly types: readonly TypeEntry[];
+  readonly definitions: ReadonlyMap<string, TypeDefinition>;
+  readonly companions: ReadonlyMap<string, readonly string[]>;
+  readonly typeMemberTrust: ReadonlyMap<string, BuiltinTrust>;
+  readonly hostGetters: readonly HostGetterContract[];
+  readonly hostSetters: readonly HostSetterContract[];
+  readonly intrinsics: readonly IntrinsicContract[];
+};
+
+export type LoadOptions = {
+  readonly definitions?: ReadonlyMap<string, TypeDefinition>;
+  readonly companions?: ReadonlyMap<string, readonly string[]>;
+  readonly viewsUnion?: TypeTerm;
 };
 
 class ContractParser {
@@ -138,12 +721,66 @@ class ContractParser {
   private readonly scanner: Scanner;
   private token: SyntaxKind;
   private readonly aliases: Map<string, TypeTerm> = new Map<string, TypeTerm>();
+  private readonly definitions: Map<string, TypeDefinition> = new Map<string, TypeDefinition>();
+  private readonly companions: Map<string, string[]> = new Map<string, string[]>();
+  private readonly nominalIdentities: Map<string, DeclarationIdentity> = new Map<string, DeclarationIdentity>();
+  private readonly externalDefinitions: ReadonlyMap<string, TypeDefinition>;
+  private readonly externalCompanions: ReadonlyMap<string, readonly string[]>;
+  private readonly viewsUnion: TypeTerm | undefined;
 
-  constructor(text: string, fileName: string) {
+  constructor(text: string, fileName: string, options?: LoadOptions) {
     this.text = text;
     this.fileName = fileName;
     this.scanner = createScanner(true, undefined, text);
     this.token = this.scanner.scan();
+    this.externalDefinitions = options?.definitions ?? new Map<string, TypeDefinition>();
+    this.externalCompanions = options?.companions ?? new Map<string, readonly string[]>();
+    this.viewsUnion = options?.viewsUnion;
+    for (const [name, def] of this.externalDefinitions) {
+      this.nominalIdentities.set(name, def.declaration);
+    }
+    this.prescanNominalTypes();
+  }
+
+  /** Pre-scan `@nominal` type aliases and `@typeModule` interfaces so mutually
+   * recursive and forward-referenced stated types resolve cleanly on one pass. */
+  private prescanNominalTypes(): void {
+    const scan = createScanner(true, undefined, this.text);
+    let tok = scan.scan();
+    while (tok !== SyntaxKind.EndOfFile) {
+      const trivia = this.text.slice(scan.getTokenFullStart(), scan.getTokenStart());
+      if (tok === SyntaxKind.ExportKeyword) {
+        tok = scan.scan();
+        if (tok === SyntaxKind.OpenBraceToken) {
+          while (tok !== SyntaxKind.EndOfFile && tok !== SyntaxKind.SemicolonToken) tok = scan.scan();
+          if (tok === SyntaxKind.SemicolonToken) tok = scan.scan();
+          continue;
+        }
+      }
+      if (tok === SyntaxKind.TypeKeyword || tok === SyntaxKind.InterfaceKeyword) {
+        const isInterface = tok === SyntaxKind.InterfaceKeyword;
+        tok = scan.scan();
+        const name = scan.getTokenText();
+        const doc = parseJsDoc(trivia, `${this.fileName}:${name}`);
+        const mod = singleTag(doc, isInterface ? "typeModule" : "nominal", `${this.fileName}:${name}`);
+        if (mod !== undefined) {
+          this.nominalIdentities.set(name, { module: mod, name, span: spanZero });
+        }
+      }
+      tok = scan.scan();
+    }
+  }
+
+  private allDefinitions(): Map<string, TypeDefinition> {
+    const merged = new Map<string, TypeDefinition>(this.externalDefinitions);
+    for (const [k, v] of this.definitions) merged.set(k, v);
+    return merged;
+  }
+
+  private allCompanions(): Map<string, readonly string[]> {
+    const merged = new Map<string, readonly string[]>(this.externalCompanions);
+    for (const [k, v] of this.companions) merged.set(k, v);
+    return merged;
   }
 
   private fail(msg: string): never {
@@ -169,7 +806,7 @@ class ContractParser {
   private isWord(word: string): boolean {
     const k = this.current();
     return this.scanner.getTokenText() === word &&
-      (k === SyntaxKind.Identifier || k >= SyntaxKind.FirstKeyword && k <= SyntaxKind.LastKeyword);
+      (k === SyntaxKind.Identifier || (k >= SyntaxKind.FirstKeyword && k <= SyntaxKind.LastKeyword));
   }
 
   private takeName(): string {
@@ -181,6 +818,23 @@ class ContractParser {
     return name;
   }
 
+  private takePropertyName(): string {
+    if (this.current() === SyntaxKind.OpenBracketToken) {
+      const start = this.scanner.getTokenStart();
+      this.next();
+      while (this.current() !== SyntaxKind.CloseBracketToken && this.current() !== SyntaxKind.EndOfFile) this.next();
+      const end = this.scanner.getTokenEnd();
+      this.expect(SyntaxKind.CloseBracketToken, "']' in computed property name");
+      return this.text.slice(start, end);
+    }
+    if (this.current() === SyntaxKind.StringLiteral) {
+      const v = this.scanner.getTokenValue();
+      this.next();
+      return v;
+    }
+    return this.takeName();
+  }
+
   private triviaBefore(): string {
     return this.text.slice(this.scanner.getTokenFullStart(), this.scanner.getTokenStart());
   }
@@ -189,68 +843,215 @@ class ContractParser {
     const interfaces = new Map<string, SpecEntry[]>();
     const globals: GlobalEntry[] = [];
     const modules: ModuleEntry[] = [];
+    const types: TypeEntry[] = [];
+    const typeMemberTrust = new Map<string, BuiltinTrust>();
+    const hostGetters: HostGetterContract[] = [];
+    const hostSetters: HostSetterContract[] = [];
+    const intrinsics: IntrinsicContract[] = [];
+
     while (this.current() !== SyntaxKind.EndOfFile) {
+      const trivia = this.triviaBefore();
+      if (this.current() === SyntaxKind.ImportKeyword) {
+        // `import type { ... } from "...";` — validated by `tsc`; definitions
+        // are supplied via `LoadOptions.definitions`.
+        this.next();
+        if (this.current() === SyntaxKind.TypeKeyword) this.next();
+        while (this.current() !== SyntaxKind.SemicolonToken && this.current() !== SyntaxKind.EndOfFile) this.next();
+        this.expect(SyntaxKind.SemicolonToken, "';' after import");
+        continue;
+      }
+      let exported = false;
       if (this.current() === SyntaxKind.ExportKeyword) {
         this.next();
-        this.expect(SyntaxKind.OpenBraceToken, "'{' after export");
-        this.expect(SyntaxKind.CloseBraceToken, "'}' in export {}");
-        this.expect(SyntaxKind.SemicolonToken, "';' after export {}");
-      } else if (this.current() === SyntaxKind.TypeKeyword) {
-        this.next();
-        const name = this.takeName();
-        if (this.current() === SyntaxKind.LessThanToken) this.fail(`generic contract alias ${name} is not supported`);
-        this.expect(SyntaxKind.EqualsToken, "'=' in type alias");
-        const { type } = this.parseType([]);
-        this.expect(SyntaxKind.SemicolonToken, "';' after type alias");
-        this.aliases.set(name, type);
+        if (this.current() === SyntaxKind.OpenBraceToken) {
+          this.next();
+          this.expect(SyntaxKind.CloseBraceToken, "'}' in export {}");
+          this.expect(SyntaxKind.SemicolonToken, "';' after export {}");
+          continue;
+        }
+        exported = true;
+      }
+      if (this.current() === SyntaxKind.TypeKeyword) {
+        this.parseTypeAlias(trivia, types);
       } else if (this.current() === SyntaxKind.InterfaceKeyword) {
-        this.parseInterface(interfaces);
+        this.parseInterface(trivia, interfaces, types, typeMemberTrust, hostGetters, hostSetters);
       } else if (this.current() === SyntaxKind.DeclareKeyword) {
+        if (exported) this.fail("unexpected 'export declare' in foreign contract file");
         this.next();
         if (this.current() === SyntaxKind.NamespaceKeyword) {
-          globals.push(...this.parseNamespace());
+          const ns = this.parseNamespace(trivia);
+          globals.push(...ns.globals);
+          intrinsics.push(...ns.intrinsics);
         } else if (this.current() === SyntaxKind.ModuleKeyword) {
           modules.push(...this.parseModule());
+        } else if (this.current() === SyntaxKind.FunctionKeyword) {
+          globals.push(...this.parseGlobalFunction(trivia));
+        } else if (this.current() === SyntaxKind.ConstKeyword) {
+          globals.push(...this.parseGlobalConst(trivia));
         } else {
-          this.fail("expected 'namespace' or 'module' after 'declare'");
+          this.fail("expected 'namespace', 'module', 'function', or 'const' after 'declare'");
         }
       } else {
         this.fail("unsupported top-level declaration in foreign contract file");
       }
     }
-    return { interfaces, globals, modules };
+    return {
+      interfaces,
+      globals,
+      modules,
+      types,
+      definitions: this.definitions,
+      companions: this.companions,
+      typeMemberTrust,
+      hostGetters,
+      hostSetters,
+      intrinsics,
+    };
   }
 
-  private parseTypeParams(): string[] {
+  private parseTypeAlias(trivia: string, types: TypeEntry[]): void {
+    this.expect(SyntaxKind.TypeKeyword, "'type'");
+    const name = this.takeName();
+    const where = `${this.fileName}:${name}`;
+    const doc = parseJsDoc(trivia, where);
+    if (this.current() === SyntaxKind.LessThanToken) this.fail(`generic contract alias ${name} is not supported`);
+    this.expect(SyntaxKind.EqualsToken, "'=' in type alias");
+    const { type } = this.parseType([], []);
+    this.expect(SyntaxKind.SemicolonToken, "';' after type alias");
+
+    const nominalMod = singleTag(doc, "nominal", where);
+    if (nominalMod !== undefined) {
+      const id = this.nominalIdentities.get(name) ?? { module: nominalMod, name, span: spanZero };
+      this.nominalIdentities.set(name, id);
+      const def: TypeDefinition = { declaration: id, parameters: [], bases: [], expression: type };
+      this.definitions.set(name, def);
+      const also = multiTag(doc, "also");
+      if (also.length) this.companions.set(name, [...also]);
+      const parts = this.parseReviewedParts(doc, where);
+      if (parts.length > 0) {
+        const viewTag = singleTag(doc, "view", where);
+        types.push({
+          name,
+          definition: def,
+          parts,
+          ...(viewTag === undefined ? {} : { view: "bytes" }),
+        });
+      }
+      return;
+    }
+
+    // Aliasing an existing stated type (`type HTMLCanvasElement = OffscreenCanvas;`)
+    // with `@reviewed` headings emits a `TypeEntry` pointing at that definition.
+    const parts = this.parseReviewedParts(doc, where);
+    if (parts.length > 0) {
+      if (type.k !== "reference") throw Error(`${where}: reviewed type alias must name a stated type`);
+      const targetDef = this.allDefinitions().get(type.reference.target.name);
+      if (targetDef === undefined) throw Error(`${where}: unknown stated type ${type.reference.target.name}`);
+      types.push({ name, definition: targetDef, parts });
+      return;
+    }
+
+    this.aliases.set(name, type);
+  }
+
+  private parseReviewedParts(doc: ParsedJsDoc, where: string): { origin: string; heading: string }[] {
+    const reviewed = multiTag(doc, "reviewed");
+    if (reviewed.length === 0) return [];
+    const defaultOrigin = singleTag(doc, "origin", where) ?? "library";
+    const parts: { origin: string; heading: string }[] = [];
+    for (const raw of reviewed) {
+      const m = /^\[([^\]]+)\]\s*(.+)$/.exec(raw);
+      if (m !== null) {
+        parts.push({ origin: (m[1] ?? defaultOrigin).trim(), heading: (m[2] ?? "").trim() });
+      } else {
+        parts.push({ origin: defaultOrigin, heading: raw });
+      }
+    }
+    return parts;
+  }
+
+  private parseTypeParams(outerBinders: readonly string[]): ParsedTypeParam[] {
     if (this.current() !== SyntaxKind.LessThanToken) return [];
     this.next();
-    const names: string[] = [];
+    const out: ParsedTypeParam[] = [];
+    const seen = [...outerBinders];
     while (this.current() !== SyntaxKind.GreaterThanToken) {
-      names.push(this.takeName());
+      const name = this.takeName();
+      if (this.current() === SyntaxKind.ExtendsKeyword) {
+        this.next();
+        if (this.isWord("AtMost")) {
+          this.next();
+          this.expect(SyntaxKind.LessThanToken, "'<' after AtMost");
+          const frame = this.parseFrameLiteral([]);
+          this.expect(SyntaxKind.GreaterThanToken, "'>' closing AtMost");
+          if (frame.kind !== "closed") this.fail("AtMost<P> requires a closed footprint literal");
+          out.push({ kind: "effect", name, max: frame.footprint });
+        } else {
+          const { type } = this.parseType(seen, []);
+          out.push({ kind: "type", name, bound: type });
+        }
+      } else {
+        out.push({ kind: "type", name, bound: null });
+      }
+      seen.push(name);
       if (this.current() === SyntaxKind.CommaToken) this.next();
       else break;
     }
     this.expect(SyntaxKind.GreaterThanToken, "'>'");
-    return names;
+    return out;
   }
 
-  private parseInterface(out: Map<string, SpecEntry[]>): void {
+  private parseInterface(
+      trivia: string,
+      outInterfaces: Map<string, SpecEntry[]>,
+      outTypes: TypeEntry[],
+      typeMemberTrust: Map<string, BuiltinTrust>,
+      hostGetters: HostGetterContract[],
+      hostSetters: HostSetterContract[],
+  ): void {
     this.expect(SyntaxKind.InterfaceKeyword, "'interface'");
     const ifaceName = this.takeName();
-    const ifaceBinders = this.parseTypeParams();
+    const whereIface = `${this.fileName}:${ifaceName}`;
+    const ifaceDoc = parseJsDoc(trivia, whereIface);
+    const ifaceParams = this.parseTypeParams([]);
+    const ifaceBinders = ifaceParams.filter((p): p is Extract<ParsedTypeParam, { kind: "type" }> => p.kind === "type").map(p => p.name);
+    const bases: TypeTerm[] = [];
+    if (this.current() === SyntaxKind.ExtendsKeyword) {
+      this.next();
+      while (this.current() !== SyntaxKind.OpenBraceToken && this.current() !== SyntaxKind.EndOfFile) {
+        bases.push(this.parseType(ifaceBinders, []).type);
+        if (this.current() === SyntaxKind.CommaToken) this.next();
+        else break;
+      }
+    }
     this.expect(SyntaxKind.OpenBraceToken, "'{'");
-    const receiver = primitiveReceivers.get(ifaceName);
+
+    const typeModule = singleTag(ifaceDoc, "typeModule", whereIface);
+    if (typeModule !== undefined) {
+      this.parseStatedTypeInterface(
+        ifaceName, ifaceDoc, typeModule, bases, outTypes, typeMemberTrust, hostGetters, hostSetters,
+      );
+      return;
+    }
+
+    const receiver = primitiveReceivers.get(ifaceName) ?? (ifaceName === "Array"
+      ? { k: "array", presence: "readable", readonly: true, element: { k: "binder", name: "T", span: spanZero }, span: spanZero }
+      : undefined);
     const groups: { name: string; overloads: ParsedCallable[] }[] = [];
     while (this.current() !== SyntaxKind.CloseBraceToken) {
-      const callable = this.parseCallable(receiver, ifaceBinders, `${this.fileName}:${ifaceName}`);
+      const callable = this.parseMember(ifaceBinders, whereIface, false);
       const last = groups.at(-1);
-      if (last !== undefined && last.name === callable.name) last.overloads.push(callable);
-      else groups.push({ name: callable.name, overloads: [callable] });
+      if (last !== undefined && last.name === callable.name && !callable.doc.tags.has("reviewed")) {
+        last.overloads.push(callable);
+      } else {
+        groups.push({ name: callable.name, overloads: [callable] });
+      }
     }
     this.expect(SyntaxKind.CloseBraceToken, "'}'");
-    const entries = out.get(ifaceName) ?? [];
+
+    const entries = outInterfaces.get(ifaceName) ?? [];
     for (const group of groups) {
-      const where = `${this.fileName}:${ifaceName}.${group.name}`;
+      const where = `${whereIface}.${group.name}`;
       const first = group.overloads[0];
       if (first === undefined) continue;
       for (let i = 1; i < group.overloads.length; i++) {
@@ -261,82 +1062,713 @@ class ContractParser {
       const from = singleTag(first.doc, "from", where) ?? ifaceName;
       const reviewedTag = singleTag(first.doc, "reviewed", where);
       const signature = reviewedTag ?? first.rawText;
-      const needsStated = group.overloads.length > 1 || reviewedTag !== undefined || first.hasWrapper || first.hasBounds;
-      if (!needsStated) {
+
+      // Property signature (e.g. `readonly size: number;`, `readonly [Symbol.toStringTag]: string;`)
+      if (first.isProperty) {
         const trust = trustFromDoc(first.doc, where, [undefined]);
         entries.push({ name: group.name, from, trust, signature });
         continue;
       }
-      // A single overload with an explicit effect and no preconditions also sets
-      // `entry.effect` so dynamic sibling overloads (such as String.prototype.split's
-      // literal-separator form) inherit it.
+
+      const dropRaw = singleTag(first.doc, "drop", where);
+      const drop = dropRaw === undefined ? undefined : dropRaw.split(/[,\s]+/).filter(Boolean);
+      const unboundRaw = singleTag(first.doc, "unbound", where);
+      const unbound = unboundRaw === undefined ? undefined : unboundRaw.split(/[,\s]+/).filter(Boolean);
+      const bindersRaw = singleTag(first.doc, "binders", where);
+      const explicitBinders = bindersRaw === undefined ? undefined : bindersRaw.split(/[,\s]+/).filter(Boolean);
+
+      // Collect type-parameter bounds from `<S extends Bound>` or `@bound T: Bound`
+      const boundsMap = new Map<string, TypeTerm>();
+      for (const tp of first.typeParams) {
+        if (tp.kind === "type" && tp.bound !== null) boundsMap.set(tp.name, tp.bound);
+      }
+      for (const rawBound of multiTag(first.doc, "bound")) {
+        const colon = rawBound.indexOf(":");
+        if (colon < 0) throw Error(`${where}: @bound requires '<Param>: <Type>'`);
+        const pName = rawBound.slice(0, colon).trim();
+        const pTypeText = rawBound.slice(colon + 1).trim();
+        const sub = new ContractParser(pTypeText, `${where}@bound`, {
+          definitions: this.allDefinitions(),
+          companions: this.allCompanions(),
+        });
+        for (const [k, v] of this.aliases) sub.aliases.set(k, v);
+        boundsMap.set(pName, sub.parseType(ifaceBinders, []).type);
+      }
+
+      // Check whether this is an overlaid/prototype member read directly from
+      // TypeScript's declaration (single overload, no effect-var, no custom
+      // receiver or stated replacement — e.g. `interfaceSpec`, `Function.toString`,
+      // and simple `Array.prototype` methods like `toString`/`indexOf`/`at`/`push`).
+      const hasEffectVar = group.overloads.some(o => o.typeParams.some(p => p.kind === "effect"));
       const single = group.overloads.length === 1 ? first : undefined;
-      const hoistEffect = single !== undefined && single.explicitEffect && !single.hasBounds ? single.effect : undefined;
-      const stated = group.overloads.map(o => ({
-        params: o.params,
-        ...(o.rest === null ? {} : { rest: o.rest }),
-        result: o.result,
-        ...(hoistEffect === undefined && o.effect !== undefined ? { effect: o.effect } : {}),
-      }));
-      const trustEffects = stated.map(s => s.effect ?? hoistEffect);
+      const singleReceiver = single?.explicitReceiver ?? receiver;
+      const singleEffect = single !== undefined && !hasEffectVar
+        ? attachBounds(
+          buildEffect(single.ret, single.doc, where, null, false),
+          single.doc,
+          singleReceiver,
+          single.paramNames,
+          single.params,
+          single.rest,
+          single.ret.result,
+          where,
+          this.viewsUnion,
+        )
+        : undefined;
+
+      const isPrimitiveIface = ifaceName === "String" || ifaceName === "Number" ||
+        ifaceName === "BigInt" || ifaceName === "Boolean";
+      const isDirectOverlay = single !== undefined && !hasEffectVar && (
+        single.ret.resultAs !== null ||
+        single.ret.resultIsReceiver ||
+        drop !== undefined ||
+        (isPrimitiveIface
+          ? (reviewedTag === undefined && !single.ret.hasWrapper && single.doc.requires.length === 0 && single.doc.ensures.length === 0)
+          : (single.explicitReceiver === null && single.ret.promise === null &&
+              !single.ret.fresh && !single.ret.freshRegion && !single.ret.freshObject &&
+              !single.doc.tags.has("shallowCopy") && explicitBinders === undefined && unbound === undefined))
+      );
+
+      if (isDirectOverlay) {
+        if (single === undefined) throw Error(`${where}: unreachable`);
+        const trust = trustFromDoc(first.doc, where, [singleEffect]);
+        entries.push({
+          name: group.name,
+          from,
+          trust,
+          signature,
+          ...(drop === undefined ? {} : { drop }),
+          ...(unbound === undefined ? {} : { unbound }),
+          ...(explicitBinders === undefined ? {} : { binders: explicitBinders }),
+          ...(single.ret.resultIsReceiver ? { resultIsReceiver: true } : {}),
+          ...(single.ret.resultAs === null ? {} : { resultAs: single.ret.resultAs }),
+          ...(boundsMap.size === 0 ? {} : { bounds: boundsMap }),
+          ...(singleEffect === undefined ? {} : { effect: singleEffect }),
+        });
+        continue;
+      }
+
+      // Expand every overload (including `<E extends AtMost<P>>` polymorphism).
+      const stated: NonNullable<SpecEntry["stated"]>[number][] = [];
+      for (const o of group.overloads) {
+        const effParam = o.typeParams.find((p): p is Extract<ParsedTypeParam, { kind: "effect" }> => p.kind === "effect");
+        const minSpineRaw = singleTag(o.doc, "minSpine", where);
+        const minSpine: SpineChange | undefined = minSpineRaw === undefined ? undefined
+          : (minSpineRaw === "keep" || minSpineRaw === "grow" || minSpineRaw === "any" ? minSpineRaw
+            : (() => { throw Error(`${where}: invalid @minSpine ${minSpineRaw}`); })());
+        const instances: (EffectVarBinding | null)[] = effParam === undefined
+          ? [null]
+          : matchingFootprints(effParam.max, minSpine).map(fp => ({ name: effParam.name, footprint: fp }));
+
+        for (const ev of instances) {
+          const eff0 = buildEffect(o.ret, o.doc, where, ev, false);
+          const params = ev === null ? o.params : o.params.map(p => instantiateEffectVar(p, ev));
+          const rest = o.rest === null ? null : (ev === null ? o.rest : instantiateEffectVar(o.rest, ev));
+          const rawResult = o.ret.promise !== null ? o.ret.promise.type : o.ret.result;
+          const result = ev === null ? rawResult : instantiateEffectVar(rawResult, ev);
+          const eff = attachBounds(
+            eff0,
+            o.doc,
+            o.explicitReceiver ?? receiver,
+            o.paramNames,
+            params,
+            rest,
+            result,
+            where,
+            this.viewsUnion,
+          );
+          stated.push({
+            ...(o.explicitReceiver === null ? {} : { receiver: o.explicitReceiver }),
+            params,
+            ...(rest === null ? {} : { rest }),
+            result,
+            ...(eff === undefined ? {} : { effect: eff }),
+          });
+        }
+      }
+
+      // Hoist a single overload's explicit effect without bounds onto `entry.effect`
+      // so dynamic sibling overloads (e.g. `String.prototype.split`) inherit it.
+      const singleStated = stated.length === 1 ? stated[0] : undefined;
+      const singleOrig = group.overloads.length === 1 ? first : undefined;
+      const hoistEffect = singleStated !== undefined && singleOrig !== undefined &&
+          singleOrig.ret.frame !== null && singleOrig.doc.requires.length === 0 && singleOrig.doc.ensures.length === 0 &&
+          !singleOrig.doc.tags.has("shallowCopy")
+        ? singleStated.effect
+        : undefined;
+      const finalStated: NonNullable<SpecEntry["stated"]>[number][] = hoistEffect === undefined
+        ? stated
+        : stated.map(s => ({
+            ...(s.receiver === undefined ? {} : { receiver: s.receiver }),
+            params: s.params,
+            ...(s.rest === undefined ? {} : { rest: s.rest }),
+            result: s.result,
+          }));
+      const trustEffects = finalStated.map(s => s.effect ?? hoistEffect);
       const trust = trustFromDoc(first.doc, where, trustEffects);
       entries.push({
         name: group.name,
         from,
         trust,
         signature,
+        ...(drop === undefined ? {} : { drop }),
+        ...(unbound === undefined ? {} : { unbound }),
+        ...(explicitBinders === undefined ? {} : { binders: explicitBinders }),
+        ...(boundsMap.size === 0 ? {} : { bounds: boundsMap }),
         ...(hoistEffect === undefined ? {} : { effect: hoistEffect }),
-        stated,
+        stated: finalStated,
       });
     }
-    out.set(ifaceName, entries);
+    outInterfaces.set(ifaceName, entries);
   }
 
-  private parseNamespace(): GlobalEntry[] {
-    this.expect(SyntaxKind.NamespaceKeyword, "'namespace'");
-    const globalName = this.takeName();
-    this.expect(SyntaxKind.OpenBraceToken, "'{'");
-    const entries: GlobalEntry[] = [];
+  /** Parse a `@typeModule` stated library type (`types.d.ts` or `Hash`),
+   * emitting its `TypeDefinition`, optional `TypeEntry`, member trust entries,
+   * and any `get`/`set` host accessor contracts. */
+  private parseStatedTypeInterface(
+      ifaceName: string,
+      ifaceDoc: ParsedJsDoc,
+      typeModule: string,
+      bases: readonly TypeTerm[],
+      outTypes: TypeEntry[],
+      typeMemberTrust: Map<string, BuiltinTrust>,
+      hostGetters: HostGetterContract[],
+      hostSetters: HostSetterContract[],
+  ): void {
+    const whereIface = `${this.fileName}:${ifaceName}`;
+    const id = this.nominalIdentities.get(ifaceName) ?? { module: typeModule, name: ifaceName, span: spanZero };
+    this.nominalIdentities.set(ifaceName, id);
+    const selfRef: TypeTerm = {
+      k: "reference",
+      args: [],
+      span: spanZero,
+      reference: { name: id.name, span: spanZero, arguments: [], target: id },
+    };
+
+    const viewTag = singleTag(ifaceDoc, "view", whereIface);
+    const viewFormat = viewTag === undefined ? undefined : parseViewFormat(viewTag, whereIface);
+    const hostTag = singleTag(ifaceDoc, "hostTag", whereIface);
+    const also = multiTag(ifaceDoc, "also");
+    if (also.length) this.companions.set(ifaceName, [...also]);
+
+    const fields: Field[] = [];
+    const methodGroups = new Map<string, { overloads: ParsedCallable[]; readonly: boolean }>();
+
     while (this.current() !== SyntaxKind.CloseBraceToken) {
-      if (this.current() === SyntaxKind.FunctionKeyword) {
-        const trivia = this.triviaBefore();
+      const trivia = this.triviaBefore();
+      const isAccessor = (this.isWord("get") || this.isWord("set")) && this.nextTokenIsAccessorName();
+      if (isAccessor) {
+        const kind = this.scanner.getTokenText();
         this.next();
-        const callable = this.parseCallable(undefined, [], `${this.fileName}:${globalName}`, trivia);
-        const where = `${this.fileName}:${globalName}.${callable.name}`;
-        const reviewed = singleTag(callable.doc, "reviewed", where);
-        if (reviewed === undefined) throw Error(`${where}: namespace declaration requires @reviewed`);
-        const hostTag = singleTag(callable.doc, "host", where);
-        const host: HostClass = hostTag === undefined ? contractHost : transparent(hostTag);
-        const trust = trustFromDoc(callable.doc, where, [callable.effect]);
-        entries.push({
-          host,
-          trust,
-          global: globalName,
-          member: callable.name,
-          signature: reviewed,
-          ...(callable.effect === undefined ? {} : { effect: callable.effect }),
+        const memberName = this.takeName();
+        const whereAcc = `${whereIface}.${memberName}`;
+        const accDoc = parseJsDoc(trivia, whereAcc);
+        const intrinsic = singleTag(accDoc, "intrinsic", whereAcc);
+        if (intrinsic === undefined) throw Error(`${whereAcc}: host ${kind} accessor requires @intrinsic`);
+        this.expect(SyntaxKind.OpenParenToken, "'('");
+        if (kind === "get") {
+          this.expect(SyntaxKind.CloseParenToken, "')'");
+          this.expect(SyntaxKind.ColonToken, "':'");
+          const { type } = this.parseType([], []);
+          this.expect(SyntaxKind.SemicolonToken, "';'");
+          const trust = trustFromDoc(accDoc, whereAcc, [emptyEffect]);
+          hostGetters.push({ owner: ifaceName, member: memberName, type, intrinsic, trust });
+        } else {
+          this.takeName(); // param name
+          this.expect(SyntaxKind.ColonToken, "':'");
+          const { type } = this.parseType([], []);
+          if (this.current() === SyntaxKind.CommaToken) this.next();
+          this.expect(SyntaxKind.CloseParenToken, "')'");
+          this.expect(SyntaxKind.SemicolonToken, "';'");
+          const trust = trustFromDoc(accDoc, whereAcc, [emptyEffect]);
+          hostSetters.push({ owner: ifaceName, member: memberName, value: type, receiver: selfRef, intrinsic, trust });
+        }
+        continue;
+      }
+
+      const isReadonlyProp = this.current() === SyntaxKind.ReadonlyKeyword;
+      const callable = this.parseMember([], whereIface, true);
+      if (callable.isProperty) {
+        fields.push({
+          name: callable.name,
+          optional: callable.doc.tags.has("prototype") ? false : callable.rawText.includes("?:"),
+          readonly: isReadonlyProp,
+          type: callable.ret.result,
+          span: spanZero,
         });
-      } else if (this.current() === SyntaxKind.ConstKeyword) {
-        const trivia = this.triviaBefore();
-        this.next();
-        const member = this.takeName();
-        const where = `${this.fileName}:${globalName}.${member}`;
-        this.expect(SyntaxKind.ColonToken, "':' in const declaration");
-        this.parseType([]);
-        this.expect(SyntaxKind.SemicolonToken, "';' after const declaration");
-        const doc = parseJsDoc(trivia, where);
-        const reviewed = singleTag(doc, "reviewed", where);
-        if (reviewed === undefined) throw Error(`${where}: namespace constant requires @reviewed`);
-        const hostTag = singleTag(doc, "host", where);
-        const host: HostClass = hostTag === undefined ? contractHost : transparent(hostTag);
-        const trust = trustFromDoc(doc, where, [undefined]);
-        entries.push({ host, trust, global: globalName, member, signature: reviewed });
       } else {
-        this.fail(`unsupported statement in namespace ${globalName}`);
+        const existing = methodGroups.get(callable.name);
+        if (existing !== undefined) existing.overloads.push(callable);
+        else methodGroups.set(callable.name, { overloads: [callable], readonly: true });
       }
     }
     this.expect(SyntaxKind.CloseBraceToken, "'}'");
+
+    for (const [name, group] of methodGroups) {
+      const where = `${whereIface}.${name}`;
+      const first = group.overloads[0];
+      if (first === undefined) continue;
+      const sigs: FunctionTerm[] = [];
+      for (const o of group.overloads) {
+        const eff0 = buildEffect(o.ret, o.doc, where, null, false);
+        const eff = attachBounds(eff0, o.doc, o.explicitReceiver ?? selfRef, o.paramNames, o.params, o.rest, o.ret.result, where, this.viewsUnion);
+        const receiver: TypeTerm = o.explicitReceiver ?? { k: "self", span: spanZero };
+        const result: TypeTerm = o.ret.resultIsReceiver ? { k: "self", span: spanZero } : o.ret.result;
+        sigs.push({
+          k: "function",
+          effect: eff ?? ordinaryEffect,
+          receiver,
+          params: o.params,
+          rest: o.rest,
+          result,
+          span: spanZero,
+        });
+      }
+      const trust = trustFromDoc(first.doc, where, sigs.map(s => s.effect));
+      typeMemberTrust.set(`${ifaceName}.${name}`, trust);
+      const [only] = sigs;
+      const type: TypeTerm = sigs.length === 1 && only !== undefined
+        ? only
+        : { k: "intersection", parts: sigs, span: spanZero };
+      fields.push({ name, optional: false, readonly: true, type, span: spanZero });
+    }
+
+    const objTerm: TypeTerm = {
+      k: "object",
+      fields,
+      stringIndex: null,
+      calls: [],
+      span: spanZero,
+      ...(viewFormat === undefined ? {} : { view: viewFormat }),
+      ...(hostTag === undefined ? {} : { host: hostTag }),
+    };
+    const expression: TypeTerm = bases.length === 0
+      ? objTerm
+      : { k: "intersection", parts: [...bases, objTerm], span: spanZero };
+    const def: TypeDefinition = { declaration: id, parameters: [], bases: [], expression };
+    this.definitions.set(ifaceName, def);
+
+    const parts = this.parseReviewedParts(ifaceDoc, whereIface);
+    if (parts.length > 0) {
+      const typeArgsRaw = singleTag(ifaceDoc, "typeArgs", whereIface);
+      const typeArgs = typeArgsRaw === undefined ? undefined
+        : typeArgsRaw.split(",").map(s => {
+            const p = new ContractParser(s.trim(), `${whereIface}@typeArgs`);
+            return p.parseType([], []).type;
+          });
+      outTypes.push({
+        name: ifaceName,
+        definition: def,
+        parts,
+        ...(viewFormat === undefined ? {} : { view: "bytes" }),
+        ...(typeArgs === undefined ? {} : { arguments: typeArgs }),
+      });
+    }
+  }
+
+  private parseNamespace(nsTrivia: string): { globals: GlobalEntry[]; intrinsics: IntrinsicContract[] } {
+    this.expect(SyntaxKind.NamespaceKeyword, "'namespace'");
+    const nsName = this.takeName();
+    const whereNs = `${this.fileName}:${nsName}`;
+    const nsDoc = parseJsDoc(nsTrivia, whereNs);
+    const nsGlobalName = singleTag(nsDoc, "globalName", whereNs) ?? nsName;
+    const nsOrigin = singleTag(nsDoc, "origin", whereNs);
+    this.expect(SyntaxKind.OpenBraceToken, "'{'");
+
+    if (nsName === "Intrinsics") {
+      const out = this.parseIntrinsicsNamespace(whereNs);
+      this.expect(SyntaxKind.CloseBraceToken, "'}'");
+      return { globals: [], intrinsics: out };
+    }
+
+    const entries: GlobalEntry[] = [];
+    let pendingGroup: { name: string; overloads: ParsedCallable[] } | null = null;
+    const flushPending = (): void => {
+      if (pendingGroup === null) return;
+      entries.push(...this.emitGlobalCallable(nsGlobalName, pendingGroup.name, nsOrigin, pendingGroup.overloads));
+      pendingGroup = null;
+    };
+    while (this.current() !== SyntaxKind.CloseBraceToken) {
+      const trivia = this.triviaBefore();
+      if (this.current() === SyntaxKind.FunctionKeyword) {
+        this.next();
+        const callable = this.parseCallable([], whereNs, trivia);
+        if (pendingGroup !== null && pendingGroup.name === callable.name && !callable.doc.tags.has("reviewed")) {
+          pendingGroup.overloads.push(callable);
+        } else {
+          flushPending();
+          pendingGroup = { name: callable.name, overloads: [callable] };
+        }
+      } else if (this.current() === SyntaxKind.ConstKeyword) {
+        flushPending();
+        this.next();
+        const member = this.takeName();
+        const where = `${whereNs}.${member}`;
+        this.expect(SyntaxKind.ColonToken, "':' in const declaration");
+        const { type } = this.parseType([], []);
+        this.expect(SyntaxKind.SemicolonToken, "';' after const declaration");
+        const doc = parseJsDoc(trivia, where);
+        entries.push(...this.emitGlobalConstMember(nsGlobalName, member, nsOrigin, type, doc, where));
+      } else {
+        this.fail(`unsupported statement in namespace ${nsName}`);
+      }
+    }
+    flushPending();
+    this.expect(SyntaxKind.CloseBraceToken, "'}'");
+    return { globals: entries, intrinsics: [] };
+  }
+
+  private parseIntrinsicsNamespace(whereNs: string): IntrinsicContract[] {
+    const groups: { name: string; overloads: ParsedCallable[] }[] = [];
+    while (this.current() !== SyntaxKind.CloseBraceToken) {
+      const trivia = this.triviaBefore();
+      this.expect(SyntaxKind.FunctionKeyword, "'function' in Intrinsics");
+      const callable = this.parseCallable([], whereNs, trivia);
+      const last = groups.at(-1);
+      if (last !== undefined && last.name === callable.name && !callable.doc.tags.has("intrinsic")) {
+        last.overloads.push(callable);
+      } else {
+        groups.push({ name: callable.name, overloads: [callable] });
+      }
+    }
+
+    const out: IntrinsicContract[] = [];
+    for (const group of groups) {
+      const first = group.overloads[0];
+      if (first === undefined) continue;
+      const where = `${whereNs}.${group.name}`;
+      const intrinsicName = singleTag(first.doc, "intrinsic", where);
+      if (intrinsicName === undefined) throw Error(`${where}: intrinsic declaration requires @intrinsic`);
+      const typeParams: SourceTypeParameter<TypeTerm>[] = first.typeParams
+        .filter((p): p is Extract<ParsedTypeParam, { kind: "type" }> => p.kind === "type")
+        .map(p => ({ name: p.name, bound: p.bound, resolution: null }));
+
+      const sigs: FunctionTerm[] = [];
+      for (const o of group.overloads) {
+        const eff0 = buildEffect(o.ret, o.doc, where, null, false);
+        const rawResult = o.ret.promise !== null ? o.ret.promise.type : o.ret.result;
+        const eff = attachBounds(
+          eff0,
+          o.doc,
+          o.explicitReceiver ?? undefined,
+          o.paramNames,
+          o.params,
+          o.rest,
+          rawResult,
+          where,
+          this.viewsUnion,
+        );
+        sigs.push({
+          k: "function",
+          effect: eff ?? ordinaryEffect,
+          receiver: o.explicitReceiver,
+          params: o.params,
+          rest: o.rest,
+          result: rawResult,
+          span: spanZero,
+        });
+      }
+      const [only] = sigs;
+      const rawType: TypeTerm = sigs.length === 1 && only !== undefined
+        ? only
+        : { k: "intersection", parts: sigs, span: spanZero };
+
+      const effects = signatureEffects(rawType);
+      const onThrowTag = singleTag(first.doc, "onThrow", where);
+      const spec = singleTag(first.doc, "spec", where);
+      const storesRaw = singleTag(first.doc, "stores", where) ?? "operands";
+      const callsArgsRaw = singleTag(first.doc, "callsArgs", where) ?? "during";
+      const passesOwnAllocations = first.doc.tags.has("passesOwnAllocations");
+      const trust = checkTrust(intrinsicName, {
+        onThrow: onThrowTag ?? throwBound(effects),
+        stores: storesRaw,
+        callsArgs: callsArgsRaw,
+        passesOwnAllocations,
+        spec,
+      }, effects);
+
+      out.push({
+        name: intrinsicName,
+        trust,
+        typeParams,
+        build: (promise, view) => hasPlaceholder(rawType) ? resolvePlaceholders(rawType, undefined, view, promise) : rawType,
+      });
+    }
+    return out;
+  }
+
+  private parseGlobalFunction(trivia: string): GlobalEntry[] {
+    this.expect(SyntaxKind.FunctionKeyword, "'function'");
+    const callable = this.parseCallable([], this.fileName, trivia);
+    return this.emitGlobalCallable(callable.name, undefined, undefined, [callable]);
+  }
+
+  private parseGlobalConst(trivia: string): GlobalEntry[] {
+    this.expect(SyntaxKind.ConstKeyword, "'const'");
+    const rawName = this.takeName();
+    const whereConst = `${this.fileName}:${rawName}`;
+    const constDoc = parseJsDoc(trivia, whereConst);
+    const globalName = singleTag(constDoc, "globalName", whereConst) ?? rawName;
+    const constOrigin = singleTag(constDoc, "origin", whereConst);
+    this.expect(SyntaxKind.ColonToken, "':' in declare const");
+
+    // Plain global constant or constructor/instanceof binding (`Infinity`, `document`, `Array`, etc.)
+    if (this.current() !== SyntaxKind.OpenBraceToken) {
+      const { type } = this.parseType([], []);
+      this.expect(SyntaxKind.SemicolonToken, "';' after declare const");
+      return this.emitGlobalConstMember(globalName, undefined, constOrigin, type, constDoc, whereConst);
+    }
+
+    // Object-type global (`declare const Object: { ... };`, `declare const Uint8Array: { new (...): ...; };`)
+    this.next(); // consume '{'
+    const groups: { key: string; overloads: ParsedCallable[] }[] = [];
+    while (this.current() !== SyntaxKind.CloseBraceToken) {
+      const member = this.parseMember([], whereConst, true);
+      const key = member.isConstruct ? "$new" : member.isCall ? "$call" : member.name;
+      const last = groups.at(-1);
+      if (last !== undefined && last.key === key && !member.doc.tags.has("reviewed") && !member.isProperty) {
+        last.overloads.push(member);
+      } else {
+        groups.push({ key, overloads: [member] });
+      }
+    }
+    this.expect(SyntaxKind.CloseBraceToken, "'}'");
+    this.expect(SyntaxKind.SemicolonToken, "';' after declare const object");
+
+    const entries: GlobalEntry[] = [];
+    // If the outer `declare const` carries `@constructs` + `@reviewed`, all
+    // construct signatures in the block belong to one `GlobalEntry` (e.g.
+    // `Uint8Array`, `TextDecoder`, `ArrayBuffer`, `DataView`, `URL`, `OffscreenCanvas`).
+    if (constDoc.tags.has("constructs")) {
+      const reviewedList = multiTag(constDoc, "reviewed");
+      if (reviewedList.length === 0) throw Error(`${whereConst}: @constructs requires @reviewed`);
+      const constructGroup = groups.find(g => g.key === "$new");
+      if (constructGroup === undefined) throw Error(`${whereConst}: @constructs requires at least one new(...) signature`);
+      const forms: Stated[] = [];
+      const allTerms: TypeTerm[] = [];
+      for (const o of constructGroup.overloads) {
+        const eff0 = buildEffect(o.ret, o.doc, whereConst, null, false);
+        const eff = attachBounds(eff0, o.doc, undefined, o.paramNames, o.params, o.rest, o.ret.result, whereConst, this.viewsUnion);
+        allTerms.push(...o.params, ...(o.rest === null ? [] : [o.rest]), o.ret.result);
+        forms.push({
+          binders: o.typeParams.filter((p): p is Extract<ParsedTypeParam, { kind: "type" }> => p.kind === "type").map(p => p.name),
+          params: o.params,
+          ...(o.rest === null ? {} : { rest: o.rest }),
+          result: o.ret.result,
+          ...(eff === undefined ? {} : { effect: eff }),
+        });
+      }
+      const defs = collectDefinitions(allTerms, this.allDefinitions(), this.allCompanions());
+      const lowering = parseLoweringTag(singleTag(constDoc, "lowering", whereConst), whereConst);
+      const typeOfTag = singleTag(constDoc, "lowering", whereConst);
+      // Allow a second lowering (e.g. `OffscreenCanvas` has `typeOf`, `URL` has `serialized`, `DataView` has `privateView`)
+      const lowerings = multiTag(constDoc, "lowering").reduce<LoweringSpec>(
+        (acc, tag) => ({ ...acc, ...parseLoweringTag(tag, whereConst) }),
+        typeOfTag === undefined ? lowering : {},
+      );
+      const outerEffect = forms.length === 1 ? forms[0]?.effect : forms.at(-1)?.effect;
+      const trustEffects = forms.map(f => f.effect ?? outerEffect);
+      const trust = trustFromDoc(constDoc, whereConst, trustEffects);
+      const host = hostFromDoc(constDoc, whereConst);
+      const outerEffectText = outerEffect === undefined ? undefined : JSON.stringify(outerEffect);
+      const cleanedForms = forms.map((f): Stated => {
+        if (outerEffectText !== undefined && f.effect !== undefined && JSON.stringify(f.effect) === outerEffectText) {
+          const { effect: _e, ...rest } = f;
+          return rest;
+        }
+        return f;
+      });
+      for (const sig of reviewedList) {
+        const single = cleanedForms.length === 1 ? cleanedForms[0] : undefined;
+        entries.push({
+          host,
+          ...(constOrigin === undefined ? {} : { origin: constOrigin }),
+          trust,
+          global: globalName,
+          signature: sig,
+          constructs: true,
+          ...lowerings,
+          ...(outerEffect === undefined ? {} : { effect: outerEffect }),
+          ...(single !== undefined ? { stated: single } : { forms: cleanedForms }),
+          ...(defs.length === 0 ? {} : { definitions: defs }),
+        });
+      }
+      return entries;
+    }
+
+    for (const group of groups) {
+      const first = group.overloads[0];
+      if (first === undefined) continue;
+      if (first.isProperty) {
+        const where = `${whereConst}.${first.name}`;
+        entries.push(...this.emitGlobalConstMember(globalName, first.name, constOrigin, first.ret.result, first.doc, where));
+      } else {
+        const memberName = first.isConstruct || first.isCall ? undefined : first.name;
+        entries.push(...this.emitGlobalCallable(globalName, memberName, constOrigin, group.overloads));
+      }
+    }
     return entries;
+  }
+
+  private emitGlobalConstMember(
+      globalName: string,
+      member: string | undefined,
+      outerOrigin: string | undefined,
+      type: TypeTerm,
+      doc: ParsedJsDoc,
+      where: string,
+  ): GlobalEntry[] {
+    const reviewedList = multiTag(doc, "reviewed");
+    if (reviewedList.length === 0) throw Error(`${where}: global constant requires @reviewed`);
+    const origin = singleTag(doc, "origin", where) ?? outerOrigin;
+    const host = hostFromDoc(doc, where);
+    const trust = trustFromDoc(doc, where, [undefined]);
+    const isConstant = doc.tags.has("constant");
+    const lowerings = multiTag(doc, "lowering").reduce<LoweringSpec>(
+      (acc, tag) => ({ ...acc, ...parseLoweringTag(tag, where) }),
+      {},
+    );
+    const defs = collectDefinitions([type], this.allDefinitions(), this.allCompanions());
+    const omitStated = lowerings.test !== undefined || lowerings.intrinsic !== undefined ||
+      (origin === undefined && member !== undefined && !isConstant && type.k === "atom" && type.name === "number" &&
+        reviewedList.every(r => r.startsWith("readonly ") && r.endsWith(": number;")));
+    return reviewedList.map((signature): GlobalEntry => ({
+      host,
+      ...(origin === undefined ? {} : { origin }),
+      trust,
+      global: globalName,
+      ...(member === undefined ? {} : { member }),
+      signature,
+      ...(isConstant ? { constant: true } : {}),
+      ...lowerings,
+      ...(omitStated ? {} : { stated: { binders: [], params: [], result: type } }),
+      ...(defs.length === 0 ? {} : { definitions: defs }),
+    }));
+  }
+
+  private emitGlobalCallable(
+      globalName: string,
+      member: string | undefined,
+      outerOrigin: string | undefined,
+      overloads: readonly ParsedCallable[],
+  ): GlobalEntry[] {
+    const first = overloads[0];
+    if (first === undefined) return [];
+    const where = `${this.fileName}:${globalName}${member === undefined ? "" : `.${member}`}`;
+    const reviewedList = multiTag(first.doc, "reviewed");
+    if (reviewedList.length === 0) throw Error(`${where}: global declaration requires @reviewed`);
+    const origin = singleTag(first.doc, "origin", where) ?? outerOrigin;
+    const host = hostFromDoc(first.doc, where);
+    const isValue = first.doc.tags.has("value");
+    const isConstruct = first.doc.tags.has("construct");
+    const lowerings = multiTag(first.doc, "lowering").reduce<LoweringSpec>(
+      (acc, tag) => ({ ...acc, ...parseLoweringTag(tag, where) }),
+      {},
+    );
+
+    const forms: Stated[] = [];
+    const allTerms: TypeTerm[] = [];
+    let needsResolver = false;
+    for (const o of overloads) {
+      const eff0 = buildEffect(o.ret, o.doc, where, null, false);
+      const eff = attachBounds(eff0, o.doc, undefined, o.paramNames, o.params, o.rest, o.ret.result, where, this.viewsUnion);
+      const binders = o.typeParams
+        .filter((p): p is Extract<ParsedTypeParam, { kind: "type" }> => p.kind === "type")
+        .map(p => p.name);
+      const result: TypeTerm = o.ret.resultIsReceiver ? { k: "self", span: spanZero } : o.ret.result;
+      allTerms.push(...o.params, ...(o.rest === null ? [] : [o.rest]), result);
+      if (o.params.some(hasPlaceholder) || (o.rest !== null && hasPlaceholder(o.rest)) || hasPlaceholder(result)) {
+        needsResolver = true;
+      }
+      forms.push({
+        binders,
+        params: o.params,
+        ...(o.rest === null ? {} : { rest: o.rest }),
+        result,
+        ...(eff === undefined ? {} : { effect: eff }),
+      });
+    }
+
+    const defs = collectDefinitions(allTerms, this.allDefinitions(), this.allCompanions());
+    const single = forms.length === 1 ? forms[0] : undefined;
+    const firstEffectText = forms[0]?.effect === undefined ? undefined : JSON.stringify(forms[0].effect);
+    const hasDistinctFormEffects = forms.length > 1 && forms.some(f => (f.effect === undefined ? undefined : JSON.stringify(f.effect)) !== firstEffectText);
+    const entryEffect = !hasDistinctFormEffects ? single?.effect ?? forms[0]?.effect : undefined;
+    const entryEffectText = entryEffect === undefined ? undefined : JSON.stringify(entryEffect);
+    const trustEffects = forms.map(f => f.effect ?? entryEffect ?? (hasDistinctFormEffects ? ordinaryEffect : undefined));
+    const trust = trustFromDoc(first.doc, where, trustEffects);
+
+    // Pure lowering-only entries (test, freezes, receiverApply, templateTag,
+    // intrinsic, prototypeTest, filled) carry no `stated`/`forms`.
+    const loweringOnly = lowerings.test !== undefined || lowerings.freezes === true ||
+      lowerings.receiverApply === true || lowerings.templateTag !== undefined ||
+      lowerings.intrinsic !== undefined || lowerings.prototypeTest !== undefined ||
+      lowerings.filled !== undefined;
+
+    const buildStated = (f: Stated): Stated => {
+      if (entryEffectText !== undefined && f.effect !== undefined && JSON.stringify(f.effect) === entryEffectText) {
+        const { effect: _e, ...rest } = f;
+        return rest;
+      }
+      if (hasDistinctFormEffects && f.effect === undefined) {
+        return { ...f, effect: ordinaryEffect };
+      }
+      return f;
+    };
+
+    return reviewedList.map((signature): GlobalEntry => {
+      if (loweringOnly) {
+        return {
+          host,
+          ...(origin === undefined ? {} : { origin }),
+          trust,
+          global: globalName,
+          ...(member === undefined ? {} : { member }),
+          signature,
+          ...lowerings,
+          ...(entryEffect === undefined ? {} : { effect: entryEffect }),
+          ...(defs.length === 0 ? {} : { definitions: defs }),
+        };
+      }
+      const singleForm = single !== undefined ? buildStated(single) : undefined;
+      const multiForms = single === undefined ? forms.map(buildStated) : undefined;
+      return {
+        host,
+        ...(origin === undefined ? {} : { origin }),
+        trust,
+        global: globalName,
+        ...(member === undefined ? {} : { member }),
+        signature,
+        ...(isValue ? { value: true } : {}),
+        ...(isConstruct ? { construct: true } : {}),
+        ...lowerings,
+        ...(entryEffect === undefined ? {} : { effect: entryEffect }),
+        ...(singleForm !== undefined
+          ? {
+              stated: needsResolver
+                ? (library, view) => ({
+                    ...singleForm,
+                    params: singleForm.params.map(p => resolvePlaceholders(p, library, view)),
+                    ...(singleForm.rest === undefined ? {} : { rest: resolvePlaceholders(singleForm.rest, library, view) }),
+                    result: resolvePlaceholders(singleForm.result, library, view),
+                  })
+                : singleForm,
+            }
+          : multiForms !== undefined
+            ? {
+                forms: needsResolver
+                  ? (library, view) => multiForms.map(f => ({
+                      ...f,
+                      params: f.params.map(p => resolvePlaceholders(p, library, view)),
+                      ...(f.rest === undefined ? {} : { rest: resolvePlaceholders(f.rest, library, view) }),
+                      result: resolvePlaceholders(f.result, library, view),
+                    }))
+                  : multiForms,
+              }
+            : {}),
+        ...(defs.length === 0 ? {} : { definitions: defs }),
+      };
+    });
   }
 
   private parseModule(): ModuleEntry[] {
@@ -347,35 +1779,192 @@ class ContractParser {
     const moduleName = rawModule.startsWith("node:") ? rawModule.slice(5) : rawModule;
     this.expect(SyntaxKind.OpenBraceToken, "'{'");
     const entries: ModuleEntry[] = [];
+
+    const emitModFunc = (name: string, member: string | undefined, callable: ParsedCallable): void => {
+      const where = `${this.fileName}:${rawModule}.${member ?? name}`;
+      const reviewedList = multiTag(callable.doc, "reviewed");
+      const [signature, ...alternatives] = reviewedList.length > 0 ? reviewedList : [callable.rawText];
+      if (signature === undefined) throw Error(`${where}: missing signature`);
+      const eff0 = buildEffect(callable.ret, callable.doc, where, null, true);
+      const eff = attachBounds(eff0, callable.doc, undefined, callable.paramNames, callable.params, callable.rest, callable.ret.result, where, this.viewsUnion);
+      const trust = trustFromDoc(callable.doc, where, [eff]);
+      const lowering = parseLoweringTag(singleTag(callable.doc, "lowering", where), where);
+      const binders = callable.typeParams
+        .filter((p): p is Extract<ParsedTypeParam, { kind: "type" }> => p.kind === "type")
+        .map(p => p.name);
+      const promise = callable.ret.promise === null ? undefined
+        : callable.ret.promise.kind === "guards"
+          ? { param: callable.ret.promise.param, type: callable.ret.promise.type, kind: "guards" as const }
+          : { param: callable.ret.promise.param, type: callable.ret.promise.type };
+      const result: TypeTerm = callable.ret.promise === null
+        ? callable.ret.result
+        : callable.ret.promise.kind === "guards" ? atom("boolean") : atom("void");
+      const allTerms = [...callable.params, ...(callable.rest === null ? [] : [callable.rest]), result,
+        ...(promise === undefined ? [] : [promise.type])];
+      const defs = collectDefinitions(allTerms, this.allDefinitions(), this.allCompanions());
+
+      // Allow `@memberName a, b` to emit identical contract entries for aliased
+      // members (e.g. `assert/strict`'s `equal`/`strictEqual`).
+      const aliasMembersRaw = singleTag(callable.doc, "memberName", where);
+      const targetMembers: (string | undefined)[] = aliasMembersRaw !== undefined
+        ? aliasMembersRaw.split(/[,\s]+/).filter(Boolean)
+        : [member];
+
+      for (const m of targetMembers) {
+        entries.push({
+          trust,
+          module: moduleName,
+          name,
+          ...(m === undefined ? {} : { member: m }),
+          signature,
+          ...(alternatives.length === 0 ? {} : { alternatives }),
+          stated: {
+            binders,
+            params: callable.params,
+            ...(callable.rest === null ? {} : { rest: callable.rest }),
+            result,
+          },
+          ...(eff === undefined ? {} : { effect: eff }),
+          ...(promise === undefined ? {} : { promise }),
+          ...(lowering.lowering === undefined ? {} : { lowering: lowering.lowering }),
+          ...(lowering.serialized === undefined ? {} : { serialized: lowering.serialized }),
+          ...(defs.length === 0 ? {} : { definitions: defs }),
+        });
+      }
+    };
+
+    const deferredDefaultFns: { name: string; callable: ParsedCallable }[] = [];
+    const deferredDefaultNs: { nsName: string; member: string; callable: ParsedCallable }[] = [];
+
     while (this.current() !== SyntaxKind.CloseBraceToken) {
       const trivia = this.triviaBefore();
       const start = this.scanner.getTokenStart();
-      if (this.current() === SyntaxKind.ExportKeyword) this.next();
-      this.expect(SyntaxKind.FunctionKeyword, "'function'");
-      const callable = this.parseCallable(undefined, [], `${this.fileName}:${rawModule}`, trivia, start);
-      const where = `${this.fileName}:${rawModule}.${callable.name}`;
-      const reviewed = singleTag(callable.doc, "reviewed", where) ?? callable.rawText;
-      const trust = trustFromDoc(callable.doc, where, [callable.effect]);
-      entries.push({
-        trust,
-        module: moduleName,
-        name: callable.name,
-        signature: reviewed,
-        stated: {
-          binders: callable.binders,
-          params: callable.params,
-          ...(callable.rest === null ? {} : { rest: callable.rest }),
-          result: callable.result,
-        },
-        ...(callable.effect === undefined ? {} : { effect: callable.effect }),
-      });
+      const hasExport = this.current() === SyntaxKind.ExportKeyword;
+      if (hasExport) this.next();
+      if (this.current() === SyntaxKind.DefaultKeyword) {
+        this.next();
+        if (this.current() === SyntaxKind.FunctionKeyword) {
+          this.next();
+          const callable = this.parseCallable([], `${this.fileName}:${rawModule}`, trivia, start);
+          emitModFunc("default", undefined, callable);
+        } else {
+          const defaultName = this.takeName();
+          this.expect(SyntaxKind.SemicolonToken, "';' after export default");
+          for (const f of deferredDefaultFns) {
+            if (f.name === defaultName) emitModFunc("default", undefined, f.callable);
+          }
+          for (const m of deferredDefaultNs) {
+            if (m.nsName === defaultName) emitModFunc("default", m.member, m.callable);
+          }
+        }
+      } else if (this.current() === SyntaxKind.NamespaceKeyword) {
+        this.next();
+        const nsName = this.takeName();
+        this.expect(SyntaxKind.OpenBraceToken, "'{'");
+        while (this.current() !== SyntaxKind.CloseBraceToken) {
+          const mTrivia = this.triviaBefore();
+          const mStart = this.scanner.getTokenStart();
+          if (this.current() === SyntaxKind.ExportKeyword) this.next();
+          this.expect(SyntaxKind.FunctionKeyword, "'function' in module namespace");
+          const callable = this.parseCallable([], `${this.fileName}:${rawModule}`, mTrivia, mStart);
+          if (hasExport) emitModFunc("default", callable.name, callable);
+          else deferredDefaultNs.push({ nsName, member: callable.name, callable });
+        }
+        this.expect(SyntaxKind.CloseBraceToken, "'}'");
+      } else if (this.current() === SyntaxKind.ConstKeyword) {
+        this.next();
+        const name = this.takeName();
+        const where = `${this.fileName}:${rawModule}.${name}`;
+        this.expect(SyntaxKind.ColonToken, "':' in module const");
+        const { type } = this.parseType([], []);
+        this.expect(SyntaxKind.SemicolonToken, "';' after module const");
+        const doc = parseJsDoc(trivia, where);
+        const reviewedList = multiTag(doc, "reviewed");
+        const [signature, ...alternatives] = reviewedList;
+        if (signature === undefined) throw Error(`${where}: module const requires @reviewed`);
+        const trust = trustFromDoc(doc, where, [undefined]);
+        const defs = collectDefinitions([type], this.allDefinitions(), this.allCompanions());
+        entries.push({
+          trust,
+          module: moduleName,
+          name,
+          signature,
+          ...(alternatives.length === 0 ? {} : { alternatives }),
+          constant: true,
+          stated: { binders: [], params: [], result: type },
+          ...(defs.length === 0 ? {} : { definitions: defs }),
+        });
+      } else {
+        this.expect(SyntaxKind.FunctionKeyword, "'function'");
+        const callable = this.parseCallable([], `${this.fileName}:${rawModule}`, trivia, start);
+        if (hasExport) emitModFunc(callable.name, undefined, callable);
+        else deferredDefaultFns.push({ name: callable.name, callable });
+      }
     }
     this.expect(SyntaxKind.CloseBraceToken, "'}'");
     return entries;
   }
 
+  /** Parse a member of an interface or object-type `declare const`:
+   * property (`[readonly] name[?]: Type;`), construct signature (`new <...>(...): Ret;`),
+   * call signature (`<...>(...): Ret;`), or method (`name<...>(...): Ret;`). */
+  private parseMember(outerBinders: readonly string[], prefix: string, allowCallAndConstruct: boolean): ParsedCallable {
+    const trivia = this.triviaBefore();
+    const start = this.scanner.getTokenStart();
+
+    if (allowCallAndConstruct && this.current() === SyntaxKind.NewKeyword) {
+      this.next();
+      return this.parseSignatureTail("$new", true, false, outerBinders, prefix, trivia, start);
+    }
+    if (allowCallAndConstruct && (this.current() === SyntaxKind.OpenParenToken || this.current() === SyntaxKind.LessThanToken)) {
+      return this.parseSignatureTail("$call", false, true, outerBinders, prefix, trivia, start);
+    }
+
+    const isReadonly = this.current() === SyntaxKind.ReadonlyKeyword;
+    if (isReadonly) this.next();
+
+    const name = this.takePropertyName();
+    if (this.current() === SyntaxKind.ColonToken || this.current() === SyntaxKind.QuestionToken) {
+      const optional = this.current() === SyntaxKind.QuestionToken;
+      if (optional) this.next();
+      this.expect(SyntaxKind.ColonToken, `':' after property ${name}`);
+      const { type, hasWrapper } = this.parseType(outerBinders, []);
+      const end = this.scanner.getTokenEnd();
+      this.expect(SyntaxKind.SemicolonToken, "';'");
+      const rawText = this.text.slice(start, end).trim();
+      const doc = parseJsDoc(trivia, `${prefix}.${name}`);
+      return {
+        name,
+        isConstruct: false,
+        isCall: false,
+        isProperty: true,
+        typeParams: [],
+        explicitReceiver: null,
+        paramNames: [],
+        params: [],
+        rest: null,
+        ret: {
+          result: type,
+          frame: null,
+          fresh: false,
+          freshRegion: false,
+          freshObject: false,
+          freshBuffer: false,
+          promise: null,
+          resultAs: null,
+          resultIsReceiver: false,
+          hasWrapper,
+        },
+        doc,
+        rawText,
+      };
+    }
+
+    if (isReadonly) this.fail(`unexpected 'readonly' before method ${name}`);
+    return this.parseSignatureTail(name, false, false, outerBinders, prefix, trivia, start);
+  }
+
   private parseCallable(
-      receiver: TypeTerm | undefined,
       outerBinders: readonly string[],
       prefix: string,
       givenTrivia?: string,
@@ -383,12 +1972,28 @@ class ContractParser {
   ): ParsedCallable {
     const trivia = givenTrivia ?? this.triviaBefore();
     const start = givenStart ?? this.scanner.getTokenStart();
-    const name = this.takeName();
+    const name = this.takePropertyName();
+    return this.parseSignatureTail(name, false, false, outerBinders, prefix, trivia, start);
+  }
+
+  private parseSignatureTail(
+      name: string,
+      isConstruct: boolean,
+      isCall: boolean,
+      outerBinders: readonly string[],
+      prefix: string,
+      trivia: string,
+      start: number,
+  ): ParsedCallable {
     const where = `${prefix}.${name}`;
     const doc = parseJsDoc(trivia, where);
-    const ownBinders = this.parseTypeParams();
-    const binders = [...ownBinders, ...outerBinders];
+    const typeParams = this.parseTypeParams(outerBinders);
+    const ownTypeBinders = typeParams.filter((p): p is Extract<ParsedTypeParam, { kind: "type" }> => p.kind === "type").map(p => p.name);
+    const effectVars = typeParams.filter((p): p is Extract<ParsedTypeParam, { kind: "effect" }> => p.kind === "effect").map(p => p.name);
+    const binders = [...ownTypeBinders, ...outerBinders];
+
     this.expect(SyntaxKind.OpenParenToken, "'('");
+    let explicitReceiver: TypeTerm | null = null;
     const paramNames: string[] = [];
     const params: TypeTerm[] = [];
     let rest: TypeTerm | null = null;
@@ -400,9 +2005,11 @@ class ContractParser {
       const optional = this.current() === SyntaxKind.QuestionToken;
       if (optional) this.next();
       this.expect(SyntaxKind.ColonToken, `':' after parameter ${paramName}`);
-      const parsed = this.parseType(binders);
+      const parsed = this.parseType(binders, effectVars);
       if (parsed.hasWrapper) hasWrapper = true;
-      if (isRest) {
+      if (paramName === "this" && !isRest && params.length === 0 && explicitReceiver === null) {
+        explicitReceiver = parsed.type;
+      } else if (isRest) {
         if (parsed.type.k !== "array") this.fail(`rest parameter ${paramName} must have an array type`);
         rest = parsed.type.element;
       } else {
@@ -414,94 +2021,162 @@ class ContractParser {
     }
     this.expect(SyntaxKind.CloseParenToken, "')'");
     this.expect(SyntaxKind.ColonToken, "':' before return type");
-    const ret = this.parseReturnType(binders);
-    if (ret.hasWrapper) hasWrapper = true;
+    const ret = this.parseReturnType(binders, effectVars, paramNames);
     const end = this.scanner.getTokenEnd();
     this.expect(SyntaxKind.SemicolonToken, "';'");
     const rawText = this.text.slice(start, end).trim();
-    const hasBounds = doc.requires.length > 0 || doc.ensures.length > 0;
-    let effect = ret.effect;
-    if (hasBounds) {
-      if (rest !== null) throw Error(`${where}: bound clauses require plain fixed parameters`);
-      const namedParams: [string, TypeTerm][] = [];
-      for (let i = 0; i < paramNames.length; i++) {
-        const pn = paramNames[i];
-        const pt = params[i];
-        if (pn !== undefined && pt !== undefined) namedParams.push([pn, pt]);
-      }
-      const bounds = nativeBounds({
-        ...(receiver === undefined ? {} : { receiver }),
-        params: namedParams,
-        result: ret.result,
-        requires: doc.requires,
-        ensures: doc.ensures,
-      });
-      effect = withConditions(effect ?? ordinaryEffect, bounds.pre, bounds.ensures);
-    }
     return {
       name,
-      binders: ownBinders,
+      isConstruct,
+      isCall,
+      isProperty: false,
+      typeParams,
+      explicitReceiver,
       paramNames,
       params,
       rest,
-      result: ret.result,
-      effect,
-      explicitEffect: ret.effect !== undefined,
-      hasBounds,
-      hasWrapper,
+      ret: { ...ret, hasWrapper: ret.hasWrapper || hasWrapper },
       doc,
       rawText,
     };
   }
 
-  private parseReturnType(binders: readonly string[]): ParsedReturn {
+  private parseReturnType(
+      binders: readonly string[],
+      effectVars: readonly string[],
+      paramNames: readonly string[],
+  ): ParsedReturn {
     if (this.isWord("Effects")) {
       this.next();
       this.expect(SyntaxKind.LessThanToken, "'<' after Effects");
-      const frame = this.parseFrameLiteral();
+      const frame = this.parseFrameArg(effectVars, paramNames);
       this.expect(SyntaxKind.CommaToken, "',' in Effects<P, T>");
-      let fresh = false;
-      let inner: { type: TypeTerm; hasWrapper: boolean };
-      if (this.isWord("Fresh")) {
-        fresh = true;
-        inner = this.parseFresh(binders);
-      } else {
-        inner = this.parseType(binders);
-      }
+      const inner = this.parseReturnPayload(binders, effectVars);
       this.expect(SyntaxKind.GreaterThanToken, "'>' closing Effects");
-      const effect = !fresh && !frame.onThrow && frame.footprint.value === "keep" && frame.footprint.spine === "keep" &&
-          frame.footprint.view === undefined
-        ? emptyEffect
-        : footprintEffect(frame.footprint, { onThrow: frame.onThrow, fresh });
-      return { result: inner.type, effect, hasWrapper: true };
+      return { ...inner, frame, hasWrapper: true };
     }
-    if (this.isWord("Fresh")) {
-      const inner = this.parseFresh(binders);
+    return { ...this.parseReturnPayload(binders, effectVars), frame: null };
+  }
+
+  /** Parse the payload `T` of a return type (possibly wrapped in `Fresh<...>`,
+   * `FreshRegion<...>`, `FreshObject<...>`, `FreshBuffer<...>`, `Guards<i, T>`,
+   * `Asserts<i, T>`, `this`, or `Iterator`/`IterableIterator`/`NativeIterator`). */
+  private parseReturnPayload(
+      binders: readonly string[],
+      effectVars: readonly string[],
+  ): Omit<ParsedReturn, "frame"> {
+    let fresh = false;
+    let freshRegion = false;
+    let freshObject = false;
+    let freshBuffer = false;
+    let hasWrapper = false;
+
+    while (this.isWord("Fresh") || this.isWord("FreshRegion") || this.isWord("FreshObject") || this.isWord("FreshBuffer")) {
+      const w = this.scanner.getTokenText();
+      this.next();
+      this.expect(SyntaxKind.LessThanToken, `'<' after ${w}`);
+      const inner = this.parseReturnPayload(binders, effectVars);
+      this.expect(SyntaxKind.GreaterThanToken, `'>' closing ${w}`);
+      if (w === "Fresh") fresh = true;
+      else if (w === "FreshRegion") { fresh = true; freshRegion = true; }
+      else if (w === "FreshObject") freshObject = true;
+      else freshBuffer = true;
+      hasWrapper = true;
       return {
-        result: inner.type,
-        effect: footprintEffect({ value: "any", spine: "any" }, { fresh: true }),
+        ...inner,
+        fresh: fresh || inner.fresh,
+        freshRegion: freshRegion || inner.freshRegion,
+        freshObject: freshObject || inner.freshObject,
+        freshBuffer: freshBuffer || inner.freshBuffer,
         hasWrapper: true,
       };
     }
-    const parsed = this.parseType(binders);
-    return { result: parsed.type, effect: undefined, hasWrapper: parsed.hasWrapper };
+
+    if (this.isWord("Guards") || this.isWord("Asserts")) {
+      const kind = this.scanner.getTokenText() === "Guards" ? "guards" as const : "asserts" as const;
+      this.next();
+      this.expect(SyntaxKind.LessThanToken, `'<' after ${kind}`);
+      if (this.current() !== SyntaxKind.NumericLiteral) this.fail(`expected parameter index in ${kind}<index, T>`);
+      const param = Number(this.scanner.getTokenText());
+      this.next();
+      this.expect(SyntaxKind.CommaToken, `',' in ${kind}<index, T>`);
+      const target = this.parseType(binders, effectVars);
+      this.expect(SyntaxKind.GreaterThanToken, `'>' closing ${kind}`);
+      return {
+        result: kind === "guards" ? atom("boolean") : atom("void"),
+        fresh, freshRegion, freshObject, freshBuffer,
+        promise: { kind, param, type: target.type },
+        resultAs: null,
+        resultIsReceiver: false,
+        hasWrapper: true,
+      };
+    }
+
+    if (this.current() === SyntaxKind.ThisKeyword) {
+      this.next();
+      return {
+        result: { k: "self", span: spanZero },
+        fresh, freshRegion, freshObject, freshBuffer,
+        promise: null,
+        resultAs: null,
+        resultIsReceiver: true,
+        hasWrapper,
+      };
+    }
+
+    if (this.isWord("Iterator") || this.isWord("IterableIterator") || this.isWord("NativeIterator")) {
+      const resultAs: ResultAs = this.isWord("Iterator") ? "Iterator"
+        : this.isWord("IterableIterator") ? "IterableIterator"
+        : "NativeIterator";
+      this.next();
+      this.expect(SyntaxKind.LessThanToken, `'<' after ${resultAs}`);
+      const elem = this.parseType(binders, effectVars);
+      this.expect(SyntaxKind.GreaterThanToken, `'>' closing ${resultAs}`);
+      return {
+        result: elem.type,
+        fresh, freshRegion, freshObject, freshBuffer,
+        promise: null,
+        resultAs,
+        resultIsReceiver: false,
+        hasWrapper: true,
+      };
+    }
+
+    const parsed = this.parseType(binders, effectVars);
+    return {
+      result: parsed.type,
+      fresh, freshRegion, freshObject, freshBuffer,
+      promise: null,
+      resultAs: null,
+      resultIsReceiver: false,
+      hasWrapper: hasWrapper || parsed.hasWrapper,
+    };
   }
 
-  private parseFresh(binders: readonly string[]): { type: TypeTerm; hasWrapper: boolean } {
-    this.next();
-    this.expect(SyntaxKind.LessThanToken, "'<' after Fresh");
-    const inner = this.parseType(binders);
-    this.expect(SyntaxKind.GreaterThanToken, "'>' closing Fresh");
-    if (inner.type.k !== "array") this.fail("`Fresh` requires an array type");
-    return { type: inner.type, hasWrapper: true };
+  private parseFrameArg(effectVars: readonly string[], paramNames: readonly string[]): ParsedFrame {
+    if (this.current() === SyntaxKind.Identifier) {
+      const name = this.scanner.getTokenText();
+      if (effectVars.includes(name)) {
+        this.next();
+        return { kind: "var", name, onThrow: false };
+      }
+      this.fail(`unknown effect variable ${name}`);
+    }
+    return this.parseFrameLiteral(paramNames);
   }
 
-  private parseFrameLiteral(): { footprint: ClosedFootprint; onThrow: boolean } {
+  private parseFrameLiteral(paramNames: readonly string[]): Exclude<ParsedFrame, { kind: "var" }> {
     this.expect(SyntaxKind.OpenBraceToken, "'{' in Effects frame");
     let value: ClosedFootprint["value"] = "keep";
-    let spine: ClosedFootprint["spine"] = "keep";
-    let view: ClosedFootprint["spine"] | undefined;
+    let spine: SpineChange = "keep";
+    let view: SpineChange | undefined;
     let onThrow = false;
+    let receiverSpine = false;
+    const regionEntries: FrameEntry[] = [];
+    let hasClassKey = false;
+    let viewBufferSlot: number | null = null;
+    let allViewsWrite = false;
+
     while (this.current() !== SyntaxKind.CloseBraceToken) {
       let key: string;
       if (this.current() === SyntaxKind.StringLiteral) {
@@ -519,66 +2194,103 @@ class ContractParser {
         const change = parseChange(this.scanner.getTokenValue());
         this.next();
         if (change === null) this.fail(`invalid change for ${key}`);
-        if (key === "values" || key === "fields") value = onValue(change);
-        else if (key === "spines") spine = onSpine(change);
-        else if (key === "views") view = onSpine(change);
-        else if (key === "else") { value = onValue(change); spine = onSpine(change); }
-        else this.fail(`unsupported Effects frame key ${key}`);
+        if (key === "values" || key === "fields") { value = onValue(change); hasClassKey = true; }
+        else if (key === "spines") { spine = onSpine(change); hasClassKey = true; }
+        else if (key === "views") { view = onSpine(change); hasClassKey = true; }
+        else if (key === "else") { value = onValue(change); spine = onSpine(change); hasClassKey = true; }
+        else if (key === "all-views") {
+          if (change !== "grow") this.fail("all-views supports 'grow' only");
+          allViewsWrite = true;
+        } else if (key === "this[*]") {
+          regionEntries.push({ region: { cells: { x: 0 } }, change });
+        } else if (key === "this[#]") {
+          if (change === "any") receiverSpine = true;
+          else if (change === "extend") regionEntries.push(...receiverExtendFrame);
+          else regionEntries.push({ region: { field: { x: 0, key: "[]" } }, change });
+        } else if (key === "this.buffer") {
+          if (change !== "grow") this.fail("this.buffer supports 'grow' only");
+          viewBufferSlot = 0;
+        } else if (key.endsWith(".buffer")) {
+          if (change !== "grow") this.fail(`${key} supports 'grow' only`);
+          const pName = key.slice(0, -".buffer".length);
+          const idx = paramNames.indexOf(pName);
+          if (idx < 0) this.fail(`unknown parameter ${pName} in frame key ${key}`);
+          viewBufferSlot = idx + 1;
+        } else if (key.startsWith("this.")) {
+          const field = key.slice("this.".length);
+          regionEntries.push({ region: { field: { x: 0, key: field } }, change });
+        } else {
+          this.fail(`unsupported Effects frame key ${key}`);
+        }
       }
       if (this.current() === SyntaxKind.SemicolonToken || this.current() === SyntaxKind.CommaToken) this.next();
     }
     this.expect(SyntaxKind.CloseBraceToken, "'}' closing Effects frame");
+
+    if (allViewsWrite) {
+      return { kind: "frame", entries: viewWriteFrame, onThrow, receiverSpine };
+    }
+    if (viewBufferSlot !== null) {
+      return { kind: "frame", entries: viewBufferWriteFrame(viewBufferSlot), onThrow, receiverSpine };
+    }
+    if (regionEntries.length > 0 || receiverSpine) {
+      if (hasClassKey) this.fail("cannot mix closed class keys with receiver-scoped region keys in one Effects literal");
+      return { kind: "frame", entries: regionEntries, onThrow, receiverSpine };
+    }
     return {
+      kind: "closed",
       footprint: view === undefined ? { value, spine } : { value, spine, view },
       onThrow,
     };
   }
 
-  private parseType(binders: readonly string[]): { type: TypeTerm; hasWrapper: boolean } {
-    return this.parseUnion(binders);
+  private parseType(binders: readonly string[], effectVars: readonly string[]): { type: TypeTerm; hasWrapper: boolean } {
+    return this.parseUnion(binders, effectVars);
   }
 
-  private parseUnion(binders: readonly string[]): { type: TypeTerm; hasWrapper: boolean } {
+  private parseUnion(binders: readonly string[], effectVars: readonly string[]): { type: TypeTerm; hasWrapper: boolean } {
     if (this.current() === SyntaxKind.BarToken) this.next();
-    const first = this.parseIntersection(binders);
+    const first = this.parseIntersection(binders, effectVars);
     if (this.current() !== SyntaxKind.BarToken) return first;
     const parts: TypeTerm[] = [first.type];
     let hasWrapper = first.hasWrapper;
     while (this.current() === SyntaxKind.BarToken) {
       this.next();
-      const next = this.parseIntersection(binders);
+      const next = this.parseIntersection(binders, effectVars);
       parts.push(next.type);
       if (next.hasWrapper) hasWrapper = true;
     }
     return { type: { k: "union", parts, span: spanZero }, hasWrapper };
   }
 
-  private parseIntersection(binders: readonly string[]): { type: TypeTerm; hasWrapper: boolean } {
-    const first = this.parsePrefix(binders);
+  private parseIntersection(binders: readonly string[], effectVars: readonly string[]): { type: TypeTerm; hasWrapper: boolean } {
+    const first = this.parsePrefix(binders, effectVars);
     if (this.current() !== SyntaxKind.AmpersandToken) return first;
     const parts: TypeTerm[] = [first.type];
     let hasWrapper = first.hasWrapper;
     while (this.current() === SyntaxKind.AmpersandToken) {
       this.next();
-      const next = this.parsePrefix(binders);
+      const next = this.parsePrefix(binders, effectVars);
       parts.push(next.type);
       if (next.hasWrapper) hasWrapper = true;
     }
     return { type: { k: "intersection", parts, span: spanZero }, hasWrapper };
   }
 
-  private parsePrefix(binders: readonly string[]): { type: TypeTerm; hasWrapper: boolean } {
+  private parsePrefix(binders: readonly string[], effectVars: readonly string[]): { type: TypeTerm; hasWrapper: boolean } {
     if (this.current() === SyntaxKind.ReadonlyKeyword) {
       this.next();
-      const inner = this.parsePostfix(binders);
-      if (inner.type.k !== "array") this.fail("`readonly` applies to an array type");
-      return { type: { ...inner.type, readonly: true }, hasWrapper: inner.hasWrapper };
+      const inner = this.parsePostfix(binders, effectVars);
+      if (inner.type.k === "array" || inner.type.k === "tuple") {
+        return { type: { ...inner.type, readonly: true }, hasWrapper: inner.hasWrapper };
+      }
+      this.fail("`readonly` applies to an array or tuple type");
     }
-    return this.parsePostfix(binders);
+    return this.parsePostfix(binders, effectVars);
   }
 
-  private parsePostfix(binders: readonly string[]): { type: TypeTerm; hasWrapper: boolean } {
-    let cur = this.parsePrimary(binders);
+  private parsePostfix(binders: readonly string[], effectVars: readonly string[]): { type: TypeTerm; hasWrapper: boolean } {
+    let cur = this.parsePrimary(binders, effectVars);
     while (this.current() === SyntaxKind.OpenBracketToken) {
       this.next();
       this.expect(SyntaxKind.CloseBracketToken, "']' in array type");
@@ -590,14 +2302,225 @@ class ContractParser {
     return cur;
   }
 
-  private parsePrimary(binders: readonly string[]): { type: TypeTerm; hasWrapper: boolean } {
+  /** Look ahead past `get`/`set` to distinguish an accessor (`set font(v)`)
+   * from a method named `get(...)` or `set(...)`. */
+  private nextTokenIsAccessorName(): boolean {
+    const savePos = this.scanner.getTokenEnd();
+    const probe = createScanner(true, undefined, this.text.slice(savePos));
+    const tok = probe.scan();
+    return tok === SyntaxKind.Identifier || (tok >= SyntaxKind.FirstKeyword && tok <= SyntaxKind.LastKeyword);
+  }
+
+  /** Look ahead from `(` to distinguish a function type `(...) => R` from a
+   * parenthesized type `(T)`. */
+  private isFunctionTypeStart(): boolean {
+    const savePos = this.scanner.getTokenStart();
+    const probe = createScanner(true, undefined, this.text.slice(savePos));
+    let tok = probe.scan(); // '('
+    let depth = 0;
+    while (tok !== SyntaxKind.EndOfFile) {
+      if (tok === SyntaxKind.OpenParenToken) depth++;
+      else if (tok === SyntaxKind.CloseParenToken) {
+        depth--;
+        if (depth === 0) {
+          return probe.scan() === SyntaxKind.EqualsGreaterThanToken;
+        }
+      }
+      tok = probe.scan();
+    }
+    return false;
+  }
+
+  private parseFunctionType(binders: readonly string[], effectVars: readonly string[]): { type: TypeTerm; hasWrapper: boolean } {
+    this.expect(SyntaxKind.OpenParenToken, "'(' in function type");
+    let receiver: TypeTerm | null = null;
+    const paramNames: string[] = [];
+    const params: TypeTerm[] = [];
+    let rest: TypeTerm | null = null;
+    let hasWrapper = false;
+    while (this.current() !== SyntaxKind.CloseParenToken) {
+      const isRest = this.current() === SyntaxKind.DotDotDotToken;
+      if (isRest) this.next();
+      const paramName = this.takeName();
+      const optional = this.current() === SyntaxKind.QuestionToken;
+      if (optional) this.next();
+      this.expect(SyntaxKind.ColonToken, `':' after parameter ${paramName}`);
+      const parsed = this.parseType(binders, effectVars);
+      if (parsed.hasWrapper) hasWrapper = true;
+      if (paramName === "this" && !isRest && params.length === 0 && receiver === null) {
+        receiver = parsed.type;
+      } else if (isRest) {
+        if (parsed.type.k !== "array") this.fail(`rest parameter ${paramName} must have an array type`);
+        rest = parsed.type.element;
+      } else {
+        paramNames.push(paramName);
+        params.push(optional ? optionalTerm(parsed.type) : parsed.type);
+      }
+      if (this.current() === SyntaxKind.CommaToken) this.next();
+      else break;
+    }
+    this.expect(SyntaxKind.CloseParenToken, "')' in function type");
+    this.expect(SyntaxKind.EqualsGreaterThanToken, "'=>' in function type");
+    const ret = this.parseReturnType(binders, effectVars, paramNames);
+    const emptyDoc: ParsedJsDoc = { tags: new Map(), requires: [], ensures: [] };
+    const eff = buildEffect(ret, emptyDoc, this.fileName, null, false) ?? ordinaryEffect;
+    const result = ret.promise !== null ? ret.promise.type : ret.result;
+    return {
+      type: {
+        k: "function",
+        effect: eff,
+        receiver,
+        params,
+        rest,
+        result,
+        span: spanZero,
+      },
+      hasWrapper: hasWrapper || ret.hasWrapper,
+    };
+  }
+
+  private parseTupleType(binders: readonly string[], effectVars: readonly string[]): { type: TypeTerm; hasWrapper: boolean } {
+    this.expect(SyntaxKind.OpenBracketToken, "'[' in tuple type");
+    const required: TypeTerm[] = [];
+    const optional: TypeTerm[] = [];
+    let rest: TypeTerm | null = null;
+    let hasWrapper = false;
+    while (this.current() !== SyntaxKind.CloseBracketToken) {
+      if (this.current() === SyntaxKind.DotDotDotToken) {
+        this.next();
+        const inner = this.parseType(binders, effectVars);
+        if (inner.hasWrapper) hasWrapper = true;
+        if (inner.type.k !== "array") this.fail("tuple rest element must be an array type");
+        rest = inner.type.element;
+      } else {
+        const elem = this.parseType(binders, effectVars);
+        if (elem.hasWrapper) hasWrapper = true;
+        if (this.current() === SyntaxKind.QuestionToken) {
+          this.next();
+          optional.push(elem.type);
+        } else {
+          required.push(elem.type);
+        }
+      }
+      if (this.current() === SyntaxKind.CommaToken) this.next();
+      else break;
+    }
+    this.expect(SyntaxKind.CloseBracketToken, "']' closing tuple type");
+    return {
+      type: { k: "tuple", presence: "dense", readonly: false, required, optional, rest, span: spanZero },
+      hasWrapper,
+    };
+  }
+
+  private parseObjectType(binders: readonly string[], effectVars: readonly string[]): { type: TypeTerm; hasWrapper: boolean } {
+    this.expect(SyntaxKind.OpenBraceToken, "'{' in object type");
+    const fields: Field[] = [];
+    const protoFields: Field[] = [];
+    let stringIndex: { readonly: boolean; value: TypeTerm; span: [number, number] } | null = null;
+    let hasWrapper = false;
+
+    while (this.current() !== SyntaxKind.CloseBraceToken) {
+      const trivia = this.triviaBefore();
+      const doc = parseJsDoc(trivia, `${this.fileName}:object`);
+      const isReadonly = this.current() === SyntaxKind.ReadonlyKeyword;
+      if (isReadonly) this.next();
+
+      // Index signature: `[k: string]: T;`
+      if (this.current() === SyntaxKind.OpenBracketToken) {
+        this.next();
+        this.takeName(); // key name
+        this.expect(SyntaxKind.ColonToken, "':' in index signature");
+        this.expect(SyntaxKind.StringKeyword, "'string' in index signature");
+        this.expect(SyntaxKind.CloseBracketToken, "']' in index signature");
+        this.expect(SyntaxKind.ColonToken, "':' after index signature");
+        const val = this.parseType(binders, effectVars);
+        if (val.hasWrapper) hasWrapper = true;
+        stringIndex = { readonly: isReadonly, value: val.type, span: spanZero };
+        if (this.current() === SyntaxKind.SemicolonToken || this.current() === SyntaxKind.CommaToken) this.next();
+        continue;
+      }
+
+      const name = this.takePropertyName();
+      if (this.current() === SyntaxKind.OpenParenToken) {
+        // Method inside an object literal type (e.g. `Stats.isFile(): unknown`)
+        this.next();
+        const mParams: TypeTerm[] = [];
+        let mRest: TypeTerm | null = null;
+        const mParamNames: string[] = [];
+        while (this.current() !== SyntaxKind.CloseParenToken) {
+          const isRest = this.current() === SyntaxKind.DotDotDotToken;
+          if (isRest) this.next();
+          const pName = this.takeName();
+          const opt = this.current() === SyntaxKind.QuestionToken;
+          if (opt) this.next();
+          this.expect(SyntaxKind.ColonToken, "':'");
+          const pt = this.parseType(binders, effectVars);
+          if (pt.hasWrapper) hasWrapper = true;
+          if (isRest) {
+            if (pt.type.k !== "array") this.fail("rest parameter must be an array type");
+            mRest = pt.type.element;
+          } else {
+            mParamNames.push(pName);
+            mParams.push(opt ? optionalTerm(pt.type) : pt.type);
+          }
+          if (this.current() === SyntaxKind.CommaToken) this.next();
+          else break;
+        }
+        this.expect(SyntaxKind.CloseParenToken, "')'");
+        this.expect(SyntaxKind.ColonToken, "':'");
+        const ret = this.parseReturnType(binders, effectVars, mParamNames);
+        const eff = buildEffect(ret, doc, `${this.fileName}:${name}`, null, false) ?? ordinaryEffect;
+        const fnTerm: FunctionTerm = {
+          k: "function",
+          effect: eff,
+          receiver: { k: "self", span: spanZero },
+          params: mParams,
+          rest: mRest,
+          result: ret.resultIsReceiver ? { k: "self", span: spanZero } : ret.result,
+          span: spanZero,
+        };
+        fields.push({ name, optional: false, readonly: true, type: fnTerm, span: spanZero });
+        if (this.current() === SyntaxKind.SemicolonToken || this.current() === SyntaxKind.CommaToken) this.next();
+        continue;
+      }
+
+      const optional = this.current() === SyntaxKind.QuestionToken;
+      if (optional) this.next();
+      this.expect(SyntaxKind.ColonToken, `':' after field ${name}`);
+      const ft = this.parseType(binders, effectVars);
+      if (ft.hasWrapper) hasWrapper = true;
+      const field: Field = { name, optional, readonly: isReadonly, type: ft.type, span: spanZero };
+      if (doc.tags.has("prototype")) protoFields.push(field);
+      else fields.push(field);
+      if (this.current() === SyntaxKind.SemicolonToken || this.current() === SyntaxKind.CommaToken) this.next();
+    }
+    this.expect(SyntaxKind.CloseBraceToken, "'}' closing object type");
+    const prototype: TypeTerm | undefined = protoFields.length === 0 ? undefined
+      : { k: "object", fields: protoFields, stringIndex: null, calls: [], span: spanZero };
+    return {
+      type: {
+        k: "object",
+        fields,
+        stringIndex,
+        calls: [],
+        span: spanZero,
+        ...(prototype === undefined ? {} : { prototype }),
+      },
+      hasWrapper,
+    };
+  }
+
+  private parsePrimary(binders: readonly string[], effectVars: readonly string[]): { type: TypeTerm; hasWrapper: boolean } {
     const t = this.current();
     if (t === SyntaxKind.OpenParenToken) {
+      if (this.isFunctionTypeStart()) return this.parseFunctionType(binders, effectVars);
       this.next();
-      const inner = this.parseType(binders);
+      const inner = this.parseType(binders, effectVars);
       this.expect(SyntaxKind.CloseParenToken, "')'");
       return inner;
     }
+    if (t === SyntaxKind.OpenBracketToken) return this.parseTupleType(binders, effectVars);
+    if (t === SyntaxKind.OpenBraceToken) return this.parseObjectType(binders, effectVars);
     if (t === SyntaxKind.StringKeyword) { this.next(); return { type: atom("string"), hasWrapper: false }; }
     if (t === SyntaxKind.NumberKeyword) { this.next(); return { type: atom("number"), hasWrapper: false }; }
     if (t === SyntaxKind.BooleanKeyword) { this.next(); return { type: atom("boolean"), hasWrapper: false }; }
@@ -609,8 +2532,21 @@ class ContractParser {
     if (t === SyntaxKind.NeverKeyword) { this.next(); return { type: atom("never"), hasWrapper: false }; }
     if (t === SyntaxKind.UnknownKeyword) { this.next(); return { type: atom("unknown"), hasWrapper: false }; }
     if (t === SyntaxKind.ObjectKeyword) { this.next(); return { type: atom("object"), hasWrapper: false }; }
+    if (t === SyntaxKind.ThisKeyword) { this.next(); return { type: { k: "self", span: spanZero }, hasWrapper: false }; }
     if (t === SyntaxKind.TrueKeyword) { this.next(); return { type: { k: "literal", name: "true", text: "true", span: spanZero }, hasWrapper: false }; }
     if (t === SyntaxKind.FalseKeyword) { this.next(); return { type: { k: "literal", name: "false", text: "false", span: spanZero }, hasWrapper: false }; }
+    if (t === SyntaxKind.MinusToken) {
+      this.next();
+      if (this.current() !== SyntaxKind.NumericLiteral) this.fail("expected numeric literal after '-'");
+      const text = `-${this.scanner.getTokenText()}`;
+      this.next();
+      return { type: { k: "literal", name: "number", text, span: spanZero }, hasWrapper: false };
+    }
+    if (t === SyntaxKind.NumericLiteral) {
+      const text = this.scanner.getTokenText();
+      this.next();
+      return { type: { k: "literal", name: "number", text, span: spanZero }, hasWrapper: false };
+    }
     if (t === SyntaxKind.StringLiteral) {
       const value = this.scanner.getTokenValue();
       this.next();
@@ -619,26 +2555,69 @@ class ContractParser {
     if (t === SyntaxKind.Identifier) {
       const name = this.scanner.getTokenText();
       this.next();
+      if (name === "Self") return { type: { k: "self", span: spanZero }, hasWrapper: true };
       if (name === "SafeInt") return { type: atom("safeInt"), hasWrapper: true };
       if (name === "NonHost") return { type: atom("nonHost"), hasWrapper: true };
+      if (name === "NonHostObject") return { type: atom("nonHostObject"), hasWrapper: true };
+      if (name === "Callable") return { type: { k: "callable", span: spanZero }, hasWrapper: true };
       if (name === "Dense" || name === "Sparse") {
         const presence: ArrayPresence = name === "Dense" ? "dense" : "sparse";
         this.expect(SyntaxKind.LessThanToken, `'<' after ${name}`);
-        const inner = this.parseType(binders);
+        const inner = this.parseType(binders, effectVars);
         this.expect(SyntaxKind.GreaterThanToken, `'>' closing ${name}`);
-        if (inner.type.k !== "array") this.fail(`\`${name}\` requires an array type`);
+        if (inner.type.k !== "array" && inner.type.k !== "tuple") this.fail(`\`${name}\` requires an array or tuple type`);
         return { type: { ...inner.type, presence }, hasWrapper: true };
       }
       if (name === "Array" || name === "ReadonlyArray") {
         this.expect(SyntaxKind.LessThanToken, `'<' after ${name}`);
-        const elem = this.parseType(binders);
+        const elem = this.parseType(binders, effectVars);
         this.expect(SyntaxKind.GreaterThanToken, `'>' closing ${name}`);
         return {
           type: { k: "array", presence: "readable", readonly: name === "ReadonlyArray", element: elem.type, span: spanZero },
           hasWrapper: elem.hasWrapper,
         };
       }
+      if (name === "NativeSetView" || name === "NativeMapView" || name === "Promise" || libraryTypeNames.has(name)) {
+        const args: TypeTerm[] = [];
+        let hasWrapper = true;
+        if (this.current() === SyntaxKind.LessThanToken) {
+          this.next();
+          while (this.current() !== SyntaxKind.GreaterThanToken) {
+            const a = this.parseType(binders, effectVars);
+            args.push(a.type);
+            if (a.hasWrapper) hasWrapper = true;
+            if (this.current() === SyntaxKind.CommaToken) this.next();
+            else break;
+          }
+          this.expect(SyntaxKind.GreaterThanToken, `'>' closing ${name}`);
+        }
+        const mod = name === "Promise" ? promisePlaceholderModule
+          : (name === "NativeSetView" || name === "NativeMapView") ? viewPlaceholderModule
+          : libPlaceholderModule;
+        const target: DeclarationIdentity = { module: mod, name, span: spanZero };
+        return {
+          type: {
+            k: "reference",
+            args,
+            span: spanZero,
+            reference: { name, span: spanZero, arguments: args.map(() => spanZero), target },
+          },
+          hasWrapper,
+        };
+      }
       if (binders.includes(name)) return { type: { k: "binder", name, span: spanZero }, hasWrapper: false };
+      const nominalId = this.nominalIdentities.get(name);
+      if (nominalId !== undefined) {
+        return {
+          type: {
+            k: "reference",
+            args: [],
+            span: spanZero,
+            reference: { name: nominalId.name, span: spanZero, arguments: [], target: nominalId },
+          },
+          hasWrapper: true,
+        };
+      }
       const aliased = this.aliases.get(name);
       if (aliased !== undefined) return { type: aliased, hasWrapper: true };
       this.fail(`unsupported type name ${name}`);
@@ -647,20 +2626,14 @@ class ContractParser {
   }
 }
 
-export type ForeignContracts = {
-  readonly interfaces: ReadonlyMap<string, readonly SpecEntry[]>;
-  readonly globals: readonly GlobalEntry[];
-  readonly modules: readonly ModuleEntry[];
-};
-
 /** Parse declarative foreign contracts from `.d.ts` source text. */
-export function parseForeignContracts(text: string, fileName: string): ForeignContracts {
-  return new ContractParser(text, fileName).parseFile();
+export function parseForeignContracts(text: string, fileName: string, options?: LoadOptions): ForeignContracts {
+  return new ContractParser(text, fileName, options).parseFile();
 }
 
 /** Load declarative foreign contracts from a `.d.ts` file via `tools/files.mts`. */
-export function loadForeignContracts(filePath: string): ForeignContracts {
-  return parseForeignContracts(readBytes(filePath).toString("utf8"), filePath);
+export function loadForeignContracts(filePath: string, options?: LoadOptions): ForeignContracts {
+  return parseForeignContracts(readBytes(filePath).toString("utf8"), filePath, options);
 }
 
 /** Load the primitive wrapper prototype contracts (`String`, `Number`, `BigInt`,
@@ -681,7 +2654,23 @@ export function loadPrimitiveContracts(filePath: string): Readonly<Record<string
   };
 }
 
-/** Load global namespace contracts from a declarative `.d.ts` file. */
-export function loadGlobalContracts(filePath: string): readonly GlobalEntry[] {
-  return loadForeignContracts(filePath).globals;
+/** Load global contracts from a declarative `.d.ts` file. */
+export function loadGlobalContracts(filePath: string, options?: LoadOptions): readonly GlobalEntry[] {
+  return loadForeignContracts(filePath, options).globals;
+}
+
+/** Load Node module contracts from a declarative `.d.ts` file. */
+export function loadModuleContracts(filePath: string, options?: LoadOptions): ForeignContracts {
+  return loadForeignContracts(filePath, options);
+}
+
+/** Load stated library types, definitions, trust metadata, and host accessors
+ * from a declarative `.d.ts` file. */
+export function loadTypeContracts(filePath: string): ForeignContracts {
+  return loadForeignContracts(filePath);
+}
+
+/** Load static intrinsic contracts from a declarative `.d.ts` file. */
+export function loadIntrinsicContracts(filePath: string, options?: LoadOptions): readonly IntrinsicContract[] {
+  return loadForeignContracts(filePath, options).intrinsics;
 }

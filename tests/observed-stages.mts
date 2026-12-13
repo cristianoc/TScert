@@ -136,7 +136,16 @@ if (process.argv[2] === "--reads") {
   // Node's resolution and loading for tools/files.mts, its one importer,
   // which observes what each read.
   const adapters = ["tools/files.mts", "tools/module-hooks.mts", "pipeline/stage-execution.mts", "pipeline/run-directory.mts"];
-  const checked = inProcessFiles.filter((f) => !adapters.includes(f)).map((f) => join(repository, f));
+  // Declarative `.d.ts` contracts in `tools/contracts/` are keyed in `inProcessCode`
+  // so edits invalidate cached parse stages, and are typechecked by
+  // `tools/contracts/tsconfig.json` rather than executed as Node modules.
+  const contractFiles = readdirSync(join(repository, "tools/contracts"))
+    .filter((f) => f.endsWith(".d.ts")).map((f) => `tools/contracts/${f}`);
+  for (const contract of contractFiles)
+    assert.ok(inProcessFiles.includes(contract), `contract file ${contract} is not keyed in inProcessCode`);
+  const checked = inProcessFiles
+    .filter((f) => !adapters.includes(f) && !f.endsWith(".d.ts"))
+    .map((f) => join(repository, f));
   // An import declaration, an export-from or an `import(…)` naming it; an
   // `import(…)` of anything but a string is refused above.
   const hooksImport = (file: ts.SourceFile): boolean => {

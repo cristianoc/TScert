@@ -458,6 +458,94 @@ for (const name of Object.keys(notInNode)) {
   assert.throws(() => nativeBounds({ params: [["x", num], ["x", num]], requires: ["safeInteger(x)"] }), /duplicate/);
   assert.throws(() => nativeBounds({ params: [["this", num]], requires: ["safeInteger(this)"] }), /duplicate/);
   assert.throws(() => nativeBounds({ params: [["x", num]], ensures: ["safeInteger(result)"] }), /result type/);
+  // Positive: AtMost footprint polymorphism, quoted receiver frames, @typeModule
+  // with host get/set accessors, @constructs + @lowering, merged default+namespace
+  // modules, and Intrinsics namespace overloads.
+  const extended = parseForeignContracts(`
+    export {};
+    /**
+     * @typeModule tscert/test-dom
+     * @hostTag dom:box
+     * @reviewed [library] interface Box
+     */
+    interface Box {
+      readonly width: number;
+      /**
+       * @spec Test Box.title get
+       * @intrinsic %BoxGet:title%
+       */
+      get title(): string;
+      /**
+       * @spec Test Box.title set
+       * @intrinsic %BoxSet:title%
+       */
+      set title(value: string);
+    }
+    interface Bag<T> {
+      /**
+       * @spec Test Bag.forEach
+       * @from Bag
+       * @reviewed forEach(fn: (v: T) => void): void;
+       * @minSpine grow
+       */
+      forEach<E extends AtMost<{ values: "any"; spines: "any" }>>(
+        fn: (v: T) => Effects<E, void>
+      ): Effects<E, void>;
+      /**
+       * @spec Test Bag.add
+       * @from Bag
+       * @reviewed add(v: T): this;
+       */
+      add(v: T): Effects<{ "this.size": "scalar" }, this>;
+    }
+    /**
+     * @spec Test Box constructor
+     * @constructs
+     * @reviewed new (): Box;
+     */
+    declare const Box: { new (): Effects<{}, FreshObject<Box>>; };
+    declare module "node:demo" {
+      /**
+       * @spec Test demo default
+       * @lowering test
+       * @reviewed function demo(v: unknown): asserts v;
+       */
+      function demo(v: unknown): void;
+      namespace demo {
+        /**
+         * @spec Test demo.ok
+         * @reviewed function ok(v: unknown): asserts v;
+         */
+        function ok(v: unknown): void;
+      }
+      export default demo;
+    }
+    declare namespace Intrinsics {
+      /**
+       * @intrinsic %Demo%
+       * @spec Test %Demo%
+       * @onThrow top
+       */
+      function demo(x: string): Effects<{}, number>;
+      function demo(x: number): Effects<{}, string>;
+    }
+  `, "extended.d.ts");
+  assert.equal(extended.types.length, 1);
+  assert.equal(extended.hostGetters.length, 1);
+  assert.equal(extended.hostSetters.length, 1);
+  assert.equal(extended.hostGetters[0]?.intrinsic, "%BoxGet:title%");
+  assert.equal(extended.hostSetters[0]?.intrinsic, "%BoxSet:title%");
+  assert.equal(extended.interfaces.get("Bag")?.length, 2);
+  assert.equal(extended.globals.length, 1);
+  assert.equal(extended.globals[0]?.constructs, true);
+  assert.equal(extended.modules.length, 2);
+  assert.equal(extended.modules[0]?.name, "default");
+  assert.equal(extended.modules[0]?.lowering, "test");
+  assert.equal(extended.modules[1]?.member, "ok");
+  assert.equal(extended.intrinsics.length, 1);
+  const builtDemo = must(extended.intrinsics[0], "demo intrinsic").build(t => t, () => num);
+  assert.equal(builtDemo.k, "intersection");
+  assert.equal(builtDemo.parts.length, 2);
 }
 
 process.stdout.write(`native contracts: ${discovered.size} bound contracts discovered, ${discovered.size - Object.keys(notInNode).length} checked under Node, ${Object.keys(notInNode).length} exempted; declarative .d.ts loader verified\n`);

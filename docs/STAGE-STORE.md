@@ -28,7 +28,8 @@ and an installed CLI uses its emitted `.mjs` files. It involves no import discov
   executable and its libraries, the stage runner and its libraries
   ([timing](#timing)) and the Node runtime;
 - for an in-process stage, the same digest over every executable module directly in
-  `pipeline/` and in `tools/` but those excluded below, with the Node runtime
+  `pipeline/` and in `tools/` (plus the declarative `.d.ts` contracts in
+  `tools/contracts/`) but those excluded below, with the Node runtime
   and, for an observed stage, the compiler's packages and the system's
   build.
 

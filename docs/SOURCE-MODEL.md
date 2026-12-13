@@ -399,7 +399,7 @@ frozen, sealed or made non-extensible, so an element write at an array index
 succeeds, as the calculus's `setElem` does. The program's own code cannot
 change that, since `Object.seal`, `Object.preventExtensions` and
 `Object.defineProperty` are outside the reviewed library-globals spec
-(`tools/library-globals.mts`), and `Object.freeze` is admitted only of an
+(`tools/contracts/globals.d.ts`), and `Object.freeze` is admitted only of an
 object literal written as its argument, whose result holds its fields as
 readonly views, so that no write of the program reaches the frozen object
 ([library globals](SOURCE-CONTRACTS.md#library-globals)); external code

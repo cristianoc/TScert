@@ -133,7 +133,7 @@ report_tests() {
 # A silently-renamed compiler API reads as `undefined` at runtime and as an
 # error here.
 typecheck() {
-  (cd tools && npx tsc -p tsconfig.json)
+  (cd tools && npx tsc -p tsconfig.json && npx tsc -p contracts/tsconfig.json)
 }
 
 if [ "$tier" = "Infrastructure tests" ]; then
