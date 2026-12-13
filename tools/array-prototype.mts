@@ -552,6 +552,14 @@ const searchSignatures = [
     ensures: ["safeInteger(result) && -1 <= result && result <= this.length"] }),
 ];
 
+const trimSignature = nativeMethod({
+  receiver: atomOf("string"),
+  params: [],
+  result: atomOf("string"),
+  footprint: emptyFootprint,
+  ensures: ["result.length <= this.length"],
+});
+
 /** The members of the primitive wrappers' prototypes. Each is an own property
  * of that prototype (so `String.prototype.toLocaleString`, which is
  * `Object.prototype`'s, is not listed). A member that throws on some
@@ -600,7 +608,7 @@ export const primitiveSpec: Readonly<Record<string, readonly SpecEntry[]>> &
     { name: "substring", from: "String", trust: withinB("ECMA-262 sec-string.prototype.substring", "top"), signature: "substring(start: number, end?: number): string;" },
     { name: "toLowerCase", from: "String", trust: withinB("ECMA-262 sec-string.prototype.tolowercase", "top"), signature: "toLowerCase(): string;" },
     { name: "toUpperCase", from: "String", trust: withinB("ECMA-262 sec-string.prototype.touppercase", "top"), signature: "toUpperCase(): string;" },
-    { name: "trim", from: "String", trust: withinB("ECMA-262 sec-string.prototype.trim", "top"), signature: "trim(): string;" },
+    { name: "trim", from: "String", trust: withinB("ECMA-262 sec-string.prototype.trim", "top"), signature: "trim(): string;", stated: [trimSignature] },
     { name: "includes", from: "String", trust: withinB("ECMA-262 sec-string.prototype.includes", "top"), signature: "includes(searchString: string, position?: number): boolean;" },
     { name: "startsWith", from: "String", trust: withinB("ECMA-262 sec-string.prototype.startswith", "top"),
       signature: "startsWith(searchString: string, position?: number): boolean;" },
@@ -648,8 +656,8 @@ export const primitiveSpec: Readonly<Record<string, readonly SpecEntry[]>> &
           ],
         }),
       ] },
-    { name: "trimStart", from: "String", trust: withinB("ECMA-262 sec-string.prototype.trimstart", "top"), signature: "trimStart(): string;" },
-    { name: "trimEnd", from: "String", trust: withinB("ECMA-262 sec-string.prototype.trimend", "top"), signature: "trimEnd(): string;" },
+    { name: "trimStart", from: "String", trust: withinB("ECMA-262 sec-string.prototype.trimstart", "top"), signature: "trimStart(): string;", stated: [trimSignature] },
+    { name: "trimEnd", from: "String", trust: withinB("ECMA-262 sec-string.prototype.trimend", "top"), signature: "trimEnd(): string;", stated: [trimSignature] },
     // The pad is a string; a length past the host's string limit is a
     // `RangeError`.
     { name: "padStart", from: "String", trust: withinB("ECMA-262 sec-string.prototype.padstart", "top"), signature: "padStart(targetLength: number, padString?: string): string;" },
