@@ -28,7 +28,8 @@ import { SymbolFlags, type Checker } from "typescript/unstable/sync";
 import * as ts from "typescript/unstable/ast";
 import type { Node } from "typescript/unstable/ast";
 import { oneTerm, signatures, typeTerm, type TermScope } from "./type-term.mts";
-import { termText } from "./named-record.mts";
+import { elaborateRequires } from "./bound-annotations.mts";
+import { clauseParameterWithRecords, termText } from "./named-record.mts";
 import type { JsonObject } from "./calculus.mts";
 import type { DeclarationIdentity, ElementKind, IndexFact, PropertyKey, TypeDefinition, TypeTerm } from "./declaration-types.mts";
 import { emptyFootprint, topFootprint, closedFootprints, emptyEffect, footprintEffect, frameEffect, ordinaryEffect,
@@ -534,6 +535,51 @@ export const arraySpec: readonly SpecEntry[] = [
 ];
 
 
+/** A reviewed method signature with the same bound clauses as source
+ * annotations. The receiver precedes arguments and the result precedes
+ * both on normal return. */
+type NativeMethod = {
+  receiver: TypeTerm;
+  params: readonly (readonly [string, TypeTerm])[];
+  result: TypeTerm;
+  footprint: ClosedFootprint;
+  requires?: readonly string[];
+  ensures: readonly string[];
+};
+function nativeMethod(spec: NativeMethod): EffectSignature {
+  const inputs: [string, TypeTerm][] = [["this", spec.receiver]];
+  const names = new Set(["this", "result"]);
+  for (const [name, type] of spec.params) {
+    if (names.has(name)) throw Error(`duplicate native binding ${name}`);
+    names.add(name);
+    inputs.push([name, type]);
+  }
+  const facts = (clauses: readonly string[], bindings: [string, TypeTerm][], assumptions: readonly string[]): IndexFact[] => {
+    const named = bindings.map(([name, type], i) => clauseParameterWithRecords(null, name, i, type));
+    const parsed = elaborateRequires(clauses, named, assumptions);
+    if (parsed.refused !== undefined) throw Error(`native contract ${clauses.join(" && ")}: ${parsed.refused}`);
+    return parsed.facts;
+  };
+  const requires = spec.requires ?? [];
+  const pre = facts(requires, inputs, []);
+  const ensures = facts(spec.ensures, [["result", spec.result], ...inputs], requires);
+  return { params: spec.params.map(([, type]) => type), result: spec.result,
+    effect: footprintEffect(spec.footprint, { pre, ensures }) };
+}
+
+const search = {
+  receiver: atomOf("string"),
+  params: [["needle", atomOf("string")], ["position", optionalNumber]],
+  result: atomOf("number"),
+  footprint: emptyFootprint,
+} satisfies Omit<NativeMethod, "ensures">;
+const searchSignatures = [
+  nativeMethod({ ...search, requires: ["0 < needle.length"],
+    ensures: ["safeInteger(result) && -1 <= result && result < this.length"] }),
+  nativeMethod({ ...search,
+    ensures: ["safeInteger(result) && -1 <= result && result <= this.length"] }),
+];
+
 /** The members of the primitive wrappers' prototypes. Each is an own property
  * of that prototype (so `String.prototype.toLocaleString`, which is
  * `Object.prototype`'s, is not listed). A member that throws on some
@@ -545,7 +591,7 @@ export const arraySpec: readonly SpecEntry[] = [
  * values the host converts, running an object's own `toString`, is dropped,
  * so a call must omit it. A string owns `length` and its indices, which are
  * not the prototype's. */
-const primitiveSpec: Readonly<Record<string, readonly SpecEntry[]>> &
+export const primitiveSpec: Readonly<Record<string, readonly SpecEntry[]>> &
   Readonly<Record<PrimitiveKind, readonly SpecEntry[]>> = {
   string: [
     { name: "toString", from: "String", trust: withinB("ECMA-262 sec-string.prototype.tostring", "top"), signature: "toString(): string;" },
@@ -573,40 +619,10 @@ const primitiveSpec: Readonly<Record<string, readonly SpecEntry[]>> &
       ] },
     { name: "concat", from: "String", trust: withinB("ECMA-262 sec-string.prototype.concat", "top"), signature: "concat(...strings: string[]): string;" },
     { name: "indexOf", from: "String", trust: withinB("ECMA-262 sec-string.prototype.indexof", "top"), signature: "indexOf(searchString: string, position?: number): number;",
-      stated: [
-        { params: [atomOf("string"), optionalNumber], result: atomOf("number"),
-        effect: footprintEffect(emptyFootprint, {
-          pre: [{ linear: { fact: { le: { form: [[{ kind: "strLength", slot: 1, path: [] }, -1]], bound: -1 } } } }],
-          ensures: [
-          { int: { slot: 0 } },
-          { linear: { fact: { le: { form: [[{ kind: "value", slot: 0, path: [] }, -1]], bound: 1 } } } },
-          { linear: { fact: { le: { form: [[{ kind: "value", slot: 0, path: [] }, 1], [{ kind: "strLength", slot: 1, path: [] }, -1]], bound: -1 } } } },
-        ] }) },
-        { params: [atomOf("string"), optionalNumber], result: atomOf("number"),
-        effect: footprintEffect(emptyFootprint, { ensures: [
-          { int: { slot: 0 } },
-          { linear: { fact: { le: { form: [[{ kind: "value", slot: 0, path: [] }, -1]], bound: 1 } } } },
-          { linear: { fact: { le: { form: [[{ kind: "value", slot: 0, path: [] }, 1], [{ kind: "strLength", slot: 1, path: [] }, -1]], bound: 0 } } } },
-        ] }) }
-      ] },
+      stated: searchSignatures },
     { name: "lastIndexOf", from: "String", trust: withinB("ECMA-262 sec-string.prototype.lastindexof", "top"),
       signature: "lastIndexOf(searchString: string, position?: number): number;",
-      stated: [
-        { params: [atomOf("string"), optionalNumber], result: atomOf("number"),
-        effect: footprintEffect(emptyFootprint, {
-          pre: [{ linear: { fact: { le: { form: [[{ kind: "strLength", slot: 1, path: [] }, -1]], bound: -1 } } } }],
-          ensures: [
-          { int: { slot: 0 } },
-          { linear: { fact: { le: { form: [[{ kind: "value", slot: 0, path: [] }, -1]], bound: 1 } } } },
-          { linear: { fact: { le: { form: [[{ kind: "value", slot: 0, path: [] }, 1], [{ kind: "strLength", slot: 1, path: [] }, -1]], bound: -1 } } } },
-        ] }) },
-        { params: [atomOf("string"), optionalNumber], result: atomOf("number"),
-        effect: footprintEffect(emptyFootprint, { ensures: [
-          { int: { slot: 0 } },
-          { linear: { fact: { le: { form: [[{ kind: "value", slot: 0, path: [] }, -1]], bound: 1 } } } },
-          { linear: { fact: { le: { form: [[{ kind: "value", slot: 0, path: [] }, 1], [{ kind: "strLength", slot: 1, path: [] }, -1]], bound: 0 } } } },
-        ] }) }
-      ] },
+      stated: searchSignatures },
     { name: "localeCompare", from: "String", trust: withinB("ECMA-262 sec-string.prototype.localecompare", "top"), signature: "localeCompare(that: string): number;" },
     { name: "slice", from: "String", trust: withinB("ECMA-262 sec-string.prototype.slice", "top"), signature: "slice(start?: number, end?: number): string;",
       stated: [
