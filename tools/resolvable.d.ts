@@ -43,9 +43,10 @@ type Effects<
   },
   T,
 > = T;
-// `Footprint`, `AtMost<P>`, and `Join<E, P>` declare bounded effect variables
-// (`E extends AtMost<P>`) on function declarations and join effect arguments
-// (`Join<E, P>`) at call sites. As types they carry no runtime value meaning.
+// `Footprint`, `AtMost<P>`, and `Join<E, P>` declare effect variables
+// (`E extends Footprint` or `E extends AtMost<P>`) on function declarations
+// and join effect arguments (`Join<E, P>`) at call sites. As types they carry
+// no runtime value meaning.
 type Footprint = {
   values?: "keep" | "init" | "scalar" | "extend" | "grow" | "any";
   fields?: "keep" | "init" | "scalar" | "extend" | "grow" | "any";

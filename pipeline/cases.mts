@@ -5549,4 +5549,7 @@ export const cases: Case[] = [
     /source effect refusal at \[\d+,\d+\): the polymorphic effect for 'forwardBadHof' is not established/), project: "pipeline/imports-project" },
   positive("optional-chain-narrowed-retest", "re-testing a binding already narrowed by an earlier tag dispatch (`next?.k === \"name\"` then `next?.k === \"op\"`) dispatches on the narrowed slot instead of widening to the un-narrowed expression claim"),
   positive("coalesce-branching-sibling", "a branching `??` operand followed by another branching sibling in an object literal (`{ name: s.name?.text ?? \"\", pos: s.name ? 1 : 0 }`) joins at its narrowed non-nullish claim"),
+  positive("poly-footprint-unbounded", "unbounded effect parameter `E extends Footprint` (equivalent to `E extends AtMost<{ else: \"any\" }>`), forwarding `F extends Footprint`, and call-site `each<Footprint>(…)` verify cleanly"),
+  negative("invalid-poly-footprint-wider", "forwarding an unbounded effect variable (`F extends Footprint`) into `walkLines<F>` requiring `prepared.**: keep` is refused",
+    /source effect refusal at \[\d+,\d+\): the polymorphic effect for 'widerAdapter' is not established/),
 ];

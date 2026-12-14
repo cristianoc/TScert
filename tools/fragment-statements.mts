@@ -2354,11 +2354,12 @@ export function functionDecl(this: Gate, node: FunctionDeclaration, signature: F
       const hasShadowedAtMost = effectParams.length === 0 &&
         (node.typeParameters ?? []).some((tp) => {
           const c = tp.constraint;
-          return c !== undefined && ts.isTypeReferenceNode(c) && ts.isIdentifier(c.typeName) && c.typeName.text === "AtMost";
+          return c !== undefined && ts.isTypeReferenceNode(c) && ts.isIdentifier(c.typeName) &&
+            (c.typeName.text === "AtMost" || c.typeName.text === "Footprint");
         });
       if (!hasShadowedAtMost) {
         if (effectParams.length === 0)
-          gate.fail(node, "`@callbackRequires` requires a bounded effect parameter (`AtMost<...>`)");
+          gate.fail(node, "`@callbackRequires` requires an effect parameter (`AtMost<...>` or `Footprint`)");
         if (isAsync)
           gate.fail(node, "`@callbackRequires` on an async function is outside the fragment");
         if (signature !== node || !ts.isSourceFile(node.parent))
