@@ -94,10 +94,52 @@ theorem foldl_addBound_below {next : Nat} {c : Option Nat} {neg : Bool} :
   | F :: Fs, _, hs, hx => foldl_addBound_below Fs _ (addBound_below hs (hx F (List.mem_cons_self ..)))
       fun G hG => hx G (List.mem_cons_of_mem _ hG)
 
+/-- **Re-lowering facts on a cell (`Store.relowerCell`) keeps every stored
+fact's names below `next`.** -/
+theorem relowerCell_below {s : Store} {next : Nat} (hs : FactsBelow s next) (cell : Nat) :
+    FactsBelow (s.relowerCell cell) next := by
+  unfold Store.relowerCell
+  generalize s.about cell = bs
+  suffices ∀ (acc : Store), FactsBelow acc next → FactsBelow (bs.foldl (fun acc b =>
+      match b with
+      | .index ⟨.linear _, _, _⟩ | .cell _ =>
+        if s.live.contains b then
+          let b' := (s.lowerAtom b).canon
+          if b' == b then acc else acc.addBound b'
+        else acc
+      | _ => acc) acc) next from this s hs
+  have hlower : ∀ b, s.live.contains b = true → ∀ x ∈ (s.lowerAtom b).canon.names, x < next := by
+    intro b hb x hx
+    rw [canon_names] at hx
+    rcases lowerAtom_names x hx with hx | ⟨g, hg, rfl⟩
+    · exact hs b (toList_storeAll (by rw [toList_eq, mem_keysOf]; exact Std.HashSet.contains_iff_mem.mp hb)) x hx
+    · exact hs _ hg _ (by simp [Atom.names])
+  induction bs with
+  | nil => intro acc hacc; exact hacc
+  | cons b bs ih =>
+    intro acc hacc
+    refine ih _ ?_
+    dsimp only
+    split
+    · split
+      · rename_i hb
+        split
+        · exact hacc
+        · exact addBound_below hacc (hlower _ hb)
+      · exact hacc
+    · split
+      · rename_i hb
+        split
+        · exact hacc
+        · exact addBound_below hacc (hlower _ hb)
+      · exact hacc
+    · exact hacc
+
 /-- **Adding a fact whose names are below `next` keeps every stored fact's
 names below it** (`Store.add`): its form in the store names its names or a
-stored link's value (`lowerAtom_names`), and a length fact's linear facts
-name its two names. -/
+stored link's value (`lowerAtom_names`), a length fact's linear facts name its
+two names, and a new read link re-lowers existing facts on its cell
+(`relowerCell_below`). -/
 theorem add_below {s : Store} {a : Atom} {next : Nat} (hs : FactsBelow s next) (ha : ∀ x ∈ a.names, x < next) :
     FactsBelow (s.add a) next := by
   have hc : ∀ x ∈ (s.lowerAtom a).canon.names, x < next := by
@@ -110,21 +152,30 @@ theorem add_below {s : Store} {a : Atom} {next : Nat} (hs : FactsBelow s next) (
   dsimp only
   split
   · exact hs
-  · refine addBound_below ?_ hc
+  · have hbel : FactsBelow ((match (s.lowerAtom a).canon with
+      | .index ⟨f@(.length _ _), c, neg⟩ => (HeapKnowledge.atomLinear f).foldl (fun (s : Store) F =>
+          s.addBound (.index ⟨.linear F, c, neg⟩)) s
+      | _ => s).addBound (s.lowerAtom a).canon) next := by
+      refine addBound_below ?_ hc
+      split
+      · rename_i _ x n c neg heq
+        rw [heq] at hc
+        have hx : ∀ F ∈ HeapKnowledge.atomLinear (.length x n), ∀ y ∈ (Atom.index ⟨.linear F, c, neg⟩).names, y < next := by
+          intro F hF y hy
+          simp only [HeapKnowledge.atomLinear, List.mem_cons, List.mem_nil_iff, or_false] at hF
+          apply hc
+          have hy' : y = x ∨ y = n ∨ c = some y := by
+            rcases hF with rfl | rfl <;>
+              simp [Atom.names, HeapKnowledge.IndexFact.slots, Linear.Fact.vars, HeapKnowledge.Term.slots,
+                HeapKnowledge.Term.length, HeapKnowledge.Term.value] at hy <;>
+              rcases hy with h | h | h <;> simp [h]
+          rcases hy' with rfl | rfl | h <;> simp_all [Atom.names, HeapKnowledge.IndexFact.slots]
+        exact foldl_addBound_below _ _ hs hx
+      · exact hs
     split
-    · rename_i _ x n c neg heq
-      rw [heq] at hc
-      have hx : ∀ F ∈ HeapKnowledge.atomLinear (.length x n), ∀ y ∈ (Atom.index ⟨.linear F, c, neg⟩).names, y < next := by
-        intro F hF y hy
-        simp only [HeapKnowledge.atomLinear, List.mem_cons, List.mem_nil_iff, or_false] at hF
-        apply hc
-        have hy' : y = x ∨ y = n ∨ c = some y := by
-          rcases hF with rfl | rfl <;>
-            simp [Atom.names, HeapKnowledge.IndexFact.slots, Linear.Fact.vars, HeapKnowledge.Term.slots,
-              HeapKnowledge.Term.length, HeapKnowledge.Term.value] at hy <;>
-            rcases hy with h | h | h <;> simp [h]
-        rcases hy' with rfl | rfl | h <;> simp_all [Atom.names, HeapKnowledge.IndexFact.slots]
-      exact foldl_addBound_below _ _ hs hx
-    · exact hs
+    · split
+      · exact relowerCell_below hbel _
+      · exact hbel
+    · exact hbel
 
 end Verification.TolerantFrames

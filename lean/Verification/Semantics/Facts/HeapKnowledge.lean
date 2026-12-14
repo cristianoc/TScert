@@ -6645,9 +6645,10 @@ def indicesFilter (k : Knowledge) (cs : List IndexAtom) (useCases : Bool := true
   let reads := bridgeReads ls
   let greads := guardReads ls
   let lm := liftReadMap r reads
+  let dm := lowerReadMap r reads
   let lgm := liftReadMap r greads
   let dgm := lowerReadMap r greads
-  let lt := liftTermMap r lm reads.length
+  let lt := fun t => liftTermMap r lm reads.length (lowerTermAllMap r dm reads.length t)
   let lg := liftGuardMap r lgm greads.length
   let ld := lowerGuardMap dgm r greads.length
   let a' := a ++ releasePast a
@@ -6735,13 +6736,15 @@ theorem indicesFilter_holds {k : Knowledge} {cs : List IndexAtom} {useCases : Bo
     have hmap : PointClaims.mapEnv none ρ = ρ := rfl
     have hr : ∀ x, ρ (HeapLinks.repOf (GuardTagTable.ofKnowledge k).rep x) = ρ x :=
       HeapLinks.repOf_eq (HeapLinks.classes_one hl)
-    have hlt := liftTermMap_eq (ε := ε) hl hr (bridgeReads k.links).length
+    let r := HeapLinks.repOf (GuardTagTable.ofKnowledge k).rep
+    let lt := fun t => liftTermMap r (liftReadMap r (bridgeReads k.links)) (bridgeReads k.links).length
+      (lowerTermAllMap r (lowerReadMap r (bridgeReads k.links)) (bridgeReads k.links).length t)
+    have hlt : ∀ t, termValue ε ρ h (lt t) = termValue ε ρ h t :=
+      fun t => (liftTermMap_eq hl hr _ _).trans (lowerTermAllMap_eq hl hr _ t)
     have hlg := liftGuardMap_eq hl hr (guardReads k.links).length
     have hld := lowerGuardMap_eq hl hr (guardReads k.links).length
     have ha' : IndexHolds ε (k.indices ++ releasePast k.indices) ρ h := fun b hb hc =>
       (List.mem_append.mp hb).elim (fun hb => ha b hb hc) (fun hb => releasePast_holds ha b hb hc)
-    let r := HeapLinks.repOf (GuardTagTable.ofKnowledge k).rep
-    let lt := liftTermMap r (liftReadMap r (bridgeReads k.links)) (bridgeReads k.links).length
     let lg := liftGuardMap r (liftReadMap r (guardReads k.links)) (guardReads k.links).length
     let ld := lowerGuardMap (lowerReadMap r (guardReads k.links)) r (guardReads k.links).length
     have hK' : (Linear.Known.build (bridgeFacts lt (linearRaw (k.indices ++ releasePast k.indices)))

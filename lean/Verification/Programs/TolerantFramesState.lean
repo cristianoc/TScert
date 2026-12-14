@@ -557,9 +557,44 @@ theorem lowerAtom_names {s : Store} {a : Atom} :
     · exact .inl hx
   · exact .inl hx
 
+/-- **Re-lowering facts on a cell (`Store.relowerCell`) keeps the store's facts holding.** -/
+theorem relowerCell_ok {s : Store} {η : Env} {h : Heap} (hs : StoreOk ε s η h) (cell : Nat) :
+    StoreOk ε (s.relowerCell cell) η h := by
+  unfold Store.relowerCell
+  generalize s.about cell = bs
+  suffices ∀ (acc : Store), StoreOk ε acc η h → StoreOk ε (bs.foldl (fun acc b =>
+      match b with
+      | .index ⟨.linear _, _, _⟩ | .cell _ =>
+        if s.live.contains b then
+          let b' := (s.lowerAtom b).canon
+          if b' == b then acc else acc.addBound b'
+        else acc
+      | _ => acc) acc) η h from this s hs
+  induction bs with
+  | nil => intro acc hacc; exact hacc
+  | cons b bs ih =>
+    intro acc hacc
+    refine ih _ ?_
+    dsimp only
+    split
+    · split
+      · rename_i hb
+        split
+        · exact hacc
+        · exact addBound_ok hacc (atomHolds_canon.mpr (lowerAtom_holds hs (hs _ (toList_storeAll (by rw [toList_eq, mem_keysOf]; exact Std.HashSet.contains_iff_mem.mp hb)))))
+      · exact hacc
+    · split
+      · rename_i hb
+        split
+        · exact hacc
+        · exact addBound_ok hacc (atomHolds_canon.mpr (lowerAtom_holds hs (hs _ (toList_storeAll (by rw [toList_eq, mem_keysOf]; exact Std.HashSet.contains_iff_mem.mp hb)))))
+      · exact hacc
+    · exact hacc
+
 /-- **A fact added (`Store.add`) keeps the store's facts holding**: in the
 store's form of its terms (`lowerAtom_holds`), a length fact also as the
-linear facts it means (`HeapKnowledge.atomLinear_holds`). -/
+linear facts it means (`HeapKnowledge.atomLinear_holds`), and a new read link
+also re-lowers existing facts on its cell (`relowerCell_ok`). -/
 theorem add_ok {s : Store} {a : Atom} {η : Env} {h : Heap} (hs : StoreOk ε s η h)
     (ha : AtomHolds ε a η h) : StoreOk ε (s.add a) η h := by
   have hc : AtomHolds ε (s.lowerAtom a).canon η h := atomHolds_canon.mpr (lowerAtom_holds hs ha)
@@ -567,16 +602,25 @@ theorem add_ok {s : Store} {a : Atom} {η : Env} {h : Heap} (hs : StoreOk ε s �
   dsimp only
   split
   · exact hs
-  · refine addBound_ok ?_ hc
+  · have hok : StoreOk ε ((match (s.lowerAtom a).canon with
+      | .index ⟨f@(.length _ _), c, neg⟩ => (HeapKnowledge.atomLinear f).foldl (fun (s : Store) F =>
+          s.addBound (.index ⟨.linear F, c, neg⟩)) s
+      | _ => s).addBound (s.lowerAtom a).canon) η h := by
+      refine addBound_ok ?_ hc
+      split
+      · rename_i _ x n c neg heq
+        have hx : ∀ F ∈ HeapKnowledge.atomLinear (.length x n), AtomHolds ε (.index ⟨.linear F, c, neg⟩) η h := by
+          intro F hF y hy hcond
+          simp only [List.mem_singleton] at hy; subst hy
+          rw [heq] at hc
+          exact HeapKnowledge.atomLinear_holds (hc _ (List.mem_singleton_self _) hcond) F hF
+        exact foldl_addBound_ok _ _ hs hx
+      · exact hs
     split
-    · rename_i _ x n c neg heq
-      have hx : ∀ F ∈ HeapKnowledge.atomLinear (.length x n), AtomHolds ε (.index ⟨.linear F, c, neg⟩) η h := by
-        intro F hF y hy hcond
-        simp only [List.mem_singleton] at hy; subst hy
-        rw [heq] at hc
-        exact HeapKnowledge.atomLinear_holds (hc _ (List.mem_singleton_self _) hcond) F hF
-      exact foldl_addBound_ok _ _ hs hx
-    · exact hs
+    · split
+      · exact relowerCell_ok hok _
+      · exact hok
+    · exact hok
 
 /-- **A dropped name's value facts restated as cells hold** where the value
 facts and the read links do (`cell_of_value`). -/
