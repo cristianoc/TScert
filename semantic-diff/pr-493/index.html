@@ -179,9 +179,200 @@ ul.effect .pipeline { color:var(--muted) } ul.effect .now.unsound { color:#b3261
 .ins-facts-head.ins-diff-add, .ins-facts-head.ins-diff-del { padding-left:12px; margin-left:20px }
 .ins-banner.ins-diff-add, .ins-banner.ins-diff-del, .ins-node.stopped.ins-diff-del, .ins-stop.ins-diff-del, .ins-fact.ins-diff-add, .ins-fact.ins-diff-del { box-shadow:none }
 a { color:var(--accent) } :focus-visible { outline:2px solid var(--accent); outline-offset:2px }
-@media (max-width:520px) { dl.facts { grid-template-columns:minmax(0,1fr) } .card > header { flex-direction:column } }</style></head><body><main><header><h1>Commit Records</h1><p class="lede">2 commits, rendered from their records.</p></header>
-<section><h2>Branches</h2><ul class="summary"><li><a href="#g-pr-493"><code>71fe5579cdd9f229bb751999b3bb08806af0f4f2..pr-493</code></a><ul><li>2 commits</li><li>changes: 2 Definition, 2 Control</li><li>parts: <span class="chip">tools</span> <span class="chip">tests</span> <span class="chip">docs</span></li></ul></li></ul></section>
-<h2 id="g-pr-493"><code>71fe5579cdd9f229bb751999b3bb08806af0f4f2..pr-493</code></h2><article class="card" id="c-704b14210"><header><div><div class="sha">704b14210 · Cristiano Calcagno · Dec 13, 03:04</div><h3>Write native search bounds in the annotation language</h3></div><span class="pill neutral">no-behaviour-change</span></header>
+@media (max-width:520px) { dl.facts { grid-template-columns:minmax(0,1fr) } .card > header { flex-direction:column } }</style></head><body><main><header><h1>Commit Records</h1><p class="lede">3 commits, rendered from their records.</p></header>
+<section><h2>Branches</h2><ul class="summary"><li><a href="#g-pr-493"><code>71fe5579cdd9f229bb751999b3bb08806af0f4f2..pr-493</code></a><ul><li>3 commits</li><li>changes: 1 Lowering, 3 Definition, 1 Semantics, 3 Control</li><li>parts: <span class="chip">lean/Verification/Source/Lowering/Execution.lean,</span> <span class="chip">lean/Verification/Programs/SinglePass.lean,</span> <span class="chip">lean/Verification/Programs/TolerantFramesState.lean,</span> <span class="chip">lean/Verification/Programs/TolerantFramesStore.lean,</span> <span class="chip">lean/Verification/Programs/TolerantFramesStoreOpsBelow.lean,</span> <span class="chip">lean/Verification/Semantics/Facts/HeapKnowledge.lean,</span> <span class="chip">pipeline/cases.mts</span> <span class="chip">tools</span> <span class="chip">tests</span> <span class="chip">docs</span></li></ul></li></ul></section>
+<h2 id="g-pr-493"><code>71fe5579cdd9f229bb751999b3bb08806af0f4f2..pr-493</code></h2><article class="card" id="c-992cee4bf"><header><div><div class="sha">992cee4bf · Cristiano Calcagno · Dec 14, 07:11</div><h3>Fix lowering, liveness, read-link lowering, and compacted node-ID expectations</h3></div><span class="pill ok">verified</span></header>
+<h4 class="change">Why</h4><div class="prose"><p>The lowering and compaction changes on this branch exposed four general defects and shifted six negative-control node IDs: 1. <code>Execution.lean</code> skipped <code>knownAnswer</code> for all <code>isTagTest</code> dispatches, causing <code>blocker-gap-round-key-stringify</code> to emit a redundant dispatch whose dead edge failed. 2. <code>SinglePass.liveSlots</code> pruned outer <code>framed</code> root slots at polymorphic callback calls once compaction removed redundant copies, dropping facts over those roots required by <code>@callbackRequires</code> checks (<code>callback-pre</code> and <code>callback-pre-value-import</code>). 3. <code>HeapKnowledge.indicesFilter</code> called <code>liftTermMap</code> without <code>lowerTermAllMap</code>, making shared read-link lifting depend on <code>Std.HashSet</code> order (<code>tests/pretext/src/rich-inline.ts#findSegmentSources</code>). 4. <code>SinglePass.Store.add</code> lowered newly added facts through existing read links (<code>Store.lowerAtom</code>) but did not re-lower existing live linear or cell facts when a new read link was added (such as <code>keepStore</code> restoring framed read links after a call), leaving postconditions unlowered at subsequent merges (<code>tests/pretext/src/rich-inline.ts#materializeRichInlineLineRange</code>). 5. Compaction shifted reported node IDs in six negative pipeline cases.</p></div>
+<h4 class="change"><span class="act modified">modified</span>Lowering <span class="target">Execution.lean</span></h4><div class="lowering"><div class="cond"><span class="tgt"><span class="m-text">Allow <code class="m-code">knownAnswer</code> on <code class="m-code">isTagTest</code> whenever the dead arm is not an</span></span></div><div class="cond"><span class="tgt"><code class="m-code">.outcome</code> <span class="m-text">destination (matching the existing <code class="m-code"><span class="tk-t">Answers</span></code> guard so multi-</span></span></div><div class="cond"><span class="tgt"><span class="m-text">signature closures keep one</span> <span class="m-con">CFG</span> <span class="m-text">shape while direct tag tests fold known</span></span></div><div class="cond"><span class="tgt"><span class="m-text">immutable slots</span>).</span></div></div>
+<h4 class="change"><span class="act modified">modified</span>Definition <span class="target">SinglePass.lean, TolerantFramesState.lean, TolerantFramesStore.lean, TolerantFramesStoreOpsBelow.lean</span></h4><div class="rules"><div class="formulas"><div class="row"><span><span class="m-text">Keep context slots named directly by non-<code class="m-code">.outside</code> frame specs live under</span></span></div><div class="row"><span><code class="m-code">allowPoly</code> (<code class="m-code">regionSlot?</code>, <code class="m-code">frameSpecSlots</code>, <code class="m-code">liveSlots</code>), <span class="m-text">and add</span></span></div><div class="row"><span><code class="m-code"><span class="tk-t">Store</span>.relowerCell</code> <span class="m-text">invoked by <code class="m-code"><span class="tk-t">Store</span>.add</code> when inserting a new non-alias</span>,</span></div><div class="row"><span><span class="m-text">non-optional read link, with soundness, well-formedness, and name-bound</span></span></div><div class="row"><span><span class="m-text">proofs</span> (<code class="m-code">relowerCell_ok</code>, <code class="m-code">relowerCell_wf</code>, <code class="m-code">relowerCell_below</code>).</span></div></div></div>
+<h4 class="change"><span class="act modified">modified</span>Semantics <span class="target">HeapKnowledge.lean</span></h4><div class="rules"><div class="formulas"><div class="row"><span><span class="m-text">Compose <code class="m-code">lowerTermAllMap</code> before</span> <code class="m-code">liftTermMap</code> <span class="m-kw">in</span> <code class="m-code"><span class="tk-t">HeapKnowledge</span>.indicesFilter</code></span></div><div class="row"><span><span class="m-text">(matching the other three read-link lifting sites) and update</span></span></div><div class="row"><span><code class="m-code">indicesFilter_holds</code>.</span></div></div></div>
+<h4 class="change"><span class="act modified">modified</span>Control <span class="target">pipeline/cases.mts</span></h4><div class="control"><p>Update the six compacted node-ID expectations (<code>invalid-aliased-array-push</code>, <code>invalid-guard-field-assertion-later-write</code>, <code>invalid-guard-field-assertion-reread</code>, <code>invalid-type-guard-default</code>, <code>invalid-quantified-guarded-push</code>, <code>invalid-closure-finally-throw-footprint</code>).</p></div>
+<h4 class="change">Inspection <span class="target">blocker-gap-round-key-stringify.ts --explain</span></h4><details class="ins-src"><summary>Source: <code>pipeline/examples/blocker-gap-round-key-stringify.ts</code></summary><pre class="code"><span class="tk-c">// JSON.stringify of a field key after string and symbol tests.</span>
+<span class="tk-c">// Census functions:</span>
+<span class="tk-c">// claim-text.mts#atomText</span>
+<span class="tk-c">// claim-text.mts#bareAtomText</span>
+<span class="tk-c">// claim-text.mts#typeText</span>
+<span class="tk-c">// claim-text.mts#printType</span>
+<span class="tk-k">type</span> <span class="tk-t">Json</span> = <span class="tk-k">null</span> | boolean | number | string | <span class="tk-t">Json</span>[] | { [key: string]: <span class="tk-t">Json</span> };
+<span class="tk-k">function</span> isObject(v: <span class="tk-t">Json</span> | <span class="tk-k">undefined</span>): v is { [key: string]: <span class="tk-t">Json</span> } {
+  <span class="tk-k">return</span> <span class="tk-k">typeof</span> v === <span class="tk-s">&quot;object&quot;</span> &amp;&amp; v !== <span class="tk-k">null</span> &amp;&amp; !<span class="tk-t">Array</span>.isArray(v);
+}
+<span class="tk-k">export</span> <span class="tk-k">function</span> keyText(field: { [key: string]: <span class="tk-t">Json</span> }): string {
+  <span class="tk-k">const</span> key = field.name;
+  <span class="tk-k">return</span> <span class="tk-k">typeof</span> key === <span class="tk-s">&quot;string&quot;</span>
+    ? key
+    : isObject(key) &amp;&amp; <span class="tk-k">typeof</span> key.symbol === <span class="tk-s">&quot;number&quot;</span>
+      ? <span class="tk-s">`[symbol ${key.symbol}]`</span>
+      : key === <span class="tk-k">undefined</span>
+        ? <span class="tk-s">&quot;undefined&quot;</span>
+        : <span class="tk-t">JSON</span>.stringify(key);
+}</pre></details><div class="ins-delta"><span class="ins-delta-chip ok"><span class="ins-delta-label">verdict</span> unverified <span class="arrow">→</span> verified</span></div><div class="versions stacked"><figure><figcaption>Before</figcaption><div class="inspection"><div class="ins-panel summary"><div class="ins-banner fail ins-diff-del"><span class="pill neg">✗ unverified</span><code class="ins-file">blocker-gap-round-key-stringify.ts</code><span class="ins-metrics"><span class="ins-metric">edge from node 14 to node 9 refused</span></span></div></div></div></figure><figure><figcaption>After</figcaption><div class="inspection"><div class="ins-panel summary"><div class="ins-banner ok ins-diff-add"><span class="pill ok">✓ verified</span><code class="ins-file">pipeline/examples/blocker-gap-round-key-stringify.ts</code><span class="ins-metrics"><span class="ins-metric">2 units</span><span class="ins-metric">4.73M heartbeats</span><span class="ins-metric">360 ms CPU</span></span></div><div class="ins-unit ins-diff-add"><span class="ins-mark ok">✓</span><span class="unit">isObject@288</span><span class="verdict ok">[verified]</span><span class="ins-chip ok">certified</span><span class="ins-eff-text">pure ({})  guards param <span class="ins-slot">#0</span></span></div><div class="ins-unit ins-diff-add"><span class="ins-mark ok">✓</span><span class="unit">keyText@435</span><span class="verdict ok">[verified]</span><span class="ins-chip ok">certified</span><span class="ins-eff-text">pure ({})</span><span class="ins-inline-meta"><span class="ins-meta-tag">depends:</span> <span class="unit">isObject@288</span></span></div></div></div></figure></div>
+<h4 class="change">Inspection <span class="target">callback-pre.ts --explain</span></h4><details class="ins-src"><summary>Source: <code>pipeline/examples/callback-pre.ts</code></summary><pre class="code"><span class="tk-k">type</span> <span class="tk-t">IndexVisitor</span>&lt;<span class="tk-t">E</span> <span class="tk-k">extends</span> <span class="tk-t">Footprint</span>&gt; = (i: number) =&gt; <span class="tk-t">Effects</span>&lt;<span class="tk-t">E</span>, <span class="tk-k">void</span>&gt;;
+
+<span class="tk-k">type</span> <span class="tk-t">LineVisitor</span>&lt;<span class="tk-t">E</span> <span class="tk-k">extends</span> <span class="tk-t">Footprint</span>&gt; = (
+  width: number,
+  startSegmentIndex: number,
+  startGraphemeIndex: number,
+  endSegmentIndex: number,
+  endGraphemeIndex: number,
+) =&gt; <span class="tk-t">Effects</span>&lt;<span class="tk-t">E</span>, <span class="tk-k">void</span>&gt;;
+
+<span class="tk-c">/** @invariant this.breakableFitAdvances.length === this.widths.length */</span>
+<span class="tk-k">export</span> <span class="tk-k">type</span> <span class="tk-t">PreparedData</span> = {
+  widths: number[];
+  breakableFitAdvances: (number[] | <span class="tk-k">null</span>)[];
+};
+
+<span class="tk-c">/** @invariant this.data.breakableFitAdvances.length === this.data.widths.length */</span>
+<span class="tk-k">export</span> <span class="tk-k">type</span> <span class="tk-t">RichFlow</span> = {
+  data: <span class="tk-t">PreparedData</span>;
+  wholeWidth: number | <span class="tk-k">null</span>;
+  wholeStart: number;
+  wholeEnd: number;
+};
+
+<span class="tk-k">let</span> modCounter: number = <span class="tk-n">0</span>;
+
+<span class="tk-k">function</span> bumpCounter(): <span class="tk-t">Effects</span>&lt;{ <span class="tk-s">&quot;@state&quot;</span>: <span class="tk-s">&quot;any&quot;</span> }, number&gt; {
+  modCounter += <span class="tk-n">1</span>;
+  <span class="tk-k">return</span> modCounter;
+}
+
+<span class="tk-k">function</span> unsealFlow(flow: <span class="tk-t">RichFlow</span>): <span class="tk-t">RichFlow</span> {
+  <span class="tk-k">return</span> flow;
+}
+
+<span class="tk-c">/** @callbackRequires cb: (i) =&gt; safeInteger(i) &amp;&amp; 0 &lt;= i &amp;&amp; i &lt; arr.length */</span>
+<span class="tk-k">export</span> <span class="tk-k">function</span> forEachWithIndex&lt;
+  <span class="tk-t">E</span> <span class="tk-k">extends</span> <span class="tk-t">AtMost</span>&lt;{ <span class="tk-s">&quot;arr[*]&quot;</span>: <span class="tk-s">&quot;keep&quot;</span>; <span class="tk-k">else</span>: <span class="tk-s">&quot;any&quot;</span> }&gt;,
+&gt;(arr: number[], cb: <span class="tk-t">IndexVisitor</span>&lt;<span class="tk-t">E</span>&gt;): <span class="tk-k">void</span> {
+  <span class="tk-c">/** @invariant safeInteger(i) &amp;&amp; 0 &lt;= i */</span>
+  <span class="tk-k">for</span> (<span class="tk-k">let</span> i = <span class="tk-n">0</span>; i &lt; arr.length; i++) {
+    cb(i);
+  }
+}
+
+<span class="tk-k">export</span> <span class="tk-k">function</span> sumDirect(xs: number[]): number {
+  <span class="tk-k">const</span> acc = { total: <span class="tk-n">0</span> };
+  forEachWithIndex&lt;{ <span class="tk-s">&quot;acc.total&quot;</span>: <span class="tk-s">&quot;any&quot;</span> }&gt;(xs, (i) =&gt; {
+    acc.total += xs[i]!;
+  });
+  <span class="tk-k">return</span> acc.total;
+}
+
+<span class="tk-c">/** @callbackRequires onLine: (width, startSegmentIndex, startGraphemeIndex, endSegmentIndex, endGraphemeIndex) =&gt; safeInteger(startSegmentIndex) &amp;&amp; 0 &lt;= startSegmentIndex &amp;&amp; startSegmentIndex &lt; prepared.widths.length
+ *  @callbackRequires onLine: (width, startSegmentIndex, startGraphemeIndex, endSegmentIndex, endGraphemeIndex) =&gt; safeInteger(startGraphemeIndex) &amp;&amp; 0 &lt;= startGraphemeIndex
+ *  @callbackRequires onLine: (width, startSegmentIndex, startGraphemeIndex, endSegmentIndex, endGraphemeIndex) =&gt; startGraphemeIndex === 0 || (prepared.breakableFitAdvances[startSegmentIndex] !== null &amp;&amp; startGraphemeIndex &lt; prepared.breakableFitAdvances[startSegmentIndex].length)
+ *  @callbackRequires onLine: (width, startSegmentIndex, startGraphemeIndex, endSegmentIndex, endGraphemeIndex) =&gt; safeInteger(endSegmentIndex) &amp;&amp; 0 &lt;= endSegmentIndex &amp;&amp; endSegmentIndex &lt;= prepared.widths.length
+ *  @callbackRequires onLine: (width, startSegmentIndex, startGraphemeIndex, endSegmentIndex, endGraphemeIndex) =&gt; safeInteger(endGraphemeIndex) &amp;&amp; 0 &lt;= endGraphemeIndex */</span>
+<span class="tk-k">function</span> walkPreparedInner&lt;
+  <span class="tk-t">E</span> <span class="tk-k">extends</span> <span class="tk-t">AtMost</span>&lt;{ <span class="tk-s">&quot;prepared.**&quot;</span>: <span class="tk-s">&quot;keep&quot;</span>; <span class="tk-k">else</span>: <span class="tk-s">&quot;any&quot;</span> }&gt;,
+&gt;(prepared: <span class="tk-t">PreparedData</span>, onLine?: <span class="tk-t">LineVisitor</span>&lt;<span class="tk-t">E</span>&gt;): number {
+  <span class="tk-k">const</span> n = prepared.widths.length;
+  <span class="tk-k">let</span> count = <span class="tk-n">0</span>;
+  <span class="tk-c">/** @invariant safeInteger(i) &amp;&amp; safeInteger(n) &amp;&amp; 0 &lt;= i &amp;&amp; prepared.widths.length === n &amp;&amp; prepared.breakableFitAdvances.length === n */</span>
+  <span class="tk-k">for</span> (<span class="tk-k">let</span> i = <span class="tk-n">0</span>; i &lt; n; i++) {
+    <span class="tk-k">const</span> w = prepared.widths[i]!;
+    <span class="tk-k">const</span> adv = prepared.breakableFitAdvances[i];
+    <span class="tk-k">const</span> g = adv !== <span class="tk-k">null</span> &amp;&amp; adv !== <span class="tk-k">undefined</span> &amp;&amp; adv.length &gt; <span class="tk-n">0</span> ? <span class="tk-n">0</span> : <span class="tk-n">0</span>;
+    count += <span class="tk-n">1</span>;
+    onLine?.(w, i, g, i + <span class="tk-n">1</span>, <span class="tk-n">0</span>);
+  }
+  <span class="tk-k">return</span> count;
+}
+
+<span class="tk-c">/** @callbackRequires onLine: (width, startSegmentIndex, startGraphemeIndex, endSegmentIndex, endGraphemeIndex) =&gt; safeInteger(startSegmentIndex) &amp;&amp; 0 &lt;= startSegmentIndex &amp;&amp; startSegmentIndex &lt; prepared.widths.length
+ *  @callbackRequires onLine: (width, startSegmentIndex, startGraphemeIndex, endSegmentIndex, endGraphemeIndex) =&gt; safeInteger(startGraphemeIndex) &amp;&amp; 0 &lt;= startGraphemeIndex
+ *  @callbackRequires onLine: (width, startSegmentIndex, startGraphemeIndex, endSegmentIndex, endGraphemeIndex) =&gt; startGraphemeIndex === 0 || (prepared.breakableFitAdvances[startSegmentIndex] !== null &amp;&amp; startGraphemeIndex &lt; prepared.breakableFitAdvances[startSegmentIndex].length)
+ *  @callbackRequires onLine: (width, startSegmentIndex, startGraphemeIndex, endSegmentIndex, endGraphemeIndex) =&gt; safeInteger(endSegmentIndex) &amp;&amp; 0 &lt;= endSegmentIndex &amp;&amp; endSegmentIndex &lt;= prepared.widths.length
+ *  @callbackRequires onLine: (width, startSegmentIndex, startGraphemeIndex, endSegmentIndex, endGraphemeIndex) =&gt; safeInteger(endGraphemeIndex) &amp;&amp; 0 &lt;= endGraphemeIndex */</span>
+<span class="tk-k">export</span> <span class="tk-k">function</span> walkPreparedForward&lt;
+  <span class="tk-t">E</span> <span class="tk-k">extends</span> <span class="tk-t">AtMost</span>&lt;{ <span class="tk-s">&quot;prepared.**&quot;</span>: <span class="tk-s">&quot;keep&quot;</span>; <span class="tk-k">else</span>: <span class="tk-s">&quot;any&quot;</span> }&gt;,
+&gt;(prepared: <span class="tk-t">PreparedData</span>, onLine?: <span class="tk-t">LineVisitor</span>&lt;<span class="tk-t">E</span>&gt;): number {
+  <span class="tk-k">const</span> n = prepared.widths.length;
+  <span class="tk-k">if</span> (n === <span class="tk-n">0</span>) <span class="tk-k">return</span> <span class="tk-n">0</span>;
+  <span class="tk-k">if</span> (n === <span class="tk-n">1</span>) {
+    <span class="tk-k">const</span> start = n - <span class="tk-n">1</span>;
+    onLine?.(prepared.widths[start]!, start, <span class="tk-n">0</span>, n, <span class="tk-n">0</span>);
+    <span class="tk-k">return</span> n;
+  }
+  <span class="tk-k">return</span> walkPreparedInner&lt;<span class="tk-t">E</span>&gt;(prepared, onLine);
+}
+
+<span class="tk-c">/** @requires safeInteger(startSegmentIndex) &amp;&amp; 0 &lt;= startSegmentIndex &amp;&amp; startSegmentIndex &lt; flow.data.widths.length
+ *  @requires safeInteger(startGraphemeIndex) &amp;&amp; 0 &lt;= startGraphemeIndex
+ *  @requires startGraphemeIndex === 0 || (flow.data.breakableFitAdvances[startSegmentIndex] !== null &amp;&amp; startGraphemeIndex &lt; flow.data.breakableFitAdvances[startSegmentIndex].length)
+ *  @requires safeInteger(endSegmentIndex) &amp;&amp; 0 &lt;= endSegmentIndex &amp;&amp; endSegmentIndex &lt;= flow.data.widths.length */</span>
+<span class="tk-k">function</span> createLineLike(
+  flow: <span class="tk-t">RichFlow</span>,
+  width: number,
+  startSegmentIndex: number,
+  startGraphemeIndex: number,
+  endSegmentIndex: number,
+): <span class="tk-t">Effects</span>&lt;{ <span class="tk-s">&quot;@state&quot;</span>: <span class="tk-s">&quot;any&quot;</span> }, number&gt; {
+  <span class="tk-k">const</span> b = bumpCounter();
+  <span class="tk-k">let</span> total = width + b + flow.data.widths[startSegmentIndex]!;
+  <span class="tk-k">if</span> (startGraphemeIndex &gt; <span class="tk-n">0</span>) {
+    <span class="tk-k">const</span> adv = flow.data.breakableFitAdvances[startSegmentIndex]!;
+    total += adv[startGraphemeIndex]!;
+  }
+  <span class="tk-k">return</span> total + endSegmentIndex;
+}
+
+<span class="tk-k">export</span> <span class="tk-k">function</span> walkRichRanges&lt;
+  <span class="tk-t">E</span> <span class="tk-k">extends</span> <span class="tk-t">AtMost</span>&lt;{ <span class="tk-s">&quot;prepared.**&quot;</span>: <span class="tk-s">&quot;keep&quot;</span>; <span class="tk-k">else</span>: <span class="tk-s">&quot;any&quot;</span> }&gt;,
+&gt;(prepared: <span class="tk-t">RichFlow</span>, onOut: (v: number) =&gt; <span class="tk-t">Effects</span>&lt;<span class="tk-t">E</span>, <span class="tk-k">void</span>&gt;): number {
+  <span class="tk-k">const</span> flow = unsealFlow(prepared);
+  <span class="tk-k">return</span> walkPreparedForward&lt;<span class="tk-t">Join</span>&lt;<span class="tk-t">E</span>, { <span class="tk-s">&quot;@state&quot;</span>: <span class="tk-s">&quot;any&quot;</span> }&gt;&gt;(
+    flow.data,
+    (
+      width,
+      startSegmentIndex,
+      startGraphemeIndex,
+      endSegmentIndex,
+      _endGraphemeIndex,
+    ) =&gt; {
+      onOut(
+        createLineLike(
+          flow,
+          width,
+          startSegmentIndex,
+          startGraphemeIndex,
+          endSegmentIndex,
+        ),
+      );
+    },
+  );
+}
+
+<span class="tk-k">export</span> <span class="tk-k">function</span> findWholeLike(flow: <span class="tk-t">RichFlow</span>): <span class="tk-t">RichFlow</span> {
+  <span class="tk-k">const</span> lineCount = walkPreparedForward&lt;{
+    <span class="tk-s">&quot;flow.wholeWidth&quot;</span>: <span class="tk-s">&quot;any&quot;</span>;
+    <span class="tk-s">&quot;flow.wholeStart&quot;</span>: <span class="tk-s">&quot;any&quot;</span>;
+    <span class="tk-s">&quot;flow.wholeEnd&quot;</span>: <span class="tk-s">&quot;any&quot;</span>;
+  }&gt;(
+    flow.data,
+    (width, startSegmentIndex, _startGraphemeIndex, endSegmentIndex) =&gt; {
+      <span class="tk-k">const</span> firstW = flow.data.widths[startSegmentIndex]!;
+      flow.wholeWidth = width + firstW;
+      flow.wholeStart = startSegmentIndex;
+      flow.wholeEnd = endSegmentIndex;
+    },
+  );
+  <span class="tk-k">if</span> (lineCount !== <span class="tk-n">1</span>) flow.wholeWidth = <span class="tk-k">null</span>;
+  <span class="tk-k">return</span> flow;
+}</pre></details><div class="ins-delta"><span class="ins-delta-chip ok"><span class="ins-delta-label">verdict</span> unverified <span class="arrow">→</span> verified</span></div><div class="versions stacked"><figure><figcaption>Before</figcaption><div class="inspection"><div class="ins-panel summary"><div class="ins-banner fail ins-diff-del"><span class="pill neg">✗ unverified</span><code class="ins-file">callback-pre.ts</code><span class="ins-metrics"><span class="ins-metric">@callbackRequires precondition not established</span></span></div></div></div></figure><figure><figcaption>After</figcaption><div class="inspection"><div class="ins-panel summary"><div class="ins-banner ok ins-diff-add"><span class="pill ok">✓ verified</span><code class="ins-file">pipeline/examples/callback-pre.ts</code><span class="ins-metrics"><span class="ins-metric">10 units</span><span class="ins-metric">24.61M heartbeats</span><span class="ins-metric">1990 ms CPU</span></span></div><div class="ins-unit ins-diff-add"><span class="ins-mark ok">✓</span><span class="unit">walkRichRanges@5438</span><span class="verdict ok">[verified]</span><span class="ins-chip ok">certified</span><span class="ins-eff-text">any · poly</span></div></div></div></figure></div>
+<h4 class="change">Inspection <span class="target">tests/pretext/src/rich-inline.ts#materializeRichInlineLineRange --explain</span></h4><div class="versions stacked"><figure><figcaption>Before</figcaption><div class="inspection"><div class="ins-panel summary"><div class="ins-stop ins-diff-del"><span class="ins-stop-badge">✗ STOPPED AT n202</span> <span class="ins-stop-why">refused: edge from node 202 into statement entry 7: lacks 5 of its facts</span></div></div></div></figure><figure><figcaption>After</figcaption><div class="inspection"><div class="ins-panel summary"><div class="ins-unit ins-diff-add"><span class="ins-mark ok">✓</span><span class="unit">materializeRichInlineLineRange@112441</span><span class="verdict ok">[verified]</span><span class="ins-chip ok">certified</span><span class="ins-eff-text">{ values: any, views: grow } · on <span class="tk-k">throw</span>: any · preservesPublicHeap</span></div><div class="ins-sub ins-work-line ins-diff-add"><span class="ins-k">work</span><span class="ins-v">205.36M hb · 618 steps (3×) · subtype 996 (721 core, 28% fast) · 0 narrow · 1 proposals</span></div></div></div></figure></div>
+<dl class="facts"><dt>Parts</dt><dd><span class="chip">lean/Verification/Source/Lowering/Execution.lean,</span> <span class="chip">lean/Verification/Programs/SinglePass.lean,</span> <span class="chip">lean/Verification/Programs/TolerantFramesState.lean,</span> <span class="chip">lean/Verification/Programs/TolerantFramesStore.lean,</span> <span class="chip">lean/Verification/Programs/TolerantFramesStoreOpsBelow.lean,</span> <span class="chip">lean/Verification/Semantics/Facts/HeapKnowledge.lean,</span> <span class="chip">pipeline/cases.mts</span></dd><dt>Lean</dt><dd>Verification.Source.Lowering.Execution, Verification.Semantics.Facts.HeapKnowledge, Verification.Programs.SinglePass, Verification.Programs.TolerantFramesState, Verification.Programs.TolerantFramesStore, Verification.Programs.TolerantFramesStoreOpsBelow, verifier, Verification.Tests.AxiomCheck (0 warnings, 0 sorry, 0 project axioms)</dd><dt>Trust</dt><dd><span class="none">none</span></dd><dt>Tests</dt><dd><span class="test plain">run-cases (18/18 affected cases: callback-pre, blocker-gap-round-key-stringify, 6 updated negative controls), tests/pretext/src/rich-inline.ts (39/39 verified), tests/pretext/src/line-break.ts (18/18 verified), tests/perf-work.mts, dev/perf-gate.mts (13/13 units faster than PR #489 baseline), tsc</span> <span class="test neg">p tools/tsconfig.json</span></dd></dl>
+<details><summary>7 files changed, 247 insertions(+), 63 deletions(-)</summary><pre class="code"> lean/Verification/Programs/SinglePass.lean         | 85 +++++++++++++++++-----
+ .../Verification/Programs/TolerantFramesState.lean | 64 +++++++++++++---
+ .../Verification/Programs/TolerantFramesStore.lean | 46 +++++++++++-
+ .../Programs/TolerantFramesStoreOpsBelow.lean      | 85 +++++++++++++++++-----
+ .../Semantics/Facts/HeapKnowledge.lean             | 11 ++-
+ lean/Verification/Source/Lowering/Execution.lean   |  7 +-
+ pipeline/cases.mts                                 | 12 +--</pre></details>
+</article>
+<article class="card" id="c-dcba85bf9"><header><div><div class="sha">dcba85bf9 · Cristiano Calcagno · Dec 13, 03:04</div><h3>Write native search bounds in the annotation language</h3></div><span class="pill neutral">no-behaviour-change</span></header>
 <h4 class="change">Why</h4><div class="prose"><p>&quot;a&quot;.lastIndexOf(&quot;&quot;) returns 1. A reviewer checking the inclusive bound had to read coefficients and numbered slots in two copies of the same pair of search signatures.</p></div>
 <h4 class="change"><span class="act modified">modified</span>Definition <span class="target">native search signatures</span></h4><div class="versions"><figure><figcaption>Before</figcaption><div class="rules"><div class="formulas"><div class="row"><span><span class="m-text">indexOf and lastIndexOf each state the integer bounds by hand</span>.</span></div></div></div></figure><figure><figcaption>After</figcaption><div class="rules"><div class="formulas"><div class="row"><span><span class="m-text">Both use the annotation elaborator on named inputs and result</span>.</span></div><div class="row"><span><span class="m-text">A positive needle length gives result</span> &lt; <span class="m-text">this</span>.<span class="m-text">length</span>. <span class="m-text">The general</span></span></div><div class="row"><span><span class="m-text">form gives result</span> &lt;<span class="m-rel">=</span> <span class="m-con">this</span>.<span class="m-text">length</span>. <span class="m-text">Both require a safe integer</span></span></div><div class="row"><span><span class="m-text">result at least</span> -1 <span class="m-text">on normal return</span>.</span></div></div></div></figure></div>
 <h4 class="change"><span class="act added">added</span>Control <span class="target">native search results</span></h4><div class="control"><p>Evaluate the emitted preconditions and each applicable signature's normal return facts on Node, including empty needles and nonfinite positions.</p></div>
@@ -192,7 +383,7 @@ a { color:var(--accent) } :focus-visible { outline:2px solid var(--accent); outl
  tests/trusted-inputs.mts     | 65 ++++++++++++++++++++++++++++++++--
  tools/array-prototype.mts    | 84 ++++++++++++++++++++++++++------------------</pre></details>
 </article>
-<article class="card" id="c-957ef7f9b"><header><div><div class="sha">957ef7f9b · Cristiano Calcagno · Dec 13, 02:38</div><h3>Migrate all native bound contracts to shared nativeBounds</h3></div><span class="pill neutral">no-behaviour-change</span></header>
+<article class="card" id="c-de33d40fe"><header><div><div class="sha">de33d40fe · Cristiano Calcagno · Dec 13, 02:38</div><h3>Migrate all native bound contracts to shared nativeBounds</h3></div><span class="pill neutral">no-behaviour-change</span></header>
 <h4 class="change">Why</h4><div class="prose"><p>PR #493 introduced a private <code>nativeMethod</code> helper inside <code>tools/array-prototype.mts</code> and migrated only <code>String.prototype.indexOf</code> and <code>lastIndexOf</code>, leaving 13 hand-encoded linear, guarded, and quantified native bound contracts across <code>array-prototype.mts</code>, <code>library-globals.mts</code>, and <code>intrinsics.mts</code>. That left two competing ways to author the same facts and prevented <code>library-globals.mts</code> and <code>intrinsics.mts</code> from using the clause language at all.</p></div>
 <h4 class="change"><span class="act modified">modified</span>Definition <span class="target">shared native bound elaboration</span></h4><div class="versions"><figure><figcaption>Before</figcaption><div class="rules"><div class="formulas"><div class="row"><span><code class="m-code">nativeMethod</code> <span class="m-text">was private to <code class="m-code">tools/array-prototype.mts</code>, fixed to</span></span></div><div class="row"><span><code class="m-code">footprintEffect</code> <span class="m-text">with a <code class="m-code"><span class="tk-k">this</span></code> receiver, and called</span> <code class="m-code">elaborateRequires</code></span></div><div class="row"><span><span class="m-text">with JS-evaluation step overflow checks enabled (which emitted extra</span></span></div><div class="row"><span><span class="m-text">bounds on</span> <code class="m-code">slice</code>/<code class="m-code">subarray</code> <span class="m-text">and an unsound</span> `0<var>x100000</var> * <span class="m-text">this</span>.<span class="m-text">length</span> &lt;<span class="m-rel">=</span></span></div><div class="row"><span>2^53 - 1<span class="m-text"><code class="m-code"> bound on </code>codePointAt<code class="m-code">). </code>clauseFieldType</span>` <span class="refused">refused</span><span class="m-text"> array</span></span></div><div class="row"><span><span class="m-text">element paths when <code class="m-code">records</code> was</span> <span class="m-lit">null</span>, <span class="m-text">and <code class="m-code">namesView</code> rejected unions</span></span></div><div class="row"><span><span class="m-text">of typed-array views</span>.</span></div></div></div></figure><figure><figcaption>After</figcaption><div class="rules"><div class="formulas"><div class="row"><span><code class="m-code">nativeBounds</code> <span class="m-kw">in</span> <code class="m-code">tools/named-record.mts</code> <span class="m-text">elaborates named</span> <code class="m-code">requires</code></span></div><div class="row"><span><span class="m-text">and <code class="m-code">ensures</code> clauses for any prototype method (receiver at slot</span> 0,</span></div><div class="row"><span><span class="m-text">params at</span> 1..) <span class="m-text">or plain function</span>/<span class="m-text">intrinsic (params at</span> 1..), <span class="m-text">shifting</span></span></div><div class="row"><span><span class="m-text">slots by</span> +1 <span class="m-text">on normal return with <code class="m-code">result</code> at</span> 0 <span class="m-text">and</span> <code class="m-code">checkSteps = <span class="tk-k">false</span></code></span></div><div class="row"><span><span class="m-text">for pure mathematical integer facts</span>. <span class="m-text">All remaining pure linear, guarded</span>,</span></div><div class="row"><span><span class="m-text">and quantified native contracts across</span> <code class="m-code">array-prototype.mts</code> (<code class="m-code">charCodeAt</code>,</span></div><div class="row"><span><code class="m-code">slice</code>, <code class="m-code">codePointAt</code>, <code class="m-code"><span class="tk-t">Array</span>.prototype.map</code>/<code class="m-code">slice</code>/<code class="m-code">indexOf</code>),</span></div><div class="row"><span><code class="m-code">library-globals.mts</code> (<code class="m-code"><span class="tk-t">Number</span>.isSafeInteger</code>, <span class="m-text">TypedArray constructor</span></span></div><div class="row"><span><span class="m-text">length equality), and</span> <code class="m-code">intrinsics.mts</code> (<code class="m-code">%<span class="tk-t">ArrayLength</span>%</code>, <code class="m-code">%<span class="tk-t">ArrayFilled</span>%</code>,</span></div><div class="row"><span><code class="m-code">%<span class="tk-t">ByteAt</span>%</code>, <code class="m-code">%<span class="tk-t">ByteLength</span>%</code>, <code class="m-code">%<span class="tk-t">ByteSubarray</span>%</code>) <span class="m-text">use <code class="m-code">nativeBounds</code>, while</span></span></div><div class="row"><span><code class="m-code">%<span class="tk-t">ByteSet</span>%</code> <span class="m-text">reuses <code class="m-code">exactWritePre</code> directly</span>. <span class="m-text">Only the three internal</span></span></div><div class="row"><span><span class="m-text">facts outside the clause language (<code class="m-code">pastSafe</code>, <code class="m-code">bound</code>, <code class="m-code">element</code>) stay</span></span></div><div class="row"><span><span class="m-text">structured</span>.</span></div></div></div></figure></div>
 <h4 class="change"><span class="act modified">modified</span>Control <span class="target">native bound checks against Node</span></h4><div class="versions"><figure><figcaption>Before</figcaption><div class="control"><p><code>tests/trusted-inputs.mts</code> checked only <code>String.prototype.indexOf</code> and <code>lastIndexOf</code> on linear string-length facts.</p></div></figure><figure><figcaption>After</figcaption><div class="control"><p><code>tests/trusted-inputs.mts</code> evaluates emitted integer, guarded, quantified, and element facts on live Node runs across all migrated <code>String.prototype</code>, <code>Array.prototype</code>, <code>Number.isSafeInteger</code>, and intrinsic contracts, and asserts that <code>nativeBounds</code> refuses unknown names, ill-typed <code>.length</code>, duplicate/reserved bindings, and missing result types at load time.</p></div></figure></div>
