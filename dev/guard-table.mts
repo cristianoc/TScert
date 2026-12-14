@@ -5,29 +5,71 @@
 // re-export chain from the entry point, and accepts its function only under
 // the recognition contract; for each accepted guard it computes the exact tag
 // set by evaluating the body over every tag value, the values of the tag enum
-// the entry point exports as Node loads it. Run as a script it prints the
-// compiler API's declarative guard table `tools/contracts/typescript-guards.d.ts`;
-// `--write` updates it in place and `--check` compares it with the reviewed one.
+// the entry point exports as Node loads it. Run as a script it delegates to
+// `dev/host-audit.mts` for `tools/contracts/typescript.audit.json`; `--write`
+// updates the lockfile in place and `--check` compares it with the reviewed one.
 // `guardTable` gives any family's table.
 //   node dev/guard-table.mts [--write | --check]
-import { readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { readFileSync, realpathSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { guardClosure } from "../tools/guard-closure.mts";
-import { loadHostFamilyContract } from "../tools/foreign-contracts.mts";
-import { installationRoot, nodeResolve, runtimeConditions } from "../tools/family-activation.mts";
+import { openCompiler, releaseCompiler } from "../tools/compiler-channel.mts";
+import { findPackage, nodeResolve, runtimeConditions } from "../tools/files.mts";
 import { compareTags, type FamilyDescription, type GuardEntry, type GuardTable, type GuardUndefined, type TagValue } from "../tools/host-families.mts";
-import { close as closeParser, openText } from "../tools/fragment-parse.mts";
 import { syntax as ts } from "../tools/syntax.mts";
 import { runDirectory } from "../pipeline/run-directory.mts";
 
+const repository = resolve(import.meta.dirname, "..");
+
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+
+/** Lightweight parser session over `compiler-channel.mts` (no dependency on
+ * `compiler-api.mts`, so lockfiles can be regenerated from scratch). */
+export type AuditParser = {
+  readonly openText: (absolute: string, text: string) => ts.SourceFile;
+  readonly close: () => void;
+};
+
+export function openAuditParser(cwd: string): AuditParser {
+  const contents = new Map<string, string>();
+  const opened = new Set<string>();
+  const api = openCompiler({
+    cwd,
+    fs: {
+      readFile: (path: string): string | undefined => contents.get(path),
+      fileExists: (path: string): boolean | undefined => contents.has(path) ? true : undefined,
+    },
+  });
+  return {
+    openText(absolute: string, text: string): ts.SourceFile {
+      contents.set(absolute, text);
+      const changed = opened.has(absolute);
+      const snapshot = changed
+        ? api.updateSnapshot({ openFiles: [absolute], fileChanges: { changed: [absolute] } })
+        : api.updateSnapshot({ openFiles: [absolute] });
+      opened.add(absolute);
+      const project = snapshot.getDefaultProjectForFile(absolute);
+      const file = project?.program.getSourceFile(absolute);
+      if (!file) throw Error(`audit parser produced no tree for ${absolute}`);
+      return file;
+    },
+    close(): void {
+      releaseCompiler(api, null);
+    },
+  };
+}
 
 /** The guard table of a family: the guards of its description's entry point
  * (`guards.entryPoint`) under the recognition contract, over its
  * installation, under the conditions Node enables in this process. */
 export async function guardTable(description: FamilyDescription): Promise<GuardTable> {
-  const root = installationRoot(description);
+  const from = resolve(repository, description.installation.from);
+  const foundRoot = findPackage(description.package.name, from);
+  if (foundRoot === null) {
+    throw Error(`the family ${description.marker}'s package ${description.package.name} does not resolve from ${description.installation.from}`);
+  }
+  const root = realpathSync(foundRoot);
   const entryPoint = description.guards.entryPoint;
   const field = description.tag.field;
   const enumName = description.tag.constants.enum;
@@ -52,13 +94,15 @@ export async function guardTable(description: FamilyDescription): Promise<GuardT
 
   // The package's modules, parsed once each.
   const scratch = runDirectory("tscert-guard-table-");
+  const parser = openAuditParser(scratch);
+  try {
   const parsed = new Map<string, ts.SourceFile>();
   const moduleOf = (path: string): ts.SourceFile => {
     const known = parsed.get(path);
     if (known) return known;
     const copy = join(scratch, path.replaceAll("/", "_"));
     const text = readFileSync(join(root, path), "utf8");
-    const tree = openText(copy, text);
+    const tree = parser.openText(copy, text);
     parsed.set(path, tree);
     return tree;
   };
@@ -344,85 +388,19 @@ export async function guardTable(description: FamilyDescription): Promise<GuardT
     guards: entries,
     excluded,
   };
+  } finally {
+    parser.close();
+  }
 }
 
 if (import.meta.filename === resolve(process.argv[1] ?? "")) {
-  const familyPath = join(resolve(import.meta.dirname, ".."), "tools", "contracts", "typescript.d.ts");
-  const table = await guardTable(loadHostFamilyContract(familyPath).family);
-  closeParser();
-  const formatImpl = (body: string, indent: string): string =>
-    body.split("\n").map(line => `${indent} * ${line}`).join("\n");
-  const headerLines: string[] = [
-    ` * @guardTable ${table.entryPoint}`,
-    ` * @conditions ${table.conditions.join(", ")}`,
-    ` * @entryModule ${table.entryModule}`,
-    ...Object.entries(table.closure.files).map(([file, sha]) => ` * @closureFile ${file} ${sha}`),
-    ...table.closure.edges.map(([from, local, to, exported, attrs, kind]) =>
-      ` * @closureEdge ${from} ${local} -> ${to} ${exported} ${kind}${attrs.length ? ` ${JSON.stringify(attrs)}` : ""}`),
-    ...table.excluded.map(([name, why]) => ` * @excluded ${name}: ${why}`),
-  ];
-  const helperBlocks = table.helpers.map(([key, impl]) => {
-    const fnName = key.slice(key.lastIndexOf("#") + 1);
-    return [
-      "  /**",
-      `   * @guardHelper ${key}`,
-      "   * @impl",
-      formatImpl(impl, "  "),
-      "   */",
-      `  function ${fnName}(value: unknown): boolean;`,
-    ].join("\n");
-  });
-  const guardBlocks = table.guards.map(e => {
-    const lines = [
-      "/**",
-      ` * @guard ${e.kind}`,
-      ` * @domain ${e.domain}`,
-      ...(e.tags.length ? [` * @tags ${e.tags.join(", ")}`] : []),
-      ` * @onUndefined ${e.onUndefined}`,
-      ` * @module ${e.module}`,
-      ...(e.helpers.length ? [` * @helpers ${e.helpers.join(", ")}`] : []),
-      ...e.edges.map(([from, local, to, exported]) => ` * @edge ${from} ${local} -> ${to} ${exported}`),
-      " * @impl",
-      formatImpl(e.text, ""),
-      " */",
-      (() => {
-        const single = `export declare function ${e.name}(value: unknown): boolean;`;
-        return single.length <= 80
-          ? single
-          : `export declare function ${e.name}(\n  value: unknown,\n): boolean;`;
-      })(),
-    ];
-    return lines.join("\n");
-  });
-  const text = [
-    "// Generated by dev/guard-table.mts from the audited installation; reviewed.",
-    "// The compiler API's guard table (HOST-FAMILIES.md, \"The guard table\"):",
-    "// each guard's export, kind, domain, exact tag set and behaviour on",
-    "// `undefined`, its function's text and resolution, and the helpers and",
-    "// bindings it reads.",
-    "",
-    "/**",
-    ...headerLines,
-    " */",
-    "export {};",
-    "",
-    "declare namespace GuardHelpers {",
-    helperBlocks.join("\n\n"),
-    "}",
-    "",
-    guardBlocks.join("\n\n"),
-    "",
-  ].join("\n");
-  const out = join(resolve(import.meta.dirname, ".."), "tools", "contracts", "typescript-guards.d.ts");
-  if (process.argv.includes("--check")) {
-    let current = "";
-    try { current = readFileSync(out, "utf8"); } catch { /* none yet */ }
-    if (current !== text) {
-      process.stderr.write("the guard table differs from the generator's output: node dev/guard-table.mts --write\n");
-      process.exitCode = 1;
-    } else console.log(`guard table: ${table.guards.length} guards as generated, ${table.excluded.length} declared guards excluded`);
-  } else if (process.argv.includes("--write")) {
-    writeFileSync(out, text);
-    console.log(`wrote ${out} (${table.guards.length} guards, ${table.excluded.length} excluded)`);
-  } else process.stdout.write(text);
+  // Delegate CLI invocations (`--check` / `--write`) to `dev/host-audit.mts`,
+  // which owns the combined host-family lockfile (`tools/contracts/typescript.audit.json`).
+  const { spawnSync } = await import("node:child_process");
+  const res = spawnSync(
+    process.execPath,
+    [join(import.meta.dirname, "host-audit.mts"), "lock", ...process.argv.slice(2)],
+    { stdio: "inherit" },
+  );
+  process.exitCode = res.status ?? 1;
 }

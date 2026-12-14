@@ -109,12 +109,14 @@ mechanism: strictly typechecked `.d.ts` files under
   (`@symbolMark`), generic `@nominal` / `@typeModule` templates with computed
   `[Symbol.*]` or mark keys (instantiated per document's symbol table), absent
   prototype hooks (`@absentHook` / `@requiredBy`), audited open-read keys
-  (`@openRead`, `@openReadReceiver`), and complete host-family overlay and
-  generated guard-table contracts (`loadHostFamilyContract` /
-  `loadGuardTableContract`: `@hostPackage`, `@hostEnum`, `@branded`,
-  `@familyRoot`, `@auditedShape`, `@corrections`, `@omit`, `@footprint`,
-  `@nodeListMembers`, `@hostView`, `@statedGuard`, `@auditedSyncOwner`, and
-  `@guardTable` / `@closureFile` / `@closureEdge` / `@guardHelper` / `@guard`).
+  (`@openRead`, `@openReadReceiver`), and host-family manual overlays paired
+  with machine-generated audit lockfiles (`loadHostFamilyContract` combining
+  `loadHostFamilyOverlay` and `loadHostFamilyAudit`, generated and verified for
+  any installed npm library by `dev/host-audit.mts`: `@hostPackage`,
+  `@hostEnum`, `@branded`, `@familyRoot`, `@auditedShape`, `@corrections`,
+  `@omit`, `Effects<Callbacks | { onThrow: true }, …>`, `@nodeListMembers`,
+  `Pick<…>` / `HostRequests<…>` / `HostTables<…>` `@hostView`s, `@statedGuard`,
+  and `@auditedSync`).
 - **Enforced Node coverage.**
   [`tests/native-contracts.mts`](../tests/native-contracts.mts) enumerates
   every native contract carrying `IndexFact` bounds across all registries and

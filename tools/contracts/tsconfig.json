@@ -13,7 +13,7 @@
     "exactOptionalPropertyTypes": true,
     "skipLibCheck": false,
     "skipDefaultLibCheck": true,
-    "lib": ["es2022"],
+    "lib": ["es2022", "esnext.disposable"],
     "types": []
   },
   "include": ["../resolvable.d.ts", "*.d.ts"]

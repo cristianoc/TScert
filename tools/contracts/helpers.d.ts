@@ -50,3 +50,15 @@ export type Asserts<Index extends number, T> = void;
 /** Self-receiver return type (`{ k: "self" }`), usable inside object-type
  * global declarations where TypeScript forbids `this`. */
 export type Self = unknown;
+
+/** Marks picked host-view methods as sync requests (`{ values: "any", spines: "grow" }`
+ * on normal return). */
+export type HostRequests<T> = T;
+
+/** Marks picked host-view methods as symbol-table requests (`request: true`,
+ * `table: true`: `ReadonlyMap<BrandedString, V>` read with `string` keys). */
+export type HostTables<T> = T;
+
+/** Effect footprint for a host method whose only mutations are those of its
+ * callback arguments (`footprint: "callbacks"`, `onThrow: "top"`). */
+export type Callbacks = { readonly values: "any"; readonly spines: "any" };

@@ -4,8 +4,8 @@
  *
  * All declarative contract data (package pin, host enums, family overlays,
  * branded strings, named host views, stated guards, audited sync methods,
- * node-list members, and the generated guard table) is loaded from
- * `tools/contracts/typescript.d.ts` and `tools/contracts/typescript-guards.d.ts`
+ * node-list members, and the generated audit lockfile / guard table) is loaded
+ * from `tools/contracts/typescript.d.ts` and `tools/contracts/typescript.audit.json`
  * via `tools/foreign-contracts.mts`. This module retains only the pure reading
  * functions (`readsAsOptionalUnknown`, `hostBrands`, `requestReading`,
  * `tableReading`, `nodeListMembers`) and re-exports the loaded contract. */
@@ -22,7 +22,7 @@ import { nameOf } from "./syntax.mts";
 const contractsDir: string = join(moduleLocation(import.meta.dirname), "contracts");
 const loaded = loadHostFamilyContract(
   join(contractsDir, "typescript.d.ts"),
-  join(contractsDir, "typescript-guards.d.ts"),
+  join(contractsDir, "typescript.audit.json"),
 );
 
 /** Reading rule 2: a property of a host declaration declared `any` states
@@ -42,7 +42,7 @@ export const hostPackage: { readonly name: string; readonly version: string } = 
 /** The host enums the contract reads as values (`tools/contracts/typescript.d.ts`). */
 export const hostEnums: readonly { readonly name: string; readonly file: string }[] = loaded.hostEnums;
 
-/** The compiler API's generated guard table (`tools/contracts/typescript-guards.d.ts`). */
+/** The compiler API's generated guard table (`tools/contracts/typescript.audit.json`). */
 export const compilerApiGuards: GuardTable = loaded.family.guards;
 
 /** The compiler API's family description (`tools/contracts/typescript.d.ts`). */
