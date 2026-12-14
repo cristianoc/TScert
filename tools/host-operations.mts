@@ -19,7 +19,10 @@
  * The classification is the reviewed record, read by no check; Lean
  * enforces the obligated ones by their steps and rules, whatever types the
  * walk computes. */
+import { join } from "node:path";
 import type { Expr, PatternAst, Stmt } from "./fragment.mts";
+import { loadOpenReadKeys } from "./foreign-contracts.mts";
+import { moduleLocation } from "./url-strings.mts";
 import {
   asyncCompleteName, asyncReturnName, awaitName, elementAtName, forInName, hasPropertyName, iterateForInName,
   iterateIteratorName, iterateMapName, iterateName, iterateRegExpStringName, iterateSegmentsName, iterateSetName, iterateStringName,
@@ -29,39 +32,18 @@ import {
   urlHrefName, pathToFileHrefName, throwUninitializedName, arrayLengthName, arrayFilledName, byteAtName, byteLengthName, byteSetName,
 } from "./intrinsics.mts";
 
+const contractsDir: string = join(moduleLocation(import.meta.dirname), "contracts");
+const loadedOpenReadKeys = loadOpenReadKeys([
+  join(contractsDir, "globals.d.ts"),
+  join(contractsDir, "node-globals.d.ts"),
+  join(contractsDir, "types.d.ts"),
+  join(contractsDir, "typescript.d.ts"),
+]);
+
 /** The key capability for an open read, independent of the receiver's
  * apparent type: erasing a host value to unknown preserves this gate.
- *
- * Audit of these eight keys and of `receiverOpenReadKeys`' two against
- * every admitted family and library spec (an implementation audit of the
- * installed package and Node; C5 of tests/compiler-api.mts samples it):
- * - Compiler nodes: kind is RemoteNodeBase's byte-reading getter (or a
- *   NodeObject data field); getStart is a prototype method; name, and the
- *   receiver-restricted body and type, read the encoded named child (RemoteNode.getNamedChild, undefined
- *   for a kind without that child) or NodeObject._data's field, on every
- *   node, whatever its kind. The child is a family node or undefined; lazy
- *   wrappers/cache writes are host bookkeeping, outside the modeled heap.
- *   The other keys are absent.
- * - Node lists (RemoteNodeList and factory arrays): all ten keys absent,
- *   including along Array.prototype and Object.prototype.
- * - Sync API/client/channel: close is a prototype method; the other keys
- *   are absent. Snapshot, Project, Program, Checker, Type and Signature
- *   have none; Symbol.name is a string data field, NodeHandle.kind a
- *   numeric data field, a type predicate's type a data field holding a
- *   Type or undefined. Other compiler response records carry ordinary
- *   contract values. See dist/api/sync/{api,client}.js, syncChannel.js and
- *   dist/{api/node/node.generated,api/node/node.infrastructure,ast/factory.generated}.js.
- * - Channel ChildProcess: kill and inherited EventEmitter.once are data
- *   methods; exitCode and signalCode are own data (number/string or null).
- *   Node's process has kill/once data methods and an exitCode getter reading
- *   internal exit fields only (number or undefined); the other keys absent.
- * - Library specs: Timeout.close and Hash's inherited once are data
- *   methods; Dirent/DirentFromStats.name and Error's inherited name are
- *   string data. Stats/BigIntStats, Uint8Array/Buffer, TextDecoder, Date,
- *   Set/Map and their iterators, RegExp and its iterator, Promise and
- *   ordinary arrays have none of these keys. Node's lib/internal/process/
- *   per_thread.js, timers.js, events.js, internal/fs/utils.js and the
- *   standard prototype contracts supply these descriptors.
+ * Loaded from `@openRead` declarations in `tools/contracts/*.d.ts` (C5 of
+ * `tests/compiler-api.mts` samples the cross-family audit).
  *
  * Every listed value meets unknown, including callable values: reading a
  * method does not call it or grant its callable contract. Getter execution
@@ -70,17 +52,13 @@ import {
  * open-read restriction of SOURCE-CONTRACTS.md. Any new family, library spec or
  * key requires this cross-family audit again. Absence includes inheritance.
  * A data descriptor alone grants no permission to expose host internals. */
-export const auditedOpenReadKeys: ReadonlySet<string> = new Set([
-  "close", "kill", "once", "exitCode", "signalCode", "kind", "getStart", "name",
-]);
+export const auditedOpenReadKeys: ReadonlySet<string> = loadedOpenReadKeys.audited;
 
 /** Open-read keys admitted only where every arm of the receiver's type
  * states the key or is of the host package, its declarations and its base
- * types' all the package's, whose audit above covers the key. An arm of the
- * program's own type stating no key, which may carry a getter there, of a
- * type extending an external one, of another library's type, `object` or
- * `unknown` keeps the read refused. */
-export const receiverOpenReadKeys: ReadonlySet<string> = new Set(["body", "type"]);
+ * types' all the package's, whose audit covers the key. Loaded from
+ * `@openReadReceiver` declarations in `tools/contracts/*.d.ts`. */
+export const receiverOpenReadKeys: ReadonlySet<string> = loadedOpenReadKeys.receiver;
 
 export type HostClass =
   | { k: "transparent"; why: string }

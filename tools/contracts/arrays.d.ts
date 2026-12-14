@@ -659,4 +659,13 @@ interface Array<T> {
    * @reviewed entries(): ArrayIterator<[number, T]>;
    */
   entries(): Effects<{}, IterableIterator<[number, T]>>;
+
+  /**
+   * Standard `Array.prototype` defines no `[Symbol.toPrimitive]` conversion
+   * hook; the array own-key invariant prevents arrays from shadowing it.
+   * @spec ECMA-262 sec-properties-of-the-array-prototype-object
+   * @absentHook toPrimitive
+   * @requiredBy join, toString, sort
+   */
+  readonly [Symbol.toPrimitive]?: undefined;
 }

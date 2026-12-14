@@ -18,8 +18,7 @@ import { runDirectory } from "../pipeline/run-directory.mts";
 import { linkFixtures } from "../pipeline/fixture-links.mts";
 import { stringFamily } from "../pipeline/string-family.mts";
 import { guardTable } from "../dev/guard-table.mts";
-import { compilerApiGuards } from "../tools/compiler-api-guards.mts";
-import { compilerApiFamily, hostPackage } from "../tools/compiler-api.mts";
+import { compilerApiFamily, compilerApiGuards, hostPackage } from "../tools/compiler-api.mts";
 import { activeGuards, importedGuard, installationRoot, useFamiliesForTests } from "../tools/family-activation.mts";
 import { close as closeParser } from "../tools/fragment-parse.mts";
 import type { FamilyDescription, GuardEntry, GuardTable } from "../tools/host-families.mts";
@@ -247,7 +246,7 @@ for (const description of [compilerApiFamily, stringFamily]) {
   // table: Node then gives modules their symlinked paths as parents.
   const activeIn = (args: readonly string[], env: Record<string, string>): string => {
     const code = `import { activeGuards } from ${JSON.stringify(pathToFileURL(join(repository, "tools", "family-activation.mts")).href)};\n` +
-      `import { compilerApiGuards } from ${JSON.stringify(pathToFileURL(join(repository, "tools", "compiler-api-guards.mts")).href)};\n` +
+      `import { compilerApiGuards } from ${JSON.stringify(pathToFileURL(join(repository, "tools", "compiler-api.mts")).href)};\n` +
       `console.log(activeGuards(compilerApiGuards, ${JSON.stringify(root)})?.size ?? 'none');\n`;
     const ran = spawnSync(process.execPath, [...args, "--input-type=module", "-e", code],
       { encoding: "utf8", env: { ...process.env, ...env }, timeout: 60_000 });

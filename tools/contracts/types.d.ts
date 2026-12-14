@@ -460,6 +460,7 @@ export interface BigIntStats {
  * @reviewed export class Dirent {
  */
 export interface Dirent {
+  /** @openRead */
   name: string;
   parentPath: string;
   /** @spec Node.js dirent.isFile

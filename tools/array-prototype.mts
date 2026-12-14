@@ -35,7 +35,7 @@ import type { DeclarationIdentity, PropertyKey, TypeDefinition, TypeTerm } from 
 import { emptyEffect, ordinaryEffect } from "./type-graph.mts";
 import type { CallEffect } from "./type-graph.mts";
 import { checkTrust, type BuiltinTrust } from "./builtin-trust.mts";
-import { loadForeignContracts, loadPrimitiveContracts } from "./foreign-contracts.mts";
+import { loadForeignContracts, loadPrimitiveContracts, type GenericTypeTemplate } from "./foreign-contracts.mts";
 import { moduleLocation } from "./url-strings.mts";
 
 export type SpecEntry = {
@@ -94,19 +94,6 @@ const at: [number, number] = [0, 0];
 const atomOf = (name: "string" | "number" | "undefined" | "unknown" | "boolean" | "null" | "bigint" | "symbol"): TypeTerm => ({ k: "atom", name, span: at });
 const contractsDir: string = join(moduleLocation(import.meta.dirname), "contracts");
 
-// Native conversion of a primitive runs no client code. This is a bound on
-// the receiver's element type, not a claim that a readonly alias is immutable.
-const primitiveElements: TypeTerm = { k: "union", span: at, parts:
-  [atomOf("string"), atomOf("number"), atomOf("boolean"), atomOf("null"),
-   atomOf("undefined"), atomOf("bigint"), atomOf("symbol")] };
-/** A regular recursive native contract, not a depth-limited tree of arrays. */
-const stringConvertibleIdentity: DeclarationIdentity =
-  { module: "tscert/array-conversion", name: "StringConvertible", span: [0, 0] };
-const stringConvertible: TypeTerm = { k: "reference", args: [], span: at,
-  reference: { name: "StringConvertible", span: at, arguments: [], target: stringConvertibleIdentity } };
-const arrayOf = (value: TypeTerm, readonly: boolean): TypeTerm =>
-  ({ k: "array", presence: "readable", readonly, element: value, span: at });
-
 const loadedArrays = loadForeignContracts(join(contractsDir, "arrays.d.ts"));
 const loadedCollections = loadForeignContracts(join(contractsDir, "collections.d.ts"));
 const requireEntries = (map: ReadonlyMap<string, readonly SpecEntry[]>, name: string, file: string): readonly SpecEntry[] => {
@@ -114,6 +101,30 @@ const requireEntries = (map: ReadonlyMap<string, readonly SpecEntry[]>, name: st
   if (entries === undefined) throw Error(`${file}: missing interface ${name}`);
   return entries;
 };
+const requireDefinition = (map: ReadonlyMap<string, TypeDefinition>, name: string, file: string): TypeDefinition => {
+  const def = map.get(name);
+  if (def === undefined) throw Error(`${file}: missing definition ${name}`);
+  return def;
+};
+const requireAlias = (map: ReadonlyMap<string, TypeTerm>, name: string, file: string): TypeTerm => {
+  const alias = map.get(name);
+  if (alias === undefined) throw Error(`${file}: missing type alias ${name}`);
+  return alias;
+};
+const requireTemplate = (map: typeof loadedCollections.templates, name: string, file: string): GenericTypeTemplate => {
+  const tmpl = map.get(name);
+  if (tmpl === undefined) throw Error(`${file}: missing generic template ${name}`);
+  return tmpl;
+};
+const requireSymbolMark = (map: ReadonlyMap<string, DeclarationIdentity>, name: string, file: string): DeclarationIdentity => {
+  const mark = map.get(name);
+  if (mark === undefined) throw Error(`${file}: missing @symbolMark ${name}`);
+  return mark;
+};
+
+const primitiveElements: TypeTerm = requireAlias(loadedArrays.aliases, "PrimitiveElement", "arrays.d.ts");
+const stringConvertibleDef: TypeDefinition = requireDefinition(loadedArrays.definitions, "StringConvertible", "arrays.d.ts");
+const arrayPrototypeHooks = loadedArrays.prototypeHooks.get("Array") ?? [];
 
 /** The contracts of `Array.prototype` and `ReadonlyArray.prototype`, loaded
  * from `tools/contracts/arrays.d.ts`. */
@@ -137,26 +148,28 @@ export const interfaceSpec: Map<string, readonly SpecEntry[]> = new Map<string, 
   ["Date", requireEntries(loadedCollections.interfaces, "Date", "collections.d.ts")],
 ]);
 
-/** The native collection iterator `NativeCollectionIterator<T>`, what a
- * `Set`'s or a `Map`'s `keys`, `values`, `entries` and `[Symbol.iterator]`
- * return: the library's `IterableIterator<T>`, its `[Symbol.iterator]`
- * `%IteratorPrototype%`'s, which returns the iterator, marked by `[⟨CollectionIterator⟩]:
- * undefined`, a key no source declaration, literal or class states. So only
- * those members give a value of it, and the host iteration intrinsic
- * `%Iterate:Iterator%`, which steps it as the built-in iterator does,
- * requires it: an `Iterator<T>` of any other source, a `ReadonlySet`'s
- * included, runs the iterator protocol or is refused there. */
+const nativeCollectionIteratorTemplate = requireTemplate(loadedCollections.templates, "NativeCollectionIterator", "collections.d.ts");
+const nativeSetViewTemplate = requireTemplate(loadedCollections.templates, "NativeSetView", "collections.d.ts");
+const nativeMapViewTemplate = requireTemplate(loadedCollections.templates, "NativeMapView", "collections.d.ts");
+
+/** The native collection iterator `NativeCollectionIterator<T>`, loaded from
+ * `tools/contracts/collections.d.ts`. */
 export const collectionIteratorMark: DeclarationIdentity =
-  { module: "tscert/collections", name: "CollectionIterator", span: [0, 0] };
+  requireSymbolMark(loadedCollections.symbolMarks, "CollectionIterator", "collections.d.ts");
 export const nativeCollectionIteratorIdentity: DeclarationIdentity =
-  { module: "tscert/collections", name: "NativeCollectionIterator", span: [0, 0] };
+  nativeCollectionIteratorTemplate.declaration;
 export function nativeCollectionIteratorDefinition(mark: number,
     iterator: (element: TypeTerm) => TypeTerm): TypeDefinition {
-  return { declaration: nativeCollectionIteratorIdentity, bases: [],
-    parameters: [{ name: "T", span: [0, 0], defaulted: false }],
-    expression: { k: "intersection", span: [0, 0], parts: [iterator({ k: "parameter", index: 0, span: [0, 0] }),
-      { k: "object", stringIndex: null, calls: [], span: [0, 0], fields: [{ name: { symbol: mark },
-        optional: false, readonly: true, type: { k: "atom", name: "undefined", span: [0, 0] }, span: [0, 0] }] }] } };
+  return nativeCollectionIteratorTemplate.build({
+    symbol: key => {
+      if (key === "CollectionIterator") return mark;
+      throw Error(`unexpected symbol key ${key} in NativeCollectionIterator`);
+    },
+    reference: (name, args) => {
+      if (name === "IterableIterator" && args[0] !== undefined) return iterator(args[0]);
+      return undefined;
+    },
+  });
 }
 /** The native collection iterator over `element`. */
 export const nativeCollectionIterator = (element: TypeTerm): TypeTerm => ({ k: "reference", args: [element],
@@ -164,46 +177,27 @@ export const nativeCollectionIterator = (element: TypeTerm): TypeTerm => ({ k: "
     target: nativeCollectionIteratorIdentity } });
 
 /** The reading view of a host collection, `NativeSetView<T>` and
- * `NativeMapView<K, V>`: the members of the `Set<T>` and `Map<K, V>`
- * library specs above that take no element, `[Symbol.toStringTag]`, `size`,
- * `[Symbol.iterator]`, `keys`, `values` and `entries`, each as the library spec
- * reads it. So a `Set<T>` is a `NativeSetView<T>` and a `Map<K, V>` a
- * `NativeMapView<K, V>`, by width; the view is covariant in its parameters,
- * since it states no member taking one, and a value of it is written
- * nothing through it. Only a host collection meets it, as only one meets
- * the library spec: its iterators are the marked native collection iterator,
- * which no source value is, and its tag a well-known symbol key no object
- * the fragment builds writes. It is the parameter of `%Iterate:Set%` and
- * `%Iterate:Map%` and what `%InstanceOf:Set%` and `%InstanceOf:Map%`
- * promise of an operand answering `true` (`intrinsics.mts`). */
+ * `NativeMapView<K, V>`, loaded from `tools/contracts/collections.d.ts`. */
 export type CollectionKind = "Set" | "Map";
 export const nativeCollectionViewIdentity = (kind: CollectionKind): DeclarationIdentity =>
-  ({ module: "tscert/collections", name: `Native${kind}View`, span: [0, 0] });
+  (kind === "Set" ? nativeSetViewTemplate : nativeMapViewTemplate).declaration;
 /** The keys the view reads by, the well-known symbols `Symbol.iterator`
  * and `Symbol.toStringTag`, by their indices among the listed symbols. */
 export type CollectionViewKeys = { iterator: number; toStringTag: number };
 export function nativeCollectionViewDefinition(kind: CollectionKind, keys: CollectionViewKeys,
     iterator: (element: TypeTerm) => TypeTerm): TypeDefinition {
-  const span: [number, number] = [0, 0];
-  const parameter = (index: number): TypeTerm => ({ k: "parameter", index, span });
-  const pair = (first: TypeTerm, second: TypeTerm): TypeTerm =>
-    ({ k: "tuple", presence: "dense", readonly: false, required: [first, second], optional: [], rest: null, span });
-  // The elements each iterator steps through: a `Set`'s values, its entries
-  // `[v, v]`; a `Map`'s entries `[k, v]`, its keys and its values.
-  const [element, keyed, valued, entry]: [TypeTerm, TypeTerm, TypeTerm, TypeTerm] = kind === "Set"
-    ? [parameter(0), parameter(0), parameter(0), pair(parameter(0), parameter(0))]
-    : [pair(parameter(0), parameter(1)), parameter(0), parameter(1), pair(parameter(0), parameter(1))];
-  const method = (name: PropertyKey, result: TypeTerm) => ({ name, optional: false, readonly: false, span,
-    type: { k: "function", effect: emptyEffect, receiver: { k: "self", span }, params: [], rest: null,
-      result: iterator(result), span } satisfies TypeTerm });
-  const property = (name: PropertyKey, type: "string" | "number") =>
-    ({ name, optional: false, readonly: true, type: { k: "atom", name: type, span } satisfies TypeTerm, span });
-  return { declaration: nativeCollectionViewIdentity(kind), bases: [],
-    parameters: (kind === "Set" ? ["T"] : ["K", "V"]).map(name => ({ name, span, defaulted: false })),
-    expression: { k: "object", stringIndex: null, calls: [], span, fields: [
-      property({ symbol: keys.toStringTag }, "string"), property("size", "number"),
-      method({ symbol: keys.iterator }, element), method("keys", keyed), method("values", valued),
-      method("entries", entry)] } };
+  const tmpl = kind === "Set" ? nativeSetViewTemplate : nativeMapViewTemplate;
+  return tmpl.build({
+    symbol: key => {
+      if (key === "Symbol.toStringTag") return keys.toStringTag;
+      if (key === "Symbol.iterator") return keys.iterator;
+      throw Error(`unexpected symbol key ${key} in ${tmpl.declaration.name}`);
+    },
+    reference: (name, args) => {
+      if (name === "NativeCollectionIterator" && args[0] !== undefined) return iterator(args[0]);
+      return undefined;
+    },
+  });
 }
 /** The view of a host collection at its arguments. */
 export const nativeCollectionView = (kind: CollectionKind, args: TypeTerm[]): TypeTerm => {
@@ -274,16 +268,25 @@ export function arrayPrototype(checker: Checker, at: Node, library: SpecLibrary,
     effect: ordinaryEffect,
     receiver: from => ({ k: "array", presence: "readable", readonly: from === "ReadonlyArray", element, span: [0, 0] }) });
   if (!entries.some(e => ["join", "toString", "sort"].includes(e.name))) return [result];
-  const hook = library.wellKnownSymbol("toPrimitive");
   if (result.expression?.k !== "object") throw Error("a prototype contract must be an object");
-  // Standard Array.prototype has no conversion hook. The optional undefined
-  // view states this, and the existing array own-key invariant prevents an
-  // array from shadowing it, toString or join. External arrays obey it too.
-  if (hook !== null) result.expression.fields.push({ name: { symbol: hook }, optional: true,
-    readonly: true, type: atomOf("undefined"), span: [0, 0] });
-  const conversion: TypeDefinition = { declaration: stringConvertibleIdentity, parameters: [], bases: [],
-    expression: hook === null ? primitiveElements : { k: "union", span: [0, 0], parts:
-      [primitiveElements, arrayOf(stringConvertible, true)] } };
+  let hasToPrimitiveHook = false;
+  for (const hookSpec of arrayPrototypeHooks) {
+    if (hookSpec.requiredBy !== undefined && !entries.some(e => hookSpec.requiredBy?.includes(e.name))) continue;
+    const hook = library.wellKnownSymbol(hookSpec.symbol);
+    if (hook !== null) {
+      if (hookSpec.symbol === "toPrimitive") hasToPrimitiveHook = true;
+      result.expression.fields.push({
+        name: { symbol: hook },
+        optional: hookSpec.optional,
+        readonly: hookSpec.readonly,
+        type: hookSpec.type,
+        span: [0, 0],
+      });
+    }
+  }
+  const conversion: TypeDefinition = hasToPrimitiveHook
+    ? stringConvertibleDef
+    : { ...stringConvertibleDef, expression: primitiveElements };
   return [result, conversion];
 }
 

@@ -386,3 +386,45 @@ interface Function {
   /** @spec ECMA-262 sec-function.prototype.tostring */
   toString(): string;
 }
+
+/**
+ * Unforgeable brand symbol marking native `Set`/`Map` iterators so
+ * `%Iterate:Iterator%` accepts only iterators returned by host collections.
+ * @symbolMark tscert/collections
+ */
+declare const CollectionIterator: unique symbol;
+
+/**
+ * Marked native collection iterator returned by `Set` and `Map`'s `keys`,
+ * `values`, `entries`, and `[Symbol.iterator]`.
+ * @typeModule tscert/collections
+ */
+export type NativeCollectionIterator<T> = IterableIterator<T> & {
+  readonly [CollectionIterator]: undefined;
+};
+
+/**
+ * Covariant reading view of a host `Set<T>` (`%Iterate:Set%`, `%InstanceOf:Set%`).
+ * @typeModule tscert/collections
+ */
+export interface NativeSetView<T> {
+  readonly [Symbol.toStringTag]: string;
+  readonly size: number;
+  [Symbol.iterator](): Effects<{}, NativeCollectionIterator<T>>;
+  keys(): Effects<{}, NativeCollectionIterator<T>>;
+  values(): Effects<{}, NativeCollectionIterator<T>>;
+  entries(): Effects<{}, NativeCollectionIterator<[T, T]>>;
+}
+
+/**
+ * Covariant reading view of a host `Map<K, V>` (`%Iterate:Map%`, `%InstanceOf:Map%`).
+ * @typeModule tscert/collections
+ */
+export interface NativeMapView<K, V> {
+  readonly [Symbol.toStringTag]: string;
+  readonly size: number;
+  [Symbol.iterator](): Effects<{}, NativeCollectionIterator<[K, V]>>;
+  keys(): Effects<{}, NativeCollectionIterator<K>>;
+  values(): Effects<{}, NativeCollectionIterator<V>>;
+  entries(): Effects<{}, NativeCollectionIterator<[K, V]>>;
+}

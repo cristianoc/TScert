@@ -73,11 +73,13 @@ the project's useful calls rather than hypothetical uses of every export.
 
 ### Declarative foreign contracts
 
-All audited foreign-code contracts—primitive prototypes, `Array.prototype`,
-standard collection and `Function` prototypes, stated standard-library/Node/DOM
-types and host accessors, standard and Node globals, Node built-in modules, and
-static verifier intrinsics—are authored through one declarative mechanism:
-strictly typechecked `.d.ts` files under
+All audited foreign-code contracts—primitive prototypes, `Array.prototype` (and
+its absent `[Symbol.toPrimitive]` hook), standard collection and `Function`
+prototypes, generic symbol-keyed views and iterators, stated
+standard-library/Node/DOM types and host accessors, standard and Node globals,
+Node built-in modules, static verifier intrinsics, open-read allowlist keys,
+and host-family overlays and guard tables—are authored through one declarative
+mechanism: strictly typechecked `.d.ts` files under
 [`tools/contracts/`](../tools/contracts/README.md), loaded by
 [`tools/foreign-contracts.mts`](../tools/foreign-contracts.mts).
 
@@ -97,11 +99,22 @@ strictly typechecked `.d.ts` files under
   `Sparse<T>`, `SafeInt`, `NonHost`, `NonHostObject`, `Callable`,
   `NativeIterator`, `NativeSetView`, `NativeMapView`, `Guards<i, T>`,
   `Asserts<i, T>`, `Self`), states integer/range clauses with `@requires` and
-  `@ensures` (elaborated by `nativeBounds` in `tools/named-record.mts`),
-  carries its trust tags (`@spec`, `@onThrow`, `@stores`, `@callsArgs`,
-  `@passesOwnAllocations`, checked at load time by `checkTrust` /
-  `checkStatedTrust`), and explicitly tags any parser AST rewrite with
-  `@lowering`.
+  `@ensures` (elaborated through `elaborateRequires` in
+  `tools/bound-annotations.mts`), carries its trust tags (`@spec`, `@onThrow`,
+  `@stores`, `@callsArgs`, `@passesOwnAllocations`, checked at load time by
+  `checkTrust` / `checkStatedTrust`), and explicitly tags any parser AST rewrite
+  with `@lowering`.
+- **Generic symbol-keyed views, absent hooks, open-read keys, and host families.**
+  A contract `.d.ts` file may also declare nominal symbol marks
+  (`@symbolMark`), generic `@nominal` / `@typeModule` templates with computed
+  `[Symbol.*]` or mark keys (instantiated per document's symbol table), absent
+  prototype hooks (`@absentHook` / `@requiredBy`), audited open-read keys
+  (`@openRead`, `@openReadReceiver`), and complete host-family overlay and
+  generated guard-table contracts (`loadHostFamilyContract` /
+  `loadGuardTableContract`: `@hostPackage`, `@hostEnum`, `@branded`,
+  `@familyRoot`, `@auditedShape`, `@corrections`, `@omit`, `@footprint`,
+  `@nodeListMembers`, `@hostView`, `@statedGuard`, `@auditedSyncOwner`, and
+  `@guardTable` / `@closureFile` / `@closureEdge` / `@guardHelper` / `@guard`).
 - **Enforced Node coverage.**
   [`tests/native-contracts.mts`](../tests/native-contracts.mts) enumerates
   every native contract carrying `IndexFact` bounds across all registries and
@@ -109,17 +122,14 @@ strictly typechecked `.d.ts` files under
   exemption where Node lacks the host API); `--contracts=ts` prints both
   `requires` and `ensures`.
 - **Built-in exceptions.**
-  Only contracts that bind to internal calculus descriptors, depend
-  parametrically on each checked file's AST/types/symbols, or derive
-  programmatically from an installed package remain in code: the resolution
+  Only language- and calculus-internal contracts remain in code: the resolution
   intrinsics (`%Await%`, `%AsyncReturn%`, `%PromiseResolve%`, `%Stable%`), the
   indexed element/byte primitives (`%ElementAt%`, `%ByteAt%`, `%ByteSet%`), the
-  parametric intrinsic families (`%Iterate*` / `%Spread:*%`, `%RestFrom:k%`,
-  `%Freeze:K%`, `%Enum:E%`, `%Read:k%`), RegExp literal/dispatch generators
-  (`tools/regexp.mts`), per-file `split` and document-symbol collection
-  specializations (`tools/array-prototype.mts`), the compiler-API host family
-  (`tools/compiler-api.mts`), and the parser AST rewrites triggered by
-  `@lowering`. See the complete inventory in
+  parametric AST-indexed intrinsic families (`%Iterate*` / `%Spread:*%`,
+  `%RestFrom:k%`, `%Freeze:K%`, `%Enum:E%`, `%Read:k%`), RegExp literal/dispatch
+  generators (`tools/regexp.mts`), per-file literal-separator `split`
+  specialization (`tools/array-prototype.mts`), and parser AST rewrites
+  triggered by `@lowering`. See the complete inventory in
   [`tools/contracts/README.md`](../tools/contracts/README.md#built-in-exceptions).
 
 ### A built-in's trust fields
@@ -144,10 +154,9 @@ The fields are declared via JSDoc tags (`@spec`, `@onThrow`, `@stores`,
 `@callsArgs`, `@passesOwnAllocations`) directly on every entry of
 [`tools/contracts/*.d.ts`](../tools/contracts/README.md) (loaded into
 `tools/array-prototype.mts`, `tools/library-globals.mts`,
-`tools/library-modules.mts`, `tools/library-types.mts`, and
-`tools/intrinsics.mts` by `tools/foreign-contracts.mts`), alongside each
-footprint method of a host family (`FootprintMember.trust`,
-`tools/host-families.mts`) and the built-in intrinsic exceptions in
+`tools/library-modules.mts`, `tools/library-types.mts`,
+`tools/compiler-api.mts`, and `tools/intrinsics.mts` by
+`tools/foreign-contracts.mts`), alongside the built-in intrinsic exceptions in
 `tools/intrinsics.mts` (the resolution, indexed-access, iteration, spread,
 rest, open-read, freeze, and enum intrinsics), all of type `BuiltinTrust`
 (`tools/builtin-trust.mts`). They are checked when the contracts are

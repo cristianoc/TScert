@@ -29,14 +29,20 @@ import {
   receiverExtendFrame, topFootprint, viewBufferWriteFrame, viewWriteFrame, withConditions,
   type ArrayPresence, type EffectOptions, type ViewFormat,
 } from "./type-graph.mts";
-import { ensuresTags, requiresTags } from "./bound-annotations.mts";
-import { nativeBounds } from "./named-record.mts";
+import {
+  elaborateRequires, ensuresTags, requiresTags, type ClauseParameter, type PathType,
+} from "./bound-annotations.mts";
 import { checkTrust, signatureEffects, throwBound, type BuiltinTrust } from "./builtin-trust.mts";
 import type { HostClass } from "./host-operations.mts";
 import type { PrimitiveKind, SpecEntry } from "./array-prototype.mts";
 import type { GlobalEntry, Stated } from "./library-globals.mts";
 import type { ModuleEntry } from "./library-modules.mts";
 import type { TypeEntry } from "./library-types.mts";
+import type {
+  AuditedShape, FamilyCorrection, FamilyDescription, FamilyRule, FootprintMember,
+  GuardEntry, GuardTable, GuardUndefined, OmittedMember, StableExclusion,
+} from "./host-families.mts";
+import type { GuardClosure } from "./guard-closure.mts";
 
 type AtomName = Extract<TypeTerm, { k: "atom" }>["name"];
 type Field = Extract<TypeTerm, { k: "object" }>["fields"][number];
@@ -74,8 +80,11 @@ const knownTags = new Set([
   "reviewed", "origin", "from", "drop", "unbound", "binders", "bound", "typeArgs",
   "value", "constructs", "construct", "constant",
   // Nominal / stated type / host / intrinsic metadata
-  "nominal", "typeModule", "view", "hostTag", "prototype", "intrinsic", "also",
+  "nominal", "typeModule", "symbolMark", "absentHook", "requiredBy",
+  "view", "hostTag", "prototype", "intrinsic", "also",
   "lowering", "host", "globalName", "memberName",
+  // Open-read key allowlist metadata
+  "openRead", "openReadReceiver",
   // Bounds
   "requires", "ensures", "viewLengthPre", "seedViewSpine",
   // Explicit internal effect options
@@ -90,7 +99,10 @@ const libPlaceholderModule = "tscert/$lib";
 const viewPlaceholderModule = "tscert/$view";
 const promisePlaceholderModule = "tscert/$promise";
 
-const libraryTypeNames = new Set(["Set", "Map", "WeakMap", "ReadonlySet", "ReadonlyMap", "Date", "RegExp"]);
+const libraryTypeNames = new Set([
+  "Set", "Map", "WeakMap", "ReadonlySet", "ReadonlyMap", "Date", "RegExp",
+  "Iterator", "IterableIterator",
+]);
 
 type ParsedJsDoc = {
   readonly tags: Map<string, string[]>;
@@ -608,6 +620,125 @@ function buildEffect(
 
 /** Attach `@requires`, `@ensures`, `@viewLengthPre`, and `@seedViewSpine`
  * conditions to a signature's effect. */
+function isContractView(t: TypeTerm, defs: ReadonlyMap<string, TypeDefinition>, viewsUnion?: TypeTerm): boolean {
+  if (t.k === "union") return t.parts.length > 0 && t.parts.every(p => isContractView(p, defs, viewsUnion));
+  if (t.k === "object") return t.view !== undefined;
+  if (t.k === "intersection") return t.parts.some(p => isContractView(p, defs, viewsUnion));
+  if (t.k !== "reference") return false;
+  const def = defs.get(t.reference.target.name);
+  if (def !== undefined && def.declaration.module === t.reference.target.module && def.expression !== null) {
+    if (isContractView(def.expression, defs, viewsUnion)) return true;
+  }
+  if (viewsUnion !== undefined && viewsUnion.k === "union") {
+    return viewsUnion.parts.some(p =>
+      p.k === "reference" &&
+      p.reference.target.module === t.reference.target.module &&
+      p.reference.target.name === t.reference.target.name);
+  }
+  return false;
+}
+
+function isContractIntegral(t: TypeTerm): boolean {
+  if (t.k === "atom") return t.name === "safeInt";
+  if (t.k === "literal") return t.name === "number" && Number.isSafeInteger(Number(t.text));
+  if (t.k === "union") return t.parts.length > 0 && t.parts.every(isContractIntegral);
+  return false;
+}
+
+function contractWithoutTags(t: TypeTerm, tags: readonly string[]): TypeTerm {
+  if (tags.length === 0 || t.k !== "union") return t;
+  const parts = t.parts.filter(p =>
+    !(p.k === "atom" && (p.name === "null" || p.name === "undefined") && tags.includes(p.name)) &&
+    !(p.k === "literal" && (p.name === "true" || p.name === "false") && tags.includes(p.name)));
+  return parts.length === 1 ? parts[0] ?? t : { ...t, parts };
+}
+
+function contractFieldType(t: TypeTerm, f: string, optional: boolean): TypeTerm | null {
+  if (f === "[]" && t.k === "array") return t.element;
+  if (t.k === "object") {
+    const x = t.fields.find(field => field.name === f);
+    return x === undefined ? null : optional || !x.optional ? x.type : null;
+  }
+  if (t.k === "intersection") {
+    const found: TypeTerm[] = [];
+    for (const p of t.parts) {
+      const r = contractFieldType(p, f, optional);
+      if (r !== null) found.push(r);
+    }
+    return found.length === 1 ? found[0] ?? null : null;
+  }
+  return null;
+}
+
+function contractClauseParam(
+    name: string,
+    position: number,
+    type: TypeTerm | undefined,
+    defs: ReadonlyMap<string, TypeDefinition>,
+    viewsUnion?: TypeTerm,
+): ClauseParameter {
+  return {
+    name,
+    position,
+    at: (path, excluded = () => [], optionalLast = false): PathType => {
+      let cur: TypeTerm | null = type === undefined ? null : contractWithoutTags(type, excluded(0));
+      for (let i = 0; i < path.length; i++) {
+        if (cur === null) break;
+        const f = path[i];
+        if (f === undefined) break;
+        const out = excluded(i + 1);
+        const field = contractFieldType(cur, f, out.includes("undefined") || (optionalLast && i === path.length - 1));
+        cur = field === null ? null : contractWithoutTags(field, out);
+      }
+      if (cur === null) return null;
+      if (cur.k === "array") return "array";
+      if (isContractView(cur, defs, viewsUnion)) return "view";
+      if (cur.k === "atom" && cur.name === "string") return "string";
+      if (isContractIntegral(cur)) return "int";
+      return "other";
+    },
+  };
+}
+
+function elaborateContractBounds(
+    spec: {
+      readonly receiver?: TypeTerm;
+      readonly params: readonly (readonly [string, TypeTerm])[];
+      readonly result: TypeTerm;
+      readonly requires: readonly string[];
+      readonly ensures: readonly string[];
+    },
+    defs: ReadonlyMap<string, TypeDefinition>,
+    viewsUnion?: TypeTerm,
+): { pre: IndexFact[]; ensures: IndexFact[] } {
+  const preBindings: ClauseParameter[] = [];
+  const postBindings: ClauseParameter[] = [];
+  const names = new Set(["this", "result"]);
+  if (spec.receiver !== undefined) {
+    preBindings.push(contractClauseParam("this", 0, spec.receiver, defs, viewsUnion));
+    postBindings.push(contractClauseParam("this", 1, spec.receiver, defs, viewsUnion));
+  }
+  for (let i = 0; i < spec.params.length; i++) {
+    const entry = spec.params[i];
+    if (entry === undefined) continue;
+    const [name, type] = entry;
+    if (names.has(name)) throw Error(`duplicate native binding ${name}`);
+    names.add(name);
+    preBindings.push(contractClauseParam(name, i + 1, type, defs, viewsUnion));
+    postBindings.push(contractClauseParam(name, i + 2, type, defs, viewsUnion));
+  }
+  const elaborate = (clauses: readonly string[], bindings: readonly ClauseParameter[], assumptions: readonly string[]): IndexFact[] => {
+    if (clauses.length === 0) return [];
+    const parsed = elaborateRequires(clauses, bindings, assumptions, false);
+    if (parsed.refused !== undefined) throw Error(`native contract ${clauses.join(" && ")}: ${parsed.refused}`);
+    return parsed.facts;
+  };
+  const pre = elaborate(spec.requires, preBindings, []);
+  if (spec.ensures.length === 0) return { pre, ensures: [] };
+  const ensures = elaborate(spec.ensures, [contractClauseParam("result", 0, spec.result, defs, viewsUnion), ...postBindings], spec.requires);
+  return { pre, ensures };
+}
+
 function attachBounds(
     effect: CallEffect | undefined,
     doc: ParsedJsDoc,
@@ -617,6 +748,7 @@ function attachBounds(
     rest: TypeTerm | null,
     result: TypeTerm,
     where: string,
+    defs: ReadonlyMap<string, TypeDefinition>,
     viewsUnion?: TypeTerm,
 ): CallEffect | undefined {
   const hasClauses = doc.requires.length > 0 || doc.ensures.length > 0;
@@ -656,13 +788,13 @@ function attachBounds(
       if (pn !== undefined && pt !== undefined) namedParams.push([pn, pt]);
     }
     const boundsResult = seedViewSpine && viewsUnion !== undefined ? viewsUnion : result;
-    const bounds = nativeBounds({
+    const bounds = elaborateContractBounds({
       ...(receiver === undefined ? {} : { receiver }),
       params: namedParams,
       result: boundsResult,
       requires: doc.requires,
       ensures: doc.ensures,
-    });
+    }, defs, viewsUnion);
     extraPre.push(...bounds.pre);
     extraEnsures.push(...bounds.ensures);
   }
@@ -696,17 +828,142 @@ export type HostSetterContract = {
   readonly trust: BuiltinTrust;
 };
 
+/** A generic nominal type or interface declared in a `.d.ts` contract file
+ * (with `@nominal` or `@typeModule`), parameterized by type variables and
+ * optionally referencing symbol keys (`[Symbol.iterator]`, `[Mark]`) or
+ * standard library interfaces resolved when the declaration graph instantiates
+ * it (`array-prototype.mts`). */
+export type GenericTypeTemplate = {
+  readonly declaration: DeclarationIdentity;
+  readonly parameters: readonly TypeDefinition["parameters"][number][];
+  readonly build: (resolve: {
+    symbol?: (key: string) => number;
+    reference?: (name: string, args: TypeTerm[]) => TypeTerm | undefined;
+  }) => TypeDefinition;
+};
+
+/** A prototype hook property stated absent on a built-in prototype interface
+ * (`@absentHook toPrimitive` on `Array.prototype`), installed when the
+ * project's standard library declares the corresponding well-known symbol. */
+export type PrototypeHookContract = {
+  readonly symbol: string;
+  readonly optional: boolean;
+  readonly readonly: boolean;
+  readonly type: TypeTerm;
+  readonly requiredBy?: readonly string[];
+};
+
+function splitTagKeys(raw: string): string[] {
+  return raw.split(/[,\s]+/).map(s => s.trim()).filter(s => s.length > 0);
+}
+
+/** Instantiate a parsed generic template body: convert named type-parameter
+ * binders to positional `parameter` indices, rewrite computed `[expr]` field
+ * keys via `resolve.symbol`, and rewrite matching reference nodes via
+ * `resolve.reference`. */
+function instantiateTemplateTerm(
+    term: TypeTerm,
+    paramNames: readonly string[],
+    resolve: {
+      symbol?: (key: string) => number;
+      reference?: (name: string, args: TypeTerm[]) => TypeTerm | undefined;
+    },
+): TypeTerm {
+  const go = (t: TypeTerm): TypeTerm => instantiateTemplateTerm(t, paramNames, resolve);
+  switch (term.k) {
+    case "binder": {
+      const idx = paramNames.indexOf(term.name);
+      return idx >= 0 ? { k: "parameter", index: idx, span: term.span } : term;
+    }
+    case "reference": {
+      const args = term.args.map(go);
+      const replaced = resolve.reference?.(term.reference.name, args);
+      if (replaced !== undefined) return replaced;
+      if (term.reference.target.module === libPlaceholderModule) {
+        throw Error(`unresolved template reference ${term.reference.name}`);
+      }
+      return {
+        ...term,
+        args,
+        reference: { ...term.reference, arguments: args.map(() => spanZero) },
+      };
+    }
+    case "array": return { ...term, element: go(term.element) };
+    case "union": return { ...term, parts: term.parts.map(go) };
+    case "intersection": return { ...term, parts: term.parts.map(go) };
+    case "tuple":
+      return {
+        ...term,
+        required: term.required.map(go),
+        optional: term.optional.map(go),
+        rest: term.rest === null ? null : go(term.rest),
+      };
+    case "object":
+      return {
+        ...term,
+        fields: term.fields.map(f => {
+          let name = f.name;
+          if (typeof name === "string" && name.startsWith("[") && name.endsWith("]")) {
+            const symKey = name.slice(1, -1).trim();
+            if (!resolve.symbol) throw Error(`unresolved template symbol key [${symKey}]`);
+            name = { symbol: resolve.symbol(symKey) };
+          }
+          return { ...f, name, type: go(f.type) };
+        }),
+        stringIndex: term.stringIndex === null ? null : { ...term.stringIndex, value: go(term.stringIndex.value) },
+        calls: term.calls.map(c => {
+          const r = go(c);
+          if (r.k !== "function") throw Error("template call signature resolved to non-function");
+          return r;
+        }),
+        ...(term.prototype === undefined ? {} : { prototype: go(term.prototype) }),
+      };
+    case "function":
+      return {
+        ...term,
+        receiver: term.receiver === null ? null : go(term.receiver),
+        params: term.params.map(go),
+        rest: term.rest === null ? null : go(term.rest),
+        result: go(term.result),
+      };
+    case "constructor":
+      return {
+        ...term,
+        params: term.params.map(go),
+        rest: term.rest === null ? null : go(term.rest),
+        result: go(term.result),
+      };
+    case "scheme":
+      return {
+        ...term,
+        binders: term.binders.map(b => ({ ...b, bound: b.bound === null ? null : go(b.bound) })),
+        signatures: term.signatures.map(s => {
+          const r = go(s);
+          if (r.k !== "function" && r.k !== "constructor") throw Error("template scheme signature resolved to non-callable");
+          return r;
+        }),
+      };
+    default: return term;
+  }
+}
+
 export type ForeignContracts = {
   readonly interfaces: ReadonlyMap<string, readonly SpecEntry[]>;
   readonly globals: readonly GlobalEntry[];
   readonly modules: readonly ModuleEntry[];
   readonly types: readonly TypeEntry[];
+  readonly aliases: ReadonlyMap<string, TypeTerm>;
   readonly definitions: ReadonlyMap<string, TypeDefinition>;
+  readonly templates: ReadonlyMap<string, GenericTypeTemplate>;
+  readonly symbolMarks: ReadonlyMap<string, DeclarationIdentity>;
+  readonly prototypeHooks: ReadonlyMap<string, readonly PrototypeHookContract[]>;
   readonly companions: ReadonlyMap<string, readonly string[]>;
   readonly typeMemberTrust: ReadonlyMap<string, BuiltinTrust>;
   readonly hostGetters: readonly HostGetterContract[];
   readonly hostSetters: readonly HostSetterContract[];
   readonly intrinsics: readonly IntrinsicContract[];
+  readonly openReadKeys: ReadonlySet<string>;
+  readonly receiverOpenReadKeys: ReadonlySet<string>;
 };
 
 export type LoadOptions = {
@@ -722,8 +979,13 @@ class ContractParser {
   private token: SyntaxKind;
   private readonly aliases: Map<string, TypeTerm> = new Map<string, TypeTerm>();
   private readonly definitions: Map<string, TypeDefinition> = new Map<string, TypeDefinition>();
+  private readonly templates: Map<string, GenericTypeTemplate> = new Map<string, GenericTypeTemplate>();
+  private readonly symbolMarks: Map<string, DeclarationIdentity> = new Map<string, DeclarationIdentity>();
+  private readonly prototypeHooks: Map<string, PrototypeHookContract[]> = new Map<string, PrototypeHookContract[]>();
   private readonly companions: Map<string, string[]> = new Map<string, string[]>();
   private readonly nominalIdentities: Map<string, DeclarationIdentity> = new Map<string, DeclarationIdentity>();
+  private readonly openReadKeys: Set<string> = new Set<string>();
+  private readonly receiverOpenReadKeys: Set<string> = new Set<string>();
   private readonly externalDefinitions: ReadonlyMap<string, TypeDefinition>;
   private readonly externalCompanions: ReadonlyMap<string, readonly string[]>;
   private readonly viewsUnion: TypeTerm | undefined;
@@ -740,6 +1002,19 @@ class ContractParser {
       this.nominalIdentities.set(name, def.declaration);
     }
     this.prescanNominalTypes();
+  }
+
+  private recordOpenReadTags(doc: ParsedJsDoc, fallbackKey?: string): void {
+    for (const raw of multiTag(doc, "openRead")) {
+      const keys = splitTagKeys(raw);
+      if (keys.length > 0) for (const k of keys) this.openReadKeys.add(k);
+      else if (fallbackKey !== undefined) this.openReadKeys.add(fallbackKey);
+    }
+    for (const raw of multiTag(doc, "openReadReceiver")) {
+      const keys = splitTagKeys(raw);
+      if (keys.length > 0) for (const k of keys) this.receiverOpenReadKeys.add(k);
+      else if (fallbackKey !== undefined) this.receiverOpenReadKeys.add(fallbackKey);
+    }
   }
 
   /** Pre-scan `@nominal` type aliases and `@typeModule` interfaces so mutually
@@ -762,7 +1037,8 @@ class ContractParser {
         tok = scan.scan();
         const name = scan.getTokenText();
         const doc = parseJsDoc(trivia, `${this.fileName}:${name}`);
-        const mod = singleTag(doc, isInterface ? "typeModule" : "nominal", `${this.fileName}:${name}`);
+        const mod = singleTag(doc, isInterface ? "typeModule" : "nominal", `${this.fileName}:${name}`)
+          ?? (!isInterface ? singleTag(doc, "typeModule", `${this.fileName}:${name}`) : undefined);
         if (mod !== undefined) {
           this.nominalIdentities.set(name, { module: mod, name, span: spanZero });
         }
@@ -876,20 +1152,36 @@ class ContractParser {
       } else if (this.current() === SyntaxKind.InterfaceKeyword) {
         this.parseInterface(trivia, interfaces, types, typeMemberTrust, hostGetters, hostSetters);
       } else if (this.current() === SyntaxKind.DeclareKeyword) {
-        if (exported) this.fail("unexpected 'export declare' in foreign contract file");
         this.next();
-        if (this.current() === SyntaxKind.NamespaceKeyword) {
-          const ns = this.parseNamespace(trivia);
-          globals.push(...ns.globals);
-          intrinsics.push(...ns.intrinsics);
-        } else if (this.current() === SyntaxKind.ModuleKeyword) {
-          modules.push(...this.parseModule());
-        } else if (this.current() === SyntaxKind.FunctionKeyword) {
-          globals.push(...this.parseGlobalFunction(trivia));
-        } else if (this.current() === SyntaxKind.ConstKeyword) {
+        if (this.current() === SyntaxKind.ConstKeyword) {
+          const doc = parseJsDoc(trivia, `${this.fileName}:const`);
+          const markMod = singleTag(doc, "symbolMark", `${this.fileName}:const`);
+          if (markMod !== undefined) {
+            this.next();
+            const markName = this.takeName();
+            this.expect(SyntaxKind.ColonToken, "':' in @symbolMark declaration");
+            if (!this.isWord("unique")) this.fail("@symbolMark requires 'unique symbol'");
+            this.next();
+            this.expect(SyntaxKind.SymbolKeyword, "'symbol' in @symbolMark declaration");
+            this.expect(SyntaxKind.SemicolonToken, "';' after @symbolMark declaration");
+            this.symbolMarks.set(markName, { module: markMod, name: markName, span: spanZero });
+            continue;
+          }
+          if (exported) this.fail("unexpected 'export declare' in foreign contract file");
           globals.push(...this.parseGlobalConst(trivia));
         } else {
-          this.fail("expected 'namespace', 'module', 'function', or 'const' after 'declare'");
+          if (exported) this.fail("unexpected 'export declare' in foreign contract file");
+          if (this.current() === SyntaxKind.NamespaceKeyword) {
+            const ns = this.parseNamespace(trivia);
+            globals.push(...ns.globals);
+            intrinsics.push(...ns.intrinsics);
+          } else if (this.current() === SyntaxKind.ModuleKeyword) {
+            modules.push(...this.parseModule());
+          } else if (this.current() === SyntaxKind.FunctionKeyword) {
+            globals.push(...this.parseGlobalFunction(trivia));
+          } else {
+            this.fail("expected 'namespace', 'module', 'function', or 'const' after 'declare'");
+          }
         }
       } else {
         this.fail("unsupported top-level declaration in foreign contract file");
@@ -900,12 +1192,18 @@ class ContractParser {
       globals,
       modules,
       types,
+      aliases: this.aliases,
       definitions: this.definitions,
+      templates: this.templates,
+      symbolMarks: this.symbolMarks,
+      prototypeHooks: this.prototypeHooks,
       companions: this.companions,
       typeMemberTrust,
       hostGetters,
       hostSetters,
       intrinsics,
+      openReadKeys: this.openReadKeys,
+      receiverOpenReadKeys: this.receiverOpenReadKeys,
     };
   }
 
@@ -914,12 +1212,34 @@ class ContractParser {
     const name = this.takeName();
     const where = `${this.fileName}:${name}`;
     const doc = parseJsDoc(trivia, where);
-    if (this.current() === SyntaxKind.LessThanToken) this.fail(`generic contract alias ${name} is not supported`);
+    this.recordOpenReadTags(doc);
+    const typeParams = this.parseTypeParams([]);
+    const binders = typeParams
+      .filter((p): p is Extract<ParsedTypeParam, { kind: "type" }> => p.kind === "type")
+      .map(p => p.name);
     this.expect(SyntaxKind.EqualsToken, "'=' in type alias");
-    const { type } = this.parseType([], []);
+    const { type } = this.parseType(binders, []);
     this.expect(SyntaxKind.SemicolonToken, "';' after type alias");
 
-    const nominalMod = singleTag(doc, "nominal", where);
+    const nominalMod = singleTag(doc, "nominal", where) ?? singleTag(doc, "typeModule", where);
+    if (binders.length > 0) {
+      if (nominalMod === undefined) this.fail(`generic contract alias ${name} requires @nominal or @typeModule`);
+      const id = this.nominalIdentities.get(name) ?? { module: nominalMod, name, span: spanZero };
+      this.nominalIdentities.set(name, id);
+      const parameters: TypeDefinition["parameters"][number][] = binders.map(pName => ({ name: pName, span: spanZero, defaulted: false }));
+      this.templates.set(name, {
+        declaration: id,
+        parameters,
+        build: resolve => ({
+          declaration: id,
+          bases: [],
+          parameters,
+          expression: instantiateTemplateTerm(type, binders, resolve),
+        }),
+      });
+      return;
+    }
+
     if (nominalMod !== undefined) {
       const id = this.nominalIdentities.get(name) ?? { module: nominalMod, name, span: spanZero };
       this.nominalIdentities.set(name, id);
@@ -1016,6 +1336,7 @@ class ContractParser {
     const ifaceName = this.takeName();
     const whereIface = `${this.fileName}:${ifaceName}`;
     const ifaceDoc = parseJsDoc(trivia, whereIface);
+    this.recordOpenReadTags(ifaceDoc);
     const ifaceParams = this.parseTypeParams([]);
     const ifaceBinders = ifaceParams.filter((p): p is Extract<ParsedTypeParam, { kind: "type" }> => p.kind === "type").map(p => p.name);
     const bases: TypeTerm[] = [];
@@ -1032,7 +1353,7 @@ class ContractParser {
     const typeModule = singleTag(ifaceDoc, "typeModule", whereIface);
     if (typeModule !== undefined) {
       this.parseStatedTypeInterface(
-        ifaceName, ifaceDoc, typeModule, bases, outTypes, typeMemberTrust, hostGetters, hostSetters,
+        ifaceName, ifaceDoc, typeModule, ifaceBinders, bases, outTypes, typeMemberTrust, hostGetters, hostSetters,
       );
       return;
     }
@@ -1042,7 +1363,24 @@ class ContractParser {
       : undefined);
     const groups: { name: string; overloads: ParsedCallable[] }[] = [];
     while (this.current() !== SyntaxKind.CloseBraceToken) {
+      const isReadonly = this.current() === SyntaxKind.ReadonlyKeyword;
       const callable = this.parseMember(ifaceBinders, whereIface, false);
+      const absentHook = singleTag(callable.doc, "absentHook", `${whereIface}.${callable.name}`);
+      if (absentHook !== undefined) {
+        if (!callable.isProperty) throw Error(`${whereIface}.${callable.name}: @absentHook applies to property signatures only`);
+        const reqRaw = singleTag(callable.doc, "requiredBy", `${whereIface}.${callable.name}`);
+        const requiredBy = reqRaw === undefined ? undefined : splitTagKeys(reqRaw);
+        const list = this.prototypeHooks.get(ifaceName) ?? [];
+        list.push({
+          symbol: absentHook,
+          optional: callable.rawText.includes("?:"),
+          readonly: isReadonly,
+          type: callable.ret.result,
+          ...(requiredBy === undefined ? {} : { requiredBy }),
+        });
+        this.prototypeHooks.set(ifaceName, list);
+        continue;
+      }
       const last = groups.at(-1);
       if (last !== undefined && last.name === callable.name && !callable.doc.tags.has("reviewed")) {
         last.overloads.push(callable);
@@ -1115,7 +1453,7 @@ class ContractParser {
           single.rest,
           single.ret.result,
           where,
-          this.viewsUnion,
+          this.allDefinitions(), this.viewsUnion,
         )
         : undefined;
 
@@ -1178,7 +1516,7 @@ class ContractParser {
             rest,
             result,
             where,
-            this.viewsUnion,
+            this.allDefinitions(), this.viewsUnion,
           );
           stated.push({
             ...(o.explicitReceiver === null ? {} : { receiver: o.explicitReceiver }),
@@ -1232,6 +1570,7 @@ class ContractParser {
       ifaceName: string,
       ifaceDoc: ParsedJsDoc,
       typeModule: string,
+      ifaceBinders: readonly string[],
       bases: readonly TypeTerm[],
       outTypes: TypeEntry[],
       typeMemberTrust: Map<string, BuiltinTrust>,
@@ -1266,20 +1605,21 @@ class ContractParser {
         const memberName = this.takeName();
         const whereAcc = `${whereIface}.${memberName}`;
         const accDoc = parseJsDoc(trivia, whereAcc);
+        this.recordOpenReadTags(accDoc, memberName);
         const intrinsic = singleTag(accDoc, "intrinsic", whereAcc);
         if (intrinsic === undefined) throw Error(`${whereAcc}: host ${kind} accessor requires @intrinsic`);
         this.expect(SyntaxKind.OpenParenToken, "'('");
         if (kind === "get") {
           this.expect(SyntaxKind.CloseParenToken, "')'");
           this.expect(SyntaxKind.ColonToken, "':'");
-          const { type } = this.parseType([], []);
+          const { type } = this.parseType(ifaceBinders, []);
           this.expect(SyntaxKind.SemicolonToken, "';'");
           const trust = trustFromDoc(accDoc, whereAcc, [emptyEffect]);
           hostGetters.push({ owner: ifaceName, member: memberName, type, intrinsic, trust });
         } else {
           this.takeName(); // param name
           this.expect(SyntaxKind.ColonToken, "':'");
-          const { type } = this.parseType([], []);
+          const { type } = this.parseType(ifaceBinders, []);
           if (this.current() === SyntaxKind.CommaToken) this.next();
           this.expect(SyntaxKind.CloseParenToken, "')'");
           this.expect(SyntaxKind.SemicolonToken, "';'");
@@ -1290,7 +1630,8 @@ class ContractParser {
       }
 
       const isReadonlyProp = this.current() === SyntaxKind.ReadonlyKeyword;
-      const callable = this.parseMember([], whereIface, true);
+      const callable = this.parseMember(ifaceBinders, whereIface, true);
+      this.recordOpenReadTags(callable.doc, callable.name);
       if (callable.isProperty) {
         fields.push({
           name: callable.name,
@@ -1302,7 +1643,7 @@ class ContractParser {
       } else {
         const existing = methodGroups.get(callable.name);
         if (existing !== undefined) existing.overloads.push(callable);
-        else methodGroups.set(callable.name, { overloads: [callable], readonly: true });
+        else methodGroups.set(callable.name, { overloads: [callable], readonly: ifaceBinders.length === 0 });
       }
     }
     this.expect(SyntaxKind.CloseBraceToken, "'}'");
@@ -1314,7 +1655,7 @@ class ContractParser {
       const sigs: FunctionTerm[] = [];
       for (const o of group.overloads) {
         const eff0 = buildEffect(o.ret, o.doc, where, null, false);
-        const eff = attachBounds(eff0, o.doc, o.explicitReceiver ?? selfRef, o.paramNames, o.params, o.rest, o.ret.result, where, this.viewsUnion);
+        const eff = attachBounds(eff0, o.doc, o.explicitReceiver ?? selfRef, o.paramNames, o.params, o.rest, o.ret.result, where, this.allDefinitions(), this.viewsUnion);
         const receiver: TypeTerm = o.explicitReceiver ?? { k: "self", span: spanZero };
         const result: TypeTerm = o.ret.resultIsReceiver ? { k: "self", span: spanZero } : o.ret.result;
         sigs.push({
@@ -1327,13 +1668,15 @@ class ContractParser {
           span: spanZero,
         });
       }
-      const trust = trustFromDoc(first.doc, where, sigs.map(s => s.effect));
-      typeMemberTrust.set(`${ifaceName}.${name}`, trust);
+      if (ifaceBinders.length === 0) {
+        const trust = trustFromDoc(first.doc, where, sigs.map(s => s.effect));
+        typeMemberTrust.set(`${ifaceName}.${name}`, trust);
+      }
       const [only] = sigs;
       const type: TypeTerm = sigs.length === 1 && only !== undefined
         ? only
         : { k: "intersection", parts: sigs, span: spanZero };
-      fields.push({ name, optional: false, readonly: true, type, span: spanZero });
+      fields.push({ name, optional: false, readonly: group.readonly, type, span: spanZero });
     }
 
     const objTerm: TypeTerm = {
@@ -1348,6 +1691,22 @@ class ContractParser {
     const expression: TypeTerm = bases.length === 0
       ? objTerm
       : { k: "intersection", parts: [...bases, objTerm], span: spanZero };
+
+    if (ifaceBinders.length > 0) {
+      const parameters: TypeDefinition["parameters"][number][] = ifaceBinders.map(pName => ({ name: pName, span: spanZero, defaulted: false }));
+      this.templates.set(ifaceName, {
+        declaration: id,
+        parameters,
+        build: resolve => ({
+          declaration: id,
+          bases: [],
+          parameters,
+          expression: instantiateTemplateTerm(expression, ifaceBinders, resolve),
+        }),
+      });
+      return;
+    }
+
     const def: TypeDefinition = { declaration: id, parameters: [], bases: [], expression };
     this.definitions.set(ifaceName, def);
 
@@ -1459,7 +1818,7 @@ class ContractParser {
           o.rest,
           rawResult,
           where,
-          this.viewsUnion,
+          this.allDefinitions(), this.viewsUnion,
         );
         sigs.push({
           k: "function",
@@ -1551,7 +1910,7 @@ class ContractParser {
       const allTerms: TypeTerm[] = [];
       for (const o of constructGroup.overloads) {
         const eff0 = buildEffect(o.ret, o.doc, whereConst, null, false);
-        const eff = attachBounds(eff0, o.doc, undefined, o.paramNames, o.params, o.rest, o.ret.result, whereConst, this.viewsUnion);
+        const eff = attachBounds(eff0, o.doc, undefined, o.paramNames, o.params, o.rest, o.ret.result, whereConst, this.allDefinitions(), this.viewsUnion);
         allTerms.push(...o.params, ...(o.rest === null ? [] : [o.rest]), o.ret.result);
         forms.push({
           binders: o.typeParams.filter((p): p is Extract<ParsedTypeParam, { kind: "type" }> => p.kind === "type").map(p => p.name),
@@ -1674,7 +2033,7 @@ class ContractParser {
     let needsResolver = false;
     for (const o of overloads) {
       const eff0 = buildEffect(o.ret, o.doc, where, null, false);
-      const eff = attachBounds(eff0, o.doc, undefined, o.paramNames, o.params, o.rest, o.ret.result, where, this.viewsUnion);
+      const eff = attachBounds(eff0, o.doc, undefined, o.paramNames, o.params, o.rest, o.ret.result, where, this.allDefinitions(), this.viewsUnion);
       const binders = o.typeParams
         .filter((p): p is Extract<ParsedTypeParam, { kind: "type" }> => p.kind === "type")
         .map(p => p.name);
@@ -1789,7 +2148,7 @@ class ContractParser {
       const [signature, ...alternatives] = reviewedList.length > 0 ? reviewedList : [callable.rawText];
       if (signature === undefined) throw Error(`${where}: missing signature`);
       const eff0 = buildEffect(callable.ret, callable.doc, where, null, true);
-      const eff = attachBounds(eff0, callable.doc, undefined, callable.paramNames, callable.params, callable.rest, callable.ret.result, where, this.viewsUnion);
+      const eff = attachBounds(eff0, callable.doc, undefined, callable.paramNames, callable.params, callable.rest, callable.ret.result, where, this.allDefinitions(), this.viewsUnion);
       const trust = trustFromDoc(callable.doc, where, [eff]);
       const lowering = parseLoweringTag(singleTag(callable.doc, "lowering", where), where);
       const binders = callable.typeParams
@@ -2470,6 +2829,14 @@ class ContractParser {
     };
   }
 
+  private isIndexSignatureStart(): boolean {
+    const savePos = this.scanner.getTokenEnd();
+    const probe = createScanner(true, undefined, this.text.slice(savePos));
+    const first = probe.scan();
+    if (first !== SyntaxKind.Identifier && !(first >= SyntaxKind.FirstKeyword && first <= SyntaxKind.LastKeyword)) return false;
+    return probe.scan() === SyntaxKind.ColonToken;
+  }
+
   private parseObjectType(binders: readonly string[], effectVars: readonly string[]): { type: TypeTerm; hasWrapper: boolean } {
     this.expect(SyntaxKind.OpenBraceToken, "'{' in object type");
     const fields: Field[] = [];
@@ -2483,8 +2850,8 @@ class ContractParser {
       const isReadonly = this.current() === SyntaxKind.ReadonlyKeyword;
       if (isReadonly) this.next();
 
-      // Index signature: `[k: string]: T;`
-      if (this.current() === SyntaxKind.OpenBracketToken) {
+      // Index signature: `[k: string]: T;` (distinguished from computed key `[Sym]: T;`)
+      if (this.current() === SyntaxKind.OpenBracketToken && this.isIndexSignatureStart()) {
         this.next();
         this.takeName(); // key name
         this.expect(SyntaxKind.ColonToken, "':' in index signature");
@@ -2499,6 +2866,7 @@ class ContractParser {
       }
 
       const name = this.takePropertyName();
+      this.recordOpenReadTags(doc, name);
       if (this.current() === SyntaxKind.OpenParenToken) {
         // Method inside an object literal type (e.g. `Stats.isFile(): unknown`)
         this.next();
@@ -2666,12 +3034,22 @@ class ContractParser {
       if (binders.includes(name)) return { type: { k: "binder", name, span: spanZero }, hasWrapper: false };
       const nominalId = this.nominalIdentities.get(name);
       if (nominalId !== undefined) {
+        const args: TypeTerm[] = [];
+        if (this.current() === SyntaxKind.LessThanToken) {
+          this.next();
+          while (this.current() !== SyntaxKind.GreaterThanToken) {
+            args.push(this.parseType(binders, effectVars).type);
+            if (this.current() === SyntaxKind.CommaToken) this.next();
+            else break;
+          }
+          this.expect(SyntaxKind.GreaterThanToken, `'>' closing ${name}`);
+        }
         return {
           type: {
             k: "reference",
-            args: [],
+            args,
             span: spanZero,
-            reference: { name: nominalId.name, span: spanZero, arguments: [], target: nominalId },
+            reference: { name: nominalId.name, span: spanZero, arguments: args.map(() => spanZero), target: nominalId },
           },
           hasWrapper: true,
         };
@@ -2732,3 +3110,810 @@ export function loadTypeContracts(filePath: string): ForeignContracts {
 export function loadIntrinsicContracts(filePath: string, options?: LoadOptions): readonly IntrinsicContract[] {
   return loadForeignContracts(filePath, options).intrinsics;
 }
+
+/** Parse all `@tag` entries from the last JSDoc block in `trivia`, validating
+ * every tag name against `allowedTags`. */
+function parseJsDocWith(trivia: string, where: string, allowedTags: ReadonlySet<string>): Map<string, string[]> {
+  const tags = new Map<string, string[]>();
+  const open = trivia.lastIndexOf("/**");
+  const close = open < 0 ? -1 : trivia.indexOf("*/", open + 3);
+  if (open < 0 || close < 0) return tags;
+  const lines = trivia.slice(open + 3, close).split("\n").map(l => l.replace(/^\s*\*?\s?/, ""));
+  let currentName: string | null = null;
+  let currentLines: string[] = [];
+  const flush = (): void => {
+    if (currentName === null) return;
+    const list = tags.get(currentName) ?? [];
+    list.push(currentLines.join("\n").trim());
+    tags.set(currentName, list);
+    currentName = null;
+    currentLines = [];
+  };
+  for (const line of lines) {
+    const m = /^@(\w+)\b(.*)$/.exec(line.trim());
+    if (m !== null) {
+      flush();
+      const name = m[1] ?? "";
+      if (!allowedTags.has(name)) throw Error(`${where}: unknown contract tag @${name}`);
+      currentName = name;
+      currentLines = [(m[2] ?? "").trim()];
+    } else if (currentName !== null) {
+      currentLines.push(line);
+    }
+  }
+  flush();
+  return tags;
+}
+
+function singleMapTag(tags: ReadonlyMap<string, readonly string[]>, name: string, where: string): string | undefined {
+  const values = tags.get(name);
+  if (values === undefined || values.length === 0) return undefined;
+  if (values.length > 1) throw Error(`${where}: duplicate @${name} tag`);
+  return values[0];
+}
+
+function requireMapTag(tags: ReadonlyMap<string, readonly string[]>, name: string, where: string): string {
+  const value = singleMapTag(tags, name, where);
+  if (value === undefined || value.length === 0) throw Error(`${where}: missing required @${name} tag`);
+  return value;
+}
+
+function multiMapTag(tags: ReadonlyMap<string, readonly string[]>, name: string): readonly string[] {
+  return tags.get(name) ?? [];
+}
+
+/** Collect every `@openRead` and `@openReadReceiver` key declared across a
+ * `.d.ts` contract file. Supports both explicit lists (`@openRead close, kill`)
+ * and bare member-level tags (`/** @openRead *\/ close(): void;`). */
+export function parseOpenReadKeys(
+    text: string,
+    fileName: string,
+): { readonly audited: ReadonlySet<string>; readonly receiver: ReadonlySet<string> } {
+  const audited = new Set<string>();
+  const receiver = new Set<string>();
+  const scan = createScanner(false, undefined, text);
+  let lastDoc: string | null = null;
+  let tok = scan.scan();
+  while (tok !== SyntaxKind.EndOfFile) {
+    if (tok === SyntaxKind.MultiLineCommentTrivia) {
+      const comment = scan.getTokenText();
+      if (comment.startsWith("/**")) lastDoc = comment;
+      tok = scan.scan();
+      continue;
+    }
+    if (tok === SyntaxKind.WhitespaceTrivia || tok === SyntaxKind.NewLineTrivia || tok === SyntaxKind.SingleLineCommentTrivia) {
+      tok = scan.scan();
+      continue;
+    }
+    if (lastDoc !== null) {
+      const docText = lastDoc;
+      lastDoc = null;
+      if (docText.includes("@openRead")) {
+        // Determine fallback member name if this JSDoc attaches directly to a member.
+        let fallback: string | undefined;
+        const probePos = scan.getTokenStart();
+        const probe = createScanner(true, undefined, text.slice(probePos));
+        let probeTok: SyntaxKind = probe.scan();
+        if (probeTok === SyntaxKind.ReadonlyKeyword || probeTok === SyntaxKind.ExportKeyword || probeTok === SyntaxKind.DeclareKeyword) {
+          probeTok = probe.scan();
+        }
+        if (probeTok === SyntaxKind.FunctionKeyword || probeTok === SyntaxKind.ConstKeyword) {
+          probeTok = probe.scan();
+        }
+        if (probeTok === SyntaxKind.Identifier || (probeTok >= SyntaxKind.FirstKeyword && probeTok <= SyntaxKind.LastKeyword)) {
+          fallback = probe.getTokenText();
+        }
+        const open = docText.indexOf("/**");
+        const close = docText.lastIndexOf("*/");
+        const lines = docText.slice(open + 3, close).split("\n").map(l => l.replace(/^\s*\*?\s?/, ""));
+        for (const line of lines) {
+          const m = /^@(openRead|openReadReceiver)\b(.*)$/.exec(line.trim());
+          if (m === null) continue;
+          const target = m[1] === "openReadReceiver" ? receiver : audited;
+          const keys = splitTagKeys(m[2] ?? "");
+          if (keys.length > 0) {
+            for (const k of keys) target.add(k);
+          } else if (fallback !== undefined) {
+            target.add(fallback);
+          } else {
+            throw Error(`${fileName}: bare @${m[1]} requires a member name`);
+          }
+        }
+      }
+    }
+    tok = scan.scan();
+  }
+  return { audited, receiver };
+}
+
+/** Load and union all `@openRead` and `@openReadReceiver` allowlist keys across
+ * declarative `.d.ts` contract files via `tools/files.mts`. */
+export function loadOpenReadKeys(
+    filePaths: readonly string[],
+): { readonly audited: ReadonlySet<string>; readonly receiver: ReadonlySet<string> } {
+  const audited = new Set<string>();
+  const receiver = new Set<string>();
+  for (const filePath of filePaths) {
+    const parsed = parseOpenReadKeys(readBytes(filePath).toString("utf8"), filePath);
+    for (const k of parsed.audited) audited.add(k);
+    for (const k of parsed.receiver) receiver.add(k);
+  }
+  return { audited, receiver };
+}
+
+const guardTableTags = new Set([
+  "guardTable", "conditions", "entryModule", "closureFile", "closureEdge", "excluded",
+  "guardHelper", "guard", "domain", "tags", "onUndefined", "module", "helpers", "edge", "impl",
+]);
+
+function parseClosureEdge(raw: string, where: string): GuardClosure["edges"][number] {
+  const arrow = raw.indexOf(" -> ");
+  if (arrow < 0) throw Error(`${where}: @closureEdge requires '<from> <local> -> <to> <exported> <kind> <attrs>'`);
+  const left = raw.slice(0, arrow).trim().split(/\s+/);
+  const right = raw.slice(arrow + 4).trim().split(/\s+/);
+  const [from, local] = left;
+  const [to, exported, kind, ...attrParts] = right;
+  if (!from || !local || !to || !exported || (kind !== "import" && kind !== "export")) {
+    throw Error(`${where}: malformed @closureEdge ${raw}`);
+  }
+  const attrsRaw = attrParts.join(" ").trim();
+  const parsedAttrs: unknown = attrsRaw.length === 0 ? [] : JSON.parse(attrsRaw);
+  if (!Array.isArray(parsedAttrs)) throw Error(`${where}: @closureEdge attributes must be a JSON array`);
+  const attrs: (readonly [string, string])[] = [];
+  for (const item of parsedAttrs) {
+    if (!Array.isArray(item) || item.length !== 2 || typeof item[0] !== "string" || typeof item[1] !== "string") {
+      throw Error(`${where}: malformed @closureEdge attribute pair`);
+    }
+    attrs.push([item[0], item[1]]);
+  }
+  return [from, local, to, exported, attrs, kind];
+}
+
+function parseGuardEdge(raw: string, where: string): readonly [string, string, string, string] {
+  const arrow = raw.indexOf(" -> ");
+  if (arrow < 0) throw Error(`${where}: @edge requires '<from> <local> -> <to> <exported>'`);
+  const [from, local] = raw.slice(0, arrow).trim().split(/\s+/);
+  const [to, exported] = raw.slice(arrow + 4).trim().split(/\s+/);
+  if (!from || !local || !to || !exported) throw Error(`${where}: malformed @edge ${raw}`);
+  return [from, local, to, exported];
+}
+
+/** Skip a balanced block (`{ ... }`), assuming the scanner is at `{`. */
+function skipBalancedBraces(scan: Scanner): SyntaxKind {
+  let depth = 0;
+  let tok = scan.getToken();
+  while (tok !== SyntaxKind.EndOfFile) {
+    if (tok === SyntaxKind.OpenBraceToken) depth++;
+    else if (tok === SyntaxKind.CloseBraceToken) {
+      depth--;
+      if (depth === 0) return scan.scan();
+    }
+    tok = scan.scan();
+  }
+  return tok;
+}
+
+/** Skip through the terminating `;` of a declaration. */
+function skipToSemicolon(scan: Scanner): SyntaxKind {
+  let tok = scan.getToken();
+  while (tok !== SyntaxKind.EndOfFile && tok !== SyntaxKind.SemicolonToken) {
+    if (tok === SyntaxKind.OpenBraceToken) tok = skipBalancedBraces(scan);
+    else tok = scan.scan();
+  }
+  return tok === SyntaxKind.SemicolonToken ? scan.scan() : tok;
+}
+
+/** Parse a generated `.d.ts` guard table (`tools/contracts/typescript-guards.d.ts`,
+ * generated by `dev/guard-table.mts`) into a `GuardTable`. */
+export function parseGuardTableContract(text: string, fileName: string): GuardTable {
+  const scan = createScanner(true, undefined, text);
+  let tok = scan.scan();
+  const triviaBefore = (): string => text.slice(scan.getTokenFullStart(), scan.getTokenStart());
+
+  let entryPoint: string | null = null;
+  let conditions: string[] = [];
+  let entryModule: string | null = null;
+  const files: Record<string, string> = {};
+  const closureEdges: GuardClosure["edges"][number][] = [];
+  const helpers: (readonly [string, string])[] = [];
+  const guards: GuardEntry[] = [];
+  const excluded: (readonly [string, string])[] = [];
+
+  while (tok !== SyntaxKind.EndOfFile) {
+    const trivia = triviaBefore();
+    if (tok === SyntaxKind.ExportKeyword) {
+      tok = scan.scan();
+      if (tok === SyntaxKind.OpenBraceToken) {
+        const where = `${fileName}:header`;
+        const tags = parseJsDocWith(trivia, where, guardTableTags);
+        entryPoint = requireMapTag(tags, "guardTable", where);
+        conditions = splitTagKeys(requireMapTag(tags, "conditions", where));
+        entryModule = requireMapTag(tags, "entryModule", where);
+        for (const cf of multiMapTag(tags, "closureFile")) {
+          const [path, sha] = cf.split(/\s+/);
+          if (!path || !sha) throw Error(`${where}: malformed @closureFile ${cf}`);
+          files[path] = sha;
+        }
+        for (const ce of multiMapTag(tags, "closureEdge")) {
+          closureEdges.push(parseClosureEdge(ce, where));
+        }
+        for (const ex of multiMapTag(tags, "excluded")) {
+          const colon = ex.indexOf(":");
+          if (colon < 0) throw Error(`${where}: malformed @excluded ${ex}`);
+          excluded.push([ex.slice(0, colon).trim(), ex.slice(colon + 1).trim()]);
+        }
+        tok = skipToSemicolon(scan);
+        continue;
+      }
+      if (tok === SyntaxKind.DeclareKeyword) {
+        tok = scan.scan();
+        if (tok !== SyntaxKind.FunctionKeyword) throw Error(`${fileName}: expected 'function' after 'export declare'`);
+        tok = scan.scan();
+        const name = scan.getTokenText();
+        const where = `${fileName}:${name}`;
+        const tags = parseJsDocWith(trivia, where, guardTableTags);
+        const kindRaw = requireMapTag(tags, "guard", where);
+        if (kindRaw !== "node" && kindRaw !== "tag") throw Error(`${where}: @guard must be 'node' or 'tag'`);
+        const domain = requireMapTag(tags, "domain", where);
+        const tagsRaw = singleMapTag(tags, "tags", where);
+        const tagList = tagsRaw === undefined ? [] : splitTagKeys(tagsRaw);
+        const onUndefRaw = requireMapTag(tags, "onUndefined", where);
+        if (onUndefRaw !== "unadmitted" && onUndefRaw !== "throws" && onUndefRaw !== "false") {
+          throw Error(`${where}: @onUndefined must be 'unadmitted', 'throws', or 'false'`);
+        }
+        const onUndefined: GuardUndefined = onUndefRaw;
+        const mod = requireMapTag(tags, "module", where);
+        const helperRaw = singleMapTag(tags, "helpers", where);
+        const guardHelpers = helperRaw === undefined ? [] : splitTagKeys(helperRaw);
+        const guardEdges = multiMapTag(tags, "edge").map(raw => parseGuardEdge(raw, where));
+        const impl = requireMapTag(tags, "impl", where);
+        guards.push({
+          name,
+          kind: kindRaw,
+          domain,
+          tags: tagList,
+          onUndefined,
+          module: mod,
+          helpers: guardHelpers,
+          edges: guardEdges,
+          text: impl,
+        });
+        tok = skipToSemicolon(scan);
+        continue;
+      }
+      throw Error(`${fileName}: unexpected export in guard table contract`);
+    }
+    if (tok === SyntaxKind.DeclareKeyword) {
+      tok = scan.scan();
+      if (tok !== SyntaxKind.NamespaceKeyword) throw Error(`${fileName}: expected 'namespace' after 'declare'`);
+      tok = scan.scan(); // namespace name (GuardHelpers)
+      tok = scan.scan();
+      if (tok !== SyntaxKind.OpenBraceToken) throw Error(`${fileName}: expected '{' in helper namespace`);
+      tok = scan.scan();
+      while (tok !== SyntaxKind.CloseBraceToken && tok !== SyntaxKind.EndOfFile) {
+        const hTrivia = triviaBefore();
+        if (tok !== SyntaxKind.FunctionKeyword) throw Error(`${fileName}: expected 'function' in GuardHelpers`);
+        tok = scan.scan();
+        const hName = scan.getTokenText();
+        const where = `${fileName}:helper:${hName}`;
+        const tags = parseJsDocWith(hTrivia, where, guardTableTags);
+        const key = requireMapTag(tags, "guardHelper", where);
+        const impl = requireMapTag(tags, "impl", where);
+        helpers.push([key, impl]);
+        tok = skipToSemicolon(scan);
+      }
+      if (tok !== SyntaxKind.CloseBraceToken) throw Error(`${fileName}: expected '}' closing GuardHelpers`);
+      tok = scan.scan();
+      continue;
+    }
+    throw Error(`${fileName}: unsupported top-level token in guard table contract (${scan.getTokenText()})`);
+  }
+
+  if (entryPoint === null || entryModule === null) {
+    throw Error(`${fileName}: missing @guardTable header block`);
+  }
+  return {
+    entryPoint,
+    conditions,
+    entryModule,
+    closure: { files, edges: closureEdges },
+    helpers,
+    guards,
+    excluded,
+  };
+}
+
+/** Load a generated `.d.ts` guard table via `tools/files.mts`. */
+export function loadGuardTableContract(filePath: string): GuardTable {
+  return parseGuardTableContract(readBytes(filePath).toString("utf8"), filePath);
+}
+
+const hostFamilyTags = new Set([
+  "hostPackage", "installation", "marker", "tag", "tableRules", "undefinedInputs",
+  "hostNodeBuilders", "hostTypeRoots", "hostNodeList", "guardsEntry",
+  "openRead", "openReadReceiver",
+  "hostEnum", "branded", "reviewed",
+  "familyRoot", "omit", "footprint", "stableExcluded",
+  "spec", "onThrow", "stores", "callsArgs", "passesOwnAllocations",
+  "auditedShape", "bases", "from", "corrections", "kind",
+  "nodeListMembers", "backing",
+  "hostView", "request", "fresh", "table",
+  "statedGuard", "impl", "auditedSyncOwner",
+]);
+
+export type HostViewMember = {
+  readonly name: string;
+  readonly text: string;
+  readonly request?: true;
+  readonly fresh?: true;
+  readonly table?: true;
+};
+
+export type HostView = {
+  readonly owner: string;
+  readonly members: readonly HostViewMember[];
+};
+
+export type HostNodeListMember = {
+  readonly name: string;
+  readonly owner: string;
+  readonly text: string;
+  readonly backing: "getter" | "field";
+  readonly contract: "number" | "boolean | undefined";
+};
+
+export type HostFamilyContract = {
+  readonly hostPackage: { readonly name: string; readonly version: string };
+  readonly hostEnums: readonly { readonly name: string; readonly file: string }[];
+  readonly family: FamilyDescription;
+  readonly hostNodeBuilders: readonly string[];
+  readonly hostTypeRoots: readonly string[];
+  readonly brandedTypes: readonly { readonly name: string; readonly text: string }[];
+  readonly hostViews: readonly HostView[];
+  readonly statedGuards: readonly { readonly name: string; readonly text: string; readonly implementation: string }[];
+  readonly auditedSyncMethods: readonly { readonly owner: string; readonly name: string; readonly implementation: string }[];
+  readonly hostNodeList: string;
+  readonly hostNodeListMembers: readonly HostNodeListMember[];
+  readonly openReadKeys: ReadonlySet<string>;
+  readonly receiverOpenReadKeys: ReadonlySet<string>;
+};
+
+function parseTableRulesSpec(raw: string, shapes: readonly AuditedShape[], where: string): FamilyRule[] {
+  const rules: FamilyRule[] = [];
+  // Split top-level comma-separated items, keeping parenthesized arguments intact.
+  const parts: string[] = [];
+  let depth = 0;
+  let start = 0;
+  for (let i = 0; i < raw.length; i++) {
+    const ch = raw[i];
+    if (ch === "(") depth++;
+    else if (ch === ")") depth--;
+    else if (ch === "," && depth === 0) {
+      parts.push(raw.slice(start, i).trim());
+      start = i + 1;
+    }
+  }
+  const tail = raw.slice(start).trim();
+  if (tail.length > 0) parts.push(tail);
+  for (const part of parts) {
+    if (part === "literal") {
+      rules.push({ rule: "literal" });
+    } else if (part === "audited") {
+      rules.push({ rule: "audited", shapes });
+    } else if (part.startsWith("generic(") && part.endsWith(")")) {
+      rules.push({ rule: "generic", declarations: splitTagKeys(part.slice("generic(".length, -1)) });
+    } else if (part.startsWith("base(") && part.endsWith(")")) {
+      const decl = part.slice("base(".length, -1).trim();
+      if (!decl) throw Error(`${where}: base(...) requires a declaration name`);
+      rules.push({ rule: "base", declaration: decl });
+    } else {
+      throw Error(`${where}: unknown table rule ${part}`);
+    }
+  }
+  return rules;
+}
+
+/** Parse a declarative host-family `.d.ts` contract (`tools/contracts/typescript.d.ts`)
+ * combined with its `GuardTable` (`tools/contracts/typescript-guards.d.ts`). */
+export function parseHostFamilyContract(
+    text: string,
+    fileName: string,
+    guards: GuardTable,
+): HostFamilyContract {
+  const scan = createScanner(true, undefined, text);
+  let tok = scan.scan();
+  const triviaBefore = (): string => text.slice(scan.getTokenFullStart(), scan.getTokenStart());
+
+  let hostPackage: { readonly name: string; readonly version: string } | null = null;
+  let installation: { readonly from: string; readonly digest: string } | null = null;
+  let marker: string | null = null;
+  let tag: FamilyDescription["tag"] | null = null;
+  let tableRulesRaw: string | null = null;
+  let undefinedInputs: ("node" | "tag")[] = [];
+  let hostNodeBuilders: string[] = [];
+  let hostTypeRoots: string[] = [];
+  let hostNodeList: string | null = null;
+  let root: FamilyDescription["root"] | null = null;
+
+  const hostEnums: { readonly name: string; readonly file: string }[] = [];
+  const brandedTypes: { readonly name: string; readonly text: string }[] = [];
+  const auditedShapes: AuditedShape[] = [];
+  const corrections: FamilyCorrection[] = [];
+  const omitted: OmittedMember[] = [];
+  const footprints: FootprintMember[] = [];
+  const stableExcluded: StableExclusion[] = [];
+  const hostViews: HostView[] = [];
+  const statedGuards: { readonly name: string; readonly text: string; readonly implementation: string }[] = [];
+  const auditedSyncMethods: { readonly owner: string; readonly name: string; readonly implementation: string }[] = [];
+  const hostNodeListMembers: HostNodeListMember[] = [];
+  const openReadKeys = new Set<string>();
+  const receiverOpenReadKeys = new Set<string>();
+
+  const takeMemberDecl = (where: string): { name: string; tags: Map<string, string[]>; typeText: string } => {
+    const mTrivia = triviaBefore();
+    if (tok === SyntaxKind.ReadonlyKeyword) tok = scan.scan();
+    const memberName = scan.getTokenText();
+    const mWhere = `${where}.${memberName}`;
+    const tags = parseJsDocWith(mTrivia, mWhere, hostFamilyTags);
+    tok = scan.scan();
+    if (tok === SyntaxKind.QuestionToken) tok = scan.scan();
+    const typeStart = tok === SyntaxKind.ColonToken ? (tok = scan.scan(), scan.getTokenStart()) : scan.getTokenStart();
+    let typeEnd = typeStart;
+    while (tok !== SyntaxKind.EndOfFile && tok !== SyntaxKind.SemicolonToken) {
+      if (tok === SyntaxKind.OpenBraceToken) tok = skipBalancedBraces(scan);
+      else {
+        typeEnd = scan.getTokenEnd();
+        tok = scan.scan();
+      }
+    }
+    const typeText = text.slice(typeStart, typeEnd).trim();
+    if (tok === SyntaxKind.SemicolonToken) tok = scan.scan();
+    return { name: memberName, tags, typeText };
+  };
+
+  while (tok !== SyntaxKind.EndOfFile) {
+    const trivia = triviaBefore();
+    if (tok === SyntaxKind.ImportKeyword) {
+      tok = skipToSemicolon(scan);
+      continue;
+    }
+    if (tok === SyntaxKind.ExportKeyword) {
+      tok = scan.scan();
+      if (tok === SyntaxKind.OpenBraceToken) {
+        const where = `${fileName}:header`;
+        const tags = parseJsDocWith(trivia, where, hostFamilyTags);
+        const pkgRaw = requireMapTag(tags, "hostPackage", where);
+        const atIdx = pkgRaw.lastIndexOf("@");
+        if (atIdx <= 0) throw Error(`${where}: @hostPackage requires '<name>@<version>'`);
+        hostPackage = { name: pkgRaw.slice(0, atIdx), version: pkgRaw.slice(atIdx + 1) };
+        const instParts = requireMapTag(tags, "installation", where).split(/\s+/);
+        if (instParts.length !== 2 || !instParts[0] || !instParts[1]) {
+          throw Error(`${where}: @installation requires '<from> <digest>'`);
+        }
+        installation = { from: instParts[0], digest: instParts[1] };
+        marker = requireMapTag(tags, "marker", where);
+        const tagParts = requireMapTag(tags, "tag", where).split(":");
+        if (tagParts.length !== 3 || !tagParts[0] || (tagParts[1] !== "number" && tagParts[1] !== "string") || !tagParts[2]) {
+          throw Error(`${where}: @tag requires '<field>:<number|string>:<EnumName>'`);
+        }
+        tag = { field: tagParts[0], primitive: tagParts[1], constants: { enum: tagParts[2] } };
+        tableRulesRaw = requireMapTag(tags, "tableRules", where);
+        const undefRaw = singleMapTag(tags, "undefinedInputs", where);
+        if (undefRaw !== undefined) {
+          undefinedInputs = splitTagKeys(undefRaw).map(k => {
+            if (k !== "node" && k !== "tag") throw Error(`${where}: @undefinedInputs must be 'node' or 'tag'`);
+            return k;
+          });
+        }
+        const buildersRaw = singleMapTag(tags, "hostNodeBuilders", where);
+        if (buildersRaw !== undefined) hostNodeBuilders = splitTagKeys(buildersRaw);
+        const rootsRaw = singleMapTag(tags, "hostTypeRoots", where);
+        if (rootsRaw !== undefined) hostTypeRoots = splitTagKeys(rootsRaw);
+        hostNodeList = singleMapTag(tags, "hostNodeList", where) ?? "";
+        for (const raw of multiMapTag(tags, "openRead")) {
+          for (const k of splitTagKeys(raw)) openReadKeys.add(k);
+        }
+        for (const raw of multiMapTag(tags, "openReadReceiver")) {
+          for (const k of splitTagKeys(raw)) receiverOpenReadKeys.add(k);
+        }
+        tok = skipToSemicolon(scan);
+        continue;
+      }
+      // `export type ...` or `export interface ...` falls through to below.
+    }
+    if (tok === SyntaxKind.DeclareKeyword) {
+      tok = scan.scan();
+      if (tok === SyntaxKind.NamespaceKeyword) {
+        tok = scan.scan();
+        const nsName = scan.getTokenText();
+        const whereNs = `${fileName}:${nsName}`;
+        const nsTags = parseJsDocWith(trivia, whereNs, hostFamilyTags);
+        if (!nsTags.has("corrections")) {
+          throw Error(`${whereNs}: declare namespace in host-family contract requires @corrections`);
+        }
+        tok = scan.scan();
+        if (tok !== SyntaxKind.OpenBraceToken) throw Error(`${whereNs}: expected '{' in @corrections namespace`);
+        tok = scan.scan();
+        while (tok !== SyntaxKind.CloseBraceToken && tok !== SyntaxKind.EndOfFile) {
+          if (tok !== SyntaxKind.InterfaceKeyword) throw Error(`${whereNs}: expected 'interface' in @corrections namespace`);
+          tok = scan.scan();
+          const kindName = scan.getTokenText();
+          const whereKind = `${whereNs}.${kindName}`;
+          tok = scan.scan();
+          if (tok !== SyntaxKind.OpenBraceToken) throw Error(`${whereKind}: expected '{'`);
+          tok = scan.scan();
+          while (tok !== SyntaxKind.CloseBraceToken && tok !== SyntaxKind.EndOfFile) {
+            const m = takeMemberDecl(whereKind);
+            const mWhere = `${whereKind}.${m.name}`;
+            corrections.push({
+              kind: singleMapTag(m.tags, "kind", mWhere) ?? kindName,
+              owner: requireMapTag(m.tags, "from", mWhere),
+              member: m.name,
+              text: requireMapTag(m.tags, "reviewed", mWhere),
+            });
+          }
+          if (tok === SyntaxKind.CloseBraceToken) tok = scan.scan();
+        }
+        if (tok === SyntaxKind.CloseBraceToken) tok = scan.scan();
+        continue;
+      }
+      if (tok === SyntaxKind.EnumKeyword) {
+        tok = scan.scan();
+        const name = scan.getTokenText();
+        const where = `${fileName}:${name}`;
+        const tags = parseJsDocWith(trivia, where, hostFamilyTags);
+        const file = requireMapTag(tags, "hostEnum", where);
+        hostEnums.push({ name, file });
+        tok = scan.scan();
+        if (tok === SyntaxKind.OpenBraceToken) tok = skipBalancedBraces(scan);
+        continue;
+      }
+      if (tok === SyntaxKind.FunctionKeyword) {
+        tok = scan.scan();
+        const name = scan.getTokenText();
+        const where = `${fileName}:${name}`;
+        const tags = parseJsDocWith(trivia, where, hostFamilyTags);
+        if (!tags.has("statedGuard")) throw Error(`${where}: declare function in host-family contract requires @statedGuard`);
+        const reviewed = requireMapTag(tags, "reviewed", where);
+        const implementation = requireMapTag(tags, "impl", where);
+        statedGuards.push({ name, text: reviewed, implementation });
+        tok = skipToSemicolon(scan);
+        continue;
+      }
+      throw Error(`${fileName}: unsupported 'declare' statement in host-family contract`);
+    }
+    if (tok === SyntaxKind.TypeKeyword) {
+      tok = scan.scan();
+      const name = scan.getTokenText();
+      const where = `${fileName}:${name}`;
+      const tags = parseJsDocWith(trivia, where, hostFamilyTags);
+      if (tags.has("branded")) {
+        brandedTypes.push({ name, text: requireMapTag(tags, "reviewed", where) });
+      }
+      tok = skipToSemicolon(scan);
+      continue;
+    }
+    if (tok === SyntaxKind.InterfaceKeyword) {
+      tok = scan.scan();
+      const ifaceName = scan.getTokenText();
+      const where = `${fileName}:${ifaceName}`;
+      const ifaceTags = parseJsDocWith(trivia, where, hostFamilyTags);
+      tok = scan.scan();
+      while (tok !== SyntaxKind.OpenBraceToken && tok !== SyntaxKind.EndOfFile) tok = scan.scan();
+      if (tok !== SyntaxKind.OpenBraceToken) throw Error(`${where}: expected '{' in interface`);
+      tok = scan.scan();
+
+      if (ifaceTags.has("familyRoot")) {
+        const form = requireMapTag(ifaceTags, "familyRoot", where);
+        if (form !== "inheritance") throw Error(`${where}: @familyRoot must be 'inheritance'`);
+        root = { name: ifaceName, form, text: requireMapTag(ifaceTags, "reviewed", where) };
+      }
+
+      if (ifaceTags.has("auditedShape")) {
+        const kind = requireMapTag(ifaceTags, "auditedShape", where);
+        const bases = splitTagKeys(requireMapTag(ifaceTags, "bases", where));
+        const members: { owner: string; member: string; text: string }[] = [];
+        while (tok !== SyntaxKind.CloseBraceToken && tok !== SyntaxKind.EndOfFile) {
+          const m = takeMemberDecl(where);
+          members.push({
+            owner: requireMapTag(m.tags, "from", `${where}.${m.name}`),
+            member: m.name,
+            text: requireMapTag(m.tags, "reviewed", `${where}.${m.name}`),
+          });
+        }
+        auditedShapes.push({ kind, bases, members });
+        if (tok === SyntaxKind.CloseBraceToken) tok = scan.scan();
+        continue;
+      }
+
+      if (ifaceTags.has("corrections")) {
+        while (tok !== SyntaxKind.CloseBraceToken && tok !== SyntaxKind.EndOfFile) {
+          const m = takeMemberDecl(where);
+          const mWhere = `${where}.${m.name}`;
+          corrections.push({
+            kind: requireMapTag(m.tags, "kind", mWhere),
+            owner: requireMapTag(m.tags, "from", mWhere),
+            member: m.name,
+            text: requireMapTag(m.tags, "reviewed", mWhere),
+          });
+        }
+        if (tok === SyntaxKind.CloseBraceToken) tok = scan.scan();
+        continue;
+      }
+
+      if (ifaceTags.has("nodeListMembers")) {
+        while (tok !== SyntaxKind.CloseBraceToken && tok !== SyntaxKind.EndOfFile) {
+          const m = takeMemberDecl(where);
+          const mWhere = `${where}.${m.name}`;
+          const backing = requireMapTag(m.tags, "backing", mWhere);
+          if (backing !== "getter" && backing !== "field") throw Error(`${mWhere}: @backing must be 'getter' or 'field'`);
+          if (m.typeText !== "number" && m.typeText !== "boolean | undefined") {
+            throw Error(`${mWhere}: @nodeListMembers contract must be 'number' or 'boolean | undefined', got ${m.typeText}`);
+          }
+          hostNodeListMembers.push({
+            name: m.name,
+            owner: requireMapTag(m.tags, "from", mWhere),
+            text: requireMapTag(m.tags, "reviewed", mWhere),
+            backing,
+            contract: m.typeText,
+          });
+        }
+        if (tok === SyntaxKind.CloseBraceToken) tok = scan.scan();
+        continue;
+      }
+
+      if (ifaceTags.has("hostView")) {
+        const members: HostViewMember[] = [];
+        while (tok !== SyntaxKind.CloseBraceToken && tok !== SyntaxKind.EndOfFile) {
+          const m = takeMemberDecl(where);
+          const mWhere = `${where}.${m.name}`;
+          members.push({
+            name: m.name,
+            ...(m.tags.has("request") ? { request: true } : {}),
+            text: requireMapTag(m.tags, "reviewed", mWhere),
+            ...(m.tags.has("fresh") ? { fresh: true } : {}),
+            ...(m.tags.has("table") ? { table: true } : {}),
+          });
+        }
+        hostViews.push({ owner: ifaceName, members });
+        if (tok === SyntaxKind.CloseBraceToken) tok = scan.scan();
+        continue;
+      }
+
+      if (ifaceTags.has("auditedSyncOwner")) {
+        const ownerName = singleMapTag(ifaceTags, "auditedSyncOwner", where);
+        const owner = ownerName && ownerName.length > 0 ? ownerName : ifaceName;
+        while (tok !== SyntaxKind.CloseBraceToken && tok !== SyntaxKind.EndOfFile) {
+          const m = takeMemberDecl(where);
+          const mWhere = `${where}.${m.name}`;
+          auditedSyncMethods.push({
+            owner,
+            name: m.name,
+            implementation: requireMapTag(m.tags, "impl", mWhere),
+          });
+        }
+        if (tok === SyntaxKind.CloseBraceToken) tok = scan.scan();
+        continue;
+      }
+
+      // Ordinary family interface block (`Node`, `SourceFile`, ...): collects
+      // `@omit`, `@footprint`, and `@stableExcluded` member declarations.
+      while (tok !== SyntaxKind.CloseBraceToken && tok !== SyntaxKind.EndOfFile) {
+        const m = takeMemberDecl(where);
+        const mWhere = `${where}.${m.name}`;
+        const omitWhy = singleMapTag(m.tags, "omit", mWhere);
+        if (omitWhy !== undefined) {
+          if (omitWhy !== "allocates" && omitWhy !== "assigned") {
+            throw Error(`${mWhere}: @omit must be 'allocates' or 'assigned'`);
+          }
+          omitted.push({
+            owner: ifaceName,
+            member: m.name,
+            text: requireMapTag(m.tags, "reviewed", mWhere),
+            why: omitWhy,
+          });
+          continue;
+        }
+        const fpKind = singleMapTag(m.tags, "footprint", mWhere);
+        if (fpKind !== undefined) {
+          if (fpKind !== "empty" && fpKind !== "callbacks") {
+            throw Error(`${mWhere}: @footprint must be 'empty' or 'callbacks'`);
+          }
+          const spec = requireMapTag(m.tags, "spec", mWhere);
+          const onThrowRaw = singleMapTag(m.tags, "onThrow", mWhere) ?? "top";
+          const storesRaw = singleMapTag(m.tags, "stores", mWhere) ?? "operands";
+          const callsArgsRaw = singleMapTag(m.tags, "callsArgs", mWhere) ?? "during";
+          const passesOwnAllocations = m.tags.has("passesOwnAllocations");
+          const effects = fpKind === "empty"
+            ? [footprintEffect(emptyFootprint, { onThrow: true })]
+            : closedFootprints.map(f => footprintEffect(f));
+          const trust = checkTrust(mWhere, {
+            onThrow: onThrowRaw,
+            stores: storesRaw,
+            callsArgs: callsArgsRaw,
+            passesOwnAllocations,
+            spec,
+          }, effects);
+          footprints.push({
+            owner: ifaceName,
+            member: m.name,
+            text: requireMapTag(m.tags, "reviewed", mWhere),
+            kind: fpKind,
+            trust,
+          });
+          continue;
+        }
+        if (m.tags.has("stableExcluded")) {
+          stableExcluded.push({
+            owner: ifaceName,
+            member: m.name,
+            text: requireMapTag(m.tags, "reviewed", mWhere),
+          });
+          continue;
+        }
+        throw Error(`${mWhere}: interface member in host-family contract requires @omit, @footprint, or @stableExcluded`);
+      }
+      if (tok === SyntaxKind.CloseBraceToken) tok = scan.scan();
+      continue;
+    }
+    throw Error(`${fileName}: unsupported top-level token in host-family contract (${scan.getTokenText()})`);
+  }
+
+  if (!hostPackage || !installation || !marker || !root || !tag || tableRulesRaw === null) {
+    throw Error(`${fileName}: host-family contract is missing required header or @familyRoot metadata`);
+  }
+  const family: FamilyDescription = {
+    package: hostPackage,
+    installation,
+    marker,
+    root,
+    tag,
+    table: parseTableRulesSpec(tableRulesRaw, auditedShapes, `${fileName}:@tableRules`),
+    corrections,
+    omitted,
+    footprints,
+    stable: { excluded: stableExcluded },
+    guards,
+    undefinedInputs,
+  };
+  return {
+    hostPackage,
+    hostEnums,
+    family,
+    hostNodeBuilders,
+    hostTypeRoots,
+    brandedTypes,
+    hostViews,
+    statedGuards,
+    auditedSyncMethods,
+    hostNodeList: hostNodeList ?? "",
+    hostNodeListMembers,
+    openReadKeys,
+    receiverOpenReadKeys,
+  };
+}
+
+/** Load a declarative host-family `.d.ts` contract and (optionally) its
+ * guard-table `.d.ts` via `tools/files.mts`. When `guardsFilePath` is omitted,
+ * constructs a placeholder `GuardTable` using `@guardsEntry` (used by
+ * `dev/guard-table.mts` when regenerating the guard table from scratch). */
+export function loadHostFamilyContract(filePath: string, guardsFilePath?: string): HostFamilyContract {
+  const text = readBytes(filePath).toString("utf8");
+  const guards: GuardTable = guardsFilePath !== undefined
+    ? loadGuardTableContract(guardsFilePath)
+    : (() => {
+        const m = /@guardsEntry\s+(\S+)/.exec(text);
+        if (!m || !m[1]) throw Error(`${filePath}: missing @guardsEntry`);
+        return {
+          entryPoint: m[1],
+          conditions: [],
+          entryModule: "",
+          closure: { files: {}, edges: [] },
+          helpers: [],
+          guards: [],
+          excluded: [],
+        };
+      })();
+  return parseHostFamilyContract(text, filePath, guards);
+}
+
