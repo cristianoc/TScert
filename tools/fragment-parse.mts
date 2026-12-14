@@ -523,6 +523,11 @@ export class Gate {
     let cur = bound;
     while (cur && ts.isParenthesizedTypeNode(cur)) cur = cur.type;
     if (!cur || !ts.isTypeReferenceNode(cur) || !ts.isIdentifier(cur.typeName)) return null;
+    if (cur.typeName.text === "Footprint" && this.standardFootprint &&
+        !this.hasTypeParam("Footprint") && !this.blockTypeAt(cur) && !this.declaredTypes.has("Footprint")) {
+      if (cur.typeArguments?.length) return this.fail(cur, "`Footprint` takes no type argument");
+      return cur;
+    }
     if (cur.typeName.text !== "AtMost" || !this.standardAtMost ||
         this.hasTypeParam("AtMost") || this.blockTypeAt(cur) || this.declaredTypes.has("AtMost"))
       return null;

@@ -1719,6 +1719,7 @@ function frameVariable(scope: TermScope, written: TypeNode): boolean {
   const node = unwrap(written);
   if (!ts.isTypeReferenceNode(node) || !ts.isIdentifier(node.typeName) || node.typeArguments?.length) return false;
   if (scope.isEffectParam?.(node.typeName.text)) return true;
+  if (scope.footprint?.(node)) return false;
   const term = scope.named(node, spanOf(scope, node), part => typeTerm(scope, part));
   return term.k === "binder" || term.k === "parameter";
 }
@@ -1860,13 +1861,21 @@ function parseEffectLiteral(
   return { raw, onThrow, value, spine, view, hasFields, hasElse, hasModState, firstLocation };
 }
 
-/** A statement's frame `P`, written in place as a type literal. When any
- * parameter-rooted location, `"@state"`, `fields`, or non-`keep` `else` is
- * present, the statement carries a syntactic `RawEffectSpec` for Lean to
- * resolve into `EffectSpec` against `TypeGraph`; pure class-key footprints
+/** The unbounded effect specification (`{ else: "any" }`), matching `Footprint`. */
+export const topRawEffectSpec: RawEffectSpec = { entries: [], else: "any" };
+
+/** A statement's frame `P`, written in place as a type literal or `Footprint`.
+ * When any parameter-rooted location, `"@state"`, `fields`, or non-`keep`
+ * `else` is present, the statement carries a syntactic `RawEffectSpec` for Lean
+ * to resolve into `EffectSpec` against `TypeGraph`; pure class-key footprints
  * (`values`/`spines`/`views`) emit the closed footprint directly. */
 function statementOf(scope: TermScope, written: TypeNode, at: Node | null): StatedFrame {
-  const shape = "a frame is written in place as a type literal `{ values?: c; fields?: c; spines?: c; views?: c; else?: c; onThrow?: true; \"L\"?: c }`, each `c` one of \"keep\", \"init\", \"scalar\", \"extend\", \"grow\", \"any\"";
+  const node = unwrap(written);
+  if (ts.isTypeReferenceNode(node) && scope.footprint?.(node)) {
+    if (node.typeArguments?.length) return scope.fail(node, "`Footprint` takes no type argument");
+    return { footprint: { value: "any", spine: "any" }, onThrow: false, fresh: false };
+  }
+  const shape = "a frame is written in place as a type literal `{ values?: c; fields?: c; spines?: c; views?: c; else?: c; onThrow?: true; \"L\"?: c }` or `Footprint`, each `c` one of \"keep\", \"init\", \"scalar\", \"extend\", \"grow\", \"any\"";
   const parsed = parseEffectLiteral(scope, written, true, shape);
   if (parsed.firstLocation !== null || parsed.hasModState || parsed.hasFields || (parsed.hasElse && parsed.raw.else !== "keep")) {
     if (parsed.firstLocation !== null && (!at || !ts.isFunctionDeclaration(at)))
@@ -1879,11 +1888,16 @@ function statementOf(scope: TermScope, written: TypeNode, at: Node | null): Stat
 
 /** Parse a syntactic `RawEffectSpec` for an `AtMost<P>` bound on a function declaration. */
 export function parseEffectSpec(scope: TermScope, written: TypeNode): RawEffectSpec {
-  const shape = "an effect specification is a type literal `{ values?: c; fields?: c; spines?: c; views?: c; else?: c; \"L\"?: c }`, each `c` one of \"keep\", \"init\", \"scalar\", \"extend\", \"grow\", \"any\"";
+  const node = unwrap(written);
+  if (ts.isTypeReferenceNode(node) && scope.footprint?.(node)) {
+    if (node.typeArguments?.length) return scope.fail(node, "`Footprint` takes no type argument");
+    return topRawEffectSpec;
+  }
+  const shape = "an effect specification is a type literal `{ values?: c; fields?: c; spines?: c; views?: c; else?: c; \"L\"?: c }` or `Footprint`, each `c` one of \"keep\", \"init\", \"scalar\", \"extend\", \"grow\", \"any\"";
   return parseEffectLiteral(scope, written, false, shape).raw;
 }
 
-/** Parse one explicit effect argument at a call site: `E`, `Join<A, B>`, or `{ ... }`.
+/** Parse one explicit effect argument at a call site: `E`, `Footprint`, `Join<A, B>`, or `{ ... }`.
  * Emits raw syntactic `Join` trees and effect literals; Lean normalizes `Join`
  * and resolves root bindings against CFG slots and `TypeGraph`. */
 export function parseEffectArg(scope: TermScope, written: TypeNode): EffectArgAst {
@@ -1896,11 +1910,15 @@ export function parseEffectArg(scope: TermScope, written: TypeNode): EffectArgAs
         return scope.fail(node, "`Join<E, P>` takes two effect arguments");
       return { join: { left: parseEffectArg(scope, first), right: parseEffectArg(scope, second) } };
     }
+    if (scope.footprint?.(node)) {
+      if (node.typeArguments?.length) return scope.fail(node, "`Footprint` takes no type argument");
+      return { closed: topRawEffectSpec };
+    }
     if (ts.isIdentifier(node.typeName) && !node.typeArguments?.length && scope.isEffectParam?.(node.typeName.text))
       return { var: node.typeName.text };
-    return scope.fail(node, "an effect argument must be a closed effect literal, an enclosing effect variable `E`, or `Join<E, P>`");
+    return scope.fail(node, "an effect argument must be a closed effect literal, `Footprint`, an enclosing effect variable `E`, or `Join<E, P>`");
   }
-  const shape = "an effect argument is a type literal `{ values?: c; fields?: c; spines?: c; views?: c; else?: c; \"L\"?: c }`, an effect variable `E`, or `Join<E, P>`";
+  const shape = "an effect argument is a type literal `{ values?: c; fields?: c; spines?: c; views?: c; else?: c; \"L\"?: c }`, `Footprint`, an effect variable `E`, or `Join<E, P>`";
   return { closed: parseEffectLiteral(scope, node, false, shape).raw };
 }
 

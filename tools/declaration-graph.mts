@@ -1113,7 +1113,10 @@ function graphAtMostConstraint(g: GraphState, tp: ts.TypeParameterDeclaration): 
   let c = tp.constraint;
   while (c && ts.isParenthesizedTypeNode(c)) c = c.type;
   if (!c || !ts.isTypeReferenceNode(c) || !ts.isIdentifier(c.typeName)) return null;
-  return graphVerifierAlias(g, c.typeName) === "AtMost" ? c : null;
+  const alias = graphVerifierAlias(g, c.typeName);
+  if (alias === "AtMost") return c;
+  if (alias === "Footprint" && !c.typeArguments?.length) return c;
+  return null;
 }
 
 /** Syntactically scan a function parameter's `TypeNode` for an effect variable

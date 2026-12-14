@@ -261,10 +261,13 @@ confinement classification. [Stated effects](SOURCE-ELABORATION.md#stated-effect
 
 ### `Footprint`
 
-Declared in `tools/resolvable.d.ts`. Type-level constraint for effect
-parameters of callback type aliases
-(`type Visitor<E extends Footprint> = (i: number) => Effects<E, void>`).
-An effect parameter may not appear in value type positions.
+Declared in `tools/resolvable.d.ts`. Type-level constraint for unbounded effect
+parameters on callback type aliases
+(`type Visitor<E extends Footprint> = (i: number) => Effects<E, void>`) and on
+function declarations
+(`function each<E extends Footprint>(n: number, visit: Visitor<E>)`, equivalent
+to `E extends AtMost<{ else: "any" }>`). An effect parameter may not appear in
+value type positions.
 
 ### `AtMost<P>`
 
