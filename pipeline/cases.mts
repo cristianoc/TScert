@@ -5545,4 +5545,6 @@ export const cases: Case[] = [
     /source effect refusal at \[\d+,\d+\): the polymorphic effect for 'useBadHof' is not established: .*scoped callback escape or edge mismatch/), project: "pipeline/imports-project" },
   { ...negative("invalid-callback-pre-value-import-forward", "forwarding `cb` to an imported unverified `@callbackRequires` HOF (`badHof`) is refused",
     /source effect refusal at \[\d+,\d+\): the polymorphic effect for 'forwardBadHof' is not established/), project: "pipeline/imports-project" },
+  positive("optional-chain-narrowed-retest", "re-testing a binding already narrowed by an earlier tag dispatch (`next?.k === \"name\"` then `next?.k === \"op\"`) dispatches on the narrowed slot instead of widening to the un-narrowed expression claim"),
+  positive("coalesce-branching-sibling", "a branching `??` operand followed by another branching sibling in an object literal (`{ name: s.name?.text ?? \"\", pos: s.name ? 1 : 0 }`) joins at its narrowed non-nullish claim"),
 ];
