@@ -150,7 +150,7 @@ state resume afterwards. -/
       emitAt pos .nul (.effect first) frameInputs [Labels.nul] "closure-entry" (scope := frameScope)
     | _, none => pure first
   let graph ← graphResult
-  let comp := if multiSig then { compaction with fuseReturns := false } else compaction
+  let comp := if multiSig then { compaction with skipEntry := false, fuseReturns := false } else compaction
   let (program, claims, source, start, plans) := compactLowered graph.program graph.claims graph.source entry.label graph.graphPlans comp
   recordNodePlans plans
   return (program, start, claims, source)

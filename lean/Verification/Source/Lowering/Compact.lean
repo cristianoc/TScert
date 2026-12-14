@@ -26,6 +26,8 @@ structure Compaction where
   copies : Bool := true
   /-- A `nul` whose value is discarded. -/
   discards : Bool := true
+  /-- Skipping an unannotated `.nul` entry stub whose target has the same context. -/
+  skipEntry : Bool := true
   /-- Fusing `e [bind → r]` into `e [return]` when `r` is a same-type `#0 [return]` stub. -/
   fuseReturns : Bool := true
 
@@ -181,7 +183,7 @@ def compactGraph (c : Compaction) (program : List Node) (claims : List (PointCla
   let hasMeta : Std.HashSet Nat :=
     (keptCuts ++ assertions.map (·.1) ++ candidates.map (·.1)).foldl (·.insert ·) {}
   let entrySkip : Option Nat := Id.run do
-    if !c.discards || hasMeta.contains entry || inDeg.getD entry 0 != 0 then return none
+    if !c.discards || !c.skipEntry || hasMeta.contains entry || inDeg.getD entry 0 != 0 then return none
     let some n := P[entry]? | return none
     let some cl := C[entry]? | return none
     if n.handler.isSome then return none
@@ -844,7 +846,7 @@ def pruneDeadSlots (program : List Node) (claims : List (PointClaim Tree)) (sour
     { source with sourceMap := newSM.toList, polyCallArgs := remappedPolyCallArgs }, remappedPlans)
 
 /-- The nodes the lowering leaves out (each kind its own step of the work). -/
-def compaction : Compaction := ⟨true, true, true, true⟩
+def compaction : Compaction := {}
 
 /-- A lowered graph with its source account, without the nodes that do
 nothing and without dead synthetic expression temporaries, its entry's new
