@@ -1711,9 +1711,10 @@ the one the graph checker computes for the dispatch. -/
       -- slot, at the slot's type, so it reads it as narrowly as the slot
       -- states, as `xs ?? f()` does where an earlier `xs ?? f()` on the same
       -- path narrowed `xs`.
-      if !isTagTest then
-        if let some (i, truth) := knownAnswer G scope' Δ rawExpanded tag answer then
-          let body := if truth then yes else no
+      if let some (i, truth) := knownAnswer G scope' Δ rawExpanded tag answer then
+        let body := if truth then yes else no
+        let deadBody := if truth then no else yes
+        if !isTagTest || !isOutcome deadBody then
           if let (some destination, .atom _ (.outcome _ outcome)) := (exit, body) then
             let selected ← destination scope' Δ outcome
             return ← emitAt source (.var 0) (.effect selected) Δ A "expression-dispatch" (scope := scope')

@@ -169,7 +169,7 @@ unchecked_reports() {
   sites=$(grep -c '^tests/unchecked-project/.*  \[' <<<"$list")
   total=$(tail -n 1 <<<"$list" | grep -oE '^[0-9]+ `[^`]*`(, [0-9]+ `[^`]*`)*' | grep -oE '[0-9]+ `' | tr -d ' `' | paste -sd+ - | bc)
   [ "$sites" -gt 0 ] && [ "$sites" -eq "$total" ] || { echo "$list"; echo "--list printed $sites sites; its summary counts ${total:-none}"; return 1; }
-  contracts="$(node dev/unchecked.mts --project tests/unchecked-project --contracts 2>&1)" || { echo "$contracts"; return 1; }
+  contracts="$(node dev/unchecked.mts --project tests/unchecked-project --contracts)" || { echo "$contracts"; return 1; }
   grep -q 'TScertParsedJson: parse(text: string' <<<"$contracts" || { echo "$contracts"; echo "--contracts omits JSON.parse's library-spec entry"; return 1; }
   if grep -v '  ([^()]*\.d\.ts)$' <<<"$contracts"; then echo "--contracts printed a line naming no declaration file"; return 1; fi
   echo "--list: $sites sites, as its summary counts; --contracts: $(wc -l <<<"$contracts" | tr -d ' ') contract inputs"

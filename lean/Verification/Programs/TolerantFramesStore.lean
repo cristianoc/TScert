@@ -177,16 +177,56 @@ theorem foldl_addBound_wf {c : Option Nat} {neg : Bool} :
   | [], _, w => w
   | _ :: Fs, _, w => foldl_addBound_wf Fs _ (addBound_wf w _)
 
+/-- **Re-lowering facts on a cell (`Store.relowerCell`) keeps the store well-formed.** -/
+theorem relowerCell_wf {s : Store} (w : StoreWF s) (cell : Nat) : StoreWF (s.relowerCell cell) := by
+  unfold Store.relowerCell
+  generalize s.about cell = bs
+  suffices ∀ (acc : Store), StoreWF acc → StoreWF (bs.foldl (fun acc b =>
+      match b with
+      | .index ⟨.linear _, _, _⟩ | .cell _ =>
+        if s.live.contains b then
+          let b' := (s.lowerAtom b).canon
+          if b' == b then acc else acc.addBound b'
+        else acc
+      | _ => acc) acc) from this s w
+  induction bs with
+  | nil => intro acc h; exact h
+  | cons b bs ih =>
+    intro acc h
+    refine ih _ ?_
+    dsimp only
+    split
+    · split
+      · split
+        · exact h
+        · exact addBound_wf h _
+      · exact h
+    · split
+      · split
+        · exact h
+        · exact addBound_wf h _
+      · exact h
+    · exact h
+
 /-- **A fact added (`Store.add`) keeps the store well-formed.** -/
 theorem add_wf {s : Store} (w : StoreWF s) (a : Atom) : StoreWF (s.add a) := by
   unfold Store.add
   dsimp only
   split
   · exact w
-  · refine addBound_wf ?_ _
+  · have hw : StoreWF ((match (s.lowerAtom a).canon with
+      | .index ⟨f@(.length _ _), c, neg⟩ => (HeapKnowledge.atomLinear f).foldl (fun (s : Store) F =>
+          s.addBound (.index ⟨.linear F, c, neg⟩)) s
+      | _ => s).addBound (s.lowerAtom a).canon) := by
+      refine addBound_wf ?_ _
+      split
+      · exact foldl_addBound_wf _ _ w
+      · exact w
     split
-    · exact foldl_addBound_wf _ _ w
-    · exact w
+    · split
+      · exact relowerCell_wf hw _
+      · exact hw
+    · exact hw
 
 /-- **A dropped name's value facts restated as cells keep the store
 well-formed**: only additions. -/

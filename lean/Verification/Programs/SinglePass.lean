@@ -297,9 +297,22 @@ def Store.lowerAtom (s : Store) : Atom → Atom
     | none => .cell F
   | a => a
 
+/-- Re-lower any existing live linear or cell facts in `s` mentioning `cell`
+through `s`'s read links, after a read link from `cell` has been added. -/
+def Store.relowerCell (s : Store) (cell : Nat) : Store :=
+  (s.about cell).foldl (fun acc b =>
+    match b with
+    | .index ⟨.linear _, _, _⟩ | .cell _ =>
+      if s.live.contains b then
+        let b' := (s.lowerAtom b).canon
+        if b' == b then acc else acc.addBound b'
+      else acc
+    | _ => acc) s
+
 /-- A fact added (`addBound`) in the store's form of its terms
 (`Store.lowerAtom`); a length atom also as the linear facts it means
-(`HeapKnowledge.atomLinear`), the form the call layers keep or drop. -/
+(`HeapKnowledge.atomLinear`), the form the call layers keep or drop; a new
+read link also re-lowers existing linear and cell facts on its cell. -/
 def Store.add (s : Store) (a : Atom) : Store :=
   let a := (s.lowerAtom a).canon
   if s.live.contains a then s else
@@ -307,7 +320,10 @@ def Store.add (s : Store) (a : Atom) : Store :=
     | .index ⟨f@(.length _ _), c, neg⟩ => (HeapKnowledge.atomLinear f).foldl (fun (s : Store) F =>
         s.addBound (.index ⟨.linear F, c, neg⟩)) s
     | _ => s
-  s.addBound a
+  let s := s.addBound a
+  match a with
+  | .link g => if !g.alias && !g.optional then s.relowerCell g.cell else s
+  | _ => s
 
 def Store.size (s : Store) : Nat := s.live.size
 
@@ -2719,9 +2735,11 @@ the value of a differing read link `o.f ↦ v` (with `o` live) restated over
 def mergeEntailedCandidates (live : Std.HashSet Nat) (diffs : List (List Atom)) (views : List State) :
     List Atom :=
   (diffs.zip views).flatMap fun (d, qs) =>
-    let direct := d.filter fun
-      | .index ⟨.linear _, none, _⟩ => true
-      | _ => false
+    let direct := d.filterMap fun
+      | a@(.index ⟨.linear _, none, _⟩) => some a
+      | .index ⟨.bound x i strict, none, false⟩ =>
+        some (.index ⟨.linear (.le [(.value i, 1), (.length x, -1)] (if strict then -1 else 0)), none, false⟩)
+      | _ => none
     let readLinks := d.filterMap fun
       | .link g =>
         if !g.alias && live.contains g.cell then
@@ -3917,32 +3935,61 @@ def headReads (req : Option Knowledge) (implies : List (PromiseCalls.Implication
   ((req.map fun g => (atomsOf g).flatMap Atom.names).getD []) ++ implies.flatMap (fun y => [y.test, y.target]) ++
     args ++ inputs.map (·.1) ++ fresh
 
+/-- The context slot named by a footprint region, if any. -/
+def regionSlot? : Footprints.Region → Option Nat
+  | .field x _ | .fields x | .cells x | .path x _ _ | .pathFields x _ | .pathCells x _
+  | .spine x _ | .elemSpines x _ | .viewBuffer x _ => some x
+  | .cls _ | .allFields | .all => none
+
+/-- The context slots named explicitly by a node's frame specifications (`framed`):
+keeping them live at that node under `allowPoly` ensures post-walk polymorphic
+callback checks see facts over the framed roots even when the node's term
+itself does not mention them. -/
+def frameSpecSlots : Confinement.FrameSpec → List Nat
+  | .footprint S => S.filterMap fun (r, _) => regionSlot? r
+  | .outside _ _ => []
+  | .modSpec sp _ _ _ _ _ _ _ keptReaches =>
+      let regSlot : CallEffects.EffectRegion → Option Nat
+        | .base r => regionSlot? r
+        | .reach x _ => some x
+        | .modState | .fields => none
+      sp.entries.filterMap (fun e => regSlot e.1) ++ keptReaches.map (·.1)
+
 /-- **The slots each node reads or a later node reads** (liveness over the
 walk's graph), at each label below `nodes.size` the start reaches, at the
 slots of its claim's context: `none` where every slot counts as read.
-A node reads the slots its term mentions (`mentioned`) and those its
-written assertion `stated` states facts of (checked on the edges into it);
-every slot at a node with a handler (its edge carries the entry's facts),
-at a construction (a view's length may follow from facts its operands do
-not reach), at a node whose term lists no reads, and everywhere under
-spine regions (the regional check reads the entry's facts). Every node
-reads the inputs' entry values `startNames`, whatever slot holds them: a
-return checks the postcondition and the promise over them. Across each
-exit a node reads the source slot the mapping reads for each slot its
-target reads (into a loop head, `headReads`), each slot whose type the
-edge changes (`differing`, checked over the source's facts), and the
-result an edge observes; a pushed exit's slot `i + 1` is the entry's slot
-`i`. The graph without the edges into loop heads is acyclic: one pass in
-reverse topological order (`topoOrder`) computes it. -/
+A node reads the slots its term mentions (`mentioned`), those its written
+assertion `stated` states facts of (checked on the edges into it), and those
+its frame specifications (`framed`) name directly; every slot at a node with a
+handler (its edge carries the entry's facts), at a construction (a view's
+length may follow from facts its operands do not reach), at a node whose term
+lists no reads, and everywhere under spine regions (the regional check reads
+the entry's facts). Every node reads the inputs' entry values `startNames`,
+whatever slot holds them: a return checks the postcondition and the promise
+over them. Across each exit a node reads the source slot the mapping reads for
+each slot its target reads (into a loop head, `headReads`), each slot whose
+type the edge changes (`differing`, checked over the source's facts), and the
+result an edge observes; a pushed exit's slot `i + 1` is the entry's slot `i`.
+The graph without the edges into loop heads is acyclic: one pass in reverse
+topological order (`topoOrder`) computes it. -/
 def liveSlots (nodes : Array Node) (claimed : Array (PointClaim ι)) (reached isHead : Array Bool)
     (indeg : Array Nat) (stated «given» : Array (Option Knowledge))
     (givenImplies : Array (List (PromiseCalls.Implication ι))) (givenArgs : Array (List Nat))
     (givenInputs : Array (List (Nat × Nat))) (givenFresh : Array (List Nat)) (regional : Bool)
-    (startNames : List Nat) : Array LiveSlots := Id.run do
+    (startNames : List Nat) (framed : List (Nat × List Confinement.FrameSpec) := [])
+    (allowPoly : Bool := false) : Array LiveSlots := Id.run do
   let n := nodes.size
   let all : Array LiveSlots := Array.replicate n {}
   if regional then return all
   let some order := topoOrder nodes reached isHead indeg | return all
+  let framedByNode : Array (List Nat) := Id.run do
+    let mut arr : Array (List Nat) := Array.replicate n []
+    if allowPoly then
+      for (l, specs) in framed do
+        if l < n then
+          let ss := specs.flatMap frameSpecSlots
+          if !ss.isEmpty then arr := arr.set! l (arr[l]! ++ ss)
+    return arr
   let mut live : Array (Option (Std.HashSet Nat)) := Array.replicate n none
   for l in order.reverse do
     let node := nodes[l]!
@@ -3951,7 +3998,7 @@ def liveSlots (nodes : Array Node) (claimed : Array (PointClaim ι)) (reached is
     let reads? : Option (List Nat) :=
       if node.handler.isSome || construction then none
       else (mentioned 0 node.expression).map fun ms =>
-        ms ++ ((stated[l]!).map fun g => (atomsOf g).flatMap Atom.names).getD []
+        ms ++ ((stated[l]!).map fun g => (atomsOf g).flatMap Atom.names).getD [] ++ framedByNode[l]!
     let some reads := reads? | continue
     let mut acc : Option (Std.HashSet Nat) := some (reads.foldl (·.insert ·) {})
     for ex in Exit.ofNode node do
@@ -4123,8 +4170,8 @@ def setup (G : NormalGraph ι) (images : InstanceImageCheck G) (pool : List (Ty 
     .ok (setupEnv G images pool fuel suggestions index codes aliases passChecker undefTy nodes claimed start goal
         ensures reference debugNode bound givenImplies givenArgs givenInputs observe tracing observeEntry regional
         isHead reached startEntered stated given merging deadArr startNames argName grading framed
-        (liveSlots nodes claimed reached isHead indeg stated given givenImplies givenArgs givenInputs givenFresh regional.isSome
-          startNames) givenFresh allowPoly,
+        (liveSlots nodes claimed reached isHead indeg stated given givenImplies givenArgs givenInputs givenFresh
+          regional.isSome startNames framed allowPoly) givenFresh allowPoly,
       setupState n answers counts trace indeg queue startWidth)
 
 /-- A node's output facts as an edge reads them: the step's output `out`
