@@ -245,13 +245,20 @@ held in a slot. -/
     let A ← executionPlanType fc scope Γ evaluate
     let scope := { source := ⟨binding.name, some binding.source⟩, fixed := some A : ScopeBinding Tree } :: scope
     withExecutionType binding.name A (executionPlanType fc scope (A::Γ) next)
-  | .choose _ _ _ binding evaluate yes no =>
-    let A ← executionPlanType fc scope Γ evaluate
-    let scope := { source := ⟨binding.name, some binding.source⟩, fixed := some A : ScopeBinding Tree } :: scope
-    withExecutionType binding.name A do
-      let Y ← executionPlanType fc scope (A::Γ) yes
-      let N ← executionPlanType fc scope (A::Γ) no
-      pure (Y ++ N).eraseDups
+  | .choose _ _ test binding evaluate yes no =>
+    let A ← byClause (← executionPlanType fc scope Γ evaluate)
+    let (tag, answer) := match test with
+      | .truthy => (Tag.truthy, true)
+      | .nullish => (.isNullish, true)
+      | .defined => (.isUndef, false)
+      | .tag tg eq => (tg, eq)
+    let AY ← observedSlice A tag answer
+    let AN ← observedSlice A tag (!answer)
+    let scopeY := { source := ⟨binding.name, some binding.source⟩, fixed := some AY : ScopeBinding Tree } :: scope
+    let scopeN := { source := ⟨binding.name, some binding.source⟩, fixed := some AN : ScopeBinding Tree } :: scope
+    let Y ← if AY.isEmpty then pure [] else withExecutionType binding.name AY (executionPlanType fc scopeY (AY::Γ) yes)
+    let N ← if AN.isEmpty then pure [] else withExecutionType binding.name AN (executionPlanType fc scopeN (AN::Γ) no)
+    pure (Y ++ N).eraseDups
 
 /-- A key-adding write on an owned object, as its copy: the slot and storage
 of each binding holding the object, the saved receiver's and right side's slots, the one-key allocation in the
@@ -1725,12 +1732,21 @@ the one the graph checker computes for the dispatch. -/
       let yes ← arm true Y yes
       let no ← arm false N no
       if isTagTest then
+        let T ← table
+        let (testSlot, testTy) ← match alias1 <|> alias2 <|> longer with
+          | some j =>
+            match Δ[j]? with
+            | some C =>
+              if within T C A then do pure (j, ← byClause C)
+              else pure (0, A)
+            | none => pure (0, A)
+          | none => pure (0, A)
         let adapt := fun (target : Target) =>
           ⟨target.label, some ((target.mapping.getD (List.range Δ.length)).map
             (fun i => if i == 0 || alias1 == some i || alias2 == some i || longer == some i then 0 else i+1))⟩
         let continuation := if answer then Continuation.tagBind tag (adapt yes) (adapt no)
           else .tagBind tag (adapt no) (adapt yes)
-        return ← emitAt source (.var 0) continuation Δ A "tag-dispatch" (scope := scope')
+        return ← emitAt source (.var testSlot) continuation Δ testTy "tag-dispatch" (scope := scope')
       if correlated then
         -- When `evaluate` already computed the tested value or Boolean into
         -- `scope'`/`Δ`, dispatch directly on that slot instead of re-evaluating
