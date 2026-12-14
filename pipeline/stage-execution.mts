@@ -130,7 +130,7 @@ export function directoryIdentity(directories: readonly string[], excluded: read
     const extension = installed ? ".mjs" : ".mts";
     const skip = new Set(excluded.map((path) => installed ? path.replace(/\.mts$/, ".mjs") : path));
     const files = directories.flatMap((d) => readdirSync(join(root, d), { withFileTypes: true })
-      .filter((e) => e.name.endsWith(extension) || (d === "tools/contracts" && e.name.endsWith(".d.ts"))).map((e) => {
+      .filter((e) => e.name.endsWith(extension) || (d === "tools/contracts" && (e.name.endsWith(".d.ts") || e.name.endsWith(".audit.json")))).map((e) => {
         const path = `${d}/${e.name}`;
         if (!e.isFile()) throw Error(`${path} is no file`);
         return path;

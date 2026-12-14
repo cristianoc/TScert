@@ -60,7 +60,7 @@ const repository = resolve(moduleLocation(import.meta.dirname), "..");
  * and outside a nested `node_modules`, each its path from the package root.
  * A declaration of an arbitrary extension (`.d.<ext>.ts`) is refused: no
  * reading rule covers its module. */
-function declarationInventory(root: string): string[] {
+export function declarationInventory(root: string): string[] {
   const real = realPath(root);
   const files: string[] = [];
   const walk = (directory: string): void => {

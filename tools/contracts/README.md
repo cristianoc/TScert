@@ -28,8 +28,8 @@ Every `.d.ts` file here is:
     browser-only exemption).
   - [`tests/compiler-api.mts`](../../tests/compiler-api.mts) and
     [`tests/compiler-api-guards.mts`](../../tests/compiler-api-guards.mts)
-    check the compiler-API host-family contract (`typescript.d.ts`) and its
-    generated guard table (`typescript-guards.d.ts`, `node dev/guard-table.mts --check`)
+    check the compiler-API host-family overlay (`typescript.d.ts`) and its
+    generated audit lockfile (`typescript.audit.json`, `node dev/host-audit.mts lock --check`)
     against the installed `typescript` package under Node.
   - [`tests/contract-rows.mts`](../../tests/contract-rows.mts) keeps
     [`verify-source.mts --contracts`](../../pipeline/verify-source.mts) and the
@@ -39,7 +39,7 @@ Every `.d.ts` file here is:
 
 | File | Contents | Count | Consumed by |
 | --- | --- | --- | --- |
-| [`helpers.d.ts`](helpers.d.ts) | Internal foreign-contract type wrappers (`Sparse`, `FreshRegion`, `FreshObject`, `FreshBuffer`, `NonHost`, `NonHostObject`, `Callable`, `NativeIterator`, `NativeSetView`, `NativeMapView`, `Guards`, `Asserts`, `Self`) kept separate from user-facing [`tools/resolvable.d.ts`](../resolvable.d.ts). | — | All contract `.d.ts` files |
+| [`helpers.d.ts`](helpers.d.ts) | Internal foreign-contract type wrappers (`Sparse`, `FreshRegion`, `FreshObject`, `FreshBuffer`, `NonHost`, `NonHostObject`, `Callable`, `NativeIterator`, `NativeSetView`, `NativeMapView`, `Guards`, `Asserts`, `Self`, `HostRequests`, `HostTables`, `Callbacks`) kept separate from user-facing [`tools/resolvable.d.ts`](../resolvable.d.ts). | — | All contract `.d.ts` files |
 | [`types.d.ts`](types.d.ts) | Stated standard-library, Node, Intl, and DOM host types (`Uint8Array`, `Uint16Array`, `Int32Array`, `Float64Array`, `Buffer`, `ArrayBuffer`, `PrivateArrayBuffer`, `DataView`, `PrivateDataView`, `BigIntStats`, `Dirent`, `TextDecoder`, `URL`, `Hash`, `Intl.Segmenter`/`Segments`/`SegmentData`/`DateTimeFormat`, `TextMetrics`, `CanvasRenderingContext2D`, `OffscreenCanvas`, `Element`, `InlineStyle`, `HTMLElement`, `CSSStyleDeclaration`, `Document`, `Navigator`), 9 DOM/Canvas host getters & setters, and `@openRead` keys. | 23 types (29 definitions, 87 member trust rows, 9 host accessors) | [`tools/library-types.mts`](../library-types.mts), [`tools/intrinsics.mts`](../intrinsics.mts), [`tools/host-operations.mts`](../host-operations.mts) |
 | [`primitives.d.ts`](primitives.d.ts) | Primitive wrapper prototype contracts: `String` (27), `Number` (6), `BigInt` (3), `Boolean` (2). | 38 | [`tools/array-prototype.mts`](../array-prototype.mts) |
 | [`arrays.d.ts`](arrays.d.ts) | `Array.prototype` and `ReadonlyArray.prototype` contracts, `@nominal` `StringConvertible`, and the absent `[Symbol.toPrimitive]` prototype hook (`@absentHook`). | 29 + 1 hook | [`tools/array-prototype.mts`](../array-prototype.mts) |
@@ -48,8 +48,8 @@ Every `.d.ts` file here is:
 | [`node-globals.d.ts`](node-globals.d.ts) | `@types/node` global contracts (`process`, `Buffer`, `TextDecoder`, `URL`, `import.meta`, Node `console`, `clearTimeout`, `setTimeout`, `structuredClone`) and `@openRead` keys. | 38 | [`tools/library-globals.mts`](../library-globals.mts), [`tools/host-operations.mts`](../host-operations.mts) |
 | [`node-modules.d.ts`](node-modules.d.ts) | Node built-in module contracts (`node:assert/strict`, `node:module`, `node:child_process`, `node:fs`, `node:crypto`, `node:path`, `node:os`, `node:util/types`, `node:url`). | 52 | [`tools/library-modules.mts`](../library-modules.mts) |
 | [`intrinsics.d.ts`](intrinsics.d.ts) | Static/fixed-signature verifier intrinsics (`%AsyncComplete%`, `%ForIn%`, `%Iterate:ForIn%`, `%HasProperty%`, `%ByteLength%`, `%ByteSubarray%`, `%ByteFill%`, `%ByteCopyWithin%`, `%ByteCopy%`, `%TypeOf:*%`, `%PromiseAll%`, `%PromiseReject%`, `%NewPromise%`, `%NewDateTimeFormat%`, `%NewSegmenter%`, `%NewPrivateBuffer%`, `%NewPrivateDataView%`, `%SymbolFor%`, `%SymbolKeyFor%`, `%OrdinaryHasInstance%`, `%InstanceOf:*%`, `%OwnKeys%`, `%PrototypeIs:Object%`, `%OwnString%`, `%AssertionFailure%`, `%ThrowUninitialized%`, `%ImportMeta:*%`, `%ArrayLength%`, `%ArrayFilled%`, `%URL:href%`, `%PathToFileURL:href%`). | 38 | [`tools/intrinsics.mts`](../intrinsics.mts) |
-| [`typescript.d.ts`](typescript.d.ts) | TypeScript compiler-API host-family contract (`typescript@7.0.2`): package pin, 8 `@hostEnum` declarations, 2 `@branded` strings, `@familyRoot`, 2 `@auditedShape` declarations, 10 `@corrections`, 2 `@omit` members, 11 `@footprint` node methods, 4 `@nodeListMembers`, 11 `@hostView` interfaces, 8 `@statedGuard` declarations, 5 `@auditedSyncOwner` methods, and `@openRead` / `@openReadReceiver` keys. | 1 host family | [`tools/compiler-api.mts`](../compiler-api.mts), [`tools/host-operations.mts`](../host-operations.mts) |
-| [`typescript-guards.d.ts`](typescript-guards.d.ts) | Generated, reviewed guard table for `typescript@7.0.2` (`node dev/guard-table.mts --write`, checked by `--check`): executable closure SHA-256 digests and import/export edges, 27 `@guardHelper` declarations, 337 `@guard` declarations, and 3 `@excluded` entries. | 337 guards, 27 helpers, 26 closure files | [`tools/compiler-api.mts`](../compiler-api.mts) |
+| [`typescript.d.ts`](typescript.d.ts) | Human-authored host-family overlay for `typescript@7.0.2`, strictly typechecked against `typescript/unstable/{ast,sync}`: 8 `@hostEnum`s, 2 `@branded` strings, `@familyRoot`, 2 `@auditedShape`s, 10 `@corrections`, 2 `@omit`s, 11 node method footprints (`Effects<Callbacks | { onThrow: true }, …>`), 4 `@nodeListMembers`, 11 `Pick<…>` `@hostView`s, 8 `@statedGuard`s, 5 `@auditedSync` names, and `@openRead` / `@openReadReceiver` keys. | 1 host family overlay | [`tools/compiler-api.mts`](../compiler-api.mts), [`tools/host-operations.mts`](../host-operations.mts) |
+| [`typescript.audit.json`](typescript.audit.json) | Machine-generated audit lockfile for `typescript@7.0.2` (`node dev/host-audit.mts lock --write`, checked by `--check`, summarized by `audit`): declaration inventory digest, executable guard-closure SHA-256s and import edges, 27 helpers, 337 guards, 3 excluded guards, and exact upstream `.d.ts` / JS snapshots for every item in `typescript.d.ts`. | 337 guards, 27 helpers, 26 closure files | [`tools/compiler-api.mts`](../compiler-api.mts) |
 | [`tsconfig.json`](tsconfig.json) | Isolated strict TypeScript configuration checking every `*.d.ts` file here against [`../resolvable.d.ts`](../resolvable.d.ts) without merging ambient `declare module "node:*"` declarations into `@types/node`. | — | [`test-all.sh`](../../test-all.sh) |
 
 ## Built-In Exceptions
@@ -111,13 +111,26 @@ here with its exact location and reason:
 
 ## Authoring and Auditing
 
+For any external host library (including `typescript` itself), use
+[`dev/host-audit.mts`](../../dev/host-audit.mts) to scaffold a starter manual
+overlay `.d.ts`, generate/check its `.audit.json` lockfile against the live
+installed package, and print an audit summary:
+
+```sh
+# 1. Start a manual overlay for any installed npm package
+node dev/host-audit.mts scaffold <pkg> --from <dir> --entry <subpath> --root <Node> --tag <field>:<number|string>:<Enum> --out <overlay.d.ts>
+# 2. Edit the manual overlay (Pick<...> views, @omit, @corrections, footprints), then lock & audit
+node dev/host-audit.mts lock <overlay.d.ts> --write
+node dev/host-audit.mts audit <overlay.d.ts>
+```
+
 See [`docs/SOURCE-CONTRACTS.md`](../../docs/SOURCE-CONTRACTS.md#declarative-foreign-contracts)
 for the complete specification of contract syntax, JSDoc tags, and review
 obligations. After editing any file here, run:
 
 ```sh
 (cd tools && npx tsc -p tsconfig.json && npx tsc -p contracts/tsconfig.json)
-node dev/guard-table.mts --check
+node dev/host-audit.mts lock --check
 node tests/compiler-api.mts
 node tests/compiler-api-guards.mts
 node tests/builtin-trust.mts

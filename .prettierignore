@@ -9,4 +9,6 @@
 
 # lake regenerates this on every build; leave its formatting alone
 lean/lake-manifest.json
+# dev/host-audit.mts regenerates audit lockfiles with JSON.stringify; leave their formatting alone
+tools/contracts/*.audit.json
 

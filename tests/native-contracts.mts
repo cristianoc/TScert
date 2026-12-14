@@ -9,6 +9,8 @@
 // `notInNode` exemption. Adding a new bound contract without a Node test
 // fails this suite automatically.
 import assert from "node:assert/strict";
+import { cpSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
 import { arraySpec, interfaceSpec, primitiveSpec } from "../tools/array-prototype.mts";
 import { globalsSpec } from "../tools/library-globals.mts";
 import { modulesSpec } from "../tools/library-modules.mts";
@@ -17,8 +19,13 @@ import {
   byteSubarrayName, elementAtName, intrinsicTrust, intrinsics,
 } from "../tools/intrinsics.mts";
 import {
-  parseForeignContracts, parseGuardTableContract, parseHostFamilyContract, parseOpenReadKeys,
+  combineHostFamily, parseForeignContracts, parseHostFamilyAudit, parseHostFamilyOverlay,
+  parseOpenReadKeys,
 } from "../tools/foreign-contracts.mts";
+import {
+  diffHostAudit, formatHostAudit, generateHostAudit, scaffoldOverlay, summarizeHostAudit,
+} from "../dev/host-audit.mts";
+import { runDirectory } from "../pipeline/run-directory.mts";
 import { nativeBounds } from "../tools/named-record.mts";
 import { signatureEffects } from "../tools/builtin-trust.mts";
 import type { CallEffect, GuardTag, IndexFact, TypeTerm } from "../tools/declaration-types.mts";
@@ -674,51 +681,12 @@ for (const name of Object.keys(notInNode)) {
   assert.deepEqual([...openKeys.audited].sort(), ["alpha", "beta", "delta"]);
   assert.deepEqual([...openKeys.receiver].sort(), ["gamma"]);
 
-  // Generic host-family and guard-table `.d.ts` contract parsing (non-TypeScript library).
-  const acmeGuards = parseGuardTableContract(`
-    /**
-     * @guardTable ./ast
-     * @conditions node, default
-     * @entryModule dist/index.js
-     * @closureFile dist/index.js deadbeef
-     * @closureEdge dist/index.js Kind -> dist/kind.js Kind import
-     * @excluded isComplex: body outside contract
-     */
-    export {};
-
-    declare namespace GuardHelpers {
-      /**
-       * @guardHelper dist/index.js#isIdentKind
-       * @impl
-       * function isIdentKind(k) { return k === Kind.Ident; }
-       */
-      function isIdentKind(value: unknown): boolean;
-    }
-
-    /**
-     * @guard node
-     * @domain AstNode
-     * @tags Ident
-     * @onUndefined throws
-     * @module dist/index.js
-     * @helpers dist/index.js#isIdentKind
-     * @edge dist/index.js Kind -> dist/kind.js Kind
-     * @impl
-     * export function isIdent(n) { return isIdentKind(n.kind); }
-     */
-    export declare function isIdent(value: unknown): boolean;
-  `, "acme-guards.d.ts");
-  assert.equal(acmeGuards.entryPoint, "./ast");
-  assert.equal(acmeGuards.closure.files["dist/index.js"], "deadbeef");
-  assert.equal(acmeGuards.helpers.length, 1);
-  assert.equal(acmeGuards.guards.length, 1);
-  assert.equal(acmeGuards.guards[0]?.name, "isIdent");
-  assert.deepEqual(acmeGuards.excluded, [["isComplex", "body outside contract"]]);
-
-  const acmeFamily = parseHostFamilyContract(`
+  // Generic host-family overlay (.d.ts) + audit lockfile (.audit.json) parsing
+  // and strict fail-closed combination (non-TypeScript library).
+  const acmeOverlay = parseHostFamilyOverlay(`
     /**
      * @hostPackage acme@1.0.0
-     * @installation tools cafebabe
+     * @installation tools
      * @marker AcmeNode
      * @tag kind:string:Kind
      * @tableRules literal, base(AstNode)
@@ -730,33 +698,139 @@ for (const name of Object.keys(notInNode)) {
     export {};
 
     /** @hostEnum kind */
-    declare enum Kind {}
+    type _Kind = lib.Kind;
 
-    /**
-     * @familyRoot inheritance
-     * @reviewed export interface AstNode {
-     */
+    /** @familyRoot inheritance */
     interface AstNode {
-      /**
-       * @omit allocates
-       * @reviewed readonly meta?: unknown;
-       */
+      /** @omit allocates */
       readonly meta?: unknown;
     }
-  `, "acme.d.ts", acmeGuards);
+
+    /** @hostView Program */
+    type ProgramView = Pick<lib.Program, "files"> & HostRequests<Pick<lib.Program, "close">>;
+  `, "acme.d.ts");
+  assert.deepEqual(acmeOverlay.hostPackage, { name: "acme", version: "1.0.0" });
+  assert.equal(acmeOverlay.hostEnums[0]?.name, "Kind");
+  assert.equal(acmeOverlay.omitted.length, 1);
+  assert.equal(acmeOverlay.hostViews[0]?.members.length, 2);
+  assert.equal(acmeOverlay.hostViews[0]?.members[1]?.request, true);
+
+  const acmeAudit = parseHostFamilyAudit(JSON.stringify({
+    package: { name: "acme", version: "1.0.0" },
+    installation: { from: "tools", digest: "cafebabe" },
+    guards: {
+      entryPoint: "./ast",
+      conditions: ["node", "default"],
+      entryModule: "dist/index.js",
+      closure: { files: { "dist/index.js": "deadbeef" }, edges: [["dist/index.js", "Kind", "dist/kind.js", "Kind", [], "import"]] },
+      helpers: [["dist/index.js#isIdentKind", "function isIdentKind(k) { return k === Kind.Ident; }"]],
+      guards: [{
+        name: "isIdent", kind: "node", domain: "AstNode", tags: ["Ident"],
+        onUndefined: "throws", module: "dist/index.js", helpers: ["dist/index.js#isIdentKind"],
+        edges: [["dist/index.js", "Kind", "dist/kind.js", "Kind"]],
+        text: "export function isIdent(n) { return isIdentKind(n.kind); }",
+      }],
+      excluded: [["isComplex", "body outside contract"]],
+    },
+    reviewed: {
+      familyRoot: "export interface AstNode {",
+      branded: {},
+      omitted: { "AstNode.meta": "readonly meta?: unknown;" },
+      nodeMethods: {},
+      stableExcluded: {},
+      auditedShapes: {},
+      corrections: {},
+      nodeListMembers: {},
+      hostViews: { "Program.files": "readonly files: readonly string[];", "Program.close": "close(): void;" },
+      statedGuards: {},
+      auditedSyncMethods: {},
+    },
+  }), "acme.audit.json");
+  const acmeFamily = combineHostFamily(acmeOverlay, acmeAudit, "acme.d.ts");
   assert.deepEqual(acmeFamily.hostPackage, { name: "acme", version: "1.0.0" });
-  assert.equal(acmeFamily.hostEnums[0]?.name, "Kind");
   assert.equal(acmeFamily.family.omitted.length, 1);
   assert.equal(acmeFamily.family.guards.guards.length, 1);
+  assert.equal(acmeFamily.hostViews[0]?.members[0]?.text, "readonly files: readonly string[];");
+  assert.equal(acmeFamily.hostViews[0]?.members[1]?.request, true);
 
   assert.throws(
-    () => parseGuardTableContract(`/** @bogusTag foo */\nexport {};`, "bad-guard.d.ts"),
-    /unknown contract tag @bogusTag/,
-  );
-  assert.throws(
-    () => parseHostFamilyContract(`/** @bogusFamily foo */\nexport {};`, "bad-family.d.ts", acmeGuards),
+    () => parseHostFamilyOverlay(`/** @bogusFamily foo */\nexport {};`, "bad-family.d.ts"),
     /unknown contract tag @bogusFamily/,
   );
+  assert.throws(
+    () => parseHostFamilyAudit(`{"package": {}}`, "bad-audit.json"),
+    /missing field/,
+  );
+  assert.throws(
+    () => combineHostFamily(acmeOverlay, {
+      ...acmeAudit,
+      reviewed: { ...acmeAudit.reviewed, omitted: {} },
+    }, "acme.d.ts"),
+    /missing audit lockfile entry reviewed\.omitted\["AstNode\.meta"\]/,
+  );
+  assert.throws(
+    () => combineHostFamily(acmeOverlay, {
+      ...acmeAudit,
+      reviewed: { ...acmeAudit.reviewed, branded: { Extra: "export type Extra = string;" } },
+    }, "acme.d.ts"),
+    /stale audit lockfile entry reviewed\.branded\["Extra"\]/,
+  );
+
+  // End-to-end host-library auditing workflow (`dev/host-audit.mts`) on a
+  // non-TypeScript package (`pipeline/string-family-fixture`):
+  //   scaffold -> edit manual overlay -> generate lockfile -> validate & diff.
+  const fixtureDir = runDirectory("tscert-host-audit-e2e-");
+  const pkgCopy = join(fixtureDir, "pkg");
+  cpSync(resolve(import.meta.dirname, "../pipeline/string-family-fixture"), pkgCopy, { recursive: true });
+  mkdirSync(join(fixtureDir, "node_modules"), { recursive: true });
+  symlinkSync(pkgCopy, join(fixtureDir, "node_modules", "string-family-fixture"));
+
+  const scaffolded = await scaffoldOverlay({
+    pkg: "string-family-fixture",
+    from: fixtureDir,
+    entry: "./ast",
+    root: "Unit",
+    tag: "type:string:UnitType",
+    marker: "StringFixture",
+  });
+  assert.ok(scaffolded.includes("@hostPackage string-family-fixture@1.0.0"));
+  assert.ok(scaffolded.includes("@familyRoot inheritance"));
+
+  const manualOverlayText = [
+    `import type * as lib from "string-family-fixture/ast";`,
+    `/**`,
+    ` * @hostPackage string-family-fixture@1.0.0`,
+    ` * @installation .`,
+    ` * @marker StringFixture`,
+    ` * @tag type:string:UnitType`,
+    ` * @tableRules literal`,
+    ` * @undefinedInputs node`,
+    ` * @hostTypeRoots Unit`,
+    ` * @guardsEntry ./ast`,
+    ` */`,
+    `export {};`,
+    `/** @familyRoot inheritance */`,
+    `interface Unit {`,
+    `  /** @omit allocates */`,
+    `  readonly notes: readonly string[];`,
+    `}`,
+    `/** @hostView Program */`,
+    `type ProgramView = Pick<lib.Program, "files">;`,
+    ``,
+  ].join("\n");
+  const overlayFile = join(fixtureDir, "string-family.d.ts");
+  writeFileSync(overlayFile, manualOverlayText);
+  const parsedOverlay = parseHostFamilyOverlay(manualOverlayText, overlayFile);
+  const generatedAudit = await generateHostAudit(parsedOverlay, overlayFile);
+  const roundTripped = parseHostFamilyAudit(formatHostAudit(generatedAudit), "string-family.audit.json");
+  assert.deepEqual(diffHostAudit(roundTripped, generatedAudit), []);
+  const combined = combineHostFamily(parsedOverlay, roundTripped, overlayFile);
+  assert.equal(combined.family.root.text, "export interface Unit {");
+  assert.equal(combined.family.omitted[0]?.text, "readonly notes: readonly string[];");
+  assert.equal(combined.hostViews[0]?.members[0]?.text, "readonly files: readonly string[];");
+  assert.ok(combined.family.guards.guards.some(g => g.name === "isName" && g.tags.includes("Name")));
+  const summary = summarizeHostAudit(parsedOverlay, roundTripped);
+  assert.ok(summary.includes("StringFixture (string-family-fixture@1.0.0)"));
 }
 
 process.stdout.write(`native contracts: ${discovered.size} bound contracts discovered, ${discovered.size - Object.keys(notInNode).length} checked under Node, ${Object.keys(notInNode).length} exempted; declarative .d.ts loader verified\n`);

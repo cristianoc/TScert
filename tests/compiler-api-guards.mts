@@ -26,6 +26,8 @@ import type { FamilyDescription, GuardEntry, GuardTable } from "../tools/host-fa
 const repository = resolve(import.meta.dirname, "..");
 const generated = spawnSync(process.execPath, [join(repository, "dev", "guard-table.mts"), "--check"], { encoding: "utf8", timeout: 60_000 });
 assert.equal(generated.status, 0, generated.stdout + generated.stderr);
+const audited = spawnSync(process.execPath, [join(repository, "dev", "host-audit.mts"), "lock", "--check"], { encoding: "utf8", timeout: 60_000 });
+assert.equal(audited.status, 0, audited.stdout + audited.stderr);
 linkFixtures();
 assert.ok(isDeepStrictEqual(await guardTable(stringFamily), stringFamily.guards), "the stand-in's table is the generator's output");
 closeParser();

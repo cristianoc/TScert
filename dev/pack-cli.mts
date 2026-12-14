@@ -50,7 +50,7 @@ try {
   copyFileSync(join(repo, "tools/resolvable.d.ts"), join(artifact, "tools/resolvable.d.ts"));
   mkdirSync(join(artifact, "tools/contracts"), { recursive: true });
   for (const name of readdirSync(join(repo, "tools/contracts"))) {
-    if (name.endsWith(".d.ts"))
+    if (name.endsWith(".d.ts") || name.endsWith(".audit.json"))
       copyFileSync(join(repo, "tools/contracts", name), join(artifact, "tools/contracts", name));
   }
   copyFileSync(join(repo, "LICENSE"), join(artifact, "LICENSE"));
