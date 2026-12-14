@@ -22,6 +22,10 @@ type PrimitiveElement =
  */
 export type StringConvertible = PrimitiveElement | readonly StringConvertible[];
 
+/** Callback footprints that may mutate values while keeping or only growing array spines. */
+type KeepSpines = { values: "any"; spines: "keep" };
+type GrowSpines = { values: "any"; spines: "grow" };
+
 interface Array<T> {
   /**
    * Reads length once and present elements (data properties); writes nothing
@@ -30,14 +34,14 @@ interface Array<T> {
    * @from ReadonlyArray
    * @reviewed forEach(callbackfn: (value: T, index: number, array: readonly T[]) => void, thisArg?: any): void;
    */
-  forEach<E extends AtMost<{ values: "any"; spines: "any" }>>(
+  forEach<E extends Footprint>(
     callbackfn: (
       value: T,
       index: number,
       array: readonly T[],
     ) => Effects<E, unknown>,
   ): Effects<E, undefined>;
-  forEach<E extends AtMost<{ values: "any"; spines: "any" }>>(
+  forEach<E extends Footprint>(
     this: Sparse<readonly T[]>,
     callbackfn: (
       value: T,
@@ -56,7 +60,7 @@ interface Array<T> {
    * @reviewed map<U>(callbackfn: (value: T, index: number, array: readonly T[]) => U, thisArg?: any): U[];
    * @ensures result.length === this.length
    */
-  map<U, E extends AtMost<{ values: "any"; spines: "keep" }>>(
+  map<U, E extends AtMost<KeepSpines>>(
     this: Dense<readonly T[]>,
     callbackfn: (value: T, index: number, array: readonly T[]) => Effects<E, U>,
   ): Effects<E, FreshRegion<U[]>>;
@@ -64,15 +68,15 @@ interface Array<T> {
    * @minSpine grow
    * @ensures result.length <= this.length
    */
-  map<U, E extends AtMost<{ values: "any"; spines: "grow" }>>(
+  map<U, E extends AtMost<GrowSpines>>(
     this: Dense<readonly T[]>,
     callbackfn: (value: T, index: number, array: readonly T[]) => Effects<E, U>,
   ): Effects<E, FreshRegion<U[]>>;
   map<U>(
     callbackfn: (value: T, index: number, array: readonly T[]) => U,
-  ): Effects<{ values: "any"; spines: "any" }, FreshRegion<Sparse<U[]>>>;
+  ): Effects<Footprint, FreshRegion<Sparse<U[]>>>;
   /** @ensures result.length === this.length */
-  map<U, E extends AtMost<{ values: "any"; spines: "keep" }>>(
+  map<U, E extends AtMost<KeepSpines>>(
     this: Sparse<readonly T[]>,
     callbackfn: (
       value: T,
@@ -84,7 +88,7 @@ interface Array<T> {
    * @minSpine grow
    * @ensures result.length <= this.length
    */
-  map<U, E extends AtMost<{ values: "any"; spines: "grow" }>>(
+  map<U, E extends AtMost<GrowSpines>>(
     this: Sparse<readonly T[]>,
     callbackfn: (
       value: T,
@@ -93,7 +97,7 @@ interface Array<T> {
     ) => Effects<E, U>,
   ): Effects<E, FreshRegion<Sparse<U[]>>>;
   /** @minSpine any */
-  map<U, E extends AtMost<{ values: "any"; spines: "any" }>>(
+  map<U, E extends Footprint>(
     this: Sparse<readonly T[]>,
     callbackfn: (
       value: T,
@@ -218,7 +222,7 @@ interface Array<T> {
    *         thisArg?: This,
    *     ): U[];
    */
-  flatMap<U, E extends AtMost<{ values: "any"; spines: "any" }>>(
+  flatMap<U, E extends Footprint>(
     this: Sparse<readonly T[]>,
     callback: (
       value: T,
@@ -233,7 +237,7 @@ interface Array<T> {
    * @from ReadonlyArray
    * @reviewed reduce<U>(callbackfn: (previousValue: U, currentValue: T, currentIndex: number, array: readonly T[]) => U, initialValue: U): U;
    */
-  reduce<U, E extends AtMost<{ values: "any"; spines: "any" }>>(
+  reduce<U, E extends Footprint>(
     callbackfn: (
       previousValue: U,
       currentValue: T,
@@ -248,7 +252,7 @@ interface Array<T> {
    * @from ReadonlyArray
    * @reviewed reduceRight<U>(callbackfn: (previousValue: U, currentValue: T, currentIndex: number, array: readonly T[]) => U, initialValue: U): U;
    */
-  reduceRight<U, E extends AtMost<{ values: "any"; spines: "any" }>>(
+  reduceRight<U, E extends Footprint>(
     callbackfn: (
       previousValue: U,
       currentValue: T,
@@ -265,7 +269,7 @@ interface Array<T> {
    * @from ReadonlyArray
    * @reviewed every(predicate: (value: T, index: number, array: readonly T[]) => unknown, thisArg?: any): boolean;
    */
-  every<E extends AtMost<{ values: "any"; spines: "any" }>>(
+  every<E extends Footprint>(
     predicate: (
       value: T,
       index: number,
@@ -296,7 +300,7 @@ interface Array<T> {
       array: readonly T[],
     ) => Effects<{}, Guards<0, boolean>>,
   ): Effects<{}, boolean>;
-  every<E extends AtMost<{ values: "any"; spines: "any" }>>(
+  every<E extends Footprint>(
     this: Sparse<readonly T[]>,
     predicate: (
       value: T,
@@ -338,7 +342,7 @@ interface Array<T> {
    * @from ReadonlyArray
    * @reviewed some(predicate: (value: T, index: number, array: readonly T[]) => unknown, thisArg?: any): boolean;
    */
-  some<E extends AtMost<{ values: "any"; spines: "any" }>>(
+  some<E extends Footprint>(
     this: Sparse<readonly T[]>,
     predicate: (
       value: T,
@@ -354,21 +358,21 @@ interface Array<T> {
    * @from ReadonlyArray
    * @reviewed filter<S extends T>(predicate: (value: T, index: number, array: readonly T[]) => value is S, thisArg?: any): S[];
    */
-  filter<S, E extends AtMost<{ values: "any"; spines: "any" }>>(
+  filter<S, E extends Footprint>(
     predicate: (
       value: T,
       index: number,
       array: readonly T[],
     ) => Effects<E, unknown>,
   ): Effects<E, Fresh<T[]>>;
-  filter<S, E extends AtMost<{ values: "any"; spines: "any" }>>(
+  filter<S, E extends Footprint>(
     predicate: (
       value: T,
       index: number,
       array: readonly T[],
     ) => Effects<E, Guards<0, S>>,
   ): Effects<E, Fresh<S[]>>;
-  filter<S, E extends AtMost<{ values: "any"; spines: "any" }>>(
+  filter<S, E extends Footprint>(
     this: Sparse<readonly T[]>,
     predicate: (
       value: T,
@@ -376,7 +380,7 @@ interface Array<T> {
       array: Sparse<readonly T[]>,
     ) => Effects<E, unknown>,
   ): Effects<E, Fresh<T[]>>;
-  filter<S, E extends AtMost<{ values: "any"; spines: "any" }>>(
+  filter<S, E extends Footprint>(
     this: Sparse<readonly T[]>,
     predicate: (
       value: T,
@@ -484,7 +488,7 @@ interface Array<T> {
    * @from ReadonlyArray
    * @reviewed find<S extends T>(predicate: (value: T, index: number, obj: readonly T[]) => value is S, thisArg?: any): S | undefined;
    */
-  find<S, E extends AtMost<{ values: "any"; spines: "keep" }>>(
+  find<S, E extends AtMost<KeepSpines>>(
     predicate: (
       value: T,
       index: number,
@@ -492,7 +496,7 @@ interface Array<T> {
     ) => Effects<E, unknown>,
   ): Effects<E, T | undefined>;
   /** @minSpine grow */
-  find<S, E extends AtMost<{ values: "any"; spines: "any" }>>(
+  find<S, E extends Footprint>(
     predicate: (
       value: T | undefined,
       index: number,
@@ -500,7 +504,7 @@ interface Array<T> {
     ) => Effects<E, unknown>,
   ): Effects<E, T | undefined>;
   /** @minSpine grow */
-  find<S, E extends AtMost<{ values: "any"; spines: "grow" }>>(
+  find<S, E extends AtMost<GrowSpines>>(
     this: Dense<readonly T[]>,
     predicate: (
       value: T,
@@ -508,7 +512,7 @@ interface Array<T> {
       obj: readonly T[],
     ) => Effects<E, unknown>,
   ): Effects<E, T | undefined>;
-  find<S, E extends AtMost<{ values: "any"; spines: "keep" }>>(
+  find<S, E extends AtMost<KeepSpines>>(
     predicate: (
       value: T,
       index: number,
@@ -516,7 +520,7 @@ interface Array<T> {
     ) => Effects<E, Guards<0, S>>,
   ): Effects<E, S | undefined>;
   /** @minSpine grow */
-  find<S, E extends AtMost<{ values: "any"; spines: "grow" }>>(
+  find<S, E extends AtMost<GrowSpines>>(
     this: Dense<readonly T[]>,
     predicate: (
       value: T,
@@ -530,7 +534,7 @@ interface Array<T> {
    * @from ReadonlyArray
    * @reviewed findIndex(predicate: (value: T, index: number, obj: readonly T[]) => unknown, thisArg?: any): number;
    */
-  findIndex<E extends AtMost<{ values: "any"; spines: "keep" }>>(
+  findIndex<E extends AtMost<KeepSpines>>(
     predicate: (
       value: T,
       index: number,
@@ -538,7 +542,7 @@ interface Array<T> {
     ) => Effects<E, unknown>,
   ): Effects<E, number>;
   /** @minSpine grow */
-  findIndex<E extends AtMost<{ values: "any"; spines: "any" }>>(
+  findIndex<E extends Footprint>(
     predicate: (
       value: T | undefined,
       index: number,
@@ -546,7 +550,7 @@ interface Array<T> {
     ) => Effects<E, unknown>,
   ): Effects<E, number>;
   /** @minSpine grow */
-  findIndex<E extends AtMost<{ values: "any"; spines: "grow" }>>(
+  findIndex<E extends AtMost<GrowSpines>>(
     this: Dense<readonly T[]>,
     predicate: (
       value: T,
@@ -563,9 +567,9 @@ interface Array<T> {
    * @from Array
    * @reviewed sort(compareFn?: (a: T, b: T) => number): this;
    */
-  sort<E extends AtMost<{ values: "any"; spines: "grow" }>>(
+  sort<E extends AtMost<GrowSpines>>(
     compareFn: (a: T, b: T) => Effects<E, number>,
-  ): Effects<{ values: "any"; spines: "grow" }, T[]>;
+  ): Effects<GrowSpines, T[]>;
   sort(compareFn: (a: T, b: T) => number): T[];
   sort(this: T[] & readonly StringConvertible[], compareFn: undefined): T[];
 
