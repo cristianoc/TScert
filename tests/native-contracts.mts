@@ -16,7 +16,9 @@ import {
   arrayFilledName, arrayLengthName, byteAtName, byteLengthName, byteSetName,
   byteSubarrayName, elementAtName, intrinsicTrust, intrinsics,
 } from "../tools/intrinsics.mts";
-import { parseForeignContracts } from "../tools/foreign-contracts.mts";
+import {
+  parseForeignContracts, parseGuardTableContract, parseHostFamilyContract, parseOpenReadKeys,
+} from "../tools/foreign-contracts.mts";
 import { nativeBounds } from "../tools/named-record.mts";
 import { signatureEffects } from "../tools/builtin-trust.mts";
 import type { CallEffect, GuardTag, IndexFact, TypeTerm } from "../tools/declaration-types.mts";
@@ -612,6 +614,148 @@ for (const name of Object.keys(notInNode)) {
       }
     `, "bad-key.d.ts"),
     /invalid change for values/,
+  );
+
+  // Generic `@symbolMark`, `@typeModule` template with computed symbol keys, and `@absentHook`.
+  const templated = parseForeignContracts(`
+    /** @symbolMark acme/brand */
+    declare const AcmeMark: unique symbol;
+
+    /** @typeModule acme/brand */
+    export type AcmeCursor<T> = IterableIterator<T> & {
+      readonly [AcmeMark]: undefined;
+    };
+
+    /** @typeModule acme/brand */
+    export interface AcmeView<T> {
+      readonly [Symbol.toStringTag]: string;
+      [Symbol.iterator](): Effects<{}, AcmeCursor<T>>;
+    }
+
+    interface Array<T> {
+      /**
+       * @spec Test absent hook
+       * @absentHook toPrimitive
+       * @requiredBy join
+       */
+      readonly [Symbol.toPrimitive]?: undefined;
+    }
+  `, "acme.d.ts");
+  assert.deepEqual(templated.symbolMarks.get("AcmeMark"), { module: "acme/brand", name: "AcmeMark", span: [0, 0] });
+  const cursorTmpl = must(templated.templates.get("AcmeCursor"), "AcmeCursor template");
+  const cursorDef = cursorTmpl.build({
+    symbol: key => key === "AcmeMark" ? 7 : -1,
+    reference: (name, args) => name === "IterableIterator" && args[0] ? { k: "array", presence: "readable", readonly: true, element: args[0], span: [0, 0] } : undefined,
+  });
+  assert.equal(cursorDef.parameters.length, 1);
+  assert.equal(cursorDef.expression?.k, "intersection");
+  const viewTmpl = must(templated.templates.get("AcmeView"), "AcmeView template");
+  const viewDef = viewTmpl.build({
+    symbol: key => key === "Symbol.toStringTag" ? 1 : 2,
+  });
+  assert.equal(viewDef.expression?.k, "object");
+  const hooks = must(templated.prototypeHooks.get("Array"), "Array prototype hooks");
+  assert.equal(hooks.length, 1);
+  assert.equal(hooks[0]?.symbol, "toPrimitive");
+  assert.deepEqual(hooks[0]?.requiredBy, ["join"]);
+
+  // `@openRead` and `@openReadReceiver` allowlist extraction (explicit list and bare member).
+  const openKeys = parseOpenReadKeys(`
+    /**
+     * @openRead alpha, beta
+     * @openReadReceiver gamma
+     */
+    export {};
+    interface Box {
+      /** @openRead */
+      readonly delta: string;
+    }
+  `, "open.d.ts");
+  assert.deepEqual([...openKeys.audited].sort(), ["alpha", "beta", "delta"]);
+  assert.deepEqual([...openKeys.receiver].sort(), ["gamma"]);
+
+  // Generic host-family and guard-table `.d.ts` contract parsing (non-TypeScript library).
+  const acmeGuards = parseGuardTableContract(`
+    /**
+     * @guardTable ./ast
+     * @conditions node, default
+     * @entryModule dist/index.js
+     * @closureFile dist/index.js deadbeef
+     * @closureEdge dist/index.js Kind -> dist/kind.js Kind import
+     * @excluded isComplex: body outside contract
+     */
+    export {};
+
+    declare namespace GuardHelpers {
+      /**
+       * @guardHelper dist/index.js#isIdentKind
+       * @impl
+       * function isIdentKind(k) { return k === Kind.Ident; }
+       */
+      function isIdentKind(value: unknown): boolean;
+    }
+
+    /**
+     * @guard node
+     * @domain AstNode
+     * @tags Ident
+     * @onUndefined throws
+     * @module dist/index.js
+     * @helpers dist/index.js#isIdentKind
+     * @edge dist/index.js Kind -> dist/kind.js Kind
+     * @impl
+     * export function isIdent(n) { return isIdentKind(n.kind); }
+     */
+    export declare function isIdent(value: unknown): boolean;
+  `, "acme-guards.d.ts");
+  assert.equal(acmeGuards.entryPoint, "./ast");
+  assert.equal(acmeGuards.closure.files["dist/index.js"], "deadbeef");
+  assert.equal(acmeGuards.helpers.length, 1);
+  assert.equal(acmeGuards.guards.length, 1);
+  assert.equal(acmeGuards.guards[0]?.name, "isIdent");
+  assert.deepEqual(acmeGuards.excluded, [["isComplex", "body outside contract"]]);
+
+  const acmeFamily = parseHostFamilyContract(`
+    /**
+     * @hostPackage acme@1.0.0
+     * @installation tools cafebabe
+     * @marker AcmeNode
+     * @tag kind:string:Kind
+     * @tableRules literal, base(AstNode)
+     * @undefinedInputs node
+     * @hostTypeRoots AstNode
+     * @hostNodeList AstList
+     * @guardsEntry ./ast
+     */
+    export {};
+
+    /** @hostEnum kind */
+    declare enum Kind {}
+
+    /**
+     * @familyRoot inheritance
+     * @reviewed export interface AstNode {
+     */
+    interface AstNode {
+      /**
+       * @omit allocates
+       * @reviewed readonly meta?: unknown;
+       */
+      readonly meta?: unknown;
+    }
+  `, "acme.d.ts", acmeGuards);
+  assert.deepEqual(acmeFamily.hostPackage, { name: "acme", version: "1.0.0" });
+  assert.equal(acmeFamily.hostEnums[0]?.name, "Kind");
+  assert.equal(acmeFamily.family.omitted.length, 1);
+  assert.equal(acmeFamily.family.guards.guards.length, 1);
+
+  assert.throws(
+    () => parseGuardTableContract(`/** @bogusTag foo */\nexport {};`, "bad-guard.d.ts"),
+    /unknown contract tag @bogusTag/,
+  );
+  assert.throws(
+    () => parseHostFamilyContract(`/** @bogusFamily foo */\nexport {};`, "bad-family.d.ts", acmeGuards),
+    /unknown contract tag @bogusFamily/,
   );
 }
 

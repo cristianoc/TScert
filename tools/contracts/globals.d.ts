@@ -38,7 +38,10 @@ type ErrorOptions = { readonly cause?: unknown } | undefined;
 type ErrorInstance = {
   /** @prototype */
   readonly message: string;
-  /** @prototype */
+  /**
+   * @prototype
+   * @openRead
+   */
   readonly name: string;
 };
 

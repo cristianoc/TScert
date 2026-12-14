@@ -10,7 +10,10 @@ import type { Buffer, TextDecoder, Uint8Array, URL } from "./types.d.ts";
 type Primitive = null | undefined | boolean | number | string | bigint | symbol;
 type Signal = "SIGINT" | "SIGTERM" | "SIGHUP" | "SIGUSR1" | "SIGUSR2";
 
-/** @origin @types/node */
+/**
+ * @origin @types/node
+ * @openRead close, kill, once, exitCode, signalCode
+ */
 declare const process: {
   /**
    * @spec Node.js process.argv

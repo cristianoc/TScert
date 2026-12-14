@@ -2,19 +2,28 @@
  * contract under which code reading TypeScript's trees and checker through
  * the package `typescript` is verified.
  *
- * The package's declarations are read on use, by the declaration reader's
- * rules for host declarations; this file states what a declaration cannot:
- * which package is the host, and which of its enums the contract reads as
- * values. Each entry is checked against the installed package by
- * `tests/compiler-api.mts`. */
+ * All declarative contract data (package pin, host enums, family overlays,
+ * branded strings, named host views, stated guards, audited sync methods,
+ * node-list members, and the generated guard table) is loaded from
+ * `tools/contracts/typescript.d.ts` and `tools/contracts/typescript-guards.d.ts`
+ * via `tools/foreign-contracts.mts`. This module retains only the pure reading
+ * functions (`readsAsOptionalUnknown`, `hostBrands`, `requestReading`,
+ * `tableReading`, `nodeListMembers`) and re-exports the loaded contract. */
+import { join } from "node:path";
 import type { CallEffect, DeclarationIdentity, TypeTerm } from "./declaration-types.mts";
 import { footprintEffect } from "./type-graph.mts";
-import type { FamilyDescription } from "./host-families.mts";
-import { storesOther, withinB } from "./builtin-trust.mts";
-import { compilerApiGuards } from "./compiler-api-guards.mts";
+import type { FamilyDescription, GuardTable } from "./host-families.mts";
+import { loadHostFamilyContract, type HostNodeListMember, type HostView } from "./foreign-contracts.mts";
+import { moduleLocation } from "./url-strings.mts";
 import * as ts from "typescript/unstable/ast";
 import type { Node } from "typescript/unstable/ast";
 import { nameOf } from "./syntax.mts";
+
+const contractsDir: string = join(moduleLocation(import.meta.dirname), "contracts");
+const loaded = loadHostFamilyContract(
+  join(contractsDir, "typescript.d.ts"),
+  join(contractsDir, "typescript-guards.d.ts"),
+);
 
 /** Reading rule 2: a property of a host declaration declared `any` states
  * nothing, and is read as an optional member of type `unknown`, as the
@@ -27,182 +36,27 @@ export function readsAsOptionalUnknown(member: Node): boolean {
 }
 
 /** The host package: its name and the version the contract was reviewed
- * against (`tools/package-lock.json`). */
-export const hostPackage = { name: "typescript", version: "7.0.2" } as const;
+ * against (`tools/contracts/typescript.d.ts`). */
+export const hostPackage: { readonly name: string; readonly version: string } = loaded.hostPackage;
 
-/** The host enums the contract reads as values: each a `declare enum` the
- * package exports through its `#enums/*` imports, its declaration file
- * `dist/enums/<file>.enum.d.ts` and its runtime object, which Node loads
- * under the `default` condition, `dist/enums/<file>.js`. C1 checks that the
- * runtime object holds exactly the members and values the declaration
- * states (T5). An enum of the package outside this list is refused where
- * it is read as a value: `CharacterCodes.ogham` is 5760 in its declaration
- * and 5765 at run time. */
-export const hostEnums: readonly { name: string; file: string }[] = [
-  { name: "SyntaxKind", file: "syntaxKind" },
-  { name: "NodeFlags", file: "nodeFlags" },
-  { name: "TypeFlags", file: "typeFlags" },
-  { name: "SymbolFlags", file: "symbolFlags" },
-  { name: "SignatureKind", file: "signatureKind" },
-  { name: "ElementFlags", file: "elementFlags" },
-  { name: "DiagnosticCategory", file: "diagnosticCategory" },
-  { name: "TypePredicateKind", file: "typePredicateKind" },
-];
+/** The host enums the contract reads as values (`tools/contracts/typescript.d.ts`). */
+export const hostEnums: readonly { readonly name: string; readonly file: string }[] = loaded.hostEnums;
 
-/** The compiler API's family description (HOST-FAMILIES.md, "The compiler
- * API"): the syntax tree's nodes, tagged by `kind`. The generic rule names
- * every generic node declaration; `KeywordExpression` gives the shapes of
- * `null`, `true`, `false`, `this`, `super` and `import`, which the
- * declarations make expressions. Each correction is a field the
- * declarations state required and the runtime leaves absent (COMPILER-API.md,
- * "Corrections"). */
-export const compilerApiFamily: FamilyDescription = {
-  package: hostPackage,
-  // The installation the tools themselves resolve (`tools/package-lock.json`
-  // pins it), and its declarations' digest (C0).
-  installation: { from: "tools", digest: "d4dd6af2e526953d47e88c50064e92375286e4ac30c9dfa80f9edff1d0954a9a" },
-  marker: "RemoteNode",
-  root: { name: "Node", form: "inheritance", text: "export interface Node extends ReadonlyTextRange {" },
-  tag: { field: "kind", primitive: "number", constants: { enum: "SyntaxKind" } },
-  table: [
-    { rule: "literal" },
-    // A JavaScript file's JSDoc `@typedef` or `@callback`, which the parser
-    // reparses into a statement of kind `JSTypeAliasDeclaration` (345), of
-    // its file's or its block's `statements`, and which no declaration
-    // states (COMPILER-API.md, "Audited shapes"). Its runtime object is a
-    // `RemoteNode`, whose child getters read through the kind's child list
-    // (`node.generated.js:293-304`); the list of 345 is
-    // `TypeAliasDeclaration`'s, `modifiers`, `name`, `typeParameters` and
-    // `type` (`protocol.generated.js:40-41`), and `modifierFlags` and `flags`
-    // are computed from them and the node's record (`node.generated.js:821-833`)
-    // as for every kind. So it has `TypeAliasDeclaration`'s members at its own
-    // kind, and is a statement and a declaration as that one is.
-    { rule: "audited", shapes: [
-      { kind: "JSTypeAliasDeclaration", bases: ["DeclarationBase", "StatementBase", "ModifiersBase"], members: [
-        { owner: "TypeAliasDeclaration", member: "name", text: "readonly name: Identifier;" },
-        { owner: "TypeAliasDeclaration", member: "typeParameters", text: "readonly typeParameters?: NodeArray<TypeParameterDeclaration>;" },
-        { owner: "TypeAliasDeclaration", member: "type", text: "readonly type: TypeNode;" },
-      ] },
-      // A JavaScript file's JSDoc `@import`, which the parser reparses into
-      // a statement of kind `JSImportDeclaration` (346), and which no
-      // declaration states (COMPILER-API.md, "Audited shapes"). Its child
-      // list is `ImportDeclaration`'s, `modifiers`, `importClause`,
-      // `moduleSpecifier` and `attributes` (`protocol.generated.js:45-46`),
-      // read through the same getters (`node.generated.js:293-304`); the server
-      // at the package's revision builds it from the clause, specifier and
-      // attributes of the tag, parsed as kind 273's are, the specifier always
-      // present (COMPILER-API.md, "Audited shapes", the audit). So it
-      // has `ImportDeclaration`'s members at its own kind, and is a
-      // statement and a declaration as that one is.
-      { kind: "JSImportDeclaration", bases: ["DeclarationBase", "StatementBase", "ModifiersBase"], members: [
-        { owner: "ImportDeclaration", member: "importClause", text: "readonly importClause?: ImportClause;" },
-        { owner: "ImportDeclaration", member: "moduleSpecifier", text: "readonly moduleSpecifier: Expression;" },
-        { owner: "ImportDeclaration", member: "attributes", text: "readonly attributes?: ImportAttributes;" },
-      ] },
-    ] },
-    { rule: "generic", declarations: ["Token", "KeywordTypeNode", "KeywordExpression"] },
-    { rule: "base", declaration: "NodeBase" },
-  ],
-  corrections: [
-    { kind: "PropertySignature", owner: "PropertySignatureDeclaration", member: "initializer", text: "readonly initializer: Expression;" },
-    { kind: "PropertyAssignment", owner: "PropertyAssignment", member: "type", text: "readonly type: TypeNode;" },
-    { kind: "ShorthandPropertyAssignment", owner: "ShorthandPropertyAssignment", member: "type", text: "readonly type: TypeNode;" },
-    { kind: "ExportAssignment", owner: "ExportAssignment", member: "type", text: "readonly type: TypeNode;" },
-    { kind: "DefaultClause", owner: "DefaultClause", member: "expression", text: "readonly expression: Expression;" },
-    { kind: "NoSubstitutionTemplateLiteral", owner: "TemplateLiteralLikeNodeBase", member: "rawText", text: "readonly rawText: string;" },
-    { kind: "NoSubstitutionTemplateLiteral", owner: "TemplateLiteralLikeNodeBase", member: "templateFlags", text: "readonly templateFlags: TokenFlags;" },
-    { kind: "SourceFile", owner: "Node", member: "parent", text: "readonly parent: Node;" },
-    { kind: "TaggedTemplateExpression", owner: "TaggedTemplateExpression", member: "questionDotToken", text: "readonly questionDotToken: QuestionDotToken;" },
-    { kind: "JSDocTemplateTag", owner: "JSDocTemplateTag", member: "constraint", text: "readonly constraint: Node;" },
-  ],
-  // The members of host types whose reads give no one value for a node's
-  // life (reading rule 1): `jsDoc` builds a fresh array on each read
-  // (`node.generated.js:221`); `SourceFile.tokenCache`, which no getter
-  // backs, the entry point's own token functions assign on the file they are
-  // given (`astnav.js:510-513`, `getOrCreateToken`), absent before and a
-  // `Map` after. The declaration reader omits each from every shape, so every
-  // read of it is a read of a member the type does not state.
-  omitted: [
-    { owner: "Node", member: "jsDoc", text: "readonly jsDoc?: readonly Node[] | undefined;", why: "allocates" },
-    { owner: "SourceFile", member: "tokenCache", text: "tokenCache?: Map<string, Node>;", why: "assigned" },
-  ],
-  // The callback-free node methods (T3, COMPILER-API.md, "Node methods and
-  // callbacks"): they make no server request, run no client code and change
-  // no stable member, and their hidden effects (a node list's cursor, the
-  // file's materialized nodes) are observed by no transparent operation
-  // (T4), so a call changes no location of the model, on normal return or
-  // throw. `forEachChild`'s own steps change none either and the only client
-  // code it runs is its visitors, synchronously, each passed a child of the
-  // receiver in a fixed order, a throw propagating (T3): with both visitors
-  // within a closed footprint, its call is within it on normal return
-  // (COMPILER-API.md, "Node methods and callbacks").
-  footprints: [
-    { owner: "Node", member: "forEachChild",
-      text: "forEachChild<T>(visitor: (node: Node) => T, visitArray?: (nodes: NodeArray<Node>) => T): T | undefined;",
-      kind: "callbacks",
-      trust: { onThrow: "top", stores: "other", callsArgs: "during", passesOwnAllocations: true,
-        spec: "TypeScript 7.0.2 dist/api/node/node.generated.js RemoteNode.forEachChild, getOrCreateChildAtNodeIndex" } },
-    { owner: "Node", member: "getSourceFile", text: "getSourceFile(): SourceFile;", kind: "empty",
-      trust: withinB("TypeScript 7.0.2 dist/api/node/node.generated.js getSourceFile", "footprint") },
-    { owner: "Node", member: "getStart", text: "getStart(sourceFile?: SourceFile, includeJsDocComment?: boolean): number;", kind: "empty",
-      trust: storesOther("TypeScript 7.0.2 dist/api/node/node.generated.js getStart; dist/ast/astnav.js getTokenPosOfNode; RemoteNode.jsDoc", "footprint") },
-    { owner: "Node", member: "getFullStart", text: "getFullStart(): number;", kind: "empty",
-      trust: withinB("TypeScript 7.0.2 dist/api/node/node.generated.js getFullStart", "footprint") },
-    { owner: "Node", member: "getEnd", text: "getEnd(): number;", kind: "empty",
-      trust: withinB("TypeScript 7.0.2 dist/api/node/node.generated.js getEnd", "footprint") },
-    { owner: "Node", member: "getWidth", text: "getWidth(sourceFile?: SourceFile): number;", kind: "empty",
-      trust: withinB("TypeScript 7.0.2 dist/api/node/node.generated.js getWidth", "footprint") },
-    { owner: "Node", member: "getFullWidth", text: "getFullWidth(): number;", kind: "empty",
-      trust: withinB("TypeScript 7.0.2 dist/api/node/node.generated.js getFullWidth", "footprint") },
-    { owner: "Node", member: "getLeadingTriviaWidth", text: "getLeadingTriviaWidth(sourceFile?: SourceFile): number;", kind: "empty",
-      trust: withinB("TypeScript 7.0.2 dist/api/node/node.generated.js getLeadingTriviaWidth", "footprint") },
-    { owner: "Node", member: "getFullText", text: "getFullText(sourceFile?: SourceFile): string;", kind: "empty",
-      trust: withinB("TypeScript 7.0.2 dist/api/node/node.generated.js getFullText", "footprint") },
-    { owner: "Node", member: "getText", text: "getText(sourceFile?: SourceFile): string;", kind: "empty",
-      trust: withinB("TypeScript 7.0.2 dist/api/node/node.generated.js getText", "footprint") },
-    { owner: "SourceFile", member: "getLineAndCharacterOfPosition",
-      text: "getLineAndCharacterOfPosition(position: number): LineAndCharacter;", kind: "empty",
-      trust: storesOther("TypeScript 7.0.2 dist/api/node/node.js RemoteSourceFile.getLineStarts", "footprint") },
-  ],
-  // Every property member of a shape, required or optional, is stable
-  // (reading rule 1, checked by C3's walk).
-  stable: { excluded: [] },
-  guards: compilerApiGuards,
-  // The node guards' behaviour on `undefined`, audited per entry: each reads
-  // the tag first and throws a `TypeError` (COMPILER-API.md, "Guards").
-  undefinedInputs: ["node"],
-};
+/** The compiler API's generated guard table (`tools/contracts/typescript-guards.d.ts`). */
+export const compilerApiGuards: GuardTable = loaded.family.guards;
 
-/** The package's node builders (COMPILER-API.md, R2): the declaration
- * files, by their path in the installation, of the functions the admitted
- * entry point exports that return nodes they build, outside the node
- * invariant: the factory's `NodeObject` starts with no `parent`
- * (`factory.generated.js:13`), and a clone's or a visitor's root keeps none
- * (`clone.js:56-78`, `visitor.generated.js`). The handwritten JSDoc
- * parameter/property visitors (`visitor.js`) call factory updates whose
- * replacement roots likewise lack `parent`. No value they declare is read. */
-export const hostNodeBuilders: readonly string[] = [
-  "dist/ast/factory.generated.d.ts",
-  "dist/ast/clone.d.ts",
-  "dist/ast/visitor.generated.d.ts",
-  "dist/ast/visitor.d.ts",
-];
+/** The compiler API's family description (`tools/contracts/typescript.d.ts`). */
+export const compilerApiFamily: FamilyDescription = loaded.family;
+
+/** The package's node builders (`tools/contracts/typescript.d.ts`). */
+export const hostNodeBuilders: readonly string[] = loaded.hostNodeBuilders;
 
 /** The interfaces of the host package that are host types by themselves
- * (reading rule 1): `Node`, every node shape reaching it through `extends`,
- * `NodeArray`, and the sync API's `Type`, its sub-interfaces reaching it.
- * Every class the package declares is a host type too. */
-export const hostTypeRoots: readonly string[] = ["Node", "NodeArray", "Type"];
+ * (`tools/contracts/typescript.d.ts`). */
+export const hostTypeRoots: readonly string[] = loaded.hostTypeRoots;
 
-/** The branded strings (COMPILER-API.md, reading rule 5): host-introduced
- * types whose values are strings the package produces. Read as `string` where
- * the client receives one; a host signature's parameter mentioning one is
- * refused (L5), since the calculus has no opaque primitive type to admit only
- * the package's own values. Each entry is its declaration as reviewed. */
-export const brandedTypes: readonly { name: string; text: string }[] = [
-  { name: "Path", text: "export type Path = string & {\n    __pathBrand: any;\n};" },
-  { name: "__String", text: "export type __String = (string & {\n    __escapedIdentifier: void;\n}) | InternalSymbolName;" },
-];
+/** The branded strings (`tools/contracts/typescript.d.ts`). */
+export const brandedTypes: readonly { readonly name: string; readonly text: string }[] = loaded.brandedTypes;
 
 /** A brand lookup preserves existing array prefixes on normal return. */
 export type BrandPredicate = (id: DeclarationIdentity) => Effects<{ values: "any"; spines: "grow" }, boolean>;
@@ -266,155 +120,11 @@ function hostBrandsFunction(t: Extract<TypeTerm, { k: "function" }>, out: boolea
     rest: t.rest && go(t.rest, flip), result: go(t.result, out) };
 }
 
-/** The named views of the host classes (reading rule 4): each class is read
- * through the members its view lists, each read exactly as its reviewed
- * declaration text states it; an overloaded member is the overloads listed.
- * An entry marked `fresh` returns an array its call allocates (audited,
- * COMPILER-API.md, "Audits of sync members"), which its request reading
- * states (`requestReading`). An entry marked `request` carries the audited
- * normal-return spine-growth effect. An entry marked `table` returns a native `Map`
- * whose keys are strings the package produced (audited, COMPILER-API.md,
- * "Audits of sync members"), which `tableReading` reads at `string` keys.
- * A class the contract lists no view for has none: no member. The members
- * are the ones the front end reads (2026-10-29), but `Type`'s `this is X`
- * methods, whose promise is about the receiver, which is no actual of a call:
- * the stated guards of their names state them as functions (`statedGuards`).
- * `Type`, an interface, has a view of its own as a class does. */
-export const hostViews: readonly { owner: string; members: readonly { name: string; text: string; request?: true; fresh?: true; table?: true }[] }[] = [
-  { owner: "API", members: [
-    { name: "parseConfigFile", text: "parseConfigFile(file: DocumentIdentifier): ConfigResponse;" },
-    { name: "close", request: true, text: "close(): void;" },
-    { name: "updateSnapshot", text: "updateSnapshot(params?: FromLSP extends true ? LSPUpdateSnapshotParams : UpdateSnapshotParams): Snapshot;" },
-  ] },
-  { owner: "Snapshot", members: [
-    { name: "getProjects", request: true, text: "getProjects(): readonly Project[];" },
-    { name: "dispose", request: true, text: "dispose(): void;" },
-    { name: "getDefaultProjectForFile", text: "getDefaultProjectForFile(file: DocumentIdentifier): Project | undefined;" },
-    { name: "getProject", request: true, text: "getProject(configFileName: string): Project | undefined;" },
-  ] },
-  { owner: "Project", members: [
-    { name: "checker", text: "readonly checker: Checker;" },
-    { name: "compilerOptions", text: "readonly compilerOptions: CompilerOptions;" },
-    { name: "configFileName", text: "readonly configFileName: string;" },
-    { name: "program", text: "readonly program: Program;" },
-    { name: "rootFiles", text: "readonly rootFiles: readonly string[];" },
-  ] },
-  { owner: "Program", members: [
-    { name: "getDeclarationDiagnostics", text: "getDeclarationDiagnostics(file?: DocumentIdentifier): readonly Diagnostic[];" },
-    { name: "getGlobalDiagnostics", request: true, text: "getGlobalDiagnostics(): readonly Diagnostic[];" },
-    { name: "getProgramDiagnostics", request: true, text: "getProgramDiagnostics(): readonly Diagnostic[];" },
-    { name: "getSemanticDiagnostics", text: "getSemanticDiagnostics(file?: DocumentIdentifier): readonly Diagnostic[];" },
-    { name: "getSourceFile", text: "getSourceFile(file: DocumentIdentifier): SourceFile | undefined;" },
-    { name: "getSourceFileMetadata", text: "getSourceFileMetadata(fileName: string): SourceFileMetadata | undefined;" },
-    { name: "getSourceFileNames", request: true, text: "getSourceFileNames(): readonly string[];" },
-    { name: "getSyntacticDiagnostics", text: "getSyntacticDiagnostics(file?: DocumentIdentifier): readonly Diagnostic[];" },
-    { name: "isSourceFileDefaultLibrary", request: true, text: "isSourceFileDefaultLibrary(file: SourceFile): boolean;" },
-  ] },
-  { owner: "Checker", members: [
-    { name: "getContextualType", request: true, text: "getContextualType(node: Expression): Type | undefined;" },
-    { name: "getAliasedSymbol", request: true, text: "getAliasedSymbol(symbol: Symbol): Symbol;" },
-    { name: "getConstantValue", request: true, text: "getConstantValue(node: Node): string | number | undefined;" },
-    { name: "getExportsOfModule", request: true, text: "getExportsOfModule(symbol: Symbol): readonly Symbol[];" },
-    { name: "getImmediateAliasedSymbol", request: true, text: "getImmediateAliasedSymbol(symbol: Symbol): Symbol | undefined;" },
-    { name: "getIndexInfosOfType", request: true, text: "getIndexInfosOfType(type: Type): readonly IndexInfo[];" },
-    { name: "getNonNullableType", request: true, text: "getNonNullableType(type: Type): Type | undefined;" },
-    { name: "getParameterType", request: true, text: "getParameterType(signature: Signature, index: number): Type | undefined;" },
-    { name: "getPropertiesOfType", request: true, text: "getPropertiesOfType(type: Type): readonly Symbol[];" },
-    { name: "getPropertyOfType", request: true, text: "getPropertyOfType(type: Type, name: string): Symbol | undefined;" },
-    { name: "getResolvedSignature", request: true, text: "getResolvedSignature(node: Node): Signature | undefined;" },
-    { name: "getReturnTypeOfSignature", request: true, text: "getReturnTypeOfSignature(signature: Signature): Type | undefined;" },
-    { name: "getShorthandAssignmentValueSymbol", request: true, text: "getShorthandAssignmentValueSymbol(node: Node): Symbol | undefined;" },
-    { name: "getSignaturesOfType", request: true, text: "getSignaturesOfType(type: Type, kind: SignatureKind): readonly Signature[];" },
-    { name: "getSymbolAtLocation", request: true, text: "getSymbolAtLocation(node: Node): Symbol | undefined;" },
-    { name: "getSymbolAtLocation", request: true, text: "getSymbolAtLocation(nodes: readonly Node[]): (Symbol | undefined)[];", fresh: true },
-    { name: "getTypeArguments", request: true, text: "getTypeArguments(type: TypeReference): readonly Type[];" },
-    { name: "getTypeAtLocation", request: true, text: "getTypeAtLocation(node: Node): Type | undefined;" },
-    { name: "getTypeAtLocation", request: true, text: "getTypeAtLocation(nodes: readonly Node[]): (Type | undefined)[];", fresh: true },
-    { name: "getTypeFromTypeNode", request: true, text: "getTypeFromTypeNode(node: TypeNode): Type | undefined;" },
-    { name: "getTypeOfSymbol", request: true, text: "getTypeOfSymbol(symbol: Symbol): Type | undefined;" },
-    { name: "getTypePredicateOfSignature", request: true, text: "getTypePredicateOfSignature(signature: Signature): TypePredicate | undefined;" },
-    { name: "isArrayType", request: true, text: "isArrayType(type: Type): boolean;" },
-    { name: "isTupleType", request: true, text: "isTupleType(type: Type): boolean;" },
-    { name: "isUndefinedSymbol", request: true, text: "isUndefinedSymbol(symbol: Symbol): boolean;" },
-    { name: "isUnknownSymbol", request: true, text: "isUnknownSymbol(symbol: Symbol): boolean;" },
-    { name: "resolveName", text: "resolveName(name: string, meaning: SymbolFlags, location?: Node | DocumentPosition, excludeGlobals?: boolean): Symbol | undefined;" },
-    { name: "typeToString", request: true, text: "typeToString(type: Type, enclosingDeclaration?: Node, flags?: number): string;" },
-  ] },
-  { owner: "NodeHandle", members: [
-    { name: "resolve", request: true, text: "resolve(project?: Project): Node | undefined;" },
-  ] },
-  { owner: "Symbol", members: [
-    { name: "checkFlags", text: "readonly checkFlags: number;" },
-    { name: "declarations", text: "readonly declarations: readonly NodeHandle[];" },
-    { name: "flags", text: "readonly flags: SymbolFlags;" },
-    { name: "id", text: "readonly id: number;" },
-    { name: "name", text: "readonly name: string;" },
-    { name: "valueDeclaration", text: "readonly valueDeclaration: NodeHandle | undefined;" },
-    { name: "getMembers", request: true, text: "getMembers(): ReadonlyMap<__String, Symbol>;", table: true },
-    { name: "getExports", request: true, text: "getExports(): ReadonlyMap<__String, Symbol>;", table: true },
-  ] },
-  { owner: "Type", members: [
-    { name: "flags", text: "readonly flags: TypeFlags;" },
-    { name: "id", text: "readonly id: number;" },
-    { name: "getSymbol", request: true, text: "getSymbol(): Symbol | undefined;" },
-    { name: "getAliasTypeArguments", request: true, text: "getAliasTypeArguments(): readonly Type[];" },
-    { name: "getAliasSymbol", request: true, text: "getAliasSymbol(): Symbol | undefined;" },
-    { name: "isErrorType", request: true, text: "isErrorType(): boolean;" },
-  ] },
-  // The predicates about `this` (COMPILER-API.md, "Audits of sync members"):
-  // the client copies the server's `parameterIndex`, 0 for them, where the
-  // declarations state `undefined`, so their views state no index.
-  { owner: "ThisTypePredicate", members: [
-    { name: "kind", text: "readonly kind: TypePredicateKind.This;" },
-    { name: "parameterName", text: "readonly parameterName: undefined;" },
-    { name: "type", text: "readonly type: Type;" },
-  ] },
-  { owner: "AssertsThisTypePredicate", members: [
-    { name: "kind", text: "readonly kind: TypePredicateKind.AssertsThis;" },
-    { name: "parameterName", text: "readonly parameterName: undefined;" },
-    { name: "type", text: "readonly type: Type | undefined;" },
-  ] },
-  { owner: "Signature", members: [
-    { name: "declaration", text: "readonly declaration?: NodeHandle | undefined;" },
-    { name: "getParameters", request: true, text: "getParameters(): readonly Symbol[];" },
-    { name: "getThisParameter", request: true, text: "getThisParameter(): Symbol | undefined;" },
-    { name: "getTypeParameters", request: true, text: "getTypeParameters(): readonly TypeParameter[];" },
-    { name: "thisParameter", text: "readonly thisParameter?: number | undefined;" },
-  ] },
-];
+/** The named views of the host classes and interfaces (`tools/contracts/typescript.d.ts`). */
+export const hostViews: readonly HostView[] = loaded.hostViews;
 
-/** The stated type guards (T7, COMPILER-API.md, "Stated type guards"): the
- * sync API's predicates over `Type` a unit narrows by, each read at its
- * reviewed declaration (`dist/api/sync/api.d.ts`), its plain signature and
- * its promise about its argument, both changing no value and no spine. Its
- * implementation (`dist/api/sync/api.js`), which `tests/compiler-api.mts`
- * compares with the function Node loads, reads its argument's own data
- * field `flags` (`isTypeReference`, through the module's `isObjectType`,
- * also `objectFlags`) and the enum objects C1 checks, and nothing else: on a
- * host `Type`, a `TypeObject` whose prototype defines no accessor, it runs
- * no code of the program, makes no request, writes nothing and throws
- * nothing. Its promise is T7: on a value of a host type
- * it returns `true` for, the members the promised interface adds over `Type`
- * return values of their declared types. The `this is X` methods of `Type`
- * calling them are outside the fragment (`invalid-compiler-api-type-method`). */
-export const statedGuards: readonly { name: string; text: string; implementation: string }[] = [
-  { name: "isUnionType", text: "export declare function isUnionType(type: Type): type is UnionType;",
-    implementation: "function isUnionType(type) {\n    return (type.flags & TypeFlags.Union) !== 0;\n}" },
-  { name: "isIntersectionType", text: "export declare function isIntersectionType(type: Type): type is IntersectionType;",
-    implementation: "function isIntersectionType(type) {\n    return (type.flags & TypeFlags.Intersection) !== 0;\n}" },
-  { name: "isStringLiteralType", text: "export declare function isStringLiteralType(type: Type): type is StringLiteralType;",
-    implementation: "function isStringLiteralType(type) {\n    return (type.flags & TypeFlags.StringLiteral) !== 0;\n}" },
-  { name: "isNumberLiteralType", text: "export declare function isNumberLiteralType(type: Type): type is NumberLiteralType;",
-    implementation: "function isNumberLiteralType(type) {\n    return (type.flags & TypeFlags.NumberLiteral) !== 0;\n}" },
-  { name: "isBigIntLiteralType", text: "export declare function isBigIntLiteralType(type: Type): type is BigIntLiteralType;",
-    implementation: "function isBigIntLiteralType(type) {\n    return (type.flags & TypeFlags.BigIntLiteral) !== 0;\n}" },
-  { name: "isBooleanLiteralType", text: "export declare function isBooleanLiteralType(type: Type): type is BooleanLiteralType;",
-    implementation: "function isBooleanLiteralType(type) {\n    return (type.flags & TypeFlags.BooleanLiteral) !== 0;\n}" },
-  { name: "isTypeReference", text: "export declare function isTypeReference(type: Type): type is TypeReference;",
-    implementation: "function isTypeReference(type) {\n    return isObjectType(type) && (type.objectFlags & ObjectFlags.Reference) !== 0;\n}" },
-  { name: "isTupleType", text: "export declare function isTupleType(type: Type): type is TupleType;",
-    implementation: "function isTupleType(type) {\n    return isObjectType(type) && (type.objectFlags & ObjectFlags.Tuple) !== 0;\n}" },
-];
+/** The stated type guards over `Type` (`tools/contracts/typescript.d.ts`). */
+export const statedGuards: readonly { readonly name: string; readonly text: string; readonly implementation: string }[] = loaded.statedGuards;
 
 /** The reading of a view member explicitly marked `request`: each signature
  * at `{value: any, spine: grow}`, on normal return only. An unmarked member
@@ -456,44 +166,22 @@ export function tableReading(type: TypeTerm, isLibraryMap: (id: DeclarationIdent
   return { ...type, result: { ...type.result, args: [{ k: "atom", name: "string", span: key.span }, value] } };
 }
 
+type SyncMethodOwner = "Symbol" | "Checker" | "SnapshotObjectRegistry";
+function parseSyncOwner(owner: string): SyncMethodOwner {
+  if (owner === "Symbol" || owner === "Checker" || owner === "SnapshotObjectRegistry") return owner;
+  throw Error(`typescript.d.ts: unexpected @auditedSyncOwner ${owner}`);
+}
+
 /** The audited implementations of the symbol tables and the type predicate
- * (COMPILER-API.md, "Audits of sync members"), each a method of the sync
- * API's class `owner` (`SnapshotObjectRegistry`, the symbols' registry, is
- * no export) as Node loads it, which C7 compares with the method's text. */
-export const auditedSyncMethods: readonly { owner: "Symbol" | "Checker" | "SnapshotObjectRegistry"; name: string; implementation: string }[] = [
-  { owner: "Symbol", name: "getMembers",
-    implementation: "getMembers() {\n        return this.membersCache ??= this.fetchSymbolTable(\"getMembersOfSymbol\");\n    }" },
-  { owner: "Symbol", name: "getExports",
-    implementation: "getExports() {\n        return this.exportsCache ??= this.fetchSymbolTable(\"getExportsOfSymbol\");\n    }" },
-  { owner: "Symbol", name: "fetchSymbolTable",
-    implementation: "fetchSymbolTable(method) {\n        const symbols = this.objectRegistry.fetchSymbols(this, method, undefined, this.canonicalProject.id);\n        const table = new Map();\n        for (const symbol of symbols) {\n            table.set(symbol.escapedName, symbol);\n        }\n        return table;\n    }" },
-  { owner: "SnapshotObjectRegistry", name: "fetchSymbols",
-    implementation: "fetchSymbols(source, method, handles, projectId) {\n        if (handles) {\n            const result = new Array(handles.length);\n            let allCached = true;\n            for (let i = 0; i < handles.length; i++) {\n                const cached = this.getSymbol(handles[i]);\n                if (!cached) {\n                    allCached = false;\n                    break;\n                }\n                result[i] = cached;\n            }\n            if (allCached)\n                return result;\n        }\n        const symbolData = this.client.apiRequest(method, {\n            snapshot: this.snapshotId,\n            project: projectId,\n            objectId: source.id,\n        });\n        if (symbolData == null)\n            return [];\n        else\n            return symbolData.map(data => this.getOrCreateSymbol(data));\n    }" },
-  { owner: "Checker", name: "getTypePredicateOfSignature",
-    implementation: "getTypePredicateOfSignature(signature) {\n        const data = this.client.apiRequest(\"getTypePredicateOfSignature\", {\n            snapshot: this.snapshotId,\n            project: this.project.id,\n            signature: signature.id,\n        });\n        if (!data)\n            return undefined;\n        return {\n            kind: data.kind,\n            parameterIndex: data.parameterIndex,\n            parameterName: data.parameterName,\n            type: data.type ? this.objectRegistry.getOrCreateType(data.type) : undefined,\n        };\n    }" },
-];
+ * (`tools/contracts/typescript.d.ts`). */
+export const auditedSyncMethods: readonly { readonly owner: SyncMethodOwner; readonly name: string; readonly implementation: string }[] =
+  loaded.auditedSyncMethods.map(m => ({ owner: parseSyncOwner(m.owner), name: m.name, implementation: m.implementation }));
 
-/** The host package's node list interface, read as a dense readonly array of
- * its elements with the members `hostNodeListMembers` states
- * (COMPILER-API.md, "Node lists in the model"), never through its
- * declaration. */
-export const hostNodeList = "NodeArray";
+/** The host package's node list interface (`tools/contracts/typescript.d.ts`). */
+export const hostNodeList: string = loaded.hostNodeList;
 
-/** A node list's own members (COMPILER-API.md, "Node lists"; T4): each with
- * the declaration that states it, as reviewed (`owner` the interface
- * declaring it, `text` its declaration), what backs it on a
- * `RemoteNodeList` (a prototype getter reading the list's buffer, or an own
- * data field the constructor initializes and nothing writes), and the
- * contract the model reads it at, readonly. `hasTrailingComma`, declared
- * optional, is an own data field holding `undefined` on every list: it is
- * read as present, at `boolean | undefined`. */
-export const hostNodeListMembers: readonly { name: string; owner: string; text: string;
-    backing: "getter" | "field"; contract: "number" | "boolean | undefined" }[] = [
-  { name: "pos", owner: "ReadonlyTextRange", text: "readonly pos: number;", backing: "getter", contract: "number" },
-  { name: "end", owner: "ReadonlyTextRange", text: "readonly end: number;", backing: "getter", contract: "number" },
-  { name: "hasTrailingComma", owner: "NodeArray", text: "hasTrailingComma?: boolean;", backing: "field", contract: "boolean | undefined" },
-  { name: "transformFlags", owner: "NodeArray", text: "transformFlags: number;", backing: "field", contract: "number" },
-];
+/** A node list's own members (`tools/contracts/typescript.d.ts`). */
+export const hostNodeListMembers: readonly HostNodeListMember[] = loaded.hostNodeListMembers;
 
 /** The record of a node list's own members, each a required readonly field
  * at its contract, located at `span`: the model's node list is the dense
