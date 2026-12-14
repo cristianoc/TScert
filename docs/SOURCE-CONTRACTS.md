@@ -92,7 +92,7 @@ strictly typechecked `.d.ts` files under
 - **Signatures, effects, bounds, and trust.**
   Each entry pins its upstream declaration verbatim with `@reviewed` (repeatable
   for alternative pinned installations), states its reviewed signature using
-  TScert's type wrappers (`Effects<P, T>`, `AtMost<P>`, `Fresh<T>`,
+  TScert's type wrappers (`Effects<P, T>`, `Footprint`, `AtMost<P>`, `Fresh<T>`,
   `FreshRegion<T>`, `FreshObject<T>`, `FreshBuffer<T>`, `Dense<T>`,
   `Sparse<T>`, `SafeInt`, `NonHost`, `NonHostObject`, `Callable`,
   `NativeIterator`, `NativeSetView`, `NativeMapView`, `Guards<i, T>`,

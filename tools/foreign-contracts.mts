@@ -979,12 +979,15 @@ class ContractParser {
       const name = this.takeName();
       if (this.current() === SyntaxKind.ExtendsKeyword) {
         this.next();
-        if (this.isWord("AtMost")) {
+        if (this.isWord("Footprint")) {
+          this.next();
+          out.push({ kind: "effect", name, max: topFootprint });
+        } else if (this.isWord("AtMost")) {
           this.next();
           this.expect(SyntaxKind.LessThanToken, "'<' after AtMost");
-          const frame = this.parseFrameLiteral([]);
+          const frame = this.parseFrameArg([], []);
           this.expect(SyntaxKind.GreaterThanToken, "'>' closing AtMost");
-          if (frame.kind !== "closed") this.fail("AtMost<P> requires a closed footprint literal");
+          if (frame.kind !== "closed") this.fail("AtMost<P> requires a closed footprint");
           out.push({ kind: "effect", name, max: frame.footprint });
         } else {
           const { type } = this.parseType(seen, []);
@@ -2160,23 +2163,52 @@ class ContractParser {
         this.next();
         return { kind: "var", name, onThrow: false };
       }
-      this.fail(`unknown effect variable ${name}`);
+      if (name === "Footprint") {
+        this.next();
+        return { kind: "closed", footprint: topFootprint, onThrow: false };
+      }
+      if (this.aliases.has(name)) {
+        this.next();
+        return this.frameFromAlias(name, paramNames);
+      }
+      this.fail(`unknown effect variable or footprint alias ${name}`);
     }
     return this.parseFrameLiteral(paramNames);
   }
 
+  private frameFromAlias(name: string, paramNames: readonly string[]): Exclude<ParsedFrame, { kind: "var" }> {
+    const term = this.aliases.get(name);
+    if (
+      term === undefined ||
+      term.k !== "object" ||
+      term.stringIndex !== null ||
+      term.calls.length > 0 ||
+      term.prototype !== undefined
+    ) {
+      this.fail(`footprint alias ${name} must be an object literal type`);
+    }
+    const entries: { key: string; value: string | true }[] = [];
+    for (const f of term.fields) {
+      if (typeof f.name !== "string") {
+        this.fail(`footprint alias ${name} cannot have symbol-keyed fields`);
+      }
+      if (f.optional || f.readonly) {
+        this.fail(`footprint alias ${name} field ${f.name} cannot be optional or readonly`);
+      }
+      if (f.type.k === "literal" && f.type.name === "true") {
+        entries.push({ key: f.name, value: true });
+      } else if (f.type.k === "literal" && f.type.name === "string") {
+        entries.push({ key: f.name, value: f.type.text });
+      } else {
+        this.fail(`invalid value for ${f.name} in footprint alias ${name}`);
+      }
+    }
+    return this.buildFrameFromEntries(entries, paramNames);
+  }
+
   private parseFrameLiteral(paramNames: readonly string[]): Exclude<ParsedFrame, { kind: "var" }> {
     this.expect(SyntaxKind.OpenBraceToken, "'{' in Effects frame");
-    let value: ClosedFootprint["value"] = "keep";
-    let spine: SpineChange = "keep";
-    let view: SpineChange | undefined;
-    let onThrow = false;
-    let receiverSpine = false;
-    const regionEntries: FrameEntry[] = [];
-    let hasClassKey = false;
-    let viewBufferSlot: number | null = null;
-    let allViewsWrite = false;
-
+    const entries: { key: string; value: string | true }[] = [];
     while (this.current() !== SyntaxKind.CloseBraceToken) {
       let key: string;
       if (this.current() === SyntaxKind.StringLiteral) {
@@ -2188,11 +2220,39 @@ class ContractParser {
       this.expect(SyntaxKind.ColonToken, `':' after frame key ${key}`);
       if (key === "onThrow") {
         this.expect(SyntaxKind.TrueKeyword, "'true' for onThrow");
-        onThrow = true;
+        entries.push({ key, value: true });
       } else {
         if (this.current() !== SyntaxKind.StringLiteral) this.fail(`expected change string for ${key}`);
-        const change = parseChange(this.scanner.getTokenValue());
+        entries.push({ key, value: this.scanner.getTokenValue() });
         this.next();
+      }
+      if (this.current() === SyntaxKind.SemicolonToken || this.current() === SyntaxKind.CommaToken) this.next();
+    }
+    this.expect(SyntaxKind.CloseBraceToken, "'}' closing Effects frame");
+    return this.buildFrameFromEntries(entries, paramNames);
+  }
+
+  private buildFrameFromEntries(
+      entries: readonly { readonly key: string; readonly value: string | true }[],
+      paramNames: readonly string[],
+  ): Exclude<ParsedFrame, { kind: "var" }> {
+    let value: ClosedFootprint["value"] = "keep";
+    let spine: SpineChange = "keep";
+    let view: SpineChange | undefined;
+    let onThrow = false;
+    let receiverSpine = false;
+    const regionEntries: FrameEntry[] = [];
+    let hasClassKey = false;
+    let viewBufferSlot: number | null = null;
+    let allViewsWrite = false;
+
+    for (const { key, value: raw } of entries) {
+      if (key === "onThrow") {
+        if (raw !== true) this.fail("'true' expected for onThrow");
+        onThrow = true;
+      } else {
+        if (raw === true) this.fail(`expected change string for ${key}`);
+        const change = parseChange(raw);
         if (change === null) this.fail(`invalid change for ${key}`);
         if (key === "values" || key === "fields") { value = onValue(change); hasClassKey = true; }
         else if (key === "spines") { spine = onSpine(change); hasClassKey = true; }
@@ -2223,9 +2283,7 @@ class ContractParser {
           this.fail(`unsupported Effects frame key ${key}`);
         }
       }
-      if (this.current() === SyntaxKind.SemicolonToken || this.current() === SyntaxKind.CommaToken) this.next();
     }
-    this.expect(SyntaxKind.CloseBraceToken, "'}' closing Effects frame");
 
     if (allViewsWrite) {
       return { kind: "frame", entries: viewWriteFrame, onThrow, receiverSpine };

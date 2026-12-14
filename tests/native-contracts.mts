@@ -546,6 +546,73 @@ for (const name of Object.keys(notInNode)) {
   const builtDemo = must(extended.intrinsics[0], "demo intrinsic").build(t => t, () => num);
   assert.equal(builtDemo.k, "intersection");
   assert.equal(builtDemo.parts.length, 2);
+
+  // `E extends Footprint` and named footprint aliases desugar identically to inline literals.
+  const aliased = parseForeignContracts(`
+    type KeepSpines = { values: "any"; spines: "keep" };
+    interface Bag<T> {
+      /**
+       * @spec Test Bag.forEach
+       * @from Bag
+       * @reviewed forEach(fn: (v: T) => void): void;
+       * @minSpine grow
+       */
+      forEach<E extends Footprint>(
+        fn: (v: T) => Effects<E, void>
+      ): Effects<E, void>;
+      /**
+       * @spec Test Bag.map
+       * @from Bag
+       * @reviewed map(fn: (v: T) => T): T[];
+       */
+      map<E extends AtMost<KeepSpines>>(
+        fn: (v: T) => Effects<E, T>
+      ): Effects<KeepSpines, T[]>;
+    }
+  `, "aliased.d.ts");
+  const inline = parseForeignContracts(`
+    interface Bag<T> {
+      /**
+       * @spec Test Bag.forEach
+       * @from Bag
+       * @reviewed forEach(fn: (v: T) => void): void;
+       * @minSpine grow
+       */
+      forEach<E extends AtMost<{ values: "any"; spines: "any" }>>(
+        fn: (v: T) => Effects<E, void>
+      ): Effects<E, void>;
+      /**
+       * @spec Test Bag.map
+       * @from Bag
+       * @reviewed map(fn: (v: T) => T): T[];
+       */
+      map<E extends AtMost<{ values: "any"; spines: "keep" }>>(
+        fn: (v: T) => Effects<E, T>
+      ): Effects<{ values: "any"; spines: "keep" }, T[]>;
+    }
+  `, "inline.d.ts");
+  assert.deepEqual(aliased.interfaces.get("Bag"), inline.interfaces.get("Bag"));
+
+  assert.throws(
+    () => parseForeignContracts(`
+      type NotAFootprint = string;
+      interface Bad {
+        /** @spec Test bad alias @reviewed f(): void; */
+        f<E extends AtMost<NotAFootprint>>(): Effects<E, void>;
+      }
+    `, "bad-alias.d.ts"),
+    /must be an object literal type/,
+  );
+  assert.throws(
+    () => parseForeignContracts(`
+      type BadKey = { values: "bogus" };
+      interface Bad {
+        /** @spec Test bad key @reviewed f(): void; */
+        f(): Effects<BadKey, void>;
+      }
+    `, "bad-key.d.ts"),
+    /invalid change for values/,
+  );
 }
 
 process.stdout.write(`native contracts: ${discovered.size} bound contracts discovered, ${discovered.size - Object.keys(notInNode).length} checked under Node, ${Object.keys(notInNode).length} exempted; declarative .d.ts loader verified\n`);
