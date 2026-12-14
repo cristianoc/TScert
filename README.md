@@ -176,6 +176,7 @@ pinned in [`.nvmrc`](.nvmrc)):
 ```sh
 npm install --save-dev @cristianoc/tscert
 npx tscert src/example.ts --project . --contracts
+npx tscert src/example.ts --project . --explain
 npx tscert --batch src/first.ts src/second.ts --project .
 ```
 
@@ -183,7 +184,10 @@ Commit-pinned previews are also published per pull request via `pkg.pr.new` and
 as GitHub Actions tarballs (`tscert-linux-x64`, `tscert-darwin-arm64`).
 
 `tscert` outputs JSON verdicts (one JSON line per file in `--batch` mode) and
-exits 0 only when all inputs verify. Projects writing effect or arithmetic
+exits 0 only when all inputs verify. Pass `--explain` for colored,
+human-readable per-unit verdicts (with `--fn <name>`, `-d*` stage dumps such as
+`-dlowering`/`-dcalculus`/`-dfacts`/`-deffects`/`-dwork`, and `--lang` to print
+the calculus language). Projects writing effect or arithmetic
 annotations (`Effects`, `Footprint`, `AtMost`, `Join`, `Fresh`, `SafeInt`,
 `Dense`) add `"@cristianoc/tscert/effects"` to `compilerOptions.types`. Full
 CLI and `--contracts` / `--contracts=ts` output documentation lives in
@@ -218,6 +222,8 @@ make help                                              # all targets
 - **Source & contracts:** [SOURCE-MODEL.md](docs/SOURCE-MODEL.md),
   [SOURCE-ELABORATION.md](docs/SOURCE-ELABORATION.md),
   [SOURCE-CONTRACTS.md](docs/SOURCE-CONTRACTS.md),
+  [tools/contracts/README.md](tools/contracts/README.md) (declarative `.d.ts`
+  foreign contracts and `dev/host-audit.mts` library auditing),
   [SOURCE-FRAGMENT.md](docs/SOURCE-FRAGMENT.md),
   [ANNOTATIONS.md](docs/ANNOTATIONS.md), [AGENT-GUIDE.md](docs/AGENT-GUIDE.md).
 - **Benchmarks & development:** [CENSUS.md](docs/CENSUS.md),
