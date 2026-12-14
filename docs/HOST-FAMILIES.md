@@ -846,8 +846,14 @@ field and tag enum, and computes $`K_g`$ by evaluating $`c`$ over
 $`\mathcal T_F`$, the values of the enum the entry point exports as Node
 loads it. A function outside the contract, or one whose bindings do not
 resolve, gets no entry: it loses its predicate and any preservation effect.
-The generator's output is compared with each family's reviewed table in a
-fast check (`tests/compiler-api-guards.mts`),
+Each host family's specification is split into two files under
+`tools/contracts/` (see [tools/contracts/README.md](../tools/contracts/README.md)):
+a hand-written `.d.ts` overlay (`HostRequests`, `HostTables`, `Effects`, and
+type refinements over the upstream package's types) and a machine-generated
+`.audit.json` lockfile holding file SHA-256 digests, guard-table entries, and
+open-read keys, maintained with `dev/host-audit.mts` (`scaffold`, `lock`,
+`audit`). The generator's output is compared with each family's reviewed
+lockfile in a fast check (`tests/compiler-api-guards.mts`),
 and a Node run of every entry on an object of each tag compares its answers
 with $`K_g`$, and a run on `undefined` of each entry whose $`u_g`$ is
 `throws` or `false`, with further arguments and a receiver and without,

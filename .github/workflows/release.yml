@@ -148,8 +148,6 @@ jobs:
 
       - name: Publish packages to npm
         if: needs.resolve.outputs.dry_run != 'true'
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
           for pkg in tscert-linux-x64 tscert-darwin-arm64 tscert; do
             (cd "_build/release-packages/$pkg" && npm publish --access public --provenance)
