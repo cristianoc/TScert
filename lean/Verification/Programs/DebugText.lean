@@ -67,14 +67,18 @@ def arith (op : Arith) : String :=
   | .bitAnd => "&" | .bitOr => "|" | .shl => "<<" | .shr => ">>" | .ushr => ">>>"
   | .lt => "<" | .le => "<=" | .gt => ">" | .ge => ">=" | .eq => "===" | .looseEq => "=="
 
-/-- A term, at most `depth` constructors deep (`…` below). -/
-partial def term (depth : Nat := 6) : Tm → String
+/-- A term, at most `depth` constructors deep (`…` below), formatting free
+slot variables via `varFmt` and nested `letE` binders as `$letK`. -/
+partial def termWith (varFmt : Nat → String) (depth : Nat := 6) (env : List String := []) : Tm → String
   | t =>
     if depth = 0 then "…" else
-    let go := term (depth - 1)
+    let go := termWith varFmt (depth - 1) env
     let args := fun (ts : List Tm) => String.intercalate ", " (ts.map go)
     match t with
-    | .var i => s!"#{i}"
+    | .var i =>
+      match env[i]? with
+      | some nm => nm
+      | none => varFmt (i - env.length)
     | .nul => "null" | .undef => "undefined" | .tru => "true" | .fls => "false"
     | .num bits => numBits bits
     | .str v => v.quote
@@ -82,7 +86,9 @@ partial def term (depth : Nat := 6) : Tm → String
     | .sym id => s!"sym({id})"
     | .invoke f r as => s!"{go f}.call({go r}{if as.isEmpty then "" else ", " ++ args as})"
     | .construct f as => s!"new {go f}({args as})"
-    | .letE a b => s!"let {go a} in {go b}"
+    | .letE a b =>
+      let nm := s!"$let{env.length}"
+      s!"let {nm} = {go a} in {termWith varFmt (depth - 1) (nm :: env) b}"
     | .objAt _ _ id => s!"obj@{id}"
     | .makeAt _ names inits => s!"\{{String.intercalate ", " ((names.zip inits).map fun (k, v) => s!"{key k}: {go v}")}}"
     | .readAt k a => s!"{go a}.{key k}"
@@ -103,23 +109,27 @@ partial def term (depth : Nat := 6) : Tm → String
     | .goto es .. => s!"goto[{es.length} nodes]"
     | .frame es .. => s!"frame[{es.length} nodes]"
 
+/-- A term, at most `depth` constructors deep (`…` below), with raw `#i` slots. -/
+def term (depth : Nat := 6) (t : Tm) : String :=
+  termWith (fun i => s!"#{i}") depth [] t
+
 def target (t : Target) : String :=
   match t.mapping with
   | none => s!"n{t.label}"
-  | some m => s!"n{t.label}{m}"
+  | some m => s!"n{t.label}(" ++ String.intercalate ", " (m.map fun i => s!"#{i}") ++ ")"
 
 def continuation : Continuation → String
   | .ret => "return"
-  | .bind t => s!"bind → {target t}"
+  | .bind t => s!"push result as #0; → {target t}"
   | .effect t => s!"→ {target t}"
-  | .branch y n => s!"yes → {target y}, no → {target n}"
-  | .branchBind y n => s!"bind; yes → {target y}, no → {target n}"
-  | .tagBind k y n => s!"bind; test {tag k}: yes → {target y}, no → {target n}"
+  | .branch y n => s!"if result: yes → {target y}, no → {target n}"
+  | .branchBind y n => s!"push result as #0; if result: yes → {target y}, no → {target n}"
+  | .tagBind k y n => s!"push result as #0; test {tag k}: yes → {target y}, no → {target n}"
 
 /-- A node: its term and where it continues. -/
 def node (n : ControlFlow.Node) : String :=
   s!"{term 8 n.expression}   [{continuation n.continuation}]" ++
-    (match n.handler with | some h => s!" handler → {target h}" | none => "")
+    (match n.handler with | some h => s!" handler (push err as #0) → {target h}" | none => "")
 
 def termKind (base : String) : HeapKnowledge.Term.Kind → String
   | .value => base

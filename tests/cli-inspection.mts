@@ -81,12 +81,12 @@ function main(): void {
     assert.match(explain.stdout, /pairAt@/);
     assert.match(explain.stdout, /heartbeats/);
 
-    // 6. Focused --fn pairAt -dall shows lowering, calculus, facts, effects, work, contracts
+    // 6. Focused --fn pairAt -dall shows lowering, calculus (SSA assembly), facts, effects, work, contracts
     const allDump = runCliProc([statedFile, "--fn", "pairAt", "-dall"], 0, env);
     assert.match(allDump.stdout, /── lowering \(source execution CFG & operand plans\) ──/);
     assert.match(allDump.stdout, /── calculus & facts ──/);
-    assert.match(allDump.stdout, /#0:h/);
-    assert.match(allDump.stdout, /#1:c/);
+    assert.match(allDump.stdout, /%h\b/);
+    assert.match(allDump.stdout, /%c\b/);
     assert.match(allDump.stdout, /line \d+:/);
     // Readable numbers (2, 1), never raw IEEE-754 uint64 bits
     assert.doesNotMatch(allDump.stdout, /num\(46\d{17}\)/);
@@ -99,12 +99,14 @@ function main(): void {
     assert.match(allDump.stdout, /subtype \(core, fast%\)/);
     assert.match(allDump.stdout, /── external contracts relied on ──/);
 
-    // 7. Discriminated union narrowing (-dcalculus -dfacts)
+    // 7. Discriminated union narrowing (-dcalculus -dfacts): SSA tag test and merge phi params
     const unionFile = join(root, "pipeline/examples/field-equality-union.ts");
     const unionOut = runCliProc([unionFile, "--fn", "kindOf", "-dcalculus", "-dfacts"], 0, env);
     assert.match(unionOut.stdout, /✓ verified/);
     assert.match(unionOut.stdout, /── calculus & facts ──/);
-    assert.match(unionOut.stdout, /test ==="a":/);
+    assert.match(unionOut.stdout, /if \(%\d+ === "a"\) → n\d+ else → n\d+\(%mode\.1 = %mode\)/);
+    assert.match(unionOut.stdout, /n\d+\(%mode\.1\):/);
+    assert.match(unionOut.stdout, /return %mode\.1/);
     assert.doesNotMatch(unionOut.stdout, /test\(==="a"/);
 
     // 8. --explain --json emits structured JSON containing inspections
@@ -115,7 +117,7 @@ function main(): void {
       "expected --explain --json to include inspections array",
     );
 
-    // 9. Refused function still prints lowered calculus + partial walk facts + STOPPED AT node
+    // 9. Refused function still prints SSA calculus + partial walk facts + STOPPED AT node
     const badProj = join(workDir, "bad-proj");
     mkdirSync(badProj, { recursive: true });
     writeFileSync(
@@ -140,12 +142,12 @@ function main(): void {
     assert.match(refused.stdout, /✗ unverified/);
     assert.match(refused.stdout, /── calculus & facts ──/);
     assert.match(refused.stdout, /function oob@\d+\s+\(xs:/);
-    assert.match(refused.stdout, /✗ STOPPED AT n\d+: refused: expression at node \d+: #0/);
+    assert.match(refused.stdout, /✗ STOPPED AT n\d+: refused: expression at node \d+: %\d+/);
     assert.doesNotMatch(refused.stdout, /✗ STOPPED AT n\d+:.*Verification\.Tm\./);
     assert.match(refused.stdout, /── deterministic work \(`UnitWork`\) ──/);
 
-    // 10. Faithfulness: -dlowering prints clean ANF (no observe wrappers, no fabricated
-    //     subexpression duplicates), binds function params in header, and shifts post-step `names:`.
+    // 10. Faithfulness: -dlowering prints clean ANF; default -dcalculus/-dfacts renders
+    //     LLVM-style SSA assembly without De Bruijn slot clutter; --raw-slots exposes raw #i slots.
     const helloFile = join(badProj, "hello.ts");
     writeFileSync(
       helloFile,
@@ -163,11 +165,30 @@ function main(): void {
     const topLevelLets = helloOut.stdout.match(/^        let /gm) ?? [];
     assert.equal(topLevelLets.length, 0, `expected 0 ANF let temporaries for atomic operands, got ${topLevelLets.length}:\n${helloOut.stdout}`);
     assert.match(helloOut.stdout, /^        eval "hello, " \+ name$/m);
-    assert.match(helloOut.stdout, /names:\s+#0=v\d+\s+#1:name=v\d+/);
-    assert.doesNotMatch(helloOut.stdout, /names:\s+#0:name=/);
+    assert.match(helloOut.stdout, /body greet\(%name\)/);
+    assert.match(helloOut.stdout, /n1:\s+%1 = "hello, " : "hello, "\s+→ n0/);
+    assert.match(helloOut.stdout, /n0:\s+%2 = \(%1 \+ %name\) : string;\s+return %2/);
+    assert.match(helloOut.stdout, /slen\(%2\) \+ -slen\(%1\) \+ -slen\(%name\) ≤ 0/);
+    assert.doesNotMatch(helloOut.stdout, /\bv\d+:/);
+    assert.doesNotMatch(helloOut.stdout, /\[push result as #0/);
     assert.doesNotMatch(allDump.stdout, /Verification\./);
 
-    process.stdout.write("cli-inspection: --lang, --help, --explain, --fn, -dlowering/-dcalculus/-dfacts/-deffects/-dwork/-dcontracts/-dall, --json, and refused-unit STOPPED trace all passed\n");
+    // 10b. --raw-slots preserves the De Bruijn slot view with explicit push & slot args.
+    const helloRaw = runCliProc([helloFile, "--project", badProj, "-dcalculus", "-dfacts", "--raw-slots"], 0, env);
+    assert.match(helloRaw.stdout, /\[push result as #0; → n0\(#1, #0, #1\)\]/);
+    assert.match(helloRaw.stdout, /names:\s+#0:result=v\d+\s+#1:name=v\d+/);
+    assert.match(helloRaw.stdout, /names:\s+result=v\d+\s+#0=v\d+\s+#1=v\d+\s+#2:name=v\d+/);
+    assert.doesNotMatch(helloRaw.stdout, /names:\s+#0:name=/);
+
+    // 11. Exception handlers bind the caught SSA register (`throws %e → n0`), and
+    //     show explicit push in `--raw-slots`.
+    const tryFile = join(root, "pipeline/examples/try-catch.ts");
+    const tryOut = runCliProc([tryFile, "--fn", "rethrow", "-dcalculus", "-dfacts"], 0, env);
+    assert.match(tryOut.stdout, /throws %e → n0/);
+    const tryRaw = runCliProc([tryFile, "--fn", "rethrow", "-dcalculus", "-dfacts", "--raw-slots"], 0, env);
+    assert.match(tryRaw.stdout, /throws \(push err as #0\) → n0\(#0, #0, #2, #3\)/);
+
+    process.stdout.write("cli-inspection: --lang, --help, --explain, --fn, -dlowering/-dcalculus/-dfacts/-deffects/-dwork/-dcontracts/-dall, --raw-slots, --json, and refused-unit STOPPED trace all passed\n");
   } finally {
     rmSync(workDir, { recursive: true, force: true });
   }

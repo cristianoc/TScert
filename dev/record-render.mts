@@ -645,7 +645,7 @@ function renderInspectionDelta(before: readonly string[], after: readonly string
 
 /** Highlight a core-calculus term (`#i`, `nK`, keywords, strings, numbers) cleanly. */
 function highlightCalculusTerm(text: string): string {
-  const tok = /("(?:[^"\\]|\\.)*")|(\b(?:null|undefined|true|false|new|throw|let|in|test|len|merge|sym|goto|frame|arr|view)\b)|(#\d+(?::[^\s,()[\]{}]+)?|\b[nv]\d+(?:@entry)?\b)|(-?\b\d+(?:\.\d+)?n?\b)/g;
+  const tok = /("(?:[^"\\]|\\.)*")|(\b(?:null|undefined|true|false|new|throw|let|in|test|len|merge|sym|goto|frame|arr|view)\b)|(%(?:[A-Za-z_$][A-Za-z0-9_$]*(?:\.\d+)?|\d+)(?:@entry)?|#\d+(?::[^\s,()[\]{}]+)?|\b[nv]\d+(?:@entry)?\b)|(-?\b\d+(?:\.\d+)?n?\b)/g;
   let out = "";
   let last = 0;
   for (const m of text.matchAll(tok)) {
@@ -871,7 +871,20 @@ function formatInspectionLine(line: string, panelKind: string, diffCls: string):
     );
   }
 
-  // 10. Lowered core calculus node (`-dcalculus` / `-dfacts`)
+  // 10a. SSA assembly phi block header: `n0(v4:i, v5:n, …):`
+  const phiHead = /^([▸✗·])?\s*(n\d+)(\([^)]*\)):$/.exec(t);
+  if (phiHead && phiHead[2] !== undefined && phiHead[3] !== undefined) {
+    const marker = phiHead[1] ?? "";
+    const nodeCls = marker === "✗" ? "ins-node stopped" : marker === "▸" ? "ins-node entry" : marker === "·" ? "ins-node unvisited" : "ins-node";
+    return wrap(
+      nodeCls,
+      `<span class="ins-nmark">${esc(marker || " ")}</span>` +
+        `<span class="ins-nid">${esc(phiHead[2])}</span>` +
+        `<span class="ins-term">${highlightCalculusTerm(phiHead[3])}:</span>`,
+    );
+  }
+
+  // 10b. Lowered core calculus node (raw `--raw-slots` or legacy excerpts)
   const calcNode = /^([▸✗·])?\s*(n\d+)\s+(.*?)\s{3}\[((?:[^[\]]|\[[^[\]]*\])+)\](.*)$/.exec(t);
   if (calcNode && calcNode[2] !== undefined && calcNode[3] !== undefined && calcNode[4] !== undefined) {
     const marker = calcNode[1] ?? "";
@@ -897,7 +910,7 @@ function formatInspectionLine(line: string, panelKind: string, diffCls: string):
       tail = (roleM[1] ?? "").trim();
       roleHtml = `<span class="ins-role">${esc(roleM[2])}</span>`;
     }
-    // Split optional `throws → nH`
+    // Split optional `throws ... → nH`
     const throwHtml = tail ? `<span class="ins-chip neg">${esc(tail)}</span>` : "";
 
     // Split optional `: ResultType` from `termPart` (avoid splitting `:` inside `? a : b` or `{ k: v }`)
@@ -916,6 +929,52 @@ function formatInspectionLine(line: string, panelKind: string, diffCls: string):
         `<span class="ins-nid">${esc(nid)}</span>` +
         `<span class="ins-term">${termHtml}</span>` +
         `<span class="ins-cont">${esc(cont)}</span>` +
+        throwHtml +
+        roleHtml +
+        locHtml,
+    );
+  }
+
+  // 10c. SSA assembly calculus node: `▸ n1:  v1 = "hello, " : "hello, "   → n0  [line 2: ...]`
+  const ssaNode = /^([▸✗·])?\s*(n\d+):\s+(.*)$/.exec(t);
+  if (ssaNode && ssaNode[2] !== undefined && ssaNode[3] !== undefined) {
+    const marker = ssaNode[1] ?? "";
+    const nid = ssaNode[2];
+    let body = ssaNode[3];
+    let locHtml = "";
+    const locM = /^(.*?)\s*\[((?:line |L)\d+:\s*(?:[^[\]]|\[[^[\]]*\])+)\]$/.exec(body);
+    if (locM && locM[2] !== undefined) {
+      body = (locM[1] ?? "").trim();
+      const colon = locM[2].indexOf(":");
+      const ln = locM[2].slice(0, colon);
+      const snip = locM[2].slice(colon + 1).trim();
+      locHtml = `<span class="ins-loc"><span class="ins-line">${esc(ln)}</span> <code>${highlight(snip)}</code></span>`;
+    }
+    let roleHtml = "";
+    const roleM = /^(.*?)\s*\(([a-z-]+)\)$/.exec(body);
+    if (roleM && roleM[2] !== undefined) {
+      body = (roleM[1] ?? "").trim();
+      roleHtml = `<span class="ins-role">${esc(roleM[2])}</span>`;
+    }
+    let throwHtml = "";
+    const thrM = /^(.*?)\s{2,}(throws\s+.*?→\s+n\d+(?:\([^)]*\))?)$/.exec(body);
+    if (thrM && thrM[2] !== undefined) {
+      body = (thrM[1] ?? "").trim();
+      throwHtml = `<span class="ins-chip neg">${esc(thrM[2])}</span>`;
+    }
+    let contHtml = "";
+    const jmpM = /^(.*?)\s{3}(→\s+n\d+(?:\([^)]*\))?)$/.exec(body);
+    if (jmpM && jmpM[2] !== undefined) {
+      body = (jmpM[1] ?? "").trim();
+      contHtml = `<span class="ins-cont">${esc(jmpM[2])}</span>`;
+    }
+    const nodeCls = marker === "✗" ? "ins-node stopped" : marker === "▸" ? "ins-node entry" : marker === "·" ? "ins-node unvisited" : "ins-node";
+    return wrap(
+      nodeCls,
+      `<span class="ins-nmark">${esc(marker || " ")}</span>` +
+        `<span class="ins-nid">${esc(nid)}:</span>` +
+        `<span class="ins-term">${highlightCalculusTerm(body)}</span>` +
+        contHtml +
         throwHtml +
         roleHtml +
         locHtml,
@@ -991,7 +1050,7 @@ function formatInspectionLine(line: string, panelKind: string, diffCls: string):
       `<span class="ins-fsign">${esc(factLine[1])}</span> ${kindChip}<span>${highlightCalculusTerm(factLine[3])}</span>`,
     );
   }
-  const edgeLine = /^edge\s+→\s+(\S+)\s+(.*)$/.exec(t);
+  const edgeLine = /^edge\s+→\s+(n\d+(?:\([^)]*\)|\[[^\]]*\])?|\S+)\s+(.*)$/.exec(t);
   if (edgeLine && edgeLine[1] !== undefined && edgeLine[2] !== undefined) {
     const pruned = edgeLine[2].includes("pruned");
     return wrap(

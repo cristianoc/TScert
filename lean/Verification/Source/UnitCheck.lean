@@ -1744,6 +1744,7 @@ private def encodeInspectEdge (e : SinglePass.InspectEdge) : Json :=
   Json.mkObj [
     ("source", toJson e.source),
     ("target", toJson e.target),
+    ("targetLabel", toJson e.targetLabel),
     ("pushed", toJson e.pushed),
     ("meets", toJson e.meets),
     ("carried", Json.arr (e.carried.map encodeInspectImplication).toArray)
@@ -1753,10 +1754,13 @@ private def encodeInspectNode (n : SinglePass.InspectNode) : Json :=
   Json.mkObj [
     ("id", toJson n.id),
     ("term", toJson n.term),
+    ("ssaTerm", toJson n.ssaTerm),
     ("continuation", toJson n.continuation),
     ("handler", toJson n.handler),
     ("liveSlots", toJson n.liveSlots),
     ("visited", toJson n.visited),
+    ("entryNames", toJson n.entryNames),
+    ("resultName", toJson n.resultName),
     ("slotsAfter", Json.arr (n.slotsAfter.map fun (s, nm) => Json.arr #[toJson s, toJson nm]).toArray),
     ("resultType", toJson n.resultType),
     ("factsAdded", Json.arr (n.factsAdded.map encodeInspectFact).toArray),
@@ -1791,6 +1795,12 @@ private def formatTypePromise : CallEffects.TypePromise → String
   | .guards p => s!"guards param #{p}"
   | .asserts p => s!"asserts param #{p}"
 
+private def encodeInspectTarget (t : ControlFlow.Target) : Json :=
+  Json.mkObj [
+    ("label", toJson t.label),
+    ("mapping", toJson t.mapping)
+  ]
+
 private def encodeStaticNodes (prog : ControlFlow.Program) (smap : RequestJson.SourceMap) : Json :=
   Json.arr <| (prog.zipIdx.map fun (nd, idx) =>
     let sm := (smap[idx]?).bind id
@@ -1803,11 +1813,25 @@ private def encodeStaticNodes (prog : ControlFlow.Program) (smap : RequestJson.S
     let slotNamesJ : Json := match sm with
       | some e => toJson (e.context.map (·.name))
       | none => Json.arr #[]
+    let (contKind, tagStr, targets) : String × Option String × List ControlFlow.Target :=
+      match nd.continuation with
+      | .ret => ("ret", none, [])
+      | .bind t => ("bind", none, [t])
+      | .effect t => ("effect", none, [t])
+      | .branch y n => ("branch", none, [y, n])
+      | .branchBind y n => ("branchBind", none, [y, n])
+      | .tagBind k y n => ("tagBind", some (DebugText.tag k), [y, n])
+    let isVarTerm : Bool := match nd.expression with | .var _ => true | _ => false
     Json.mkObj [
       ("id", toJson idx),
       ("term", toJson (DebugText.term 8 nd.expression)),
       ("continuation", toJson (DebugText.continuation nd.continuation)),
       ("handler", toJson (nd.handler.map DebugText.target)),
+      ("contKind", toJson contKind),
+      ("tag", toJson tagStr),
+      ("targets", Json.arr (targets.map encodeInspectTarget).toArray),
+      ("handlerTarget", match nd.handler with | some h => encodeInspectTarget h | none => .null),
+      ("isVarTerm", toJson isVarTerm),
       ("sourceSpan", spanJ),
       ("role", roleJ),
       ("slotNames", slotNamesJ)
