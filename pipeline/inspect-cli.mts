@@ -31,6 +31,7 @@ export type ParsedCliInspect = {
   explain: boolean;
   json: boolean;
   lang: boolean;
+  rawSlots: boolean;
   color: "auto" | "always" | "never";
   select: string[] | null;
   dumps: Set<DumpSection>;
@@ -53,12 +54,13 @@ const dumpNameMap: Readonly<Record<string, readonly DumpSection[]>> = {
 };
 
 /** Parse progressive inspection flags (`--explain`, `--lang`, `--fn`, `-d*`,
- * `--dump=...`, `--json`, `--color`, `--no-color`) while leaving all existing
- * CLI flags untouched. */
+ * `--dump=...`, `--raw-slots`, `--json`, `--color`, `--no-color`) while
+ * leaving all existing CLI flags untouched. */
 export function parseInspectArgs(rawArgs: readonly string[]): ParsedCliInspect {
   let explain = false;
   let json = false;
   let lang = false;
+  let rawSlots = false;
   let color: "auto" | "always" | "never" = "auto";
   let select: string[] | null = null;
   const dumps = new Set<DumpSection>();
@@ -74,6 +76,8 @@ export function parseInspectArgs(rawArgs: readonly string[]): ParsedCliInspect {
       json = true;
     } else if (arg === "--lang" || arg === "--help-calculus") {
       lang = true;
+    } else if (arg === "--raw-slots") {
+      rawSlots = true;
     } else if (arg === "--color" || arg === "--color=always") {
       color = "always";
     } else if (arg === "--no-color" || arg === "--color=never") {
@@ -83,7 +87,7 @@ export function parseInspectArgs(rawArgs: readonly string[]): ParsedCliInspect {
     } else if (arg === "--fn" || arg === "--select") {
       const next = rawArgs[i + 1];
       if (next === undefined || next.startsWith("-")) {
-        return { explain, json, lang, color, select, dumps, contractsFormat, rest, error: `${arg} expects a comma-separated list of function names` };
+        return { explain, json, lang, rawSlots, color, select, dumps, contractsFormat, rest, error: `${arg} expects a comma-separated list of function names` };
       }
       const names = next.split(",").map((s) => s.trim()).filter((s) => s !== "");
       select = select === null ? names : [...select, ...names];
@@ -105,19 +109,19 @@ export function parseInspectArgs(rawArgs: readonly string[]): ParsedCliInspect {
       const key = arg.slice(2);
       const mapped = dumpNameMap[key];
       if (mapped === undefined) {
-        return { explain, json, lang, color, select, dumps, contractsFormat, rest, error: `unknown dump flag '${arg}' (expected -dlowering, -dcalculus, -dfacts, -deffects, -dwork, -dcontracts, -dall)` };
+        return { explain, json, lang, rawSlots, color, select, dumps, contractsFormat, rest, error: `unknown dump flag '${arg}' (expected -dlowering, -dcalculus, -dfacts, -deffects, -dwork, -dcontracts, -dall)` };
       }
       for (const s of mapped) dumps.add(s);
       if (mapped.includes("contracts") && contractsFormat === null) contractsFormat = "text";
     } else if (arg.startsWith("--dump=")) {
       const items = arg.slice("--dump=".length).split(",").map((s) => s.trim()).filter((s) => s !== "");
       if (items.length === 0) {
-        return { explain, json, lang, color, select, dumps, contractsFormat, rest, error: "--dump= expects at least one section (lowering,calculus,facts,effects,work,contracts,all)" };
+        return { explain, json, lang, rawSlots, color, select, dumps, contractsFormat, rest, error: "--dump= expects at least one section (lowering,calculus,facts,effects,work,contracts,all)" };
       }
       for (const item of items) {
         const mapped = dumpNameMap[item];
         if (mapped === undefined) {
-          return { explain, json, lang, color, select, dumps, contractsFormat, rest, error: `unknown --dump section '${item}' (expected lowering, calculus, facts, effects, work, contracts, all)` };
+          return { explain, json, lang, rawSlots, color, select, dumps, contractsFormat, rest, error: `unknown --dump section '${item}' (expected lowering, calculus, facts, effects, work, contracts, all)` };
         }
         for (const s of mapped) dumps.add(s);
         if (mapped.includes("contracts") && contractsFormat === null) contractsFormat = "text";
@@ -127,7 +131,7 @@ export function parseInspectArgs(rawArgs: readonly string[]): ParsedCliInspect {
     }
   }
 
-  return { explain, json, lang, color, select, dumps, contractsFormat, rest, error: null };
+  return { explain, json, lang, rawSlots, color, select, dumps, contractsFormat, rest, error: null };
 }
 
 /** Whether ANSI color escapes should be emitted for human-readable output. */
@@ -159,12 +163,17 @@ export function calculusLanguageReference(): string {
     "TScert lowers each TypeScript function into an explicit control-flow graph of",
     "core calculus nodes (`ControlFlow.Node`), then verifies every node in a single",
     "proved Lean pass (`SinglePass`) over normalized types, heap facts, and frames.",
+    "By default `-dcalculus` / `-dfacts` render SSA assembly with LLVM-style `%name`",
+    "and `%K` value registers; pass `--raw-slots` to inspect raw De Bruijn `#i` slots",
+    "and SinglePass's internal `vK` IDs.",
     "",
-    "1. Slots, Nodes & Value Names",
-    "   #i           Context slot i (aligned with `#i:varName` from the TS source map).",
-    "   nL           CFG node ID L (entry marked `▸`, jump targets `→ nL`, `yes → nA`).",
-    "   vK           SSA-like value name K created by the walk; facts are stated over vK.",
-    "   vK@entry     Value of name vK at function entry (used in `@ensures` and framing).",
+    "1. Registers, Nodes & Value Names",
+    "   %name / %K   SSA value register: `%name` for a TS variable (`%name.1`, … on",
+    "                reassignment/phi), `%K` for an unnamed temporary; instructions,",
+    "                jumps, `facts:`, and `⇒` all refer to the same register.",
+    "   %name@entry  Value of a register at function entry (in `@ensures` / framing).",
+    "   nL           CFG node ID L (entry marked `▸`, jumps `→ nL`, merge headers `nL(…):`).",
+    "   #i / vK      Raw De Bruijn slot index / SinglePass ID (shown with `--raw-slots`).",
     "",
     "2. Core Calculus Terms (`Tm`)",
     "   null | undefined | true | false | 42 | \"s\" | 1n | sym(id)",
@@ -177,27 +186,29 @@ export function calculusLanguageReference(): string {
     "   f.call(r, …) Function or method call with explicit receiver `r`; `new f(…)` construct.",
     "   test(T, e)   Runtime tag/value test (e.g. `===\"k0\"`, `===null`, `typeof===string`).",
     "   (a op b)     Primitive arithmetic / comparison / bitwise operator (`+`, `<`, `===`, …).",
-    "   throw e      Explicit throw (transfers to the node's `handler → nH` if present).",
+    "   throw e      Explicit throw (transfers to `throws %e → nH` if a handler is active).",
     "   goto[N]      Nested closure / lambda execution graph of N calculus nodes.",
     "",
     "3. Node Continuations (`Continuation`)",
-    "   return                       Exit function normally with the node's value.",
-    "   → nJ                         Evaluate for effect, continue at node nJ.",
-    "   bind → nJ                    Push node result as a new slot and continue at nJ.",
-    "   yes → nA, no → nB            Branch on boolean result (with `bind;` when saved).",
-    "   bind; test T: yes → nA, no → nB",
-    "                                Branch on runtime tag test `T`, narrowing on each edge.",
-    "   handler → nH                 Exceptional edge when the step may throw.",
-    "   nJ[i0, i1, …]                Target slot remapping (dropping dead slots / loop merges).",
+    "   %r = expr : T   → nJ         Bind node result to SSA register %r and jump to nJ.",
+    "   expr : T   → nJ              Evaluate for effect / contract check and jump to nJ.",
+    "   return %x                    Exit function normally with %x (or `%r = expr; return %r`).",
+    "   if %c → nA else → nB         Branch on boolean %c.",
+    "   if (%x === \"a\") → nA else → nB",
+    "                                Branch on runtime tag test, narrowing %x on each arm.",
+    "   throws %e → nH               Exceptional edge binding the thrown value to %e at nH.",
+    "   nJ(%i.1, …): / → nJ(%i.1 = %20, …)",
+    "                                Phi block parameters at merges/loops (changed values only).",
+    "   --raw-slots                  Show underlying `push result as #0; → nJ(#s0, #s1, …)`.",
     "",
     "4. Facts & Implications (`-dfacts`)",
     "   + / -                        Facts gained / dropped by executing this node.",
-    "   v1 < len(v0), v1 ≤ v2        Linear arithmetic & array-bounds inequalities.",
-    "   int(vK), index(vK)           Safe-integer and non-negative array-index proofs.",
-    "   [if vC] F / [unless vC] F    Conditional fact: F holds when boolean vC is true / false.",
-    "   ⇒ if vTest: vTarget : T      Type-predicate / guard implication carried along edges.",
-    "   v0.f ∈ S / cell v0.f ∈ S     Known field or mutable-cell value sets.",
-    "   apart(vA.p, vB.q)            Heap-separation / non-aliasing proof between paths.",
+    "   %i < len(%xs), %1 ≤ %2       Linear arithmetic & array-bounds inequalities.",
+    "   int(%x), index(%i)           Safe-integer and non-negative array-index proofs.",
+    "   [if %c] F / [unless %c] F    Conditional fact: F holds when boolean %c is true / false.",
+    "   ⇒ if %c is true: %x : T      Type-predicate / guard implication carried along edges.",
+    "   %o.f ∈ S / cell %o.f ∈ S     Known field or mutable-cell value sets.",
+    "   apart(%a.p, %b.q)            Heap-separation / non-aliasing proof between paths.",
     "   [pruned/unreachable]         CFG edge whose narrowed context is unsatisfiable.",
     "",
     "5. Effects & Frames (`-deffects`)",
@@ -216,6 +227,7 @@ export function calculusLanguageReference(): string {
     "",
     "Try: tscert file.ts --explain -dcalculus -dfacts -dwork",
     "     tscert file.ts --fn myFunc -dall",
+    "     tscert file.ts --fn myFunc -dcalculus --raw-slots",
     "",
   ].join("\n");
 }
@@ -337,14 +349,24 @@ function matchesSelection(unitOrName: string, select: readonly string[] | null):
 
 type InspectFactData = { kind: string; text: string; conditional: boolean };
 type InspectImplData = { test: number; target: number; type: string };
-type InspectEdgeData = { source: number; target: string; pushed: boolean; meets: boolean; carried: InspectImplData[] };
+type InspectEdgeData = {
+  source: number;
+  target: string;
+  targetLabel: number;
+  pushed: boolean;
+  meets: boolean;
+  carried: InspectImplData[];
+};
 type InspectWalkNodeData = {
   id: number;
   term: string;
+  ssaTerm: string | null;
   continuation: string;
   handler: string | null;
   liveSlots: number[] | null;
   visited: boolean;
+  entryNames: number[];
+  resultName: number | null;
   slotsAfter: [number, number][];
   resultType: string | null;
   factsAdded: InspectFactData[];
@@ -362,11 +384,20 @@ type InspectWalkData = {
   nodes: InspectWalkNodeData[];
   edges: InspectEdgeData[];
 };
+type StaticTargetData = {
+  label: number;
+  mapping: number[] | null;
+};
 type StaticNodeData = {
   id: number;
   term: string;
   continuation: string;
   handler: string | null;
+  contKind: string;
+  tag: string | null;
+  targets: StaticTargetData[];
+  handlerTarget: StaticTargetData | null;
+  isVarTerm: boolean;
   sourceSpan: readonly [number, number] | null;
   role: string | null;
   slotNames: string[];
@@ -413,15 +444,33 @@ export type UnitInspectionData = {
   error: string | null;
 };
 
+function decodeStaticTarget(raw: unknown): StaticTargetData | null {
+  if (!isObj(raw)) return null;
+  return {
+    label: numField(raw, "label"),
+    mapping: numArrField(raw, "mapping"),
+  };
+}
+
 function decodeStaticNodes(raw: readonly unknown[]): StaticNodeData[] {
   const out: StaticNodeData[] = [];
   for (const item of raw) {
     if (!isObj(item)) continue;
+    const targets: StaticTargetData[] = [];
+    for (const rawT of arrField(item, "targets")) {
+      const t = decodeStaticTarget(rawT);
+      if (t !== null) targets.push(t);
+    }
     out.push({
       id: numField(item, "id"),
       term: strField(item, "term", "?"),
       continuation: strField(item, "continuation", "?"),
       handler: optStrField(item, "handler"),
+      contKind: strField(item, "contKind", ""),
+      tag: optStrField(item, "tag"),
+      targets,
+      handlerTarget: decodeStaticTarget(item["handlerTarget"]),
+      isVarTerm: boolField(item, "isVarTerm"),
       sourceSpan: spanField(item, "sourceSpan"),
       role: optStrField(item, "role"),
       slotNames: strArrField(item, "slotNames"),
@@ -567,10 +616,13 @@ export function decodeUnitInspections(rawList: readonly unknown[] | undefined): 
         nodes.push({
           id: numField(n, "id"),
           term: strField(n, "term", "?"),
+          ssaTerm: optStrField(n, "ssaTerm"),
           continuation: strField(n, "continuation", "?"),
           handler: optStrField(n, "handler"),
           liveSlots: numArrField(n, "liveSlots"),
           visited: boolField(n, "visited"),
+          entryNames: numArrField(n, "entryNames") ?? [],
+          resultName: optNumField(n, "resultName"),
           slotsAfter,
           resultType: optStrField(n, "resultType"),
           factsAdded: decodeFacts(arrField(n, "factsAdded")),
@@ -587,6 +639,7 @@ export function decodeUnitInspections(rawList: readonly unknown[] | undefined): 
         edges.push({
           source: numField(e, "source"),
           target: strField(e, "target"),
+          targetLabel: numField(e, "targetLabel"),
           pushed: boolField(e, "pushed"),
           meets: boolField(e, "meets", true),
           carried: decodeImpls(arrField(e, "carried")),
@@ -1036,16 +1089,26 @@ function labelSlot(slotIndex: number, slotNames: readonly string[]): string {
   return `#${slotIndex}:${cleanSlotName(raw)}`;
 }
 
-/** Label a post-step slot index in `slotsAfter`: `SinglePass` prepends the
- * step's result at slot `#0` and shifts each entry slot `i` to `#(i+1)`. */
-function labelSlotAfter(slotIndex: number, slotNames: readonly string[], afterCount: number): string {
-  if (afterCount === slotNames.length + 1) {
-    if (slotIndex === 0) return "#0";
+/** Label a post-step slot index in `slotsAfter`: when a node stepped
+ * (`visited`), `SinglePass` prepends the step's result at index 0 and shifts
+ * entry slot `i` to `i + 1`. Pushing continuations (`bind`, `branchBind`,
+ * `tagBind`) keep that shifted numbering (`#0:result`, `#1:...`); non-pushing
+ * continuations (`return`, `effect`, `branch`) show `result` separately so the
+ * remaining `#0`, `#1`, … match the entry/edge slot indices. */
+function labelSlotAfter(
+  slotIndex: number,
+  slotNames: readonly string[],
+  visited: boolean,
+  pushes: boolean,
+): string {
+  if (!visited) return labelSlot(slotIndex, slotNames);
+  if (pushes) {
+    if (slotIndex === 0) return "#0:result";
     const raw = slotNames[slotIndex - 1];
     return raw === undefined || raw === "" ? `#${slotIndex}` : `#${slotIndex}:${cleanSlotName(raw)}`;
   }
-  if (afterCount === slotNames.length) return labelSlot(slotIndex, slotNames);
-  return `#${slotIndex}`;
+  if (slotIndex === 0) return "result";
+  return labelSlot(slotIndex - 1, slotNames);
 }
 
 function extractTargetIds(text: string): number[] {
@@ -1112,7 +1175,417 @@ function matchWalkForCode(code: StaticCodeData, walks: readonly InspectWalkData[
   return matchWalkForNodes(code.nodes, walks);
 }
 
-function formatGraphNodes(
+function isInternalSlotName(name: string): boolean {
+  return (
+    name === "" ||
+    name.startsWith("%eval@") ||
+    name.startsWith("%return@") ||
+    name.startsWith("%thrown@") ||
+    /^\$t\d+$/.test(name) ||
+    name.startsWith(".path:") ||
+    name.startsWith("[[")
+  );
+}
+
+function isIdentChar(ch: string): boolean {
+  if (ch.length === 0) return false;
+  const c = ch.charCodeAt(0);
+  return (
+    (c >= 48 && c <= 57) || // 0-9
+    (c >= 65 && c <= 90) || // A-Z
+    (c >= 97 && c <= 122) || // a-z
+    c === 95 || // _
+    c === 36 // $
+  );
+}
+
+function isCleanIdent(name: string): boolean {
+  return /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(name);
+}
+
+/** Rewrite bare `vK` SinglePass value IDs to formatted SSA register names
+ * (`%name`, `%name.1`, `%K`) while skipping quoted string literals, property
+ * names after `.`, and object keys before `:`. */
+function rewriteValNames(text: string, fmtVal: (v: number) => string): string {
+  let out = "";
+  let i = 0;
+  while (i < text.length) {
+    const ch = text[i] ?? "";
+    if (ch === "\"") {
+      let j = i + 1;
+      while (j < text.length) {
+        const cj = text[j] ?? "";
+        if (cj === "\\") {
+          j += 2;
+          continue;
+        }
+        if (cj === "\"") {
+          j++;
+          break;
+        }
+        j++;
+      }
+      out += text.slice(i, j);
+      i = j;
+      continue;
+    }
+    if (ch === "v") {
+      const prev = i > 0 ? (text[i - 1] ?? "") : "";
+      if (prev !== "." && !isIdentChar(prev)) {
+        let j = i + 1;
+        while (j < text.length) {
+          const code = text.charCodeAt(j);
+          if (code >= 48 && code <= 57) j++;
+          else break;
+        }
+        if (j > i + 1) {
+          const next = j < text.length ? (text[j] ?? "") : "";
+          if (!isIdentChar(next) && next !== ":") {
+            const id = Number(text.slice(i + 1, j));
+            out += fmtVal(id);
+            i = j;
+            continue;
+          }
+        }
+      }
+    }
+    out += ch;
+    i++;
+  }
+  return out;
+}
+
+/** Format a runtime tag test naturally against its SSA subject value. */
+function formatTagTest(tag: string, subject: string): string {
+  if (tag === "===null") return `(${subject} === null)`;
+  if (tag === "===undefined") return `(${subject} === undefined)`;
+  if (tag === "==null") return `(${subject} == null)`;
+  if (tag.startsWith("===")) return `(${subject} === ${tag.slice(3)})`;
+  if (tag.startsWith("typeof===")) return `(typeof ${subject} === "${tag.slice("typeof===".length)}")`;
+  const hasKeyM = /^hasKey\((.*)\)$/.exec(tag);
+  if (hasKeyM && hasKeyM[1] !== undefined) return `hasKey(${subject}, ${hasKeyM[1]})`;
+  return `${tag}(${subject})`;
+}
+
+type PhiBinding = { dstVal: number; srcVal: number };
+
+function formatGraphNodesSsa(
+  title: string,
+  entry: number,
+  staticNodes: readonly StaticNodeData[],
+  walk: InspectWalkData,
+  idx: SourceIndex,
+  showCalculus: boolean,
+  showFacts: boolean,
+  assertions: ReadonlyMap<number, readonly string[]>,
+  out: string[],
+): void {
+  const ordered = orderNodesFromEntry(entry, staticNodes);
+
+  // Build an injective LLVM-style `vK -> %name / %name.N / %K` map:
+  // each clean TS variable name gets `%name` for its first SSA register and
+  // `%name.1`, `%name.2`, … for later SSA versions in ascending `vK` order;
+  // unnamed temporaries stay `%K`.
+  const baseNameOf = new Map<number, string>();
+  for (const sn of ordered) {
+    const wn = walk.nodes[sn.id];
+    if (wn === undefined) continue;
+    for (let i = 0; i < wn.entryNames.length; i++) {
+      const v = wn.entryNames[i];
+      if (v === undefined || baseNameOf.has(v)) continue;
+      const raw = sn.slotNames[i] ?? "";
+      if (!isInternalSlotName(raw) && isCleanIdent(raw)) {
+        baseNameOf.set(v, raw);
+      }
+    }
+  }
+  const regNameOf = new Map<number, string>();
+  const usedCounts = new Map<string, number>();
+  for (const [v, base] of [...baseNameOf.entries()].sort((a, b) => a[0] - b[0])) {
+    const n = usedCounts.get(base) ?? 0;
+    usedCounts.set(base, n + 1);
+    regNameOf.set(v, n === 0 ? `%${base}` : `%${base}.${n}`);
+  }
+
+  const fmtVal = (v: number): string => regNameOf.get(v) ?? `%${v}`;
+
+  // Precompute phi parameters for merge/loop-head targets and incoming jump bindings.
+  const nodePhis = new Map<number, number[]>();
+  const nodePhiSeen = new Map<number, Set<number>>();
+  const addNodePhi = (label: number, v: number): void => {
+    let seen = nodePhiSeen.get(label);
+    if (seen === undefined) {
+      seen = new Set<number>();
+      nodePhiSeen.set(label, seen);
+    }
+    if (seen.has(v)) return;
+    seen.add(v);
+    const list = nodePhis.get(label) ?? [];
+    list.push(v);
+    nodePhis.set(label, list);
+  };
+
+  const targetPhis = new Map<string, PhiBinding[]>();
+  const handlerInfo = new Map<number, { errVal: number | null; phis: PhiBinding[] }>();
+
+  for (const sn of ordered) {
+    const wn = walk.nodes[sn.id];
+    if (wn === undefined || !wn.visited) continue;
+    const pushes = sn.contKind === "bind" || sn.contKind === "branchBind" || sn.contKind === "tagBind";
+    const postVals: number[] = pushes && wn.resultName !== null ? [wn.resultName, ...wn.entryNames] : wn.entryNames;
+
+    for (let ti = 0; ti < sn.targets.length; ti++) {
+      const t = sn.targets[ti];
+      if (t === undefined) continue;
+      const dstWn = walk.nodes[t.label];
+      const phis: PhiBinding[] = [];
+      const seenDst = new Set<number>();
+      if (dstWn !== undefined && dstWn.entryNames.length > 0) {
+        for (let j = 0; j < dstWn.entryNames.length; j++) {
+          const dstVal = dstWn.entryNames[j];
+          const srcIdx = t.mapping === null ? j : t.mapping[j];
+          const srcVal = srcIdx !== undefined ? postVals[srcIdx] : undefined;
+          if (dstVal !== undefined && srcVal !== undefined && dstVal !== srcVal && !seenDst.has(dstVal)) {
+            seenDst.add(dstVal);
+            phis.push({ dstVal, srcVal });
+            addNodePhi(t.label, dstVal);
+          }
+        }
+      }
+      targetPhis.set(`${sn.id}:${ti}`, phis);
+    }
+
+    if (sn.handlerTarget !== null) {
+      const h = sn.handlerTarget;
+      const dstWn = walk.nodes[h.label];
+      let errVal: number | null = null;
+      const phis: PhiBinding[] = [];
+      const seenDst = new Set<number>();
+      if (dstWn !== undefined && dstWn.entryNames.length > 0) {
+        for (let j = 0; j < dstWn.entryNames.length; j++) {
+          const dstVal = dstWn.entryNames[j];
+          const srcIdx = h.mapping === null ? j : h.mapping[j];
+          if (srcIdx === 0 && dstVal !== undefined) {
+            if (errVal === null) errVal = dstVal;
+          } else if (srcIdx !== undefined && srcIdx > 0 && dstVal !== undefined) {
+            const srcVal = wn.entryNames[srcIdx - 1];
+            if (srcVal !== undefined && dstVal !== srcVal && !seenDst.has(dstVal)) {
+              seenDst.add(dstVal);
+              phis.push({ dstVal, srcVal });
+              addNodePhi(h.label, dstVal);
+            }
+          }
+        }
+      }
+      handlerInfo.set(sn.id, { errVal, phis });
+    }
+  }
+
+  const fmtJump = (srcId: number, targetIndex: number, target: StaticTargetData | undefined): string => {
+    if (target === undefined) return "n?";
+    const phis = targetPhis.get(`${srcId}:${targetIndex}`) ?? [];
+    if (phis.length === 0) return `n${target.label}`;
+    const args = phis.map((p) => `${fmtVal(p.dstVal)} = ${fmtVal(p.srcVal)}`).join(", ");
+    return `n${target.label}(${args})`;
+  };
+
+  const fmtHandler = (sn: StaticNodeData): string => {
+    if (sn.handlerTarget === null) return "";
+    const info = handlerInfo.get(sn.id);
+    const dst = `n${sn.handlerTarget.label}`;
+    const phiStr = info !== undefined && info.phis.length > 0
+      ? `(${info.phis.map((p) => `${fmtVal(p.dstVal)} = ${fmtVal(p.srcVal)}`).join(", ")})`
+      : "";
+    if (info !== undefined && info.errVal !== null) {
+      return `  throws ${fmtVal(info.errVal)} → ${dst}${phiStr}`;
+    }
+    return `  throws → ${dst}${phiStr}`;
+  };
+
+  // Entry header with initial SSA parameters: `body greet(%name)  (entry n1, ...)`
+  const entryWn = walk.nodes[entry];
+  const entryParams = entryWn !== undefined && entryWn.entryNames.length > 0
+    ? `(${entryWn.entryNames.map((v) => fmtVal(v)).join(", ")})`
+    : "";
+  const walkInfo = walk.stopNode !== null
+    ? `visited ${walk.visited}/${walk.nodeCount}, STOPPED at n${walk.stopNode}`
+    : `visited ${walk.visited}/${walk.nodeCount}`;
+  out.push(`\n  ${title}${entryParams}  (entry n${entry}, ${staticNodes.length} nodes; ${walkInfo})`);
+
+  const edgesBySource = new Map<number, InspectEdgeData[]>();
+  for (const e of walk.edges) {
+    const list = edgesBySource.get(e.source) ?? [];
+    list.push(e);
+    edgesBySource.set(e.source, list);
+  }
+
+  for (const sn of ordered) {
+    const wn = walk.nodes[sn.id] ?? null;
+    const isStopped = walk.stopNode === sn.id;
+    const marker = isStopped ? "✗" : sn.id === entry ? "▸" : wn !== null && !wn.visited ? "·" : " ";
+    const loc = sn.sourceSpan !== null ? `  [${idx.located(sn.sourceSpan, 56)}]` : "";
+    const role = sn.role !== null && sn.role !== "node-typing" ? ` (${sn.role})` : "";
+    const resTy = wn?.resultType !== null && wn?.resultType !== undefined ? ` : ${wn.resultType}` : "";
+
+    let instText: string;
+    let stopTermDisplay = sn.term;
+    if (wn !== null && wn.visited && wn.ssaTerm !== null) {
+      const expr = rewriteValNames(wn.ssaTerm, fmtVal);
+      stopTermDisplay = expr;
+      const res = wn.resultName !== null ? fmtVal(wn.resultName) : null;
+      const handlerStr = fmtHandler(sn);
+      if (sn.contKind === "ret") {
+        if (expr.startsWith("throw ")) {
+          instText = `${expr}${resTy}${handlerStr}${role}${loc}`;
+        } else if (sn.isVarTerm || res === null) {
+          instText = `return ${expr}${resTy}${handlerStr}${role}${loc}`;
+        } else {
+          instText = `${res} = ${expr}${resTy};  return ${res}${handlerStr}${role}${loc}`;
+        }
+      } else if (sn.contKind === "bind") {
+        const lhs = res !== null ? `${res} = ` : "";
+        instText = `${lhs}${expr}${resTy}   → ${fmtJump(sn.id, 0, sn.targets[0])}${handlerStr}${role}${loc}`;
+      } else if (sn.contKind === "effect") {
+        instText = `${expr}${resTy}   → ${fmtJump(sn.id, 0, sn.targets[0])}${handlerStr}${role}${loc}`;
+      } else if (sn.contKind === "branch" || sn.contKind === "branchBind") {
+        const y = fmtJump(sn.id, 0, sn.targets[0]);
+        const n = fmtJump(sn.id, 1, sn.targets[1]);
+        if (sn.isVarTerm || res === null) {
+          instText = `if ${expr}${resTy} → ${y} else → ${n}${handlerStr}${role}${loc}`;
+        } else {
+          instText = `${res} = ${expr}${resTy};  if ${res} → ${y} else → ${n}${handlerStr}${role}${loc}`;
+        }
+      } else if (sn.contKind === "tagBind") {
+        const y = fmtJump(sn.id, 0, sn.targets[0]);
+        const n = fmtJump(sn.id, 1, sn.targets[1]);
+        const tag = sn.tag ?? "?";
+        if (sn.isVarTerm || res === null) {
+          instText = `if ${formatTagTest(tag, expr)}${resTy} → ${y} else → ${n}${handlerStr}${role}${loc}`;
+        } else {
+          instText = `${res} = ${expr}${resTy};  if ${formatTagTest(tag, res)} → ${y} else → ${n}${handlerStr}${role}${loc}`;
+        }
+      } else {
+        instText = `${expr}${resTy}   [${sn.continuation}]${handlerStr}${role}${loc}`;
+      }
+    } else if (wn !== null && isStopped) {
+      let expr: string | null = wn.ssaTerm !== null ? rewriteValNames(wn.ssaTerm, fmtVal) : null;
+      if (expr === null) {
+        // When SinglePass stops before recording `LabelWalk.ofVisit` for `sn.id`,
+        // derive its entry `vK` names from a visited predecessor edge.
+        let inferred: number[] | null = null;
+        for (const pred of ordered) {
+          const pwn = walk.nodes[pred.id];
+          if (pwn === undefined || !pwn.visited) continue;
+          const pPushes = pred.contKind === "bind" || pred.contKind === "branchBind" || pred.contKind === "tagBind";
+          const pPost: number[] = pPushes && pwn.resultName !== null ? [pwn.resultName, ...pwn.entryNames] : pwn.entryNames;
+          for (const t of pred.targets) {
+            if (t.label !== sn.id) continue;
+            if (t.mapping === null) {
+              inferred = pPost;
+            } else {
+              const mapped: number[] = [];
+              let ok = true;
+              for (const idxVal of t.mapping) {
+                const v = pPost[idxVal];
+                if (v === undefined) { ok = false; break; }
+                mapped.push(v);
+              }
+              if (ok) inferred = mapped;
+            }
+            if (inferred !== null) break;
+          }
+          if (inferred !== null) break;
+        }
+        if (inferred !== null) {
+          const entryMap = inferred;
+          expr = replaceMatches(sn.term, /("(?:[^"\\]|\\.)*")|#(\d+)/g, (m) => {
+            if (m[1] !== undefined) return m[0];
+            const slotIdx = Number(m[2]);
+            const v = entryMap[slotIdx];
+            return v !== undefined ? fmtVal(v) : m[0];
+          });
+        }
+      }
+      if (expr !== null) {
+        stopTermDisplay = expr;
+        const rawHandler = sn.handler !== null ? `  throws (push err as #0) → ${sn.handler}` : "";
+        if (sn.contKind === "ret" && !expr.startsWith("throw ")) {
+          instText = `return ${expr}${resTy}${rawHandler}${role}${loc}`;
+        } else {
+          instText = `${expr}${resTy}   [${sn.continuation}]${rawHandler}${role}${loc}`;
+        }
+      } else {
+        const rawHandler = sn.handler !== null ? `  throws (push err as #0) → ${sn.handler}` : "";
+        instText = `${sn.term}${resTy}   [${sn.continuation}]${rawHandler}${role}${loc}`;
+      }
+    } else {
+      const rawHandler = sn.handler !== null ? `  throws (push err as #0) → ${sn.handler}` : "";
+      instText = `${sn.term}${resTy}   [${sn.continuation}]${rawHandler}${role}${loc}`;
+    }
+
+    const phis = nodePhis.get(sn.id);
+    if (phis !== undefined && phis.length > 0) {
+      const phiList = phis.map((v) => fmtVal(v)).join(", ");
+      out.push(`  ${marker} n${sn.id}(${phiList}):`);
+      out.push(`          ${instText}`);
+    } else {
+      const idCol = `n${sn.id}:`.padEnd(5);
+      out.push(`  ${marker} ${idCol} ${instText}`);
+    }
+
+    if (showCalculus) {
+      const cutFacts = assertions.get(sn.id);
+      if (cutFacts !== undefined && cutFacts.length > 0) {
+        out.push(`        assert: ${cutFacts.join("; ")}`);
+      }
+    }
+
+    if (showFacts && wn !== null) {
+      if (!wn.visited && !isStopped) {
+        out.push("        (not visited)");
+      } else {
+        if (wn.implies.length > 0) {
+          for (const im of wn.implies) {
+            out.push(`        ⇒ if ${fmtVal(im.test)} is true: ${fmtVal(im.target)} : ${im.type}`);
+          }
+        }
+        if (wn.factsAdded.length > 0 || wn.factsDropped.length > 0) {
+          out.push(`        facts:  ${wn.factsAfter.length} active (+${wn.factsAdded.length} -${wn.factsDropped.length})`);
+          for (const f of wn.factsAdded) {
+            const tag = f.kind === "index" ? "" : `[${f.kind}] `;
+            out.push(`          + ${tag}${rewriteValNames(f.text, fmtVal)}`);
+          }
+          for (const f of wn.factsDropped) {
+            const tag = f.kind === "index" ? "" : `[${f.kind}] `;
+            out.push(`          - ${tag}${rewriteValNames(f.text, fmtVal)}`);
+          }
+        }
+        const outEdges = edgesBySource.get(sn.id) ?? [];
+        for (const e of outEdges) {
+          const edgeTarget = `n${e.targetLabel}`;
+          if (!e.meets) {
+            out.push(`        edge → ${edgeTarget}  [pruned / unreachable]`);
+          } else if (e.carried.length > 0) {
+            const cText = e.carried
+              .map((im) => `if ${fmtVal(im.test)}: ${fmtVal(im.target)} : ${im.type}`)
+              .join("; ");
+            out.push(`        edge → ${edgeTarget}  carries: ${cText}`);
+          }
+        }
+      }
+    }
+
+    if (isStopped && walk.stopReason !== null) {
+      const cleanReason = walk.stopReason.replace(
+        /^(refused: expression at node \d+: )Verification\.Tm\..+$/,
+        `$1${stopTermDisplay}`,
+      );
+      out.push(`        ✗ STOPPED AT n${sn.id}: ${cleanReason}`);
+    }
+  }
+}
+
+function formatGraphNodesRaw(
   title: string,
   entry: number,
   staticNodes: readonly StaticNodeData[],
@@ -1146,7 +1619,8 @@ function formatGraphNodes(
     const loc = sn.sourceSpan !== null ? `  [${idx.located(sn.sourceSpan, 56)}]` : "";
     const role = sn.role !== null && sn.role !== "node-typing" ? ` (${sn.role})` : "";
     const resTy = wn?.resultType !== null && wn?.resultType !== undefined ? ` : ${wn.resultType}` : "";
-    const handler = sn.handler !== null ? `  throws → ${sn.handler}` : "";
+    const handler = sn.handler !== null ? `  throws (push err as #0) → ${sn.handler}` : "";
+    const pushes = sn.continuation.startsWith("push result as #0");
 
     out.push(`  ${marker} n${String(sn.id).padEnd(3)} ${sn.term}${resTy}   [${sn.continuation}]${handler}${role}${loc}`);
 
@@ -1173,7 +1647,7 @@ function formatGraphNodes(
       } else {
         if (wn.slotsAfter.length > 0) {
           const binds = wn.slotsAfter
-            .map(([s, nm]) => `${labelSlotAfter(s, sn.slotNames, wn.slotsAfter.length)}=v${nm}`)
+            .map(([s, nm]) => `${labelSlotAfter(s, sn.slotNames, wn.visited, pushes)}=v${nm}`)
             .join(" ");
           out.push(`        names:  ${binds}`);
         }
@@ -1217,20 +1691,43 @@ function formatGraphNodes(
   }
 }
 
+function formatGraphNodes(
+  title: string,
+  entry: number,
+  staticNodes: readonly StaticNodeData[],
+  walk: InspectWalkData | null,
+  idx: SourceIndex,
+  showCalculus: boolean,
+  showFacts: boolean,
+  assertions: ReadonlyMap<number, readonly string[]>,
+  rawSlots: boolean,
+  out: string[],
+): void {
+  if (!rawSlots && walk !== null) {
+    formatGraphNodesSsa(title, entry, staticNodes, walk, idx, showCalculus, showFacts, assertions, out);
+  } else {
+    formatGraphNodesRaw(title, entry, staticNodes, walk, idx, showCalculus, showFacts, assertions, out);
+  }
+}
+
 export function formatCalculusAndFactsSection(
   source: string,
   inspections: readonly UnitInspectionData[],
   showCalculus: boolean,
   showFacts: boolean,
   select: readonly string[] | null,
+  rawSlots: boolean = false,
 ): string {
   const idx = new SourceIndex(source);
   const label = showCalculus && showFacts ? "calculus & facts"
     : showCalculus ? "lowered core calculus"
     : "facts & implications";
+  const legend = rawSlots
+    ? "  legend: #i:name = raw slot, nL(#s0, …) = jump passing source slots as nL's #0, …, vK = value name, + / - = facts gained / dropped, ⇒ = implication (`tscert --lang` for syntax)"
+    : "  legend: %name / %K = SSA register, nL(…): = merge/loop phi params, → nL(…) = jump/phi args, + / - = facts gained / dropped, ⇒ = implication (`--raw-slots` for De Bruijn slots, `--lang` for syntax)";
   const out: string[] = [
     `\n── ${label} ──`,
-    "  legend: #i:name = context slot, nL = node ID, vK = value name, + / - = facts gained / dropped, ⇒ = implication (`tscert --lang` for syntax)",
+    legend,
   ];
   let shown = 0;
   for (const ins of inspections) {
@@ -1280,6 +1777,7 @@ export function formatCalculusAndFactsSection(
         showCalculus,
         showFacts,
         assertMap,
+        rawSlots,
         out,
       );
 
@@ -1294,6 +1792,7 @@ export function formatCalculusAndFactsSection(
           showCalculus,
           showFacts,
           new Map(),
+          rawSlots,
           out,
         );
       }
@@ -1496,13 +1995,48 @@ function replaceMatches(text: string, re: RegExp, fn: (m: RegExpExecArray) => st
 }
 
 function colorizeSlotsAndStrings(text: string): string {
-  const re = /("(?:[^"\\]|\\.)*")|(#\d+(?::[^\s,()[\]{}=]+)?|\b[nv]\d+(?:@entry)?\b)|(\b(?:null|undefined|true|false|new|throw|test|len|merge)\b)/g;
+  const re = /("(?:[^"\\]|\\.)*")|(%(?:[A-Za-z_$][A-Za-z0-9_$]*(?:\.\d+)?|\d+)(?:@entry)?|#\d+(?::[^\s,()[\]{}=;]+)?|\bv\d+(?:@entry|:[^\s,()[\]{}=;.]+)?|\bn\d+\b)|(\b(?:null|undefined|true|false|new|throw|return|if|else|test|len|merge)\b)/g;
   return replaceMatches(text, re, (m) => {
     if (m[1] !== undefined) return green(m[0]);
     if (m[2] !== undefined) return cyan(m[0]);
     if (m[3] !== undefined) return magenta(m[0]);
     return m[0];
   });
+}
+
+function colorizeSsaInstruction(bodyRaw: string): string {
+  let body = bodyRaw;
+  let loc = "";
+  const locM = /^(.*?)(\s{2}\[(?:line \d+:[^\]]*)\](?:.*))$/.exec(body);
+  if (locM && locM[1] !== undefined && locM[2] !== undefined) {
+    body = locM[1];
+    loc = colorizeSourceLocs(locM[2]);
+  } else {
+    const endLoc = /^(.*?)(\s{2}\[line \d+:(?:[^[\]]|\[[^[\]]*\])+\])$/.exec(body);
+    if (endLoc && endLoc[1] !== undefined && endLoc[2] !== undefined) {
+      body = endLoc[1];
+      loc = colorizeSourceLocs(endLoc[2]);
+    }
+  }
+  let role = "";
+  const roleM = /^(.*?)(\s+\([a-z-]+\))$/.exec(body);
+  if (roleM && roleM[1] !== undefined && roleM[2] !== undefined) {
+    body = roleM[1];
+    role = dim(roleM[2]);
+  }
+  let thr = "";
+  const thrM = /^(.*?)(\s{2}throws(?:\s+\S+)?\s+→\s+n\d+(?:\([^)]*\))?)$/.exec(body);
+  if (thrM && thrM[1] !== undefined && thrM[2] !== undefined) {
+    body = thrM[1];
+    thr = boldRed(thrM[2]);
+  }
+  let jmp = "";
+  const jmpM = /^(.*?)(\s{3}→\s+n\d+(?:\([^)]*\))?)$/.exec(body);
+  if (jmpM && jmpM[1] !== undefined && jmpM[2] !== undefined) {
+    body = jmpM[1];
+    jmp = yellow(jmpM[2]);
+  }
+  return colorizeSlotsAndStrings(body) + jmp + thr + role + loc;
 }
 
 function colorizeSourceLocs(text: string): string {
@@ -1613,8 +2147,8 @@ function colorizeInspectionLine(line: string, inWorkTable: boolean, inLang: bool
     return lead + yellow(metaM[1]) + metaM[2] + colorizeEffectText(colorizeSlotsAndStrings(metaM[3] ?? ""));
   }
 
-  // Graph & effects headers
-  const graphM = /^(body\s+\S+|closure\s+#\d+\s+\([^)]+\))(\s+)(\([^)]+\))$/.exec(t);
+  // Graph & effects headers (including SSA entry params `body greet(v0:name)  (entry ...)`)
+  const graphM = /^(body\s+[^\s(]+(?:\([^)]*\))?|closure\s+#\d+\s+\([^)]+\)(?:\([^)]*\))?)(\s{2})(\([^)]+\))$/.exec(t);
   if (graphM && graphM[1] !== undefined && graphM[2] !== undefined && graphM[3] !== undefined) {
     const info = graphM[3].includes("STOPPED") ? boldRed(graphM[3]) : dim(graphM[3]);
     return lead + bold(graphM[1]) + graphM[2] + info;
@@ -1636,7 +2170,17 @@ function colorizeInspectionLine(line: string, inWorkTable: boolean, inLang: bool
     return lead + yellow(calleeM[1]) + calleeM[2] + boldCyan(calleeM[3]) + dim(calleeM[4]) + mode + colorizeEffectText(calleeM[6] ?? "");
   }
 
-  // Lowered calculus node: `▸ n4   null : null   [→ n0] (flow-entry)  [line 2: ...]`
+  // SSA assembly phi block header: `n0(v4:i, v5:n, …):`
+  const phiHeadM = /^([▸✗·])?(\s*)(n\d+)(\([^)]*\)):$/.exec(t);
+  if (phiHeadM && phiHeadM[3] !== undefined && phiHeadM[4] !== undefined) {
+    const marker = phiHeadM[1] ?? "";
+    if (marker === "·") return dim(line);
+    const mCol = marker === "✗" ? boldRed(marker) : marker === "▸" ? boldYellow(marker) : "";
+    const nidCol = marker === "✗" ? boldRed(phiHeadM[3]) : boldCyan(phiHeadM[3]);
+    return lead + mCol + (phiHeadM[2] ?? "") + nidCol + colorizeSlotsAndStrings(phiHeadM[4]) + ":";
+  }
+
+  // Lowered calculus node (raw `--raw-slots`): `▸ n4   null : null   [→ n0] (flow-entry)  [line 2: ...]`
   const nodeM = /^([▸✗·])?(\s*)(n\d+)(\s+)(.*?)(\s{3})(\[(?:[^[\]]|\[[^[\]]*\])+\])(.*)$/.exec(t);
   if (nodeM && nodeM[3] !== undefined && nodeM[4] !== undefined && nodeM[5] !== undefined && nodeM[6] !== undefined && nodeM[7] !== undefined) {
     const marker = nodeM[1] ?? "";
@@ -1652,8 +2196,23 @@ function colorizeInspectionLine(line: string, inWorkTable: boolean, inLang: bool
     const contCol = yellow(nodeM[7]);
     let tail = colorizeSourceLocs(nodeM[8] ?? "");
     tail = tail.replace(/\(([a-z-]+)\)/g, (m) => dim(m));
-    tail = tail.replace(/throws → \S+/g, (m) => boldRed(m));
+    tail = tail.replace(/throws(?:\s+\([^)]*\))?\s+→\s+n\d+(?:\([^)]*\)|\[[^\]]*\])?/g, (m) => boldRed(m));
     return lead + mCol + (nodeM[2] ?? "") + nidCol + nodeM[4] + termCol + nodeM[6] + contCol + tail;
+  }
+
+  // SSA assembly calculus node: `▸ n1:  v1 = "hello, " : "hello, "   → n0  [line 2: ...]`
+  const ssaNodeM = /^([▸✗·])?(\s*)(n\d+:)(\s+)(.*)$/.exec(t);
+  if (ssaNodeM && ssaNodeM[3] !== undefined && ssaNodeM[4] !== undefined && ssaNodeM[5] !== undefined) {
+    const marker = ssaNodeM[1] ?? "";
+    if (marker === "·") return dim(line);
+    const mCol = marker === "✗" ? boldRed(marker) : marker === "▸" ? boldYellow(marker) : "";
+    const nidCol = marker === "✗" ? boldRed(ssaNodeM[3]) : boldCyan(ssaNodeM[3]);
+    return lead + mCol + (ssaNodeM[2] ?? "") + nidCol + ssaNodeM[4] + colorizeSsaInstruction(ssaNodeM[5]);
+  }
+
+  // Indented instruction line directly below a phi block header
+  if (lead.length === 10 && (t.includes("→ n") || t.startsWith("return ") || t.startsWith("throw ") || t.startsWith("if "))) {
+    return lead + colorizeSsaInstruction(t);
   }
 
   // Lowering CFG node: `▸ n1   return  (line 2)` or `n0   end`
@@ -1690,7 +2249,7 @@ function colorizeInspectionLine(line: string, inWorkTable: boolean, inLang: bool
     const body = isAdd ? green(factM[4]) : red(factM[4]);
     return lead + sign + factM[2] + kind + body;
   }
-  const edgeM = /^(edge)(\s+)(→\s+\S+)(\s+)(.*)$/.exec(t);
+  const edgeM = /^(edge)(\s+)(→\s+n\d+(?:\([^)]*\)|\[[^\]]*\])?)(\s+)(.*)$/.exec(t);
   if (edgeM && edgeM[1] !== undefined && edgeM[3] !== undefined && edgeM[5] !== undefined) {
     const rest = edgeM[5].includes("pruned") ? ansi("2;33", edgeM[5]) : colorizeSlotsAndStrings(edgeM[5]);
     return lead + dim(edgeM[1]) + (edgeM[2] ?? "") + yellow(edgeM[3]) + (edgeM[4] ?? "") + rest;

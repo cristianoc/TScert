@@ -5594,6 +5594,13 @@ def Atom.inspectFact : Atom → InspectFact
     let impls := (lw.map fun x => x.implies.map renderImpl).getD []
     let bounded := (lw.map (·.bounded)).getD false
     let returned := (lw.map (·.returned)).getD false
+    let entryNames := (lw.bind (·.entry)).map (·.names) |>.getD []
+    let resultName := (lw.bind (·.after)).bind fun a => a.names[0]?
+    let ssaTermStr :=
+      if lw.bind (·.entry) |>.isSome then
+        nd.map fun n =>
+          DebugText.termWith (fun i => match entryNames[i]? with | some v => s!"v{v}" | none => s!"#{i}") 8 [] n.expression
+      else none
     let (slotsAfter, added, dropped, afterAll) :=
       match lw.bind (·.entry), lw.bind (·.after) with
       | some e, some a =>
@@ -5611,14 +5618,15 @@ def Atom.inspectFact : Atom → InspectFact
         (slots, [], [], entryFs)
       | _, _ => ([], [], [], [])
     outNodes := outNodes.push {
-      id := l, term := termStr, continuation := contStr, handler := handlerStr,
-      liveSlots := liveList, visited, slotsAfter, resultType := resTy,
+      id := l, term := termStr, ssaTerm := ssaTermStr, continuation := contStr, handler := handlerStr,
+      liveSlots := liveList, visited, entryNames, resultName, slotsAfter, resultType := resTy,
       factsAdded := added, factsDropped := dropped, factsAfter := afterAll,
       implies := impls, bounded, returned
     }
   let outEdges : Array InspectEdge := w.edges.map fun e => {
     source := e.source,
     target := DebugText.target e.target,
+    targetLabel := e.target.label,
     pushed := e.pushed,
     meets := e.meets,
     carried := e.carried.map renderImpl

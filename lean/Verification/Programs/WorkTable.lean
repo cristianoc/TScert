@@ -95,6 +95,7 @@ structure InspectImplication where
 structure InspectEdge where
   source : Nat
   target : String
+  targetLabel : Nat := 0
   pushed : Bool
   meets : Bool
   carried : List InspectImplication := []
@@ -104,10 +105,13 @@ structure InspectEdge where
 structure InspectNode where
   id : Nat
   term : String
+  ssaTerm : Option String := none
   continuation : String
   handler : Option String := none
   liveSlots : Option (List Nat) := none
   visited : Bool := false
+  entryNames : List Nat := []
+  resultName : Option Nat := none
   slotsAfter : List (Nat × Nat) := []
   resultType : Option String := none
   factsAdded : List InspectFact := []

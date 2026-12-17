@@ -1578,7 +1578,7 @@ export async function runCli(rawArgs: readonly string[]): Promise<void> {
   // declaration file (`contractsDeclarations`).
   const contracts = inspectParsed.contractsFormat;
   const usage = "tscert [--batch] file.ts [more-files.ts ...] [--project tsconfig-or-directory]" +
-    " [--fn f,g] [--explain] [-dlowering] [-dcalculus] [-dfacts] [-deffects] [-dwork] [-dcontracts] [-dall] [--color|--no-color] [--json] [--lang]" +
+    " [--fn f,g] [--explain] [-dlowering] [-dcalculus] [-dfacts] [-deffects] [-dwork] [-dcontracts] [-dall] [--raw-slots] [--color|--no-color] [--json] [--lang]" +
     " [--typescript-errors] [--subtype-rounds n] [--omit f,g] [--contracts[=ts]]";
   const batch = all.includes("--batch");
   const human = !batch && wantsHumanOutput(inspectParsed);
@@ -1593,12 +1593,13 @@ export async function runCli(rawArgs: readonly string[]): Promise<void> {
       "  --fn f,g               Focus verification and dumps on specific function(s)\n" +
       "  --lang                 Print the lowered core calculus reference card and exit\n" +
       "  -dlowering             Source execution CFG & operand evaluation plans\n" +
-      "  -dcalculus             Lowered core calculus (Tm + Continuation + live slots + TS spans)\n" +
+      "  -dcalculus             Lowered core calculus as SSA assembly (vK registers + phi args + TS spans)\n" +
       "  -dfacts                Per-node facts gained/dropped, implications, dead edges, refusal node\n" +
       "  -deffects              Published interfaces, frames/effects, ensures, guards, callee assumptions\n" +
       "  -dwork                 Deterministic UnitWork operation counts alongside CPU time\n" +
       "  -dcontracts            External/library/host contracts relied on by the verdict\n" +
       "  -dall / --dump=a,b     Combine dump sections (default without --explain/-d* is JSON)\n" +
+      "  --raw-slots            Show raw De Bruijn #i slots, push/remapping, and reads in -dcalculus/-dfacts\n" +
       "  --color / --no-color   Force or disable ANSI colors (auto on TTY; respects NO_COLOR)\n" +
       "  --json                 Emit JSON even when combined with --explain or -d*\n\n" +
       "Use --batch for one JSON line per input file. Options apply to every file.\n\n" +
@@ -1655,6 +1656,7 @@ export async function runCli(rawArgs: readonly string[]): Promise<void> {
                   inspectParsed.dumps.has("calculus"),
                   inspectParsed.dumps.has("facts"),
                   inspectParsed.select,
+                  inspectParsed.rawSlots,
                 ),
               );
             }
