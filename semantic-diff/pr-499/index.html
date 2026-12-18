@@ -1,0 +1,349 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Commit Records</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700&display=swap"><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap"><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Source+Code+Pro:wght@400;600&display=swap"><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=STIX+Two+Text:ital,wght@0,400;0,600;1,400&display=swap">
+<style>
+:root { --bg:#fbfcfd; --surface:#ffffff; --ink:#0b1a2e; --muted:#56627a; --rule:#d5dce6; --accent:#8a6410; --code-bg:#eef2f7; --math-bg:#f2f4f8; --ok:#2f6b47; --ok-bg:#e2efe4; --principled:#a0521a; --principled-bg:#f7e6d6; --gap:#6b6f78; --gap-bg:#ecebe6; --neutral:#2c4f7c; --neutral-bg:#e6ebf2; --trust:#7c2f4a; --trust-bg:#f2e1e7; --neg:#9b3524; --neg-bg:#f5e1da; --run:#7a5414; --run-bg:#f3e7cc; --brand-ink:#0b1a2e; --brand-gold:#b8840f;
+  --display:"Bricolage Grotesque","Helvetica Neue",Arial,sans-serif; --body:"Inter","Helvetica Neue",Arial,sans-serif; --mono:"Source Code Pro",Menlo,Consolas,monospace; --math:"STIX Two Text","STIX Two Math","STIXGeneral","Cambria Math","Apple Symbols",Georgia,serif; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --bg:#0e1626; --surface:#16213a; --ink:#efe7d4; --muted:#9aa3b5; --rule:#2a3756; --accent:#e0ac4a; --code-bg:#131d33; --math-bg:#1a2540; --ok:#7fd0a2; --ok-bg:#17322a; --principled:#f0a868; --principled-bg:#3a2a1c; --gap:#9aa3b5; --gap-bg:#1c2639; --neutral:#8fb4e8; --neutral-bg:#1b2b49; --trust:#e79bb6; --trust-bg:#3a2131; --neg:#f0907d; --neg-bg:#3a1f22; --run:#e0ac4a; --run-bg:#2e2a24; --brand-ink:#efe7d4; --brand-gold:#e0ac4a; color-scheme:dark } }
+:root[data-theme="dark"] { --bg:#0e1626; --surface:#16213a; --ink:#efe7d4; --muted:#9aa3b5; --rule:#2a3756; --accent:#e0ac4a; --code-bg:#131d33; --math-bg:#1a2540; --ok:#7fd0a2; --ok-bg:#17322a; --principled:#f0a868; --principled-bg:#3a2a1c; --gap:#9aa3b5; --gap-bg:#1c2639; --neutral:#8fb4e8; --neutral-bg:#1b2b49; --trust:#e79bb6; --trust-bg:#3a2131; --neg:#f0907d; --neg-bg:#3a1f22; --run:#e0ac4a; --run-bg:#2e2a24; --brand-ink:#efe7d4; --brand-gold:#e0ac4a; color-scheme:dark }
+* { box-sizing:border-box } body { margin:0; background:var(--bg); color:var(--ink); font:15px/1.6 var(--body) }
+main { max-width:900px; margin:0 auto; padding-inline:20px; padding-block:32px 64px; display:flex; flex-direction:column; gap:22px }
+h1 { font:600 32px/1.15 var(--display); margin:0 } h2 { font:600 22px/1.2 var(--display); margin:12px 0 8px; padding-top:12px; border-top:2px solid var(--ink) }
+h3 { font:600 19px/1.3 var(--display); margin:2px 0 0; text-wrap:balance }
+h4 { font:600 11px/1 var(--body); letter-spacing:.08em; text-transform:uppercase; color:var(--muted); margin:12px 0 4px }
+p { margin:2px 0; max-width:72ch } .lede { color:var(--muted) }
+code { font:13px/1.5 var(--mono); background:var(--code-bg); padding:1px 4px; border-radius:3px }
+pre { margin:4px 0; padding:12px 14px; border-radius:6px; overflow-x:auto }
+pre.code { font:13px/1.55 var(--mono); background:var(--code-bg) }
+.rules { display:flex; flex-direction:column; gap:14px; background:var(--math-bg); border-left:3px solid var(--accent); border-radius:6px; padding:14px 18px; overflow-x:auto; font:16px/1.6 var(--math) }
+.rules sub, .rules sup { font-size:.72em; line-height:0 }
+.formulas { display:flex; flex-direction:column; gap:4px }
+.formulas .row { display:flex; flex-wrap:wrap; gap:4px 28px } .formulas .row.cont { padding-left:2em }
+.infer { display:flex; align-items:center; gap:12px }
+.frac { display:inline-flex; flex-direction:column; align-items:center; min-width:0 }
+.premises { display:flex; flex-wrap:wrap; justify-content:center; gap:4px 26px; padding:0 6px 3px }
+.bar { align-self:stretch; border-top:1.5px solid var(--ink) }
+.conclusion { padding:3px 6px 0; text-align:center }
+.rule-name { font:15px/1 var(--math); font-variant:small-caps; letter-spacing:.02em; color:var(--accent); white-space:nowrap }
+.card { background:var(--surface); border:1px solid var(--rule); border-radius:8px; padding:20px 22px; display:flex; flex-direction:column; gap:6px; min-width:0 }
+.card > header { display:flex; justify-content:space-between; gap:12px; align-items:flex-start }
+.sha { font:12px/1.4 var(--mono); color:var(--muted) }
+.pill { font:600 11px/1 var(--body); letter-spacing:.06em; text-transform:uppercase; padding:6px 9px; border-radius:99px; white-space:nowrap }
+.pill.ok { color:var(--ok); background:var(--ok-bg) } .pill.principled { color:var(--principled); background:var(--principled-bg) }
+.pill.gap { color:var(--gap); background:var(--gap-bg) } .pill.neutral { color:var(--neutral); background:var(--neutral-bg) }
+.units { display:flex; flex-wrap:wrap; gap:6px } .units span { font:12px/1 var(--mono); border:1px solid var(--rule); border-radius:4px; padding:5px 7px }
+dl.facts { display:grid; grid-template-columns:max-content minmax(0,1fr); gap:6px 16px; margin:12px 0 0; padding-top:12px; border-top:1px solid var(--rule); font-size:13.5px }
+dt { font:600 11px/1.9 var(--body); letter-spacing:.06em; text-transform:uppercase; color:var(--muted) }
+dd { margin:0; min-width:0; display:flex; flex-wrap:wrap; gap:5px; align-items:baseline }
+.chip { font:500 12px/1 var(--body); border:1px solid var(--rule); border-radius:4px; padding:4px 7px } .chip.strong { color:var(--accent); border-color:var(--accent) }
+.trust { color:var(--trust); background:var(--trust-bg); padding:2px 6px; border-radius:4px } .none { color:var(--muted) }
+.test { font:12px/1 var(--mono); padding:4px 7px; border-radius:4px }
+.test.pos { color:var(--ok); background:var(--ok-bg) } .test.pos::before { content:"✓ " }
+.test.neg { color:var(--neg); background:var(--neg-bg) } .test.neg::before { content:"✗ " }
+.test.forged { color:var(--principled); background:var(--principled-bg) } .test.forged::before { content:"forged " }
+.test.forced { color:var(--principled); background:var(--principled-bg) } .test.forced::before { content:"forced " }
+details { margin-top:8px; font-size:13px; color:var(--muted) } summary { cursor:pointer }
+.table-wrap { overflow-x:auto; border:1px solid var(--rule); border-radius:8px; background:var(--surface) }
+table { border-collapse:collapse; width:100%; font-size:13px } th, td { text-align:left; vertical-align:top; padding:8px 10px; border-bottom:1px solid var(--rule) }
+th { font:600 11px/1.2 var(--body); letter-spacing:.06em; text-transform:uppercase; color:var(--muted); white-space:nowrap } td.num { font-variant-numeric:tabular-nums }
+h4.change { display:flex; align-items:center; gap:8px; text-transform:none; letter-spacing:0; font:600 14px/1.3 var(--body); color:var(--ink); margin:16px 0 6px }
+h4.change .target { font-weight:400; color:var(--muted) }
+.act { font:600 10.5px/1 var(--body); letter-spacing:.06em; text-transform:uppercase; padding:4px 7px; border-radius:4px }
+.act.added { color:var(--ok); background:var(--ok-bg) } .act.removed { color:var(--neg); background:var(--neg-bg) }
+.act.modified, .act.replaced { color:var(--principled); background:var(--principled-bg) }
+.versions { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:10px }
+.versions figure { margin:0; min-width:0 } .versions figcaption { font:600 11px/1 var(--body); letter-spacing:.06em; text-transform:uppercase; color:var(--muted); margin:0 0 4px }
+.versions .rules { height:calc(100% - 18px); box-sizing:border-box }
+pre.code .ln { display:block; white-space:pre } pre.code .ln.add { background:var(--ok-bg) } pre.code .ln.del { background:var(--neg-bg) }
+.tk-k { color:#7a3b8c } .tk-s { color:#2f6b47 } .tk-n { color:#a35a12 } .tk-c { color:var(--muted); font-style:italic } .tk-t { color:#2c4f7c }
+.prose p { margin:4px 0 }
+ul.effect, ul.summary { margin:4px 0; padding-left:20px } ul.effect li, ul.summary li { margin:3px 0 } ul.summary ul { padding-left:18px; color:var(--muted) }
+ul.effect .arrow { color:var(--accent); font-weight:600 }
+ul.effect details { margin:0; color:inherit; font-size:inherit } ul.effect summary { list-style-position:outside }
+ul.effect .kind { font-size:11px; text-transform:uppercase; letter-spacing:.04em; padding:1px 6px; border-radius:4px; background:var(--chip, #eee) }
+ul.effect .kind.negative { color:#8a3b12 } ul.effect .kind.positive { color:#22663a } ul.effect .kind.gap { color:#7a5b00 }
+ul.effect .was.unsound { color:#b3261e; font-weight:600 } ul.effect .now { font-weight:500 } ul.effect .why { color:var(--muted) }
+ul.effect mark { background:#ffe08a; color:inherit; border-radius:2px }
+@media (max-width:720px) { .versions { grid-template-columns:minmax(0,1fr) } }
+.lowering { display:flex; flex-direction:column; gap:6px; background:var(--math-bg); border-left:3px solid var(--accent); border-radius:6px; padding:12px 16px; overflow-x:auto }
+.lowering .map, .lowering .cond, .lowering .result { display:flex; flex-wrap:wrap; align-items:baseline; gap:6px 10px }
+.lowering .map:not(:has(.sem)) { flex-direction:column; align-items:stretch; gap:4px }
+.lowering .result { display:grid; grid-template-columns:auto minmax(0,1fr); align-items:baseline; gap:2px 10px; padding-left:1em } .lowering .result .note { grid-column:2 }
+.m-intr { font:14px/1.5 var(--mono); color:#2c4f7c } .m-lit { font:13px/1.5 var(--mono); color:#7a3b8c }
+.lowering code.src { font:13px/1.5 var(--mono); background:var(--surface); border:1px solid var(--rule); padding:2px 6px; border-radius:4px }
+.lowering .to { color:var(--accent); font-weight:600; font-size:17px }
+.lowering .tgt { font:16px/1.5 var(--math) } .rules .lowering { background:none; border:0; padding:0 } .lowering .sem code.src { margin:0 2px }
+var { font-style:italic } .m-op { color:#2c4f7c; font-style:normal } .m-con { color:#8f6416; font-style:normal; font-variant:small-caps }
+.m-kw { color:#7a3b8c; font-weight:600; font-style:normal } .m-bind { color:#7a3b8c } .m-rel { color:var(--accent); padding:0 .12em }
+.m-text { font:14px/1.5 var(--body); color:var(--muted) } code.m-code { font:13px/1.5 var(--mono); background:var(--surface); border:1px solid var(--rule); padding:1px 5px; border-radius:4px }
+.refused { color:var(--neg); font-weight:600 }
+.lowering .refused { color:var(--neg); font-weight:600 }
+.lowering .label { font:600 11px/1 var(--body); letter-spacing:.05em; text-transform:uppercase; color:var(--muted); min-width:7em }
+.lowering .cond { padding-left:1.5em } .lowering .note { color:var(--muted); font:italic 13px/1.4 var(--body) }
+.obligations { display:flex; flex-direction:column; gap:6px; background:var(--math-bg); border-left:3px solid var(--accent); border-radius:6px; padding:12px 16px; overflow-x:auto }
+.obligation { display:flex; flex-wrap:wrap; align-items:baseline; gap:4px 10px } .obligation .tgt { font:16px/1.5 var(--math) } .obligation .m-text { color:var(--ink) }
+.obligation .where { font:500 13px/1.5 var(--body); color:var(--muted) } .obligation .where::after { content:":" } .obligation .at { color:var(--accent); font-weight:600 }
+.control { border:1px solid var(--rule); border-left:3px solid var(--principled); border-radius:6px; padding:10px 14px; display:flex; flex-direction:column; gap:6px; background:var(--surface) }
+.control-head { display:flex; flex-wrap:wrap; align-items:center; gap:8px }
+.control .outcomes { display:flex; flex-wrap:wrap; align-items:baseline; gap:4px 8px } .control .label { font:600 11px/1 var(--body); letter-spacing:.05em; text-transform:uppercase; color:var(--muted) }
+.control .arrow { color:var(--accent); font-weight:600 } .control .why { color:var(--muted) }
+.unit { font:12px/1 var(--mono); border:1px solid var(--rule); border-radius:4px; padding:3px 6px }
+.verdict { font-weight:600 } .verdict.ok { color:var(--ok) } .verdict.principled { color:var(--principled) } .verdict.gap { color:var(--gap) }
+ul.effect .pipeline { color:var(--muted) } ul.effect .now.unsound { color:#b3261e; font-weight:600 }
+.pill.neg { color:var(--neg); background:var(--neg-bg) }
+.versions.stacked { grid-template-columns:minmax(0,1fr) }
+.ins-src { margin:0 0 8px } .ins-src summary { font:500 12.5px/1.4 var(--body); color:var(--muted) }
+.ins-delta { display:flex; flex-wrap:wrap; gap:6px; margin:0 0 8px }
+.ins-delta-chip { display:inline-flex; align-items:baseline; gap:5px; font:500 12px/1.3 var(--mono); padding:4px 8px; border-radius:6px; border:1px solid var(--rule); background:var(--surface) }
+.ins-delta-chip.ok { color:var(--ok); background:var(--ok-bg); border-color:transparent }
+.ins-delta-chip.neg { color:var(--neg); background:var(--neg-bg); border-color:transparent }
+.ins-delta-chip.neutral { color:var(--neutral); background:var(--neutral-bg); border-color:transparent }
+.ins-delta-chip .ins-delta-label { font:600 10px/1 var(--body); letter-spacing:.06em; text-transform:uppercase; opacity:.8 }
+.ins-delta-chip .arrow { font-weight:700 }
+.inspection { display:flex; flex-direction:column; gap:8px; border:1px solid var(--rule); border-radius:8px; background:var(--code-bg); padding:10px 12px; font:12.5px/1.5 var(--mono); overflow-x:auto }
+.ins-panel { display:flex; flex-direction:column; gap:3px }
+.ins-panel + .ins-panel { padding-top:8px; border-top:1px solid var(--rule) }
+.ins-panel.contracts { border-left:3px solid var(--trust); padding-left:10px }
+.ins-panel-head { font:600 11px/1.2 var(--body); letter-spacing:.07em; text-transform:uppercase; color:var(--accent); margin:0 0 4px }
+.ins-banner { display:flex; flex-wrap:wrap; align-items:center; gap:6px 10px; padding:6px 8px; border-radius:6px; background:var(--surface); border:1px solid var(--rule) }
+.ins-banner.ok { border-left:3px solid var(--ok) } .ins-banner.fail { border-left:3px solid var(--neg) }
+.ins-file { background:none; padding:0; font-weight:600 }
+.ins-metrics { display:inline-flex; flex-wrap:wrap; gap:5px; margin-left:auto }
+.ins-metric { font:500 11.5px/1.2 var(--mono); color:var(--muted); background:var(--code-bg); border:1px solid var(--rule); border-radius:4px; padding:2px 6px; font-variant-numeric:tabular-nums }
+.ins-unit { display:flex; flex-wrap:wrap; align-items:baseline; gap:5px 8px; padding:4px 6px; border-radius:5px; background:var(--surface) }
+.ins-mark.ok { color:var(--ok); font-weight:700 } .ins-mark.fail { color:var(--neg); font-weight:700 }
+.ins-chip { font:600 10.5px/1.2 var(--body); letter-spacing:.03em; padding:2px 6px; border-radius:4px; white-space:nowrap }
+.ins-chip.ok { color:var(--ok); background:var(--ok-bg) } .ins-chip.neg { color:var(--neg); background:var(--neg-bg) }
+.ins-chip.gap { color:var(--gap); background:var(--gap-bg) } .ins-chip.neutral { color:var(--neutral); background:var(--neutral-bg) }
+.ins-chip.run { color:var(--run); background:var(--run-bg) }
+.ins-eff-text { color:var(--ink) }
+.ins-inline-meta { display:inline-flex; flex-wrap:wrap; align-items:baseline; gap:4px; font-size:12px }
+.ins-meta-tag { font:600 10.5px/1 var(--body); letter-spacing:.04em; text-transform:uppercase; color:var(--muted) }
+.ins-ens { font-size:11.5px }
+.ins-sub { display:flex; gap:8px; align-items:baseline; padding:2px 6px 2px 24px; font-size:12px }
+.ins-work-line .ins-v { color:var(--muted); font-variant-numeric:tabular-nums }
+.ins-reason { color:var(--neg); background:var(--neg-bg); border-radius:4px; padding:4px 8px 4px 24px }
+.ins-k { font:600 10.5px/1.3 var(--body); letter-spacing:.05em; text-transform:uppercase; color:var(--muted); min-width:5.2em; flex-shrink:0 }
+.ins-legend { font:12px/1.4 var(--body); color:var(--muted); padding:2px 0 4px }
+.ins-fn-head { display:flex; flex-wrap:wrap; align-items:baseline; gap:6px 8px; padding:5px 8px; border-radius:6px; background:var(--surface); border:1px solid var(--rule); margin-top:4px }
+.ins-sig { background:none; padding:0; font-size:12px; overflow-wrap:anywhere }
+.ins-fn-meta { display:flex; gap:8px; align-items:baseline; padding:1px 8px; font-size:12px }
+.ins-graph-head { display:flex; flex-wrap:wrap; align-items:center; gap:6px 8px; padding:6px 4px 2px; font-weight:600; color:var(--ink) }
+.ins-graph-name { font:600 13px/1.3 var(--body) }
+.ins-subhead { font:600 11px/1.3 var(--body); letter-spacing:.05em; text-transform:uppercase; color:var(--muted); padding:4px 4px 1px }
+.ins-eff-row, .ins-callee { display:flex; flex-wrap:wrap; align-items:baseline; gap:5px 8px; padding:4px 8px; border-radius:5px; background:var(--surface) }
+.ins-callee { margin-left:12px; border-left:2px solid var(--run) }
+.ins-bullet { color:var(--run); font-weight:700 }
+.ins-node { display:flex; flex-wrap:wrap; align-items:baseline; gap:4px 8px; padding:4px 8px; border-radius:5px; background:var(--surface); border-left:2px solid var(--rule); margin-top:3px }
+.ins-node.entry { border-left:3px solid var(--accent) }
+.ins-node.stopped { border-left:3px solid var(--neg); background:var(--neg-bg) }
+.ins-node.unvisited { opacity:.6 }
+.ins-nmark { width:1em; text-align:center; font-weight:700; color:var(--accent) }
+.ins-node.stopped .ins-nmark { color:var(--neg) }
+.ins-nid { font-weight:700; color:var(--neutral); min-width:2.6em }
+.ins-term { color:var(--ink); overflow-wrap:anywhere }
+.ins-slot { color:var(--neutral); font-weight:600 }
+.ins-ty-colon { color:var(--muted) } .ins-ty { color:#2c4f7c }
+.ins-cont { font-size:11.5px; color:var(--run); background:var(--run-bg); padding:1px 6px; border-radius:4px }
+.ins-role { font:500 10.5px/1.2 var(--body); color:var(--muted); background:var(--code-bg); padding:1px 5px; border-radius:4px }
+.ins-loc { display:inline-flex; align-items:baseline; gap:4px; margin-left:auto; font-size:11.5px; background:var(--code-bg); border:1px solid var(--rule); border-radius:4px; padding:1px 6px }
+.ins-loc code { background:none; padding:0; font-size:11.5px }
+.ins-line { font-weight:700; color:var(--accent) }
+.ins-detail { display:flex; gap:8px; align-items:baseline; padding:1px 8px 1px 28px; font-size:11.5px; color:var(--muted) }
+.ins-detail-assert { color:var(--ink); border-left:2px solid var(--accent); margin-left:24px; padding-left:8px }
+.ins-impl { display:flex; gap:6px; align-items:baseline; margin-left:24px; padding:2px 8px; border-radius:4px; background:var(--math-bg); border-left:2px solid var(--accent); font-size:12px }
+.ins-impl-arrow { color:var(--accent); font-weight:700 }
+.ins-facts-head { display:flex; gap:6px; align-items:baseline; padding:2px 8px 0 28px; font-size:11.5px; color:var(--muted) }
+.ins-fcount { font-weight:600; padding:0 4px; border-radius:3px }
+.ins-fcount.add { color:var(--ok); background:var(--ok-bg) } .ins-fcount.drop { color:var(--neg); background:var(--neg-bg) }
+.ins-fact { display:flex; gap:6px; align-items:baseline; margin-left:36px; padding:1px 7px; border-radius:4px; font-size:12px }
+.ins-fact.add { background:var(--ok-bg); color:var(--ink) } .ins-fact.add .ins-fsign { color:var(--ok); font-weight:700 }
+.ins-fact.drop { background:var(--neg-bg); color:var(--ink) } .ins-fact.drop .ins-fsign { color:var(--neg); font-weight:700 }
+.ins-fkind { font:600 10px/1.2 var(--body); text-transform:uppercase; letter-spacing:.04em; color:var(--muted); background:var(--surface); border:1px solid var(--rule); padding:0 4px; border-radius:3px }
+.ins-edge { display:flex; flex-wrap:wrap; gap:6px; align-items:baseline; padding:2px 8px 2px 28px; font-size:11.5px }
+.ins-stop { display:flex; flex-wrap:wrap; gap:8px; align-items:baseline; margin:3px 0 3px 24px; padding:5px 10px; border-radius:5px; background:var(--neg-bg); border-left:3px solid var(--neg); color:var(--neg); font-weight:600 }
+.ins-stop-why { font-weight:400; color:var(--ink) }
+.ins-elide { text-align:center; color:var(--muted); font:italic 12px/1.4 var(--body); padding:4px 0 }
+.ins-plan { padding:1px 8px 1px 32px; font-size:12px; color:var(--ink) }
+.ins-plan.pad-1 { padding-left:44px } .ins-plan.pad-2 { padding-left:56px } .ins-plan.pad-3 { padding-left:68px }
+.ins-plan.pad-4 { padding-left:80px } .ins-plan.pad-5 { padding-left:92px } .ins-plan.pad-6 { padding-left:104px }
+.ins-contract-line { white-space:pre-wrap; font-size:12px; color:var(--ink) }
+.ins-raw { padding:1px 8px; font-size:12px; color:var(--muted) }
+.ins-work-table { font:11.5px/1.35 var(--mono) } .ins-work-table th, .ins-work-table td { padding:5px 6px; white-space:nowrap }
+.ins-work-table th { font-size:10px } .ins-work-table th[title] { cursor:help; text-decoration:underline dotted; text-underline-offset:3px }
+.ins-work-table th.num, .ins-work-table td.num { text-align:right }
+.ins-work-table tr.ins-total td { font-weight:700; border-top:1.5px solid var(--ink); border-bottom:0 }
+.ins-diff-add { box-shadow:inset 3px 0 0 var(--ok) } .ins-diff-del { box-shadow:inset 3px 0 0 var(--neg) }
+.ins-unit.ins-diff-add, .ins-unit.ins-diff-del, .ins-graph-head.ins-diff-add, .ins-graph-head.ins-diff-del { padding-left:10px }
+.ins-facts-head.ins-diff-add, .ins-facts-head.ins-diff-del { padding-left:12px; margin-left:20px }
+.ins-banner.ins-diff-add, .ins-banner.ins-diff-del, .ins-node.stopped.ins-diff-del, .ins-stop.ins-diff-del, .ins-fact.ins-diff-add, .ins-fact.ins-diff-del { box-shadow:none }
+a { color:var(--accent) } :focus-visible { outline:2px solid var(--accent); outline-offset:2px }
+@media (max-width:520px) { dl.facts { grid-template-columns:minmax(0,1fr) } .card > header { flex-direction:column } }</style></head><body><main><header><h1>Commit Records</h1><p class="lede">3 commits, rendered from their records.</p></header>
+<section><h2>Branches</h2><ul class="summary"><li><a href="#g-pr-499"><code>f811a00670f09d1f251050801f5c93f9816fdc95..pr-499</code></a><ul><li>3 commits</li><li>changes: 1 Lowering</li><li>parts: <span class="chip">tools</span> <span class="chip">tests</span> <span class="chip">lean-lowering</span> <span class="chip strong">lean-semantics</span> <span class="chip">lean-types</span> <span class="chip">lean-programs</span> <span class="chip">docs</span></li><li>new trust: <span class="trust">ambient built-in prototype table at W₀[0..5] (AmbientOk in OutsideContracts, replacing the equivalent synthetic ValueRoot host slots)</span></li></ul></li></ul></section>
+<h2 id="g-pr-499"><code>f811a00670f09d1f251050801f5c93f9816fdc95..pr-499</code></h2><article class="card" id="c-5f6b8696f"><header><div><div class="sha">5f6b8696f · Cristiano Calcagno · Dec 18, 03:30</div><h3>Collect built-in prototypes and members on demand in the front end (#498 Stage 1)</h3></div><span class="pill neutral">no-behaviour-change</span></header>
+<h4 class="change">Why</h4><div class="prose"><p><code>collectPrototypes</code> loaded every primitive wrapper prototype (<code>StringProto</code>, etc.) in full whenever any member of that primitive was read — including <code>string.length</code>, which lowers directly to <code>len(%x)</code>. Because <code>StringProto</code> mentions <code>string[]</code> (<code>split</code>), <code>closeDeclarations</code> then pulled in all of <code>ArrayProto</code> transitively, adding 340+ rows and ~1.8M heartbeats per unit even to a two-function <code>x.length</code> program.</p></div>
+<h4 class="change">Front end modified (demand-driven prototype &amp; member collection)</h4><div class="versions"><figure><figcaption>Before</figcaption><div class="prose"><p><code>collectPrototypes</code> loaded full <code>primitiveSpec[kind]</code> for every primitive member receiver (including <code>string.length</code>) and full <code>arraySpec</code> for every array-using file.</p></div></figure><figure><figcaption>After</figcaption><div class="prose"><p><code>collectPrototypes</code> skips <code>string.length</code> and numeric/bigint indices, collects exact member names per primitive kind and array/object receiver across property accesses, literal/union-of-literal computed keys, and <code>in</code> tests (falling back to the full spec for open <code>string</code> keys and multi-module files whose <code>StoreMap</code> built-ins must agree across modules), and filters <code>primitivePrototype</code> and <code>arrayPrototype</code> to the demanded entries while keeping <code>ArrayProto</code>'s excluded own-key stubs (<code>SourceTypes.arrayExcludedKeys</code>) and <code>mergeRefusal</code> interface validation intact.</p></div></figure></div>
+<h4 class="change">Inspection <span class="target">hello#greet -dcalculus -dwork</span></h4><div class="ins-delta"><span class="ins-delta-chip neutral"><span class="ins-delta-label">steps (runs)</span> 4 (1×) <span class="arrow">→</span> 3 (1×)</span></div><div class="versions stacked"><figure><figcaption>Before</figcaption><div class="inspection"><div class="ins-panel summary"><div class="ins-raw ins-diff-del">body greet(<span class="ins-slot">%name</span>, <span class="ins-slot">%len</span>, <span class="ins-slot">%String</span>.prototype, <span class="ins-slot">%Array</span>.prototype)  (entry <span class="ins-slot">n3</span>, <span class="tk-n">4</span> nodes; visited <span class="tk-n">4</span>/<span class="tk-n">4</span>)</div><div class="ins-raw ins-diff-del">greet@<span class="tk-n">72</span>  <span class="tk-n">1</span>,<span class="tk-n">889</span>,<span class="tk-n">407</span> hb  <span class="tk-n">4</span> steps (<span class="tk-n">1</span>×)  <span class="tk-n">680</span> rows  <span class="tk-n">1</span>.11M bytesIn</div><div class="ins-raw ins-diff-del"><span class="tk-k">len</span>@<span class="tk-n">9</span>     <span class="tk-n">1</span>,<span class="tk-n">800</span>,<span class="tk-n">125</span> hb  <span class="tk-n">2</span> steps (<span class="tk-n">1</span>×)  <span class="tk-n">680</span> rows  <span class="tk-n">633</span>.8k bytesIn</div></div></div></figure><figure><figcaption>After</figcaption><div class="inspection"><div class="ins-panel summary"><div class="ins-raw ins-diff-add">body greet(<span class="ins-slot">%name</span>, <span class="ins-slot">%len</span>)  (entry <span class="ins-slot">n2</span>, <span class="tk-n">3</span> nodes; visited <span class="tk-n">3</span>/<span class="tk-n">3</span>)</div><div class="ins-raw ins-diff-add">greet@<span class="tk-n">72</span>  <span class="tk-n">63</span>,<span class="tk-n">490</span> hb     <span class="tk-n">3</span> steps (<span class="tk-n">1</span>×)  <span class="tk-n">10</span> rows   <span class="tk-n">9</span>.5k bytesIn</div><div class="ins-raw ins-diff-add"><span class="tk-k">len</span>@<span class="tk-n">9</span>     <span class="tk-n">25</span>,<span class="tk-n">163</span> hb     <span class="tk-n">2</span> steps (<span class="tk-n">1</span>×)  <span class="tk-n">10</span> rows   <span class="tk-n">3</span>.0k bytesIn</div></div></div></figure></div>
+<dl class="facts"><dt>Parts</dt><dd><span class="chip">tools</span> <span class="chip">tests</span></dd><dt>Trust</dt><dd><span class="none">none</span></dd><dt>Tests</dt><dd>tsc · node tools/unchecked.mts · node tests/json-field-names.mts · node tests/docs.mts · node tests/trusted-inputs.mts · node tests/cli-inspection.mts · node tests/single-pass-controls.mts (179/179) · run-cases (string 95/95, prototype 18/18, primitive 14/14, array 259/259, value-import 206/206, demand-driven-prototype 2/2)</dd></dl>
+<details><summary>8 files changed, 287 insertions(+), 29 deletions(-)</summary><pre class="code"> pipeline/cases.mts                                 |   2 +
+ pipeline/examples/demand-driven-prototypes.ts      |  22 +++
+ ...invalid-demand-driven-prototype-excluded-key.ts |   6 +
+ tests/trusted-inputs.mts                           |  50 ++++++
+ tools/array-prototype.mts                          |  29 +++-
+ tools/declaration-finalize.mts                     |  14 +-
+ tools/declaration-graph.mts                        | 187 ++++++++++++++++++---
+ tools/fragment-parse.mts                           |   6 +-</pre></details>
+</article>
+<article class="card" id="c-961b34997"><header><div><div class="sha">961b34997 · Cristiano Calcagno · Dec 18, 03:55</div><h3>Supply built-in prototypes per unit and closure on demand (#498 Stage 2)</h3></div><span class="pill neutral">no-behaviour-change</span></header>
+<h4 class="change">Why</h4><div class="prose"><p><code>moduleReadNames</code> (<code>SourceFacts.lean</code>) and closure capture collection (<code>ClosureSetup.lean</code>) unconditionally appended all <code>SourceTypes.prototypeNames</code> to every unit and closure in a file. In a multi-function file where one function allocated an array or called a string method, unrelated sibling functions (e.g. <code>len</code>, <code>greet</code>, <code>rethrow</code>) and closures still received unused <code>%String.prototype</code> / <code>%Array.prototype</code> parameters and captures.</p></div>
+<h4 class="change"><span class="act modified">modified</span>Lowering <span class="target">per-unit &amp; per-closure PrototypeDemand</span></h4><div class="versions"><figure><figcaption>Before</figcaption><div class="lowering"><div class="cond"><span class="tgt"><code class="m-code">moduleReadNames</code> <span class="m-text">broadcast <code class="m-code"><span class="tk-t">SourceTypes</span>.prototypeNames</code> to every function</span>,</span></div><div class="cond"><span class="tgt"><span class="m-text">and <code class="m-code"><span class="tk-t">ClosureSetup</span>.lean</code> captured every prototype binding in scope into every</span></span></div><div class="cond"><span class="tgt"><span class="m-text">closure regardless of what the body read</span>.</span></div></div></figure><figure><figcaption>After</figcaption><div class="lowering"><div class="cond"><span class="tgt"><span class="m-text">An exhaustive structural scan (<code class="m-code"><span class="tk-t">PrototypeDemand</span></code> over</span> <code class="m-code"><span class="tk-t">Fragment</span>.<span class="tk-t">Expr</span></code>,</span></div><div class="cond"><span class="tgt"><code class="m-code"><span class="tk-t">Fragment</span>.<span class="tk-t">Stmt</span></code>, <code class="m-code"><span class="tk-t">Fragment</span>.<span class="tk-t">Pattern</span></code>, <code class="m-code"><span class="tk-t">Fragment</span>.<span class="tk-t">ArrayElem</span></code>, <span class="m-text">and rest</span></span></div><div class="cond"><span class="tgt"><span class="m-text">parameters) determines whether a unit or closure can reach</span></span></div><div class="cond"><span class="tgt"><code class="m-code">[[<span class="tk-t">Array</span>.prototype]]</code> <span class="m-text">(array literals, rest params, non-slice array rests)</span>,</span></div><div class="cond"><span class="tgt"><span class="m-text">primitive wrapper prototypes (non-<code class="m-code">.length</code> member reads), or</span></span></div><div class="cond"><span class="tgt"><code class="m-code">[[<span class="tk-t">Function</span>.prototype]]</code> (<code class="m-code">toString</code> / <span class="m-text">unresolved computed reads</span>).</span></div><div class="cond"><span class="tgt"><code class="m-code">moduleReadNames</code>, <code class="m-code"><span class="tk-t">ClosureSetup</span>.lean</code>, <code class="m-code"><span class="tk-t">Lowering</span>.lean</code>, <code class="m-code"><span class="tk-t">InterfaceRows</span>.lean</code>,</span></div><div class="cond"><span class="tgt"><code class="m-code"><span class="tk-t">Synthesis</span>.lean</code>, <span class="m-text">and <code class="m-code"><span class="tk-t">UnitCheck</span>.lean</code> supply only demanded prototype slots</span>.</span></div><div class="cond"><span class="tgt"><span class="m-text">Also adds <code class="m-code"><span class="tk-s">&quot;push&quot;</span></code> to <code class="m-code">arrayDemand</code> in <code class="m-code">declaration-graph.mts</code> when a client</span></span></div><div class="cond"><span class="tgt"><span class="m-text">iterable lowers via</span> <code class="m-code">protocolPattern</code>'<var>s</var> <span class="m-text">synthesized</span> <code class="m-code">items.push(...)</code>.</span></div></div></figure></div>
+<h4 class="change">Inspection <span class="target">demand-driven-prototypes -dcalculus -dwork</span></h4><details class="ins-src"><summary>Source: <code>pipeline/examples/demand-driven-prototypes.ts</code></summary><pre class="code"><span class="tk-c">// Demand-driven prototype &amp; member collection:</span>
+<span class="tk-c">// - `len` reads `x.length` (primitive `len(%x)`), needing no `String.prototype` or `Array.prototype`.</span>
+<span class="tk-c">// - `firstChar` allocates `[1, 2]` and reads `s.charAt(0)`, needing only `charAt` on `StringProto`</span>
+<span class="tk-c">//   and no array method schemes on `ArrayProto`.</span>
+<span class="tk-c">// - `computedString` reads a narrowed union-of-literal key (`&quot;trim&quot; | &quot;toUpperCase&quot;`).</span>
+<span class="tk-k">function</span> len(x: string): number {
+  <span class="tk-k">return</span> x.length;
+}
+
+<span class="tk-k">export</span> <span class="tk-k">function</span> greet(name: string): number {
+  <span class="tk-k">return</span> len(<span class="tk-s">&quot;hello, &quot;</span> + name);
+}
+
+<span class="tk-k">export</span> <span class="tk-k">function</span> firstChar(s: string): string {
+  <span class="tk-k">const</span> ys = [<span class="tk-n">1</span>, <span class="tk-n">2</span>];
+  <span class="tk-k">return</span> ys.length &gt; <span class="tk-n">0</span> ? s.charAt(<span class="tk-n">0</span>) : <span class="tk-s">&quot;&quot;</span>;
+}
+
+<span class="tk-k">export</span> <span class="tk-k">function</span> computedString(s: string, k: <span class="tk-s">&quot;trim&quot;</span> | <span class="tk-s">&quot;toUpperCase&quot;</span>): string {
+  <span class="tk-k">if</span> (k === <span class="tk-s">&quot;trim&quot;</span>) <span class="tk-k">return</span> s[k]();
+  <span class="tk-k">return</span> s[k]();
+}</pre></details><div class="versions stacked"><figure><figcaption>Before</figcaption><div class="inspection"><div class="ins-panel summary"><div class="ins-raw ins-diff-del">body <span class="tk-k">len</span>(<span class="ins-slot">%x</span>, <span class="ins-slot">%String</span>.prototype, <span class="ins-slot">%Array</span>.prototype)  (<span class="tk-n">50</span>,<span class="tk-n">351</span> hb, <span class="tk-n">17</span>.0k bytesIn)</div><div class="ins-raw ins-diff-del">body greet(<span class="ins-slot">%name</span>, <span class="ins-slot">%len</span>, <span class="ins-slot">%String</span>.prototype, <span class="ins-slot">%Array</span>.prototype)  (<span class="tk-n">89</span>,<span class="tk-n">707</span> hb, <span class="tk-n">25</span>.0k bytesIn)</div><div class="ins-raw ins-diff-del">body computedString(<span class="ins-slot">%s</span>, <span class="ins-slot">%k</span>, <span class="ins-slot">%String</span>.prototype, <span class="ins-slot">%Array</span>.prototype)  (<span class="tk-n">90</span>,<span class="tk-n">472</span> hb, <span class="tk-n">18</span>.8k bytesIn)</div><div class="ins-raw ins-diff-del">body firstChar(<span class="ins-slot">%s</span>, <span class="ins-slot">%String</span>.prototype, <span class="ins-slot">%Array</span>.prototype)  (<span class="tk-n">138</span>,<span class="tk-n">248</span> hb, <span class="tk-n">18</span>.7k bytesIn)</div></div></div></figure><figure><figcaption>After</figcaption><div class="inspection"><div class="ins-panel summary"><div class="ins-graph-head ins-diff-add"><span class="ins-graph-name">body len(%x)</span> <span class="ins-chip neutral">35,274 hb, 9.2k bytesIn</span></div><div class="ins-raw ins-diff-add">body greet(<span class="ins-slot">%name</span>, <span class="ins-slot">%len</span>)  (<span class="tk-n">74</span>,<span class="tk-n">317</span> hb, <span class="tk-n">17</span>.3k bytesIn)</div><div class="ins-raw ins-diff-add">body computedString(<span class="ins-slot">%s</span>, <span class="ins-slot">%k</span>, <span class="ins-slot">%String</span>.prototype)  (<span class="tk-n">87</span>,<span class="tk-n">032</span> hb, <span class="tk-n">18</span>.7k bytesIn)</div><div class="ins-raw ins-diff-add">body firstChar(<span class="ins-slot">%s</span>, <span class="ins-slot">%String</span>.prototype, <span class="ins-slot">%Array</span>.prototype)  (<span class="tk-n">138</span>,<span class="tk-n">292</span> hb, <span class="tk-n">18</span>.6k bytesIn)</div></div></div></figure></div>
+<dl class="facts"><dt>Parts</dt><dd><span class="chip">lean-lowering</span> <span class="chip">tools</span> <span class="chip">tests</span></dd><dt>Lean</dt><dd>Verification.SourceElaboration.PrototypeDemand · Verification.SourceElaboration.patternPrototypeDemand · Verification.SourceElaboration.arrayElemPrototypeDemand · Verification.SourceElaboration.exprPrototypeDemand · Verification.SourceElaboration.stmtPrototypeDemand · Verification.SourceElaboration.stmtsPrototypeDemand · Verification.SourceElaboration.moduleReadNames</dd><dt>Trust</dt><dd><span class="none">none</span></dd><dt>Tests</dt><dd>lake build verifier · lake build Verification.Tests.AxiomCheck · tsc · node tools/unchecked.mts · node tests/docs.mts · node tests/json-field-names.mts · node tests/cli-inspection.mts · node tests/single-pass-controls.mts (179/179) · run-cases (closure, rest, pattern-program-iterable, spread)</dd></dl>
+<details><summary>8 files changed, 150 insertions(+), 10 deletions(-)</summary><pre class="code"> lean/Verification/Source/Claims/InterfaceRows.lean |   2 +-
+ lean/Verification/Source/Lowering.lean             |   2 +-
+ .../Verification/Source/Lowering/ClosureSetup.lean |   3 +-
+ lean/Verification/Source/SourceFacts.lean          | 135 ++++++++++++++++++++-
+ lean/Verification/Source/Synthesis.lean            |   2 +-
+ lean/Verification/Source/UnitCheck.lean            |   4 +-
+ tests/cli-inspection.mts                           |  11 +-
+ tools/declaration-graph.mts                        |   1 +</pre></details>
+</article>
+<article class="card" id="c-0c0d477c4"><header><div><div class="sha">0c0d477c4 · Cristiano Calcagno · Dec 18, 07:19</div><h3>Make built-in prototypes ambient constants in the calculus (#498 Stage 3)</h3></div><span class="pill neutral">no-behaviour-change</span></header>
+<h4 class="change">Why</h4><div class="prose"><p>Even after Stage 1 (demand-driven front-end collection) and Stage 2 (per-unit/per-closure <code>PrototypeDemand</code>), every function that constructed an array or read a primitive method still received synthetic <code>%Array.prototype</code> / <code>%String.prototype</code> parameters, captured them in closures, and lowered primitive reads through dummy wrapper allocations (<code>{ [[proto]]: %String.prototype }.trim</code>). Built-in prototypes are immutable intrinsics of the initial heap <code>W₀</code>, not function inputs.</p></div>
+<p>Calculus &amp; proofs modified (ambient built-in prototypes):</p><div class="versions"><figure><figcaption>Before</figcaption><div class="prose"><p>Built-in prototypes were modeled as synthetic <code>ValueRoot</code>s passed in <code>moduleFunctions</code>, <code>r.inputs</code>, and closure captures, and read via <code>.var protoSlot</code>. <code>NormalGraph</code> carried only <code>builtins</code> (for array exclusion/elements), and <code>allocationParts</code> only matched <code>.var i</code> initializers.</p></div></figure><figure><figcaption>After</figcaption><div class="prose"><p>Adds <code>BuiltinProto</code> (6 immutable built-in prototypes at fixed low locations <code>0..5</code> in <code>W₀</code> with role <code>BuiltinProto.role</code>), <code>Tm.proto k</code> with small-step rule <code>Step.protoRead</code>, <code>NormalGraph.protos</code> (preserved across <code>Equations.memo</code> and <code>Store.freeze</code>), <code>AmbientOk G n W</code> carried in <code>EnvOk</code> / <code>ScopedEnvOk</code> / <code>OutsideContracts</code> / <code>Realizes</code>, and <code>HasTyWith.proto</code> / <code>Rule.proto</code> / <code>DirectProof.proto</code> checked via <code>builtinsFree</code>. Generalizes <code>HeapExpressionRules.allocationParts</code> and <code>alloc_sound</code> via <code>AllocInit</code> (<code>.slot</code> | <code>.proto</code>) so array allocations with <code>.proto .array</code> retain full fresh-separation and spine-link facts. Extends purity, confinement, tolerant frames, <code>SinglePass</code>, codecs, and <code>DebugText</code> (<code>Array.prototype</code>, <code>String.prototype</code>, …). Removes synthetic built-in prototype <code>ValueRoot</code>s, <code>moduleFunctions</code>, <code>r.inputs</code> slots, closure captures, and dummy wrapper allocations (primitive reads lower directly to <code>.readAt fld (.proto kind)</code>). Design draft: docs/drafts/ambient-builtin-prototypes.md.</p></div></figure></div>
+<h4 class="change">Inspection <span class="target">demand-driven-prototypes -dcalculus -dwork</span></h4><details class="ins-src"><summary>Source: <code>pipeline/examples/demand-driven-prototypes.ts</code></summary><pre class="code"><span class="tk-c">// Demand-driven prototype &amp; member collection:</span>
+<span class="tk-c">// - `len` reads `x.length` (primitive `len(%x)`), needing no `String.prototype` or `Array.prototype`.</span>
+<span class="tk-c">// - `firstChar` allocates `[1, 2]` and reads `s.charAt(0)`, needing only `charAt` on `StringProto`</span>
+<span class="tk-c">//   and no array method schemes on `ArrayProto`.</span>
+<span class="tk-c">// - `computedString` reads a narrowed union-of-literal key (`&quot;trim&quot; | &quot;toUpperCase&quot;`).</span>
+<span class="tk-k">function</span> len(x: string): number {
+  <span class="tk-k">return</span> x.length;
+}
+
+<span class="tk-k">export</span> <span class="tk-k">function</span> greet(name: string): number {
+  <span class="tk-k">return</span> len(<span class="tk-s">&quot;hello, &quot;</span> + name);
+}
+
+<span class="tk-k">export</span> <span class="tk-k">function</span> firstChar(s: string): string {
+  <span class="tk-k">const</span> ys = [<span class="tk-n">1</span>, <span class="tk-n">2</span>];
+  <span class="tk-k">return</span> ys.length &gt; <span class="tk-n">0</span> ? s.charAt(<span class="tk-n">0</span>) : <span class="tk-s">&quot;&quot;</span>;
+}
+
+<span class="tk-k">export</span> <span class="tk-k">function</span> computedString(s: string, k: <span class="tk-s">&quot;trim&quot;</span> | <span class="tk-s">&quot;toUpperCase&quot;</span>): string {
+  <span class="tk-k">if</span> (k === <span class="tk-s">&quot;trim&quot;</span>) <span class="tk-k">return</span> s[k]();
+  <span class="tk-k">return</span> s[k]();
+}</pre></details><div class="versions stacked"><figure><figcaption>Before</figcaption><div class="inspection"><div class="ins-panel summary"><div class="ins-raw ins-diff-del">body computedString(<span class="ins-slot">%s</span>, <span class="ins-slot">%k</span>, <span class="ins-slot">%String</span>.prototype)  (<span class="tk-n">87</span>,<span class="tk-n">032</span> hb, <span class="tk-n">18</span>.7k bytesIn)</div><div class="ins-raw ins-diff-del">body firstChar(<span class="ins-slot">%s</span>, <span class="ins-slot">%String</span>.prototype, <span class="ins-slot">%Array</span>.prototype)  (<span class="tk-n">138</span>,<span class="tk-n">292</span> hb, <span class="tk-n">18</span>.6k bytesIn)</div></div></div></figure><figure><figcaption>After</figcaption><div class="inspection"><div class="ins-panel summary"><div class="ins-raw ins-diff-add">body computedString(<span class="ins-slot">%s</span>, <span class="ins-slot">%k</span>)  (<span class="tk-n">83</span>,<span class="tk-n">554</span> hb, <span class="tk-n">8</span> steps, <span class="tk-n">17</span>.2k bytesIn)</div><div class="ins-node ins-diff-add"><span class="ins-nmark"> </span><span class="ins-nid">n2:</span><span class="ins-term"><span class="ins-slot">%7</span> = (<span class="tk-k">test</span>(typeof===string, <span class="ins-slot">%s</span>) ? String.prototype.trim : <span class="ins-slot">%s</span>.trim) : () =&gt; string</span><span class="ins-cont">→ n1</span></div><div class="ins-node ins-diff-add"><span class="ins-nmark"> </span><span class="ins-nid">n5:</span><span class="ins-term"><span class="ins-slot">%4</span> = (<span class="tk-k">test</span>(typeof===string, <span class="ins-slot">%s</span>) ? String.prototype.toUpperCase : <span class="ins-slot">%s</span>.toUpperCase) : () =&gt; string</span><span class="ins-cont">→ n4</span></div><div class="ins-graph-head ins-diff-add"><span class="ins-graph-name">body firstChar(%s)</span> <span class="ins-chip neutral">131,327 hb, 15 steps, 17.1k bytesIn</span></div><div class="ins-node ins-diff-add"><span class="ins-nmark"> </span><span class="ins-nid">n11:</span><span class="ins-term"><span class="ins-slot">%ys</span> = <span class="tk-k">let</span> $let0 = [<span class="ins-slot">%2</span>, <span class="ins-slot">%3</span>] <span class="tk-k">in</span> {[]: $let0, [[proto]]: Array.prototype} … → <span class="ins-slot">n10</span></span></div><div class="ins-node ins-diff-add"><span class="ins-nmark"> </span><span class="ins-nid">n2:</span><span class="ins-term"><span class="ins-slot">%11</span> = (<span class="tk-k">test</span>(typeof===string, <span class="ins-slot">%s</span>) ? String.prototype.charAt : <span class="ins-slot">%s</span>.charAt) : (number) =&gt; string</span><span class="ins-cont">→ n1</span></div></div></div></figure></div>
+<dl class="facts"><dt>Parts</dt><dd><span class="chip strong">lean-semantics</span> <span class="chip">lean-types</span> <span class="chip">lean-programs</span> <span class="chip">lean-lowering</span> <span class="chip">tools</span> <span class="chip">tests</span> <span class="chip">docs</span></dd><dt>Lean</dt><dd>Verification.BuiltinProto · Verification.Tm.proto · Verification.Step.protoRead · Verification.ProgramTyping.AmbientOk · Verification.ProgramTyping.HasTyWith.proto · Verification.HeapExpressionRules.AllocInit · Verification.HeapExpressionRules.alloc_sound · Verification.SourceClaimJson.PassUnit.OutsideContracts · Verification.SourceClaimJson.PassUnit.unitAccepted_sound</dd><dt>Trust</dt><dd><span class="trust">ambient built-in prototype table at W₀[0..5] (AmbientOk in OutsideContracts, replacing the equivalent synthetic ValueRoot host slots)</span></dd><dt>Tests</dt><dd>lake build verifier · lake build Verification.Tests.AxiomCheck Verification.FramingLogic.TolerantFrames.Tests.AxiomCheck · tsc · node tools/unchecked.mts · node tests/json-field-names.mts · node tests/docs.mts · node tests/axiom-check-imports.mts · node tests/trusted-inputs.mts · node tests/cli-inspection.mts · node tests/semantic-diff.mts · node tests/single-pass-controls.mts (179/179) · run-cases (demand-driven-prototype 2/2, prototype 20/20, primitive 14/14, value-import 206/206, confined, rest 64/64, pattern 99/99, string 95/95, array 259/259, closure 130/130, public 1/1)</dd></dl>
+<details><summary>89 files changed, 1793 insertions(+), 615 deletions(-)</summary><pre class="code"> docs/drafts/ambient-builtin-prototypes.md          | 295 +++++++++++++++++++
+ .../Programs/ArgumentRegionCertificates.lean       |  18 +-
+ lean/Verification/Programs/BranchRefinement.lean   |   2 +-
+ .../Verification/Programs/CertificateProducer.lean |   6 +
+ lean/Verification/Programs/ControlFlow.lean        |   2 +-
+ lean/Verification/Programs/DebugText.lean          |   1 +
+ lean/Verification/Programs/DirectProof.lean        |   2 +
+ .../Programs/EffectSpecCheck/Defs.lean             |   8 +-
+ .../Programs/EffectSpecCheck/Preservation.lean     |  65 +++++
+ .../Programs/EffectSpecCheck/SoundnessNode.lean    |  18 +-
+ .../Programs/EffectSpecCheck/SoundnessStep.lean    |  26 +-
+ .../Programs/HeapExpressionRules/Defs.lean         | 319 ++++++++++++++++-----
+ .../Programs/HeapExpressionRules/StableLinks.lean  |   5 +-
+ .../Programs/HeapExpressionRules/WeakUpdate.lean   |   4 +-
+ lean/Verification/Programs/IndexWrites.lean        | 141 +++++----
+ .../Programs/LocalConfinement/Defs.lean            |  15 +-
+ .../Programs/LocalConfinement/NoConfined.lean      |  26 +-
+ .../Programs/LocalConfinement/Propose.lean         |   5 +-
+ .../Programs/LocalConfinement/Soundness.lean       | 103 +++++--
+ lean/Verification/Programs/Parametricity.lean      |  12 +-
+ lean/Verification/Programs/PointClaims.lean        |   2 +-
+ lean/Verification/Programs/PolyCalls/Checkers.lean |  13 +-
+ lean/Verification/Programs/PolyCalls/Defs.lean     |  27 +-
+ .../Programs/PolyCalls/EntryCheckers.lean          |   4 +-
+ .../Verification/Programs/ProgramCertificates.lean |  24 +-
+ lean/Verification/Programs/ProgramTyping.lean      | 264 +++++++++++++----
+ lean/Verification/Programs/PromiseCalls.lean       |   8 +-
+ lean/Verification/Programs/ScopedCallbacks.lean    |   4 +-
+ lean/Verification/Programs/SinglePass.lean         |   8 +-
+ lean/Verification/Programs/SinglePassStats.lean    |   1 +
+ .../Programs/TolerantFramesConfined.lean           |  41 +--
+ .../Programs/TolerantFramesExitDelivers.lean       |   2 +-
+ .../Programs/TolerantFramesExitTyped.lean          |   6 +-
+ .../Programs/TolerantFramesGuaranteeTarget.lean    |  11 +-
+ .../Programs/TolerantFramesNodeWalk.lean           |   2 +-
+ .../Programs/TolerantFramesPoly/CallInstSound.lean |  89 ++++--
+ .../Programs/TolerantFramesPoly/Helpers.lean       |   4 +-
+ .../Programs/TolerantFramesPoly/SelfPolySteps.lean |  24 +-
+ .../Programs/TolerantFramesPoly/WalkSound.lean     |  68 +++--
+ lean/Verification/Programs/TolerantFramesSpec.lean |   4 +-
+ lean/Verification/Programs/TypingBasics.lean       |  68 ++++-
+ lean/Verification/Programs/VariadicTyping.lean     |   4 +-
+ lean/Verification/Semantics/Calculus/Calculus.lean |  72 ++++-
+ lean/Verification/Semantics/Calculus/Purity.lean   |   4 +
+ lean/Verification/Semantics/Exits/CallEffects.lean |   3 +-
+ .../Semantics/Exits/ContractExits.lean             |   1 +
+ lean/Verification/Semantics/Reach/Confinement.lean |  76 ++++-
+ lean/Verification/Semantics/Reach/Scoped.lean      |   1 +
+ lean/Verification/Semantics/Reach/Steps.lean       |  47 +--
+ .../Verification/Semantics/Worlds/KindsWrites.lean |   7 +
+ lean/Verification/Semantics/Worlds/Worlds.lean     |   4 +
+ lean/Verification/Source/Claims/Elaboration.lean   |  11 +-
+ lean/Verification/Source/Claims/FragmentFront.lean |   3 +-
+ lean/Verification/Source/Claims/PassProposals.lean |   2 +-
+ lean/Verification/Source/Claims/PassUnit.lean      |   1 +
+ lean/Verification/Source/Claims/PassUnitCodes.lean |  21 +-
+ lean/Verification/Source/Claims/PassUnitCross.lean |  15 +-
+ lean/Verification/Source/Claims/PassUnitFile.lean  |   5 +-
+ .../Source/Claims/PassUnitInterfaces.lean          |  10 +-
+ lean/Verification/Source/Claims/PassUnitLink.lean  |   5 +-
+ .../Source/Claims/PassUnitRealize.lean             |  53 ++--
+ .../Source/Equations/Declarations.lean             |  13 +-
+ lean/Verification/Source/Equations/Finishing.lean  |  14 +-
+ lean/Verification/Source/Equations/Source.lean     |  10 +-
+ lean/Verification/Source/Equations/State.lean      |   2 +
+ lean/Verification/Source/Equations/Store.lean      |  17 +-
+ lean/Verification/Source/GroupProjection.lean      |   6 +-
+ lean/Verification/Source/Lowering.lean             |   4 +-
+ lean/Verification/Source/Lowering/Atoms.lean       |  30 +-
+ lean/Verification/Source/Lowering/Bindings.lean    |   4 +-
+ .../Verification/Source/Lowering/ClosureSetup.lean |   3 +-
+ lean/Verification/Source/Lowering/Closures.lean    |   8 +-
+ lean/Verification/Source/Lowering/Compact.lean     |   4 +-
+ lean/Verification/Source/Lowering/Execution.lean   |  11 +-
+ lean/Verification/Source/Lowering/Expression.lean  |   5 +-
+ lean/Verification/Source/Lowering/Plans.lean       |  48 ++--
+ lean/Verification/Source/Lowering/Types.lean       |  23 +-
+ lean/Verification/Source/ReplayEffectCodec.lean    |   2 +
+ lean/Verification/Source/RequestJson.lean          |   1 +
+ lean/Verification/Source/SourceFacts.lean          |  15 +-
+ lean/Verification/Source/SourceTypes.lean          |  27 +-
+ lean/Verification/Source/Synthesis.lean            |  13 +-
+ lean/Verification/Source/UnitCheck.lean            |   6 +
+ lean/Verification/Types/EquationGraphs.lean        |   3 +
+ lean/Verification/Types/EquationValidator.lean     |   2 +-
+ lean/Verification/Types/PositiveGraphs.lean        |   6 +
+ tests/cli-inspection.mts                           |  14 +-
+ tools/array-prototype.mts                          |   7 +-
+ tools/declaration-graph.mts                        |  18 +-</pre></details>
+</article>
+</main></body></html>
