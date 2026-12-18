@@ -143,7 +143,7 @@ function main(): void {
     assert.match(refused.stdout, /── calculus & facts ──/);
     assert.match(refused.stdout, /function oob@\d+\s+\(xs:/);
     assert.match(refused.stdout, /✗ STOPPED AT n\d+: refused: expression at node \d+: %\d+/);
-    assert.doesNotMatch(refused.stdout, /✗ STOPPED AT n\d+:.*Verification\.Tm\./);
+    assert.doesNotMatch(refused.stdout, /Verification\.Tm\./);
     assert.match(refused.stdout, /── deterministic work \(`UnitWork`\) ──/);
 
     // 10. Faithfulness: -dlowering prints clean ANF; default -dcalculus/-dfacts renders
@@ -162,9 +162,11 @@ function main(): void {
     assert.doesNotMatch(helloOut.stdout, /\bobserve\b/);
     assert.match(helloOut.stdout, /function greet\(name\)/);
     assert.match(helloOut.stdout, /function greet@\d+\s+\(name: string\) => string/);
-    const topLevelLets = helloOut.stdout.match(/^        let /gm) ?? [];
-    assert.equal(topLevelLets.length, 0, `expected 0 ANF let temporaries for atomic operands, got ${topLevelLets.length}:\n${helloOut.stdout}`);
-    assert.match(helloOut.stdout, /^        eval "hello, " \+ name$/m);
+    const topLevelTemps = helloOut.stdout.match(/^        %\d+ = /gm) ?? [];
+    assert.equal(topLevelTemps.length, 0, `expected 0 ANF temporaries for atomic operands, got ${topLevelTemps.length}:\n${helloOut.stdout}`);
+    assert.match(helloOut.stdout, /^        "hello, " \+ name$/m);
+    assert.doesNotMatch(helloOut.stdout, /%eval@/);
+    assert.doesNotMatch(helloOut.stdout, /\[havoc\]/);
     assert.match(helloOut.stdout, /body greet\(%name\)/);
     assert.match(helloOut.stdout, /n1:\s+%1 = "hello, " : "hello, "\s+→ n0/);
     assert.match(helloOut.stdout, /n0:\s+%2 = \(%1 \+ %name\) : string;\s+return %2/);

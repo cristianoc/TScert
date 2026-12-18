@@ -903,7 +903,9 @@ export function formatExplainSummary(
     }
     if (u.status !== "verified" && u.detail !== "") {
       const firstLines = u.detail.split("\n").slice(0, 3);
-      for (const dl of firstLines) lines.push(`      reason: ${dl}`);
+      for (const dl of firstLines) {
+        lines.push(`      reason: ${cleanSummaryReason(dl, ins)}`);
+      }
     }
   }
   return lines.join("\n") + "\n";
@@ -921,14 +923,8 @@ function safeReadInvocations(path: string): AttemptRecord[] {
 
 function formatOperation(op: ExecutionOperation, idx: SourceIndex): string {
   switch (op.kind) {
-    case "evaluate": {
-      const eff = op.effect.kind === "none" ? ""
-        : op.effect.kind === "havoc" ? " [havoc]"
-        : op.effect.kind === "cellWrite" ? ` [cellWrite ${op.effect.name}]`
-        : op.effect.kind === "cellUpdate" ? ` [cellUpdate ${op.effect.name}]`
-        : "";
-      return `eval ${op.prepared}${eff}`;
-    }
+    case "evaluate":
+      return op.prepared;
     case "methodRead":
       return `methodRead ${op.receiver.name}${op.key ? `[${op.key.name}]` : ""} «${idx.snippet(op.source, 44)}»`;
     case "invokeSaved":
@@ -970,8 +966,12 @@ function formatPlanLines(plan: ExecutionPlan, idx: SourceIndex, indent: string, 
       out.push(`${indent}${formatOperation(plan.operation, idx)}`);
       return;
     case "sequence":
-      out.push(`${indent}let ${plan.binding.name} (${plan.binding.role}) =`);
-      formatPlanLines(plan.evaluate, idx, indent + "  ", out);
+      if (plan.evaluate.kind === "atom") {
+        out.push(`${indent}${plan.binding.name} = ${formatOperation(plan.evaluate.operation, idx)}`);
+      } else {
+        out.push(`${indent}${plan.binding.name} =`);
+        formatPlanLines(plan.evaluate, idx, indent + "  ", out);
+      }
       formatPlanLines(plan.next, idx, indent, out);
       return;
     case "choose":
@@ -988,8 +988,12 @@ function formatBindingPlanLines(plan: BindingPlan, idx: SourceIndex, indent: str
     case "finish":
       return;
     case "evaluate":
-      out.push(`${indent}let ${plan.value.name} (${plan.value.role}) =`);
-      formatPlanLines(plan.plan, idx, indent + "  ", out);
+      if (plan.plan.kind === "atom") {
+        out.push(`${indent}${plan.value.name} = ${formatOperation(plan.plan.operation, idx)}`);
+      } else {
+        out.push(`${indent}${plan.value.name} =`);
+        formatPlanLines(plan.plan, idx, indent + "  ", out);
+      }
       formatBindingPlanLines(plan.next, idx, indent, out);
       return;
     case "defaultValue":
@@ -1072,7 +1076,10 @@ export function formatLoweringSection(
     }
   }
   if (shown === 0) out.push("  (no matching functions)");
-  return out.join("\n") + "\n";
+  return out
+    .join("\n")
+    .replace(/%eval@\d+:\d+:(\d+)%/g, "%$1")
+    .replace(/%binding@\d+:\d+:(\d+)%/g, "%b$1") + "\n";
 }
 
 // ── Section 3 & 4: -dcalculus and -dfacts ──────────────────────────────────
@@ -1175,15 +1182,14 @@ function matchWalkForCode(code: StaticCodeData, walks: readonly InspectWalkData[
   return matchWalkForNodes(code.nodes, walks);
 }
 
-function isInternalSlotName(name: string): boolean {
+function isSyntheticTempName(name: string): boolean {
   return (
     name === "" ||
     name.startsWith("%eval@") ||
     name.startsWith("%return@") ||
     name.startsWith("%thrown@") ||
     /^\$t\d+$/.test(name) ||
-    name.startsWith(".path:") ||
-    name.startsWith("[[")
+    name.startsWith(".path:")
   );
 }
 
@@ -1201,6 +1207,107 @@ function isIdentChar(ch: string): boolean {
 
 function isCleanIdent(name: string): boolean {
   return /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(name);
+}
+
+function ssaBaseName(raw: string): string | null {
+  if (isSyntheticTempName(raw)) return null;
+  if (isCleanIdent(raw)) return raw;
+  const bracket = /^\[\[([A-Za-z_$][A-Za-z0-9_$.]*)\]\]$/.exec(raw);
+  if (bracket !== null && bracket[1] !== undefined) return bracket[1];
+  return null;
+}
+
+type SsaNameTable = {
+  rawNameOf: ReadonlyMap<number, string>;
+  fmtVal: (v: number) => string;
+};
+
+/** Build a mechanical, injective `vK -> %name / %name.N / %K` map directly
+ * from `(walk.nodes[id].entryNames[i], staticNodes[id].slotNames[i])`. */
+function buildSsaNames(ordered: readonly StaticNodeData[], walk: InspectWalkData): SsaNameTable {
+  const rawNameOf = new Map<number, string>();
+  const baseNameOf = new Map<number, string>();
+  for (const sn of ordered) {
+    const wn = walk.nodes[sn.id];
+    if (wn === undefined) continue;
+    for (let i = 0; i < wn.entryNames.length; i++) {
+      const v = wn.entryNames[i];
+      if (v === undefined) continue;
+      const raw = sn.slotNames[i] ?? "";
+      if (!isSyntheticTempName(raw) && !rawNameOf.has(v)) {
+        rawNameOf.set(v, raw);
+      }
+      if (!baseNameOf.has(v)) {
+        const base = ssaBaseName(raw);
+        if (base !== null) baseNameOf.set(v, base);
+      }
+    }
+  }
+  const regNameOf = new Map<number, string>();
+  const usedCounts = new Map<string, number>();
+  for (const [v, base] of [...baseNameOf.entries()].sort((a, b) => a[0] - b[0])) {
+    const n = usedCounts.get(base) ?? 0;
+    usedCounts.set(base, n + 1);
+    regNameOf.set(v, n === 0 ? `%${base}` : `%${base}.${n}`);
+  }
+  return {
+    rawNameOf,
+    fmtVal: (v: number): string => regNameOf.get(v) ?? `%${v}`,
+  };
+}
+
+/** Resolve a stopped node's SSA term from `wn.ssaTerm`, or mechanically from a
+ * visited predecessor's outgoing slot mapping when SinglePass stopped before
+ * recording `LabelWalk.ofVisit`. */
+function stoppedNodeTerm(
+  sn: StaticNodeData,
+  wn: InspectWalkData["nodes"][number],
+  ordered: readonly StaticNodeData[],
+  walk: InspectWalkData,
+  fmtVal: (v: number) => string,
+): string | null {
+  if (wn.ssaTerm !== null) return rewriteValNames(wn.ssaTerm, fmtVal);
+  for (const pred of ordered) {
+    const pwn = walk.nodes[pred.id];
+    if (pwn === undefined || !pwn.visited) continue;
+    const pPushes = pred.contKind === "bind" || pred.contKind === "branchBind" || pred.contKind === "tagBind";
+    const pPost: number[] = pPushes && pwn.resultName !== null ? [pwn.resultName, ...pwn.entryNames] : pwn.entryNames;
+    for (const t of pred.targets) {
+      if (t.label !== sn.id) continue;
+      const entryMap: number[] | null = t.mapping === null
+        ? pPost
+        : t.mapping.every((idxVal) => pPost[idxVal] !== undefined)
+          ? t.mapping.map((idxVal) => pPost[idxVal] ?? 0)
+          : null;
+      if (entryMap === null) continue;
+      return replaceMatches(sn.term, /("(?:[^"\\]|\\.)*")|#(\d+)/g, (m) => {
+        if (m[1] !== undefined) return m[0];
+        const v = entryMap[Number(m[2])];
+        return v !== undefined ? fmtVal(v) : m[0];
+      });
+    }
+  }
+  return null;
+}
+
+/** Replace raw `Verification.Tm.…` in a single-pass refusal line with the
+ * matching node's SSA term when inspection data is available. */
+function cleanSummaryReason(line: string, ins: UnitInspectionData | undefined): string {
+  const m = /^(single pass: refused: expression at node (\d+): )Verification\.Tm\..+$/.exec(line);
+  if (m === null || m[1] === undefined || m[2] === undefined || ins === undefined) return line;
+  const nodeId = Number(m[2]);
+  for (const member of ins.members) {
+    const walk = matchWalkForMember(member, ins.walks);
+    if (walk === null || walk.stopNode !== nodeId) continue;
+    const sn = member.nodes.find((n) => n.id === nodeId);
+    const wn = walk.nodes[nodeId];
+    if (sn === undefined || wn === undefined) continue;
+    const ordered = orderNodesFromEntry(member.start, member.nodes);
+    const { fmtVal } = buildSsaNames(ordered, walk);
+    const term = stoppedNodeTerm(sn, wn, ordered, walk, fmtVal) ?? sn.term;
+    return `${m[1]}${term}`;
+  }
+  return line;
 }
 
 /** Rewrite bare `vK` SinglePass value IDs to formatted SSA register names
@@ -1281,33 +1388,7 @@ function formatGraphNodesSsa(
   out: string[],
 ): void {
   const ordered = orderNodesFromEntry(entry, staticNodes);
-
-  // Build an injective LLVM-style `vK -> %name / %name.N / %K` map:
-  // each clean TS variable name gets `%name` for its first SSA register and
-  // `%name.1`, `%name.2`, … for later SSA versions in ascending `vK` order;
-  // unnamed temporaries stay `%K`.
-  const baseNameOf = new Map<number, string>();
-  for (const sn of ordered) {
-    const wn = walk.nodes[sn.id];
-    if (wn === undefined) continue;
-    for (let i = 0; i < wn.entryNames.length; i++) {
-      const v = wn.entryNames[i];
-      if (v === undefined || baseNameOf.has(v)) continue;
-      const raw = sn.slotNames[i] ?? "";
-      if (!isInternalSlotName(raw) && isCleanIdent(raw)) {
-        baseNameOf.set(v, raw);
-      }
-    }
-  }
-  const regNameOf = new Map<number, string>();
-  const usedCounts = new Map<string, number>();
-  for (const [v, base] of [...baseNameOf.entries()].sort((a, b) => a[0] - b[0])) {
-    const n = usedCounts.get(base) ?? 0;
-    usedCounts.set(base, n + 1);
-    regNameOf.set(v, n === 0 ? `%${base}` : `%${base}.${n}`);
-  }
-
-  const fmtVal = (v: number): string => regNameOf.get(v) ?? `%${v}`;
+  const { fmtVal } = buildSsaNames(ordered, walk);
 
   // Precompute phi parameters for merge/loop-head targets and incoming jump bindings.
   const nodePhis = new Map<number, number[]>();
@@ -1468,44 +1549,7 @@ function formatGraphNodesSsa(
         instText = `${expr}${resTy}   [${sn.continuation}]${handlerStr}${role}${loc}`;
       }
     } else if (wn !== null && isStopped) {
-      let expr: string | null = wn.ssaTerm !== null ? rewriteValNames(wn.ssaTerm, fmtVal) : null;
-      if (expr === null) {
-        // When SinglePass stops before recording `LabelWalk.ofVisit` for `sn.id`,
-        // derive its entry `vK` names from a visited predecessor edge.
-        let inferred: number[] | null = null;
-        for (const pred of ordered) {
-          const pwn = walk.nodes[pred.id];
-          if (pwn === undefined || !pwn.visited) continue;
-          const pPushes = pred.contKind === "bind" || pred.contKind === "branchBind" || pred.contKind === "tagBind";
-          const pPost: number[] = pPushes && pwn.resultName !== null ? [pwn.resultName, ...pwn.entryNames] : pwn.entryNames;
-          for (const t of pred.targets) {
-            if (t.label !== sn.id) continue;
-            if (t.mapping === null) {
-              inferred = pPost;
-            } else {
-              const mapped: number[] = [];
-              let ok = true;
-              for (const idxVal of t.mapping) {
-                const v = pPost[idxVal];
-                if (v === undefined) { ok = false; break; }
-                mapped.push(v);
-              }
-              if (ok) inferred = mapped;
-            }
-            if (inferred !== null) break;
-          }
-          if (inferred !== null) break;
-        }
-        if (inferred !== null) {
-          const entryMap = inferred;
-          expr = replaceMatches(sn.term, /("(?:[^"\\]|\\.)*")|#(\d+)/g, (m) => {
-            if (m[1] !== undefined) return m[0];
-            const slotIdx = Number(m[2]);
-            const v = entryMap[slotIdx];
-            return v !== undefined ? fmtVal(v) : m[0];
-          });
-        }
-      }
+      const expr = stoppedNodeTerm(sn, wn, ordered, walk, fmtVal);
       if (expr !== null) {
         stopTermDisplay = expr;
         const rawHandler = sn.handler !== null ? `  throws (push err as #0) → ${sn.handler}` : "";
@@ -1742,19 +1786,16 @@ export function formatCalculusAndFactsSection(
         out.push(`\n  ${m.unit}: (lowering/planning error: ${m.error})`);
         continue;
       }
-      const entryNames =
-        m.nodes.find((n) => n.id === m.start && n.slotNames.length === m.inputs.length)?.slotNames
-        ?? m.nodes.find((n) => n.role === "path-witness" && n.slotNames.length === m.inputs.length)?.slotNames
-        ?? m.nodes.find((n) => n.role === "flow-entry" && n.slotNames.length === m.inputs.length)?.slotNames
-        ?? m.nodes.find(
-          (n) =>
-            n.slotNames.length === m.inputs.length &&
-            n.slotNames.every((s) => s !== "" && !s.startsWith("%eval@") && !s.startsWith(".path:")),
-        )?.slotNames
-        ?? null;
+      const mainWalk = matchWalkForMember(m, ins.walks);
+      const ssaNames = mainWalk === null ? null : buildSsaNames(orderNodesFromEntry(m.start, m.nodes), mainWalk);
+      const entryVals = mainWalk?.nodes[m.start]?.entryNames ?? [];
+      const fallbackSlots = m.nodes.find((n) => n.id === m.start)?.slotNames;
       const typedParams = m.inputs.map((ty, i) => {
-        const nm = entryNames?.[i];
-        return nm !== undefined && nm !== "" ? `${nm}: ${ty}` : ty;
+        const v = entryVals[i];
+        const nm = (v !== undefined ? ssaNames?.rawNameOf.get(v) : undefined) ?? fallbackSlots?.[i];
+        if (nm === undefined || nm === "") return ty;
+        if (!rawSlots && nm.startsWith("[[") && nm.endsWith("]]")) return nm;
+        return `${nm}: ${ty}`;
       });
       const sig = `(${typedParams.join(", ")}) => ${m.goal}`;
       const throwNote = !m.onThrow && m.footprint !== "any" ? " (on throw: any)" : "";
@@ -1767,7 +1808,6 @@ export function formatCalculusAndFactsSection(
       const assertMap = new Map<number, readonly string[]>();
       for (const a of m.assertions) assertMap.set(a.label, a.facts);
 
-      const mainWalk = matchWalkForMember(m, ins.walks);
       formatGraphNodes(
         `body ${m.name}`,
         m.start,
@@ -1995,7 +2035,7 @@ function replaceMatches(text: string, re: RegExp, fn: (m: RegExpExecArray) => st
 }
 
 function colorizeSlotsAndStrings(text: string): string {
-  const re = /("(?:[^"\\]|\\.)*")|(%(?:[A-Za-z_$][A-Za-z0-9_$]*(?:\.\d+)?|\d+)(?:@entry)?|#\d+(?::[^\s,()[\]{}=;]+)?|\bv\d+(?:@entry|:[^\s,()[\]{}=;.]+)?|\bn\d+\b)|(\b(?:null|undefined|true|false|new|throw|return|if|else|test|len|merge)\b)/g;
+  const re = /("(?:[^"\\]|\\.)*")|(%(?:[A-Za-z_$][A-Za-z0-9_$]*(?:\.(?:prototype|\d+))*|\d+)(?:@entry)?|#\d+(?::[^\s,()[\]{}=;]+)?|\bv\d+(?:@entry|:[^\s,()[\]{}=;.]+)?|\bn\d+\b)|(\b(?:null|undefined|true|false|new|throw|return|if|else|test|len|merge)\b)/g;
   return replaceMatches(text, re, (m) => {
     if (m[1] !== undefined) return green(m[0]);
     if (m[2] !== undefined) return cyan(m[0]);
@@ -2055,7 +2095,7 @@ function colorizeEffectText(text: string): string {
     .replace(/\b(ensures:|depends:|guard:)/g, (m) => dim(m));
 }
 
-function colorizeInspectionLine(line: string, inWorkTable: boolean, inLang: boolean): string {
+function colorizeInspectionLine(line: string, section: "work" | "lowering" | "other", inLang: boolean): string {
   if (line.trim() === "") return line;
 
   // --lang reference card formatting
@@ -2118,7 +2158,7 @@ function colorizeInspectionLine(line: string, inWorkTable: boolean, inLang: bool
   }
 
   // Work table rows (preserves exact column alignment)
-  if (inWorkTable) {
+  if (section === "work") {
     if (/^unit\s{2,}heartbeats\b/.test(t)) return lead + ansi("1;4", t);
     if (/^\(total pipeline CPU/.test(t)) return lead + dim(t);
     const rowM = /^(\S+)(\s{2,})(.*)$/.exec(t);
@@ -2256,12 +2296,15 @@ function colorizeInspectionLine(line: string, inWorkTable: boolean, inLang: bool
   }
   if (t === "(not visited)") return lead + dim(t);
 
-  // Lowering operand and binding plans (`let`, `eval`, `if`, `bind`, ...)
+  // Lowering operand and binding plans (`%0 = ...`, `if`, `bind`, ...)
   if (t === "prologue:") return lead + dim(t);
-  const planM = /^(let|if|eval|read|write|invoke|methodRead|update|posRead|arrayRest|objectRest|emptyObject|addField|merge|outcome|default|bind|input)\b(.*)$/.exec(t);
+  const planM = /^(if|read|write|invoke|methodRead|update|posRead|arrayRest|objectRest|emptyObject|addField|merge|outcome|default|bind|input)\b(.*)$/.exec(t);
   if (planM && planM[1] !== undefined) {
-    const rest = replaceMatches(planM[2] ?? "", /«([^»]+)»/g, (m) => `${dim("«")}${bold(m[1] ?? "")}${dim("»")}`);
+    const rest = replaceMatches(colorizeSlotsAndStrings(planM[2] ?? ""), /«([^»]+)»/g, (m) => `${dim("«")}${bold(m[1] ?? "")}${dim("»")}`);
     return lead + cyan(planM[1]) + rest;
+  }
+  if (section === "lowering" && lead.length >= 6) {
+    return lead + colorizeSlotsAndStrings(t);
   }
 
   return line;
@@ -2272,14 +2315,15 @@ function colorizeInspectionLine(line: string, inWorkTable: boolean, inLang: bool
 export function colorizeInspection(text: string, enabled: boolean): string {
   if (!enabled) return text;
   const isLang = text.startsWith("TScert Lowered Core Calculus");
-  let inWorkTable = false;
+  let section: "work" | "lowering" | "other" = "other";
   return text
     .split("\n")
     .map((line) => {
       const t = line.trim();
-      if (/^──\s+deterministic work\b/.test(t)) inWorkTable = true;
-      else if (/^──\s+/.test(t)) inWorkTable = false;
-      return colorizeInspectionLine(line, inWorkTable, isLang);
+      if (/^──\s+deterministic work\b/.test(t)) section = "work";
+      else if (/^──\s+lowering\b/.test(t)) section = "lowering";
+      else if (/^──\s+/.test(t)) section = "other";
+      return colorizeInspectionLine(line, section, isLang);
     })
     .join("\n");
 }

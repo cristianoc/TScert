@@ -2660,9 +2660,18 @@ partial def record (e : Expr) (r : Except String (Ty Tree)) : W (Option (Ty Tree
     | .error m =>
       if m.startsWith refusalMark then pure r else do
         let w ← get
-        pure (match w.refusals.toList.find? fun (sp, _) => e.span.1 ≤ sp.1 && sp.2 ≤ e.span.2 with
-          | some (_, m') => .error m'
-          | none => r)
+        match w.refusals.toList.find? fun (sp, _) => e.span.1 ≤ sp.1 && sp.2 ≤ e.span.2 with
+        | some (_, m') => pure (.error m')
+        | none =>
+          if m.endsWith " undetermined" then
+            let childErr := w.exprs.toList.findSome? fun (sp, _, res) =>
+              if e.span.1 ≤ sp.1 && sp.2 ≤ e.span.2 then
+                match res with
+                | .error m' => if !m'.endsWith " undetermined" then some m' else none
+                | .ok _ => none
+              else none
+            pure (match childErr with | some m' => .error m' | none => r)
+          else pure r
     | .ok _ => pure r
   let p := forcedPoint (← get).force e.span r
   modify fun w => { w with exprs := w.exprs.insert e.span (kindOf e, p), exprsAt := w.exprsAt.insert (w.stmtAt, e.span) p,

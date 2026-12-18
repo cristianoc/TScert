@@ -117,12 +117,24 @@ private def optionalMemberTest : Expr → Bool
   | .shapeTest _ _ _ (.optional _ _ (.read ..) _) => true
   | _ => false
 
-/-- An expression that is already atomic (a closed literal or a local variable
-    read) and therefore needs no ANF `let` temporary when nothing after it can
-    mutate bindings or throw before the enclosing primitive runs. -/
-private def isAtomicExpr : Expr → Bool
-  | .lit .. | .var .. => true
-  | _ => false
+/-- Whether evaluating `e` cannot mutate any local binding, heap state, or
+    synthetic chain/object temporary (no writes, assignments, updates, calls,
+    optional/object rebindings, or statement blocks). -/
+private partial def isEffectFree : Expr → Bool
+  | .var .. | .lit .. | .lambda .. => true
+  | .not _ a | .unary _ _ a | .cast _ _ a | .shapeTest _ _ _ a
+  | .tagMember _ _ _ _ _ a | .read _ _ a => isEffectFree a
+  | .equality _ _ l r | .singletonTest _ _ _ _ l r | .arith _ _ l r
+  | .index _ _ l r | .elemAt _ l r | .inKeys _ l r
+  | .comma _ l r | .logical _ _ l r | .coalesce _ l r => isEffectFree l && isEffectFree r
+  | .ifBody _ c a b => isEffectFree c && isEffectFree a && isEffectFree b
+  | .alloc _ _ es | .build _ _ es | .arrayLit _ es _ => es.all isEffectFree
+  | .ctor _ _ statics => statics.all fun (_, e) => isEffectFree e
+  | .write .. | .indexWrite .. | .elemWrite .. | .assign .. | .update ..
+  | .logicalAssign .. | .nullishAssign .. | .objectAssign .. | .arrayAssign ..
+  | .call .. | .invoke .. | .construct .. | .callWithReceiver ..
+  | .applyWithReceiver .. | .bindWithReceiver .. | .withValue ..
+  | .optional .. | .withObject .. | .block .. => false
 
 mutual
 private partial def operand (root : Span) (e : Expr) (role : String)
@@ -133,13 +145,13 @@ private partial def operand (root : Span) (e : Expr) (role : String)
 
 /-- Evaluate an operand into `next`: closed literals stay inline
     unconditionally; local variable reads stay inline when every subsequent
-    operand of the same primitive is also atomic (so nothing can mutate
-    bindings or throw between reading it and running the primitive). -/
+    operand of the same primitive is effect-free (so nothing can mutate
+    bindings between reading it and running the primitive). -/
 private partial def exprOperand (root : Span) (e : Expr) (role : String)
-    (trailingAtomic : Bool) (next : Expr → Builder Plan) : Builder Plan :=
+    (trailingSafe : Bool) (next : Expr → Builder Plan) : Builder Plan :=
   match e with
   | .lit .. => next e
-  | .var .. => if trailingAtomic then next e else operand root e role fun s => next (readSaved s)
+  | .var .. => if trailingSafe then next e else operand root e role fun s => next (readSaved s)
   | _ => operand root e role fun s => next (readSaved s)
 
 private partial def operands (root : Span) (es : List Expr)
@@ -173,19 +185,19 @@ private partial def expression (root : Span) (e : Expr) : Builder Plan := do
     | .tagMember pos domain field tags u a => operand root a "value" fun a => do
         pure (atom (.tagMember pos domain field tags u (readSaved a)))
     | .read pos field a => exprOperand root a "receiver" true fun a => do pure (atom (.read pos field a))
-    | .equality pos equal left right => exprOperand root left "value" (isAtomicExpr right) fun left => do
+    | .equality pos equal left right => exprOperand root left "value" (isEffectFree right) fun left => do
         exprOperand root right "value" true fun right => do pure (atom (.equality pos equal left right))
     | .singletonTest pos tag equal testLeft left right =>
-        exprOperand root left "value" (isAtomicExpr right) fun left => do
+        exprOperand root left "value" (isEffectFree right) fun left => do
           exprOperand root right "value" true fun right => do
             pure (atom (.singletonTest pos tag equal testLeft left right))
-    | .arith pos op left right => exprOperand root left "value" (isAtomicExpr right) fun left => do
+    | .arith pos op left right => exprOperand root left "value" (isEffectFree right) fun left => do
         exprOperand root right "value" true fun right => do pure (atom (.arith pos op left right))
-    | .index pos field receiver key => exprOperand root receiver "receiver" (isAtomicExpr key) fun receiver => do
+    | .index pos field receiver key => exprOperand root receiver "receiver" (isEffectFree key) fun receiver => do
         exprOperand root key "key" true fun key => do pure (atom (.index pos field receiver key))
-    | .elemAt pos receiver key => exprOperand root receiver "receiver" (isAtomicExpr key) fun receiver => do
+    | .elemAt pos receiver key => exprOperand root receiver "receiver" (isEffectFree key) fun receiver => do
         exprOperand root key "key" true fun key => do pure (atom (.elemAt pos receiver key))
-    | .inKeys pos key object => exprOperand root key "key" (isAtomicExpr object) fun key => do
+    | .inKeys pos key object => exprOperand root key "key" (isEffectFree object) fun key => do
         exprOperand root object "receiver" true fun object => do pure (atom (.inKeys pos key object))
     | .assign pos name namePos rhs => exprOperand root rhs "value" true fun rhs => do
         pure (atom (.assign pos name namePos rhs))
@@ -195,8 +207,8 @@ private partial def expression (root : Span) (e : Expr) : Builder Plan := do
         operand root key "key" fun key => do operand root rhs "value" fun rhs => do
           pure (atom (.indexWrite pos field (readSaved receiver) (readSaved key) (readSaved rhs)))
     | .elemWrite pos receiver key rhs =>
-        exprOperand root receiver "receiver" (isAtomicExpr key && isAtomicExpr rhs) fun receiver => do
-          exprOperand root key "key" (isAtomicExpr rhs) fun key => do
+        exprOperand root receiver "receiver" (isEffectFree key && isEffectFree rhs) fun receiver => do
+          exprOperand root key "key" (isEffectFree rhs) fun key => do
             exprOperand root rhs "value" true fun rhs => do
               pure (atom (.elemWrite pos receiver key rhs))
     | .alloc pos names es => operands root es fun es => do pure (atom (.alloc pos names (es.map readSaved)))
@@ -262,9 +274,10 @@ private partial def expression (root : Span) (e : Expr) : Builder Plan := do
         operands root fields fun fields => pure
           (atom (.withValue pos fn (.alloc initialPos names (fields.map readSaved)) functionType bagType))
       | _, _ => pure (atom e)
-    | .construct pos callee args spreads typeArgs => operand root callee "callee" fun callee => do
-        callArguments root e args spreads 0 fun args => do
-          pure (atom (.construct pos (readSaved callee) (args.map readSaved) spreads typeArgs))
+    | .construct pos callee args spreads typeArgs =>
+        exprOperand root callee "callee" (args.all isEffectFree) fun callee => do
+          callExprArguments root e args spreads 0 fun args => do
+            pure (atom (.construct pos callee args spreads typeArgs))
     | .bindWithReceiver pos callee receiver args =>
         match callee, receiver, args with
         | .read _ _ object@(.var _ x), .var _ y, [] =>
@@ -275,29 +288,36 @@ private partial def expression (root : Span) (e : Expr) : Builder Plan := do
               let after ← operand root receiver "receiver" fun receiver => do
                 pure (atom (.bindWithReceiver pos (readSaved method) (readSaved receiver) []))
               pure (.sequence e.span method read after)
-          else operand root callee "callee" fun callee => do
-            operand root receiver "receiver" fun receiver => do
-              pure (atom (.bindWithReceiver pos (readSaved callee) (readSaved receiver) []))
-        | _, _, _ => operand root callee "callee" fun callee => do
-            operand root receiver "receiver" fun receiver => do operands root args fun args => do
-              pure (atom (.bindWithReceiver pos (readSaved callee) (readSaved receiver) (args.map readSaved)))
-    | .callWithReceiver pos callee receiver args => operand root callee "callee" fun callee => do
-        operand root receiver "receiver" fun receiver => do operands root args fun args => do
-          pure (atom (.callWithReceiver pos (readSaved callee) (readSaved receiver) (args.map readSaved)))
-    | .applyWithReceiver pos callee receiver list requiredList => operand root callee "callee" fun callee => do
-        operand root receiver "receiver" fun receiver => do match list with
-        | none => pure (atom (.applyWithReceiver pos (readSaved callee) (readSaved receiver) none requiredList))
-        | some list => operand root list "value" fun list => do
-            pure (atom (.applyWithReceiver pos (readSaved callee) (readSaved receiver) (some (readSaved list)) requiredList))
-    | .call pos callee args spreads typeArgs effectArgs => operand root callee "callee" fun callee => do
-        callArguments root e args spreads 0 fun args => do
-          pure (atom (.call pos (readSaved callee) (args.map readSaved) spreads typeArgs effectArgs))
+          else exprOperand root callee "callee" (isEffectFree receiver) fun callee => do
+            exprOperand root receiver "receiver" true fun receiver => do
+              pure (atom (.bindWithReceiver pos callee receiver []))
+        | _, _, _ =>
+            exprOperand root callee "callee" (isEffectFree receiver && args.all isEffectFree) fun callee => do
+              exprOperand root receiver "receiver" (args.all isEffectFree) fun receiver => do
+                callExprArguments root e args [] 0 fun args => do
+                  pure (atom (.bindWithReceiver pos callee receiver args))
+    | .callWithReceiver pos callee receiver args =>
+        exprOperand root callee "callee" (isEffectFree receiver && args.all isEffectFree) fun callee => do
+          exprOperand root receiver "receiver" (args.all isEffectFree) fun receiver => do
+            callExprArguments root e args [] 0 fun args => do
+              pure (atom (.callWithReceiver pos callee receiver args))
+    | .applyWithReceiver pos callee receiver list requiredList =>
+        let listFree := match list with | none => true | some l => isEffectFree l
+        exprOperand root callee "callee" (isEffectFree receiver && listFree) fun callee => do
+          exprOperand root receiver "receiver" listFree fun receiver => do match list with
+          | none => pure (atom (.applyWithReceiver pos callee receiver none requiredList))
+          | some list => exprOperand root list "value" true fun list => do
+              pure (atom (.applyWithReceiver pos callee receiver (some list) requiredList))
+    | .call pos callee args spreads typeArgs effectArgs =>
+        exprOperand root callee "callee" (args.all isEffectFree) fun callee => do
+          callExprArguments root e args spreads 0 fun args => do
+            pure (atom (.call pos callee args spreads typeArgs effectArgs))
     | .invoke pos callee args spreads typeArgs =>
         let prepare := fun receiver key => do
           let method ← saved root callee.span "method"
           let read := Plan.atom callee.span (.methodRead callee receiver key e)
-          let call ← callArguments root e args spreads 0 fun args => do
-            pure (.atom e.span (.invokeSaved e (.invoke pos callee (args.map readSaved) spreads typeArgs) receiver method))
+          let call ← callExprArguments root e args spreads 0 fun args => do
+            pure (.atom e.span (.invokeSaved e (.invoke pos callee args spreads typeArgs) receiver method))
           pure (.sequence e.span method read call)
         match callee with
         | .read _ _ receiver => operand root receiver "receiver" fun receiver => do prepare receiver none
@@ -459,6 +479,20 @@ private partial def callArguments (root : Span) (call : Expr) (args : List Expr)
         let after ← callArguments root call rest spreads (index+1) fun values => next (copied :: values)
         pure (.sequence root copied (.atom e.span (.snapshotSpread e value call)) after)
       else callArguments root call rest spreads (index+1) fun values => next (value :: values)
+
+private partial def callExprArguments (root : Span) (call : Expr) (args : List Expr) (spreads : List Nat) (index : Nat)
+    (next : List Expr → Builder Plan) : Builder Plan :=
+  match args with
+  | [] => next []
+  | e :: rest =>
+    if spreads.contains index && rest.any (fun arg => match arg with | .var .. | .lit .. => false | _ => true) then
+      operand root e "argument" fun value => do
+        let copied ← saved root e.span "spread"
+        let after ← callExprArguments root call rest spreads (index+1) fun values => next (readSaved copied :: values)
+        pure (.sequence root copied (.atom e.span (.snapshotSpread e value call)) after)
+    else
+      exprOperand root e "argument" (rest.all isEffectFree) fun value =>
+        callExprArguments root call rest spreads (index+1) fun values => next (value :: values)
 
 private partial def objectParts (root : Span) (original : Expr) (names : List (Option String))
     (es : List Expr) (base : Saved) : Builder Plan :=
