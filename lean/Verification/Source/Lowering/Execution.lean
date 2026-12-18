@@ -856,6 +856,13 @@ private partial def executionBranches : SourceExecution.Plan → Bool
   | .sequence _ _ evaluate next => executionBranches evaluate || executionBranches next
   | .choose .. => true
 
+mutual
+private partial def exprEntryReadList (name : String) (immutable : Bool) : List Fragment.Expr → Option Span × Bool
+  | [] => (none, true)
+  | e :: rest =>
+      let (found, more) := exprEntryRead name immutable e
+      if found.isSome || !more then (found, false) else exprEntryReadList name immutable rest
+
 /-- Left-to-right read of `name` inside a prepared expression whose atomic
     operands (`.var` / `.lit`) were kept inline by `ExpressionPlan`. -/
 private partial def exprEntryRead (name : String) (immutable : Bool) : Fragment.Expr → Option Span × Bool
@@ -865,19 +872,23 @@ private partial def exprEntryRead (name : String) (immutable : Bool) : Fragment.
       exprEntryRead name immutable a
   | .equality _ _ l r | .singletonTest _ _ _ _ l r | .arith _ _ l r
   | .index _ _ l r | .elemAt _ l r | .inKeys _ l r =>
-      let (found, more) := exprEntryRead name immutable l
-      if found.isSome || !more then (found, false) else exprEntryRead name immutable r
+      exprEntryReadList name immutable [l, r]
   | .assign _ _ _ rhs =>
       let (found, _) := exprEntryRead name immutable rhs
       (found, false)
   | .elemWrite _ r k v =>
-      let (f1, m1) := exprEntryRead name immutable r
-      if f1.isSome || !m1 then (f1, false) else
-        let (f2, m2) := exprEntryRead name immutable k
-        if f2.isSome || !m2 then (f2, false) else
-          let (f3, _) := exprEntryRead name immutable v
-          (f3, false)
+      let (found, _) := exprEntryReadList name immutable [r, k, v]
+      (found, false)
+  | .call _ callee args .. | .construct _ callee args .. =>
+      exprEntryReadList name immutable (callee :: args)
+  | .callWithReceiver _ callee receiver args | .bindWithReceiver _ callee receiver args =>
+      exprEntryReadList name immutable (callee :: receiver :: args)
+  | .applyWithReceiver _ callee receiver list _ =>
+      exprEntryReadList name immutable (callee :: receiver :: list.toList)
+  | .invoke _ _ args .. =>
+      exprEntryReadList name immutable args
   | _ => (none, immutable)
+end
 
 /-- A source read in the unconditional, effect-free prefix of a shared plan.
 Its claim is an entry candidate checked by the incoming branch edge. A value
@@ -896,8 +907,13 @@ private partial def executionEntryRead (name : String) (immutable : Bool := fals
       let (found, more) := exprEntryRead name immutable prepared
       if found.isSome then (found, false) else (none, immutable && more)
   | .atom _ (.methodRead ..) | .atom _ (.referenceRead ..) | .atom _ (.positionRead ..) => (none, immutable)
-  | .atom _ (.evaluate (.call _ (.var _ callee) ..) _ _) => (none, immutable && callee.startsWith "%")
+  | .atom _ (.evaluate (.call _ (.var _ callee) ..) prepared _) =>
+      let (found, more) := exprEntryRead name immutable prepared
+      if found.isSome then (found, false) else (none, immutable && more && callee.startsWith "%")
   | .atom _ (.evaluate _ prepared _) =>
+      let (found, _) := exprEntryRead name immutable prepared
+      (found, false)
+  | .atom _ (.invokeSaved _ prepared _ _) =>
       let (found, _) := exprEntryRead name immutable prepared
       (found, false)
   | .sequence _ _ evaluate next =>
