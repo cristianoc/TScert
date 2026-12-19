@@ -5594,9 +5594,798 @@ def Atom.inspectFact : Atom → InspectFact
   | .elem e => { kind := "elem", text := s!"elem v{e.slot}: {DebugText.elemPred e.pred}" }
   | .sep f => { kind := "sep", text := DebugText.sep f }
 
+/-- Render a slot-indexed `IndexFact` using value names `names` (`vK`) so the
+CLI can uniformly rewrite `vK` to SSA registers (`%name`) or keep `vK` under
+`--raw-slots`. -/
+def renderSlotIndexFact (names : List Nat) (F : HeapKnowledge.IndexFact) : String :=
+  match F.mapM (fun i => names[i]?) with
+  | some F' => DebugText.indexFact F'
+  | none => DebugText.indexFact F
+
+/-- Render a slot-indexed `Atom` using value names `names` (`vK`). -/
+def renderSlotAtom (names : List Nat) (a : Atom) : String :=
+  match a.rename (fun i => names[i]?) with
+  | some b => b.inspectFact.text
+  | none => a.inspectFact.text
+
+/-- Render a value name for slot `i` as `vK` (falling back to `#i`). -/
+def slotValStr (names : List Nat) (i : Nat) : String :=
+  match names[i]? with
+  | some v => s!"v{v}"
+  | none => s!"#{i}"
+
+/-- Structural witness explaining why a subtype query `A <: B` failed, computed
+only on refusal during `inspect-unit`. -/
+@[nospecialize] def subtypeWitness (G : NormalGraph ι) (images : InstanceImageCheck G)
+    (A B : Ty ι) (answers : Answered G) : Option String × Answered G := Id.run do
+  let mut answers := answers
+  let diff := PositiveCertificates.diffLabels B A
+  let arms := if diff.isEmpty then A else diff
+  let mut failing : List ι := []
+  for a in arms do
+    let (r, a') := subtypeUsing G images [a] B answers
+    answers := keepSummaries answers a'
+    if r.value.isNone then failing := failing ++ [a]
+  let a :: rest := failing | return (some (tyText G 2 A), answers)
+  if !rest.isEmpty then
+    let shown := (failing.take 4).map fun x => tyText G 2 [x]
+    let suffix := if failing.length > 4 then s!", … (+{failing.length - 4})" else ""
+    return (some (String.intercalate ", " shown ++ suffix), answers)
+  if PositiveCertificates.structurallyHopeless G [a] B then
+    return (some (tyText G 2 [a]), answers)
+  -- Single arm with structural overlap: pinpoint missing/mismatched record field or callable mismatch.
+  match PositiveRules.expand G [a] with
+  | [.refs fs _ vs os _ _ _] =>
+    let srcMut := Stored.views fs
+    let srcView := srcMut ++ vs
+    for bClause in PositiveRules.expand G B do
+      match bClause with
+      | .refs tfs _ tvs _ _ _ _ =>
+        for (k, _, Tb) in tfs do
+          match srcMut.lookup k with
+          | some Ta =>
+            let (r1, a1) := subtypeUsing G images Ta Tb answers
+            answers := keepSummaries answers a1
+            if r1.value.isNone then
+              return (some s!"field '{DebugText.key k}': {tyText G 2 Ta} ≰ {tyText G 2 Tb}", answers)
+            let (r2, a2) := subtypeUsing G images Tb Ta answers
+            answers := keepSummaries answers a2
+            if r2.value.isNone then
+              return (some s!"mutable field '{DebugText.key k}': {tyText G 2 Tb} ≰ {tyText G 2 Ta}", answers)
+          | none =>
+            if (srcView.lookup k).isSome then
+              return (some s!"field '{DebugText.key k}' is readonly", answers)
+            else if (os.find? (·.key == k)).isSome then
+              return (some s!"field '{DebugText.key k}' is optional", answers)
+            else
+              return (some s!"missing field '{DebugText.key k}'", answers)
+        for (k, Tb) in tvs do
+          match srcView.lookup k with
+          | some Ta =>
+            let (r1, a1) := subtypeUsing G images Ta Tb answers
+            answers := keepSummaries answers a1
+            if r1.value.isNone then
+              return (some s!"field '{DebugText.key k}': {tyText G 2 Ta} ≰ {tyText G 2 Tb}", answers)
+          | none =>
+            if (os.find? (·.key == k)).isSome then
+              return (some s!"field '{DebugText.key k}' is optional", answers)
+            else
+              return (some s!"missing field '{DebugText.key k}'", answers)
+      | _ => pure ()
+  | [.arrs L _] | [.callable _ _ L _ _] =>
+    for bClause in PositiveRules.expand G B do
+      match bClause with
+      | .arrs M _ | .callable _ _ M _ _ =>
+        if let (some p, some q) := (L.head?, M.head?) then
+          if p.arguments.length != q.arguments.length then
+            return (some s!"arity {p.arguments.length} vs {q.arguments.length}", answers)
+          if !p.effect.covers q.effect then
+            return (some "effect does not cover target", answers)
+          let (rr, a1) := subtypeUsing G images p.result q.result answers
+          answers := keepSummaries answers a1
+          if rr.value.isNone then
+            return (some s!"return {tyText G 2 p.result} ≰ {tyText G 2 q.result}", answers)
+      | _ => pure ()
+  | _ => pure ()
+  return (some (tyText G 2 [a]), answers)
+
+/-- Check `A <: B` and produce a structured `InspectSubtypeCheck` with a witness
+when it fails. Only invoked inside `inspect-unit` refusal traces. -/
+@[nospecialize] def diagnoseSubtype (G : NormalGraph ι) (images : InstanceImageCheck G)
+    (A B : Ty ι) (answers : Answered G) : InspectSubtypeCheck × Answered G :=
+  if same A B then
+    ({ source := tyText G 2 A, target := tyText G 2 B, ok := true }, answers)
+  else
+    let (r, a1) := subtypeUsing G images A B answers
+    let answers := keepSummaries answers a1
+    if r.value.isSome then
+      ({ source := tyText G 2 A, target := tyText G 2 B, ok := true }, answers)
+    else
+      let (w, a2) := subtypeWitness G images A B answers
+      ({ source := tyText G 2 A, target := tyText G 2 B, ok := false, witness := w }, a2)
+
+/-- Decompose `IndexWrites.bounded k a i strict` into individual arithmetic
+premises (`int`, lower bound `0 ≤ i`, upper bound `i < len(a)` / `i ≤ len(a)`). -/
+def diagnoseBoundsPremises (k : Knowledge) (names : List Nat) (a i : Nat) (strict : Bool) :
+    List InspectPremiseCheck :=
+  let vA := slotValStr names a
+  let vI := slotValStr names i
+  let rel := if strict then "<" else "≤"
+  if IndexWrites.boundAtom k a i strict then
+    [{ kind := "bounds", text := s!"0 ≤ {vI} {rel} len({vA})", ok := true, detail := some "bound atom" }]
+  else
+    let K := HeapKnowledge.knownOf k.indices
+    let intOk := HeapKnowledge.intSlot k.indices i
+    let lowerOk := K.entails (.le [(.value i, -1)] 0)
+    let aliases := HeapLinks.aliases k.links a
+    let lenDefined := aliases.any fun y => HeapKnowledge.termDefined k.indices (.length y)
+    let upperOk := aliases.any fun y =>
+      HeapKnowledge.termDefined k.indices (.length y) &&
+      K.entails (.le [(.value i, 1), (.length y, -1)] (if strict then -1 else 0))
+    let maxOk := K.entails (.le [(.value i, 1)] ((maxArrayLength : Int) - 1))
+    let base : List InspectPremiseCheck := [
+      { kind := "bounds", text := s!"int({vI})", ok := intOk },
+      { kind := "bounds", text := s!"0 ≤ {vI}", ok := lowerOk },
+      { kind := "bounds", text := s!"{vI} {rel} len({vA})", ok := upperOk,
+        detail := if !upperOk && !lenDefined then some s!"len({vA}) not defined" else none }
+    ]
+    if maxOk then base
+    else base ++ [{ kind := "bounds", text := s!"{vI} < maxArrayLength", ok := false }]
+
+/-- Best-effort type synthesis of an operand for refusal diagnosis. -/
+@[nospecialize] def operandTyOf (G : NormalGraph ι) (pool : List (Ty ι)) (Γ : List (Ty ι)) :
+    Tm → Option (Ty ι)
+  | .var i => Γ[i]?
+  | .nul => pool.find? (representsClause G · .nul)
+  | .undef => pool.find? (representsClause G · .undef)
+  | .tru => pool.find? (representsClause G · (.boolLit true)) <|> pool.find? (representsClause G · .bool)
+  | .fls => pool.find? (representsClause G · (.boolLit false)) <|> pool.find? (representsClause G · .bool)
+  | .num n =>
+    ((G.literal (.num n)).bind fun l => if representsClause G [l] (.numLit n) then some [l] else none) <|>
+    pool.find? (representsClause G · .num)
+  | .str s =>
+    ((G.literal (.str s)).bind fun l => if representsClause G [l] (.strLit s) then some [l] else none) <|>
+    pool.find? (representsClause G · .str)
+  | .bigint n => pool.find? (representsClause G · (.bigintLit n)) <|> pool.find? (representsClause G · .bigint)
+  | t => CertificateProducer.synthesized G Γ t
+
+/-- Find a pool/graph type matching a single target clause (e.g. `.str`, `.undef`, `.num`). -/
+@[nospecialize] def findClauseTy (G : NormalGraph ι) (pool : List (Ty ι)) (c : PositiveNormalization.Clause (List ι)) :
+    Option (Ty ι) :=
+  pool.find? fun T => PositiveRules.expand G T == [c]
+
+/-- Exhaustive structural rule-attempt diagnosis for a refused expression `t` in
+context `Γ` against expected type `A`, invoked only on refusal during
+`inspect-unit`. -/
+@[nospecialize] partial def diagnoseExpr (G : NormalGraph ι) (images : InstanceImageCheck G)
+    (env : WalkEnv ι G images) (entry : State) (kE : Knowledge) (Γ : List (Ty ι))
+    (t : Tm) (A : Ty ι) (answers : Answered G) (depth : Nat := 4) :
+    List InspectRuleAttempt × Answered G := Id.run do
+  if depth == 0 then return ([], answers)
+  let mut answers := answers
+  let mut attempts : Array InspectRuleAttempt := #[]
+  match t with
+  | .var i =>
+    if let some B := Γ[i]? then
+      let (sub, a1) := diagnoseSubtype G images B A answers
+      answers := a1
+      attempts := attempts.push {
+        rule := s!"var ({slotValStr entry.names i})", synthesized := some (tyText G 2 B),
+        ok := sub.ok, reason := if sub.ok then none else some "subtype failed", subtypes := [sub]
+      }
+    if (HeapKnowledge.valueBy kE (HeapLinks.aliases kE.links) i).isSome then
+      if let some R := HeapExpressionRules.valuesAt G Γ kE i then
+        let ok := HeapExpressionRules.includes G A R
+        let sub : InspectSubtypeCheck := { source := DebugText.valueSet R, target := tyText G 2 A, ok }
+        attempts := attempts.push {
+          rule := s!"knownValue ({slotValStr entry.names i})",
+          synthesized := some (DebugText.valueSet R), ok,
+          reason := if ok then none else some "known value set not included in target type",
+          subtypes := [sub]
+        }
+  | .elemAt a i =>
+    -- 1. Array spine element read: `arr.[][idx]` (boundedRead + ordinary elem/elemOpt/elemAny).
+    let mut handled := false
+    if let .readAt f (.var arr) := a then
+      if f == arraySpineKey then
+        handled := true
+        if let some R := Γ[arr]? then
+          match i with
+          | .var idx =>
+            let prems := diagnoseBoundsPremises kE entry.names arr idx true
+            let boundsOk := IndexWrites.bounded kE arr idx true
+            match IndexWrites.readableElement G R none with
+            | some E =>
+              let (sub, a1) := diagnoseSubtype G images E A answers
+              answers := a1
+              let reason : Option String :=
+                if !boundsOk then some "bounds premise missing"
+                else if !sub.ok then some "subtype failed"
+                else none
+              attempts := attempts.push {
+                rule := "boundedRead", synthesized := some (tyText G 2 E),
+                ok := boundsOk && sub.ok, reason, subtypes := [sub], premises := prems
+              }
+            | none =>
+              attempts := attempts.push {
+                rule := "boundedRead", ok := false,
+                reason := some s!"receiver {tyText G 2 R} is not a dense/readable array", premises := prems
+              }
+          | .num b =>
+            match indexOfBits b with
+            | some idx =>
+              let boundOk := IndexWrites.constLengthBound kE arr idx
+              let prem : InspectPremiseCheck :=
+                { kind := "bounds", text := s!"{idx} < len({slotValStr entry.names arr})", ok := boundOk }
+              match IndexWrites.readableElement G R (some idx) with
+              | some E =>
+                let (sub, a1) := diagnoseSubtype G images E A answers
+                answers := a1
+                let reason : Option String :=
+                  if !boundOk then some "bounds premise missing"
+                  else if !sub.ok then some "subtype failed"
+                  else none
+                attempts := attempts.push {
+                  rule := "boundedRead", synthesized := some (tyText G 2 E),
+                  ok := boundOk && sub.ok, reason, subtypes := [sub], premises := [prem]
+                }
+              | none =>
+                attempts := attempts.push {
+                  rule := "boundedRead", ok := false,
+                  reason := some s!"receiver {tyText G 2 R} is not a dense/readable array", premises := [prem]
+                }
+            | none => pure ()
+          | _ => pure ()
+          -- Ordinary array element read (`elem` / `elemOpt` / `elemAny`).
+          if let some E := IndexWrites.readableElement G R none then
+            let U := env.undefTy.orElse fun _ => findClauseTy G (A :: env.pool) .undef
+            let synthTy := match U with | some u => (E ++ u).eraseDups | none => E
+            let (sub, a1) := diagnoseSubtype G images synthTy A answers
+            answers := a1
+            attempts := attempts.push {
+              rule := "elemAny", synthesized := some (tyText G 2 synthTy),
+              ok := sub.ok, reason := if sub.ok then none else some "subtype failed", subtypes := [sub]
+            }
+    -- 2. String code-unit read (`elemStr`): receiver string, numeric index ⇒ `string | undefined`.
+    if !handled then
+      let recvTy := operandTyOf G env.pool Γ a
+      let idxTy := operandTyOf G env.pool Γ i
+      let isStrRecv := match recvTy with
+        | some S => decide (Answers G S .isStr true)
+        | none => false
+      if isStrRecv then
+        handled := true
+        let idxIsNum := match idxTy with
+          | some I => decide (Answers G I .isNum true)
+          | none => false
+        if !idxIsNum then
+          attempts := attempts.push {
+            rule := "elemStr", ok := false,
+            reason := some s!"index type {(idxTy.map (tyText G 2)).getD "?"} is not number"
+          }
+        else
+          let T? := findClauseTy G (A :: env.pool) .str |>.orElse fun _ => recvTy
+          let U? := env.undefTy.orElse fun _ => findClauseTy G (A :: env.pool) .undef
+          match T?, U? with
+          | some T, some U =>
+            let synthTy := (T ++ U).eraseDups
+            let (sub, a1) := diagnoseSubtype G images synthTy A answers
+            answers := a1
+            attempts := attempts.push {
+              rule := "elemStr", synthesized := some (tyText G 2 synthTy),
+              ok := sub.ok, reason := if sub.ok then none else some "subtype failed", subtypes := [sub]
+            }
+          | _, _ =>
+            attempts := attempts.push {
+              rule := "elemStr", synthesized := some "string | undefined",
+              ok := false, reason := some s!"string | undefined ≰ {tyText G 2 A}"
+            }
+      else if let some L := recvTy then
+        match PositiveRules.expand G L with
+        | [.list T []] =>
+          handled := true
+          let elemTy := T.rest.orElse fun _ => T.required.head?
+          if let some E := elemTy then
+            let U := env.undefTy.orElse fun _ => findClauseTy G (A :: env.pool) .undef
+            let synthTy := match U with | some u => (E ++ u).eraseDups | none => E
+            let (sub, a1) := diagnoseSubtype G images synthTy A answers
+            answers := a1
+            attempts := attempts.push {
+              rule := "elemAny", synthesized := some (tyText G 2 synthTy),
+              ok := sub.ok, reason := if sub.ok then none else some "subtype failed", subtypes := [sub]
+            }
+        | _ => pure ()
+    if !handled then
+      let rStr := (operandTyOf G env.pool Γ a |>.map (tyText G 2)).getD "?"
+      let iStr := (operandTyOf G env.pool Γ i |>.map (tyText G 2)).getD "?"
+      attempts := attempts.push {
+        rule := "elemAt", ok := false,
+        reason := some s!"no element rule applies to receiver {rStr} with index {iStr}"
+      }
+  | .readAt fld recv =>
+    match operandTyOf G env.pool Γ recv with
+    | none =>
+      attempts := attempts.push {
+        rule := s!"read (.{DebugText.key fld})", ok := false, reason := some "receiver type undetermined"
+      }
+    | some R =>
+      let arms := ProgramTyping.members G R
+      for arm in (if arms.isEmpty then R else arms).take 6 do
+        match PositiveRules.expand G [arm] with
+        | [.refs fs _ vs os _ _ _] =>
+          match (Stored.views fs).lookup fld <|> vs.lookup fld with
+          | some F =>
+            let (sub, a1) := diagnoseSubtype G images F A answers
+            answers := a1
+            attempts := attempts.push {
+              rule := s!"read (.{DebugText.key fld})", synthesized := some (tyText G 2 F),
+              ok := sub.ok, reason := if sub.ok then none else some "subtype failed", subtypes := [sub]
+            }
+          | none =>
+            match os.find? (·.key == fld) with
+            | some o =>
+              let U := env.undefTy.orElse fun _ => findClauseTy G (A :: env.pool) .undef
+              let synthTy := match U with | some u => (o.type ++ u).eraseDups | none => o.type
+              let (sub, a1) := diagnoseSubtype G images synthTy A answers
+              answers := a1
+              attempts := attempts.push {
+                rule := s!"readOptional (.{DebugText.key fld})", synthesized := some (tyText G 2 synthTy),
+                ok := sub.ok, reason := if sub.ok then none else some "subtype failed", subtypes := [sub]
+              }
+            | none =>
+              attempts := attempts.push {
+                rule := s!"read (.{DebugText.key fld})", ok := false,
+                reason := some s!"{tyText G 2 [arm]} has no field '{DebugText.key fld}'"
+              }
+        | [.dict _ _ _ ds _ _ _ cs _] =>
+          match (ds ++ cs.map fun p => (p.1, p.2.2)).find? (HeapExpressionRules.stringIndex · fld) with
+          | some (_, F) =>
+            let U := env.undefTy.orElse fun _ => findClauseTy G (A :: env.pool) .undef
+            let synthTy := match U with | some u => (F ++ u).eraseDups | none => F
+            let (sub, a1) := diagnoseSubtype G images synthTy A answers
+            answers := a1
+            attempts := attempts.push {
+              rule := s!"readDict (.{DebugText.key fld})", synthesized := some (tyText G 2 synthTy),
+              ok := sub.ok, reason := if sub.ok then none else some "subtype failed", subtypes := [sub]
+            }
+          | none =>
+            attempts := attempts.push {
+              rule := s!"readDict (.{DebugText.key fld})", ok := false,
+              reason := some s!"dictionary {tyText G 2 [arm]} has no entry for '{DebugText.key fld}'"
+            }
+        | _ =>
+          attempts := attempts.push {
+            rule := s!"read (.{DebugText.key fld})", ok := false,
+            reason := some s!"{tyText G 2 [arm]} has no field '{DebugText.key fld}'"
+          }
+  | .writeAt fld recv val =>
+    if let some (a, i, v) := IndexWrites.boundedSlots t then
+      let prems := diagnoseBoundsPremises kE entry.names a i false
+      let boundsOk := IndexWrites.bounded kE a i false
+      match Γ[a]?, Γ[v]? with
+      | some R, some V =>
+        match IndexWrites.writableElement G R with
+        | some E =>
+          let (sub, a1) := diagnoseSubtype G images V E answers
+          answers := a1
+          let reason : Option String :=
+            if !boundsOk then some "bounds premise missing"
+            else if !sub.ok then some "element subtype failed"
+            else none
+          attempts := attempts.push {
+            rule := "boundedWrite", synthesized := some (tyText G 2 E),
+            ok := boundsOk && sub.ok, reason, subtypes := [sub], premises := prems
+          }
+        | none =>
+          attempts := attempts.push {
+            rule := "boundedWrite", ok := false,
+            reason := some s!"{tyText G 2 R} is not a writable array", premises := prems
+          }
+      | _, _ =>
+        attempts := attempts.push { rule := "boundedWrite", ok := false, premises := prems }
+    else
+      match operandTyOf G env.pool Γ recv, operandTyOf G env.pool Γ val with
+      | some R, some V =>
+        match PositiveRules.expand G R with
+        | [.refs fs _ vs _ _ _ _] =>
+          match (Stored.views fs).lookup fld with
+          | some F =>
+            let (sub, a1) := diagnoseSubtype G images V F answers
+            answers := a1
+            attempts := attempts.push {
+              rule := s!"write (.{DebugText.key fld})", synthesized := some (tyText G 2 F),
+              ok := sub.ok, reason := if sub.ok then none else some "value subtype failed", subtypes := [sub]
+            }
+          | none =>
+            if ((Stored.views fs).lookup fld <|> vs.lookup fld).isSome then
+              attempts := attempts.push {
+                rule := s!"write (.{DebugText.key fld})", ok := false,
+                reason := some s!"field '{DebugText.key fld}' is readonly"
+              }
+            else
+              attempts := attempts.push {
+                rule := s!"write (.{DebugText.key fld})", ok := false,
+                reason := some s!"{tyText G 2 R} has no writable field '{DebugText.key fld}'"
+              }
+        | _ =>
+          attempts := attempts.push {
+            rule := s!"write (.{DebugText.key fld})", ok := false,
+            reason := some s!"cannot write '{DebugText.key fld}' on {tyText G 2 R}"
+          }
+      | _, _ =>
+        attempts := attempts.push {
+          rule := s!"write (.{DebugText.key fld})", ok := false, reason := some "operand type undetermined"
+        }
+  | .invoke f recv args =>
+    match operandTyOf G env.pool Γ f with
+    | none =>
+      attempts := attempts.push { rule := "invoke", ok := false, reason := some "callee type undetermined" }
+    | some F =>
+      let fixedSigs : List (CallEffects.Arrow (Ty ι)) := match PositiveRules.expand G F with
+        | [.arrs L _] | [.callable _ _ L _ _] => L
+        | _ => []
+      let variadicSigs := ProgramTyping.restSigs G F
+      if fixedSigs.isEmpty && variadicSigs.isEmpty then
+        attempts := attempts.push {
+          rule := "invoke", ok := false,
+          reason := some s!"{tyText G 2 F} is not callable"
+        }
+      else
+        for (p, idx) in (fixedSigs.take 6).zipIdx do
+          let sigLabel := if fixedSigs.length > 1 then s!"invoke (overload #{idx + 1})" else "invoke"
+          if args.length > p.arguments.length then
+            attempts := attempts.push {
+              rule := sigLabel, synthesized := some (tyText G 2 p.result), ok := false,
+              reason := some s!"arity mismatch: {args.length} args for {p.arguments.length} params"
+            }
+          else
+            let mut subs : List InspectSubtypeCheck := []
+            let mut allSubOk := true
+            if let some R := operandTyOf G env.pool Γ recv then
+              let (sr, a1) := diagnoseSubtype G images R p.receiver answers
+              answers := a1
+              subs := subs ++ [sr]
+              if !sr.ok then allSubOk := false
+            for (arg, paramTy) in args.zip p.arguments do
+              if let some argTy := operandTyOf G env.pool Γ arg then
+                let (sa, a1) := diagnoseSubtype G images argTy paramTy answers
+                answers := a1
+                subs := subs ++ [sa]
+                if !sa.ok then allSubOk := false
+            if args.length < p.arguments.length then
+              if let some U := env.undefTy.orElse fun _ => findClauseTy G (A :: env.pool) .undef then
+                for paramTy in p.arguments.drop args.length do
+                  let (su, a1) := diagnoseSubtype G images U paramTy answers
+                  answers := a1
+                  subs := subs ++ [su]
+                  if !su.ok then allSubOk := false
+            let (sres, a1) := diagnoseSubtype G images p.result A answers
+            answers := a1
+            subs := subs ++ [sres]
+            if !sres.ok then allSubOk := false
+            let mut prems : Array InspectPremiseCheck := #[]
+            let mut preOk := true
+            if p.effect.requires.isSome || !p.effect.pre.isEmpty then
+              if let some sp := statedAt kE p.effect t then
+                for (pf?, ok) in sp.atoms do
+                  if !ok then preOk := false
+                  let txt := match pf? with | some F => renderSlotIndexFact entry.names F | none => "(untracked precondition)"
+                  prems := prems.push { kind := "precondition", text := txt, ok }
+                if let some (slot, req, ok) := sp.requires then
+                  if !ok then preOk := false
+                  prems := prems.push {
+                    kind := "precondition",
+                    text := s!"elem {slotValStr entry.names slot}: {DebugText.elemPred req}",
+                    ok
+                  }
+            let reason : Option String :=
+              if !allSubOk then some "subtype failed"
+              else if !preOk then some "precondition not entailed"
+              else none
+            attempts := attempts.push {
+              rule := sigLabel, synthesized := some (tyText G 2 p.result),
+              ok := allSubOk && preOk, reason, subtypes := subs.filter (!·.ok), premises := prems.toList
+            }
+        if fixedSigs.isEmpty && !variadicSigs.isEmpty then
+          for sig in variadicSigs.take 3 do
+            let (sres, a1) := diagnoseSubtype G images sig.result A answers
+            answers := a1
+            attempts := attempts.push {
+              rule := "callRest", synthesized := some (tyText G 2 sig.result),
+              ok := sres.ok, reason := if sres.ok then none else some "subtype failed", subtypes := [sres]
+            }
+  | .construct f args =>
+    match operandTyOf G env.pool Γ f with
+    | none =>
+      attempts := attempts.push { rule := "construct", ok := false, reason := some "constructor type undetermined" }
+    | some F =>
+      match PositiveRules.expand G F with
+      | [.ctors L _ _ _ _] =>
+        for (p, idx) in (L.take 6).zipIdx do
+          let sigLabel := if L.length > 1 then s!"construct (overload #{idx + 1})" else "construct"
+          if args.length > p.arguments.length then
+            attempts := attempts.push {
+              rule := sigLabel, synthesized := some (tyText G 2 p.result), ok := false,
+              reason := some s!"arity mismatch: {args.length} args for {p.arguments.length} params"
+            }
+          else
+            let mut subs : List InspectSubtypeCheck := []
+            let mut allSubOk := true
+            for (arg, paramTy) in args.zip p.arguments do
+              if let some argTy := operandTyOf G env.pool Γ arg then
+                let (sa, a1) := diagnoseSubtype G images argTy paramTy answers
+                answers := a1
+                subs := subs ++ [sa]
+                if !sa.ok then allSubOk := false
+            let (sres, a1) := diagnoseSubtype G images p.result A answers
+            answers := a1
+            subs := subs ++ [sres]
+            if !sres.ok then allSubOk := false
+            attempts := attempts.push {
+              rule := sigLabel, synthesized := some (tyText G 2 p.result),
+              ok := allSubOk, reason := if allSubOk then none else some "subtype failed", subtypes := subs.filter (!·.ok)
+            }
+      | _ =>
+        attempts := attempts.push {
+          rule := "construct", ok := false,
+          reason := some s!"{tyText G 2 F} is not constructible"
+        }
+  | .arith op a b =>
+    match operandTyOf G env.pool Γ a, operandTyOf G env.pool Γ b with
+    | some R, some S =>
+      match ProgramTyping.operandsResult G op R S with
+      | some res =>
+        let resClause : PositiveNormalization.Clause (List ι) := match res with
+          | .num => .num | .bigint => .bigint | .str => .str | .bool => .bool
+        match findClauseTy G (A :: env.pool) resClause with
+        | some N =>
+          let (sub, a1) := diagnoseSubtype G images N A answers
+          answers := a1
+          attempts := attempts.push {
+            rule := s!"arith ({DebugText.arith op})", synthesized := some (tyText G 2 N),
+            ok := sub.ok, reason := if sub.ok then none else some "subtype failed", subtypes := [sub]
+          }
+        | none =>
+          attempts := attempts.push {
+            rule := s!"arith ({DebugText.arith op})", ok := false,
+            reason := some s!"result does not match {tyText G 2 A}"
+          }
+      | none =>
+        attempts := attempts.push {
+          rule := s!"arith ({DebugText.arith op})", ok := false,
+          reason := some s!"incompatible operands {tyText G 2 R} and {tyText G 2 S}"
+        }
+    | _, _ =>
+      attempts := attempts.push {
+        rule := s!"arith ({DebugText.arith op})", ok := false, reason := some "operand type undetermined"
+      }
+  | .ite (.test tag (.var i)) u e =>
+    if let some B := Γ[i]? then
+      if decide (Answers G B tag true) then
+        let (as, a1) := diagnoseExpr G images env entry kE Γ u A answers (depth - 1)
+        return (as, a1)
+      else if decide (Answers G B tag false) then
+        let (as, a1) := diagnoseExpr G images env entry kE Γ e A answers (depth - 1)
+        return (as, a1)
+      else
+        let members := ProgramTyping.members G B
+        if members.length > 1 then
+          for arm in members.take 4 do
+            let Γarm := Γ.set i [arm]
+            let subBranch := if decide (Answers G [arm] tag true) then u
+              else if decide (Answers G [arm] tag false) then e
+              else t
+            let (as, a1) := diagnoseExpr G images env entry kE Γarm subBranch A answers (depth - 1)
+            answers := a1
+            for att in as do
+              if !att.ok then
+                attempts := attempts.push {
+                  att with rule := s!"unionVar ({slotValStr entry.names i} : {tyText G 2 [arm]}) → {att.rule}"
+                }
+        else
+          let (as1, a1) := diagnoseExpr G images env entry kE Γ u A answers (depth - 1)
+          let (as2, a2) := diagnoseExpr G images env entry kE Γ e A a1 (depth - 1)
+          answers := a2
+          for att in (as1 ++ as2).filter (!·.ok) do attempts := attempts.push att
+  | .ite _ u e =>
+    let (as1, a1) := diagnoseExpr G images env entry kE Γ u A answers (depth - 1)
+    let (as2, a2) := diagnoseExpr G images env entry kE Γ e A a1 (depth - 1)
+    answers := a2
+    for att in (as1 ++ as2).filter (!·.ok) do attempts := attempts.push att
+  | .lenOf a =>
+    let rStr := (operandTyOf G env.pool Γ a |>.map (tyText G 2)).getD "?"
+    match findClauseTy G (A :: env.pool) .num with
+    | some N =>
+      let (sub, a1) := diagnoseSubtype G images N A answers
+      answers := a1
+      attempts := attempts.push {
+        rule := "len", synthesized := some (tyText G 2 N), ok := sub.ok,
+        reason := if sub.ok then none else some "subtype failed", subtypes := [sub]
+      }
+    | none =>
+      attempts := attempts.push { rule := "len", ok := false, reason := some s!"operand {rStr} has no length" }
+  | .letE a b =>
+    match operandTyOf G env.pool Γ a with
+    | some B =>
+      let (as, a1) := diagnoseExpr G images env entry kE (B :: Γ) b A answers (depth - 1)
+      return (as, a1)
+    | none => pure ()
+  | _ =>
+    if let some S := operandTyOf G env.pool Γ t then
+      let (sub, a1) := diagnoseSubtype G images S A answers
+      answers := a1
+      attempts := attempts.push {
+        rule := "term", synthesized := some (tyText G 2 S), ok := sub.ok,
+        reason := if sub.ok then none else some "subtype failed", subtypes := [sub]
+      }
+  return (attempts.toList, answers)
+
+@[nospecialize] def entryStartOf (G : NormalGraph ι) {images : InstanceImageCheck G}
+    (env : WalkEnv ι G images) (w : Walk ι) (fresh : Nat) (l : Nat) : EntryStart ι :=
+  let c := env.claimed[l]!
+  let width := c.context.length
+  match env.given[l]! with
+  | some g =>
+    let (st, imp, fr) := headEntry g (l == env.start && !env.startEntered) width fresh env.startNames env.argName
+      ((env.givenArgs[l]?).getD []) ((env.givenInputs[l]?).getD []) ((env.givenImplies[l]?).getD []) (headFreshAt env l) env.skipApart
+    { base := st, implies := imp, fresh := fr, merge := none, merged := none }
+  | none => match w.incoming[l]! with
+    | [s] => { base := s, implies := (w.incomingImpl[l]!).headD [], fresh, merge := none, merged := none }
+    | [] => { base := { names := [] }, implies := [], fresh, merge := none, merged := none }
+    | s :: rest =>
+      let mg := mergeState G c.context (s :: rest) w.incomingEdges[l]! fresh
+      { base := mg.state, implies := mg.implies, fresh := mg.fresh, merge := some (c.context, fresh), merged := some mg }
+
+/-- Re-run the failing check in tracing mode (invoked ONLY inside `visitFast`'s
+`recordWalkInspect` failure thunk when `inspectEnabled` is true; zero cost on
+normal verification or accepted nodes). Returns the stopped node's entry state
+and structured `InspectStopDetail`. -/
+@[nospecialize] def diagnoseStop (G : NormalGraph ι) (images : InstanceImageCheck G)
+    (env : WalkEnv ι G images) (w : Walk ι) (fresh : Nat) (l : Nat) (stop : WalkStop ι G) :
+    Option State × InspectStopDetail := Id.run do
+  let es := entryStartOf G env w fresh l
+  let entry := withStated env l es.base
+  let node := env.nodes[l]!
+  let c := env.claimed[l]!
+  let mut answers := stop.answers
+  match stop.outcome with
+  | .outsideBound _ =>
+    let mut prems : Array InspectPremiseCheck := #[]
+    if let some (⟨Φ, Ψ⟩, ret) := env.bound then
+      prems := prems.push {
+        kind := "footprint",
+        text := s!"bound normal={DebugText.oneLine Φ} exc={DebugText.oneLine Ψ} ret={DebugText.oneLine ret}",
+        ok := false
+      }
+    return (some entry, { phase := "footprint", expected := some (tyText G 2 c.type), premises := prems.toList })
+  | .notHandled what =>
+    return (some entry, {
+      phase := "notHandled", expected := some (tyText G 2 c.type),
+      attempts := [{ rule := "notHandled", ok := false, reason := some what }]
+    })
+  | .observed _ =>
+    return (some entry, { phase := "observed", expected := some (tyText G 2 c.type) })
+  | .refused why _ detail =>
+    let expected := some (tyText G 2 c.type)
+    -- 1. Expression / step refusal
+    if why.startsWith "expression at node " || why.startsWith "the shape of node " then
+      let ms := match mentioned 0 node.expression with
+        | some xs => (keepFirst {} xs).2.toList
+        | none => []
+      let width := c.context.length
+      let wholeStep := wholeStepOf G c.context entry.store node.expression
+      let (k, _, _) := materialize entry width ms wholeStep
+      let kE := IndexWrites.typedKnowledge G c.context (KnowledgeExpand.expandLinks (KnowledgeExpand.ctxOf G c.context) k) ms
+      let Γr := PromiseCalls.intRefine G c.context kE.indices
+      let (attempts, a1) := diagnoseExpr G images env entry kE Γr node.expression c.type answers
+      answers := a1
+      let mut prems : Array InspectPremiseCheck := #[]
+      if let some dThunk := detail then
+        if let some (.step sp) := dThunk.get then
+          match sp.step with
+          | .write => pure ()
+          | _ =>
+            for sig in sp.signatures do
+              for (pf?, ok) in sig.atoms do
+                let txt := match pf? with | some F => renderSlotIndexFact entry.names F | none => "(untracked precondition)"
+                prems := prems.push { kind := "precondition", text := txt, ok }
+              if let some (slot, req, ok) := sig.requires then
+                prems := prems.push {
+                  kind := "precondition",
+                  text := s!"elem {slotValStr entry.names slot}: {DebugText.elemPred req}",
+                  ok
+                }
+      return (some entry, { phase := "expression", expected, attempts, premises := prems.toList })
+    -- 2. Return / postcondition / type-guard promise refusal
+    if why.startsWith "return at node " then
+      if let some dThunk := detail then
+        if let some (.postcondition rf) := dThunk.get then
+          let namesPushed := es.fresh :: entry.names
+          let resTag := s!"v{es.fresh}"
+          let prems : List InspectPremiseCheck := rf.facts.map fun (pf?, ok) =>
+            let txt := match pf? with
+              | some F => (renderSlotIndexFact namesPushed F).replace resTag "result"
+              | none => "(untracked @ensures)"
+            { kind := "postcondition", text := txt, ok }
+          return (some entry, { phase := "postcondition", expected, premises := prems })
+      match env.goal with
+      | .plain R =>
+        let (sub, _) := diagnoseSubtype G images c.type R answers
+        let att : InspectRuleAttempt := {
+          rule := "return", synthesized := some (tyText G 2 c.type), ok := sub.ok,
+          reason := if sub.ok then none else some "return type mismatch", subtypes := [sub]
+        }
+        return (some entry, {
+          phase := "return", expected := some (tyText G 2 R),
+          attempts := [att], subtypes := [sub]
+        })
+      | .guards T _ | .asserts T _ =>
+        let answered := match env.goal with | .guards .. => true | _ => false
+        let answerOk := if answered then BranchRefinement.onlyBoolean G c.type else PromiseCalls.onlyUndef G c.type
+        let prems : List InspectPremiseCheck := [
+          { kind := "promise", text := if answered then "return type is boolean" else "return type is undefined", ok := answerOk }
+        ]
+        let mut subs : Array InspectSubtypeCheck := #[]
+        if let some argNm := env.argName then
+          for (nm, p) in entry.names.zipIdx do
+            if nm == argNm then
+              if let some B := c.context[p]? then
+                let (sub, a1) := diagnoseSubtype G images B T answers
+                answers := a1
+                subs := subs.push sub
+        return (some entry, { phase := "promise", expected := some (tyText G 2 T), subtypes := subs.toList, premises := prems })
+    -- 3. Edge / head / assertion refusal
+    if why.startsWith "edge from node " || why.startsWith "handler edge from node " then
+      let phase := if (why.splitOn "statement entry").length > 1 then "head"
+        else if (why.splitOn "assertion").length > 1 then "assertion"
+        else "edge"
+      if let some dThunk := detail then
+        if let some (.edge ef) := dThunk.get then
+          let targetNames := match (Exit.ofNode node)[ef.exit]? with
+            | some ex =>
+              let pushedNames := if ex.isHandler then es.fresh :: entry.names else if ex.pushed then es.fresh :: entry.names else entry.names
+              mapNames pushedNames ex.target.mapping
+            | none => entry.names
+          let estPrems := (atomsOf ef.established).map fun a =>
+            { kind := "edge-fact", text := renderSlotAtom targetNames a, ok := true : InspectPremiseCheck }
+          let lackPrems := (atomsOf ef.lacking).map fun a =>
+            { kind := "edge-fact", text := renderSlotAtom targetNames a, ok := false : InspectPremiseCheck }
+          return (some entry, { phase, expected, premises := lackPrems ++ estPrems })
+      -- Edge / phi subtype failure in `exitTypes`: diagnose each differing slot across outgoing edges.
+      let mut attempts : Array InspectRuleAttempt := #[]
+      let mut subs : Array InspectSubtypeCheck := #[]
+      for ex in Exit.ofNode node do
+        let t := ex.target
+        if let some tc := env.claimed[t.label]? then
+          let Γ := if ex.isHandler then (thrownTyOf env node).getD [] :: c.context
+            else if ex.pushed then c.type :: c.context else c.context
+          let names := if ex.isHandler then es.fresh :: entry.names
+            else if ex.pushed then es.fresh :: entry.names else entry.names
+          let diff := differing Γ tc.context t.mapping
+          let mut edgeSubs : Array InspectSubtypeCheck := #[]
+          for (i, s) in diff do
+            if let (some A, some B) := (Γ[s]?, tc.context[i]?) then
+              let (sub, a1) := diagnoseSubtype G images A B answers
+              answers := a1
+              if !sub.ok then
+                let tagged := { sub with source := s!"{slotValStr names s} : {sub.source}" }
+                edgeSubs := edgeSubs.push tagged
+                subs := subs.push tagged
+          if !edgeSubs.isEmpty then
+            attempts := attempts.push {
+              rule := s!"edge → n{t.label}", ok := false,
+              reason := some "slot subtype failed", subtypes := edgeSubs.toList
+            }
+      return (some entry, { phase, expected, attempts := attempts.toList, subtypes := subs.toList })
+    -- 4. Regional / other refusal
+    let phase := if why.startsWith "spine regions" then "regional" else "refused"
+    return (some entry, { phase, expected })
+
 /-- Structured walk trace captured for `inspect-unit` (`-dcalculus`, `-dfacts`). -/
 @[nospecialize] def walkInspect {ι : Type} (G : NormalGraph ι) (nodes : Array Node) (live : Array LiveSlots)
-    (w : Walk ι) (stopNode : Option Nat := none) (stopReason : Option String := none) : InspectWalk := Id.run do
+    (w : Walk ι) (isHead : Array Bool := #[])
+    (stopNode : Option Nat := none) (stopReason : Option String := none)
+    (stopEntry : Option State := none) (stopDetail : Option InspectStopDetail := none) : InspectWalk := Id.run do
   let renderImpl (im : PromiseCalls.Implication ι) : InspectImplication :=
     { test := im.test, target := im.target, type := tyText G 2 im.type }
   let mut outNodes : Array InspectNode := Array.mkEmpty nodes.size
@@ -5612,15 +6401,17 @@ def Atom.inspectFact : Atom → InspectFact
     let impls := (lw.map fun x => x.implies.map renderImpl).getD []
     let bounded := (lw.map (·.bounded)).getD false
     let returned := (lw.map (·.returned)).getD false
-    let entryNames := (lw.bind (·.entry)).map (·.names) |>.getD []
+    let entryOpt : Option State := (lw.bind (·.entry)).orElse fun _ =>
+      if stopNode == some l then stopEntry else none
+    let entryNames := (entryOpt.map (·.names)).getD []
     let resultName := (lw.bind (·.after)).bind fun a => a.names[0]?
     let ssaTermStr :=
-      if lw.bind (·.entry) |>.isSome then
+      if entryOpt.isSome then
         nd.map fun n =>
           DebugText.termWith (fun i => match entryNames[i]? with | some v => s!"v{v}" | none => s!"#{i}") 8 [] n.expression
       else none
-    let (slotsAfter, added, dropped, afterAll) :=
-      match lw.bind (·.entry), lw.bind (·.after) with
+    let (slotsAfter, entryAll, added, dropped, afterAll) :=
+      match entryOpt, lw.bind (·.after) with
       | some e, some a =>
         let beforeFs := e.store.live.toList.map Atom.inspectFact
         let afterFs := a.store.live.toList.map Atom.inspectFact
@@ -5629,33 +6420,62 @@ def Atom.inspectFact : Atom → InspectFact
         let addFs := afterFs.filter fun f => !beforeKeys.contains f.text
         let dropFs := beforeFs.filter fun f => !afterKeys.contains f.text
         let slots := a.names.zipIdx.map fun (n, i) => (i, n)
-        (slots, addFs, dropFs, afterFs)
+        (slots, beforeFs, addFs, dropFs, afterFs)
       | some e, none =>
         let entryFs := e.store.live.toList.map Atom.inspectFact
         let slots := e.names.zipIdx.map fun (n, i) => (i, n)
-        (slots, [], [], entryFs)
-      | _, _ => ([], [], [], [])
+        (slots, entryFs, [], [], entryFs)
+      | _, _ => ([], [], [], [], [])
     outNodes := outNodes.push {
       id := l, term := termStr, ssaTerm := ssaTermStr, continuation := contStr, handler := handlerStr,
       liveSlots := liveList, visited, entryNames, resultName, slotsAfter, resultType := resTy,
-      factsAdded := added, factsDropped := dropped, factsAfter := afterAll,
+      factsEntry := entryAll, factsAdded := added, factsDropped := dropped, factsAfter := afterAll,
       implies := impls, bounded, returned
     }
-  let outEdges : Array InspectEdge := w.edges.map fun e => {
-    source := e.source,
-    target := DebugText.target e.target,
-    targetLabel := e.target.label,
-    pushed := e.pushed,
-    meets := e.meets,
-    carried := e.carried.map renderImpl
-  }
+  -- Pair each non-head edge `u → v` with its post-transfer `State` from `w.incoming[v].reverse`
+  -- to report facts gained/dropped across the edge (slot projection, branch narrowing, handler filtering).
+  let incomingRev : Array (Array State) := w.incoming.map fun ls => ls.reverse.toArray
+  let mut cursor : Array Nat := Array.replicate nodes.size 0
+  let mut outEdges : Array InspectEdge := Array.mkEmpty w.edges.size
+  for e in w.edges do
+    let tgt := e.target.label
+    let targetIsHead := isHead.getD tgt false
+    let mut edgeAdded : List InspectFact := []
+    let mut edgeDropped : List InspectFact := []
+    if !targetIsHead then
+      let idx := cursor.getD tgt 0
+      cursor := cursor.set! tgt (idx + 1)
+      if e.meets then
+        if let some dstState := (incomingRev[tgt]?).bind (·[idx]?) then
+          let isHandlerEdge := ((nodes[e.source]?).bind (·.handler)).any fun h => h == e.target && e.pushed
+          let srcStateOpt : Option State :=
+            if isHandlerEdge then (w.labels[e.source]?).bind (·.entry)
+            else (w.labels[e.source]?).bind (·.after)
+          if let some srcState := srcStateOpt then
+            let srcFs := srcState.store.live.toList.map Atom.inspectFact
+            let dstFs := dstState.store.live.toList.map Atom.inspectFact
+            let srcKeys := srcFs.map (·.text)
+            let dstKeys := dstFs.map (·.text)
+            edgeAdded := dstFs.filter fun f => !srcKeys.contains f.text
+            edgeDropped := srcFs.filter fun f => !dstKeys.contains f.text
+    outEdges := outEdges.push {
+      source := e.source,
+      target := DebugText.target e.target,
+      targetLabel := tgt,
+      pushed := e.pushed,
+      meets := e.meets,
+      carried := e.carried.map renderImpl,
+      factsAdded := edgeAdded,
+      factsDropped := edgeDropped
+    }
   return {
     nodeCount := nodes.size,
     visited := w.visited,
     nodes := outNodes,
     edges := outEdges,
     stopNode,
-    stopReason
+    stopReason,
+    stopDetail
   }
 
 /-- `visit`, holding of the walk's state it started from its read-summary
@@ -5667,7 +6487,9 @@ def visitFast (G : NormalGraph ι) (images : InstanceImageCheck G) (env : WalkEn
   | .ok σ' => .ok { σ' with answers := keepSummariesOf pre σ'.answers }
   | .error stop =>
     recordWalkInspect
-      (fun _ => walkInspect G env.nodes env.live σ.walk (some l) (some (toString stop.outcome.outcome)))
+      (fun _ =>
+        let (stopEntry, stopDetail) := diagnoseStop G images env σ.walk σ.fresh l stop
+        walkInspect G env.nodes env.live σ.walk env.isHead (some l) (some (toString stop.outcome.outcome)) stopEntry (some stopDetail))
       (.error { stop with answers := keepSummariesOf pre stop.answers })
 
 @[csimp] theorem visit_eq_fast : @visit = @visitFast := by
@@ -5739,7 +6561,7 @@ def runWalk (G : NormalGraph ι) (images : InstanceImageCheck G) (pool : List (T
   let _ := clock σ.lastKind σ.lastStamp σ.walk.visited
   let reachable := (env.reached.toList.filter id).length
   return dumpWalk (fun _ => walkText env.nodes env.live σ.walk) (σ, reachable)
-    (fun _ => walkInspect G env.nodes env.live σ.walk)
+    (fun _ => walkInspect G env.nodes env.live σ.walk env.isHead)
 
 /-- Check the start node of a local-confinement table: owned/holder sets are
 empty, and `publicSlots` is empty when `modHolders = none` or consists only of

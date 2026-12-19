@@ -356,6 +356,35 @@ type InspectEdgeData = {
   pushed: boolean;
   meets: boolean;
   carried: InspectImplData[];
+  factsAdded: InspectFactData[];
+  factsDropped: InspectFactData[];
+};
+type InspectSubtypeCheckData = {
+  source: string;
+  target: string;
+  ok: boolean;
+  witness: string | null;
+};
+type InspectPremiseCheckData = {
+  kind: string;
+  text: string;
+  ok: boolean;
+  detail: string | null;
+};
+type InspectRuleAttemptData = {
+  rule: string;
+  synthesized: string | null;
+  ok: boolean;
+  reason: string | null;
+  subtypes: InspectSubtypeCheckData[];
+  premises: InspectPremiseCheckData[];
+};
+type InspectStopDetailData = {
+  phase: string;
+  expected: string | null;
+  attempts: InspectRuleAttemptData[];
+  subtypes: InspectSubtypeCheckData[];
+  premises: InspectPremiseCheckData[];
 };
 type InspectWalkNodeData = {
   id: number;
@@ -369,6 +398,7 @@ type InspectWalkNodeData = {
   resultName: number | null;
   slotsAfter: [number, number][];
   resultType: string | null;
+  factsEntry: InspectFactData[];
   factsAdded: InspectFactData[];
   factsDropped: InspectFactData[];
   factsAfter: InspectFactData[];
@@ -381,6 +411,7 @@ type InspectWalkData = {
   visited: number;
   stopNode: number | null;
   stopReason: string | null;
+  stopDetail: InspectStopDetailData | null;
   nodes: InspectWalkNodeData[];
   edges: InspectEdgeData[];
 };
@@ -601,6 +632,57 @@ export function decodeUnitInspections(rawList: readonly unknown[] | undefined): 
         rowTableRows: numField(c, "rowTableRows"),
       });
     }
+    const decodeSubtypeChecks = (raw: readonly unknown[]): InspectSubtypeCheckData[] => {
+      const res: InspectSubtypeCheckData[] = [];
+      for (const s of raw) {
+        if (!isObj(s)) continue;
+        res.push({
+          source: strField(s, "source"),
+          target: strField(s, "target"),
+          ok: boolField(s, "ok"),
+          witness: optStrField(s, "witness"),
+        });
+      }
+      return res;
+    };
+    const decodePremiseChecks = (raw: readonly unknown[]): InspectPremiseCheckData[] => {
+      const res: InspectPremiseCheckData[] = [];
+      for (const p of raw) {
+        if (!isObj(p)) continue;
+        res.push({
+          kind: strField(p, "kind"),
+          text: strField(p, "text"),
+          ok: boolField(p, "ok"),
+          detail: optStrField(p, "detail"),
+        });
+      }
+      return res;
+    };
+    const decodeRuleAttempts = (raw: readonly unknown[]): InspectRuleAttemptData[] => {
+      const res: InspectRuleAttemptData[] = [];
+      for (const a of raw) {
+        if (!isObj(a)) continue;
+        res.push({
+          rule: strField(a, "rule"),
+          synthesized: optStrField(a, "synthesized"),
+          ok: boolField(a, "ok"),
+          reason: optStrField(a, "reason"),
+          subtypes: decodeSubtypeChecks(arrField(a, "subtypes")),
+          premises: decodePremiseChecks(arrField(a, "premises")),
+        });
+      }
+      return res;
+    };
+    const decodeStopDetail = (raw: unknown): InspectStopDetailData | null => {
+      if (!isObj(raw)) return null;
+      return {
+        phase: strField(raw, "phase"),
+        expected: optStrField(raw, "expected"),
+        attempts: decodeRuleAttempts(arrField(raw, "attempts")),
+        subtypes: decodeSubtypeChecks(arrField(raw, "subtypes")),
+        premises: decodePremiseChecks(arrField(raw, "premises")),
+      };
+    };
     const walks: InspectWalkData[] = [];
     for (const w of arrField(item, "walks")) {
       if (!isObj(w)) continue;
@@ -625,6 +707,7 @@ export function decodeUnitInspections(rawList: readonly unknown[] | undefined): 
           resultName: optNumField(n, "resultName"),
           slotsAfter,
           resultType: optStrField(n, "resultType"),
+          factsEntry: decodeFacts(arrField(n, "factsEntry")),
           factsAdded: decodeFacts(arrField(n, "factsAdded")),
           factsDropped: decodeFacts(arrField(n, "factsDropped")),
           factsAfter: decodeFacts(arrField(n, "factsAfter")),
@@ -643,6 +726,8 @@ export function decodeUnitInspections(rawList: readonly unknown[] | undefined): 
           pushed: boolField(e, "pushed"),
           meets: boolField(e, "meets", true),
           carried: decodeImpls(arrField(e, "carried")),
+          factsAdded: decodeFacts(arrField(e, "factsAdded")),
+          factsDropped: decodeFacts(arrField(e, "factsDropped")),
         });
       }
       walks.push({
@@ -650,6 +735,7 @@ export function decodeUnitInspections(rawList: readonly unknown[] | undefined): 
         visited: numField(w, "visited"),
         stopNode: optNumField(w, "stopNode"),
         stopReason: optStrField(w, "stopReason"),
+        stopDetail: decodeStopDetail(w["stopDetail"]),
         nodes,
         edges,
       });
@@ -906,9 +992,73 @@ export function formatExplainSummary(
       for (const dl of firstLines) {
         lines.push(`      reason: ${cleanSummaryReason(dl, ins)}`);
       }
+      if (ins !== undefined) {
+        appendExplainStopDetail(ins, lines);
+      }
     }
   }
   return lines.join("\n") + "\n";
+}
+
+function formatStopDetailLines(
+  detail: InspectStopDetailData,
+  rewrite: (s: string) => string,
+  indent: string,
+  out: string[],
+): void {
+  if (detail.expected !== null) {
+    out.push(`${indent}expected: ${detail.expected}`);
+  }
+  const printedSubtypes = new Set<string>();
+  const printedPremises = new Set<string>();
+  for (const att of detail.attempts) {
+    const synth = att.synthesized !== null ? ` ⇒ ${att.synthesized}` : "";
+    const why = att.reason !== null ? `  (${rewrite(att.reason)})` : "";
+    out.push(`${indent}tried ${rewrite(att.rule)}${synth}${why}`);
+    for (const sub of att.subtypes) {
+      const mark = sub.ok ? "✓" : "✗";
+      const wit = sub.witness !== null ? ` (${sub.witness})` : "";
+      const line = `subtype: ${rewrite(sub.source)} <: ${sub.target} ${mark}${wit}`;
+      printedSubtypes.add(line);
+      out.push(`${indent}  ${line}`);
+    }
+    for (const prem of att.premises) {
+      const mark = prem.ok ? "✓" : "✗";
+      const extra = prem.detail !== null ? ` (${rewrite(prem.detail)})` : "";
+      const line = `premise [${prem.kind}]: ${rewrite(prem.text)} ${mark}${extra}`;
+      printedPremises.add(line);
+      out.push(`${indent}  ${line}`);
+    }
+  }
+  for (const sub of detail.subtypes) {
+    const mark = sub.ok ? "✓" : "✗";
+    const wit = sub.witness !== null ? ` (${sub.witness})` : "";
+    const line = `subtype: ${rewrite(sub.source)} <: ${sub.target} ${mark}${wit}`;
+    if (!printedSubtypes.has(line)) out.push(`${indent}${line}`);
+  }
+  for (const prem of detail.premises) {
+    const mark = prem.ok ? "✓" : "✗";
+    const extra = prem.detail !== null ? ` (${rewrite(prem.detail)})` : "";
+    const line = `premise [${prem.kind}]: ${rewrite(prem.text)} ${mark}${extra}`;
+    if (!printedPremises.has(line)) out.push(`${indent}${line}`);
+  }
+}
+
+function appendExplainStopDetail(ins: UnitInspectionData, out: string[]): void {
+  for (const member of ins.members) {
+    const walk = matchWalkForMember(member, ins.walks);
+    if (walk === null || walk.stopDetail === null) continue;
+    const ordered = orderNodesFromEntry(member.start, member.nodes);
+    const { fmtVal } = buildSsaNames(ordered, walk);
+    formatStopDetailLines(walk.stopDetail, (s) => rewriteValNames(s, fmtVal), "      ", out);
+    return;
+  }
+  for (const walk of ins.walks) {
+    if (walk.stopDetail !== null) {
+      formatStopDetailLines(walk.stopDetail, (s) => s, "      ", out);
+      return;
+    }
+  }
 }
 
 function safeReadInvocations(path: string): AttemptRecord[] {
@@ -1293,7 +1443,7 @@ function stoppedNodeTerm(
 /** Replace raw `Verification.Tm.…` in a single-pass refusal line with the
  * matching node's SSA term when inspection data is available. */
 function cleanSummaryReason(line: string, ins: UnitInspectionData | undefined): string {
-  const m = /^(single pass: refused: expression at node (\d+): )Verification\.Tm\..+$/.exec(line);
+  const m = /^(single pass: refused: expression at node (\d+): )Verification\.Tm\.[\s\S]+$/.exec(line);
   if (m === null || m[1] === undefined || m[2] === undefined || ins === undefined) return line;
   const nodeId = Number(m[2]);
   for (const member of ins.members) {
@@ -1552,9 +1702,11 @@ function formatGraphNodesSsa(
       const expr = stoppedNodeTerm(sn, wn, ordered, walk, fmtVal);
       if (expr !== null) {
         stopTermDisplay = expr;
-        const rawHandler = sn.handler !== null ? `  throws (push err as #0) → ${sn.handler}` : "";
+        const rawHandler = sn.handler !== null ? `  throws → n${sn.handlerTarget?.label ?? sn.handler}` : "";
         if (sn.contKind === "ret" && !expr.startsWith("throw ")) {
           instText = `return ${expr}${resTy}${rawHandler}${role}${loc}`;
+        } else if ((sn.contKind === "effect" || sn.contKind === "bind") && sn.targets[0] !== undefined) {
+          instText = `${expr}${resTy}   → n${sn.targets[0].label}${rawHandler}${role}${loc}`;
         } else {
           instText = `${expr}${resTy}   [${sn.continuation}]${rawHandler}${role}${loc}`;
         }
@@ -1593,7 +1745,17 @@ function formatGraphNodesSsa(
             out.push(`        ⇒ if ${fmtVal(im.test)} is true: ${fmtVal(im.target)} : ${im.type}`);
           }
         }
-        if (wn.factsAdded.length > 0 || wn.factsDropped.length > 0) {
+        if (isStopped && !wn.visited) {
+          if (wn.factsEntry.length > 0) {
+            out.push(`        facts on entry:  ${wn.factsEntry.length} active`);
+            for (const f of wn.factsEntry) {
+              const tag = f.kind === "index" ? "" : `[${f.kind}] `;
+              out.push(`          ${tag}${rewriteValNames(f.text, fmtVal)}`);
+            }
+          } else {
+            out.push("        facts on entry:  0 active");
+          }
+        } else if (wn.factsAdded.length > 0 || wn.factsDropped.length > 0) {
           out.push(`        facts:  ${wn.factsAfter.length} active (+${wn.factsAdded.length} -${wn.factsDropped.length})`);
           for (const f of wn.factsAdded) {
             const tag = f.kind === "index" ? "" : `[${f.kind}] `;
@@ -1609,11 +1771,23 @@ function formatGraphNodesSsa(
           const edgeTarget = `n${e.targetLabel}`;
           if (!e.meets) {
             out.push(`        edge → ${edgeTarget}  [pruned / unreachable]`);
-          } else if (e.carried.length > 0) {
-            const cText = e.carried
-              .map((im) => `if ${fmtVal(im.test)}: ${fmtVal(im.target)} : ${im.type}`)
-              .join("; ");
-            out.push(`        edge → ${edgeTarget}  carries: ${cText}`);
+          } else {
+            const hasDiff = e.factsAdded.length > 0 || e.factsDropped.length > 0;
+            const diffPart = hasDiff ? `  (+${e.factsAdded.length} -${e.factsDropped.length})` : "";
+            const carryPart = e.carried.length > 0
+              ? `  carries: ${e.carried.map((im) => `if ${fmtVal(im.test)}: ${fmtVal(im.target)} : ${im.type}`).join("; ")}`
+              : "";
+            if (hasDiff || e.carried.length > 0) {
+              out.push(`        edge → ${edgeTarget}${diffPart}${carryPart}`);
+              for (const f of e.factsAdded) {
+                const tag = f.kind === "index" ? "" : `[${f.kind}] `;
+                out.push(`          + ${tag}${rewriteValNames(f.text, fmtVal)}`);
+              }
+              for (const f of e.factsDropped) {
+                const tag = f.kind === "index" ? "" : `[${f.kind}] `;
+                out.push(`          - ${tag}${rewriteValNames(f.text, fmtVal)}`);
+              }
+            }
           }
         }
       }
@@ -1621,10 +1795,13 @@ function formatGraphNodesSsa(
 
     if (isStopped && walk.stopReason !== null) {
       const cleanReason = walk.stopReason.replace(
-        /^(refused: expression at node \d+: )Verification\.Tm\..+$/,
+        /^(refused: expression at node \d+: )Verification\.Tm\.[\s\S]+$/,
         `$1${stopTermDisplay}`,
       );
       out.push(`        ✗ STOPPED AT n${sn.id}: ${cleanReason}`);
+      if (walk.stopDetail !== null) {
+        formatStopDetailLines(walk.stopDetail, (s) => rewriteValNames(s, fmtVal), "          ", out);
+      }
     }
   }
 }
@@ -1700,7 +1877,17 @@ function formatGraphNodesRaw(
             out.push(`        ⇒ if v${im.test} is true: v${im.target} : ${im.type}`);
           }
         }
-        if (wn.factsAdded.length > 0 || wn.factsDropped.length > 0) {
+        if (isStopped && !wn.visited) {
+          if (wn.factsEntry.length > 0) {
+            out.push(`        facts on entry:  ${wn.factsEntry.length} active`);
+            for (const f of wn.factsEntry) {
+              const tag = f.kind === "index" ? "" : `[${f.kind}] `;
+              out.push(`          ${tag}${f.text}`);
+            }
+          } else {
+            out.push("        facts on entry:  0 active");
+          }
+        } else if (wn.factsAdded.length > 0 || wn.factsDropped.length > 0) {
           out.push(`        facts:  ${wn.factsAfter.length} active (+${wn.factsAdded.length} -${wn.factsDropped.length})`);
           for (const f of wn.factsAdded) {
             const tag = f.kind === "index" ? "" : `[${f.kind}] `;
@@ -1715,11 +1902,23 @@ function formatGraphNodesRaw(
         for (const e of outEdges) {
           if (!e.meets) {
             out.push(`        edge → ${e.target}  [pruned / unreachable]`);
-          } else if (e.carried.length > 0) {
-            const cText = e.carried
-              .map((im) => `if v${im.test}: v${im.target} : ${im.type}`)
-              .join("; ");
-            out.push(`        edge → ${e.target}  carries: ${cText}`);
+          } else {
+            const hasDiff = e.factsAdded.length > 0 || e.factsDropped.length > 0;
+            const diffPart = hasDiff ? `  (+${e.factsAdded.length} -${e.factsDropped.length})` : "";
+            const carryPart = e.carried.length > 0
+              ? `  carries: ${e.carried.map((im) => `if v${im.test}: v${im.target} : ${im.type}`).join("; ")}`
+              : "";
+            if (hasDiff || e.carried.length > 0) {
+              out.push(`        edge → ${e.target}${diffPart}${carryPart}`);
+              for (const f of e.factsAdded) {
+                const tag = f.kind === "index" ? "" : `[${f.kind}] `;
+                out.push(`          + ${tag}${f.text}`);
+              }
+              for (const f of e.factsDropped) {
+                const tag = f.kind === "index" ? "" : `[${f.kind}] `;
+                out.push(`          - ${tag}${f.text}`);
+              }
+            }
           }
         }
       }
@@ -1727,10 +1926,13 @@ function formatGraphNodesRaw(
 
     if (isStopped && walk?.stopReason !== null && walk?.stopReason !== undefined) {
       const cleanReason = walk.stopReason.replace(
-        /^(refused: expression at node \d+: )Verification\.Tm\..+$/,
+        /^(refused: expression at node \d+: )Verification\.Tm\.[\s\S]+$/,
         `$1${sn.term}`,
       );
       out.push(`        ✗ STOPPED AT n${sn.id}: ${cleanReason}`);
+      if (walk.stopDetail !== null) {
+        formatStopDetailLines(walk.stopDetail, (s) => s, "          ", out);
+      }
     }
   }
 }
@@ -2151,10 +2353,33 @@ function colorizeInspectionLine(line: string, section: "work" | "lowering" | "co
     return lead + boldRed("reason:") + red(t.slice(7));
   }
 
-  // Refusal stop banner
+  // Refusal stop banner & structured refusal trace lines
   const stopM = /^(✗\s+STOPPED AT\s+n\d+:)(.*)$/.exec(t);
   if (stopM && stopM[1] !== undefined) {
     return lead + boldRed(stopM[1]) + red(stopM[2] ?? "");
+  }
+  if (t.startsWith("expected:")) {
+    return lead + dim("expected:") + magenta(t.slice(9));
+  }
+  const triedM = /^(tried)(\s+)(.*?)(?:\s+(⇒)\s+(.*?))?(?:(\s{2})(\([^)]*\)))?$/.exec(t);
+  if (triedM && triedM[1] !== undefined && triedM[2] !== undefined && triedM[3] !== undefined) {
+    const synth = triedM[4] !== undefined && triedM[5] !== undefined ? ` ${dim(triedM[4])} ${magenta(triedM[5])}` : "";
+    const reason = triedM[6] !== undefined && triedM[7] !== undefined ? triedM[6] + red(triedM[7]) : "";
+    return lead + yellow(triedM[1]) + triedM[2] + bold(colorizeSlotsAndStrings(triedM[3])) + synth + reason;
+  }
+  const subM = /^(subtype:)(\s+)(.*?)(\s+<:\s+)(.*?)(\s+)([✓✗])(.*)$/.exec(t);
+  if (subM && subM[1] !== undefined && subM[3] !== undefined && subM[4] !== undefined && subM[5] !== undefined && subM[7] !== undefined) {
+    const ok = subM[7] === "✓";
+    const mark = ok ? boldGreen("✓") : boldRed("✗");
+    const tail = subM[8] !== undefined && subM[8] !== "" ? (ok ? dim(subM[8]) : red(subM[8])) : "";
+    return lead + dim(subM[1]) + (subM[2] ?? " ") + magenta(colorizeSlotsAndStrings(subM[3])) + dim(subM[4]) + magenta(subM[5]) + (subM[6] ?? " ") + mark + tail;
+  }
+  const premM = /^(premise)(\s+)(\[[^\]]+\]:)(\s+)(.*?)(\s+)([✓✗])(.*)$/.exec(t);
+  if (premM && premM[1] !== undefined && premM[3] !== undefined && premM[5] !== undefined && premM[7] !== undefined) {
+    const ok = premM[7] === "✓";
+    const mark = ok ? boldGreen("✓") : boldRed("✗");
+    const tail = premM[8] !== undefined && premM[8] !== "" ? dim(premM[8]) : "";
+    return lead + dim(premM[1]) + (premM[2] ?? " ") + yellow(premM[3]) + (premM[4] ?? " ") + (ok ? green(premM[5]) : red(premM[5])) + (premM[6] ?? " ") + mark + tail;
   }
 
   // Work table rows (preserves exact column alignment)
@@ -2284,6 +2509,10 @@ function colorizeInspectionLine(line: string, section: "work" | "lowering" | "co
   if (t.startsWith("⇒ ")) {
     return lead + boldYellow("⇒ ") + colorizeSlotsAndStrings(t.slice(2));
   }
+  const fEntryHead = /^(facts on entry:)(\s+)(\d+\s+active)$/.exec(t);
+  if (fEntryHead && fEntryHead[1] !== undefined && fEntryHead[3] !== undefined) {
+    return lead + dim(fEntryHead[1] + (fEntryHead[2] ?? "") + fEntryHead[3]);
+  }
   const fHead = /^(facts:)(\s+)(\d+\s+active)(\s+\()(\+\d+)(\s+)(-\d+)(\))$/.exec(t);
   if (fHead && fHead[1] !== undefined && fHead[3] !== undefined && fHead[5] !== undefined && fHead[7] !== undefined) {
     return lead + dim(fHead[1] + (fHead[2] ?? "") + fHead[3] + (fHead[4] ?? "")) + green(fHead[5]) + (fHead[6] ?? "") + red(fHead[7]) + dim(fHead[8] ?? "");
@@ -2298,7 +2527,13 @@ function colorizeInspectionLine(line: string, section: "work" | "lowering" | "co
   }
   const edgeM = /^(edge)(\s+)(→\s+n\d+(?:\([^)]*\)|\[[^\]]*\])?)(\s+)(.*)$/.exec(t);
   if (edgeM && edgeM[1] !== undefined && edgeM[3] !== undefined && edgeM[5] !== undefined) {
-    const rest = edgeM[5].includes("pruned") ? ansi("2;33", edgeM[5]) : colorizeSlotsAndStrings(edgeM[5]);
+    const rest = edgeM[5].includes("pruned")
+      ? ansi("2;33", edgeM[5])
+      : replaceMatches(
+          colorizeSlotsAndStrings(edgeM[5]),
+          /(\()(\+\d+)(\s+)(-\d+)(\))/g,
+          (m) => `${dim(m[1] ?? "(")}${green(m[2] ?? "")}${m[3] ?? " "}${red(m[4] ?? "")}${dim(m[5] ?? ")")}`,
+        );
     return lead + dim(edgeM[1]) + (edgeM[2] ?? "") + yellow(edgeM[3]) + (edgeM[4] ?? "") + rest;
   }
   if (t === "(not visited)") return lead + dim(t);

@@ -91,7 +91,8 @@ structure InspectImplication where
   type : String
   deriving Repr, BEq, Inhabited
 
-/-- One processed CFG edge of an inspected walk, including whether it is reachable (`meets`). -/
+/-- One processed CFG edge of an inspected walk, including whether it is reachable (`meets`)
+and any facts gained or dropped across the edge (e.g. slot projection or branch narrowing). -/
 structure InspectEdge where
   source : Nat
   target : String
@@ -99,6 +100,45 @@ structure InspectEdge where
   pushed : Bool
   meets : Bool
   carried : List InspectImplication := []
+  factsAdded : List InspectFact := []
+  factsDropped : List InspectFact := []
+  deriving Repr, BEq, Inhabited
+
+/-- One subtype query `source <: target` attempted at a refusal site, with its
+verdict and the failing arm/member witness when it failed. -/
+structure InspectSubtypeCheck where
+  source : String
+  target : String
+  ok : Bool
+  witness : Option String := none
+  deriving Repr, BEq, Inhabited
+
+/-- One arithmetic, bounds, precondition, postcondition, or edge-fact premise
+checked at a refusal site. -/
+structure InspectPremiseCheck where
+  kind : String
+  text : String
+  ok : Bool
+  detail : Option String := none
+  deriving Repr, BEq, Inhabited
+
+/-- One typing rule or branch attempted at a stopped node. -/
+structure InspectRuleAttempt where
+  rule : String
+  synthesized : Option String := none
+  ok : Bool := false
+  reason : Option String := none
+  subtypes : List InspectSubtypeCheck := []
+  premises : List InspectPremiseCheck := []
+  deriving Repr, BEq, Inhabited
+
+/-- Structured explanation of why the walk stopped at `stopNode`. -/
+structure InspectStopDetail where
+  phase : String
+  expected : Option String := none
+  attempts : List InspectRuleAttempt := []
+  subtypes : List InspectSubtypeCheck := []
+  premises : List InspectPremiseCheck := []
   deriving Repr, BEq, Inhabited
 
 /-- One lowered calculus node and its single-pass walk state for `inspect-unit`. -/
@@ -114,6 +154,7 @@ structure InspectNode where
   resultName : Option Nat := none
   slotsAfter : List (Nat × Nat) := []
   resultType : Option String := none
+  factsEntry : List InspectFact := []
   factsAdded : List InspectFact := []
   factsDropped : List InspectFact := []
   factsAfter : List InspectFact := []
@@ -130,6 +171,7 @@ structure InspectWalk where
   edges : Array InspectEdge := #[]
   stopNode : Option Nat := none
   stopReason : Option String := none
+  stopDetail : Option InspectStopDetail := none
   deriving Repr, BEq, Inhabited
 
 /-- Whether deterministic per-unit work counting is active for the current
