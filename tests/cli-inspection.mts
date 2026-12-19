@@ -142,7 +142,12 @@ function main(): void {
     assert.match(refused.stdout, /✗ unverified/);
     assert.match(refused.stdout, /── calculus & facts ──/);
     assert.match(refused.stdout, /function oob@\d+\s+\(xs:/);
+    assert.match(refused.stdout, /facts on entry:\s+\d+ active/);
     assert.match(refused.stdout, /✗ STOPPED AT n\d+: refused: expression at node \d+: %\d+/);
+    assert.match(refused.stdout, /expected: number/);
+    assert.match(refused.stdout, /tried var \(%\d+\) ⇒ undefined \| number  \(subtype failed\)/);
+    assert.match(refused.stdout, /subtype: undefined \| number <: number ✗ \(undefined\)/);
+    assert.doesNotMatch(refused.stdout, /tried knownValue/);
     assert.doesNotMatch(refused.stdout, /Verification\.Tm\./);
     assert.match(refused.stdout, /── deterministic work \(`UnitWork`\) ──/);
 
@@ -207,7 +212,158 @@ function main(): void {
     assert.doesNotMatch(demandColor.stdout, /\x1b\[1;31m-\x1b\[0m \x1b\[31mAssumed values:/);
     assert.doesNotMatch(demandColor.stdout, /sym\x1b\[36m#\d+\x1b\[0m/);
 
-    process.stdout.write("cli-inspection: --lang, --help, --explain, --fn, -dlowering/-dcalculus/-dfacts/-deffects/-dwork/-dcontracts/-dall, --raw-slots, --json, and refused-unit STOPPED trace all passed\n");
+    // 13. Refusal trace, stopped-node entry facts, and edge fact projection:
+    //     string indexing `s[6 + len(name)]` shows projected facts across edges,
+    //     entry facts at the stopped node, and `elemStr ⇒ string | undefined` with
+    //     failing subtype witness `(undefined)` in text, raw-slots, color, and JSON.
+    const strIdxFile = join(badProj, "str-index-refusal.ts");
+    writeFileSync(
+      strIdxFile,
+      [
+        "/** @ensures safeInteger(result) && result === x.length */",
+        "function len(x: string): number {",
+        "  return x.length;",
+        "}",
+        "",
+        "export function greet(name: string): string {",
+        '  const s = "hello, " + name;',
+        "  return s[6 + len(name)];",
+        "}",
+        "",
+      ].join("\n"),
+    );
+    const strIdxAll = runCliProc([strIdxFile, "--project", badProj, "--fn", "greet", "-dall"], 1, env);
+    assert.match(strIdxAll.stdout, /✗ greet@\d+\s+\[unverified\]/);
+    assert.match(strIdxAll.stdout, /edge → n3\s+\(\+2 -4\)/);
+    assert.match(strIdxAll.stdout, /\+ -slen\(%name\) \+ slen\(%s\) ≤ 7/);
+    assert.match(strIdxAll.stdout, /- slen\(%2\) ≤ 7/);
+    assert.match(strIdxAll.stdout, /edge → n0\s+\(\+2 -8\)/);
+    assert.match(strIdxAll.stdout, /\+ slen\(%name\) \+ -%6 ≤ -6/);
+    assert.match(strIdxAll.stdout, /facts on entry:\s+5 active/);
+    assert.match(strIdxAll.stdout, /✗ STOPPED AT n0: refused: expression at node 0: %s\[%6\]/);
+    assert.match(strIdxAll.stdout, /expected: string/);
+    assert.match(strIdxAll.stdout, /tried elemStr ⇒ string \| undefined  \(subtype failed\)/);
+    assert.match(strIdxAll.stdout, /subtype: string \| undefined <: string ✗ \(undefined\)/);
+
+    const strIdxRaw = runCliProc([strIdxFile, "--project", badProj, "--fn", "greet", "-dcalculus", "-dfacts", "--raw-slots"], 1, env);
+    assert.match(strIdxRaw.stdout, /facts on entry:\s+5 active/);
+    assert.match(strIdxRaw.stdout, /edge → n3\(.*?\)\s+\(\+2 -4\)/);
+    assert.match(strIdxRaw.stdout, /tried elemStr ⇒ string \| undefined  \(subtype failed\)/);
+
+    const strIdxColor = runCliProc([strIdxFile, "--project", badProj, "--fn", "greet", "--explain", "--color"], 1, env);
+    assert.match(strIdxColor.stdout, /\x1b\[.*expected:/);
+    assert.match(strIdxColor.stdout, /\x1b\[.*elemStr/);
+    assert.match(strIdxColor.stdout, /✗/);
+
+    const strIdxJson = runCliProc([strIdxFile, "--project", badProj, "--fn", "greet", "--explain", "--json"], 1, env);
+    const parsedStrIdx: unknown = JSON.parse(strIdxJson.stdout);
+    assert.ok(
+      typeof parsedStrIdx === "object" &&
+        parsedStrIdx !== null &&
+        "inspections" in parsedStrIdx &&
+        Array.isArray(parsedStrIdx.inspections),
+      "expected --explain --json to include inspections array",
+    );
+    const greetIns = parsedStrIdx.inspections.find(
+      (x: unknown): x is Record<string, unknown> =>
+        typeof x === "object" && x !== null && "unit" in x && typeof x.unit === "string" && x.unit.startsWith("greet@"),
+    );
+    assert.ok(greetIns !== undefined && Array.isArray(greetIns["walks"]), "expected greet inspection walk");
+    const firstWalk: unknown = greetIns["walks"][0];
+    assert.ok(typeof firstWalk === "object" && firstWalk !== null, "expected walk object");
+    const stopDetail: unknown = "stopDetail" in firstWalk ? firstWalk.stopDetail : null;
+    assert.ok(
+      typeof stopDetail === "object" &&
+        stopDetail !== null &&
+        "phase" in stopDetail &&
+        stopDetail.phase === "expression" &&
+        "expected" in stopDetail &&
+        stopDetail.expected === "string" &&
+        "attempts" in stopDetail &&
+        Array.isArray(stopDetail.attempts) &&
+        stopDetail.attempts.length > 0,
+      `expected structured stopDetail in JSON, got ${JSON.stringify(stopDetail)}`,
+    );
+    const firstAttempt: unknown = stopDetail.attempts[0];
+    assert.ok(
+      typeof firstAttempt === "object" &&
+        firstAttempt !== null &&
+        "rule" in firstAttempt &&
+        firstAttempt.rule === "elemStr" &&
+        "subtypes" in firstAttempt &&
+        Array.isArray(firstAttempt.subtypes) &&
+        firstAttempt.subtypes.length === 1,
+      `expected elemStr attempt in JSON, got ${JSON.stringify(firstAttempt)}`,
+    );
+    const firstSub: unknown = firstAttempt.subtypes[0];
+    assert.ok(
+      typeof firstSub === "object" &&
+        firstSub !== null &&
+        "ok" in firstSub &&
+        firstSub.ok === false &&
+        "witness" in firstSub &&
+        firstSub.witness === "undefined",
+      `expected undefined witness in JSON, got ${JSON.stringify(firstSub)}`,
+    );
+    const walkNodes: unknown = "nodes" in firstWalk ? firstWalk.nodes : [];
+    assert.ok(Array.isArray(walkNodes));
+    const node0 = walkNodes.find(
+      (n: unknown): n is Record<string, unknown> =>
+        typeof n === "object" && n !== null && "id" in n && n.id === 0,
+    );
+    assert.ok(
+      node0 !== undefined && Array.isArray(node0["factsEntry"]) && node0["factsEntry"].length === 5,
+      `expected 5 entry facts at stopped node 0, got ${JSON.stringify(node0)}`,
+    );
+    const walkEdges: unknown = "edges" in firstWalk ? firstWalk.edges : [];
+    assert.ok(
+      Array.isArray(walkEdges) &&
+        walkEdges.some(
+          (e: unknown) =>
+            typeof e === "object" &&
+            e !== null &&
+            "factsAdded" in e &&
+            Array.isArray(e.factsAdded) &&
+            e.factsAdded.length > 0 &&
+            "factsDropped" in e &&
+            Array.isArray(e.factsDropped) &&
+            e.factsDropped.length > 0,
+        ),
+      "expected edge projection factsAdded/factsDropped in JSON",
+    );
+
+    // 14. Refused `@ensures` postcondition and refused bounds-checked array write:
+    //     postcondition premises show `result` with ✓/✗, and `boundedWrite` decomposes
+    //     each missing arithmetic bound premise cleanly without raw `Verification.Tm.`.
+    const premFile = join(badProj, "premise-refusals.ts");
+    writeFileSync(
+      premFile,
+      [
+        "/** @ensures safeInteger(result) && result >= 10 */",
+        "export function badPost(x: string): number {",
+        "  return x.length;",
+        "}",
+        "",
+        "export function oobWrite(xs: number[], i: number): void {",
+        "  if (i >= 0) {",
+        "    xs[i] = 1;",
+        "  }",
+        "}",
+        "",
+      ].join("\n"),
+    );
+    const premOut = runCliProc([premFile, "--project", badProj, "-dcalculus", "-dfacts"], 1, env);
+    assert.match(premOut.stdout, /✗ STOPPED AT n0: refused: return at node 0: the postcondition/);
+    assert.match(premOut.stdout, /premise \[postcondition\]: int\(result\) ✓/);
+    assert.match(premOut.stdout, /premise \[postcondition\]: -result ≤ -10 ✗/);
+    assert.match(premOut.stdout, /✗ STOPPED AT n\d+: refused: expression at node \d+: %xs\.\[\] := /);
+    assert.match(premOut.stdout, /tried boundedWrite ⇒ number  \(bounds premise missing\)/);
+    assert.match(premOut.stdout, /subtype: 1 <: number ✓/);
+    assert.match(premOut.stdout, /premise \[bounds\]: int\(%i\) ✗/);
+    assert.match(premOut.stdout, /premise \[bounds\]: %i ≤ len\(%xs\) ✗/);
+    assert.doesNotMatch(premOut.stdout, /Verification\.Tm\./);
+
+    process.stdout.write("cli-inspection: --lang, --help, --explain, --fn, -dlowering/-dcalculus/-dfacts/-deffects/-dwork/-dcontracts/-dall, --raw-slots, --json, refused-unit STOPPED trace, and edge fact projection all passed\n");
   } finally {
     rmSync(workDir, { recursive: true, force: true });
   }
