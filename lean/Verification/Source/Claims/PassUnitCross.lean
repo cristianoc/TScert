@@ -239,7 +239,8 @@ def SccSlots {f : FilePlans} {selection : Option (List String)} {S : List String
     (Chosen : (e : Entry) → EntryRealized e → Prop) {N : Nat} (W₀ : WorldT N) : Prop :=
   ∀ u ∈ m.D, ∀ (k : Nat) v A e, (m.code u).slots[k]? = some (Slot.outside v) → (m.code u).captures[k]? = some A →
     kinds u k = .established e → ∀ src : EntryRealized e, Chosen e src →
-      HoldsModuleValue src v ∧ EdgeRowCheck src f A ∧ Above src.base W₀
+      HoldsModuleValue src v ∧ EdgeRowCheck src f A ∧
+        (graphOf src.fm).ProtoSound ∧ (graphOf f).ProtoSound ∧ Above src.base W₀
 
 /-- Row-table-checked SCC slots satisfy `ChosenSlots` (proved). -/
 theorem chosenSlots_of_sccSlots {f : FilePlans} {selection : Option (List String)} {S : List String}
@@ -247,8 +248,8 @@ theorem chosenSlots_of_sccSlots {f : FilePlans} {selection : Option (List String
     {Chosen : (e : Entry) → EntryRealized e → Prop} {N : Nat} {W₀ : WorldT N}
     (h : SccSlots m kinds Chosen W₀) : ChosenSlots m kinds Chosen W₀ := by
   intro u hu k v A e hs hA hk src hsrc
-  obtain ⟨hv, hrow, hbase⟩ := h u hu k v A e hs hA hk src hsrc
-  exact ⟨hv, hrow.signatureAgrees, hbase⟩
+  obtain ⟨hv, hrow, hsrcP, hfP, hbase⟩ := h u hu k v A e hs hA hk src hsrc
+  exact ⟨hv, hrow.signatureAgrees hsrcP hfP, hbase⟩
 
 /-- **The per-SCC DAG theorem** (proved, instantiating `crossModule_safe` at
 `M := UnitScc`): over any topological order `order : List UnitScc` of the

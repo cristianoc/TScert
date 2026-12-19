@@ -464,6 +464,10 @@ export type TypeDefinition = {
    * closed instances, or a library type read at its meaning, stated for its
    * parameters. */
   expression: TypeTerm | null;
+  /** On `ArrayProto`, the full list of standard prototype keys excluded from
+   * array own keys, kept fixed even when `expression.fields` carries only the
+   * demanded methods. */
+  excludedKeys?: PropertyKey[];
 };
 /** A type application written in source syntax, `D<σ⃗>`, which obliges
  * each argument, completed with the defaults, to meet its parameter's bound

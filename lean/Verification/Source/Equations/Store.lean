@@ -240,6 +240,7 @@ def rowLabels (r : GraphRow Tree) : List Tree :=
       rests.flatMap fun a => a.operands.flatten
   | .param l _ _ => [l]
   | .meet p cs ps => p :: ps ++ cs.flatMap fun c => c.operands.flatten
+  | .proto cs => cs.flatMap fun c => c.operands.flatten
 
 /-- The projection of `mentioned`: positions for them and for the labels
 their rows name, `depth` row references deep; past that, a label is an
@@ -307,6 +308,7 @@ instance : FromJson State where
       let body : GraphRow Tree (List Tree) ← fromJson? (← h.getObjVal? "body")
       let kind : HeadKind := match body with
         | .clauses _ => if kinds.isEmpty then .primitive else .literal
+        | .proto _ => .proto
         | _ => .scheme
       return ({ name := ← h.getObjValAs? String "name", kind, kinds := kinds.toList,
                 binders := binders.toList, body := some body } : Draft)
@@ -327,7 +329,7 @@ instance : FromJson State where
       | [[.app p args]] =>
         if !args.toList.isEmpty then throw "an array's prototype is a nullary head's application"
         let cs := match heads[p]?.bind (·.body) with
-          | some (.clauses cs) => cs
+          | some (.clauses cs) | some (.proto cs) => cs
           | _ => []
         pure (true, some p, arrayExcludedKeysOf cs)
       | _ => throw "every array views one prototype, a nullary head's application"
@@ -780,7 +782,7 @@ private def protoOperands : Clause (List Tree) → List (List Tree)
 
 private def headClauses (s : State) (g : Nat) : List (Clause (List Tree)) :=
   match (s.heads[g]?).bind (·.body) with
-  | some (.clauses cs) => cs
+  | some (.clauses cs) | some (.proto cs) => cs
   | _ => []
 
 /-- The heads a prototype operand applies, through its meets; none where a
@@ -815,6 +817,7 @@ def tagPrototypes (s : State) : Except String Unit := do
       -- `clauseKeys` reads, never a callable object or another shape.
       let record := match (s.heads[g]?).bind (·.body) with
         | some (.clauses cs@(_ :: _)) => cs.all fun c => match c with | .refs .. | .dict .. => true | _ => false
+        | some (.proto cs) => cs.all fun c => match c with | .refs .. | .dict .. => true | _ => false
         | _ => false
       if !record then
         throw s!"{(s.heads[h]?).map (·.name) |>.getD "a head"}: a prototype is stated as no record"

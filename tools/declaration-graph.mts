@@ -944,6 +944,8 @@ interface GraphWork {
   pendingComputedAnswers: { span: Span; result: Answered<TypeTerm> }[];
   blockStarts: { node: TypeDeclaration; span: Span }[];
   probe: ((request: ProbeRequest) => TypeTerm) | null;
+  arrayDemand: KeyDemand;
+  arraysAt: Span | null;
 }
 
 interface GraphState {
@@ -1041,6 +1043,8 @@ function createGraphWork(): GraphWork {
     pendingComputedAnswers: [],
     blockStarts: [],
     probe: null,
+    arrayDemand: emptyKeyDemand(),
+    arraysAt: null,
   };
 }
 
@@ -3896,9 +3900,69 @@ function collectImportsAndRoots(g: GraphState): void {
   }
 }
 
+const PRIMITIVE_ONLY_FLAGS = TypeFlags.StringLike | TypeFlags.NumberLike | TypeFlags.BooleanLike |
+  TypeFlags.BigIntLike | TypeFlags.ESSymbolLike | TypeFlags.Void | TypeFlags.Undefined | TypeFlags.Null | TypeFlags.Never;
+
+/** Whether `type` may hold an array or tuple at runtime (excluding purely primitive/nullish types). */
+function mayBeArray(type: Type): boolean {
+  if (isUnionType(type)) return type.getTypes().some(mayBeArray);
+  if (isIntersectionType(type)) return type.getTypes().every(mayBeArray);
+  return (type.flags & PRIMITIVE_ONLY_FLAGS) === 0;
+}
+
+/** Collect array prototype keys demanded syntactically by `for...of` loops and
+ * object destructuring patterns in `client`. */
+function collectClientArrayDemand(client: SourceFile, demand: KeyDemand): void {
+  const visit = (node: Node): void => {
+    if (ts.isForOfStatement(node)) demand.keys.add("[Symbol.iterator]");
+    else if (ts.isObjectBindingPattern(node)) {
+      for (const el of node.elements) {
+        if (el.propertyName) {
+          if (ts.isIdentifier(el.propertyName) || ts.isStringLiteral(el.propertyName) ||
+              ts.isNumericLiteral(el.propertyName)) {
+            demand.keys.add(el.propertyName.text);
+          } else if (ts.isComputedPropertyName(el.propertyName)) {
+            const sym = symbolPropertyName(el.propertyName.expression);
+            if (sym !== null) demand.keys.add(sym);
+            else demand.open = true;
+          }
+        } else if (el.name && ts.isIdentifier(el.name)) {
+          demand.keys.add(el.name.text);
+        }
+      }
+    }
+    node.forEachChild(visit);
+  };
+  visit(client);
+}
+
+/** Collect property and well-known symbol keys named on object types across the
+ * collected declarations so structural subtyping against `Array.prototype`
+ * (e.g. `Iterable<T>`) demands the corresponding prototype members. */
+function collectTermArrayDemand(terms: readonly (TypeTerm | null | undefined)[],
+    symbols: readonly DeclarationIdentity[], demand: KeyDemand): void {
+  const visit = (term: TypeTerm | null | undefined): void => {
+    if (!term) return;
+    visitType(term, t => {
+      if (t.k !== "object") return;
+      for (const f of t.fields) {
+        if (typeof f.name === "string") {
+          demand.keys.add(f.name);
+        } else {
+          const id = symbols[f.name.symbol];
+          if (id && id.module.startsWith("typescript/lib/")) {
+            demand.keys.add(`[Symbol.${id.name}]`);
+          }
+        }
+      }
+    });
+  };
+  for (const term of terms) visit(term);
+}
+
 function collectPrototypes(g: GraphState): void {
   const { checker, client, libraryFile } = g;
-  const { policy, rootsRequested, operationsRequested } = g.services;
+  const { rootsRequested, operationsRequested } = g.services;
   const ov = graphSpecLibrary(g);
   const primitiveDemands = new Map<PrimitiveKind, { at: Span; demand: KeyDemand }>();
   const addPrimitiveDemand = (kind: PrimitiveKind, at: Span, incoming: KeyDemand): void => {
@@ -3921,6 +3985,8 @@ function collectPrototypes(g: GraphState): void {
       mergeKeyDemand(functionDemand.demand, incoming);
     }
   };
+  const arrayDemand = g.work.arrayDemand;
+  collectClientArrayDemand(client, arrayDemand);
   for (const span of operationsRequested.memberReceivers ?? []) {
     const receiver = expressionAt(client, span);
     if (!receiver) throw declarationError(span, "TypeScript member receiver missing");
@@ -3930,6 +3996,7 @@ function collectPrototypes(g: GraphState): void {
     const demand = member ? memberKeyDemand(checker, member) : emptyKeyDemand(true);
     if (demand === null) continue;
     for (const kind of kinds) addPrimitiveDemand(kind, span, demand);
+    if (!type || mayBeArray(type)) mergeKeyDemand(arrayDemand, demand);
     if (type && functionLike(checker, type)) {
       if (member && writtenMember(member) && demandedSpecEntries(functionSpec, demand).length > 0)
         refuseGraphAt([member.getStart(client), member.end], Error(
@@ -3943,14 +4010,7 @@ function collectPrototypes(g: GraphState): void {
     const { refusal } = mergeRefusal(checker, libraryFile, parts, ov.reviewed);
     if (refusal) throw declarationError(rootsRequested.root ?? [0, 0], mergeMessage(name, refusal));
   }
-  const arraysAt = rootsRequested.arrays;
-  if (arraysAt) {
-    try {
-      g.outputs.arrayProto = arrayPrototype(checker, client, ov, policy.arraySpec ?? arraySpec);
-    } catch (error) {
-      throw declarationError(arraysAt, messageOf(error), error);
-    }
-  }
+  g.work.arraysAt = rootsRequested.arrays ?? null;
   for (const [kind, { at, demand }] of primitiveDemands) {
     const entries = demandedSpecEntries(primitiveSpec[kind], demand);
     if (entries.length === 0) continue;
@@ -6025,8 +6085,19 @@ function closeAndFinalizeGraph(g: GraphState, initialApplications: WrittenApplic
   const collected = closeDeclarations(starts, valueStarts, g.work.instances, collectionContext, {
     values, applications, selections, specDefinitions, primitiveProtos, regexpDefinitions, collectionDefinitions,
     arrayProto: g.outputs.arrayProto,
-    arrayAt: () => values[0]?.binding.span ?? roots[0]?.root.binding.span ?? [0, 0],
-    arrayPrototype: () => arrayPrototype(checker, client, ov, policy.arraySpec ?? arraySpec),
+    needsArrayProto: g.work.arraysAt !== null,
+    arrayAt: () => g.work.arraysAt ?? values[0]?.binding.span ?? roots[0]?.root.binding.span ?? [0, 0],
+    arrayPrototype: allDefs => {
+      if (policy.arraySpec) return arrayPrototype(checker, client, ov, policy.arraySpec, policy.arraySpec);
+      const demand = emptyKeyDemand();
+      mergeKeyDemand(demand, g.work.arrayDemand);
+      collectTermArrayDemand([
+        ...allDefs.flatMap(d => [d.expression, ...d.bases]),
+        ...values.map(v => v.type),
+        ...applications.flatMap(a => [...a.args, ...a.bounds]),
+      ], symbols, demand);
+      return arrayPrototype(checker, client, ov, demandedSpecEntries(arraySpec, demand), arraySpec);
+    },
   });
   const { definitions } = collected;
   g.outputs.arrayProto = collected.arrayProto;

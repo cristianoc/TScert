@@ -253,6 +253,8 @@ type Prototype = {
   entries: readonly SpecEntry[];
   /** Standard library interfaces to validate with `mergeRefusal` even when `entries` is empty. */
   validateInterfaces?: readonly string[];
+  /** Full library spec whose present members form `excludedKeys` even when `entries` is a subset. */
+  excludedFrom?: readonly SpecEntry[];
   /** The effect a member's signatures state where its entry states none:
    * the empty footprint where every listed member, at each signature the
    * library spec reads, runs no client code and writes no location the call did
@@ -321,17 +323,20 @@ function mentionsDeclaration(term: TypeTerm, target: DeclarationIdentity): boole
  * over the array's element binder `T` and the member's own binders, whose one
  * signature takes the array as its receiver. `at` locates a refusal. */
 export function arrayPrototype(checker: Checker, at: Node, library: SpecLibrary,
-    entries: readonly SpecEntry[] = arraySpec): TypeDefinition[] {
+    entries: readonly SpecEntry[] = arraySpec, fullSpec: readonly SpecEntry[] = arraySpec): TypeDefinition[] {
   const element: TypeTerm = { k: "binder", name: "T", span: [0, 0] };
   const result = prototype(checker, at, library, { identity: arrayProtoIdentity, binders: ["T"], entries,
+    validateInterfaces: ["Array", "ReadonlyArray"],
+    excludedFrom: fullSpec,
     effect: ordinaryEffect,
     receiver: from => ({ k: "array", presence: "readable", readonly: from === "ReadonlyArray", element, span: [0, 0] }) });
   if (result.expression?.k !== "object") throw Error("a prototype contract must be an object");
   let hasToPrimitiveHook = false;
   for (const hookSpec of arrayPrototypeHooks) {
-    if (hookSpec.requiredBy !== undefined && !entries.some(e => hookSpec.requiredBy?.includes(e.name))) continue;
     const hook = library.wellKnownSymbol(hookSpec.symbol);
     if (hook !== null) {
+      result.excludedKeys?.push({ symbol: hook });
+      if (hookSpec.requiredBy !== undefined && !entries.some(e => hookSpec.requiredBy?.includes(e.name))) continue;
       if (hookSpec.symbol === "toPrimitive") hasToPrimitiveHook = true;
       result.expression.fields.push({
         name: { symbol: hook },
@@ -651,6 +656,33 @@ function prototype(checker: Checker, at: Node, library: SpecLibrary, proto: Prot
   };
 
   for (const name of proto.validateInterfaces ?? []) libraryOf(name);
+  let excludedKeys: PropertyKey[] | undefined;
+  if (proto.excludedFrom) {
+    excludedKeys = [];
+    for (const entry of proto.excludedFrom) {
+      let present = false;
+      for (const part of libraryOf(entry.from)) {
+        if (!library.libraryFile(part.getSourceFile())) continue;
+        for (const m of part.members) {
+          if (!ts.isMethodSignatureDeclaration(m)) continue;
+          const mName = ts.isIdentifier(m.name) ? m.name.text : m.name.getText(part.getSourceFile());
+          if (mName === entry.name) {
+            present = true;
+            break;
+          }
+        }
+        if (present) break;
+      }
+      if (!present && !admitted.get(entry.from)?.has(entry.name)) continue;
+      const symMatch = /^\[Symbol\.(\w+)\]$/.exec(entry.name);
+      if (symMatch?.[1]) {
+        const id = library.wellKnownSymbol(symMatch[1]);
+        if (id !== null) excludedKeys.push({ symbol: id });
+      } else {
+        excludedKeys.push(entry.name);
+      }
+    }
+  }
   // Each entry's trust fields are checked as the library spec is loaded, at the
   // effects its signatures state (`checkTrust`).
   for (const entry of proto.entries)
@@ -689,8 +721,10 @@ function prototype(checker: Checker, at: Node, library: SpecLibrary, proto: Prot
       throw Error(`${entry.from}.${entry.name} is not declared as reviewed: ${entry.signature}`);
     fields.push(...field(entry, only.member, only.source));
   }
-  return { declaration: proto.identity, parameters: [], bases: [],
+  const definition: TypeDefinition = { declaration: proto.identity, parameters: [], bases: [],
     expression: { k: "object", fields, stringIndex: null, calls: [], span: [0, 0] } };
+  if (excludedKeys !== undefined) definition.excludedKeys = excludedKeys;
+  return definition;
 
   /** The prototype's field of `entry`, read from its declaration `member`. */
   function field(entry: SpecEntry, member: ts.MethodSignatureDeclaration, source: ts.SourceFile):

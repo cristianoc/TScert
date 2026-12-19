@@ -160,6 +160,10 @@ assignment algebra, rather than a separate implementation. -/
 abbrev ValueFam (A : Fam) : Prop := ParameterValid .value A
 abbrev ValueFamily := ParameterFamily .value
 
+/-- Every closed value as a `ValueFamily` (the default `NormalGraph.protoFam`). -/
+def ValueFamily.top : ValueFamily :=
+  ⟨topT, ⟨⟨fun _ _ _ h => h, fun _ _ _ _ _ h => h⟩, fun _ _ _ h => h⟩⟩
+
 abbrev MixedFamily := ParameterFamily .mixed
 abbrev MixedAssignment (ι : Type) := ParameterAssignment .mixed ι
 
@@ -454,6 +458,12 @@ structure NormalGraph (ι : Type) where
   /-- A meet row's further value parameter rows: its value is what the
   assignment gives each of them as well (`U ⊓ T` for `U extends T`, `T & U`). -/
   meetParams : ι → List ι := fun _ => []
+  /-- A built-in prototype row's demanded clauses (interpreted conjunctively
+  together with `protoFam`; `some []` is the opaque built-in handle). -/
+  protos : ι → Option (List (Clause (List ι))) := fun _ => none
+  /-- The host's built-in `Array.prototype` family (`Π`). Semantic only;
+  no check reads it. -/
+  protoFam : ValueFamily := ValueFamily.top
   /-- What the parameter rows mean. Semantic only. -/
   env : MixedAssignment ι := ParameterAssignment.empty .mixed
   /-- The reviewed substitution universe is fixed across the graph's tower. -/
@@ -503,18 +513,34 @@ theorem NormalGraph.listParam_iff {G : NormalGraph ι} {i : ι} :
     G.listParam i = true ↔ G.parameterKinds i = some .arguments ∨ G.parameterKinds i = some .packed := by
   simp [NormalGraph.listParam]
 
-/-- A clause row: neither a parameter, a scheme nor a meet. -/
+/-- A clause row: neither a parameter, a scheme, a meet nor a built-in prototype. -/
 def NormalGraph.plain (G : NormalGraph ι) (i : ι) : Bool :=
-  !G.params i && (G.schemes i).isNone && (G.meets i).isNone
+  !G.params i && (G.schemes i).isNone && (G.meets i).isNone && (G.protos i).isNone
 
 theorem NormalGraph.listParam_of_plain {G : NormalGraph ι} {i : ι} (h : G.plain i = true) :
     G.listParam i = false := by
   cases hk : G.parameterKinds i <;> simp_all [NormalGraph.plain, NormalGraph.params, NormalGraph.listParam]
 
-/-- A clause row's three conditions. -/
+/-- A clause row's four conditions. -/
 theorem NormalGraph.plain_iff {G : NormalGraph ι} {i : ι} :
-    G.plain i = true ↔ G.params i = false ∧ G.schemes i = none ∧ G.meets i = none := by
+    G.plain i = true ↔ G.params i = false ∧ G.schemes i = none ∧ G.meets i = none ∧ G.protos i = none := by
   simp [NormalGraph.plain, and_assoc]
+
+/-- A row whose active semantics is a built-in prototype row: not a parameter,
+scheme or meet, and carrying `protos`. -/
+def NormalGraph.protoActive (G : NormalGraph ι) (i : ι) : Bool :=
+  !G.params i && (G.schemes i).isNone && (G.meets i).isNone && (G.protos i).isSome
+
+/-- The clauses a row guarantees of its members: a clause row's clauses, or a
+built-in prototype row's demanded clauses. -/
+def NormalGraph.protoClauses (G : NormalGraph ι) (i : ι) : List (Clause (List ι)) :=
+  if G.plain i then G.rows i else match G.protos i with
+    | some cs => cs
+    | none => []
+
+/-- Replace the semantic built-in prototype family without changing any checked row. -/
+def NormalGraph.withProtoFam (P : ValueFamily) (G : NormalGraph ι) : NormalGraph ι :=
+  { G with protoFam := P }
 
 /-- A label's clauses. A parameter, scheme or meet row has none: whatever
 `rows` holds there is never read. -/
@@ -532,7 +558,7 @@ members (`tyIn`) nor recursive operand well-formedness. -/
 def NormalGraph.hasKind (G : NormalGraph ι) (kind : ParameterKind) (S : List ι) : Bool :=
   S.all fun i => match G.parameterKinds i with
     | some k => k == kind
-    | none => if (G.schemes i).isSome || (G.meets i).isSome then kind.valued else
+    | none => if (G.schemes i).isSome || (G.meets i).isSome || (G.protos i).isSome then kind.valued else
       (G.rows i).all fun c => match c with
         | .pack .. => kind == .arguments
         | _ => kind.valued
@@ -1266,8 +1292,14 @@ noncomputable def partSemWithArgs (G : NormalGraph ι) (I : ParameterInterpretat
   if G.params q then I.value q (η.1 q) else
   match G.schemes q with
   | some s => schemeSemWithArgs I (builtinExc G (setSem fun l => X (I.builtinsAt, l))) (fun η' S => setSem (fun l => X (η', l)) S) η s
-  | none => setSem (rowSem G (setSem fun l => X (I.builtinsAt, l)) (setSem fun l => X (η, l))
-      (I.arguments η (setSem fun l => X (η, l)))) (G q)
+  | none =>
+    match G.protos q with
+    | some cs => fun n W v => G.protoFam.1 n W v ∧
+        builtinExc G (setSem fun l => X (I.builtinsAt, l)) n W v ∧
+        ∀ c ∈ cs, rowSem G (setSem fun l => X (I.builtinsAt, l)) (setSem fun l => X (I.builtinsAt, l))
+          (I.arguments I.builtinsAt (setSem fun l => X (I.builtinsAt, l))) c n W v
+    | none => setSem (rowSem G (setSem fun l => X (I.builtinsAt, l)) (setSem fun l => X (η, l))
+        (I.arguments η (setSem fun l => X (η, l)))) (G q)
 
 /-- One step of the assignment-indexed denotation. -/
 noncomputable def qLayerWithArgs (G : NormalGraph ι) (I : ParameterInterpretation ι k) (X : ParameterAssignment k ι × ι → Fam) :
@@ -1283,8 +1315,14 @@ noncomputable def qLayerWithArgs (G : NormalGraph ι) (I : ParameterInterpretati
           ∀ q ∈ G.meetParams ηi.2, partSemWithArgs G I X ηi.1 q n W v) ∧
         setSem (rowSem G (setSem fun l => X (I.builtinsAt, l)) (setSem fun l => X (ηi.1, l))
           (I.arguments ηi.1 (setSem fun l => X (ηi.1, l)))) cs n W v
-    | none => setSem (rowSem G (setSem fun l => X (I.builtinsAt, l)) (setSem fun l => X (ηi.1, l))
-        (I.arguments ηi.1 (setSem fun l => X (ηi.1, l)))) (G ηi.2)
+    | none =>
+      match G.protos ηi.2 with
+      | some cs => fun n W v => G.protoFam.1 n W v ∧
+          builtinExc G (setSem fun l => X (I.builtinsAt, l)) n W v ∧
+          ∀ c ∈ cs, rowSem G (setSem fun l => X (I.builtinsAt, l)) (setSem fun l => X (I.builtinsAt, l))
+            (I.arguments I.builtinsAt (setSem fun l => X (I.builtinsAt, l))) c n W v
+      | none => setSem (rowSem G (setSem fun l => X (I.builtinsAt, l)) (setSem fun l => X (ηi.1, l))
+          (I.arguments ηi.1 (setSem fun l => X (ηi.1, l)))) (G ηi.2)
 
 /-- A parameter part is its assigned family, as in a meet row of parameters. -/
 @[simp] theorem partSemWithArgs_param {G : NormalGraph ι} {I : ParameterInterpretation ι k}
@@ -1323,9 +1361,16 @@ theorem partSem_congrWithArgs (G : NormalGraph ι) (I : ParameterInterpretation 
     | none =>
       have hS := fun S => setSem_congr n (fun l => h (η, l)) S
       have hE := fun S => setSem_congr n (fun l => h (I.builtinsAt, l)) S
-      constructor <;> rintro ⟨c, hc, hv⟩ <;> refine ⟨c, hc, ?_⟩
-      · exact (rowSem_congr G _ _ _ _ _ _ n hE hS (I.arguments_nonexp η η _ _ n (fun _ _ _ _ _ => Iff.rfl) hS) c W v).mp hv
-      · exact (rowSem_congr G _ _ _ _ _ _ n hE hS (I.arguments_nonexp η η _ _ n (fun _ _ _ _ _ => Iff.rfl) hS) c W v).mpr hv
+      cases hpr : G.protos i with
+      | some cs =>
+        refine and_congr Iff.rfl (and_congr (and_congr Iff.rfl (builtinInvariant_congr G _ _ n hE .source W v))
+          (forall_congr' fun c => imp_congr_right fun _ => ?_))
+        exact rowSem_congr G _ _ _ _ _ _ n hE hE
+          (I.arguments_nonexp I.builtinsAt I.builtinsAt _ _ n (fun _ _ _ _ _ => Iff.rfl) hE) c W v
+      | none =>
+        constructor <;> rintro ⟨c, hc, hv⟩ <;> refine ⟨c, hc, ?_⟩
+        · exact (rowSem_congr G _ _ _ _ _ _ n hE hS (I.arguments_nonexp η η _ _ n (fun _ _ _ _ _ => Iff.rfl) hS) c W v).mp hv
+        · exact (rowSem_congr G _ _ _ _ _ _ n hE hS (I.arguments_nonexp η η _ _ n (fun _ _ _ _ _ => Iff.rfl) hS) c W v).mpr hv
     | some s =>
       refine and_congr Iff.rfl (forall_congr' fun q => forall_congr' fun hq => forall_congr' fun As => forall_congr' fun _ => forall_congr' fun _ => ?_)
       refine imp_congr ?_ ?_
@@ -1424,7 +1469,13 @@ theorem partSem_invWithArgs (G : NormalGraph ι) (I : ParameterInterpretation ι
     · simpa [hp] using I.value_adm i (η.1 i) (η.2 i).1
     · simp only [hp]
       cases hq : G.schemes i with
-      | none => exact setSem_adm (fun c => rowSem_adm G _ _ _ c) (G i)
+      | none =>
+        cases hpr : G.protos i with
+        | some cs =>
+          refine interT_adm _ _ G.protoFam.2.1 (interT_adm _ _ (builtinExc_adm G _)
+            ⟨fun n W v h c hc => (rowSem_adm G _ _ _ c).down n W v (h c hc),
+             fun n W U hx v h c hc => (rowSem_adm G _ _ _ c).mono n W U hx v (h c hc)⟩)
+        | none => exact setSem_adm (fun c => rowSem_adm G _ _ _ c) (G i)
       | some s =>
         exact boundedSem_adm _ η s _ (I.bound_adm η _ (hD η))
           (fun As => instanceTWithArgs_adm _ η s As I.arguments)
@@ -1437,20 +1488,23 @@ theorem partSem_invWithArgs (G : NormalGraph ι) (I : ParameterInterpretation ι
     · simp only [hp]
       cases hq : G.schemes i with
       | none =>
-        have cl : ∀ cs : List (Clause (List ι)),
-            setSem (rowSem G (setSem fun l => X (I.builtinsAt, l)) (setSem fun l => X (η, l)) (I.arguments η (setSem fun l => X (η, l)))) cs k W v ↔
-              setSem (rowSem G (setSem fun l => X (I.builtinsAt, l)) (setSem fun l => X (η', l)) (I.arguments η' (setSem fun l => X (η', l)))) cs k W v := by
-          intro cs
-          constructor
-          · rintro ⟨c, hc, hv⟩
-            exact ⟨c, hc, (rowSem_congr G _ _ _ _ _ _ k (fun _ _ _ _ _ => Iff.rfl)
-              (fun a => Agree.mono (sets η η' m h a) (by omega))
-              (I.arguments_nonexp η η' _ _ k (fun p => Agree.mono (h p) (by omega)) (fun a => Agree.mono (sets η η' m h a) (by omega))) c W v).mp hv⟩
-          · rintro ⟨c, hc, hv⟩
-            exact ⟨c, hc, (rowSem_congr G _ _ _ _ _ _ k (fun _ _ _ _ _ => Iff.rfl)
-              (fun a => Agree.mono (sets η η' m h a) (by omega))
-              (I.arguments_nonexp η η' _ _ k (fun p => Agree.mono (h p) (by omega)) (fun a => Agree.mono (sets η η' m h a) (by omega))) c W v).mpr hv⟩
-        exact cl _
+        cases hpr : G.protos i with
+        | some cs => exact Iff.rfl
+        | none =>
+          have cl : ∀ cs : List (Clause (List ι)),
+              setSem (rowSem G (setSem fun l => X (I.builtinsAt, l)) (setSem fun l => X (η, l)) (I.arguments η (setSem fun l => X (η, l)))) cs k W v ↔
+                setSem (rowSem G (setSem fun l => X (I.builtinsAt, l)) (setSem fun l => X (η', l)) (I.arguments η' (setSem fun l => X (η', l)))) cs k W v := by
+            intro cs
+            constructor
+            · rintro ⟨c, hc, hv⟩
+              exact ⟨c, hc, (rowSem_congr G _ _ _ _ _ _ k (fun _ _ _ _ _ => Iff.rfl)
+                (fun a => Agree.mono (sets η η' m h a) (by omega))
+                (I.arguments_nonexp η η' _ _ k (fun p => Agree.mono (h p) (by omega)) (fun a => Agree.mono (sets η η' m h a) (by omega))) c W v).mp hv⟩
+            · rintro ⟨c, hc, hv⟩
+              exact ⟨c, hc, (rowSem_congr G _ _ _ _ _ _ k (fun _ _ _ _ _ => Iff.rfl)
+                (fun a => Agree.mono (sets η η' m h a) (by omega))
+                (I.arguments_nonexp η η' _ _ k (fun p => Agree.mono (h p) (by omega)) (fun a => Agree.mono (sets η η' m h a) (by omega))) c W v).mpr hv⟩
+          exact cl _
       | some s =>
         refine and_congr Iff.rfl (forall_congr' fun q => forall_congr' fun hq => forall_congr' fun As => forall_congr' fun _ => forall_congr' fun _ => ?_)
         have hre := reassign η η' s.binders As m h
@@ -1542,8 +1596,12 @@ theorem mixedDenote_value (G : NormalGraph ι) (η : MixedAssignment ι) (i : ι
       cases hm : G.meets i with
       | none =>
         simp only [hm] at h
-        obtain ⟨c, _, hc⟩ := h
-        exact semWithArgs_value hc.1
+        cases hpr : G.protos i with
+        | some cs => simp only [hpr] at h; exact G.protoFam.2.2 n W v h.1
+        | none =>
+          simp only [hpr] at h
+          obtain ⟨c, _, hc⟩ := h
+          exact semWithArgs_value hc.1
       | some pc =>
         simp only [hm] at h
         obtain ⟨c, _, hc⟩ := h.2
@@ -1628,11 +1686,14 @@ theorem mixedMeaning_noValues (G : NormalGraph ι) (η : MixedAssignment ι) (S 
       cases hm : G.meets i with
       | some pc => simp [hp, hq, hm] at hk
       | none =>
-      simp only [NormalGraph.params, hp, Option.isSome_none, Bool.false_eq_true, ite_false, hq, hm] at hv
+      cases hpr : G.protos i with
+      | some cs => simp [hp, hq, hm, hpr] at hk
+      | none =>
+      simp only [NormalGraph.params, hp, Option.isSome_none, Bool.false_eq_true, ite_false, hq, hm, hpr] at hv
       obtain ⟨c, hc, hcv⟩ := hv
-      have hplain : G.plain i = true := by simp [NormalGraph.plain, NormalGraph.params, hp, hq, hm]
+      have hplain : G.plain i = true := by simp [NormalGraph.plain, NormalGraph.params, hp, hq, hm, hpr]
       have hr : c ∈ G.rows i := by simpa [NormalGraph.clauses, hplain] using hc
-      simp [hp, hq, hm] at hk
+      simp [hp, hq, hm, hpr] at hk
       have ht := hk c hr
       cases c <;> simp_all [rowSem, semWithArgsWith]
 
@@ -1654,7 +1715,7 @@ theorem mixedMeaning_noArguments_of (G : NormalGraph ι) (η : MixedAssignment �
     have hn : G.parameterKinds i = none := by
       simpa [NormalGraph.params] using hparts.1
     have hr : c ∈ G.rows i := by simpa [NormalGraph.clauses, hplain] using hc
-    simp only [hn, hparts.2.1, hparts.2.2, Option.isSome_none, Bool.or_false, Bool.false_eq_true,
+    simp only [hn, hparts.2.1, hparts.2.2.1, hparts.2.2.2, Option.isSome_none, Bool.or_false, Bool.false_eq_true,
       ite_false, List.all_eq_true] at hk
     have ht := hk c hr
     cases c <;> try simp_all [clauseArguments]
@@ -1708,11 +1769,14 @@ theorem mixedMeaning_selected (G : NormalGraph ι) (η : MixedAssignment ι) (S 
           cases hm : G.meets i with
           | some pc => simp [hp, hq, hm] at hk
           | none =>
-          simp only [NormalGraph.params, hp, Option.isSome_none, Bool.false_eq_true, ite_false, hq, hm] at hv
+          cases hpr : G.protos i with
+          | some cs => simp [hp, hq, hm, hpr] at hk
+          | none =>
+          simp only [NormalGraph.params, hp, Option.isSome_none, Bool.false_eq_true, ite_false, hq, hm, hpr] at hv
           obtain ⟨c, hc, _⟩ := hv
-          have hplain : G.plain i = true := by simp [NormalGraph.plain, NormalGraph.params, hp, hq, hm]
+          have hplain : G.plain i = true := by simp [NormalGraph.plain, NormalGraph.params, hp, hq, hm, hpr]
           have hr : c ∈ G.rows i := by simpa [NormalGraph.clauses, hplain] using hc
-          simp only [hp, hq, hm, Option.isSome_none, Bool.or_false, Bool.false_eq_true, ite_false,
+          simp only [hp, hq, hm, hpr, Option.isSome_none, Bool.or_false, Bool.false_eq_true, ite_false,
             List.all_eq_true] at hk
           have := hk c hr
           cases c <;> simp at this
@@ -1738,8 +1802,51 @@ theorem unfold_plain {G : NormalGraph ι} {i : ι} (hi : G.plain i = true) (n W 
     Option.isNone_iff_eq_none] at hi
   unfold normalDenote
   rw [qDenoteWithArgs_unfold]
-  simp only [qLayerWithArgs, hi.1, hi.2, Bool.false_eq_true, ite_false]
+  simp only [qLayerWithArgs, hi.1.1.1, hi.1.1.2, hi.1.2, hi.2, Bool.false_eq_true, ite_false]
   rfl
+
+/-- **Host prototype soundness**: `G.protoFam` meets every demanded clause of
+every built-in prototype row of `G`. Trivially true when `G` has no prototype
+rows or only opaque `.proto []` handles. -/
+def NormalGraph.ProtoSound (G : NormalGraph ι) : Prop :=
+  ∀ i cs, G.protos i = some cs → ∀ n W v, G.protoFam.1 n W v →
+    ∀ c ∈ cs, rowSem G (setSem fun l => qDenoteWithArgs G (mixedParameters G) (ParameterAssignment.empty .mixed, l))
+      (setSem fun l => qDenoteWithArgs G (mixedParameters G) (ParameterAssignment.empty .mixed, l))
+      ((mixedParameters G).arguments (ParameterAssignment.empty .mixed)
+        (setSem fun l => qDenoteWithArgs G (mixedParameters G) (ParameterAssignment.empty .mixed, l))) c n W v
+
+/-- A graph with no demanded clauses on any prototype row is unconditionally `ProtoSound`. -/
+theorem NormalGraph.protoSound_of_empty {G : NormalGraph ι}
+    (h : ∀ i cs, G.protos i = some cs → cs = []) : G.ProtoSound := by
+  intro i cs hi n W v _ c hc
+  rw [h i cs hi] at hc
+  cases hc
+
+/-- Under `G.ProtoSound`, every built-in prototype row denotes
+`G.protoFam ∩ builtinExc G`, independent of the parameter assignment `η` and
+of which demanded clauses `cs` the row carries. -/
+theorem proto_denote_eq {G : NormalGraph ι} (hs : G.ProtoSound) {i : ι} {cs}
+    (hp : G.params i = false) (hsch : G.schemes i = none) (hm : G.meets i = none)
+    (hpr : G.protos i = some cs) (η : MixedAssignment ι) (n : Nat) (W : WorldT n) (v : Val) :
+    qDenoteWithArgs G (mixedParameters G) (η, i) n W v ↔
+      G.protoFam.1 n W v ∧ builtinExc G (setSem fun l => qDenoteWithArgs G (mixedParameters G) (ParameterAssignment.empty .mixed, l)) n W v := by
+  rw [qDenoteWithArgs_unfold]
+  simp only [qLayerWithArgs, hp, hsch, hm, hpr, Bool.false_eq_true, ite_false, mixedParameters]
+  exact ⟨fun h => ⟨h.1, h.2.1⟩, fun hv => ⟨hv.1, hv.2, hs i cs hpr n W v hv.1⟩⟩
+
+/-- Every member of a built-in prototype row satisfies each of its demanded clauses,
+at every `protoFam` (without needing `ProtoSound`). -/
+theorem proto_clause_holds {G : NormalGraph ι} {i : ι} {cs c}
+    (hp : G.params i = false) (hsch : G.schemes i = none) (hm : G.meets i = none)
+    (hpr : G.protos i = some cs) (hc : c ∈ cs) (η : MixedAssignment ι) (n : Nat) (W : WorldT n) (v : Val)
+    (h : qDenoteWithArgs G (mixedParameters G) (η, i) n W v) :
+    rowSem G (setSem fun l => qDenoteWithArgs G (mixedParameters G) (ParameterAssignment.empty .mixed, l))
+      (setSem fun l => qDenoteWithArgs G (mixedParameters G) (ParameterAssignment.empty .mixed, l))
+      ((mixedParameters G).arguments (ParameterAssignment.empty .mixed)
+        (setSem fun l => qDenoteWithArgs G (mixedParameters G) (ParameterAssignment.empty .mixed, l))) c n W v := by
+  rw [qDenoteWithArgs_unfold] at h
+  simp only [qLayerWithArgs, hp, hsch, hm, hpr, Bool.false_eq_true, ite_false, mixedParameters] at h
+  exact h.2.2 c hc
 
 /-- Every label means closed values only, whatever its kind. -/
 theorem normalDenote_value {G : NormalGraph ι} {i : ι} {n W v}

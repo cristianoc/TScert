@@ -580,10 +580,12 @@ allocation gives it. -/
       s.signatures.all fun p => codes ⟨arity, E, K, start, Cs, ⟨U, p.arguments, p.result, p.effect⟩, none⟩
   | none => false
 
-/-- The prototype type `P` has a field or view `f` at `A`. -/
-@[nospecialize] def ProtoMember (G : NormalGraph ι) (P : Ty ι) (f : PropKey) (A : Ty ι) : Prop :=
-  match expand G P with
-  | [.refs gs [] ws _ _ _ _] => (f, A) ∈ Stored.views gs ++ ws.filter (·.1 != lengthKey)
+/-- The prototype type `P` has a field or view `f` at `A` (plain clause row, or
+a closed field of an active built-in prototype row). -/
+@[nospecialize] def ProtoMember [DecidableEq ι] (G : NormalGraph ι) (P : Ty ι) (f : PropKey) (A : Ty ι) : Prop :=
+  match expandProto G P with
+  | [.refs gs [] ws _ _ _ _] =>
+    (f, A) ∈ Stored.views gs ++ ws.filter (·.1 != lengthKey) ∧ (G.plainTy P = true ∨ builtinsFree G A = true)
   | _ => False
 
 instance [DecidableEq ι] (G : NormalGraph ι) (P : Ty ι) (f : PropKey) (A : Ty ι) :
@@ -2557,7 +2559,10 @@ theorem local_sound [DecidableEq ι] {G : NormalGraph ι}
       unfold ProtoMember at hP
       split at hP
       · rename_i gs ws ks' hPe
-        exact .readProto ha he hK hf hpr hPe hP
+        refine .readProto ha he hK hf hpr hPe hP.1 ?_
+        rcases hP.2 with hpl | hfree
+        · exact .inl hpl
+        · exact .inr (builtinsFree_mixedValues hfree G.env)
       · contradiction
     · contradiction
   · rename_i A U _ _ f a ja

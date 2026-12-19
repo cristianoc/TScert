@@ -17,6 +17,7 @@ structure Definition where
   parameters : Array Json
   bases : Array Json
   expression : Json
+  excludedKeys : Option (Array Json) := none
   deriving Inhabited
 
 def field (j : Json) (name : String) : Except String Json := j.getObjVal? name
@@ -29,14 +30,17 @@ def identityIndex (ds : Array Definition) : Std.HashMap Json (List Nat) :=
   (List.range ds.size).foldr (fun i m => m.alter ds[i]!.identity fun is => some (i :: is.getD [])) {}
 
 def decodeDefinition (j : Json) : Except String Definition := do
-  fieldsExactly j ["declaration", "parameters", "bases", "expression"]
+  let hasExcluded := (j.getObjVal? "excludedKeys").isOk
+  fieldsExactly j (["declaration", "parameters", "bases", "expression"] ++
+    if hasExcluded then ["excludedKeys"] else [])
   let identity ← field j "declaration"
   let parameters ← arr j "parameters"
   for p in parameters do
     fieldsExactly p ["name", "span", "defaulted"]
     let _ ← str p "name"
     let _ ← bool p "defaulted"
-  return ⟨identity, ← str identity "name", parameters, ← arr j "bases", ← field j "expression"⟩
+  let excludedKeys ← if hasExcluded then some <$> arr j "excludedKeys" else pure none
+  return ⟨identity, ← str identity "name", parameters, ← arr j "bases", ← field j "expression", excludedKeys⟩
 
 /-- `ArrayProto`'s identity, the synthetic declaration array types name. -/
 def arrayProtoIdentity : Json :=

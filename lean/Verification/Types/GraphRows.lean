@@ -21,6 +21,7 @@ inductive GraphRow (ι : Type) (Operand : Type := List ι) where
       (resolution : List ResolutionSlots := []) (construct : Bool := false)
   | param (label : ι) (name : String) (kind : ParameterKind)
   | meet (binder : ι) (union : List (Clause Operand)) (also : List ι := [])
+  | proto (clauses : List (Clause Operand))
   deriving DecidableEq, Repr, Inhabited
 
 /-- Rename binding positions and type operands separately. In an equation,
@@ -34,12 +35,13 @@ def GraphRow.map (binding : ι → κ) (operand : α → β) : GraphRow ι α �
       (rests.map (RestArrow.map operand)) resolution construct
   | .param b name kind => .param (binding b) name kind
   | .meet b cs also => .meet (binding b) (cs.map (Clause.map operand)) (also.map binding)
+  | .proto cs => .proto (cs.map (Clause.map operand))
 
 /-- Only a clause row contributes ordinary clauses. Other row kinds have
 separate interpretations; an unsupported kind must not turn into a clause. -/
 def GraphRow.union : GraphRow ι α → List (Clause α)
   | .clauses cs => cs
-  | .scheme .. | .param .. | .meet .. => []
+  | .scheme .. | .param .. | .meet .. | .proto .. => []
 
 /-- The types mentioned by a row, including scheme binders and bounds.
 A parameter's identity is metadata, checked separately by the wire boundary. -/
@@ -49,6 +51,7 @@ def GraphRow.operands : GraphRow ι → List (List ι)
       bounds.map (fun b => b.1 :: b.2) ++ rests.flatMap RestArrow.operands
   | .param _ _ _ => []
   | .meet p cs ps => (p :: ps) :: cs.flatMap Clause.operands
+  | .proto cs => cs.flatMap Clause.operands
 
 /-- Interpret a single, exhaustive row description. This is shared by the
 finite protocol and equation graphs: no representation gets its own choices
@@ -62,20 +65,23 @@ def NormalGraph.ofRowMap (row : ι → GraphRow ι)
     schemes i := match row i with
       | .scheme bs sigs bounds rests resolution construct =>
         some ⟨bs, sigs, bounds, rests, resolution, construct⟩
-      | .clauses .. | .param .. | .meet .. => none
+      | .clauses .. | .param .. | .meet .. | .proto .. => none
     parameterKinds i := match row i with
       | .param _ _ k => some k
-      | .clauses .. | .scheme .. | .meet .. => none
+      | .clauses .. | .scheme .. | .meet .. | .proto .. => none
     meets i := match row i with
       | .meet p cs _ => some (p, cs)
-      | .clauses .. | .scheme .. | .param .. => none
+      | .clauses .. | .scheme .. | .param .. | .proto .. => none
     meetParams i := match row i with
       | .meet _ _ ps => ps
-      | .clauses .. | .scheme .. | .param .. => [] }
+      | .clauses .. | .scheme .. | .param .. | .proto .. => []
+    protos i := match row i with
+      | .proto cs => some cs
+      | .clauses .. | .scheme .. | .param .. | .meet .. => none }
 
-/-- Whether a row is a clause row, a scheme, a parameter or a meet. -/
+/-- Whether a row is a clause row, a scheme, a parameter, a meet or a built-in prototype. -/
 inductive RowForm where
-  | clauses | scheme | param | meet
+  | clauses | scheme | param | meet | proto
   deriving DecidableEq
 
 def GraphRow.form : GraphRow ι α → RowForm
@@ -83,6 +89,7 @@ def GraphRow.form : GraphRow ι α → RowForm
   | .scheme .. => .scheme
   | .param .. => .param
   | .meet .. => .meet
+  | .proto .. => .proto
 
 theorem GraphRow.form_map (b : ι → κ) (o : α → β) (r : GraphRow ι α) :
     GraphRow.form (r.map b o) = GraphRow.form r := by
@@ -102,7 +109,8 @@ def NormalGraph.ofRowMapForms (row : ι → GraphRow ι) (form : ι → RowForm)
     schemes t := if form t == .scheme then G.schemes t else none
     parameterKinds t := if form t == .param then G.parameterKinds t else none
     meets t := if form t == .meet then G.meets t else none
-    meetParams t := if form t == .meet then G.meetParams t else [] }
+    meetParams t := if form t == .meet then G.meetParams t else []
+    protos t := if form t == .proto then G.protos t else none }
 
 theorem NormalGraph.ofRowMapForms_eq {row : ι → GraphRow ι} {form : ι → RowForm}
     (h : ∀ t, form t = (row t).form) (builtins : Option (ArrayBuiltins ι))

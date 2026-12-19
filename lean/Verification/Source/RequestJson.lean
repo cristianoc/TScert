@@ -164,8 +164,9 @@ instance : FromJson ResolutionSlots := ⟨fun j => do
 scheme rows; a scheme row as
 `{"scheme": {"binders", "signatures", "bounds", "variadic", "resolution"}}`,
 its bounds, variadic signatures and resolution groups left out when empty, a parameter row as
-`{"param": label, "name": name, "kind": "value" | "arguments" | "packed" | "spine"}`, and a meet
-row as `{"meet": binder, "clauses": [...]}`, whatever the labels are. -/
+`{"param": label, "name": name, "kind": "value" | "arguments" | "packed" | "spine"}`, a meet
+row as `{"meet": binder, "clauses": [...]}`, and a built-in prototype row as
+`{"proto": [...]}`, whatever the labels are. -/
 instance [ToJson ι] [ToJson α] : ToJson (GraphRow ι α) := ⟨fun
   | .clauses cs => toJson cs
   | .scheme bs sigs bounds rests resolution construct => Json.mkObj [("scheme",
@@ -176,19 +177,23 @@ instance [ToJson ι] [ToJson α] : ToJson (GraphRow ι α) := ⟨fun
         (if construct then [("construct", toJson true)] else [])))]
   | .param l n k => Json.mkObj [("param", toJson l), ("name", toJson n), ("kind", toJson k)]
   | .meet p cs ps => Json.mkObj ([("meet", toJson p), ("clauses", toJson cs)] ++
-      (if ps.isEmpty then [] else [("also", toJson ps)]))⟩
+      (if ps.isEmpty then [] else [("also", toJson ps)]))
+  | .proto cs => Json.mkObj [("proto", toJson cs)]⟩
 
 instance [FromJson ι] [FromJson α] : FromJson (GraphRow ι α) := ⟨fun j =>
   match j with
   | .arr _ => GraphRow.clauses <$> fromJson? j
-  | _ => match j.getObjVal? "scheme", j.getObjVal? "param", j.getObjVal? "meet" with
-    | .error _, .error _, .ok p => do
+  | _ => match j.getObjVal? "scheme", j.getObjVal? "param", j.getObjVal? "meet", j.getObjVal? "proto" with
+    | .error _, .error _, .error _, .ok p => do
+      fieldsExactly j ["proto"]
+      return .proto (← fromJson? p)
+    | .error _, .error _, .ok p, .error _ => do
       fieldsExactly j (["meet", "clauses"] ++ ["also"].filter (fun k => (j.getObjVal? k).isOk))
       return .meet (← fromJson? p) (← fromJson? (← j.getObjVal? "clauses"))
         (← match j.getObjVal? "also" with
           | .ok v => fromJson? v
           | .error _ => pure [])
-    | .ok b, .error _, .error _ => do
+    | .ok b, .error _, .error _, .error _ => do
       fieldsExactly j ["scheme"]
       let optional := ["bounds", "variadic", "resolution", "construct"].filter (fun k => (b.getObjVal? k).isOk)
       fieldsExactly b (["binders", "signatures"] ++ optional)
@@ -207,11 +212,11 @@ instance [FromJson ι] [FromJson α] : FromJson (GraphRow ι α) := ⟨fun j =>
           | .ok (.bool true) => pure true
           | .ok _ => throw "a scheme's construct field, when present, is true"
           | .error _ => pure false)
-    | .error _, .ok l, .error _ => do
+    | .error _, .ok l, .error _, .error _ => do
       fieldsExactly j ["param", "name", "kind"]
       return .param (← fromJson? l) (← fromJson? (← j.getObjVal? "name"))
         (← fromJson? (← j.getObjVal? "kind"))
-    | _, _, _ => .error "expected a clause array, a scheme row, a parameter row or a meet row"⟩
+    | _, _, _, _ => .error "expected a clause array, a scheme row, a parameter row, a meet row or a prototype row"⟩
 
 /-- A diagnostic's `types` field, and its `names` field when there are any. -/
 @[nospecialize] def _root_.Verification.LabelStore.Projection.fields {ι : Type} (p : Projection ι) :

@@ -1197,7 +1197,7 @@ both ways, views and optional fields, methods signature by signature and
 scheme by scheme, the target's receivers against the source's, and a method
 the source's prototype holds under the key (its receiver against the source
 and the target's receivers, its signatures against the target's schemes'). -/
-@[nospecialize] def protoChain (G : NormalGraph ι) : Nat → List ι → List (List ι)
+@[nospecialize] def protoChain [DecidableEq ι] (G : NormalGraph ι) : Nat → List ι → List (List ι)
   | 0, P => [P]
   | d + 1, P => P :: ((PositiveRules.viewOf G P CallArguments.protoField).toList.flatMap (protoChain G d))
 
