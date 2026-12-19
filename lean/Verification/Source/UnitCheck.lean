@@ -1805,6 +1805,7 @@ private def encodeInspectNode (n : SinglePass.InspectNode) : Json :=
     ("factsDropped", Json.arr (n.factsDropped.map encodeInspectFact).toArray),
     ("factsAfter", Json.arr (n.factsAfter.map encodeInspectFact).toArray),
     ("implies", Json.arr (n.implies.map encodeInspectImplication).toArray),
+    ("subtypes", Json.arr (n.subtypes.map encodeInspectSubtypeCheck).toArray),
     ("bounded", toJson n.bounded),
     ("returned", toJson n.returned)
   ]
