@@ -188,18 +188,24 @@ function main(): void {
     const tryOut = runCliProc([tryFile, "--fn", "rethrow", "-dcalculus", "-dfacts"], 0, env);
     assert.match(tryOut.stdout, /throws %e → n0/);
     const tryRaw = runCliProc([tryFile, "--fn", "rethrow", "-dcalculus", "-dfacts", "--raw-slots"], 0, env);
-    assert.match(tryRaw.stdout, /throws \(push err as #0\) → n0\(#0, #0, #2\)/);
+    assert.match(tryRaw.stdout, /throws \(push err as #0\) → n0\(#0, #0, #1\)/);
 
-    // 12. Per-unit prototype demand (#498 Stage 2): sibling functions in a file with
-    //     arrays & string methods receive only the prototypes each unit actually uses.
+    // 12. Per-unit prototype demand (#498 Stage 2), single-node entry-stub folding,
+    //     and clean array/contracts rendering.
     const demandFile = join(root, "pipeline/examples/demand-driven-prototypes.ts");
     const demandOut = runCliProc([demandFile, "-dcalculus"], 0, env);
     assert.match(demandOut.stdout, /body len\(%x\)/);
+    assert.match(demandOut.stdout, /body len\(%x\).*\(entry n0, 1 nodes; visited 1\/1\)/);
     assert.match(demandOut.stdout, /body greet\(%name, %len\)/);
     assert.match(demandOut.stdout, /body readField\(%o\)/);
     assert.match(demandOut.stdout, /body computedString\(%s, %k, %String\.prototype\)/);
     assert.match(demandOut.stdout, /body firstChar\(%s, %String\.prototype, %Array\.prototype\)/);
     assert.match(demandOut.stdout, /%String\.prototype\.charAt/);
+    assert.match(demandOut.stdout, /: \[1, 2\]/);
+    const demandColor = runCliProc([demandFile, "-dcalculus", "-dcontracts", "--color"], 0, env);
+    assert.match(demandColor.stdout, /\x1b\[33m-\x1b\[0m Assumed values:/);
+    assert.doesNotMatch(demandColor.stdout, /\x1b\[1;31m-\x1b\[0m \x1b\[31mAssumed values:/);
+    assert.doesNotMatch(demandColor.stdout, /sym\x1b\[36m#\d+\x1b\[0m/);
 
     process.stdout.write("cli-inspection: --lang, --help, --explain, --fn, -dlowering/-dcalculus/-dfacts/-deffects/-dwork/-dcontracts/-dall, --raw-slots, --json, and refused-unit STOPPED trace all passed\n");
   } finally {

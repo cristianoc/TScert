@@ -382,28 +382,44 @@ private def ruleRemap (d : Nat) (ren : Array Nat) :
   | .lenView i => .lenView (if i ≥ d then d + renGetD ren (i - d) (i - d) else i)
   | r => r
 
+mutual
+private def planHasUnionVar : DirectProof.Plan Tree → Bool
+  | .cast _ child => planHasUnionVar child
+  | .rule _ (.unionVar _) _ => true
+  | .rule _ _ children => planHasUnionVarList children
+
+private def planHasUnionVarList : List (DirectProof.Plan Tree) → Bool
+  | [] => false
+  | p :: ps => planHasUnionVar p || planHasUnionVarList ps
+end
+
 private def remapPlanCtx (d : Nat) (ks : Array Nat) (ctx : List (ProgramTyping.Ty Tree)) : List (ProgramTyping.Ty Tree) :=
   let tail := (ctx.drop d).toArray
   ctx.take d ++ ks.toList.filterMap (tail[·]?)
 
 mutual
+/-- Remap a `DirectProof.Plan` across a context transform outside `d` local `.letE` binders. -/
+private def planRemapWith (d : Nat) (mapCtx : Nat → List (ProgramTyping.Ty Tree) → List (ProgramTyping.Ty Tree))
+    (ren : Array Nat) : DirectProof.Plan Tree → DirectProof.Plan Tree
+  | .cast j child =>
+    .cast ⟨mapCtx d j.context, tmRemap d ren j.term, j.type⟩ (planRemapWith d mapCtx ren child)
+  | .rule j .letE [a, b] =>
+    let j' : ProgramCertificates.Sequent Tree := ⟨mapCtx d j.context, tmRemap d ren j.term, j.type⟩
+    .rule j' .letE [planRemapWith d mapCtx ren a, planRemapWith (d + 1) mapCtx ren b]
+  | .rule j r children =>
+    let j' : ProgramCertificates.Sequent Tree := ⟨mapCtx d j.context, tmRemap d ren j.term, j.type⟩
+    .rule j' (ruleRemap d ren r) (planRemapWithList d mapCtx ren children)
+
+private def planRemapWithList (d : Nat) (mapCtx : Nat → List (ProgramTyping.Ty Tree) → List (ProgramTyping.Ty Tree))
+    (ren : Array Nat) : List (DirectProof.Plan Tree) → List (DirectProof.Plan Tree)
+  | [] => []
+  | p :: ps => planRemapWith d mapCtx ren p :: planRemapWithList d mapCtx ren ps
+end
+
 /-- Remap a `DirectProof.Plan` after dropping dead slots outside `d` local `.letE` binders. -/
 private def planRemap (d : Nat) (ks : Array Nat) (ren : Array Nat) :
-    DirectProof.Plan Tree → DirectProof.Plan Tree
-  | .cast j child =>
-    .cast ⟨remapPlanCtx d ks j.context, tmRemap d ren j.term, j.type⟩ (planRemap d ks ren child)
-  | .rule j .letE [a, b] =>
-    let j' : ProgramCertificates.Sequent Tree := ⟨remapPlanCtx d ks j.context, tmRemap d ren j.term, j.type⟩
-    .rule j' .letE [planRemap d ks ren a, planRemap (d + 1) ks ren b]
-  | .rule j r children =>
-    let j' : ProgramCertificates.Sequent Tree := ⟨remapPlanCtx d ks j.context, tmRemap d ren j.term, j.type⟩
-    .rule j' (ruleRemap d ren r) (planRemapList d ks ren children)
-
-private def planRemapList (d : Nat) (ks : Array Nat) (ren : Array Nat) :
-    List (DirectProof.Plan Tree) → List (DirectProof.Plan Tree)
-  | [] => []
-  | p :: ps => planRemap d ks ren p :: planRemapList d ks ren ps
-end
+    DirectProof.Plan Tree → DirectProof.Plan Tree :=
+  planRemapWith d (fun d ctx => remapPlanCtx d ks ctx) ren
 
 /-- Precomputed inverse of an explicit edge mapping `arr : Array Nat`, storing
 for each source slot `s` an intrusive linked list of target slots `k` with
@@ -845,6 +861,101 @@ def pruneDeadSlots (program : List Node) (claims : List (PointClaim Tree)) (sour
   return (newProg.toList, newClaims.toList,
     { source with sourceMap := newSM.toList, polyCallArgs := remappedPolyCallArgs }, remappedPlans)
 
+/-- Fold an unpinned, handler-free `.nul` `.effect t` entry stub into its sole
+successor `r = t.label` even when `t.mapping` is non-identity (for example,
+duplicate or extra slots left by skipped copy nodes). Rewrites `r` directly into
+the entry context so the subsequent `compactGraph` pass drops the unreachable
+entry stub. -/
+private def foldEntryStub (c : Compaction) (program : List Node) (claims : List (PointClaim Tree))
+    (source : CodeSource) (entry : Nat) (graphPlans : List (Nat × DirectProof.Plan Tree)) :
+    List Node × List (PointClaim Tree) × CodeSource × Nat × List (DirectProof.Plan Tree) := Id.run do
+  if !c.discards || !c.skipEntry then return (program, claims, source, entry, graphPlans.map Prod.snd)
+  let P := program.toArray
+  let C := claims.toArray
+  let SM := source.sourceMap.toArray
+  let n := P.size
+  if C.size != n || SM.size != n then return (program, claims, source, entry, graphPlans.map Prod.snd)
+  let hasMeta : Std.HashSet Nat :=
+    (source.cuts ++ source.assertions.map (·.1) ++ source.candidates.map (·.1)).foldl (·.insert ·) {}
+  if hasMeta.contains entry then return (program, claims, source, entry, graphPlans.map Prod.snd)
+  let some en := P[entry]? | return (program, claims, source, entry, graphPlans.map Prod.snd)
+  let some ecl := C[entry]? | return (program, claims, source, entry, graphPlans.map Prod.snd)
+  if en.handler.isSome then return (program, claims, source, entry, graphPlans.map Prod.snd)
+  let (.nul, .effect t) := (en.expression, en.continuation)
+    | return (program, claims, source, entry, graphPlans.map Prod.snd)
+  let r := t.label
+  if r == entry || r >= n || hasMeta.contains r then
+    return (program, claims, source, entry, graphPlans.map Prod.snd)
+  -- Require `entry` to have in-degree 0 and `r` to have `entry` as its sole incoming edge.
+  for l in [0:n] do
+    let some nd := P[l]? | continue
+    for (u, _) in nodeTargets nd do
+      if u.label == entry then return (program, claims, source, entry, graphPlans.map Prod.snd)
+      if l != entry && u.label == r then return (program, claims, source, entry, graphPlans.map Prod.snd)
+  let some rn := P[r]? | return (program, claims, source, entry, graphPlans.map Prod.snd)
+  let some rcl := C[r]? | return (program, claims, source, entry, graphPlans.map Prod.snd)
+  let entryW := ecl.context.length
+  let targetW := rcl.context.length
+  let m? := t.mapping.map List.toArray
+  let entryArr := ecl.context.toArray
+  let targetArr := rcl.context.toArray
+  let mut ren : Array Nat := Array.mkEmpty targetW
+  for k in [0:targetW] do
+    let src := through m? k
+    if src >= entryW || entryArr[src]? != targetArr[k]? then
+      return (program, claims, source, entry, graphPlans.map Prod.snd)
+    ren := ren.push (src + 1)
+  if graphPlans.any (fun (l, plan) => l == r && planHasUnionVar plan) then
+    return (program, claims, source, entry, graphPlans.map Prod.snd)
+  let rewriteTarget := fun (pushes : Bool) (u : Target) => Id.run do
+    let um? := u.mapping.map List.toArray
+    let uW := match u.mapping with
+      | some um => um.length
+      | none => (C[u.label]?.map (·.context.length)).getD (if pushes then targetW + 1 else targetW)
+    let expectedW := if pushes then entryW + 1 else entryW
+    let mut isIdentity := uW == expectedW
+    let mut newMap : Array Nat := Array.mkEmpty uW
+    for j in [0:uW] do
+      let src := through um? j
+      let mapped :=
+        if pushes then
+          if src == 0 then 0 else renGetD ren (src - 1) (src - 1) + 1
+        else renGetD ren src src
+      if mapped != j then isIdentity := false
+      newMap := newMap.push mapped
+    return ({ label := u.label, mapping := if isIdentity then none else some newMap.toList } : Target)
+  let newExpr := tmRemap 0 ren rn.expression
+  let newCont := match rn.continuation with
+    | .ret => .ret
+    | .effect u => .effect (rewriteTarget false u)
+    | .bind u => .bind (rewriteTarget true u)
+    | .branch y m => .branch (rewriteTarget false y) (rewriteTarget false m)
+    | .branchBind y m => .branchBind (rewriteTarget true y) (rewriteTarget true m)
+    | .tagBind tg y m => .tagBind tg (rewriteTarget true y) (rewriteTarget true m)
+  let newHdl := rn.handler.map (rewriteTarget true)
+  let P' := P.set! r { expression := newExpr, continuation := newCont, handler := newHdl }
+  let C' := C.set! r { rcl with context := ecl.context }
+  let entryDescs := (SM[entry]?.join.map (·.context.toArray)).getD #[]
+  let targetDescs := (SM[r]?.join.map (·.context.toArray)).getD #[]
+  let mut newCtxDescs : Array Descriptor := Array.mkEmpty entryW
+  for i in [0:entryW] do
+    let mut picked : Descriptor := entryDescs.getD i ⟨"", none⟩
+    if picked.name == "" then
+      for k in [0:targetW] do
+        if renGetD ren k targetW == i then
+          let cand := targetDescs.getD k ⟨"", none⟩
+          if cand.name != "" then
+            picked := cand
+            break
+    newCtxDescs := newCtxDescs.push picked
+  let SM' := SM.set! r (SM[r]?.join.map fun sm => { sm with context := newCtxDescs.toList })
+  let remappedPlans := graphPlans.map fun (l, plan) =>
+    if l == r then planRemapWith 0 (fun d ctx => ctx.take d ++ ecl.context) ren plan else plan
+  let remappedPca := source.polyCallArgs.map fun (l, args) =>
+    if l == r then (l, args.map (PolyCallArg.remap fun i => renGetD ren i i)) else (l, args)
+  return (P'.toList, C'.toList,
+    { source with sourceMap := SM'.toList, polyCallArgs := remappedPca }, r, remappedPlans)
+
 /-- The nodes the lowering leaves out (each kind its own step of the work). -/
 def compaction : Compaction := {}
 
@@ -860,6 +971,8 @@ def compactLowered (program : List Node) (claims : List (PointClaim Tree)) (sour
   let plans1 := graphPlans.map fun (l, plan) => (lab1 l, plan)
   let pca1 := source.polyCallArgs.map fun (l, args) => (lab1 l, args)
   let (p, c1, src, remapped) := pruneDeadSlots p c1 ⟨sm, a, ca, cu, pca1⟩ entry1 plans1
+  let plans2 := (plans1.map Prod.fst).zip remapped
+  let (p, c1, src, entry1, remapped) := foldEntryStub c p c1 src entry1 plans2
   let (p2, c2, sm2, a2, ca2, cu2, lab2) := compactGraph c p c1 src.sourceMap src.assertions
     src.candidates src.cuts entry1
   let entry2 := lab2 entry1

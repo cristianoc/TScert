@@ -5507,6 +5507,15 @@ def visitBodyFast (G : NormalGraph ι) (images : InstanceImageCheck G) (env : Wa
       let parts := fs ++ vs ++ os ++ (if extra.isEmpty then [] else [extra])
       let more := if first.length > 4 || views.length > 4 || opt.length > 3 then ", …" else ""
       if parts.isEmpty then "{}" else "{ " ++ String.intercalate "; " parts ++ more ++ " }"
+    let renderList := fun (first : PositiveNormalization.Tuple (Ty ι)) =>
+      let prefixT := if first.readonly then "readonly " else ""
+      match first.required.isEmpty && first.optional.isEmpty, first.rest with
+      | true, some r => s!"{prefixT}{go r}[]"
+      | _, _ =>
+          let elems := (first.required.take 4 |>.map go) ++
+            (first.optional.take 2 |>.map fun o => s!"{go o}?") ++
+            (match first.rest with | some r => [s!"...{go r}[]"] | none => [])
+          s!"{prefixT}[" ++ String.intercalate ", " elems ++ (if first.required.length > 4 then ", …" else "") ++ "]"
     let renderClause : PositiveNormalization.Clause (Ty ι) → String
       | .nul => "null"
       | .undef => "undefined"
@@ -5525,7 +5534,23 @@ def visitBodyFast (G : NormalGraph ι) (images : InstanceImageCheck G) (env : Wa
       | .symbolLit id => s!"unique symbol({id})"
       | .top => "unknown"
       | .source => "value"
-      | .refs first _ views opt _ _ _ => renderObj first views opt ""
+      | .refs first _ views opt methods _ _ =>
+          let arraySpine? : Option (Ty ι) :=
+            if !opt.isEmpty || !methods.isEmpty then none
+            else match first, views with
+              | [(k1, .arraySpine, s)], [(k2, _)] =>
+                  if k1 == CallArguments.arraySpineField && k2 == CallArguments.protoField then some s else none
+              | [(k1, .arraySpine, s), (k2, .field, _)], [] =>
+                  if k1 == CallArguments.arraySpineField && k2 == CallArguments.protoField then some s else none
+              | [], [(k1, s), (k2, _)] =>
+                  if k1 == CallArguments.arraySpineField && k2 == CallArguments.protoField then some s else none
+              | _, _ => none
+          match arraySpine? with
+          | some s =>
+              match s.flatMap (fun a => G a) with
+              | [.list l _] => renderList l
+              | _ => s!"Array<{go s}>"
+          | none => renderObj first views opt ""
       | .dict first _ views idxs opt _ _ _ _ =>
           let ix := if idxs.isEmpty then "" else "[index]"
           renderObj first views opt ix
@@ -5548,15 +5573,7 @@ def visitBodyFast (G : NormalGraph ι) (images : InstanceImageCheck G) (env : Wa
           match sigs.head? with
           | some s => s!"new ({String.intercalate ", " (s.arguments.take 3 |>.map go)}) => {go s.result}"
           | none => "constructor"
-      | .list first _ =>
-          let prefixT := if first.readonly then "readonly " else ""
-          match first.required.isEmpty && first.optional.isEmpty, first.rest with
-          | true, some r => s!"{prefixT}{go r}[]"
-          | _, _ =>
-              let elems := (first.required.take 4 |>.map go) ++
-                (first.optional.take 2 |>.map fun o => s!"{go o}?") ++
-                (match first.rest with | some r => [s!"...{go r}[]"] | none => [])
-              s!"{prefixT}[" ++ String.intercalate ", " elems ++ (if first.required.length > 4 then ", …" else "") ++ "]"
+      | .list first _ => renderList first
       | .pack first _ =>
           match first.rest with
           | some r => s!"...{go r}[]"
