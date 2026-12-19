@@ -1578,7 +1578,7 @@ export async function runCli(rawArgs: readonly string[]): Promise<void> {
   // declaration file (`contractsDeclarations`).
   const contracts = inspectParsed.contractsFormat;
   const usage = "tscert [--batch] file.ts [more-files.ts ...] [--project tsconfig-or-directory]" +
-    " [--fn f,g] [--explain] [-dlowering] [-dcalculus] [-dfacts] [-deffects] [-dwork] [-dcontracts] [-dall] [--raw-slots] [--color|--no-color] [--json] [--lang]" +
+    " [--fn f,g] [--explain] [-dlowering] [-dcalculus] [-dfacts] [-dsubtypes] [-deffects] [-dwork] [-dcontracts] [-dall] [--raw-slots] [--color|--no-color] [--json] [--lang]" +
     " [--typescript-errors] [--subtype-rounds n] [--omit f,g] [--contracts[=ts]]";
   const batch = all.includes("--batch");
   const human = !batch && wantsHumanOutput(inspectParsed);
@@ -1595,6 +1595,7 @@ export async function runCli(rawArgs: readonly string[]): Promise<void> {
       "  -dlowering             Source execution CFG & operand evaluation plans\n" +
       "  -dcalculus             Lowered core calculus as SSA assembly (vK registers + phi args + TS spans)\n" +
       "  -dfacts                Per-node facts gained/dropped, implications, dead edges, refusal node\n" +
+      "  -dsubtypes             Per-node subtype checks (both succeeding ✓ and failing ✗)\n" +
       "  -deffects              Published interfaces, frames/effects, ensures, guards, callee assumptions\n" +
       "  -dwork                 Deterministic UnitWork operation counts alongside CPU time\n" +
       "  -dcontracts            External/library/host contracts relied on by the verdict\n" +
@@ -1644,11 +1645,12 @@ export async function runCli(rawArgs: readonly string[]): Promise<void> {
             const explainInput = result.status === "verified"
               ? { status: result.status, phase: result.phase, functions: result.functions, units: result.units ?? [] }
               : { status: result.status, phase: result.phase, detail: result.detail, units: result.units ?? [] };
-            const chunks: string[] = [formatExplainSummary(source, explainInput, invPath, inspections)];
+            const showSubtypes = inspectParsed.dumps.has("subtypes");
+            const chunks: string[] = [formatExplainSummary(source, explainInput, invPath, inspections, showSubtypes)];
             if (inspectParsed.dumps.has("lowering")) {
               chunks.push(formatLoweringSection(srcText, join(result.artifacts, "fragment.json"), verifier, inspectParsed.select));
             }
-            if (inspectParsed.dumps.has("calculus") || inspectParsed.dumps.has("facts")) {
+            if (inspectParsed.dumps.has("calculus") || inspectParsed.dumps.has("facts") || showSubtypes) {
               chunks.push(
                 formatCalculusAndFactsSection(
                   srcText,
@@ -1657,6 +1659,7 @@ export async function runCli(rawArgs: readonly string[]): Promise<void> {
                   inspectParsed.dumps.has("facts"),
                   inspectParsed.select,
                   inspectParsed.rawSlots,
+                  showSubtypes,
                 ),
               );
             }

@@ -159,6 +159,7 @@ structure InspectNode where
   factsDropped : List InspectFact := []
   factsAfter : List InspectFact := []
   implies : List InspectImplication := []
+  subtypes : List InspectSubtypeCheck := []
   bounded : Bool := false
   returned : Bool := false
   deriving Repr, BEq, Inhabited
@@ -192,14 +193,19 @@ initialize inspectEnabled : IO.Ref Bool ← IO.mkRef false
 /-- Walks captured during the current `inspect-unit` request. -/
 initialize inspectWalks : IO.Ref (Array InspectWalk) ← IO.mkRef #[]
 
+/-- Per-node subtype checks recorded during the active walk (`inspect-unit` only). -/
+initialize inspectNodeSubtypes : IO.Ref (Std.HashMap Nat (Array InspectSubtypeCheck)) ← IO.mkRef {}
+
 /-- Begin capturing structured walk traces for one `inspect-unit` request. -/
 def resetInspectWalks : BaseIO Unit := do
   inspectWalks.set #[]
+  inspectNodeSubtypes.set {}
   inspectEnabled.set true
 
 /-- Finish capturing structured walk traces and return them. -/
 def takeInspectWalks : BaseIO (Array InspectWalk) := do
   inspectEnabled.set false
+  inspectNodeSubtypes.set {}
   let ws ← inspectWalks.get
   inspectWalks.set #[]
   pure ws
@@ -208,6 +214,27 @@ def takeInspectWalks : BaseIO (Array InspectWalk) := do
 def recordInspectWalk (w : InspectWalk) : BaseIO Unit := do
   if ← inspectEnabled.get then
     inspectWalks.modify (·.push w)
+
+/-- Append subtype checks observed at node `l` during an inspected walk. -/
+def recordInspectNodeSubtypes (l : Nat) (xs : Array InspectSubtypeCheck) : BaseIO Unit := do
+  if !xs.isEmpty && (← inspectEnabled.get) then
+    inspectNodeSubtypes.modify fun m =>
+      let cur := m.getD l #[]
+      m.insert l (cur ++ xs)
+
+/-- Consume and clear the per-node subtype checks recorded for the current walk. -/
+def takeInspectNodeSubtypes : BaseIO (Std.HashMap Nat (Array InspectSubtypeCheck)) := do
+  let m ← inspectNodeSubtypes.get
+  inspectNodeSubtypes.set {}
+  pure m
+
+/-- Run an inspection-only computation without perturbing `UnitWork` counters. -/
+def withoutUnitWork {α : Type} (f : Unit → α) : BaseIO α := do
+  let was ← unitWorkEnabled.get
+  if was then unitWorkEnabled.set false
+  let r := f ()
+  if was then unitWorkEnabled.set true
+  pure r
 
 private def bumpCounter (k : WorkKind) (n : Nat) : BaseIO Unit := do
   if ← unitWorkEnabled.get then
