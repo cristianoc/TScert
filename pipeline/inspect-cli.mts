@@ -2035,7 +2035,7 @@ function replaceMatches(text: string, re: RegExp, fn: (m: RegExpExecArray) => st
 }
 
 function colorizeSlotsAndStrings(text: string): string {
-  const re = /("(?:[^"\\]|\\.)*")|(%(?:[A-Za-z_$][A-Za-z0-9_$]*(?:\.(?:prototype|\d+))*|\d+)(?:@entry)?|#\d+(?::[^\s,()[\]{}=;]+)?|\bv\d+(?:@entry|:[^\s,()[\]{}=;.]+)?|\bn\d+\b)|(\b(?:null|undefined|true|false|new|throw|return|if|else|test|len|merge)\b)/g;
+  const re = /("(?:[^"\\]|\\.)*")|(%(?:[A-Za-z_$][A-Za-z0-9_$]*(?:\.(?:prototype|\d+))*|\d+)(?:@entry)?|(?<![A-Za-z0-9_$])#\d+(?::[^\s,()[\]{}=;]+)?|\bv\d+(?:@entry|:[^\s,()[\]{}=;.]+)?|\bn\d+\b)|(\b(?:null|undefined|true|false|new|throw|return|if|else|test|len|merge)\b)/g;
   return replaceMatches(text, re, (m) => {
     if (m[1] !== undefined) return green(m[0]);
     if (m[2] !== undefined) return cyan(m[0]);
@@ -2095,7 +2095,7 @@ function colorizeEffectText(text: string): string {
     .replace(/\b(ensures:|depends:|guard:)/g, (m) => dim(m));
 }
 
-function colorizeInspectionLine(line: string, section: "work" | "lowering" | "other", inLang: boolean): string {
+function colorizeInspectionLine(line: string, section: "work" | "lowering" | "contracts" | "other", inLang: boolean): string {
   if (line.trim() === "") return line;
 
   // --lang reference card formatting
@@ -2268,6 +2268,13 @@ function colorizeInspectionLine(line: string, section: "work" | "lowering" | "ot
     return lead + mCol + (lowM[2] ?? "") + boldCyan(lowM[3]) + lowM[4] + magenta(lowM[5]) + rest;
   }
 
+  // External contracts section: keep `- ` list bullets neutral (not dropped-fact red)
+  if (section === "contracts") {
+    if (t.startsWith("- ")) return lead + yellow("-") + t.slice(1);
+    if (t.startsWith("Contracts ") || t.startsWith("Members ")) return lead + dim(t);
+    return line;
+  }
+
   // Node sub-details: slots / reads / names / assert / ⇒ / facts / + / - / edge
   const subMeta = /^(slots:|reads:|names:|assert:)(\s+)(.*)$/.exec(t);
   if (subMeta && subMeta[1] !== undefined && subMeta[2] !== undefined && subMeta[3] !== undefined) {
@@ -2315,13 +2322,14 @@ function colorizeInspectionLine(line: string, section: "work" | "lowering" | "ot
 export function colorizeInspection(text: string, enabled: boolean): string {
   if (!enabled) return text;
   const isLang = text.startsWith("TScert Lowered Core Calculus");
-  let section: "work" | "lowering" | "other" = "other";
+  let section: "work" | "lowering" | "contracts" | "other" = "other";
   return text
     .split("\n")
     .map((line) => {
       const t = line.trim();
       if (/^──\s+deterministic work\b/.test(t)) section = "work";
       else if (/^──\s+lowering\b/.test(t)) section = "lowering";
+      else if (/^──\s+external contracts\b/.test(t)) section = "contracts";
       else if (/^──\s+/.test(t)) section = "other";
       return colorizeInspectionLine(line, section, isLang);
     })
