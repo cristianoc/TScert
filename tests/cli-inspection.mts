@@ -188,7 +188,18 @@ function main(): void {
     const tryOut = runCliProc([tryFile, "--fn", "rethrow", "-dcalculus", "-dfacts"], 0, env);
     assert.match(tryOut.stdout, /throws %e → n0/);
     const tryRaw = runCliProc([tryFile, "--fn", "rethrow", "-dcalculus", "-dfacts", "--raw-slots"], 0, env);
-    assert.match(tryRaw.stdout, /throws \(push err as #0\) → n0\(#0, #0, #2, #3\)/);
+    assert.match(tryRaw.stdout, /throws \(push err as #0\) → n0\(#0, #0, #2\)/);
+
+    // 12. Per-unit prototype demand (#498 Stage 2): sibling functions in a file with
+    //     arrays & string methods receive only the prototypes each unit actually uses.
+    const demandFile = join(root, "pipeline/examples/demand-driven-prototypes.ts");
+    const demandOut = runCliProc([demandFile, "-dcalculus"], 0, env);
+    assert.match(demandOut.stdout, /body len\(%x\)/);
+    assert.match(demandOut.stdout, /body greet\(%name, %len\)/);
+    assert.match(demandOut.stdout, /body readField\(%o\)/);
+    assert.match(demandOut.stdout, /body computedString\(%s, %k, %String\.prototype\)/);
+    assert.match(demandOut.stdout, /body firstChar\(%s, %String\.prototype, %Array\.prototype\)/);
+    assert.match(demandOut.stdout, /%String\.prototype\.charAt/);
 
     process.stdout.write("cli-inspection: --lang, --help, --explain, --fn, -dlowering/-dcalculus/-dfacts/-deffects/-dwork/-dcontracts/-dall, --raw-slots, --json, and refused-unit STOPPED trace all passed\n");
   } finally {

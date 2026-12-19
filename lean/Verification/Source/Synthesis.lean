@@ -748,16 +748,17 @@ def readField (vars : List (String × Ty Tree)) (A : Ty Tree) (fld : PropKey) : 
     if tag == .isStr && fld == lengthKey then
       out := out ++ (← prim .num)
     else
-      -- Plans.primitiveArms (Plans.lean:646-648) refuses the same missing
-      -- prototype; it is a located read refusal, not an unknown construct.
-      let P ← tryCatch (protoFor vars tag) fun m => throw (readRefusal m)
+      -- Whether the prototype was omitted (no declared member matches this unit's
+      -- reads) or lacks `fld`, the primitive's prototype names no such field.
+      let some P := (← tryCatch (some <$> protoFor vars tag) fun _ => pure none)
+        | throw (readRefusal s!"a primitive's prototype names no field '{fld}'")
       let some B := fieldRow G P fld | throw (readRefusal s!"a primitive's prototype names no field '{fld}'")
       recordMember P fld
       out := out ++ B
   if !funs.isEmpty then
     let some P := vars.lookup SourceTypes.functionPrototypeName
-      | throw s!"{SourceTypes.functionPrototypeName} is not in scope"
-    let some B := fieldRow G P fld | throw (readRefusal "Function.prototype names no field 'toString'")
+      | throw (readRefusal s!"Function.prototype names no field '{fld}'")
+    let some B := fieldRow G P fld | throw (readRefusal s!"Function.prototype names no field '{fld}'")
     recordName SourceTypes.functionPrototypeName
     recordMember P fld
     out := out ++ B
@@ -1596,7 +1597,12 @@ def memberFor (vars : List (String × Ty Tree)) (O : Ty Tree) (fld : PropKey) :
     Compiler (Option (MethodMembers.Sig (Ty Tree))) := do
   let G ← graphNow
   let O ← match O.filterMap (shapeOf G) |>.eraseDups with
-    | [tag] => if O.all (fun l => shapeOf G l == some tag) then protoFor vars tag else pure O
+    | [tag] =>
+      if O.all (fun l => shapeOf G l == some tag) then
+        match ← tryCatch (some <$> protoFor vars tag) fun _ => pure none with
+        | some P => pure P
+        | none => return none
+      else pure O
     | _ => pure O
   if let some m := ProgramTyping.memberOf G O fld then
     recordMember O fld
@@ -7281,8 +7287,9 @@ end
 
 /-- The module actions a body reads, in environment order, including
 implicit prototype and uninitialized-binding reads. -/
-def readBindings (f : Fragment.Fn) (module : List (String × Compiler (Ty Tree))) :=
-  let reads := Std.HashSet.ofList (moduleReadNames f.body)
+def readBindings (f : Fragment.Fn) (module : List (String × Compiler (Ty Tree)))
+    (protoKeys : String → Option (List PropKey) := fun _ => none) :=
+  let reads := Std.HashSet.ofList (moduleReadNames f.body (f.params.any (·.rest)) protoKeys)
   module.filter fun v => reads.contains v.1
 
 private def walkWithBindings (T : EquationStore.State) (f : Fragment.Fn)
@@ -7364,9 +7371,10 @@ def walkUnit (T : EquationStore.State) (f : Fragment.Fn)
     (module : List (String × Compiler (Ty Tree))) (generics : List (String × Generic) := [])
     (force : List String := []) (scope : Option (PositiveGraphs.SchemeRow Tree × List String) := none)
     (schemes : List (Span × Ty Tree) := [])
-    (initBinders : List (String × Tree × Option (Ty Tree)) := []) (moduleCells : List String := []) :
+    (initBinders : List (String × Tree × Option (Ty Tree)) := []) (moduleCells : List String := [])
+    (protoKeys : String → Option (List PropKey) := fun _ => none) :
     Except String (Walk × EquationStore.State) :=
-  walkWithBindings T f (readBindings f module) generics force scope schemes initBinders moduleCells
+  walkWithBindings T f (readBindings f module protoKeys) generics force scope schemes initBinders moduleCells
 
 /-- The walk and its grown store depend on the module actions only through
 the ordered bindings selected for this body. -/
@@ -7375,9 +7383,10 @@ theorem walkUnit_bindings_congr (T : EquationStore.State) (f : Fragment.Fn)
     (force : List String := []) (scope : Option (PositiveGraphs.SchemeRow Tree × List String) := none)
     (schemes : List (Span × Ty Tree) := [])
     (initBinders : List (String × Tree × Option (Ty Tree)) := []) (moduleCells : List String := [])
-    (h : readBindings f module = readBindings f other) :
-    walkUnit T f module generics force scope schemes initBinders moduleCells =
-      walkUnit T f other generics force scope schemes initBinders moduleCells := by
+    (protoKeys : String → Option (List PropKey) := fun _ => none)
+    (h : readBindings f module protoKeys = readBindings f other protoKeys) :
+    walkUnit T f module generics force scope schemes initBinders moduleCells protoKeys =
+      walkUnit T f other generics force scope schemes initBinders moduleCells protoKeys := by
   unfold walkUnit
   rw [h]
 
@@ -7444,7 +7453,8 @@ def retypeUnitWith (T : EquationStore.State) (f : Fragment.Fn) (fc : SourceClaim
     (module : List (String × Compiler (Ty Tree))) (generics : List (String × Generic) := [])
     (parts : String := "xec") (force : List String := [])
     (scope : Option (PositiveGraphs.SchemeRow Tree × List String) := none)
-    (initBinders : List (String × Tree × Option (Ty Tree)) := []) (moduleCells : List String := []) :
+    (initBinders : List (String × Tree × Option (Ty Tree)) := []) (moduleCells : List String := [])
+    (protoKeys : String → Option (List PropKey) := fun _ => none) :
     Except String (EquationStore.State × SourceClaims.Function Tree × Option (List (String × Ty Tree)) ×
       Std.HashMap (SourcePoint × String) (List (String × Ty Tree) × List (String × List (List PropKey × Ty Tree))) ×
       Std.HashMap Span (List (String × Ty Tree) × List (String × List (List PropKey × Ty Tree))) ×
@@ -7455,7 +7465,7 @@ def retypeUnitWith (T : EquationStore.State) (f : Fragment.Fn) (fc : SourceClaim
   let fRet := match resultWithFootprint T f.ret fc.resultFootprint fc.resultPreservesPublicHeap with
     | .ok ret => { f with ret }
     | .error _ => f
-  let (w, T') ← walkUnit T fRet module generics force scope (schemes := schemes) (initBinders := initBinders) (moduleCells := moduleCells)
+  let (w, T') ← walkUnit T fRet module generics force scope (schemes := schemes) (initBinders := initBinders) (moduleCells := moduleCells) (protoKeys := protoKeys)
   return retypeFromWalk T' w fc parts
 
 end Verification.SourceElaboration.Synthesis

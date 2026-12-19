@@ -106,6 +106,19 @@ inductive ModuleType (ι : Type) where
 position, and its type, or why it has none. -/
 abbrev ModuleValue (ι : Type) := String × Span × Except String (ModuleType ι)
 
+/-- Extract the declared property keys of each built-in prototype value in
+`module` (other than `[[Array.prototype]]`, which is demanded by array
+allocation rather than member key reads). -/
+def protoKeysOfModule (T : EquationStore.State) (module : List (ModuleValue Tree)) :
+    String → Option (List PropKey) :=
+  let G := SourceTypes.graph T
+  let pairs := module.filterMap fun (n, _, mt) =>
+    if !SourceTypes.prototypeNames.contains n || n == SourceTypes.arrayPrototypeName then none
+    else match mt with
+      | .ok (.written j) => (graphClaimLabels j).map fun P => (n, protoMemberKeys G P)
+      | _ => none
+  fun n => pairs.lookup n
+
 /-- The table is the one the claims were lowered into; annotations the claims
 did not mention grow it, and the request carries the result. The request's
 contract reads are the members the lowering read and the values `values`
@@ -122,7 +135,7 @@ gives of the names it read. -/
   let scope : List (ScopeBinding Tree) := f.params.map (fun p => held ⟨p.name,none⟩)
   -- The module functions this body mentions, outermost: a parameter or local
   -- of the same name shadows one, as in JavaScript.
-  let mentioned := moduleReadNames f.body
+  let mentioned := moduleReadNames f.body (f.params.any (·.rest)) (protoKeysOfModule T module)
   let siblings := module.filter fun g => mentioned.contains g.1
   if f.name == "undefined" || hasName scope "undefined" then
     throw "shadowing undefined is outside the fragment"

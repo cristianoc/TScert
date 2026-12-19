@@ -20,8 +20,8 @@ import { childOf, childrenOf, nameOf, isImport, isTypeAlias, namedAccess } from 
 import { wildcardReadings, classInstance, isAmbientClass, computedAlias, emptyObject, literalDefaultName, computedForm, deferredOf, expandMapped, mapped, mapTypeParts, typeParts, members, numericKey, oneTerm, overloadTerm, optionalTerm, reduceLiteralIntersection, restPositions, restTerm, signature, signatures, statedResult, substitute,
   typeTerm, validateAnnotation, visitType, WITHIN_PLACE, FRESH_PLACE, type AwaitedHook, type ComputedHook, type EnumeratedHook, type KeysHook, type Mapped, type MappedMember, type MappedTransform,
   type AliasHook, type ModifiersHook, type RecordHook, type TermScope } from "./type-term.mts";
-import { arrayPrototype, arraySpec, functionPrototype, functionPrototypeName, interfaceSpec, mergeMessage, mergeRefusal, primitiveKinds, primitivePrototype,
-  primitivePrototypeName, collectionIteratorMark, nativeCollectionIterator, nativeCollectionIteratorDefinition, nativeCollectionView, nativeCollectionViewDefinition, type CollectionKind, type SpecEntry, splitSeparators, type SpecLibrary, type PrimitiveKind } from "./array-prototype.mts";
+import { arrayPrototype, arraySpec, demandedSpecEntries, emptyKeyDemand, functionPrototype, functionPrototypeName, functionSpec, interfaceSpec, mergeKeyDemand, mergeMessage, mergeRefusal, primitiveKinds, primitivePrototype,
+  primitivePrototypeName, primitiveSpec, collectionIteratorMark, nativeCollectionIterator, nativeCollectionIteratorDefinition, nativeCollectionView, nativeCollectionViewDefinition, type CollectionKind, type KeyDemand, type SpecEntry, splitSeparators, type SpecLibrary, type PrimitiveKind } from "./array-prototype.mts";
 import { intrinsics, intrinsicModule, resolutionIntrinsics, resolvableDeclaration, stableDefinition, iterateIteratorName, iterateName, unionIterationName, unionIterationParts, iterateRegExpStringName, iterateSegmentsName, iterateMapName, iterateSetName, iterateStringName,
   iterationIntrinsic, hasPropertyName, openReadIntrinsic, elementAtName, freezeName, byteAtName, byteLengthName, byteSetName, byteSubarrayName, byteFillName, byteCopyWithinName, byteCopyName, nonThenable, restFromIntrinsic, spreadName, enumIntrinsic, enumMembersTerm,
   literalTerm, assertionFailureName, type EnumMemberValue, type EnumReverse } from "./intrinsics.mts";
@@ -218,14 +218,53 @@ function functionLike(checker: Checker, type: Type): boolean {
       part.getSymbol()?.name === "Function");
 }
 
-/** Whether a node is a member access of the key `name`: `o.name`, or
- * `o[k]` at a key TypeScript types as that one string literal, as the
- * parser resolves a computed key. */
-function memberNamed(checker: Checker, node: Node, name: string): boolean {
-  if (ts.isPropertyAccessExpression(node)) return node.name.text === name;
-  if (!ts.isElementAccessExpression(node)) return false;
-  const key = checker.getTypeAtLocation(node.argumentExpression);
-  return !!key && isStringLiteralType(key) && key.value === name;
+/** Well-known symbol key spelling `[Symbol.<name>]` when written directly as
+ * `Symbol.<name>`. */
+function symbolPropertyName(node: Node): string | null {
+  if (ts.isParenthesizedExpression(node)) return symbolPropertyName(node.expression);
+  if (ts.isPropertyAccessExpression(node) && ts.isIdentifier(node.expression) &&
+      node.expression.text === "Symbol" && ts.isIdentifier(node.name)) {
+    return `[Symbol.${node.name.text}]`;
+  }
+  return null;
+}
+
+/** Property key domain denoted by a computed key's TypeScript type:
+ * - string literals contribute their exact names;
+ * - numeric and bigint types contribute `numeric` (their `ToString` domain);
+ * - any other key type (`string`, `symbol`, template literal, `unknown`, …)
+ *   is open. */
+function keyDemandOfType(key: Type): KeyDemand {
+  const parts = isUnionType(key) ? key.getTypes() : [key];
+  const demand = emptyKeyDemand();
+  for (const part of parts) {
+    if (isStringLiteralType(part)) {
+      demand.keys.add(part.value);
+    } else if ((part.flags & (TypeFlags.NumberLike | TypeFlags.BigIntLike)) !== 0) {
+      demand.numeric = true;
+    } else {
+      return emptyKeyDemand(true);
+    }
+  }
+  return demand;
+}
+
+/** Property key domain demanded by a property or element access expression. */
+function memberKeyDemand(checker: Checker, access: Node): KeyDemand | null {
+  if (ts.isPropertyAccessExpression(access)) {
+    const demand = emptyKeyDemand();
+    demand.keys.add(access.name.text);
+    return demand;
+  }
+  if (!ts.isElementAccessExpression(access)) return null;
+  const sym = symbolPropertyName(access.argumentExpression);
+  if (sym !== null) {
+    const demand = emptyKeyDemand();
+    demand.keys.add(sym);
+    return demand;
+  }
+  const key = checker.getTypeAtLocation(access.argumentExpression);
+  return key ? keyDemandOfType(key) : emptyKeyDemand(true);
 }
 
 /** Whether a member access is written: an assignment's or a compound
@@ -3861,26 +3900,42 @@ function collectPrototypes(g: GraphState): void {
   const { checker, client, libraryFile } = g;
   const { policy, rootsRequested, operationsRequested } = g.services;
   const ov = graphSpecLibrary(g);
-  const primitives = new Map<PrimitiveKind, Span>();
-  let stringSplit: Span | undefined;
-  let functionToString: Span | undefined;
+  const primitiveDemands = new Map<PrimitiveKind, { at: Span; demand: KeyDemand }>();
+  const addPrimitiveDemand = (kind: PrimitiveKind, at: Span, incoming: KeyDemand): void => {
+    const existing = primitiveDemands.get(kind);
+    if (!existing) {
+      const demand = emptyKeyDemand();
+      mergeKeyDemand(demand, incoming);
+      primitiveDemands.set(kind, { at, demand });
+    } else {
+      mergeKeyDemand(existing.demand, incoming);
+    }
+  };
+  let functionDemand: { at: Span; demand: KeyDemand } | undefined;
+  const addFunctionDemand = (at: Span, incoming: KeyDemand): void => {
+    if (!functionDemand) {
+      const demand = emptyKeyDemand();
+      mergeKeyDemand(demand, incoming);
+      functionDemand = { at, demand };
+    } else {
+      mergeKeyDemand(functionDemand.demand, incoming);
+    }
+  };
   for (const span of operationsRequested.memberReceivers ?? []) {
     const receiver = expressionAt(client, span);
     if (!receiver) throw declarationError(span, "TypeScript member receiver missing");
     const type = checker.getTypeAtLocation(receiver);
     const kinds = type ? primitivesOf(type) : [];
-    for (const kind of kinds)
-      if (!primitives.has(kind)) primitives.set(kind, span);
     const member = receiver.parent;
-    if (member && memberNamed(checker, member, "toString") && type && functionLike(checker, type)) {
-      if (writtenMember(member))
+    const demand = member ? memberKeyDemand(checker, member) : emptyKeyDemand(true);
+    if (demand === null) continue;
+    for (const kind of kinds) addPrimitiveDemand(kind, span, demand);
+    if (type && functionLike(checker, type)) {
+      if (member && writtenMember(member) && demandedSpecEntries(functionSpec, demand).length > 0)
         refuseGraphAt([member.getStart(client), member.end], Error(
           "a write of `toString` on a function is outside the fragment: the program's functions own no `toString` (SOURCE-CONTRACTS.md, \"Function.prototype.toString\")"));
-      functionToString ??= span;
+      addFunctionDemand(span, demand);
     }
-    if (kinds.includes("string") && member && ts.isPropertyAccessExpression(member) &&
-        member.name.text === "split" && member.parent && ts.isCallExpression(member.parent))
-      stringSplit ??= span;
   }
   for (const name of ["Object", "Function"]) {
     const parts = (checker.resolveName(name, SymbolFlags.Interface, client, false)?.declarations ?? [])
@@ -3888,7 +3943,7 @@ function collectPrototypes(g: GraphState): void {
     const { refusal } = mergeRefusal(checker, libraryFile, parts, ov.reviewed);
     if (refusal) throw declarationError(rootsRequested.root ?? [0, 0], mergeMessage(name, refusal));
   }
-  const arraysAt = rootsRequested.arrays ?? stringSplit;
+  const arraysAt = rootsRequested.arrays;
   if (arraysAt) {
     try {
       g.outputs.arrayProto = arrayPrototype(checker, client, ov, policy.arraySpec ?? arraySpec);
@@ -3896,9 +3951,12 @@ function collectPrototypes(g: GraphState): void {
       throw declarationError(arraysAt, messageOf(error), error);
     }
   }
-  for (const [kind, at] of primitives) {
+  for (const [kind, { at, demand }] of primitiveDemands) {
+    const entries = demandedSpecEntries(primitiveSpec[kind], demand);
+    if (entries.length === 0) continue;
     try {
-      const definition = primitivePrototype(checker, client, ov, kind, splitSeparators(client));
+      const separators = kind === "string" && entries.some(e => e.name === "split") ? splitSeparators(client) : [];
+      const definition = primitivePrototype(checker, client, ov, kind, separators, entries);
       g.outputs.primitiveProtos.push(definition);
       const name = primitivePrototypeName(kind);
       g.outputs.values.push({ binding: { local: name, imported: name, specifier: prototypeSpecifier, span: at },
@@ -3909,17 +3967,21 @@ function collectPrototypes(g: GraphState): void {
       refuseGraphAt(at, error);
     }
   }
-  if (functionToString) {
-    try {
-      const definition = functionPrototype(checker, client, ov);
-      g.outputs.primitiveProtos.push(definition);
-      g.outputs.values.push({ binding: { local: functionPrototypeName, imported: functionPrototypeName,
-          specifier: prototypeSpecifier, span: functionToString },
-        declaration: definition.declaration, construct: false, typeParams: [],
-        type: { k: "reference", reference: { name: definition.declaration.name, span: functionToString,
-          arguments: [], target: definition.declaration }, args: [], span: functionToString } });
-    } catch (error) {
-      refuseGraphAt(functionToString, error);
+  if (functionDemand) {
+    const entries = demandedSpecEntries(functionSpec, functionDemand.demand);
+    if (entries.length > 0) {
+      const at = functionDemand.at;
+      try {
+        const definition = functionPrototype(checker, client, ov, entries);
+        g.outputs.primitiveProtos.push(definition);
+        g.outputs.values.push({ binding: { local: functionPrototypeName, imported: functionPrototypeName,
+            specifier: prototypeSpecifier, span: at },
+          declaration: definition.declaration, construct: false, typeParams: [],
+          type: { k: "reference", reference: { name: definition.declaration.name, span: at,
+            arguments: [], target: definition.declaration }, args: [], span: at } });
+      } catch (error) {
+        refuseGraphAt(at, error);
+      }
     }
   }
 }

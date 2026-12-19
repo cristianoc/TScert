@@ -1440,7 +1440,7 @@ private def includeInitIndices (pm : PreparedModule) (members : List UnitRef)
     | some .initialization => residual
     | _ => []
   for (_, _, fn) in bodyEntries do
-    for nm in SourceElaboration.moduleReadNames fn.body ++ fn.body.flatMap SourceElaboration.stmtNames do
+    for nm in SourceElaboration.moduleReadNames fn.body (fn.params.any (·.rest)) ++ fn.body.flatMap SourceElaboration.stmtNames do
       for k in owners.getD nm [] do
         work := k :: work
   let mut seen : Std.HashSet Nat := {}
@@ -1515,8 +1515,8 @@ private def projectUnitRaw (pm : PreparedModule) (req : Json) (extraOptional : L
   let initArrStmts := initStmts.toArray
   let ownInitStmts : List Fragment.Stmt := initIndices.filterMap fun k => initArrStmts[k]?
   let bodyReads := (bodyEntries.flatMap fun (_, _, fn) =>
-      SourceElaboration.moduleReadNames fn.body ++ fn.body.flatMap SourceElaboration.stmtNames) ++
-    (if ownInitStmts.isEmpty then [] else SourceElaboration.moduleReadNames ownInitStmts ++ ownInitStmts.flatMap SourceElaboration.stmtNames)
+      SourceElaboration.moduleReadNames fn.body (fn.params.any (·.rest)) declIndex.protoMemberKeys ++ fn.body.flatMap SourceElaboration.stmtNames) ++
+    (if ownInitStmts.isEmpty then [] else SourceElaboration.moduleReadNames ownInitStmts (protoKeys := declIndex.protoMemberKeys) ++ ownInitStmts.flatMap SourceElaboration.stmtNames)
   let calleeNames := callees.map Prod.fst
   let sigEntries := fnRefs.filter fun (idx, _, fn) =>
     !bodyIndices.contains idx && (bodyReads.contains fn.name || calleeNames.contains fn.name)

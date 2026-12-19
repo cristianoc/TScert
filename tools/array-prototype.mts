@@ -28,7 +28,7 @@ import { join } from "node:path";
 import { SymbolFlags, type Checker } from "typescript/unstable/sync";
 import * as ts from "typescript/unstable/ast";
 import type { Node } from "typescript/unstable/ast";
-import { oneTerm, signatures, typeTerm, type TermScope } from "./type-term.mts";
+import { oneTerm, signatures, typeTerm, visitType, type TermScope } from "./type-term.mts";
 import { termText } from "./named-record.mts";
 import type { JsonObject } from "./calculus.mts";
 import type { DeclarationIdentity, PropertyKey, TypeDefinition, TypeTerm } from "./declaration-types.mts";
@@ -251,12 +251,71 @@ type Prototype = {
   binders: string[];
   receiver: (from: string) => TypeTerm;
   entries: readonly SpecEntry[];
+  /** Standard library interfaces to validate with `mergeRefusal` even when `entries` is empty. */
+  validateInterfaces?: readonly string[];
   /** The effect a member's signatures state where its entry states none:
    * the empty footprint where every listed member, at each signature the
    * library spec reads, runs no client code and writes no location the call did
    * not allocate. */
   effect: Effect;
 };
+
+/** Whether a JS property name can be produced by `ToString` of a `number` or
+ * `bigint` (ECMA-262 `Number::toString` / `BigInt::toString`). */
+export function isNumericPropertyName(name: string): boolean {
+  return name === "NaN" || /^-?(?:\d+(?:\.\d+)?(?:e[+-]\d+)?|Infinity)$/.test(name);
+}
+
+/** A domain of property keys demanded of a prototype contract:
+ * - `open`: an open key type (`string`, `symbol`, template literal, or unknown)
+ *   that may denote any declared member;
+ * - `numeric`: a numeric or bigint key type whose `ToString` domain denotes
+ *   numeric property names (`isNumericPropertyName`);
+ * - `keys`: exact property key names (string literals and `[Symbol.*]`). */
+export interface KeyDemand {
+  open: boolean;
+  numeric: boolean;
+  keys: Set<string>;
+}
+
+/** Construct an empty key demand (or open when `open` is true). */
+export function emptyKeyDemand(open: boolean = false): KeyDemand {
+  return { open, numeric: false, keys: new Set() };
+}
+
+/** Merge `incoming` into `target`. */
+export function mergeKeyDemand(target: KeyDemand, incoming: KeyDemand): void {
+  if (target.open) return;
+  if (incoming.open) {
+    target.open = true;
+    return;
+  }
+  if (incoming.numeric) target.numeric = true;
+  for (const k of incoming.keys) target.keys.add(k);
+}
+
+/** Whether a key demand can match property key `name`. */
+export function keyDemandMatches(demand: KeyDemand, name: string): boolean {
+  return demand.open || demand.keys.has(name) || (demand.numeric && isNumericPropertyName(name));
+}
+
+/** The entries of a prototype contract `spec` that `demand` can reach. */
+export function demandedSpecEntries(spec: readonly SpecEntry[], demand: KeyDemand): SpecEntry[] {
+  if (demand.open) return [...spec];
+  return spec.filter(e => keyDemandMatches(demand, e.name));
+}
+
+/** Whether `term` mentions a reference to `target`. */
+function mentionsDeclaration(term: TypeTerm, target: DeclarationIdentity): boolean {
+  let found = false;
+  visitType(term, t => {
+    if (!found && t.k === "reference" &&
+        t.reference.target.module === target.module && t.reference.target.name === target.name) {
+      found = true;
+    }
+  });
+  return found;
+}
 
 /** `ArrayProto` as a declaration: a record of readonly members, each a scheme
  * over the array's element binder `T` and the member's own binders, whose one
@@ -267,7 +326,6 @@ export function arrayPrototype(checker: Checker, at: Node, library: SpecLibrary,
   const result = prototype(checker, at, library, { identity: arrayProtoIdentity, binders: ["T"], entries,
     effect: ordinaryEffect,
     receiver: from => ({ k: "array", presence: "readable", readonly: from === "ReadonlyArray", element, span: [0, 0] }) });
-  if (!entries.some(e => ["join", "toString", "sort"].includes(e.name))) return [result];
   if (result.expression?.k !== "object") throw Error("a prototype contract must be an object");
   let hasToPrimitiveHook = false;
   for (const hookSpec of arrayPrototypeHooks) {
@@ -284,6 +342,7 @@ export function arrayPrototype(checker: Checker, at: Node, library: SpecLibrary,
       });
     }
   }
+  if (!mentionsDeclaration(result.expression, stringConvertibleDef.declaration)) return [result];
   const conversion: TypeDefinition = hasToPrimitiveHook
     ? stringConvertibleDef
     : { ...stringConvertibleDef, expression: primitiveElements };
@@ -349,6 +408,7 @@ export function primitivePrototype(checker: Checker, at: Node, library: SpecLibr
     }
   }
   return prototype(checker, at, library, { identity: primitiveProtoIdentity(kind), binders: [], entries: updated,
+    validateInterfaces: [wrapperName[kind]],
     effect: emptyEffect, receiver: () => ({ k: "atom", name: kind, span: [0, 0] }) });
 }
 
@@ -362,7 +422,7 @@ export function primitivePrototype(checker: Checker, at: Node, library: SpecLibr
  * `Function.prototype` holds one: the program's functions own none
  * (SOURCE-CONTRACTS.md, "Function.prototype.toString"), and external code's
  * are assumed to (DESIGN.md, "Trust surface"). */
-const functionSpec: readonly SpecEntry[] =
+export const functionSpec: readonly SpecEntry[] =
   requireEntries(loadedCollections.interfaces, "Function", "collections.d.ts");
 const functionProtoIdentity: DeclarationIdentity =
   { module: "tscert/function-prototype", name: "FunctionProto", span: [0, 0] };
@@ -590,6 +650,7 @@ function prototype(checker: Checker, at: Node, library: SpecLibrary, proto: Prot
     return first;
   };
 
+  for (const name of proto.validateInterfaces ?? []) libraryOf(name);
   // Each entry's trust fields are checked as the library spec is loaded, at the
   // effects its signatures state (`checkTrust`).
   for (const entry of proto.entries)

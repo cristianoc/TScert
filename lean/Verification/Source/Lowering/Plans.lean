@@ -667,11 +667,11 @@ both hold values. -/
   if F.length < B.length && !F.isEmpty && !N.isEmpty then some (N, F) else none
 
 /-- How a member read reaches a primitive of one shape: a string's own
-`length`, or the member of its wrapper's prototype, held in slot `proto` at
-`P`, through a fresh wrapper of type `R` owning only its `[[proto]]` key. -/
+`length`, or the member read directly from its wrapper's prototype, held in
+slot `proto` at `P`. -/
 inductive PrimitiveArm (ι : Type) where
   | length
-  | proto (proto : Nat) (P R : Ty ι)
+  | proto (proto : Nat) (P : Ty ι)
 
 /-- Whether a type has a primitive's shape among its clauses: a string, a
 number, a bigint or a boolean, whose members are its prototype's. -/
@@ -705,12 +705,11 @@ one row gets the call one alternative gets, the member read, then the call. -/
     inert && (ProgramTyping.restSigs G B).isEmpty
 
 /-- The shapes a member read of `O` dispatches on: each primitive shape among
-`O`'s clauses, with the arm that reads it (`ToObject`'s wrapper, whose
-prototype is the built-ins'), and, for `toString`, a function among them,
-read through a fresh object whose prototype is `Function.prototype`: a
-function's lookup of `toString` reaches `Function.prototype`'s, as no
-function owns one and none inherits one from an object before it. An object
-shape needs none. -/
+`O`'s clauses, with the arm that reads it directly from its wrapper's prototype,
+and, for `toString`, a function among them, read directly from
+`Function.prototype`: a function's lookup of `toString` reaches
+`Function.prototype`'s, as no function owns one and none inherits one from an
+object before it. An object shape needs none. -/
 @[nospecialize] def primitiveArms (scope : List (ScopeBinding Tree)) (K : List (Ty Tree)) (O : Ty Tree)
     (fld : PropKey) : Compiler (List (Tag × (PrimitiveArm Tree))) := do
   let G := SourceTypes.graph (← table)
@@ -728,17 +727,12 @@ shape needs none. -/
       | throw s!"a member of a primitive is read from {name}, which this unit does not see"
     recordName name
     let some P := K[p]? | throw "internal prototype slot mismatch"
-    -- The wrapper object `alloc` makes: its prototype slot is an ordinary
-    -- own key, role `field`.
-    let R ← lower (SourceTypes.use (.refs [(SourceTypes.protoField, .field, P)] [] [] [] []
-      [⟨true, [SourceTypes.protoField]⟩]))
-    recordHints [R]
-    return (tag, .proto p P [R])
+    return (tag, .proto p P)
 
 /-- One arm's read of slot `o`. -/
 @[nospecialize] private def PrimitiveArm.term (fld : PropKey) (o : Nat) : PrimitiveArm ι → Tm
   | .length => .lenOf (.var o)
-  | .proto p _ _ => .readAt fld (.makeAt .absent [SourceTypes.protoField] [.var p])
+  | .proto p _ => .readAt fld (.var p)
 
 /-- `x.k` with `x` in slot `o` of a type with primitive shapes: a test of each
 shape selecting its arm, then the object read. Each arm is JavaScript's read
@@ -774,14 +768,16 @@ is read as an object (`readCell`). -/
   let N : Ty Tree := [← lower (SourceTypes.use .num)]
   let armPlan (L : List (Ty Tree)) (label : Tree) : PrimitiveArm Tree → Except String (DirectProof.Plan Tree)
     | .length => pure (DirectProof.node L (.lenOf (.var o)) N .lenStr [DirectProof.var L o [label]])
-    | .proto p P R => do
+    | .proto p P => do
       let [.refs gs [] ws _ _ _ _] := PositiveRules.expand G P
         | throw "a primitive's prototype contract must be a record"
-      let some B := (Stored.views gs ++ ws.filter (·.1 != lengthKey)).lookup fld
-        | throw s!"read of a member '{fld}' the primitive's prototype contract does not name"
-      let wrapper := DirectProof.node L (.makeAt .absent [SourceTypes.protoField] [.var p]) R .alloc
-        [DirectProof.var L p P]
-      pure (DirectProof.node L (.readAt fld wrapper.term) B (.readProto P) [wrapper])
+      match (Stored.views gs).lookup fld, (ws.filter (·.1 != lengthKey)).lookup fld with
+      | some B, _ =>
+        pure (DirectProof.node L (.readAt fld (.var p)) B .read [DirectProof.var L p P])
+      | none, some B =>
+        pure (DirectProof.node L (.readAt fld (.var p)) B .readView [DirectProof.var L p P])
+      | none, none =>
+        throw s!"read of a member '{fld}' the primitive's prototype contract does not name"
   let object := Tm.readAt fld (.var o)
   let rec chain (L : List (Ty Tree)) (label : Tree) :
       List (Tag × (PrimitiveArm Tree)) → Compiler (DirectProof.Plan Tree)
@@ -789,7 +785,7 @@ is read as an object (`readCell`). -/
     | (tag, arm) :: rest => do
       let term := dispatchTerm ((tag, arm) :: rest) fld o object
       if decide (Answers G [label] tag true) then
-        if let .proto _ P _ := arm then recordMember P fld
+        if let .proto _ P := arm then recordMember P fld
         return DirectProof.node L term A .ifTrue [DirectProof.cast L A (← armPlan L label arm)]
       else if decide (Answers G [label] tag false) then
         return DirectProof.node L term A .ifFalse [← chain L label rest]

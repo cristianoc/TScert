@@ -340,6 +340,27 @@ def DeclarationIndex.of (document : Json) : Except String DeclarationIndex := do
     references := references.insert id (implied ++ edges.toList ++ references.getD id [])
   return ⟨document, roots, values, definitions, references, resolution, usesResolution⟩
 
+/-- The property keys declared by a prototype value binding `name` in the
+declaration document, when it resolves to an object definition. Symbol keys
+are canonicalized to match `Fragment.Expr.read`. -/
+def DeclarationIndex.protoMemberKeys (index : DeclarationIndex) (name : String) :
+    Option (List PropKey) := do
+  let (_, vrow) :: _ := index.values.getD name [] | none
+  let declId := vrow.getObjValD "declaration"
+  let (_, drow) :: _ := index.definitions.getD declId [] | none
+  let fields ← (drow.getObjValD "expression" |>.getObjValAs? (Array Json) "fields").toOption
+  let symbols := (index.document.getObjValAs? (Array Json) "symbols").toOption.getD #[]
+  some (fields.toList.filterMap fun f =>
+    match f.getObjValD "name" with
+    | .str s => some (.str s)
+    | obj =>
+      match obj.getObjVal? "symbol" with
+      | .ok symVal =>
+        match Fragment.canonicalSymbol symbols "a prototype symbol key" symVal with
+        | .ok (.num n) => if n.exponent == 0 && n.mantissa ≥ 0 then some (.sym n.mantissa.toNat) else none
+        | _ => none
+      | .error _ => none)
+
 /-- Failed external reads of the declaration environment. The selected rows
 in the fragment carry the successful answers. -/
 structure MissingReads where
@@ -566,7 +587,14 @@ def bindingEnvironment (fr : Front) (reads : List String) : Option BindingEnviro
 private def BindingEnvironment.installCore (env : BindingEnvironment) (fr : Front)
     (stubs : List (String × Span × Option Json)) :
     Except String (EquationStore.State × List (SourceElaboration.ModuleValue Tree)) := do
-  let T := fr.d.types
+  let mut T0 := fr.d.types
+  for d in env.heads do
+    if let .array ro := d.kind then
+      if (T0.keys.get? s!"array|{ro}").isNone then
+        if let some p := T0.proto then
+          let (_, T') ← (EquationLowering.arrayHead ro (EquationLowering.mkApp p [])).run T0
+          T0 := T'
+  let T := T0
   let decl := fun (i : Nat) => env.origins[i]?.join.bind fun id => do
     let [j] := T.identities.getD id [] | none
     T.keys.get? s!"decl|{j}"

@@ -304,3 +304,62 @@ export function f(): number {
   }
   process.stdout.write("carried context: block annotations retain their lexical declaration identity\n");
 }
+
+// Demand-driven prototype & member collection (#498 Stage 1).
+{
+  const dir = runDirectory("tscert-demand-prototypes-");
+  writeFileSync(join(dir, "tsconfig.json"), JSON.stringify({
+    compilerOptions: { strict: true, noEmit: true, target: "ES2022" }, include: ["*.ts"],
+  }));
+  const fieldNames = (def: { expression: { k: string; fields?: { name: string | { symbol: number }; type: { k: string } }[] } | null } | undefined): string[] => {
+    assert.ok(def?.expression?.k === "object" && Array.isArray(def.expression.fields));
+    return def.expression.fields.map(f => typeof f.name === "string" ? f.name : `[sym:${f.name.symbol}]`);
+  };
+  try {
+    // 1. string.length alone emits neither StringProto nor ArrayProto.
+    const lenFile = join(dir, "len.ts");
+    writeFileSync(lenFile, `function len(x: string): number { return x.length; }\nexport function greet(name: string): number { return len("hello, " + name); }\n`);
+    const lenAst = parseFile(lenFile);
+    assert.equal(lenAst.declarations.definitions.some(d => d.declaration.module === "tscert/string-prototype"), false, "string.length loads no StringProto");
+    assert.equal(lenAst.declarations.definitions.some(d => d.declaration.module === "tscert/array-prototype"), false, "string.length loads no ArrayProto");
+
+    // 2. Single-method string read + array literal loads only `charAt` on StringProto and canonical ArrayProto.
+    const charFile = join(dir, "first-char.ts");
+    writeFileSync(charFile, `export function firstChar(s: string): string { const ys = [1, 2]; return ys.length > 0 ? s.charAt(0) : ""; }\n`);
+    const charAst = parseFile(charFile);
+    const strProto = charAst.declarations.definitions.find(d => d.declaration.module === "tscert/string-prototype");
+    assert.deepEqual(fieldNames(strProto), ["charAt"], "StringProto holds only accessed charAt");
+    const arrProto = charAst.declarations.definitions.find(d => d.declaration.module === "tscert/array-prototype");
+    assert.ok(arrProto?.expression?.k === "object");
+    const arrSchemes = arrProto.expression.fields.filter(f => f.type.k === "scheme");
+    assert.ok(arrSchemes.length > 0, "ArrayProto keeps canonical full contract when arrays are used");
+
+    // 3. Union-of-literal computed key loads only the union's members.
+    const unionFile = join(dir, "union-key.ts");
+    writeFileSync(unionFile, `export function pick(s: string, k: "trim" | "toUpperCase"): string { return k === "trim" ? s[k]() : s[k](); }\n`);
+    const unionAst = parseFile(unionFile);
+    const unionStrProto = unionAst.declarations.definitions.find(d => d.declaration.module === "tscert/string-prototype");
+    assert.deepEqual(fieldNames(unionStrProto).sort(), ["toUpperCase", "trim"], "union computed key loads only its literals");
+
+    // 4. Open string computed key falls back to the full StringProto spec.
+    const openPrimFile = join(dir, "open-prim.ts");
+    writeFileSync(openPrimFile, `export function readPrim(s: string, k: "trim" | (string & {})): unknown { return (s as string)[k as keyof string]; }\n`);
+    const openPrimAst = parseFile(openPrimFile);
+    const openStrProto = openPrimAst.declarations.definitions.find(d => d.declaration.module === "tscert/string-prototype");
+    assert.ok(fieldNames(openStrProto).length > 10, "open string key falls back to full StringProto");
+
+    // 5. Non-prototype keys (`s["0"]`, `s[0]`, union `{ foo }` access, `fn.name`) emit no empty prototypes.
+    const nonProtoFile = join(dir, "non-proto.ts");
+    writeFileSync(nonProtoFile, [
+      `export function codeUnit(s: string, i: number): string | undefined { return i === 0 ? s["0"] : s[i]; }`,
+      `export function unionRead(x: string | { foo: number }): number { return typeof x === "string" ? x.length : x.foo; }`,
+      `export function fnName(f: () => void): string { return f.name; }`,
+    ].join("\n") + "\n");
+    const nonProtoAst = parseFile(nonProtoFile);
+    assert.equal(nonProtoAst.declarations.definitions.some(d => d.declaration.module === "tscert/string-prototype"), false, "non-prototype keys on string emit no empty StringProto");
+    assert.equal(nonProtoAst.declarations.definitions.some(d => d.declaration.module === "tscert/function-prototype"), false, "fn.name emits no FunctionProto");
+  } finally {
+    closeParser();
+  }
+  process.stdout.write("demand-driven prototypes: contract-driven key intersection, single/union/open subsets, non-prototype omission, and canonical ArrayProto verified\n");
+}
