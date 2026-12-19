@@ -161,6 +161,9 @@ theorem Equations.scheme_binders (equations : Equations) (i : Label equations.si
     | meet p cs ps =>
       simp [Equations.graph, NormalGraph.ofRowMap, Equations.row, Equations.baseRow, Template.instantiate, hb,
         GraphRow.map] at hs
+    | proto cs =>
+      simp [Equations.graph, NormalGraph.ofRowMap, Equations.row, Equations.baseRow, Template.instantiate, hb,
+        GraphRow.map] at hs
   · intro scope slot hs
     simp [Equations.graph, NormalGraph.ofRowMap, Equations.row, Equations.baseRow] at hs
   · intro o i k hs

@@ -33,12 +33,12 @@ namespace StoreMap
 variable {G : NormalGraph ι} {H : NormalGraph κ}
 
 /-- **The exception families agree along a store map** (proved). -/
-theorem excOf_eq (m : StoreMap G H) : excOf H = excOf G :=
+theorem excOf_eq (m : StoreMap G H) (hpr : m.ProtoConsistent) : excOf H = excOf G :=
   m.builtinExc_eq fun S T hS hT => by
     show mixedValues H _ T = mixedValues G _ S
     unfold mixedValues
     rw [setSem_ext hT]
-    exact m.setSem_map fun j hj => m.denote_eq m.related_empty (hS j hj)
+    exact m.setSem_map fun j hj => m.denote_eq hpr m.related_empty (hS j hj)
 
 /-- **A store map relates built-ins to built-ins** (proved): both graphs
 state them or neither does. -/
@@ -73,7 +73,7 @@ theorem matchStores_sound_builtins [Inhabited κ] {G : NormalGraph ι} {H : Norm
     ∃ (m : StoreMap G H) (r' : ArrayBuiltins κ), (∀ j ∈ I, m.D j) ∧ (∀ x, x ∈ A ↔ x ∈ I.map m.φ) ∧
       H.builtins = some r' ∧ r'.keys = r.keys ∧ (∀ x, x ∈ r'.proto ↔ x ∈ r.proto.map m.φ) ∧
       (∀ x, x ∈ r'.unknown ↔ x ∈ r.unknown.map m.φ) ∧ (∀ j ∈ r.proto, m.D j) ∧ (∀ j ∈ r.unknown, m.D j) ∧
-      excOf H = excOf G := by
+      (m.ProtoConsistent → excOf H = excOf G) := by
   obtain ⟨m, hI, hA⟩ := matchStores_sound hcanon henv h
   have hb := m.builtins
   rw [hG] at hb
@@ -83,6 +83,6 @@ theorem matchStores_sound_builtins [Inhabited κ] {G : NormalGraph ι} {H : Norm
     rw [hh] at hb
     obtain ⟨hk, hp, hu⟩ := hb
     obtain ⟨hpD, huD⟩ := m.builtinsIn r hG
-    exact ⟨m, r', hI, hA, rfl, hk, hp, hu, hpD, huD, m.excOf_eq⟩
+    exact ⟨m, r', hI, hA, rfl, hk, hp, hu, hpD, huD, fun hpr => m.excOf_eq hpr⟩
 
 end Verification.StoreMaps

@@ -602,6 +602,39 @@ control("module interfaces: rows of another signature", async (): Promise<void> 
   say("rows of another signature: a result of another type and a key of another symbol refused at the read");
 });
 
+control("module interfaces: forged prototype row table entries", async (): Promise<void> => {
+  // Built-in prototype rows serialize on the wire as compact opaque `{"proto":[]}`
+  // handles. Forging clauses onto a prototype row is refused by the table decoder,
+  // and replacing the prototype row with a plain clause row is refused by the
+  // store-map check.
+  const artifacts = run("interface-rows-symbol-order-value-import");
+  const fragment = fragmentOf(artifacts);
+  let protoIdx = -1;
+  let tableLen = 0;
+  const honest = checkCalleeWithRowTable(fragment, "count", "widest", (tbl) => {
+    assert.ok(Array.isArray(tbl.types));
+    tableLen = tbl.types.length;
+    protoIdx = tbl.types.findIndex((r: unknown) => JSON.stringify(r) === '{"proto":[]}');
+  });
+  assert.equal(honest.accepted, true, `honest compact row table: ${honest.refusal}`);
+  assert.ok(protoIdx >= 0, "published RowTable carries compact {\"proto\":[]} handle");
+  assert.ok(tableLen < 50, `expected compact RowTable (< 50 rows), got ${tableLen}`);
+  // Forging clauses into the wire `.proto` row is refused by `decodeRowTable`.
+  assert.throws(() => {
+    checkCalleeWithRowTable(fragment, "count", "widest", (tbl) => {
+      assert.ok(Array.isArray(tbl.types));
+      tbl.types[protoIdx] = { proto: ["nul"] };
+    });
+  }, /interface prototype rows carry no clauses/);
+  // Replacing `{"proto":[]}` with a plain empty clause row `[]` is refused by StoreMaps.
+  const plainProto = checkCalleeWithRowTable(fragment, "count", "widest", (tbl) => {
+    assert.ok(Array.isArray(tbl.types));
+    tbl.types[protoIdx] = [];
+  });
+  assert.equal(plainProto.accepted, false, "plain clause row in place of proto row refused");
+  say(`forged prototype row table entries: compact ${tableLen}-row table accepted; non-empty proto and plain-clause replacement refused`);
+});
+
 control("module interfaces: a guard's promise rows forged", async (): Promise<void> => {
   // An imported guard's entry states its plain and promise signatures as
   // rows of its module's table. Rows stating another promise (another

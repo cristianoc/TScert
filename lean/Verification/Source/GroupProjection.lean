@@ -370,6 +370,48 @@ structure MissingReads where
   resolution : List ImplicitDependency
   deriving ToJson, Inhabited
 
+/-- Property keys mentioned anywhere in a JSON term: read/write `"field"` keys
+and object/destructuring `"fields"` entry `"name"` keys. Used to trim `ArrayProto`
+per unit to only the prototype methods that unit can reach. -/
+private partial def collectDemandedKeys (j : Json) (seen : Std.HashSet Json) : Std.HashSet Json :=
+  match j with
+  | .arr xs => xs.foldl (fun acc v => collectDemandedKeys v acc) seen
+  | .obj fields =>
+    let seen := match j.getObjVal? "field" with
+      | .ok k => seen.insert k
+      | .error _ => seen
+    let seen := match j.getObjValAs? (Array Json) "fields" with
+      | .ok fs => fs.foldl (fun acc f => match f.getObjVal? "name" with
+          | .ok k => acc.insert k
+          | .error _ => acc) seen
+      | .error _ => seen
+    fields.foldl (fun acc _ v => collectDemandedKeys v acc) seen
+  | _ => seen
+
+private def hasForOf (j : Json) : Bool :=
+  reaches (fun o => kindOf o == some "forOf") j
+
+/-- Trim `ArrayProto`'s `expression.fields` to only keys in `demanded` (plus
+symbol hooks when `hasForOf` or `join`/`toString`/`sort` is demanded), always
+preserving the full `excludedKeys` list so array own-key exclusion is invariant. -/
+private def trimArrayProtoRow (row : Json) (demanded : Std.HashSet Json) (forOf : Bool) : Json :=
+  let expr := row.getObjValD "expression"
+  match expr.getObjValAs? (Array Json) "fields" with
+  | .error _ => row
+  | .ok fields =>
+    let needsToPrim := demanded.contains (.str "join") ||
+      demanded.contains (.str "toString") || demanded.contains (.str "sort")
+    let keepField := fun (f : Json) =>
+      let name := f.getObjValD "name"
+      demanded.contains name ||
+        ((name.getObjVal? "symbol").isOk && (forOf || needsToPrim))
+    let kept := fields.filter keepField
+    if kept.size == fields.size then row
+    else
+      let row := if (row.getObjVal? "excludedKeys").isOk then row
+        else row.setObjVal! "excludedKeys" (.arr (fields.map (·.getObjValD "name")))
+      row.setObjVal! "expression" (expr.setObjVal! "fields" (.arr kept))
+
 /-- The definitions reached by this code, the selected bindings and the
 implicit reads. The second result names every requested definition absent
 from the document, including absent references of reached definitions. -/
@@ -396,8 +438,12 @@ def DeclarationIndex.slice (index : DeclarationIndex) (code : Json) (names : Lis
   let initial := if readBuiltins || reachesPrototype inputs then initial.insert arrayProtoIdentity else initial
   let mut seen := initial
   let mut definitions := []
-  -- Only identities in the index have outgoing edges.
-  let mut active := initial.toList.filter index.definitions.contains
+  let mut arrayProtoNeeded := false
+  -- First expand every non-ArrayProto definition reached from `inputs`.
+  let mut active := initial.toList.filter fun id =>
+    if id == arrayProtoIdentity then false else index.definitions.contains id
+  if initial.contains arrayProtoIdentity && index.definitions.contains arrayProtoIdentity then
+    arrayProtoNeeded := true
   for _ in [:index.definitions.size] do
     let some id := active.head? | break
     active := active.tail
@@ -406,7 +452,38 @@ def DeclarationIndex.slice (index : DeclarationIndex) (code : Json) (names : Lis
     for child in index.references.getD id [] do
       if !seen.contains child then
         seen := seen.insert child
-        if index.definitions.contains child then active := child :: active
+        if child == arrayProtoIdentity then
+          if index.definitions.contains child then arrayProtoNeeded := true
+        else if index.definitions.contains child then
+          active := child :: active
+  -- Trim `ArrayProto` to the keys demanded by `inputs` and reached definitions,
+  -- then expand only the definitions referenced by the kept `ArrayProto` fields.
+  if arrayProtoNeeded then
+    let demanded := collectDemandedKeys (Json.arr #[inputs, ordered definitions]) {}
+    let forOf := hasForOf code
+    let trimmedRows := (index.definitions.getD arrayProtoIdentity []).map fun (pos, row) =>
+      (pos, trimArrayProtoRow row demanded forOf)
+    definitions := trimmedRows ++ definitions
+    let mut protoActive := []
+    for (_, row) in trimmedRows do
+      let edges := identities row {}
+      let edges := if reachesPrototype row then edges.insert arrayProtoIdentity else edges
+      let readsRes := reachesResolution row
+      if readsRes then resolutionRead := true
+      let children := (if readsRes then index.resolution else []) ++ edges.toList
+      for child in children do
+        if !seen.contains child then
+          seen := seen.insert child
+          if index.definitions.contains child then protoActive := child :: protoActive
+    for _ in [:index.definitions.size] do
+      let some id := protoActive.head? | break
+      protoActive := protoActive.tail
+      definitions := index.definitions.getD id [] ++ definitions
+      resolutionRead := resolutionRead || index.usesResolution.contains id
+      for child in index.references.getD id [] do
+        if !seen.contains child then
+          seen := seen.insert child
+          if index.definitions.contains child then protoActive := child :: protoActive
   let doc := index.document.setObjVal! "roots" roots |>.setObjVal! "values" values
     |>.setObjVal! "definitions" (ordered definitions) |>.setObjVal! "applications" applications
   let missingResolution := if resolutionRead then
@@ -845,6 +922,7 @@ structure DeclarationSites where
   physicalIds : Std.HashMap Json Json
   symbols : Array Json
   localNames : Std.HashMap String String
+  arrayProtoRow : Option Json := none
 
 /-- Normalize self-module binder names (`@<self>:`), resolution slots, and
 application site labels (`<self>#`) to `selfName` without touching literal
@@ -936,6 +1014,7 @@ def DeclarationSites.of (ast : Json) (selfName : String := "group.ts") : Declara
   let subst := fun row => normalizeSelfModule selfFile selfName (Id.run (mapSites (pure ∘ toJson) relative row))
   let mut replacements := relative
   let mut occurrences : Std.HashMap Json Nat := {}
+  let mut arrayProtoRow : Option Json := none
   for k in ["definitions", "values", "roots"] do
     for row in rows k do
       let binding := row.getObjVal? "binding"
@@ -947,6 +1026,8 @@ def DeclarationSites.of (ast : Json) (selfName : String := "group.ts") : Declara
       let normalized := normalizeSelfModule selfFile selfName (nameTypeSites (toJson (ownerKey, occurrence)) relative body)
       let normalized := if let .ok b := binding then normalized.setObjVal! "binding" b else normalized
       replacements := replacements.insert row normalized
+      if k == "definitions" && ImplicitDependency.arrayProto.selects id then
+        arrayProtoRow := some normalized
   for row in rows "applications" do
     replacements := replacements.insert row (subst row)
   let mut locals := {}
@@ -961,7 +1042,7 @@ def DeclarationSites.of (ast : Json) (selfName : String := "group.ts") : Declara
     replacements := replacements.insert signature (subst signature)
   for row in (ast.getObjValAs? (Array Json) "init").toOption.getD #[] do
     replacements := replacements.insert row (subst row)
-  return ⟨replacements, physical, symbols, locals⟩
+  return ⟨replacements, physical, symbols, locals, arrayProtoRow⟩
 
 /-- Rebuild every JSON object in ascending key order so two semantically equal
 JSON values share one `Std.TreeMap.Raw` shape and one `Slice.wire` key regardless
@@ -970,6 +1051,29 @@ partial def canonicalJson : Json → Json
   | .arr xs => .arr (xs.map canonicalJson)
   | .obj kvs => Json.mkObj (kvs.toList.map fun (k, v) => (k, canonicalJson v))
   | j => j
+
+/-- Normalize a declaration row, handling trimmed `ArrayProto` rows by filtering
+the pre-normalized `ArrayProto` row's fields to match the trimmed field names. -/
+private def normalizeDeclRow (decls : DeclarationSites) (row : Json) : Json :=
+  match decls.rows.get? row with
+  | some norm => norm
+  | none =>
+    if ImplicitDependency.arrayProto.selects (row.getObjValD "declaration") then
+      match decls.arrayProtoRow with
+      | some normRow =>
+        let expr := row.getObjValD "expression"
+        let normExpr := normRow.getObjValD "expression"
+        match expr.getObjValAs? (Array Json) "fields", normExpr.getObjValAs? (Array Json) "fields" with
+        | .ok kept, .ok normFields =>
+          let keptNames := kept.foldl (fun (s : Std.HashSet Json) f => s.insert (f.getObjValD "name")) {}
+          let filtered := normFields.filter fun f => keptNames.contains (f.getObjValD "name")
+          let out := normRow.setObjVal! "expression" (normExpr.setObjVal! "fields" (.arr filtered))
+          match row.getObjVal? "excludedKeys" with
+          | .ok ex => if (out.getObjVal? "excludedKeys").isOk then out else out.setObjVal! "excludedKeys" ex
+          | .error _ => out
+        | _, _ => normRow
+      | none => row
+    else row
 
 /-- Normalize a unit's sliced AST and incoming binding stubs to relative
 self-module coordinates, keeping canonical symbol numbers intact so
@@ -980,7 +1084,7 @@ def normalizeUnitAst (ast : Json) (decls : DeclarationSites) (force : List Strin
     Json × Sites × List String × MissingReads × List (String × Span × Option Json) := Id.run do
   let replace := fun (doc : Json) (k : String) =>
     doc.setObjVal! k (.arr (((doc.getObjValAs? (Array Json) k).toOption.getD #[]).map fun row =>
-      decls.rows.getD row row))
+      if k == "definitions" then normalizeDeclRow decls row else decls.rows.getD row row))
   let doc := ["values", "definitions", "roots", "applications"].foldl replace (ast.getObjValD "declarations")
   let ast := replace ast "functions"
   let ast := replace ast "init"
@@ -1001,7 +1105,7 @@ def normalizeUnitAst (ast : Json) (decls : DeclarationSites) (force : List Strin
 def Slice.relative (s : Slice) (decls : DeclarationSites) : Except String (Slice × Sites) := do
   let replace := fun (doc : Json) (k : String) =>
     doc.setObjVal! k (.arr (((doc.getObjValAs? (Array Json) k).toOption.getD #[]).map fun row =>
-      decls.rows.getD row row))
+      if k == "definitions" then normalizeDeclRow decls row else decls.rows.getD row row))
   let doc := ["values","definitions","roots","applications"].foldl replace (s.ast.getObjValD "declarations")
   let ast := replace s.ast "functions"
   let ast := if s.bindings.isSome then

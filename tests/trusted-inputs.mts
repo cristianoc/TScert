@@ -192,7 +192,16 @@ function fixtureProject(files: Record<string, string>, lib?: string[]): { graphO
 
 {
   const arrays = join(pipelineDir, "examples", "values.ts");
-  const doc = collectDeclarations(arrays, { arrays: [0, 0] });
+  // Without array-method demand, ArrayProto emits no method fields while keeping all excluded keys.
+  const emptyDoc = collectDeclarations(arrays, { arrays: [0, 0] });
+  const emptyProto = emptyDoc.definitions.find(d => d.declaration.module === "tscert/array-prototype");
+  assert(emptyProto?.expression?.k === "object");
+  assert.deepEqual(emptyProto.expression.fields, []);
+  const emptyKeyText = (name: string | { symbol: number }) =>
+    typeof name === "string" ? name : `[Symbol.${emptyDoc.symbols[name.symbol]?.name}]`;
+  assert.deepEqual(emptyProto.excludedKeys?.map(emptyKeyText), [...arraySpec.map(e => e.name), "[Symbol.toPrimitive]"]);
+  // Explicitly requesting the full library spec loads every reviewed member from TypeScript's declarations.
+  const doc = collectDeclarations(arrays, { arrays: [0, 0], arraySpec });
   const proto = doc.definitions.find(d => d.declaration.module === "tscert/array-prototype");
   assert(proto?.expression?.k === "object");
   // A computed key is the symbol it names: `[Symbol.iterator]` is `Symbol.iterator`.
@@ -323,7 +332,8 @@ export function f(): number {
     assert.equal(lenAst.declarations.definitions.some(d => d.declaration.module === "tscert/string-prototype"), false, "string.length loads no StringProto");
     assert.equal(lenAst.declarations.definitions.some(d => d.declaration.module === "tscert/array-prototype"), false, "string.length loads no ArrayProto");
 
-    // 2. Single-method string read + array literal loads only `charAt` on StringProto and canonical ArrayProto.
+    // 2. Single-method string read + array literal loads only `charAt` on StringProto
+    //    and an empty-method ArrayProto handle carrying full excludedKeys.
     const charFile = join(dir, "first-char.ts");
     writeFileSync(charFile, `export function firstChar(s: string): string { const ys = [1, 2]; return ys.length > 0 ? s.charAt(0) : ""; }\n`);
     const charAst = parseFile(charFile);
@@ -331,8 +341,16 @@ export function f(): number {
     assert.deepEqual(fieldNames(strProto), ["charAt"], "StringProto holds only accessed charAt");
     const arrProto = charAst.declarations.definitions.find(d => d.declaration.module === "tscert/array-prototype");
     assert.ok(arrProto?.expression?.k === "object");
-    const arrSchemes = arrProto.expression.fields.filter(f => f.type.k === "scheme");
-    assert.ok(arrSchemes.length > 0, "ArrayProto keeps canonical full contract when arrays are used");
+    assert.deepEqual(fieldNames(arrProto), [], "ArrayProto holds no methods when only length is read");
+    assert.equal(arrProto.excludedKeys?.length, arraySpec.length + 1, "ArrayProto keeps full excludedKeys");
+
+    // 2b. Single array method call loads only that method on ArrayProto.
+    const pushFile = join(dir, "push-only.ts");
+    writeFileSync(pushFile, `export function addOne(xs: number[]): number { return xs.push(1); }\n`);
+    const pushAst = parseFile(pushFile);
+    const pushArrProto = pushAst.declarations.definitions.find(d => d.declaration.module === "tscert/array-prototype");
+    assert.deepEqual(fieldNames(pushArrProto), ["push"], "ArrayProto holds only accessed push");
+    assert.equal(pushArrProto?.excludedKeys?.length, arraySpec.length + 1, "ArrayProto keeps full excludedKeys");
 
     // 3. Union-of-literal computed key loads only the union's members.
     const unionFile = join(dir, "union-key.ts");

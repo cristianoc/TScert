@@ -32,6 +32,7 @@ structure DomainRegion (G : NormalGraph ι) (domain : SchemeDomain ι .mixed)
     (D : ι → Prop) : Prop where
   reads : ∀ i, D i → ∀ j ∈ PositiveRules.reads G i, D j
   parts : ∀ i, D i → ∀ j ∈ meetParts G i, D j
+  protos : ∀ i, D i → ∀ cs, G.protos i = some cs → ∀ c ∈ cs, ∀ S ∈ c.operands, ∀ j ∈ S, D j
   builtins : ∀ r, G.builtins = some r → ∀ j ∈ r.proto, D j
   unknown : ∀ r, G.builtins = some r → ∀ j ∈ r.unknown, D j
   allowed : ∀ i, D i → ∀ s, G.schemes i = some s → ∀ As,
@@ -127,7 +128,7 @@ private theorem DomainRegion.row {G : NormalGraph ι}
   · have hDj : D j := R.reads i hi j (hc S hS j hj)
     have hplj : G.plain j = true := List.all_eq_true.mp hpl j hj
     have hschj : G.schemes j = none := by
-      simp only [NormalGraph.plain, Bool.and_eq_true, Option.isNone_iff_eq_none] at hplj; exact hplj.1.2
+      simp only [NormalGraph.plain, Bool.and_eq_true, Option.isNone_iff_eq_none] at hplj; exact hplj.1.1.2
     have hlr : l ∈ PositiveRules.reads G j := by
       simp only [PositiveRules.reads, hschj]
       exact List.mem_flatMap.mpr ⟨c', List.mem_append_left _ hc', List.mem_flatten.mpr ⟨S', hS', hl⟩⟩
@@ -240,15 +241,80 @@ private theorem DomainRegion.part {G : NormalGraph ι}
       rw [R.exc h]
       exact R.scheme h η i hi s hs
     | none =>
-      funext n W v
-      apply propext
-      apply exists_congr fun c => and_congr_right fun hc => ?_
-      have hop : ∀ S ∈ c.operands, ∀ j ∈ S, j ∈ PositiveRules.reads G i := by
-        intro S hS j hj
-        simp only [PositiveRules.reads, hs]
-        exact List.mem_flatMap.mpr ⟨c,List.mem_append_left _ hc,
-          List.mem_flatten.mpr ⟨S,hS,hj⟩⟩
-      exact iff_of_eq (congrFun (congrFun (congrFun (R.row h η i hi c hop) n) W) v)
+      cases hpr : G.protos i with
+      | some cs =>
+        funext n W v
+        apply propext
+        change (G.protoFam.1 n W v ∧
+            builtinExc { G with domain := domain } (setSem fun l => Y (ParameterAssignment.empty .mixed, l)) n W v ∧
+            ∀ c ∈ cs, rowSem { G with domain := domain }
+              (setSem fun l => Y (ParameterAssignment.empty .mixed, l))
+              (setSem fun l => Y (ParameterAssignment.empty .mixed, l))
+              ((mixedParameters { G with domain := domain }).arguments (ParameterAssignment.empty .mixed)
+                (setSem fun l => Y (ParameterAssignment.empty .mixed, l))) c n W v) ↔
+          (G.protoFam.1 n W v ∧
+            builtinExc G (setSem fun l => X (ParameterAssignment.empty .mixed, l)) n W v ∧
+            ∀ c ∈ cs, rowSem G
+              (setSem fun l => X (ParameterAssignment.empty .mixed, l))
+              (setSem fun l => X (ParameterAssignment.empty .mixed, l))
+              ((mixedParameters G).arguments (ParameterAssignment.empty .mixed)
+                (setSem fun l => X (ParameterAssignment.empty .mixed, l))) c n W v)
+        rw [R.exc h]
+        refine and_congr Iff.rfl (and_congr Iff.rfl (forall_congr' fun c => imp_congr_right fun hc => ?_))
+        have hD : ∀ S ∈ c.operands, ∀ j ∈ S, D j := R.protos i hi cs hpr c hc
+        have h1 : rowSem { G with domain := domain }
+            (setSem fun l => Y (ParameterAssignment.empty .mixed, l))
+            (setSem fun l => Y (ParameterAssignment.empty .mixed, l))
+            ((mixedParameters { G with domain := domain }).arguments (ParameterAssignment.empty .mixed)
+              (setSem fun l => Y (ParameterAssignment.empty .mixed, l))) c =
+            rowSem G (setSem fun l => X (ParameterAssignment.empty .mixed, l))
+              (setSem fun l => Y (ParameterAssignment.empty .mixed, l))
+              ((mixedParameters { G with domain := domain }).arguments (ParameterAssignment.empty .mixed)
+                (setSem fun l => Y (ParameterAssignment.empty .mixed, l))) c := by
+          unfold rowSem
+          rw [R.builtins_eq h c, R.exc h]
+          rfl
+        rw [h1]
+        have hcb : ∀ S ∈ c.operands, (S.all fun j => G.plain j) = true → ∀ j ∈ S, ∀ c' ∈ G.clauses j,
+            ∀ S' ∈ c'.operands, ∀ l ∈ S',
+              Agree (Y (ParameterAssignment.empty .mixed, l)) (X (ParameterAssignment.empty .mixed, l)) n := by
+          intro S hS hpl j hj c' hc' S' hS' l hl
+          have hDj : D j := hD S hS j hj
+          have hplj : G.plain j = true := List.all_eq_true.mp hpl j hj
+          have hschj : G.schemes j = none := by
+            simp only [NormalGraph.plain, Bool.and_eq_true, Option.isNone_iff_eq_none] at hplj; exact hplj.1.1.2
+          have hlr : l ∈ PositiveRules.reads G j := by
+            simp only [PositiveRules.reads, hschj]
+            exact List.mem_flatMap.mpr ⟨c', List.mem_append_left _ hc', List.mem_flatten.mpr ⟨S', hS', hl⟩⟩
+          rw [h _ l (R.reads j hDj l hlr)]
+          exact fun _ _ _ _ => Iff.rfl
+        have hlist : ∀ S ∈ c.operands, ∀ j ∈ S, j ∈ c.operands.flatten := fun S hS j hj =>
+          List.mem_flatten.mpr ⟨S, hS, hj⟩
+        have hmemD : ∀ j ∈ c.operands.flatten, D j := fun j hj => by
+          obtain ⟨S, hS, hjS⟩ := List.mem_flatten.mp hj
+          exact hD S hS j hjS
+        exact rowSem_congr_on hlist _ _ _ _ _ n
+          (fun j hj => by rw [h _ j (hmemD j hj)]; exact fun _ _ _ _ => Iff.rfl)
+          hcb
+          (fun S hS => by
+            change Agree (graphArguments G (ParameterAssignment.empty .mixed)
+                (setSem fun l => Y (ParameterAssignment.empty .mixed, l)) S)
+              (graphArguments G (ParameterAssignment.empty .mixed)
+                (setSem fun l => X (ParameterAssignment.empty .mixed, l)) S) n
+            rw [R.arguments h _ S (fun j hj => hmemD j (hS j hj))]
+            exact fun _ _ _ _ => Iff.rfl) W v
+      | none =>
+        funext n W v
+        apply propext
+        change (setSem (rowSem { G with domain := domain } _ _ _) (G.clauses i)) n W v ↔
+          (setSem (rowSem G _ _ _) (G.clauses i)) n W v
+        apply exists_congr fun c => and_congr_right fun hc => ?_
+        have hop : ∀ S ∈ c.operands, ∀ j ∈ S, j ∈ PositiveRules.reads G i := by
+          intro S hS j hj
+          simp only [PositiveRules.reads, hs]
+          exact List.mem_flatMap.mpr ⟨c,List.mem_append_left _ hc,
+            List.mem_flatten.mpr ⟨S,hS,hj⟩⟩
+        exact iff_of_eq (congrFun (congrFun (congrFun (R.row h η i hi c hop) n) W) v)
 
 /-- Domain replacement agrees at each approximation on the closed region. -/
 theorem DomainRegion.layer {G : NormalGraph ι}

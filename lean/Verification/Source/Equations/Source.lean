@@ -272,7 +272,9 @@ def lowerSource (ast claims : Json) : M (List (String × Union) × List (String 
   let excluded ← match ds[0]? with
     | some d =>
       if ImplicitDependency.arrayProto.selects d.identity then
-        let names ← (← arr d.expression "fields").mapM fun f => do PropKey.decode (← field f "name")
+        let names ← match d.excludedKeys with
+          | some ks => ks.mapM fun k => (PropKey.decode k : Except String PropKey)
+          | none => (← arr d.expression "fields").mapM fun f => do PropKey.decode (← field f "name")
         pure (RequestJson.arrayExcludedKeys names.toList)
       else pure (RequestJson.arrayExcludedKeys [])
     | none => pure (RequestJson.arrayExcludedKeys [])

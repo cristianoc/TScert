@@ -67,13 +67,13 @@ variable {ι κ : Type} [DecidableEq ι] [Hashable ι] [DecidableEq κ] [Hashabl
 /-- A clause's skeleton: each operand replaced by its size. -/
 @[nospecialize] def skeleton {α : Type} (c : Clause (List α)) : Clause Nat := c.map List.length
 
-/-- A row's shape: its kind, whether it is a scheme or a meet, and its
-clauses' skeletons. -/
+/-- A row's shape: its kind, whether it is a scheme, a meet or a built-in
+prototype, and its clauses' skeletons. -/
 @[nospecialize] def shapeKey {α : Type} (G : NormalGraph α) (i : α) :
-    Option ParameterKind × Bool × Bool × List (Clause Nat) :=
-  (G.parameterKinds i, (G.schemes i).isSome, (G.meets i).isSome, (G.rows i).map skeleton)
+    Option ParameterKind × Bool × Bool × Bool × List (Clause Nat) :=
+  (G.parameterKinds i, (G.schemes i).isSome, (G.meets i).isSome, (G.protos i).isSome, (G.rows i).map skeleton)
 
-abbrev Shape := Option ParameterKind × Bool × Bool × List (Clause Nat)
+abbrev Shape := Option ParameterKind × Bool × Bool × Bool × List (Clause Nat)
 
 /-- A discriminating structural fingerprint of a clause skeleton, equal for
 equal clause skeletons and separating distinct literals and field-key sets. -/
@@ -103,7 +103,7 @@ def clausePrint : Clause Nat → UInt64
 
 /-- A shape's fingerprint: equal for equal shapes. -/
 @[nospecialize] def shapePrint (d : Shape) : UInt64 :=
-  hash (d.2.1, d.2.2.1, d.2.2.2.map clausePrint)
+  hash (d.2.1, d.2.2.1, d.2.2.2.1, d.2.2.2.2.map clausePrint)
 
 /-- Interner mapping each distinct `Shape` across both graphs to a compact `Nat`
 ID, so depth-two equality (`sameDeepKey`) compares integers instead of full
@@ -419,6 +419,7 @@ has none and the label needs none. -/
   decide (H.parameterKinds (φ i) = G.parameterKinds i) &&
   schemeOkB G H φ inD σ i && meetOkB G H φ σ i &&
   sameMembersB φ (G.meetParams i) (H.meetParams (φ i)) &&
+  ((H.protos (φ i)).isSome == (G.protos i).isSome) &&
   (!G.plain i || rowsRelB φ σ (G.rows i) (H.rows (φ i))) &&
   (reads G i).all inD && (meetParts G i).all inD &&
   invOkB φ inv bind i
@@ -617,6 +618,7 @@ structure LabelFacts (G : NormalGraph ι) (H : NormalGraph κ) (φ : ι → κ) 
   meetsNone : G.meets i = none → H.meets (φ i) = none
   meets : ∀ p cs, G.meets i = some (p, cs) → ∃ cs', H.meets (φ i) = some (φ p, cs') ∧ RowsRel φ cs cs'
   meetParams : ∀ x, x ∈ H.meetParams (φ i) ↔ x ∈ (G.meetParams i).map φ
+  protos : (H.protos (φ i)).isSome = (G.protos i).isSome
   rows : G.plain i = true → RowsRel φ (G.rows i) (H.rows (φ i))
   reads : ∀ j ∈ PositiveRules.reads G i, inD j = true
   parts : ∀ j ∈ meetParts G i, inD j = true
@@ -626,8 +628,8 @@ structure LabelFacts (G : NormalGraph ι) (H : NormalGraph κ) (φ : ι → κ) 
 omit [Hashable ι] in
 theorem labelOkB_sound (hσ : ∀ S x, x ∈ σ S ↔ x ∈ S.map φ) {inv : κ → Option ι} {bind : ι → Bool} {i : ι}
     (h : labelOkB G H φ inD σ inv bind i = true) : LabelFacts G H φ inD inv bind i := by
-  simp only [labelOkB, Bool.and_eq_true, decide_eq_true_eq, Bool.or_eq_true, Bool.not_eq_true'] at h
-  obtain ⟨⟨⟨⟨⟨⟨⟨hk, hs⟩, hm⟩, hmp⟩, hr⟩, hrd⟩, hpt⟩, hinv⟩ := h
+  simp only [labelOkB, Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq, Bool.or_eq_true, Bool.not_eq_true'] at h
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨hk, hs⟩, hm⟩, hmp⟩, hpr⟩, hr⟩, hrd⟩, hpt⟩, hinv⟩ := h
   have hE : ∀ ops, Equiv φ σ ops := fun _ S _ x => hσ S x
   have hinv1 : ∀ a, inv (φ i) = some a → a = i := by
     intro a ha
@@ -640,7 +642,7 @@ theorem labelOkB_sound (hσ : ∀ S x, x ∈ σ S ↔ x ∈ S.map φ) {inv : κ 
     cases hx : inv (φ i) with
     | none => rw [hx] at hinv; simp [hb] at hinv
     | some a => rw [hx] at hinv; simp only [decide_eq_true_eq] at hinv; rw [hinv]
-  refine ⟨hk, ?_, ?_, ?_, ?_, sameMembersB_sound hmp, ?_, all_inD hrd, all_inD hpt, hinv1, hinv2⟩
+  refine ⟨hk, ?_, ?_, ?_, ?_, sameMembersB_sound hmp, hpr, ?_, all_inD hrd, all_inD hpt, hinv1, hinv2⟩
   · intro hn
     unfold schemeOkB at hs
     rw [hn] at hs
@@ -749,6 +751,7 @@ theorem checkMap_sound [Inhabited κ] {G : NormalGraph ι} {H : NormalGraph κ} 
     meetsNone := fun i hi hs => (hfacts i hi).meetsNone hs
     meets := fun i hi p cs hpc => (hfacts i hi).meets p cs hpc
     meetParams := fun i hi => (hfacts i hi).meetParams
+    protos := fun i hi => (hfacts i hi).protos
     rows := fun i hi hp => (hfacts i hi).rows hp
     allowed := fun i hi s hs s' hs' As => by
       obtain ⟨hres, ⟨σ', _, he⟩, -⟩ := (hfacts i hi).schemes s hs

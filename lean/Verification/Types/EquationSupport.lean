@@ -250,6 +250,10 @@ private theorem Equations.row_support (equations : Equations) (label : Label equ
     cases hb : (equations.body scope.head).1 with
     | param p name kind => simp [hb, RowTemplate.wellBound] at hv
     | meet p cs ps => simp [hb, RowTemplate.wellBound] at hv
+    | proto cs =>
+      simp [NormalGraph.params, reads, boundReads, Equations.graph,
+        NormalGraph.ofRowMap, Equations.row, Equations.baseRow, Template.instantiate, hb,
+        GraphRow.map, NormalGraph.clauses, NormalGraph.plain, GraphRow.union, meetClauses]
     | clauses cs =>
       have hlocals : equations.signature[scope.head].binders = [] := by
         simp only [hb, RowTemplate.wellBound, Bool.and_eq_true, List.isEmpty_iff] at hv

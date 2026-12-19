@@ -34,8 +34,9 @@ export interface ClosureContributions {
   regexpDefinitions: readonly TypeDefinition[];
   collectionDefinitions: readonly TypeDefinition[];
   arrayProto: TypeDefinition[];
+  needsArrayProto: boolean;
   arrayAt: () => Span;
-  arrayPrototype: () => TypeDefinition[];
+  arrayPrototype: (definitions: readonly TypeDefinition[]) => TypeDefinition[];
 }
 
 export interface CollectedDeclarations {
@@ -61,17 +62,17 @@ export function closeDeclarations(starts: readonly DeclarationStart[], valueStar
     collectedInstances = collectInstances(instances, collectedInstances, seen, definitions, context);
     from = to;
   }
-  // An array type reaching the unit only through a declaration is read
+  // An array type reaching the unit directly or through a declaration is read
   // at the prototype contract; its value dependencies join the graph.
   let arrayProto = contributions.arrayProto;
-  if (!arrayProto.length &&
-      namesArray({ values: contributions.values, applications: contributions.applications,
-        definitions: [...definitions, ...contributions.selections, ...contributions.specDefinitions,
-          ...contributions.primitiveProtos, ...contributions.regexpDefinitions, ...contributions.collectionDefinitions] })) {
+  const allDefs = [...definitions, ...contributions.selections, ...contributions.specDefinitions,
+    ...contributions.primitiveProtos, ...contributions.regexpDefinitions, ...contributions.collectionDefinitions];
+  if (!arrayProto.length && (contributions.needsArrayProto ||
+      namesArray({ values: contributions.values, applications: contributions.applications, definitions: allDefs }))) {
     const at = contributions.arrayAt();
     const from = valueStarts.length;
     try {
-      arrayProto = contributions.arrayPrototype();
+      arrayProto = contributions.arrayPrototype(allDefs);
     } catch (error) {
       throw declarationError(at, messageOf(error), error);
     }

@@ -20,18 +20,32 @@ module's (`StoreMaps.StoreMap.meaning_eq`). docs/SINGLE-PASS-THEOREM.md,
 section 7. -/
 
 namespace Verification.SourceClaimJson.PassUnit
-open Lean PositiveGraphs LabelStore StoreMaps
+open Lean PositiveGraphs PositiveRules ProgramTyping LabelStore StoreMaps
+
+private theorem graphOf_withProtoFam_top (f : FilePlans) :
+    (graphOf f).withProtoFam ValueFamily.top = graphOf f := rfl
+
+/-- **Signature agreement across two stores at a host prototype family `P`**
+(proved): every value meeting the function's interface in its module's graph at
+`P` meets, at the same budget and world, the type an importer's slot reads it at
+in the importer's graph at `P`. -/
+def SignatureAgreesAt {ι : Type} [Labels ι] (P : ValueFamily) (src : EntryRealized e)
+    (G : NormalGraph ι) (A : Ty ι) : Prop :=
+  ∀ j (V : WorldT j) w,
+    meaning ((graphOf src.fm).withProtoFam P) (src.layout.iface src.unit) j V w →
+    meaning (G.withProtoFam P) A j V w
 
 /-- **Signature agreement from a store map** (proved): where a store map from
 the entry's module graph to the importer's graph has the interface's labels
-in its region and the slot's type is a union of the interface's labels
-renamed, the stores agree on the signature. -/
+in its region, both graphs satisfy `ProtoConsistent`, and the slot's type is a
+union of the interface's labels renamed, the stores agree on the signature. -/
 theorem signatureAgrees_of_storeMap {e : Entry} (src : EntryRealized e) {ι : Type} [Labels ι]
     {G : NormalGraph ι} (m : StoreMap (graphOf src.fm) G)
+    (hpr : m.ProtoConsistent)
     (hD : ∀ j ∈ src.layout.iface src.unit, m.D j) {A : List ι}
     (hA : ∀ x, x ∈ A ↔ x ∈ (src.layout.iface src.unit).map m.φ) : SignatureAgrees src G A := by
   intro j V w hw
-  rw [m.meaning_eq_of_mem hD hA]
+  rw [m.meaning_eq_of_mem hpr hD hA]
   exact hw
 
 /-- **The stores' rows agree on the signature** (the lowering side, a
@@ -59,16 +73,37 @@ theorem storeMapAgrees_of_check {e : Entry} (src : EntryRealized e) {ι : Type} 
     StoreMapAgrees src G A :=
   matchStores_sound hcanon (env_empty_agree (graphOf_env src.fm) hG) h
 
-/-- **Signature agreement through an interface's rows** (proved): the
-interface entry carries a graph `Gs` and a type `Is` of it (the module's
-rows reachable from the interface, as the wire's decoder reads them); the
-module's check accepts its interface against them and the importer's check
-accepts them against the slot's type. Then the stores agree on the
-signature: the meanings are equal along both maps. -/
+/-- **Signature agreement through an interface's rows at a host prototype family `P`**
+(proved): the module's check accepts its interface against `Gs`, the importer's
+check accepts `Gs` against the slot's type, and all three graphs satisfy
+`ProtoSound` at `P`. Then the stores agree on the signature at `P`. -/
+theorem signatureAgreesAt_of_checks {e : Entry} (P : ValueFamily) (src : EntryRealized e)
+    {σ : Type} [DecidableEq σ] [Hashable σ] [Inhabited σ] {Gs : NormalGraph σ}
+    (hGs : Gs.env = ParameterAssignment.empty .mixed)
+    {Is : List σ} {ι : Type} [Labels ι] [Inhabited ι] {G : NormalGraph ι}
+    (hG : G.env = ParameterAssignment.empty .mixed)
+    (hsrcP : ((graphOf src.fm).withProtoFam P).ProtoSound)
+    (hGsP : (Gs.withProtoFam P).ProtoSound)
+    (hGP : (G.withProtoFam P).ProtoSound)
+    {canon₁ : List σ → List σ} (hc₁ : ∀ S x, x ∈ canon₁ S ↔ x ∈ S)
+    {canon₂ : List ι → List ι} (hc₂ : ∀ S x, x ∈ canon₂ S ↔ x ∈ S) {fuel₁ fuel₂ : Nat} {A : List ι} {mp₁ mp₂}
+    (h₁ : matchStores (graphOf src.fm) Gs canon₁ fuel₁ (src.layout.iface src.unit) Is = some mp₁)
+    (h₂ : matchStores Gs G canon₂ fuel₂ Is A = some mp₂) : SignatureAgreesAt P src G A := by
+  obtain ⟨m₁, hD₁, hI₁⟩ := matchStores_sound hc₁ (env_empty_agree (graphOf_env src.fm) hGs) h₁
+  obtain ⟨m₂, hD₂, hI₂⟩ := matchStores_sound hc₂ (env_empty_agree hGs hG) h₂
+  let m₁' := m₁.withProtoFam P
+  let m₂' := m₂.withProtoFam P
+  intro j V w hw
+  rw [m₂'.meaning_eq_of_mem (.inr ⟨rfl, hGsP, hGP⟩) hD₂ hI₂, m₁'.meaning_eq_of_mem (.inr ⟨rfl, hsrcP, hGsP⟩) hD₁ hI₁]
+  exact hw
+
+/-- **Signature agreement through an interface's rows** (proved). -/
 theorem signatureAgrees_of_checks {e : Entry} (src : EntryRealized e) {σ : Type} [DecidableEq σ]
     [Hashable σ] [Inhabited σ] {Gs : NormalGraph σ} (hGs : Gs.env = ParameterAssignment.empty .mixed)
     {Is : List σ} {ι : Type} [Labels ι] [Inhabited ι] {G : NormalGraph ι}
     (hG : G.env = ParameterAssignment.empty .mixed)
+    (hsrcP : (graphOf src.fm).ProtoSound) (hGsP : Gs.ProtoSound) (hGP : G.ProtoSound)
+    (hpf₁ : (graphOf src.fm).protoFam = Gs.protoFam) (hpf₂ : Gs.protoFam = G.protoFam)
     {canon₁ : List σ → List σ} (hc₁ : ∀ S x, x ∈ canon₁ S ↔ x ∈ S)
     {canon₂ : List ι → List ι} (hc₂ : ∀ S x, x ∈ canon₂ S ↔ x ∈ S) {fuel₁ fuel₂ : Nat} {A : List ι} {mp₁ mp₂}
     (h₁ : matchStores (graphOf src.fm) Gs canon₁ fuel₁ (src.layout.iface src.unit) Is = some mp₁)
@@ -76,17 +111,39 @@ theorem signatureAgrees_of_checks {e : Entry} (src : EntryRealized e) {σ : Type
   obtain ⟨m₁, hD₁, hI₁⟩ := matchStores_sound hc₁ (env_empty_agree (graphOf_env src.fm) hGs) h₁
   obtain ⟨m₂, hD₂, hI₂⟩ := matchStores_sound hc₂ (env_empty_agree hGs hG) h₂
   intro j V w hw
-  rw [m₂.meaning_eq_of_mem hD₂ hI₂, m₁.meaning_eq_of_mem hD₁ hI₁]
+  rw [m₂.meaning_eq_of_mem (.inr ⟨hpf₂.symm, hGsP, hGP⟩) hD₂ hI₂, m₁.meaning_eq_of_mem (.inr ⟨hpf₁.symm, hsrcP, hGsP⟩) hD₁ hI₁]
   exact hw
 
 /-- **Signature agreement through an interface's rows, the importer's map
-the other way** (proved): the module's check accepts its interface against
-the table, and the check from the slot's type to the table's accepts. The
-meanings are equal along both maps. -/
+the other way, at a host prototype family `P`** (proved). -/
+theorem signatureAgreesAt_of_checks_back {e : Entry} (P : ValueFamily) (src : EntryRealized e)
+    {σ : Type} [DecidableEq σ] [Hashable σ] [Inhabited σ] {Gs : NormalGraph σ}
+    (hGs : Gs.env = ParameterAssignment.empty .mixed)
+    {Is : List σ} {ι : Type} [Labels ι] [Inhabited ι] {G : NormalGraph ι}
+    (hG : G.env = ParameterAssignment.empty .mixed)
+    (hsrcP : ((graphOf src.fm).withProtoFam P).ProtoSound)
+    (hGsP : (Gs.withProtoFam P).ProtoSound)
+    (hGP : (G.withProtoFam P).ProtoSound)
+    {canon₁ : List σ → List σ} (hc₁ : ∀ S x, x ∈ canon₁ S ↔ x ∈ S)
+    {canon₂ : List σ → List σ} (hc₂ : ∀ S x, x ∈ canon₂ S ↔ x ∈ S) {fuel₁ fuel₂ : Nat} {A : List ι} {mp₁ mp₂}
+    (h₁ : matchStores (graphOf src.fm) Gs canon₁ fuel₁ (src.layout.iface src.unit) Is = some mp₁)
+    (h₂ : matchStores G Gs canon₂ fuel₂ A Is = some mp₂) : SignatureAgreesAt P src G A := by
+  obtain ⟨m₁, hD₁, hI₁⟩ := matchStores_sound hc₁ (env_empty_agree (graphOf_env src.fm) hGs) h₁
+  obtain ⟨m₂, hD₂, hI₂⟩ := matchStores_sound hc₂ (env_empty_agree hG hGs) h₂
+  let m₁' := m₁.withProtoFam P
+  let m₂' := m₂.withProtoFam P
+  intro j V w hw
+  rw [← m₂'.meaning_eq_of_mem (.inr ⟨rfl, hGP, hGsP⟩) hD₂ hI₂, m₁'.meaning_eq_of_mem (.inr ⟨rfl, hsrcP, hGsP⟩) hD₁ hI₁]
+  exact hw
+
+/-- **Signature agreement through an interface's rows, the importer's map
+the other way** (proved). -/
 theorem signatureAgrees_of_checks_back {e : Entry} (src : EntryRealized e) {σ : Type} [DecidableEq σ]
     [Hashable σ] [Inhabited σ] {Gs : NormalGraph σ} (hGs : Gs.env = ParameterAssignment.empty .mixed)
     {Is : List σ} {ι : Type} [Labels ι] [Inhabited ι] {G : NormalGraph ι}
     (hG : G.env = ParameterAssignment.empty .mixed)
+    (hsrcP : (graphOf src.fm).ProtoSound) (hGsP : Gs.ProtoSound) (hGP : G.ProtoSound)
+    (hpf₁ : (graphOf src.fm).protoFam = Gs.protoFam) (hpf₂ : G.protoFam = Gs.protoFam)
     {canon₁ : List σ → List σ} (hc₁ : ∀ S x, x ∈ canon₁ S ↔ x ∈ S)
     {canon₂ : List σ → List σ} (hc₂ : ∀ S x, x ∈ canon₂ S ↔ x ∈ S) {fuel₁ fuel₂ : Nat} {A : List ι} {mp₁ mp₂}
     (h₁ : matchStores (graphOf src.fm) Gs canon₁ fuel₁ (src.layout.iface src.unit) Is = some mp₁)
@@ -94,24 +151,25 @@ theorem signatureAgrees_of_checks_back {e : Entry} (src : EntryRealized e) {σ :
   obtain ⟨m₁, hD₁, hI₁⟩ := matchStores_sound hc₁ (env_empty_agree (graphOf_env src.fm) hGs) h₁
   obtain ⟨m₂, hD₂, hI₂⟩ := matchStores_sound hc₂ (env_empty_agree hG hGs) h₂
   intro j V w hw
-  rw [← m₂.meaning_eq_of_mem hD₂ hI₂, m₁.meaning_eq_of_mem hD₁ hI₁]
+  rw [← m₂.meaning_eq_of_mem (.inr ⟨hpf₂.symm, hGP, hGsP⟩) hD₂ hI₂, m₁.meaning_eq_of_mem (.inr ⟨hpf₁.symm, hsrcP, hGsP⟩) hD₁ hI₁]
   exact hw
 
-/-- **Signature agreement from the front's two row checks** (proved): the
-module published the entry where the store-map check relates its interface
-type to the table's (`moduleRowsAgree`), and the importer reads it where
-the check relates the table's type to its slot's type `A`
-(`importerRowsAgree`). Then the stores agree on the signature; and where the
-module's store states the built-ins, so do the table and the importer's
-store, with the same keys and the same exception family. -/
-theorem signatureAgrees_of_rows {e : Entry} (src : EntryRealized e) (t : RowTable) (name : String)
-    {f : FilePlans} {A : List (Lab f)}
+/-- **Signature agreement from the front's two row checks at a host prototype family `P`**
+(proved): the module published the entry (`moduleRowsAgree`), the importer reads it
+(`importerRowsAgree`), the decoded table carries opaque `.proto []` handles (`ht`),
+and the host prototype family `P` satisfies both stores' demanded prototype clauses. -/
+theorem signatureAgreesAt_of_rows {e : Entry} (P : ValueFamily) (src : EntryRealized e)
+    (t : RowTable) (name : String) {f : FilePlans} {A : List (Lab f)}
+    (ht : t.EmptyProto)
+    (hsrcP : ((graphOf src.fm).withProtoFam P).ProtoSound)
+    (hfP : ((graphOf f).withProtoFam P).ProtoSound)
     (hm : moduleRowsAgree src.fm.F.store t name (src.layout.iface src.unit) = true)
     (hi : importerRowsAgree f.F.store t name A = true) :
-    SignatureAgrees src (graphOf f) A ∧
+    SignatureAgreesAt P src (graphOf f) A ∧
       ∀ r, (graphOf src.fm).builtins = some r → ∃ r', (graphOf f).builtins = some r' ∧ r'.keys = r.keys ∧
-        PositiveRules.excOf (graphOf f) = PositiveRules.excOf (graphOf src.fm) := by
+        PositiveRules.excOf ((graphOf f).withProtoFam P) = PositiveRules.excOf ((graphOf src.fm).withProtoFam P) := by
   letI : Inhabited (Lab f) := ⟨Labels.nul⟩
+  have htP : (t.graph.withProtoFam P).ProtoSound := t.protoSound_of_emptyProto ht P
   unfold moduleRowsAgree at hm
   unfold importerRowsAgree at hi
   cases hl : t.interfaces.lookup name with
@@ -126,17 +184,18 @@ theorem signatureAgrees_of_rows {e : Entry} (src : EntryRealized e) (t : RowTabl
     have hcid : ∀ (S : List Nat) x, x ∈ canonNatList S ↔ x ∈ S := hc₁
     rcases Bool.or_eq_true_iff.mp hi with hi | hi
     · obtain ⟨mp₂, h₂⟩ := Option.isSome_iff_exists.mp hi
-      refine ⟨signatureAgrees_of_checks src rfl (graphOf_env f) hc₁ hc₂ h₁ h₂, ?_⟩
+      refine ⟨signatureAgreesAt_of_checks P src rfl (graphOf_env f) hsrcP htP hfP hc₁ hc₂ h₁ h₂, ?_⟩
       intro r hr
-      obtain ⟨_, r₁, -, -, hb₁, hk₁, -, -, -, -, he₁⟩ :=
+      obtain ⟨m₁, r₁, -, -, hb₁, hk₁, -, -, -, -, -⟩ :=
         StoreMaps.matchStores_sound_builtins hc₁ (env_empty_agree (graphOf_env src.fm) rfl) hr h₁
-      obtain ⟨_, r₂, -, -, hb₂, hk₂, -, -, -, -, he₂⟩ :=
+      obtain ⟨m₂, r₂, -, -, hb₂, hk₂, -, -, -, -, -⟩ :=
         StoreMaps.matchStores_sound_builtins hc₂ (env_empty_agree rfl (graphOf_env f)) hb₁ h₂
-      exact ⟨r₂, hb₂, hk₂.trans hk₁, he₂.trans he₁⟩
+      exact ⟨r₂, hb₂, hk₂.trans hk₁,
+        ((m₂.withProtoFam P).excOf_eq (.inr ⟨rfl, htP, hfP⟩)).trans ((m₁.withProtoFam P).excOf_eq (.inr ⟨rfl, hsrcP, htP⟩))⟩
     · obtain ⟨mp₂, h₂⟩ := Option.isSome_iff_exists.mp hi
-      refine ⟨signatureAgrees_of_checks_back src rfl (graphOf_env f) hc₁ hcid h₁ h₂, ?_⟩
+      refine ⟨signatureAgreesAt_of_checks_back P src rfl (graphOf_env f) hsrcP htP hfP hc₁ hcid h₁ h₂, ?_⟩
       intro r hr
-      obtain ⟨_, r₁, -, -, hb₁, hk₁, -, -, -, -, he₁⟩ :=
+      obtain ⟨m₁, r₁, -, -, hb₁, hk₁, -, -, -, -, -⟩ :=
         StoreMaps.matchStores_sound_builtins hc₁ (env_empty_agree (graphOf_env src.fm) rfl) hr h₁
       obtain ⟨m₂, -, -⟩ := StoreMaps.matchStores_sound hcid (env_empty_agree (graphOf_env f) rfl) h₂
       have hb := m₂.builtins
@@ -145,7 +204,21 @@ theorem signatureAgrees_of_rows {e : Entry} (src : EntryRealized e) (t : RowTabl
       | none => rw [hh] at hb; exact absurd hb (by simp [StoreMaps.BuiltinsRel])
       | some r₂ =>
         rw [hh] at hb
-        exact ⟨r₂, rfl, hb.1.symm.trans hk₁, m₂.excOf_eq.symm.trans he₁⟩
+        exact ⟨r₂, rfl, hb.1.symm.trans hk₁,
+          ((m₂.withProtoFam P).excOf_eq (.inr ⟨rfl, hfP, htP⟩)).symm.trans ((m₁.withProtoFam P).excOf_eq (.inr ⟨rfl, hsrcP, htP⟩))⟩
+
+/-- **Signature agreement from the front's two row checks** (proved). -/
+theorem signatureAgrees_of_rows {e : Entry} (src : EntryRealized e) (t : RowTable) (name : String)
+    {f : FilePlans} {A : List (Lab f)}
+    (ht : t.EmptyProto) (hsrcP : (graphOf src.fm).ProtoSound) (hfP : (graphOf f).ProtoSound)
+    (hm : moduleRowsAgree src.fm.F.store t name (src.layout.iface src.unit) = true)
+    (hi : importerRowsAgree f.F.store t name A = true) :
+    SignatureAgrees src (graphOf f) A ∧
+      ∀ r, (graphOf src.fm).builtins = some r → ∃ r', (graphOf f).builtins = some r' ∧ r'.keys = r.keys ∧
+        PositiveRules.excOf (graphOf f) = PositiveRules.excOf (graphOf src.fm) := by
+  simpa only [SignatureAgreesAt, SignatureAgrees, graphOf_withProtoFam_top] using
+    signatureAgreesAt_of_rows ValueFamily.top src t name ht
+      (by rwa [graphOf_withProtoFam_top]) (by rwa [graphOf_withProtoFam_top]) hm hi
 
 
 /-- **Signature agreement from the cached row-table checks** (proved): where
@@ -154,17 +227,21 @@ roots (`checkModuleEntry`), or fell back to `moduleRowsAgree`, and the importer
 checked the read against a map verified by `importerRowsMap` (`checkImporterEntry`),
 or by `importerRowsMap` directly, the stores agree on the signature and on the
 built-in keys and exception family. -/
-theorem signatureAgrees_of_cached_rows {e : Entry} (src : EntryRealized e) (t : RowTable) (name : String)
-    {f : FilePlans} {A : List (Lab f)}
+theorem signatureAgreesAt_of_cached_rows {e : Entry} (P : ValueFamily) (src : EntryRealized e)
+    (t : RowTable) (name : String) {f : FilePlans} {A : List (Lab f)}
     {pos : Std.HashMap (Lab src.fm) Nat}
+    (ht : t.EmptyProto)
+    (hsrcP : ((graphOf src.fm).withProtoFam P).ProtoSound)
+    (hfP : ((graphOf f).withProtoFam P).ProtoSound)
     (hm : (checkModuleTable src.fm.F.store t pos && checkModuleEntry t pos name (src.layout.iface src.unit)) = true ∨
       moduleRowsAgree src.fm.F.store t name (src.layout.iface src.unit) = true)
     (hi : (∃ name₀ A₀ m, importerRowsMap f.F.store t name₀ A₀ = some m ∧ checkImporterEntry t m name A = true) ∨
       (importerRowsMap f.F.store t name A).isSome = true) :
-    SignatureAgrees src (graphOf f) A ∧
+    SignatureAgreesAt P src (graphOf f) A ∧
       ∀ r, (graphOf src.fm).builtins = some r → ∃ r', (graphOf f).builtins = some r' ∧ r'.keys = r.keys ∧
-        PositiveRules.excOf (graphOf f) = PositiveRules.excOf (graphOf src.fm) := by
+        PositiveRules.excOf ((graphOf f).withProtoFam P) = PositiveRules.excOf ((graphOf src.fm).withProtoFam P) := by
   letI : Inhabited (Lab f) := ⟨Labels.nul⟩
+  have htP : (t.graph.withProtoFam P).ProtoSound := t.protoSound_of_emptyProto ht P
   have hc₁ : ∀ (S : List Nat) x, x ∈ canonNatList S ↔ x ∈ S := by
     intro S x; simp only [canonNatList, List.mem_eraseDups, List.mem_mergeSort]
   have hc₂ : ∀ (S : List (Lab f)) x, x ∈ (S.mergeSort Labels.le).eraseDups ↔ x ∈ S := by
@@ -243,33 +320,53 @@ theorem signatureAgrees_of_cached_rows {e : Entry} (src : EntryRealized e) (t : 
           · simp only [hc, ↓reduceIte, Option.some.injEq] at hb
             exact Or.inr ⟨mp, hb ▸ hc⟩
           · simp only [hc, Bool.false_eq_true, ↓reduceIte, reduceCtorEq] at hb
+  let m₁' := m₁.withProtoFam P
   have hb_of : ∀ r, (graphOf src.fm).builtins = some r →
-      ∃ r₁, t.graph.builtins = some r₁ ∧ r₁.keys = r.keys ∧ PositiveRules.excOf t.graph = PositiveRules.excOf (graphOf src.fm) := by
+      ∃ r₁, t.graph.builtins = some r₁ ∧ r₁.keys = r.keys ∧
+        PositiveRules.excOf (t.graph.withProtoFam P) = PositiveRules.excOf ((graphOf src.fm).withProtoFam P) := by
     intro r hr
     have hb := m₁.builtins
     rw [hr] at hb
-    cases ht : t.graph.builtins with
-    | none => rw [ht] at hb; exact absurd hb (by simp [StoreMaps.BuiltinsRel])
-    | some r₁ => rw [ht] at hb; exact ⟨r₁, rfl, hb.1, m₁.excOf_eq⟩
+    cases ht' : t.graph.builtins with
+    | none => rw [ht'] at hb; exact absurd hb (by simp [StoreMaps.BuiltinsRel])
+    | some r₁ => rw [ht'] at hb; exact ⟨r₁, rfl, hb.1, m₁'.excOf_eq (.inr ⟨rfl, hsrcP, htP⟩)⟩
   rcases himp with ⟨mp₂, hcheck₂⟩ | ⟨mp₂, hcheck₂⟩
   · obtain ⟨m₂, hD₂, hI₂⟩ := StoreMaps.checkMap_sound hc₂ (env_empty_agree rfl (graphOf_env f)) hcheck₂
+    let m₂' := m₂.withProtoFam P
     refine ⟨fun j V w hw => ?_, fun r hr => ?_⟩
-    · rw [m₂.meaning_eq_of_mem hD₂ hI₂, m₁.meaning_eq_of_mem hD₁ hI₁]; exact hw
-    · obtain ⟨r₁, ht, hk₁, he₁⟩ := hb_of r hr
+    · rw [m₂'.meaning_eq_of_mem (.inr ⟨rfl, htP, hfP⟩) hD₂ hI₂, m₁'.meaning_eq_of_mem (.inr ⟨rfl, hsrcP, htP⟩) hD₁ hI₁]; exact hw
+    · obtain ⟨r₁, ht', hk₁, he₁⟩ := hb_of r hr
       have hb := m₂.builtins
-      rw [ht] at hb
+      rw [ht'] at hb
       cases hf' : (graphOf f).builtins with
       | none => rw [hf'] at hb; exact absurd hb (by simp [StoreMaps.BuiltinsRel])
-      | some r₂ => rw [hf'] at hb; exact ⟨r₂, rfl, hb.1.trans hk₁, m₂.excOf_eq.trans he₁⟩
+      | some r₂ => rw [hf'] at hb; exact ⟨r₂, rfl, hb.1.trans hk₁, (m₂'.excOf_eq (.inr ⟨rfl, htP, hfP⟩)).trans he₁⟩
   · obtain ⟨m₂, hD₂, hI₂⟩ := StoreMaps.checkMap_sound hc₁ (env_empty_agree (graphOf_env f) rfl) hcheck₂
+    let m₂' := m₂.withProtoFam P
     refine ⟨fun j V w hw => ?_, fun r hr => ?_⟩
-    · rw [← m₂.meaning_eq_of_mem hD₂ hI₂, m₁.meaning_eq_of_mem hD₁ hI₁]; exact hw
-    · obtain ⟨r₁, ht, hk₁, he₁⟩ := hb_of r hr
+    · rw [← m₂'.meaning_eq_of_mem (.inr ⟨rfl, hfP, htP⟩) hD₂ hI₂, m₁'.meaning_eq_of_mem (.inr ⟨rfl, hsrcP, htP⟩) hD₁ hI₁]; exact hw
+    · obtain ⟨r₁, ht', hk₁, he₁⟩ := hb_of r hr
       have hb := m₂.builtins
-      rw [ht] at hb
+      rw [ht'] at hb
       cases hf' : (graphOf f).builtins with
       | none => rw [hf'] at hb; exact absurd hb (by simp [StoreMaps.BuiltinsRel])
-      | some r₂ => rw [hf'] at hb; exact ⟨r₂, rfl, hb.1.symm.trans hk₁, m₂.excOf_eq.symm.trans he₁⟩
+      | some r₂ => rw [hf'] at hb; exact ⟨r₂, rfl, hb.1.symm.trans hk₁, (m₂'.excOf_eq (.inr ⟨rfl, hfP, htP⟩)).symm.trans he₁⟩
+
+/-- **Signature agreement from the cached row-table checks** (proved). -/
+theorem signatureAgrees_of_cached_rows {e : Entry} (src : EntryRealized e) (t : RowTable) (name : String)
+    {f : FilePlans} {A : List (Lab f)}
+    {pos : Std.HashMap (Lab src.fm) Nat}
+    (ht : t.EmptyProto) (hsrcP : (graphOf src.fm).ProtoSound) (hfP : (graphOf f).ProtoSound)
+    (hm : (checkModuleTable src.fm.F.store t pos && checkModuleEntry t pos name (src.layout.iface src.unit)) = true ∨
+      moduleRowsAgree src.fm.F.store t name (src.layout.iface src.unit) = true)
+    (hi : (∃ name₀ A₀ m, importerRowsMap f.F.store t name₀ A₀ = some m ∧ checkImporterEntry t m name A = true) ∨
+      (importerRowsMap f.F.store t name A).isSome = true) :
+    SignatureAgrees src (graphOf f) A ∧
+      ∀ r, (graphOf src.fm).builtins = some r → ∃ r', (graphOf f).builtins = some r' ∧ r'.keys = r.keys ∧
+        PositiveRules.excOf (graphOf f) = PositiveRules.excOf (graphOf src.fm) := by
+  simpa only [SignatureAgreesAt, SignatureAgrees, graphOf_withProtoFam_top] using
+    signatureAgreesAt_of_cached_rows ValueFamily.top src t name ht
+      (by rwa [graphOf_withProtoFam_top]) (by rwa [graphOf_withProtoFam_top]) hm hi
 
 private theorem storeMap_of_moduleRows {f : FilePlans} (t : RowTable) (name : String) (I : List (Lab f))
     {pos : Std.HashMap (Lab f) Nat}
@@ -305,16 +402,107 @@ private theorem storeMap_of_moduleRows {f : FilePlans} (t : RowTable) (name : St
   obtain ⟨m, hD, hI⟩ := StoreMaps.checkMap_sound hc₁ (env_empty_agree (graphOf_env f) rfl) hcheck
   exact ⟨Is, hlookup, m, hD, hI⟩
 
-/-- **Signature agreement from a link-time row-table check** (proved): the
-callee unit checked its interface type against `tCallee`, the caller unit
-checked its assumed slot type `A` against `tCaller`, and link-time
-`rowTablesAgree` accepted `(tCallee, calleeName)` against `(tCaller, callerName)`.
-Then the two frozen stores agree on the signature, built-in keys and exception
-family. -/
+/-- **Signature agreement from a link-time row-table check at a host prototype family `P`**
+(proved). -/
+theorem signatureAgreesAt_of_linkRows {e : Entry} (P : ValueFamily) (src : EntryRealized e)
+    (tCallee : RowTable) (calleeName : String) (tCaller : RowTable) (callerName : String)
+    {f : FilePlans} {A : List (Lab f)}
+    {posCallee : Std.HashMap (Lab src.fm) Nat} {posCaller : Std.HashMap (Lab f) Nat}
+    (htCallee : tCallee.EmptyProto) (htCaller : tCaller.EmptyProto)
+    (hsrcP : ((graphOf src.fm).withProtoFam P).ProtoSound)
+    (hfP : ((graphOf f).withProtoFam P).ProtoSound)
+    (hm : (checkModuleTable src.fm.F.store tCallee posCallee &&
+        checkModuleEntry tCallee posCallee calleeName (src.layout.iface src.unit)) = true ∨
+      moduleRowsAgree src.fm.F.store tCallee calleeName (src.layout.iface src.unit) = true)
+    (hc : (checkModuleTable f.F.store tCaller posCaller &&
+        checkModuleEntry tCaller posCaller callerName A) = true ∨
+      moduleRowsAgree f.F.store tCaller callerName A = true)
+    (hlink : rowTablesAgree tCallee calleeName tCaller callerName = true) :
+    SignatureAgreesAt P src (graphOf f) A ∧
+      ∀ r, (graphOf src.fm).builtins = some r → ∃ r', (graphOf f).builtins = some r' ∧ r'.keys = r.keys ∧
+        PositiveRules.excOf ((graphOf f).withProtoFam P) = PositiveRules.excOf ((graphOf src.fm).withProtoFam P) := by
+  have ht₁P : (tCallee.graph.withProtoFam P).ProtoSound := tCallee.protoSound_of_emptyProto htCallee P
+  have ht₂P : (tCaller.graph.withProtoFam P).ProtoSound := tCaller.protoSound_of_emptyProto htCaller P
+  obtain ⟨I₁, hl₁, m₁, hD₁, hI₁⟩ := storeMap_of_moduleRows tCallee calleeName (src.layout.iface src.unit) hm
+  obtain ⟨I₂, hl₂, m₃, hD₃, hI₃⟩ := storeMap_of_moduleRows tCaller callerName A hc
+  let m₁' := m₁.withProtoFam P
+  let m₃' := m₃.withProtoFam P
+  have hcanon : ∀ (S : List Nat) x, x ∈ canonNatList S ↔ x ∈ S := by
+    intro S x; simp only [canonNatList, List.mem_eraseDups, List.mem_mergeSort]
+  have hb₁ : ∀ r, (graphOf src.fm).builtins = some r →
+      ∃ r₁, tCallee.graph.builtins = some r₁ ∧ r₁.keys = r.keys ∧
+        PositiveRules.excOf (tCallee.graph.withProtoFam P) = PositiveRules.excOf ((graphOf src.fm).withProtoFam P) := by
+    intro r hr
+    have hb := m₁.builtins
+    rw [hr] at hb
+    cases ht : tCallee.graph.builtins with
+    | none => rw [ht] at hb; exact absurd hb (by simp [StoreMaps.BuiltinsRel])
+    | some r₁ => rw [ht] at hb; exact ⟨r₁, rfl, hb.1, m₁'.excOf_eq (.inr ⟨rfl, hsrcP, ht₁P⟩)⟩
+  have hb₃ : ∀ r₂, tCaller.graph.builtins = some r₂ →
+      ∃ r', (graphOf f).builtins = some r' ∧ r'.keys = r₂.keys ∧
+        PositiveRules.excOf ((graphOf f).withProtoFam P) = PositiveRules.excOf (tCaller.graph.withProtoFam P) := by
+    intro r₂ hr₂
+    have hb := m₃.builtins
+    rw [hr₂] at hb
+    cases hf' : (graphOf f).builtins with
+    | none => rw [hf'] at hb; exact absurd hb (by simp [StoreMaps.BuiltinsRel])
+    | some r' => rw [hf'] at hb; exact ⟨r', rfl, hb.1.symm, (m₃'.excOf_eq (.inr ⟨rfl, hfP, ht₂P⟩)).symm⟩
+  unfold rowTablesAgree at hlink
+  rw [hl₁, hl₂] at hlink
+  simp only [Bool.or_eq_true, decide_eq_true_eq] at hlink
+  rcases hlink with (⟨hrows, hbuilts, hIeq⟩ | hfwd) | hbwd
+  · have hGeq : tCallee.graph.withProtoFam P = tCaller.graph.withProtoFam P := by
+      unfold NormalGraph.withProtoFam RowTable.graph; rw [hrows, hbuilts]
+    refine ⟨fun j V w hw => ?_, fun r hr => ?_⟩
+    · rw [← m₃'.meaning_eq_of_mem (.inr ⟨rfl, hfP, ht₂P⟩) hD₃ hI₃, ← hGeq, ← hIeq,
+        m₁'.meaning_eq_of_mem (.inr ⟨rfl, hsrcP, ht₁P⟩) hD₁ hI₁]
+      exact hw
+    · obtain ⟨r₁, ht₁, hk₁, he₁⟩ := hb₁ r hr
+      have ht₁' : tCaller.graph.builtins = some r₁ := by
+        simpa [RowTable.graph, NormalGraph.ofRowMap, hbuilts] using ht₁
+      rw [hGeq] at he₁
+      obtain ⟨r', hf', hk₃, he₃⟩ := hb₃ r₁ ht₁'
+      exact ⟨r', hf', hk₃.trans hk₁, he₃.trans he₁⟩
+  · obtain ⟨mp₂, h₂⟩ := Option.isSome_iff_exists.mp hfwd
+    obtain ⟨m₂, hD₂, hI₂⟩ := StoreMaps.matchStores_sound hcanon (env_empty_agree rfl rfl) h₂
+    let m₂' := m₂.withProtoFam P
+    refine ⟨fun j V w hw => ?_, fun r hr => ?_⟩
+    · rw [← m₃'.meaning_eq_of_mem (.inr ⟨rfl, hfP, ht₂P⟩) hD₃ hI₃, m₂'.meaning_eq_of_mem (.inr ⟨rfl, ht₁P, ht₂P⟩) hD₂ hI₂,
+        m₁'.meaning_eq_of_mem (.inr ⟨rfl, hsrcP, ht₁P⟩) hD₁ hI₁]
+      exact hw
+    · obtain ⟨r₁, ht₁, hk₁, he₁⟩ := hb₁ r hr
+      have hb := m₂.builtins
+      rw [ht₁] at hb
+      cases ht₂ : tCaller.graph.builtins with
+      | none => rw [ht₂] at hb; exact absurd hb (by simp [StoreMaps.BuiltinsRel])
+      | some r₂ =>
+        rw [ht₂] at hb
+        obtain ⟨r', hf', hk₃, he₃⟩ := hb₃ r₂ ht₂
+        exact ⟨r', hf', hk₃.trans (hb.1.trans hk₁), he₃.trans ((m₂'.excOf_eq (.inr ⟨rfl, ht₁P, ht₂P⟩)).trans he₁)⟩
+  · obtain ⟨mp₂, h₂⟩ := Option.isSome_iff_exists.mp hbwd
+    obtain ⟨m₂, hD₂, hI₂⟩ := StoreMaps.matchStores_sound hcanon (env_empty_agree rfl rfl) h₂
+    let m₂' := m₂.withProtoFam P
+    refine ⟨fun j V w hw => ?_, fun r hr => ?_⟩
+    · rw [← m₃'.meaning_eq_of_mem (.inr ⟨rfl, hfP, ht₂P⟩) hD₃ hI₃, ← m₂'.meaning_eq_of_mem (.inr ⟨rfl, ht₂P, ht₁P⟩) hD₂ hI₂,
+        m₁'.meaning_eq_of_mem (.inr ⟨rfl, hsrcP, ht₁P⟩) hD₁ hI₁]
+      exact hw
+    · obtain ⟨r₁, ht₁, hk₁, he₁⟩ := hb₁ r hr
+      have hb := m₂.builtins
+      rw [ht₁] at hb
+      cases ht₂ : tCaller.graph.builtins with
+      | none => rw [ht₂] at hb; exact absurd hb (by simp [StoreMaps.BuiltinsRel])
+      | some r₂ =>
+        rw [ht₂] at hb
+        obtain ⟨r', hf', hk₃, he₃⟩ := hb₃ r₂ ht₂
+        exact ⟨r', hf', hk₃.trans (hb.1.symm.trans hk₁), he₃.trans ((m₂'.excOf_eq (.inr ⟨rfl, ht₂P, ht₁P⟩)).symm.trans he₁)⟩
+
+/-- **Signature agreement from a link-time row-table check** (proved). -/
 theorem signatureAgrees_of_linkRows {e : Entry} (src : EntryRealized e)
     (tCallee : RowTable) (calleeName : String) (tCaller : RowTable) (callerName : String)
     {f : FilePlans} {A : List (Lab f)}
     {posCallee : Std.HashMap (Lab src.fm) Nat} {posCaller : Std.HashMap (Lab f) Nat}
+    (htCallee : tCallee.EmptyProto) (htCaller : tCaller.EmptyProto)
+    (hsrcP : (graphOf src.fm).ProtoSound) (hfP : (graphOf f).ProtoSound)
     (hm : (checkModuleTable src.fm.F.store tCallee posCallee &&
         checkModuleEntry tCallee posCallee calleeName (src.layout.iface src.unit)) = true ∨
       moduleRowsAgree src.fm.F.store tCallee calleeName (src.layout.iface src.unit) = true)
@@ -325,69 +513,9 @@ theorem signatureAgrees_of_linkRows {e : Entry} (src : EntryRealized e)
     SignatureAgrees src (graphOf f) A ∧
       ∀ r, (graphOf src.fm).builtins = some r → ∃ r', (graphOf f).builtins = some r' ∧ r'.keys = r.keys ∧
         PositiveRules.excOf (graphOf f) = PositiveRules.excOf (graphOf src.fm) := by
-  obtain ⟨I₁, hl₁, m₁, hD₁, hI₁⟩ := storeMap_of_moduleRows tCallee calleeName (src.layout.iface src.unit) hm
-  obtain ⟨I₂, hl₂, m₃, hD₃, hI₃⟩ := storeMap_of_moduleRows tCaller callerName A hc
-  have hcanon : ∀ (S : List Nat) x, x ∈ canonNatList S ↔ x ∈ S := by
-    intro S x; simp only [canonNatList, List.mem_eraseDups, List.mem_mergeSort]
-  have hb₁ : ∀ r, (graphOf src.fm).builtins = some r →
-      ∃ r₁, tCallee.graph.builtins = some r₁ ∧ r₁.keys = r.keys ∧
-        PositiveRules.excOf tCallee.graph = PositiveRules.excOf (graphOf src.fm) := by
-    intro r hr
-    have hb := m₁.builtins
-    rw [hr] at hb
-    cases ht : tCallee.graph.builtins with
-    | none => rw [ht] at hb; exact absurd hb (by simp [StoreMaps.BuiltinsRel])
-    | some r₁ => rw [ht] at hb; exact ⟨r₁, rfl, hb.1, m₁.excOf_eq⟩
-  have hb₃ : ∀ r₂, tCaller.graph.builtins = some r₂ →
-      ∃ r', (graphOf f).builtins = some r' ∧ r'.keys = r₂.keys ∧
-        PositiveRules.excOf (graphOf f) = PositiveRules.excOf tCaller.graph := by
-    intro r₂ hr₂
-    have hb := m₃.builtins
-    rw [hr₂] at hb
-    cases hf' : (graphOf f).builtins with
-    | none => rw [hf'] at hb; exact absurd hb (by simp [StoreMaps.BuiltinsRel])
-    | some r' => rw [hf'] at hb; exact ⟨r', rfl, hb.1.symm, m₃.excOf_eq.symm⟩
-  unfold rowTablesAgree at hlink
-  rw [hl₁, hl₂] at hlink
-  simp only [Bool.or_eq_true, decide_eq_true_eq] at hlink
-  rcases hlink with (⟨hrows, hbuilts, hIeq⟩ | hfwd) | hbwd
-  · have hGeq : tCallee.graph = tCaller.graph := by
-      unfold RowTable.graph; rw [hrows, hbuilts]
-    refine ⟨fun j V w hw => ?_, fun r hr => ?_⟩
-    · rw [← m₃.meaning_eq_of_mem hD₃ hI₃, ← hGeq, ← hIeq, m₁.meaning_eq_of_mem hD₁ hI₁]
-      exact hw
-    · obtain ⟨r₁, ht₁, hk₁, he₁⟩ := hb₁ r hr
-      rw [hGeq] at ht₁ he₁
-      obtain ⟨r', hf', hk₃, he₃⟩ := hb₃ r₁ ht₁
-      exact ⟨r', hf', hk₃.trans hk₁, he₃.trans he₁⟩
-  · obtain ⟨mp₂, h₂⟩ := Option.isSome_iff_exists.mp hfwd
-    obtain ⟨m₂, hD₂, hI₂⟩ := StoreMaps.matchStores_sound hcanon (env_empty_agree rfl rfl) h₂
-    refine ⟨fun j V w hw => ?_, fun r hr => ?_⟩
-    · rw [← m₃.meaning_eq_of_mem hD₃ hI₃, m₂.meaning_eq_of_mem hD₂ hI₂, m₁.meaning_eq_of_mem hD₁ hI₁]
-      exact hw
-    · obtain ⟨r₁, ht₁, hk₁, he₁⟩ := hb₁ r hr
-      have hb := m₂.builtins
-      rw [ht₁] at hb
-      cases ht₂ : tCaller.graph.builtins with
-      | none => rw [ht₂] at hb; exact absurd hb (by simp [StoreMaps.BuiltinsRel])
-      | some r₂ =>
-        rw [ht₂] at hb
-        obtain ⟨r', hf', hk₃, he₃⟩ := hb₃ r₂ ht₂
-        exact ⟨r', hf', hk₃.trans (hb.1.trans hk₁), he₃.trans (m₂.excOf_eq.trans he₁)⟩
-  · obtain ⟨mp₂, h₂⟩ := Option.isSome_iff_exists.mp hbwd
-    obtain ⟨m₂, hD₂, hI₂⟩ := StoreMaps.matchStores_sound hcanon (env_empty_agree rfl rfl) h₂
-    refine ⟨fun j V w hw => ?_, fun r hr => ?_⟩
-    · rw [← m₃.meaning_eq_of_mem hD₃ hI₃, ← m₂.meaning_eq_of_mem hD₂ hI₂, m₁.meaning_eq_of_mem hD₁ hI₁]
-      exact hw
-    · obtain ⟨r₁, ht₁, hk₁, he₁⟩ := hb₁ r hr
-      have hb := m₂.builtins
-      rw [ht₁] at hb
-      cases ht₂ : tCaller.graph.builtins with
-      | none => rw [ht₂] at hb; exact absurd hb (by simp [StoreMaps.BuiltinsRel])
-      | some r₂ =>
-        rw [ht₂] at hb
-        obtain ⟨r', hf', hk₃, he₃⟩ := hb₃ r₂ ht₂
-        exact ⟨r', hf', hk₃.trans (hb.1.symm.trans hk₁), he₃.trans (m₂.excOf_eq.symm.trans he₁)⟩
+  simpa only [SignatureAgreesAt, SignatureAgrees, graphOf_withProtoFam_top] using
+    signatureAgreesAt_of_linkRows ValueFamily.top src tCallee calleeName tCaller callerName
+      htCallee htCaller (by rwa [graphOf_withProtoFam_top]) (by rwa [graphOf_withProtoFam_top]) hm hc hlink
 
 /-- **How an inter-SCC edge establishes signature agreement**: either directly
 through a `Certified` callee's row table checked inside the caller (`certified`),
@@ -396,6 +524,7 @@ link time (`stated`). -/
 inductive EdgeRowCheck {e : Entry} (src : EntryRealized e) (f : FilePlans) (A : List (Lab f)) : Prop where
   | certified (tCallee : RowTable) (calleeName : String)
       (pos : Std.HashMap (Lab src.fm) Nat)
+      (ht : tCallee.EmptyProto)
       (hm : (checkModuleTable src.fm.F.store tCallee pos &&
           checkModuleEntry tCallee pos calleeName (src.layout.iface src.unit)) = true ∨
         moduleRowsAgree src.fm.F.store tCallee calleeName (src.layout.iface src.unit) = true)
@@ -405,6 +534,7 @@ inductive EdgeRowCheck {e : Entry} (src : EntryRealized e) (f : FilePlans) (A : 
   | stated (tCallee : RowTable) (calleeName : String)
       (tCaller : RowTable) (callerName : String)
       (posCallee : Std.HashMap (Lab src.fm) Nat) (posCaller : Std.HashMap (Lab f) Nat)
+      (htCallee : tCallee.EmptyProto) (htCaller : tCaller.EmptyProto)
       (hm : (checkModuleTable src.fm.F.store tCallee posCallee &&
           checkModuleEntry tCallee posCallee calleeName (src.layout.iface src.unit)) = true ∨
         moduleRowsAgree src.fm.F.store tCallee calleeName (src.layout.iface src.unit) = true)
@@ -413,13 +543,24 @@ inductive EdgeRowCheck {e : Entry} (src : EntryRealized e) (f : FilePlans) (A : 
         moduleRowsAgree f.F.store tCaller callerName A = true)
       (hlink : rowTablesAgree tCallee calleeName tCaller callerName = true)
 
+/-- Either kind of inter-SCC edge row check gives `SignatureAgreesAt P` at every
+host prototype family `P` meeting both stores' demanded prototype clauses (proved). -/
+theorem EdgeRowCheck.signatureAgreesAt {e : Entry} (P : ValueFamily) {src : EntryRealized e}
+    {f : FilePlans} {A : List (Lab f)}
+    (hsrcP : ((graphOf src.fm).withProtoFam P).ProtoSound)
+    (hfP : ((graphOf f).withProtoFam P).ProtoSound)
+    (h : EdgeRowCheck src f A) : SignatureAgreesAt P src (graphOf f) A := by
+  cases h with
+  | certified tCallee calleeName _ ht hm hi =>
+    exact (signatureAgreesAt_of_cached_rows P src tCallee calleeName ht hsrcP hfP hm hi).1
+  | stated tCallee calleeName tCaller callerName _ _ ht₁ ht₂ hm hc hlink =>
+    exact (signatureAgreesAt_of_linkRows P src tCallee calleeName tCaller callerName ht₁ ht₂ hsrcP hfP hm hc hlink).1
+
 /-- Either kind of inter-SCC edge row check gives `SignatureAgrees` (proved). -/
 theorem EdgeRowCheck.signatureAgrees {e : Entry} {src : EntryRealized e} {f : FilePlans}
-    {A : List (Lab f)} (h : EdgeRowCheck src f A) : SignatureAgrees src (graphOf f) A := by
-  cases h with
-  | certified tCallee calleeName _ hm hi =>
-    exact (signatureAgrees_of_cached_rows src tCallee calleeName hm hi).1
-  | stated tCallee calleeName tCaller callerName _ _ hm hc hlink =>
-    exact (signatureAgrees_of_linkRows src tCallee calleeName tCaller callerName hm hc hlink).1
+    {A : List (Lab f)} (hsrcP : (graphOf src.fm).ProtoSound) (hfP : (graphOf f).ProtoSound)
+    (h : EdgeRowCheck src f A) : SignatureAgrees src (graphOf f) A := by
+  simpa only [SignatureAgreesAt, SignatureAgrees, graphOf_withProtoFam_top] using
+    h.signatureAgreesAt ValueFamily.top (by rwa [graphOf_withProtoFam_top]) (by rwa [graphOf_withProtoFam_top])
 
 end Verification.SourceClaimJson.PassUnit

@@ -1362,9 +1362,10 @@ came from a different context. No execution budget is inspected. -/
                 if expand G U == [.undef] then some (E ++ U, Rule.readOptional E U) else none) <|>
               (if ks.any (fun K => !K.admits f) then
                 ((Stored.views fs ++ vs).lookup CallArguments.protoField).bind fun P =>
-                  match expand G P with
+                  match expandProto G P with
                   | [.refs gs [] ws _ _ _ _] =>
-                    ((Stored.views gs ++ ws.filter (·.1 != lengthKey)).lookup f).map (·, Rule.readProto P)
+                    (((Stored.views gs ++ ws.filter (·.1 != lengthKey)).lookup f).filter fun B =>
+                      G.plainTy P || builtinsFree G B).map (·, Rule.readProto P)
                   | _ => none
               else none)
           | [.callable fs _ _ _ _] => ((Stored.views fs).lookup f).map (·,Rule.readCallable)

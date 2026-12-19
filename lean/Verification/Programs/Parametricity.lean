@@ -204,13 +204,19 @@ private theorem ctorSchemeChecked_reassign (A U : Ty ι) (codes : CodeEntry ι �
   simp only [capturesFree_reassign]
   rfl
 
+private theorem protoMember_reassign (P : Ty ι) (f : PropKey) (A : Ty ι) :
+    ProtoMember (reassign G η) P f A = ProtoMember G P f A := by
+  unfold ProtoMember
+  simp only [builtinsFree_reassign]
+  rfl
+
 theorem Local_reassign (j : Sequent ι) (r : Rule ι) (ps : List (Sequent ι))
     (codes : CodeEntry ι → Bool := fun _ => false) (sums : List (ReadSummary ι) := []) :
     LocalUsing (reassign G η) (images.reassign η) j r ps codes (sums := sums) =
       LocalUsing G images j r ps codes (sums := sums) := by
   unfold LocalUsing MemberProofsUsing
   simp (config := { iota := false }) only [check_fun_reassign, CallProofs_reassign, RestProofs_reassign, graphCodesChecked_reassign,
-    ctorSchemeChecked_reassign, allocBuiltinsUsing_reassign, offersChecked_reassign]
+    ctorSchemeChecked_reassign, allocBuiltinsUsing_reassign, offersChecked_reassign, protoMember_reassign]
   rfl
 
 theorem LocalRequires_reassign (j : Sequent ι) (r : Rule ι) (ps : List (Sequent ι))
@@ -219,7 +225,7 @@ theorem LocalRequires_reassign (j : Sequent ι) (r : Rule ι) (ps : List (Sequen
       LocalUsing G images j r ps codes (sums := sums) (allowRequires := allow) (allowPoly := allowPoly) := by
   unfold LocalUsing MemberProofsUsing
   simp (config := { iota := false }) only [check_fun_reassign, CallProofs_reassign, RestProofs_reassign, graphCodesChecked_reassign,
-    ctorSchemeChecked_reassign, allocBuiltinsUsing_reassign, offersChecked_reassign]
+    ctorSchemeChecked_reassign, allocBuiltinsUsing_reassign, offersChecked_reassign, protoMember_reassign]
   rfl
 
 /-- A body's explicit subsumption procedure is held fixed while its
@@ -231,7 +237,8 @@ theorem LocalWith_reassign (j : Sequent ι) (r : Rule ι) (ps : List (Sequent ι
       LocalUsing G images j r ps codes subtype sums := by
   unfold LocalUsing MemberProofsUsing
   simp (config := { iota := false }) only [check_fun_reassign, CallProofs_reassign, RestProofs_reassign,
-    graphCodesChecked_reassign, ctorSchemeChecked_reassign, allocBuiltinsUsing_reassign, offersChecked_reassign]
+    graphCodesChecked_reassign, ctorSchemeChecked_reassign, allocBuiltinsUsing_reassign, offersChecked_reassign,
+    protoMember_reassign]
   rfl
 
 theorem checkTreeWith_reassign

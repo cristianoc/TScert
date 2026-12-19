@@ -60,7 +60,9 @@ def arrayClause (excluded : List PropKey) (store proto : ι) (readonly : Bool) :
 keys aside. An array owns none of them, so reading one continues at the
 prototype; any other own key an array may have. -/
 def arrayExcludedKeys (G : NormalGraph ι) (proto : ι) : List PropKey :=
-  RequestJson.arrayExcludedKeysOf (expand G [proto])
+  match G.builtins with
+  | some b => b.keys
+  | none => RequestJson.arrayExcludedKeysOf (expandProto G [proto])
 where
   /-- Canonical excluded array keys (`RequestJson.arrayExcludedKeys`). -/
   ofKeys (ks : List PropKey) : List PropKey := RequestJson.arrayExcludedKeys ks

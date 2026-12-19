@@ -204,6 +204,7 @@ structure StoreMap (G : NormalGraph ι) (H : NormalGraph κ) where
   meets : ∀ i, D i → ∀ p cs, G.meets i = some (p, cs) →
     ∃ cs', H.meets (φ i) = some (φ p, cs') ∧ RowsRel φ cs cs'
   meetParams : ∀ i, D i → ∀ x, x ∈ H.meetParams (φ i) ↔ x ∈ (G.meetParams i).map φ
+  protos : ∀ i, D i → (H.protos (φ i)).isSome = (G.protos i).isSome
   rows : ∀ i, D i → G.plain i = true → RowsRel φ (G.rows i) (H.rows (φ i))
   allowed : ∀ i, D i → ∀ s, G.schemes i = some s → ∀ s', H.schemes (φ i) = some s' → ∀ As,
     H.domain.allowed s' As ↔ G.domain.allowed s As
@@ -267,9 +268,23 @@ theorem meets_isNone {i : ι} (hi : m.D i) : (H.meets (m.φ i)).isNone = (G.meet
   | none => rw [m.meetsNone i hi hs]; rfl
   | some pc => obtain ⟨cs', h, -⟩ := m.meets i hi pc.1 pc.2 hs; rw [h]; rfl
 
+/-- Reinterpret a store map at a shared host prototype family `P` (definitional:
+no structural field of `StoreMap` reads `protoFam`). -/
+def withProtoFam (P : ValueFamily) : StoreMap (G.withProtoFam P) (H.withProtoFam P) :=
+  { m with }
+
+/-- Prototype consistency for semantic invariance: either the mapped region has
+no built-in prototype row, or both graphs share `protoFam` and satisfy `ProtoSound`. -/
+def ProtoConsistent : Prop :=
+  (∀ i, m.D i → G.protos i = none) ∨ (H.protoFam = G.protoFam ∧ G.ProtoSound ∧ H.ProtoSound)
+
+theorem protos_isNone {i : ι} (hi : m.D i) : (H.protos (m.φ i)).isNone = (G.protos i).isNone := by
+  have h := m.protos i hi
+  cases h1 : G.protos i <;> cases h2 : H.protos (m.φ i) <;> simp_all
+
 theorem plain_eq {i : ι} (hi : m.D i) : H.plain (m.φ i) = G.plain i := by
   unfold NormalGraph.plain
-  rw [m.params_eq hi, m.schemes_isNone hi, m.meets_isNone hi]
+  rw [m.params_eq hi, m.schemes_isNone hi, m.meets_isNone hi, m.protos_isNone hi]
 
 /-- The image label's clauses and the label's are related. -/
 theorem clauses_rel {i : ι} (hi : m.D i) : RowsRel m.φ (G i) (H (m.φ i)) := by
@@ -474,7 +489,7 @@ theorem cbSigOf_agrees {X : List κ → Fam} {X' : List ι → Fam} (hX : m.Agre
     obtain ⟨j, hj, hcj⟩ := List.mem_flatMap.mp hc
     have hplj : G.plain j = true := NormalGraph.plain_of_clauses hcj
     have hschj : G.schemes j = none := by
-      simp only [NormalGraph.plain, Bool.and_eq_true, Option.isNone_iff_eq_none] at hplj; exact hplj.1.2
+      simp only [NormalGraph.plain, Bool.and_eq_true, Option.isNone_iff_eq_none] at hplj; exact hplj.1.1.2
     refine m.reads j (hD j hj) k ?_
     simp only [PositiveRules.reads, hschj]
     exact List.mem_flatMap.mpr ⟨c, List.mem_append_left _ hcj, List.mem_flatten.mpr ⟨U, hU, hk⟩⟩
@@ -739,31 +754,107 @@ theorem scheme_eq (h : m.StepPremise X Y) {η θ} (hr : m.Related η θ) {i : ι
     rw [sigs, rests]
     rfl
 
-theorem part_eq (h : m.StepPremise X Y) {η θ} (hr : m.Related η θ) {q : ι} (hq : m.D q) :
-    partSemWithArgs H (mixedParameters H) Y θ (m.φ q) = partSemWithArgs G (mixedParameters G) X η q := by
+private theorem part_eq_at (hpr : m.ProtoConsistent) {n : Nat}
+    (h : m.StepPremise
+      (fun p j W v => j < n ∧ qDenoteWithArgs G (mixedParameters G) p j W v)
+      (fun p j W v => j < n ∧ qDenoteWithArgs H (mixedParameters H) p j W v))
+    {η θ} (hr : m.Related η θ) {q : ι} (hq : m.D q) (W : WorldT n) (v : Val) :
+    partSemWithArgs H (mixedParameters H)
+        (fun p j W v => j < n ∧ qDenoteWithArgs H (mixedParameters H) p j W v) θ (m.φ q) n W v ↔
+      partSemWithArgs G (mixedParameters G)
+        (fun p j W v => j < n ∧ qDenoteWithArgs G (mixedParameters G) p j W v) η q n W v := by
+  let Xn : MixedAssignment ι × ι → Fam := fun p j W v => j < n ∧ qDenoteWithArgs G (mixedParameters G) p j W v
+  let Yn : MixedAssignment κ × κ → Fam := fun p j W v => j < n ∧ qDenoteWithArgs H (mixedParameters H) p j W v
+  have hXag : ∀ p, Agree (qDenoteWithArgs G (mixedParameters G) p) (Xn p) n :=
+    fun _ _ hj _ _ => ⟨fun h => ⟨hj, h⟩, fun h => h.2⟩
+  have hYag : ∀ p, Agree (qDenoteWithArgs H (mixedParameters H) p) (Yn p) n :=
+    fun _ _ hj _ _ => ⟨fun h => ⟨hj, h⟩, fun h => h.2⟩
+  show partSemWithArgs H (mixedParameters H) Yn θ (m.φ q) n W v ↔
+    partSemWithArgs G (mixedParameters G) Xn η q n W v
   unfold partSemWithArgs
   rw [m.params_eq hq]
   split
-  · funext n W v
-    show selectParameter (H.parameterKinds (m.φ q)) (θ.1 (m.φ q)) n W (.inl v) =
+  · show selectParameter (H.parameterKinds (m.φ q)) (θ.1 (m.φ q)) n W (.inl v) ↔
       selectParameter (G.parameterKinds q) (η.1 q) n W (.inl v)
     rw [m.kinds q hq, hr q hq]
-  · cases hs : G.schemes q with
+  · rename_i hnp
+    cases hs : G.schemes q with
     | some s =>
       obtain ⟨σ, he, hs'⟩ := m.schemes q hq s hs
       rw [hs']
-      exact scheme_eq h hr hq hs he hs'
+      exact iff_of_eq (congrFun (congrFun (congrFun (scheme_eq h hr hq hs he hs') n) W) v)
     | none =>
       rw [m.schemesNone q hq hs]
-      exact m.rows_eq (m.clauses_rel hq) fun c hc c' hrel =>
-        m.rowSem_eq (values_agree h m.related_empty) (values_agree h hr) (arguments_agree h hr) hrel
-          (fun S hS j hj => m.reads q hq j (by
-            simp only [PositiveRules.reads, hs]
-            exact List.mem_flatMap.mpr ⟨c, List.mem_append_left _ hc, List.mem_flatten.mpr ⟨S, hS, hj⟩⟩))
+      cases hgp : G.protos q with
+      | none =>
+        have hhp : H.protos (m.φ q) = none := by
+          have := m.protos_isNone hq
+          rw [hgp] at this
+          exact Option.isNone_iff_eq_none.mp this
+        rw [hhp]
+        have heq := m.rows_eq (m.clauses_rel hq) fun c hc c' hrel =>
+          m.rowSem_eq (values_agree h m.related_empty) (values_agree h hr) (arguments_agree h hr) hrel
+            (fun S hS j hj => m.reads q hq j (by
+              simp only [PositiveRules.reads, hs]
+              exact List.mem_flatMap.mpr ⟨c, List.mem_append_left _ hc, List.mem_flatten.mpr ⟨S, hS, hj⟩⟩))
+        exact iff_of_eq (congrFun (congrFun (congrFun heq n) W) v)
+      | some csG =>
+        rcases hpr with hnone | ⟨hpf, hpG, hpH⟩
+        · rw [hnone q hq] at hgp; cases hgp
+        · have hhpIs : (H.protos (m.φ q)).isSome = true := by rw [m.protos q hq, hgp]; rfl
+          obtain ⟨csH, hhp⟩ := Option.isSome_iff_exists.mp hhpIs
+          rw [hhp]
+          have hXset : ∀ S, Agree (setSem (fun l => qDenoteWithArgs G (mixedParameters G) (ParameterAssignment.empty .mixed, l)) S)
+              (setSem (fun l => Xn (ParameterAssignment.empty .mixed, l)) S) n := fun S =>
+            setSem_congr n (fun l => hXag (ParameterAssignment.empty .mixed, l)) S
+          have hYset : ∀ S, Agree (setSem (fun l => qDenoteWithArgs H (mixedParameters H) (ParameterAssignment.empty .mixed, l)) S)
+              (setSem (fun l => Yn (ParameterAssignment.empty .mixed, l)) S) n := fun S =>
+            setSem_congr n (fun l => hYag (ParameterAssignment.empty .mixed, l)) S
+          have hGcs : ∀ c ∈ csG,
+              rowSem G (setSem fun l => Xn ((mixedParameters G).builtinsAt, l))
+                (setSem fun l => Xn ((mixedParameters G).builtinsAt, l))
+                ((mixedParameters G).arguments (mixedParameters G).builtinsAt
+                  (setSem fun l => Xn ((mixedParameters G).builtinsAt, l))) c n W v ↔
+              rowSem G (setSem fun l => qDenoteWithArgs G (mixedParameters G) (ParameterAssignment.empty .mixed, l))
+                (setSem fun l => qDenoteWithArgs G (mixedParameters G) (ParameterAssignment.empty .mixed, l))
+                ((mixedParameters G).arguments (ParameterAssignment.empty .mixed)
+                  (setSem fun l => qDenoteWithArgs G (mixedParameters G) (ParameterAssignment.empty .mixed, l))) c n W v := by
+            intro c _
+            exact (rowSem_congr G _ _ _ _ _ _ n hXset hXset
+              ((mixedParameters G).arguments_nonexp _ _ _ _ n (fun _ _ _ _ _ => Iff.rfl) hXset) c W v).symm
+          have hHcs : ∀ c ∈ csH,
+              rowSem H (setSem fun l => Yn ((mixedParameters H).builtinsAt, l))
+                (setSem fun l => Yn ((mixedParameters H).builtinsAt, l))
+                ((mixedParameters H).arguments (mixedParameters H).builtinsAt
+                  (setSem fun l => Yn ((mixedParameters H).builtinsAt, l))) c n W v ↔
+              rowSem H (setSem fun l => qDenoteWithArgs H (mixedParameters H) (ParameterAssignment.empty .mixed, l))
+                (setSem fun l => qDenoteWithArgs H (mixedParameters H) (ParameterAssignment.empty .mixed, l))
+                ((mixedParameters H).arguments (ParameterAssignment.empty .mixed)
+                  (setSem fun l => qDenoteWithArgs H (mixedParameters H) (ParameterAssignment.empty .mixed, l))) c n W v := by
+            intro c _
+            exact (rowSem_congr H _ _ _ _ _ _ n hYset hYset
+              ((mixedParameters H).arguments_nonexp _ _ _ _ n (fun _ _ _ _ _ => Iff.rfl) hYset) c W v).symm
+          have hexc : builtinExc H (setSem fun l => Yn ((mixedParameters H).builtinsAt, l)) n W v ↔
+              builtinExc G (setSem fun l => Xn ((mixedParameters G).builtinsAt, l)) n W v := by
+            exact iff_of_eq (congrFun (congrFun (congrFun (m.builtinExc_eq (values_agree h m.related_empty)) n) W) v)
+          constructor
+          · rintro ⟨hf, he, _⟩
+            have hfg : G.protoFam.1 n W v := hpf ▸ hf
+            refine ⟨hfg, hexc.mp he, fun c hc => (hGcs c hc).mpr (hpG q csG hgp n W v hfg c hc)⟩
+          · rintro ⟨hf, he, _⟩
+            have hfh : H.protoFam.1 n W v := hpf.symm ▸ hf
+            refine ⟨hfh, hexc.mpr he, fun c hc => (hHcs c hc).mpr (hpH (m.φ q) csH hhp n W v hfh c hc)⟩
 
-theorem layer_eq (h : m.StepPremise X Y) {η θ} (hr : m.Related η θ) {i : ι} (hi : m.D i) :
-    qLayerWithArgs H (mixedParameters H) Y (θ, m.φ i) = qLayerWithArgs G (mixedParameters G) X (η, i) := by
-  have hpart := part_eq h hr hi
+private theorem layer_eq_at (hpr : m.ProtoConsistent) {n : Nat}
+    (h : m.StepPremise
+      (fun p j W v => j < n ∧ qDenoteWithArgs G (mixedParameters G) p j W v)
+      (fun p j W v => j < n ∧ qDenoteWithArgs H (mixedParameters H) p j W v))
+    {η θ} (hr : m.Related η θ) {i : ι} (hi : m.D i) (W : WorldT n) (v : Val) :
+    qLayerWithArgs H (mixedParameters H)
+        (fun p j W v => j < n ∧ qDenoteWithArgs H (mixedParameters H) p j W v) (θ, m.φ i) n W v ↔
+      qLayerWithArgs G (mixedParameters G)
+        (fun p j W v => j < n ∧ qDenoteWithArgs G (mixedParameters G) p j W v) (η, i) n W v := by
+  have hpart := part_eq_at hpr h hr hi W v
   by_cases hp : G.params i = true
   · rw [qLayer_part (Or.inl (by rw [m.params_eq hi]; exact hp)), qLayer_part (Or.inl hp)]
     exact hpart
@@ -796,53 +887,72 @@ theorem layer_eq (h : m.StepPremise X Y) {η θ} (hr : m.Related η θ) {i : ι}
         have hsH : H.schemes (m.φ i) = none := m.schemesNone i hi hs
         have hrows := m.rows_eq hrel fun c hc c' hrc =>
           m.rowSem_eq (values_agree h m.related_empty) (values_agree h hr) (arguments_agree h hr) hrc (hcs c hc)
-        funext n W v
-        apply propext
         simp only [qLayerWithArgs, hpH, hpG, Bool.false_eq_true, ite_false, hsH, hs, hm', hmt]
-        refine and_congr (and_congr ?_ ?_) ?_
-        · rw [part_eq h hr hp1]
+        refine and_congr (and_congr (part_eq_at hpr h hr hp1 W v) ?_) ?_
         · constructor
           · intro hall q hq
-            rw [← part_eq h hr (hpq q hq)]
-            exact hall _ ((m.meetParams i hi _).mpr (List.mem_map_of_mem hq))
+            exact (part_eq_at hpr h hr (hpq q hq) W v).mp
+              (hall _ ((m.meetParams i hi _).mpr (List.mem_map_of_mem hq)))
           · intro hall q' hq'
             obtain ⟨q, hq, rfl⟩ := List.mem_map.mp ((m.meetParams i hi q').mp hq')
-            rw [part_eq h hr (hpq q hq)]
-            exact hall q hq
+            exact (part_eq_at hpr h hr (hpq q hq) W v).mpr (hall q hq)
         · exact iff_of_eq (congrFun (congrFun (congrFun hrows n) W) v)
 
 end Step
 
 /-! ## The invariance -/
 
-theorem approx_eq (k : Nat) :
-    ∀ η θ, m.Related η θ → ∀ i, m.D i →
-      Tower.approx (qLayerWithArgs H (mixedParameters H)) k (θ, m.φ i) =
-        Tower.approx (qLayerWithArgs G (mixedParameters G)) k (η, i) := by
-  induction k with
-  | zero => intro _ _ _ _ _; rfl
-  | succ k ih => intro η θ hr i hi; exact layer_eq ih hr hi
+private theorem denote_eq_at (hpr : m.ProtoConsistent) :
+    ∀ n η θ, m.Related η θ → ∀ i, m.D i → ∀ W v,
+      qDenoteWithArgs H (mixedParameters H) (θ, m.φ i) n W v ↔
+        qDenoteWithArgs G (mixedParameters G) (η, i) n W v := by
+  intro n
+  induction n using Nat.strongRecOn with
+  | ind n ih =>
+    intro η θ hr i hi W v
+    let Xn : MixedAssignment ι × ι → Fam := fun p j W v => j < n ∧ qDenoteWithArgs G (mixedParameters G) p j W v
+    let Yn : MixedAssignment κ × κ → Fam := fun p j W v => j < n ∧ qDenoteWithArgs H (mixedParameters H) p j W v
+    have hstep : m.StepPremise Xn Yn := by
+      intro η' θ' hr' j hj
+      funext k W' v'
+      apply propext
+      by_cases hk : k < n
+      · exact ⟨fun h => ⟨hk, (ih k hk η' θ' hr' j hj W' v').mp h.2⟩,
+               fun h => ⟨hk, (ih k hk η' θ' hr' j hj W' v').mpr h.2⟩⟩
+      · exact ⟨fun h => absurd h.1 hk, fun h => absurd h.1 hk⟩
+    have hXag : ∀ p, Agree (qDenoteWithArgs G (mixedParameters G) p) (Xn p) n :=
+      fun _ _ hj _ _ => ⟨fun h => ⟨hj, h⟩, fun h => h.2⟩
+    have hYag : ∀ p, Agree (qDenoteWithArgs H (mixedParameters H) p) (Yn p) n :=
+      fun _ _ hj _ _ => ⟨fun h => ⟨hj, h⟩, fun h => h.2⟩
+    rw [qDenoteWithArgs_unfold, qDenoteWithArgs_unfold]
+    exact (qLayer_congrWithArgs H (mixedParameters H) _ _ n hYag (θ, m.φ i) W v).trans
+      ((layer_eq_at hpr hstep hr hi W v).trans
+        (qLayer_congrWithArgs G (mixedParameters G) _ _ n hXag (η, i) W v).symm)
 
 /-- **A label means in the image store what it means in its own** (proved),
-at related assignments. -/
-theorem denote_eq {η θ} (hr : m.Related η θ) {i : ι} (hi : m.D i) :
+at related assignments (under `ProtoConsistent`, which is vacuous when no
+mapped label is a built-in prototype row). -/
+theorem denote_eq (hpr : m.ProtoConsistent) {η θ} (hr : m.Related η θ) {i : ι} (hi : m.D i) :
     qDenoteWithArgs H (mixedParameters H) (θ, m.φ i) = qDenoteWithArgs G (mixedParameters G) (η, i) := by
   funext n W v
-  exact congrFun (congrFun (congrFun (m.approx_eq (n + 1) η θ hr i hi) n) W) v
+  exact propext (m.denote_eq_at hpr n η θ hr i hi W v)
 
-theorem normalDenote_eq {i : ι} (hi : m.D i) : normalDenote H (m.φ i) = normalDenote G i :=
-  m.denote_eq m.related_env hi
+theorem normalDenote_eq (hpr : m.ProtoConsistent) {i : ι} (hi : m.D i) :
+    normalDenote H (m.φ i) = normalDenote G i :=
+  m.denote_eq hpr m.related_env hi
 
 /-- **The invariance of meaning under a store map** (proved): a type of the
 region means in the image store, renamed, what it means in its own, at every
 budget and world. -/
-theorem meaning_eq {A : List ι} (hA : ∀ j ∈ A, m.D j) : meaning H (A.map m.φ) = meaning G A :=
-  m.setSem_map fun j hj => m.normalDenote_eq (hA j hj)
+theorem meaning_eq (hpr : m.ProtoConsistent) {A : List ι} (hA : ∀ j ∈ A, m.D j) :
+    meaning H (A.map m.φ) = meaning G A :=
+  m.setSem_map fun j hj => m.normalDenote_eq hpr (hA j hj)
 
 /-- The same for a union of the same members, in either order (proved). -/
-theorem meaning_eq_of_mem {A : List ι} {B : List κ} (hA : ∀ j ∈ A, m.D j) (hB : ∀ x, x ∈ B ↔ x ∈ A.map m.φ) :
+theorem meaning_eq_of_mem (hpr : m.ProtoConsistent) {A : List ι} {B : List κ}
+    (hA : ∀ j ∈ A, m.D j) (hB : ∀ x, x ∈ B ↔ x ∈ A.map m.φ) :
     meaning H B = meaning G A :=
-  (setSem_ext hB).trans (m.meaning_eq hA)
+  (setSem_ext hB).trans (m.meaning_eq hpr hA)
 
 end StoreMap
 

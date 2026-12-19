@@ -553,6 +553,7 @@ def RowTemplate.wellBound (head : Fin sig.length) : RowTemplate sig head → Boo
       bounds.all (fun (b, T) => (bs.any fun p => decide (p = b)) &&
         T.all (fun t => t.1.lexical false))
   | .param .. | .meet .. => false
+  | .proto cs => sig[head].binders.isEmpty && sig[head].parameters == 0 && cs.all Clause.noPoly
 
 abbrev Template (sig : Signature) (head : Fin sig.length) :=
   { body : RowTemplate sig head // body.wellBound head = true }

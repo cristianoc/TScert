@@ -76,7 +76,7 @@ partial def protoLabel : M Tree := do
   if ds[0]?.any (ImplicitDependency.arrayProto.selects ·.identity) then
     return mkApp (← declHead 0) []
   let d : Draft := { name := "ArrayProto", kind := .proto, kinds := [] }
-  let h ← alloc "proto" { d with body := some (.clauses [.refs [] [] []]) } fun _ => none
+  let h ← alloc "proto" { d with body := some (.proto []) } fun _ => none
   return mkApp h []
 
 /-- A declaration's head, its row lowered later. -/
@@ -537,6 +537,8 @@ partial def declarationRow (h i : Nat) : M (GraphRow Tree (List Tree)) := do
     let inherited ← heritage ctx base
     rows ← (sourceMeetLists rows inherited : Except String _)
     if rows.isEmpty then throw s!"{d.name}: {emptyMeet}"
+  if ImplicitDependency.arrayProto.selects d.identity then
+    return .proto rows
   return .clauses rows
 
 /-- A unit head's row: a scheme binding its binders, stating no signature.
@@ -597,7 +599,7 @@ partial def rowBody (n : Nat) : M (GraphRow Tree (List Tree)) := do
   -- Only type operands are unions. Scheme binder lists and bound pairs
   -- carry binding structure, so their enumeration is not a union spelling.
   let operands : List (List Json) := match row with
-    | .clauses cs => cs.flatMap Clause.operands
+    | .clauses cs | .proto cs => cs.flatMap Clause.operands
     | .scheme _ sigs bounds rests _ _ =>
       sigs.flatMap Arrow.operands ++ bounds.map (·.2) ++ rests.flatMap RestArrow.operands
     | .param .. | .meet .. => [] -- producerRows refuses these row kinds.

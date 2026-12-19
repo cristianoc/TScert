@@ -241,6 +241,11 @@ private theorem Template.instantiate_within (E : Equations) (H : Nat → Prop)
   | meet b cs bs =>
     have valid := (E.body scope.head).2
     simp [hb, RowTemplate.wellBound] at valid
+  | proto cs =>
+    simp only [Template.instantiate, hb, GraphRow.map, GraphRow.operands,
+      List.forall_mem_flatMap, List.forall_mem_map, clause_operands_map] at raw ⊢
+    intro c hc S hS
+    simpa only [List.forall_mem_flatMap] using expressions_within scope H hs S (raw c hc S hS)
 
 private theorem Equations.baseRow_within (E : Equations) (H : Nat → Prop)
     (closed : E.ClosedHeads H) (l : Label E.signature) (hl : l.withinHeads H) :
@@ -401,6 +406,12 @@ theorem OrdinaryRegion.domainRegion (R : OrdinaryRegion E)
     DomainRegion E.graph domain (Label.withinHeads (· ∈ R.heads)) where
   reads i hi := (E.dependencies_within _ R.closed i hi).1
   parts i hi := (E.dependencies_within _ R.closed i hi).2
+  protos i hi cs hcs c hc S hS j hj := by
+    have hr := E.row_within _ R.closed i hi
+    cases hrow : E.row i <;>
+      simp [Equations.graph, NormalGraph.ofRowMap, hrow] at hcs
+    subst hcs
+    exact hr S (by simp [hrow, GraphRow.operands]; exact ⟨c, hc, hS⟩) j hj
   builtins r hr j hj := R.builtins r (by
     have hr' : E.builtins = some r := hr
     simp [hr']) j (List.mem_append_left _ hj)

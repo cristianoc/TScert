@@ -593,6 +593,15 @@ theorem Equations.values_step (equations : Equations) (apps : equations.Applicat
   | meet bs cs also =>
     have h := (equations.body ha).2
     simp [body, RowTemplate.wellBound] at h
+  | proto cs =>
+    have h := (equations.body ha).2
+    simp only [body, RowTemplate.wellBound, Bool.and_eq_true, beq_iff_eq] at h
+    have hA : A = [] := List.eq_nil_of_length_eq_zero (va.trans h.1.2)
+    have hB : B = [] := List.eq_nil_of_length_eq_zero (vb.trans h.1.2)
+    subst hA; subst hB
+    rw [qDenoteWithArgs_unfold, qDenoteWithArgs_unfold]
+    simp [qLayerWithArgs, NormalGraph.params, Equations.graph, NormalGraph.ofRowMap,
+      Equations.row, Equations.baseRow, Template.instantiate, body, GraphRow.map]
 
 mutual
 /-- Template values at the current level need argument agreement at that
@@ -761,6 +770,9 @@ theorem Equations.arguments_step (equations : Equations) (apps : equations.Appli
       obtain ⟨c, hc, rfl⟩ := List.mem_map.mp hc'
       exact ⟨_, List.mem_map.mpr ⟨c, hc, rfl⟩, (congr c).mpr hv⟩
   | scheme bs sigs bounds rests resolution =>
+    simp [NormalGraph.clauses, NormalGraph.plain, NormalGraph.params, Equations.graph,
+      NormalGraph.ofRowMap, Equations.row, Equations.baseRow, Template.instantiate, body, GraphRow.map, GraphRow.union]
+  | proto cs =>
     simp [NormalGraph.clauses, NormalGraph.plain, NormalGraph.params, Equations.graph,
       NormalGraph.ofRowMap, Equations.row, Equations.baseRow, Template.instantiate, body, GraphRow.map, GraphRow.union]
   | param label name kind =>

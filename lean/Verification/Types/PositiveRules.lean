@@ -77,6 +77,15 @@ theorem expand_sub {G : NormalGraph ι} {S : List ι} {c} (h : c ∈ expand G S)
     c ∈ clausesOf G S := by
   rwa [expand_of_plain (plain_of_mem_expand h)] at h
 
+/-- A type's clauses for covariant field/view reads: either every label is a
+plain clause row (`expand`), or the type is a single active built-in prototype
+row with its demanded clauses. -/
+@[nospecialize] def expandProto (G : NormalGraph ι) (S : List ι) : List (Clause (List ι)) :=
+  if G.plainTy S then clausesOf G S
+  else match S with
+    | [i] => if G.protoActive i then (G.protos i).getD [] else []
+    | _ => []
+
 /-- Decompose one clause into an exactly equivalent finite union. `bool` is the
 only clause of this language whose inhabitants are a finite set, so it is the
 only one that decomposes: every Boolean value is `true` or `false`. Everything
@@ -1234,17 +1243,30 @@ by the host. -/
   | [.arrs L S] => CoversArrows G R self L S q
   | _ => CoversByScheme G sub R self F q
 
-/-- The field or view a type's one record clause holds under a key. -/
-@[nospecialize] def viewOf (G : NormalGraph ι) (P : List ι) (k : PropKey) : Option (List ι) :=
+/-- The field or view a type's one record clause holds under a key (reading
+through a plain clause row, or through a closed field of an active built-in
+prototype row). -/
+@[nospecialize] def viewOf [DecidableEq ι] (G : NormalGraph ι) (P : List ι) (k : PropKey) : Option (List ι) :=
   match expand G P with
   | [.refs a bs vs _ _ _ _] =>
     ((Stored.views (a :: bs).flatten ++ vs.filter (·.1 != lengthKey)).find? (·.1 == k)).map (·.2)
-  | _ => none
+  | _ =>
+    match P with
+    | [i] =>
+      if G.protoActive i then
+        match G.protos i with
+        | some [.refs a bs vs _ _ _ _] =>
+          match ((Stored.views (a :: bs).flatten ++ vs.filter (·.1 != lengthKey)).find? (·.1 == k)).map (·.2) with
+          | some F => if builtinsFree G F then some F else none
+          | none => none
+        | _ => none
+      else none
+    | _ => none
 
 /-- Whether a type's one record clause has an own-key bound excluding a key:
 its members lack it. -/
 @[nospecialize] def lacksKey (G : NormalGraph ι) (P : List ι) (k : PropKey) : Prop :=
-  match expand G P with
+  match expandProto G P with
   | [.refs _ _ _ _ _ ks _] => Excludes ks k
   | _ => False
 
@@ -2448,7 +2470,6 @@ theorem partSem_support [DecidableEq ι] {G : NormalGraph ι} {D : ι → Prop} 
         simp only [List.mem_append, List.mem_flatten]
         exact .inl (.inl (.inr ⟨S, hS, hl⟩))) W v
     | none =>
-      simp only [setSem]
       have hagi := hag
       have hag : ∀ l ∈ reads G i, ∀ p ∈ V l, I.parameter p (η.1 p) = I.parameter p (η'.1 p) := by
         intro l hl p hpv
@@ -2478,7 +2499,7 @@ theorem partSem_support [DecidableEq ι] {G : NormalGraph ι} {D : ι → Prop} 
         have hDj : D j := (hreads j hjr).1
         have hplj : G.plain j = true := List.all_eq_true.mp hpl j hj
         have hschj : G.schemes j = none := by
-          simp only [NormalGraph.plain, Bool.and_eq_true, Option.isNone_iff_eq_none] at hplj; exact hplj.1.2
+          simp only [NormalGraph.plain, Bool.and_eq_true, Option.isNone_iff_eq_none] at hplj; exact hplj.1.1.2
         have hlr : l ∈ reads G j := by
           simp only [reads, hschj]
           exact List.mem_flatMap.mpr ⟨c', List.mem_append_left _ hc', List.mem_flatten.mpr ⟨S', hS', hl⟩⟩
@@ -2499,7 +2520,9 @@ theorem partSem_support [DecidableEq ι] {G : NormalGraph ι} {D : ι → Prop} 
           exact ⟨c, hc, (rowSem_congr_on (hops c (hcs c hc)) _ _ _ _ _ n hag' (hcb_ag c (hcs c hc)) hpack W v).mp h⟩
         · rintro ⟨c, hc, h⟩
           exact ⟨c, hc, (rowSem_congr_on (hops c (hcs c hc)) _ _ _ _ _ n hag' (hcb_ag c (hcs c hc)) hpack W v).mpr h⟩
-      exact cl _ fun c hc => List.mem_append_left _ hc
+      cases hpr : G.protos i with
+      | some _ => exact Iff.rfl
+      | none => exact cl _ fun c hc => List.mem_append_left _ hc
   · simp only [ite_true]
     rw [I.value_parameter i _ _ (hag i (hself hp))]
 
@@ -2559,7 +2582,7 @@ theorem qLayer_support [DecidableEq ι] {G : NormalGraph ι} {D : ι → Prop} {
     have hDj : D j := (hreads j hjr).1
     have hplj : G.plain j = true := List.all_eq_true.mp hpl j hj
     have hschj : G.schemes j = none := by
-      simp only [NormalGraph.plain, Bool.and_eq_true, Option.isNone_iff_eq_none] at hplj; exact hplj.1.2
+      simp only [NormalGraph.plain, Bool.and_eq_true, Option.isNone_iff_eq_none] at hplj; exact hplj.1.1.2
     have hlr : l ∈ reads G j := by
       simp only [reads, hschj]
       exact List.mem_flatMap.mpr ⟨c', List.mem_append_left _ hc', List.mem_flatten.mpr ⟨S', hS', hl⟩⟩
@@ -3048,9 +3071,33 @@ theorem covers_keys_sound {G : NormalGraph ι} {η : MixedAssignment ι} {R : Li
     exact ⟨c, hc, hps ▸ hrole, fun j hj W' u => ⟨fun hu => hr j hj _ _ hpy W' u ((hag j hj W' u).mp hu),
       fun hu => (hag j hj W' u).mpr (hr j hj _ _ hyp W' u hu)⟩⟩
 
+/-- A parameter-free type has the same value family at every assignment `η`. -/
+theorem builtinsFree_mixedValues [DecidableEq ι] {G : NormalGraph ι} {F : List ι}
+    (hfree : builtinsFree G F = true) (η : MixedAssignment ι) :
+    mixedValues G η F = mixedValues G (ParameterAssignment.empty .mixed) F := by
+  unfold builtinsFree at hfree
+  simp only [Bool.and_eq_true, List.all_eq_true, List.contains_iff_mem, List.isEmpty_iff] at hfree
+  obtain ⟨hok, hall⟩ := hfree
+  have hind := agree_freeWith hok (mixedParameters G) (mixed_respectsFree hok)
+  funext n W v
+  apply propext
+  constructor
+  · rintro ⟨l, hl, hv⟩
+    refine ⟨l, hl, ?_⟩
+    obtain ⟨hmem, hfv⟩ := hall l hl
+    have heq := hind η (ParameterAssignment.empty .mixed) l hmem (fun p hp => by
+      rw [hfv] at hp; cases hp)
+    exact (congrFun (congrFun (congrFun heq n) W) v).mp hv
+  · rintro ⟨l, hl, hv⟩
+    refine ⟨l, hl, ?_⟩
+    obtain ⟨hmem, hfv⟩ := hall l hl
+    have heq := hind η (ParameterAssignment.empty .mixed) l hmem (fun p hp => by
+      rw [hfv] at hp; cases hp)
+    exact (congrFun (congrFun (congrFun heq n) W) v).mpr hv
+
 /-- A record's field or view named by `viewOf` is at its location, whose
 contract implies the field's family. -/
-theorem viewOf_at {G : NormalGraph ι} {η : MixedAssignment ι} {P F : List ι} {k : PropKey}
+theorem viewOf_at [DecidableEq ι] {G : NormalGraph ι} {η : MixedAssignment ι} {P F : List ι} {k : PropKey}
     (hF : viewOf G P k = some F) {n : Nat} {W : WorldT n} {p : Val}
     (hp : mixedValues G η P n W p) :
     ∃ (flds : List (PropKey × Nat)) (l : Nat) (c : Ctr n) (oid : Nat),
@@ -3067,24 +3114,103 @@ theorem viewOf_at {G : NormalGraph ι} {η : MixedAssignment ι} {P F : List ι}
     have hk : f.1 = k := by simpa using List.find?_some hf
     obtain ⟨flds, l, c, oid, hρ, hl1, hl2, hag⟩ := fields_at hsem.1 hsem.2.1 f (List.mem_of_find?_eq_some hf)
     exact ⟨flds, l, c, oid, hρ, hk ▸ hl1, hl2, hag⟩
-  · cases hF
+  · cases P with
+    | nil => cases hF
+    | cons i rest =>
+      cases rest with
+      | cons _ _ => cases hF
+      | nil =>
+        dsimp only at hF
+        split at hF
+        · rename_i hact
+          cases hpr : G.protos i with
+          | none => rw [hpr] at hF; cases hF
+          | some cs =>
+            rw [hpr] at hF
+            cases cs with
+            | nil => simp at hF
+            | cons cl rest =>
+              cases rest with
+              | cons _ _ => simp at hF
+              | nil =>
+                cases cl with
+                | refs a bs vs os ms ks st =>
+                  dsimp only at hF
+                  cases hlk : ((Stored.views (a :: bs).flatten ++ vs.filter (·.1 != lengthKey)).find? (·.1 == k)).map (·.2) with
+                  | none => rw [hlk] at hF; cases hF
+                  | some F' =>
+                    rw [hlk] at hF
+                    by_cases hfree : builtinsFree G F' = true
+                    · simp only [hfree, ite_true, Option.some.injEq] at hF
+                      subst hF
+                      simp only [NormalGraph.protoActive, Bool.and_eq_true, Bool.not_eq_true',
+                        Option.isNone_iff_eq_none] at hact
+                      obtain ⟨⟨⟨hpa, hsc⟩, hme⟩, -⟩ := hact
+                      obtain ⟨l, hl, hlv⟩ := hp
+                      rw [List.mem_singleton] at hl; subst hl
+                      have hsem := (proto_clause_holds hpa hsc hme hpr List.mem_cons_self η n W p hlv).1
+                      obtain ⟨f, hf, rfl⟩ := Option.map_eq_some_iff.mp hlk
+                      have hk : f.1 = k := by simpa using List.find?_some hf
+                      obtain ⟨flds, l, c, oid, hρ, hl1, hl2, hag⟩ :=
+                        fields_at hsem.1 hsem.2.1 f (List.mem_of_find?_eq_some hf)
+                      refine ⟨flds, l, c, oid, hρ, hk ▸ hl1, hl2, fun j hj U u hu => ?_⟩
+                      rw [builtinsFree_mixedValues hfree η]
+                      exact hag j hj U u hu
+                    · simp [hfree] at hF
+                | _ => simp at hF
+        · simp at hF
 
 /-- A member of a type whose one record clause excludes a key lacks it. -/
 theorem lacksKey_at {G : NormalGraph ι} {η : MixedAssignment ι} {P : List ι} {k : PropKey}
     (hk : lacksKey G P k) {n : Nat} {W : WorldT n} {p : Val} (hp : mixedValues G η P n W p) :
     ∃ (flds : List (PropKey × Nat)) (oid : Nat), p = .objAt flds .absent oid ∧ flds.lookup k = none := by
   unfold lacksKey at hk
-  split at hk
-  · rename_i a bs vs os ms ks st hE
-    have hplain := plain_of_mem_expand (G := G) (S := P) (c := .refs a bs vs os ms ks st) (by simp [hE])
-    obtain ⟨c', hc', hsem, -⟩ := (mixed_expand η hplain n W p).mp hp
-    rw [hE, List.mem_singleton] at hc'
-    subst hc'
-    obtain ⟨K, hK, hnot⟩ := hk
-    have hown := hsem.2.2.2.2.1 K hK
-    obtain ⟨flds, oid, rfl, -⟩ := hown
-    exact ⟨flds, oid, rfl, ownKeysT_lookup (hsem.2.2.2.2.1 K hK) hnot⟩
-  · exact hk.elim
+  by_cases hplain : G.plainTy P = true
+  · simp only [expandProto, hplain, ite_true] at hk
+    split at hk
+    · rename_i a bs vs os ms ks st hE
+      obtain ⟨c', hc', hsem, -⟩ := (mixed_expand η hplain n W p).mp hp
+      rw [expand_of_plain hplain, hE, List.mem_singleton] at hc'
+      subst hc'
+      obtain ⟨K, hK, hnot⟩ := hk
+      have hown := hsem.2.2.2.2.1 K hK
+      obtain ⟨flds, oid, rfl, -⟩ := hown
+      exact ⟨flds, oid, rfl, ownKeysT_lookup (hsem.2.2.2.2.1 K hK) hnot⟩
+    · exact hk.elim
+  · simp only [expandProto, hplain] at hk
+    cases P with
+    | nil => simp at hk
+    | cons i rest =>
+      cases rest with
+      | cons _ _ => simp at hk
+      | nil =>
+        dsimp only at hk
+        by_cases hact : G.protoActive i = true
+        · simp only [hact, ite_true] at hk
+          cases hpr : G.protos i with
+          | none => simp [hpr] at hk
+          | some cs =>
+            simp only [hpr, Option.getD_some] at hk
+            cases cs with
+            | nil => simp at hk
+            | cons cl rest =>
+              cases rest with
+              | cons _ _ => simp at hk
+              | nil =>
+                cases cl with
+                | refs a bs vs os ms ks st =>
+                  simp only [NormalGraph.protoActive, Bool.and_eq_true, Bool.not_eq_true',
+                    Option.isNone_iff_eq_none] at hact
+                  obtain ⟨⟨⟨hpa, hsc⟩, hme⟩, -⟩ := hact
+                  obtain ⟨l, hl, hlv⟩ := hp
+                  rw [List.mem_singleton] at hl; subst hl
+                  have hsem := (proto_clause_holds hpa hsc hme hpr List.mem_cons_self η n W p hlv).1
+                  obtain ⟨K, hK, hnot⟩ := hk
+                  have hown := hsem.2.2.2.2.1 K hK
+                  obtain ⟨flds, oid, rfl, -⟩ := hown
+                  exact ⟨flds, oid, rfl, ownKeysT_lookup (hsem.2.2.2.2.1 K hK) hnot⟩
+                | _ => simp at hk
+        · simp [hact] at hk
 
 /-- A prototype found along the chain holds the member: every member of the
 prototype type, below the level, in every world extending the host's, holds
@@ -3985,7 +4111,7 @@ that a row contains only JavaScript values. -/
     if (G.schemes i).isSome then true else
       match G.meets i with
       | some (_, cs) => cs.all sourceClause
-      | none => (G i).all sourceClause
+      | none => if (G.protos i).isSome then true else (G i).all sourceClause
 
 @[nospecialize] def sourceTy (G : NormalGraph ι) (A : List ι) : Bool :=
   A.all (sourceRow G)
@@ -4018,8 +4144,14 @@ theorem sourceTy_exc {G : NormalGraph ι} {A : List ι}
         exact builtinExc_of_member hv (List.all_eq_true.mp hc c hc')
       | none =>
         rw [hm] at hv hc
-        obtain ⟨c, hc', hv⟩ := hv
-        exact builtinExc_of_member hv (List.all_eq_true.mp hc c hc')
+        cases hpr : G.protos i with
+        | some cs =>
+          rw [hpr] at hv
+          exact hv.2.1
+        | none =>
+          simp only [hpr, Option.isSome_none, Bool.false_eq_true, ite_false] at hc hv
+          obtain ⟨c, hc', hv⟩ := hv
+          exact builtinExc_of_member hv (List.all_eq_true.mp hc c hc')
 
 /-- A type of JavaScript values. -/
 theorem sourceTy_sound {G : NormalGraph ι} {A : List ι}
@@ -4054,7 +4186,7 @@ row is its clauses' (`clauseIn`). -/
     | some _ => decide (q = .source)
     | none => match G.meets i with
       | some (p, cs) => cs.all (clauseIn q) || (p :: G.meetParams i).any (partIn G q)
-      | none => (G i).all (clauseIn q)
+      | none => if (G.protos i).isSome then decide (q = .source) else (G i).all (clauseIn q)
 
 /-- **A type in sort `q`**: each of its rows is. -/
 @[nospecialize] def tyIn (G : NormalGraph ι) (q : ValueSort) (A : List ι) : Bool :=
@@ -4118,9 +4250,15 @@ theorem rowIn_sound {G : NormalGraph ι} {η : MixedAssignment ι} (hη : G.Sort
           · exact partIn_sound hη hr' hv.1.1
           · exact partIn_sound hη hr' (hv.1.2 r hr)
       | none =>
-        simp only [hm, List.all_eq_true] at h hv
-        obtain ⟨c, hc', hcv⟩ := hv
-        exact clauseIn_sound (h c hc') hcv.1
+        cases hpr : G.protos i with
+        | some cs =>
+          simp only [hm, hpr, Option.isSome_some, ite_true, decide_eq_true_eq] at h hv
+          subst h
+          exact hv.2.1.1
+        | none =>
+          simp only [hm, hpr, Option.isSome_none, Bool.false_eq_true, ite_false, List.all_eq_true] at h hv
+          obtain ⟨c, hc', hcv⟩ := hv
+          exact clauseIn_sound (h c hc') hcv.1
 
 /-- **A type in sort `q` holds members of `q`**, at a sorted assignment. -/
 theorem tyIn_sound {G : NormalGraph ι} {η : MixedAssignment ι} (hη : G.Sorted η) {q : ValueSort}

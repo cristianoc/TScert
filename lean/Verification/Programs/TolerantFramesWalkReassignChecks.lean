@@ -107,11 +107,27 @@ theorem instanceCandidates_reassign (sub : Option (Renaming G)) (fuel : Nat) (s 
   unfold instanceCandidates
   rw [unifiedInstance_reassign, matchedInstance_reassign]
 
+omit [Hashable ι] [Instantiates ι] in
+private theorem viewOf_reassign (P : List ι) (f : PropKey) :
+    PositiveRules.viewOf (reassign G η) P f = PositiveRules.viewOf G P f := by
+  unfold PositiveRules.viewOf
+  simp only [builtinsFree_reassign]
+  rfl
+
+omit [Hashable ι] [Instantiates ι] in
+private theorem protoChain_reassign (d : Nat) (P : List ι) :
+    PositiveCertificates.protoChain (reassign G η) d P = PositiveCertificates.protoChain G d P := by
+  induction d generalizing P with
+  | zero => rfl
+  | succ d ih =>
+    simp only [PositiveCertificates.protoChain, viewOf_reassign]
+    exact congrArg (P :: List.flatMap · _) (funext ih)
+
 theorem rowInstances_reassign (fuel : Nat) :
     rowInstances (reassign G η) (images.reassign η) fuel = rowInstances G images fuel := by
   funext table
   unfold rowInstances
-  simp only [InstanceImageCheck.reassign]
+  simp only [InstanceImageCheck.reassign, protoChain_reassign, viewOf_reassign]
   cases hs : images.sub with
   | none =>
     have h := instanceCandidates_reassign G η none fuel

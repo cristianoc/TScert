@@ -40,6 +40,48 @@ theorem represents_raw {G : NormalGraph ι} {A c} (hr : Represents G A c) (n W v
     meaning G A n W v → semWithArgsWith (excOf G) (meaning G) (argMeaning G) (cbSigOf G (meaning G)) c n W v :=
   fun h => ((represents_sem hr n W v).mp h).1
 
+/-- A prototype type represented by a single clause: either a plain clause type
+(`Represents`) or a single active built-in prototype row. -/
+def RepresentsProto (G : NormalGraph ι) (P : Ty ι) (c : Clause (Ty ι)) : Prop :=
+  expandProto G P = [c]
+
+/-- A member of a prototype type represented by a clause satisfies that clause
+at `meaning G` (when plain) or at `builtinValues G` (when a built-in prototype row). -/
+theorem representsProto_raw {G : NormalGraph ι} {P c} (hr : RepresentsProto G P c) (n W v)
+    (h : meaning G P n W v) :
+    (G.plainTy P = true ∧ semWithArgsWith (excOf G) (meaning G) (argMeaning G) (cbSigOf G (meaning G)) c n W v) ∨
+      (G.plainTy P = false ∧ semWithArgsWith (excOf G) (builtinValues G)
+        ((mixedParameters G).arguments (ParameterAssignment.empty .mixed) (builtinValues G))
+        (cbSigOf G (builtinValues G)) c n W v) := by
+  unfold RepresentsProto expandProto at hr
+  by_cases hplain : G.plainTy P = true
+  · simp only [hplain, ite_true] at hr
+    have hrep : Represents G P c := by unfold Represents expand; simp [hplain, hr]
+    exact .inl ⟨hplain, represents_raw hrep n W v h⟩
+  · have hnf : G.plainTy P = false := Bool.eq_false_iff.mpr hplain
+    simp only [hplain] at hr
+    cases P with
+    | nil => simp at hr
+    | cons i rest =>
+      cases rest with
+      | cons _ _ => simp at hr
+      | nil =>
+        dsimp only at hr
+        by_cases hact : G.protoActive i = true
+        · simp only [hact, ite_true] at hr
+          cases hpr : G.protos i with
+          | none => simp [hpr] at hr
+          | some cs =>
+            simp only [hpr, Option.getD_some] at hr
+            subst hr
+            simp only [NormalGraph.protoActive, Bool.and_eq_true, Bool.not_eq_true',
+              Option.isNone_iff_eq_none] at hact
+            obtain ⟨⟨⟨hpa, hsc⟩, hme⟩, -⟩ := hact
+            obtain ⟨l, hl, hlv⟩ := h
+            rw [List.mem_singleton] at hl; subst hl
+            exact .inr ⟨hnf, (proto_clause_holds hpa hsc hme hpr List.mem_cons_self G.env n W v hlv).1⟩
+        · simp [hact] at hr
+
 /-- A member of a clause that is not a record's is a member of the type it
 represents: the built-ins asks nothing of it. -/
 theorem represents_back {G : NormalGraph ι} {A c} (hr : Represents G A c) (n W v)
