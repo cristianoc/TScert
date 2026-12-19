@@ -58,6 +58,7 @@ function main(): void {
     assert.match(help.stdout, /-dlowering/);
     assert.match(help.stdout, /-dcalculus/);
     assert.match(help.stdout, /-dfacts/);
+    assert.match(help.stdout, /-dsubtypes/);
     assert.match(help.stdout, /-deffects/);
     assert.match(help.stdout, /-dwork/);
     assert.match(help.stdout, /A verified result applies/);
@@ -363,7 +364,42 @@ function main(): void {
     assert.match(premOut.stdout, /premise \[bounds\]: %i ≤ len\(%xs\) ✗/);
     assert.doesNotMatch(premOut.stdout, /Verification\.Tm\./);
 
-    process.stdout.write("cli-inspection: --lang, --help, --explain, --fn, -dlowering/-dcalculus/-dfacts/-deffects/-dwork/-dcontracts/-dall, --raw-slots, --json, refused-unit STOPPED trace, and edge fact projection all passed\n");
+    // 15. `-dsubtypes` shows succeeding (`✓`) as well as failing (`✗`) subtype checks per node
+    //     without fabricating subtyping on non-return or narrowed branch nodes.
+    const pairSubs = runCliProc([statedFile, "--fn", "pairAt", "-dsubtypes"], 0, env);
+    assert.match(pairSubs.stdout, /── subtypes ──/);
+    assert.match(pairSubs.stdout, /subtypes:\s+\d+ ✓/);
+    assert.match(pairSubs.stdout, /subtype: undefined <: value ✓/);
+    assert.match(pairSubs.stdout, /subtype: 1 <: number ✓/);
+    assert.match(pairSubs.stdout, /subtype: number\[\] <: readonly number\[\] ✓/);
+    assert.doesNotMatch(pairSubs.stdout, /subtype: null <: number ✓/);
+    assert.doesNotMatch(pairSubs.stdout, /subtype: null \| number\[\] <: null ✓/);
+
+    const widenFile = join(badProj, "widen.ts");
+    writeFileSync(
+      widenFile,
+      [
+        "export function widen(b: boolean): string | number {",
+        '  if (b) return "yes";',
+        "  return 42;",
+        "}",
+        "",
+      ].join("\n"),
+    );
+    const widenSubs = runCliProc([widenFile, "--project", badProj, "-dcalculus", "-dsubtypes", "--color"], 0, env);
+    assert.match(widenSubs.stdout, /── calculus & subtypes ──/);
+    assert.match(widenSubs.stdout, /subtype:.*?"yes".*?<:.*?string \| number.*?✓/);
+    assert.match(widenSubs.stdout, /subtype:.*?42.*?<:.*?string \| number.*?✓/);
+    assert.doesNotMatch(widenSubs.stdout, /true \| false.*<:.*true/);
+    assert.doesNotMatch(widenSubs.stdout, /true \| false.*<:.*string \| number/);
+
+    const strSubs = runCliProc([strIdxFile, "--project", badProj, "--fn", "greet", "-dcalculus", "-dsubtypes"], 1, env);
+    assert.match(strSubs.stdout, /── calculus & subtypes ──/);
+    assert.match(strSubs.stdout, /subtype: undefined <: value ✓/);
+    assert.match(strSubs.stdout, /subtype: string \| undefined <: string ✗ \(undefined\)/);
+    assert.doesNotMatch(strSubs.stdout, /subtype: number <: string ✓/);
+
+    process.stdout.write("cli-inspection: --lang, --help, --explain, --fn, -dlowering/-dcalculus/-dfacts/-dsubtypes/-deffects/-dwork/-dcontracts/-dall, --raw-slots, --json, refused-unit STOPPED trace, and edge fact projection all passed\n");
   } finally {
     rmSync(workDir, { recursive: true, force: true });
   }

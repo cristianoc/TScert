@@ -5,6 +5,7 @@
 //   -dlowering                    source-level execution CFG & operand evaluation plans
 //   -dcalculus                    lowered core calculus (Tm + Continuation + live slots + TS spans)
 //   -dfacts                       per-node facts gained/dropped, implications, dead edges, refusal node
+//   -dsubtypes                    per-node subtype checks (both succeeding ✓ and failing ✗)
 //   -deffects                     published interfaces, frames/effects, ensures, guards, callee assumptions
 //   -dwork                        deterministic UnitWork operation counts alongside CPU time
 //   -dcontracts                   external/library/host contracts relied on by the verdict
@@ -16,7 +17,7 @@ import type { Json } from "../tools/calculus.mts";
 import { decodeFlowDocument, type BindingPlan, type ExecutionOperation, type ExecutionPlan } from "../tools/source-flow.mts";
 import { readInvocationLog, type AttemptRecord, type UnitWork } from "./stages.mts";
 
-export type DumpSection = "lowering" | "calculus" | "facts" | "effects" | "work" | "contracts";
+export type DumpSection = "lowering" | "calculus" | "facts" | "subtypes" | "effects" | "work" | "contracts";
 
 export const allDumpSections: readonly DumpSection[] = [
   "lowering",
@@ -46,6 +47,8 @@ const dumpNameMap: Readonly<Record<string, readonly DumpSection[]>> = {
   lambda: ["calculus"],
   facts: ["facts"],
   implications: ["facts"],
+  subtypes: ["subtypes"],
+  subtype: ["subtypes"],
   effects: ["effects"],
   work: ["work"],
   ops: ["work"],
@@ -109,19 +112,19 @@ export function parseInspectArgs(rawArgs: readonly string[]): ParsedCliInspect {
       const key = arg.slice(2);
       const mapped = dumpNameMap[key];
       if (mapped === undefined) {
-        return { explain, json, lang, rawSlots, color, select, dumps, contractsFormat, rest, error: `unknown dump flag '${arg}' (expected -dlowering, -dcalculus, -dfacts, -deffects, -dwork, -dcontracts, -dall)` };
+        return { explain, json, lang, rawSlots, color, select, dumps, contractsFormat, rest, error: `unknown dump flag '${arg}' (expected -dlowering, -dcalculus, -dfacts, -dsubtypes, -deffects, -dwork, -dcontracts, -dall)` };
       }
       for (const s of mapped) dumps.add(s);
       if (mapped.includes("contracts") && contractsFormat === null) contractsFormat = "text";
     } else if (arg.startsWith("--dump=")) {
       const items = arg.slice("--dump=".length).split(",").map((s) => s.trim()).filter((s) => s !== "");
       if (items.length === 0) {
-        return { explain, json, lang, rawSlots, color, select, dumps, contractsFormat, rest, error: "--dump= expects at least one section (lowering,calculus,facts,effects,work,contracts,all)" };
+        return { explain, json, lang, rawSlots, color, select, dumps, contractsFormat, rest, error: "--dump= expects at least one section (lowering,calculus,facts,subtypes,effects,work,contracts,all)" };
       }
       for (const item of items) {
         const mapped = dumpNameMap[item];
         if (mapped === undefined) {
-          return { explain, json, lang, rawSlots, color, select, dumps, contractsFormat, rest, error: `unknown --dump section '${item}' (expected lowering, calculus, facts, effects, work, contracts, all)` };
+          return { explain, json, lang, rawSlots, color, select, dumps, contractsFormat, rest, error: `unknown --dump section '${item}' (expected lowering, calculus, facts, subtypes, effects, work, contracts, all)` };
         }
         for (const s of mapped) dumps.add(s);
         if (mapped.includes("contracts") && contractsFormat === null) contractsFormat = "text";
@@ -146,7 +149,7 @@ export function shouldColorize(parsed: ParsedCliInspect): boolean {
 
 /** Whether the CLI invocation requests Lean's read-only `inspect-unit` pass. */
 export function needsUnitInspection(parsed: ParsedCliInspect): boolean {
-  return parsed.explain || parsed.dumps.has("calculus") || parsed.dumps.has("facts") || parsed.dumps.has("effects");
+  return parsed.explain || parsed.dumps.has("calculus") || parsed.dumps.has("facts") || parsed.dumps.has("subtypes") || parsed.dumps.has("effects");
 }
 
 /** Whether the CLI should print human-readable output instead of default JSON. */
@@ -403,6 +406,7 @@ type InspectWalkNodeData = {
   factsDropped: InspectFactData[];
   factsAfter: InspectFactData[];
   implies: InspectImplData[];
+  subtypes: InspectSubtypeCheckData[];
   bounded: boolean;
   returned: boolean;
 };
@@ -712,6 +716,7 @@ export function decodeUnitInspections(rawList: readonly unknown[] | undefined): 
           factsDropped: decodeFacts(arrField(n, "factsDropped")),
           factsAfter: decodeFacts(arrField(n, "factsAfter")),
           implies: decodeImpls(arrField(n, "implies")),
+          subtypes: decodeSubtypeChecks(arrField(n, "subtypes")),
           bounded: boolField(n, "bounded"),
           returned: boolField(n, "returned"),
         });
@@ -944,6 +949,7 @@ export function formatExplainSummary(
   outcome: ExplainOutcomeInput,
   invocationsPath: string | null,
   inspections: readonly UnitInspectionData[],
+  showSubtypes: boolean = false,
 ): string {
   const lines: string[] = [];
   const records = invocationsPath !== null ? safeReadInvocations(invocationsPath) : [];
@@ -993,17 +999,40 @@ export function formatExplainSummary(
         lines.push(`      reason: ${cleanSummaryReason(dl, ins)}`);
       }
       if (ins !== undefined) {
-        appendExplainStopDetail(ins, lines);
+        appendExplainStopDetail(ins, showSubtypes, lines);
       }
     }
   }
   return lines.join("\n") + "\n";
 }
 
+function formatNodeSubtypesLines(
+  subtypes: readonly InspectSubtypeCheckData[],
+  rewrite: (s: string) => string,
+  indent: string,
+  out: string[],
+): void {
+  if (subtypes.length === 0) return;
+  let passed = 0;
+  let failed = 0;
+  for (const s of subtypes) {
+    if (s.ok) passed++;
+    else failed++;
+  }
+  const counts = passed > 0 && failed > 0 ? `${passed} ✓, ${failed} ✗` : passed > 0 ? `${passed} ✓` : `${failed} ✗`;
+  out.push(`${indent}subtypes:  ${counts}`);
+  for (const sub of subtypes) {
+    const mark = sub.ok ? "✓" : "✗";
+    const wit = sub.witness !== null ? ` (${sub.witness})` : "";
+    out.push(`${indent}  subtype: ${rewrite(sub.source)} <: ${sub.target} ${mark}${wit}`);
+  }
+}
+
 function formatStopDetailLines(
   detail: InspectStopDetailData,
   rewrite: (s: string) => string,
   indent: string,
+  showPassingSubtypes: boolean,
   out: string[],
 ): void {
   if (detail.expected !== null) {
@@ -1015,7 +1044,9 @@ function formatStopDetailLines(
     const synth = att.synthesized !== null ? ` ⇒ ${att.synthesized}` : "";
     const why = att.reason !== null ? `  (${rewrite(att.reason)})` : "";
     out.push(`${indent}tried ${rewrite(att.rule)}${synth}${why}`);
+    const isMultiCheck = att.subtypes.length > 1;
     for (const sub of att.subtypes) {
+      if (!showPassingSubtypes && isMultiCheck && sub.ok) continue;
       const mark = sub.ok ? "✓" : "✗";
       const wit = sub.witness !== null ? ` (${sub.witness})` : "";
       const line = `subtype: ${rewrite(sub.source)} <: ${sub.target} ${mark}${wit}`;
@@ -1031,6 +1062,7 @@ function formatStopDetailLines(
     }
   }
   for (const sub of detail.subtypes) {
+    if (!showPassingSubtypes && sub.ok) continue;
     const mark = sub.ok ? "✓" : "✗";
     const wit = sub.witness !== null ? ` (${sub.witness})` : "";
     const line = `subtype: ${rewrite(sub.source)} <: ${sub.target} ${mark}${wit}`;
@@ -1044,18 +1076,18 @@ function formatStopDetailLines(
   }
 }
 
-function appendExplainStopDetail(ins: UnitInspectionData, out: string[]): void {
+function appendExplainStopDetail(ins: UnitInspectionData, showPassingSubtypes: boolean, out: string[]): void {
   for (const member of ins.members) {
     const walk = matchWalkForMember(member, ins.walks);
     if (walk === null || walk.stopDetail === null) continue;
     const ordered = orderNodesFromEntry(member.start, member.nodes);
     const { fmtVal } = buildSsaNames(ordered, walk);
-    formatStopDetailLines(walk.stopDetail, (s) => rewriteValNames(s, fmtVal), "      ", out);
+    formatStopDetailLines(walk.stopDetail, (s) => rewriteValNames(s, fmtVal), "      ", showPassingSubtypes, out);
     return;
   }
   for (const walk of ins.walks) {
     if (walk.stopDetail !== null) {
-      formatStopDetailLines(walk.stopDetail, (s) => s, "      ", out);
+      formatStopDetailLines(walk.stopDetail, (s) => s, "      ", showPassingSubtypes, out);
       return;
     }
   }
@@ -1534,6 +1566,7 @@ function formatGraphNodesSsa(
   idx: SourceIndex,
   showCalculus: boolean,
   showFacts: boolean,
+  showSubtypes: boolean,
   assertions: ReadonlyMap<number, readonly string[]>,
   out: string[],
 ): void {
@@ -1793,6 +1826,10 @@ function formatGraphNodesSsa(
       }
     }
 
+    if (showSubtypes && wn !== null && (wn.visited || isStopped) && wn.subtypes.length > 0) {
+      formatNodeSubtypesLines(wn.subtypes, (s) => rewriteValNames(s, fmtVal), "        ", out);
+    }
+
     if (isStopped && walk.stopReason !== null) {
       const cleanReason = walk.stopReason.replace(
         /^(refused: expression at node \d+: )Verification\.Tm\.[\s\S]+$/,
@@ -1800,7 +1837,7 @@ function formatGraphNodesSsa(
       );
       out.push(`        ✗ STOPPED AT n${sn.id}: ${cleanReason}`);
       if (walk.stopDetail !== null) {
-        formatStopDetailLines(walk.stopDetail, (s) => rewriteValNames(s, fmtVal), "          ", out);
+        formatStopDetailLines(walk.stopDetail, (s) => rewriteValNames(s, fmtVal), "          ", showSubtypes, out);
       }
     }
   }
@@ -1814,6 +1851,7 @@ function formatGraphNodesRaw(
   idx: SourceIndex,
   showCalculus: boolean,
   showFacts: boolean,
+  showSubtypes: boolean,
   assertions: ReadonlyMap<number, readonly string[]>,
   out: string[],
 ): void {
@@ -1924,6 +1962,10 @@ function formatGraphNodesRaw(
       }
     }
 
+    if (showSubtypes && wn !== null && (wn.visited || isStopped) && wn.subtypes.length > 0) {
+      formatNodeSubtypesLines(wn.subtypes, (s) => s, "        ", out);
+    }
+
     if (isStopped && walk?.stopReason !== null && walk?.stopReason !== undefined) {
       const cleanReason = walk.stopReason.replace(
         /^(refused: expression at node \d+: )Verification\.Tm\.[\s\S]+$/,
@@ -1931,7 +1973,7 @@ function formatGraphNodesRaw(
       );
       out.push(`        ✗ STOPPED AT n${sn.id}: ${cleanReason}`);
       if (walk.stopDetail !== null) {
-        formatStopDetailLines(walk.stopDetail, (s) => s, "          ", out);
+        formatStopDetailLines(walk.stopDetail, (s) => s, "          ", showSubtypes, out);
       }
     }
   }
@@ -1945,14 +1987,15 @@ function formatGraphNodes(
   idx: SourceIndex,
   showCalculus: boolean,
   showFacts: boolean,
+  showSubtypes: boolean,
   assertions: ReadonlyMap<number, readonly string[]>,
   rawSlots: boolean,
   out: string[],
 ): void {
   if (!rawSlots && walk !== null) {
-    formatGraphNodesSsa(title, entry, staticNodes, walk, idx, showCalculus, showFacts, assertions, out);
+    formatGraphNodesSsa(title, entry, staticNodes, walk, idx, showCalculus, showFacts, showSubtypes, assertions, out);
   } else {
-    formatGraphNodesRaw(title, entry, staticNodes, walk, idx, showCalculus, showFacts, assertions, out);
+    formatGraphNodesRaw(title, entry, staticNodes, walk, idx, showCalculus, showFacts, showSubtypes, assertions, out);
   }
 }
 
@@ -1963,11 +2006,20 @@ export function formatCalculusAndFactsSection(
   showFacts: boolean,
   select: readonly string[] | null,
   rawSlots: boolean = false,
+  showSubtypes: boolean = false,
 ): string {
   const idx = new SourceIndex(source);
-  const label = showCalculus && showFacts ? "calculus & facts"
-    : showCalculus ? "lowered core calculus"
-    : "facts & implications";
+  const parts: string[] = [];
+  if (showCalculus) parts.push("calculus");
+  if (showFacts) parts.push("facts");
+  if (showSubtypes) parts.push("subtypes");
+  const label =
+    parts.length === 1 && showCalculus ? "lowered core calculus"
+      : parts.length === 1 && showFacts ? "facts & implications"
+      : parts.length === 1 && showSubtypes ? "subtypes"
+      : parts.length === 2 ? `${parts[0]} & ${parts[1]}`
+      : parts.length === 3 ? `${parts[0]}, ${parts[1]} & ${parts[2]}`
+      : "calculus & facts";
   const legend = rawSlots
     ? "  legend: #i:name = raw slot, nL(#s0, …) = jump passing source slots as nL's #0, …, vK = value name, + / - = facts gained / dropped, ⇒ = implication (`tscert --lang` for syntax)"
     : "  legend: %name / %K = SSA register, nL(…): = merge/loop phi params, → nL(…) = jump/phi args, + / - = facts gained / dropped, ⇒ = implication (`--raw-slots` for De Bruijn slots, `--lang` for syntax)";
@@ -2018,6 +2070,7 @@ export function formatCalculusAndFactsSection(
         idx,
         showCalculus,
         showFacts,
+        showSubtypes,
         assertMap,
         rawSlots,
         out,
@@ -2033,6 +2086,7 @@ export function formatCalculusAndFactsSection(
           idx,
           showCalculus,
           showFacts,
+          showSubtypes,
           new Map(),
           rawSlots,
           out,
@@ -2367,12 +2421,24 @@ function colorizeInspectionLine(line: string, section: "work" | "lowering" | "co
     const reason = triedM[6] !== undefined && triedM[7] !== undefined ? triedM[6] + red(triedM[7]) : "";
     return lead + yellow(triedM[1]) + triedM[2] + bold(colorizeSlotsAndStrings(triedM[3])) + synth + reason;
   }
+  const subsHead = /^(subtypes:)(\s+)(.*)$/.exec(t);
+  if (subsHead && subsHead[1] !== undefined && subsHead[3] !== undefined) {
+    const rest = subsHead[3]
+      .replace(/(\d+\s+✓)/g, (m) => green(m))
+      .replace(/(\d+\s+✗)/g, (m) => red(m));
+    return lead + dim(subsHead[1]) + (subsHead[2] ?? "  ") + rest;
+  }
   const subM = /^(subtype:)(\s+)(.*?)(\s+<:\s+)(.*?)(\s+)([✓✗])(.*)$/.exec(t);
   if (subM && subM[1] !== undefined && subM[3] !== undefined && subM[4] !== undefined && subM[5] !== undefined && subM[7] !== undefined) {
     const ok = subM[7] === "✓";
     const mark = ok ? boldGreen("✓") : boldRed("✗");
     const tail = subM[8] !== undefined && subM[8] !== "" ? (ok ? dim(subM[8]) : red(subM[8])) : "";
-    return lead + dim(subM[1]) + (subM[2] ?? " ") + magenta(colorizeSlotsAndStrings(subM[3])) + dim(subM[4]) + magenta(subM[5]) + (subM[6] ?? " ") + mark + tail;
+    const slotPrefix = /^((?:%[A-Za-z0-9_.$]+|v\d+|#\d+))(\s+:\s+)(.*)$/.exec(subM[3]);
+    const srcCol =
+      slotPrefix && slotPrefix[1] !== undefined && slotPrefix[2] !== undefined && slotPrefix[3] !== undefined
+        ? cyan(slotPrefix[1]) + dim(slotPrefix[2]) + magenta(slotPrefix[3])
+        : magenta(subM[3]);
+    return lead + dim(subM[1]) + (subM[2] ?? " ") + srcCol + dim(subM[4]) + magenta(subM[5]) + (subM[6] ?? " ") + mark + tail;
   }
   const premM = /^(premise)(\s+)(\[[^\]]+\]:)(\s+)(.*?)(\s+)([✓✗])(.*)$/.exec(t);
   if (premM && premM[1] !== undefined && premM[3] !== undefined && premM[5] !== undefined && premM[7] !== undefined) {

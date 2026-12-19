@@ -411,9 +411,13 @@ private unsafe def clockImpl (kind : String) (since : Nat) (_ : Nat) : Nat :=
 the time now; `at` orders the call after what computed it. -/
 @[implemented_by clockImpl] def clock (_kind : String) (_since : Nat) (_at : Nat) : Nat := 0
 
-private unsafe def dumpWalkImpl {α : Type} (text : Unit → String) (a : α) (inspect : Unit → InspectWalk) : α :=
+private unsafe def dumpWalkImpl {α : Type} (text : Unit → String) (a : α)
+    (inspect : Std.HashMap Nat (Array InspectSubtypeCheck) → InspectWalk) : α :=
   let a := unsafeBaseIO do
-    if ← inspectEnabled.get then recordInspectWalk (inspect ())
+    if ← inspectEnabled.get then
+      let subs ← takeInspectNodeSubtypes
+      let w ← withoutUnitWork fun _ => inspect subs
+      recordInspectWalk w
     pure a
   unsafeBaseIO do
     if ← dumping.get then
@@ -425,17 +429,21 @@ private unsafe def dumpWalkImpl {α : Type} (text : Unit → String) (a : α) (i
 `TSCERT_DUMP`) and capturing structured walk data where `inspectEnabled` is
 active (`inspect-unit`). -/
 @[implemented_by dumpWalkImpl] def dumpWalk {α : Type} (_text : Unit → String) (a : α)
-    (_inspect : Unit → InspectWalk) : α := a
+    (_inspect : Std.HashMap Nat (Array InspectSubtypeCheck) → InspectWalk) : α := a
 
-private unsafe def recordWalkInspectImpl {α : Type} (inspect : Unit → InspectWalk) (a : α) : α :=
+private unsafe def recordWalkInspectImpl {α : Type}
+    (inspect : Std.HashMap Nat (Array InspectSubtypeCheck) → InspectWalk) (a : α) : α :=
   unsafeBaseIO do
-    if ← inspectEnabled.get then recordInspectWalk (inspect ())
+    if ← inspectEnabled.get then
+      let subs ← takeInspectNodeSubtypes
+      let w ← withoutUnitWork fun _ => inspect subs
+      recordInspectWalk w
     pure a
 
 /-- Logical identity; records a partial or completed `InspectWalk` when
 `inspectEnabled` is active (`inspect-unit`), without printing `TSCERT_DUMP`. -/
 @[implemented_by recordWalkInspectImpl] def recordWalkInspect {α : Type}
-    (_inspect : Unit → InspectWalk) (a : α) : α := a
+    (_inspect : Std.HashMap Nat (Array InspectSubtypeCheck) → InspectWalk) (a : α) : α := a
 
 /-- `f ()`, its time added to `kind`'s. -/
 @[implemented_by timedKindImpl] def timedKind {α : Type} (_kind : String) (f : Unit → α) : α := f ()
@@ -6084,7 +6092,7 @@ context `Γ` against expected type `A`, invoked only on refusal during
               else none
             attempts := attempts.push {
               rule := sigLabel, synthesized := some (tyText G 2 p.result),
-              ok := allSubOk && preOk, reason, subtypes := subs.filter (!·.ok), premises := prems.toList
+              ok := allSubOk && preOk, reason, subtypes := subs, premises := prems.toList
             }
         if fixedSigs.isEmpty && !variadicSigs.isEmpty then
           for sig in variadicSigs.take 3 do
@@ -6123,7 +6131,7 @@ context `Γ` against expected type `A`, invoked only on refusal during
             if !sres.ok then allSubOk := false
             attempts := attempts.push {
               rule := sigLabel, synthesized := some (tyText G 2 p.result),
-              ok := allSubOk, reason := if allSubOk then none else some "subtype failed", subtypes := subs.filter (!·.ok)
+              ok := allSubOk, reason := if allSubOk then none else some "subtype failed", subtypes := subs
             }
       | _ =>
         attempts := attempts.push {
@@ -6381,9 +6389,29 @@ and structured `InspectStopDetail`. -/
     let phase := if why.startsWith "spine regions" then "regional" else "refused"
     return (some entry, { phase, expected })
 
-/-- Structured walk trace captured for `inspect-unit` (`-dcalculus`, `-dfacts`). -/
-@[nospecialize] def walkInspect {ι : Type} (G : NormalGraph ι) (nodes : Array Node) (live : Array LiveSlots)
+/-- Collect certified passing subtype coercions (`.sub`, `.merge`) from a node's
+`ProgramCertificates.Evidence` tree so even cache-hit coercions appear on the node. -/
+@[nospecialize] partial def collectEvidenceSubtypes {ι : Type} (G : NormalGraph ι) :
+    ProgramCertificates.Evidence ι → List InspectSubtypeCheck
+  | .node j (.sub _) [p] =>
+    let src := tyText G 2 (ProgramCertificates.claim p).type
+    let tgt := tyText G 2 j.type
+    let rest := collectEvidenceSubtypes G p
+    if src == tgt then rest
+    else { source := src, target := tgt, ok := true } :: rest
+  | .node _ (.merge subs) ps =>
+    let here := subs.filterMap fun (A, B, _) =>
+      let s := tyText G 2 A
+      let t := tyText G 2 B
+      if s == t then none else some { source := s, target := t, ok := true : InspectSubtypeCheck }
+    here ++ ps.flatMap (collectEvidenceSubtypes G)
+  | .node _ _ ps => ps.flatMap (collectEvidenceSubtypes G)
+
+/-- Structured walk trace captured for `inspect-unit` (`-dcalculus`, `-dfacts`, `-dsubtypes`). -/
+@[nospecialize] def walkInspect {ι : Type} [DecidableEq ι] (G : NormalGraph ι) (nodes : Array Node) (live : Array LiveSlots)
     (w : Walk ι) (isHead : Array Bool := #[])
+    (claimed : Array (PointClaim ι) := #[]) (goal : Option (Goal ι) := none)
+    (nodeSubtypes : Std.HashMap Nat (Array InspectSubtypeCheck) := {})
     (stopNode : Option Nat := none) (stopReason : Option String := none)
     (stopEntry : Option State := none) (stopDetail : Option InspectStopDetail := none) : InspectWalk := Id.run do
   let renderImpl (im : PromiseCalls.Implication ι) : InspectImplication :=
@@ -6401,6 +6429,7 @@ and structured `InspectStopDetail`. -/
     let impls := (lw.map fun x => x.implies.map renderImpl).getD []
     let bounded := (lw.map (·.bounded)).getD false
     let returned := (lw.map (·.returned)).getD false
+    let isRet := (nd.map fun n => match n.continuation with | .ret => true | _ => false).getD false
     let entryOpt : Option State := (lw.bind (·.entry)).orElse fun _ =>
       if stopNode == some l then stopEntry else none
     let entryNames := (entryOpt.map (·.names)).getD []
@@ -6426,11 +6455,33 @@ and structured `InspectStopDetail`. -/
         let slots := e.names.zipIdx.map fun (n, i) => (i, n)
         (slots, entryFs, [], [], entryFs)
       | _, _ => ([], [], [], [], [])
+    -- Merge certified Evidence coercions, actual `.ret` return checks, and runtime `subtypeUsing` checks for node `l`.
+    let mut nodeSubs : Array InspectSubtypeCheck := #[]
+    let mut seenSub : Std.HashSet (String × String × Bool) := {}
+    let pushSub := fun (arr : Array InspectSubtypeCheck) (seen : Std.HashSet (String × String × Bool))
+        (c : InspectSubtypeCheck) =>
+      let key := (c.source, c.target, c.ok)
+      if seen.contains key then (arr, seen) else (arr.push c, seen.insert key)
+    if let some ev := (lw.bind (·.stepped)).bind (·.stepDeriv) then
+      for c in collectEvidenceSubtypes G ev do
+        let (a', s') := pushSub nodeSubs seenSub c
+        nodeSubs := a'; seenSub := s'
+    if isRet && returned then
+      if let (some c, some (.plain R)) := (claimed[l]?, goal) then
+        if !same c.type R then
+          let sStr := tyText G 2 c.type
+          let tStr := tyText G 2 R
+          if sStr != tStr then
+            let (a', s') := pushSub nodeSubs seenSub { source := sStr, target := tStr, ok := true }
+            nodeSubs := a'; seenSub := s'
+    for c in nodeSubtypes.getD l #[] do
+      let (a', s') := pushSub nodeSubs seenSub c
+      nodeSubs := a'; seenSub := s'
     outNodes := outNodes.push {
       id := l, term := termStr, ssaTerm := ssaTermStr, continuation := contStr, handler := handlerStr,
       liveSlots := liveList, visited, entryNames, resultName, slotsAfter, resultType := resTy,
       factsEntry := entryAll, factsAdded := added, factsDropped := dropped, factsAfter := afterAll,
-      implies := impls, bounded, returned
+      implies := impls, subtypes := nodeSubs.toList, bounded, returned
     }
   -- Pair each non-head edge `u → v` with its post-transfer `State` from `w.incoming[v].reverse`
   -- to report facts gained/dropped across the edge (slot projection, branch narrowing, handler filtering).
@@ -6478,18 +6529,52 @@ and structured `InspectStopDetail`. -/
     stopDetail
   }
 
+/-- Runtime hook around `visitBody` that records every newly evaluated subtype
+query `(A, B) ↦ ok` into `inspectNodeSubtypes[l]` ONLY when `inspectEnabled` is
+true (`inspect-unit`); when false, immediately tail-calls `visitBody` with zero
+extra allocations or refcount bumps. -/
+private unsafe def visitBodyInspectImpl (G : NormalGraph ι) (images : InstanceImageCheck G)
+    (env : WalkEnv ι G images) (σ : WalkState ι G) (l : Nat) :
+    Except (WalkStop ι G) (WalkState ι G) :=
+  if !(unsafeBaseIO inspectEnabled.get) then
+    visitBody G images env σ l
+  else
+    let preKeys : Std.HashSet (Ty ι × Ty ι) :=
+      σ.answers.subtypes.fold (fun acc k _ => acc.insert k) {}
+    let res := visitBody G images env σ l
+    let postMap := match res with
+      | .ok σ' => σ'.answers.subtypes
+      | .error stop => stop.answers.subtypes
+    let _ := unsafeBaseIO do
+      let added ← withoutUnitWork fun _ =>
+        postMap.fold (fun (acc : Array InspectSubtypeCheck) (A, B) r =>
+          if preKeys.contains (A, B) then acc
+          else
+            let ok := r.value.isSome
+            let wit := if ok then none else (subtypeWitness G images A B {}).1
+            acc.push { source := tyText G 2 A, target := tyText G 2 B, ok, witness := wit }) #[]
+      recordInspectNodeSubtypes l added
+    res
+
+/-- Logical identity for `visitBody`; captures per-node subtype checks during `inspect-unit`. -/
+@[implemented_by visitBodyInspectImpl] def visitBodyInspect (G : NormalGraph ι) (images : InstanceImageCheck G)
+    (env : WalkEnv ι G images) (σ : WalkState ι G) (l : Nat) :
+    Except (WalkStop ι G) (WalkState ι G) :=
+  visitBody G images env σ l
+
 /-- `visit`, holding of the walk's state it started from its read-summary
 table alone. -/
 def visitFast (G : NormalGraph ι) (images : InstanceImageCheck G) (env : WalkEnv ι G images) (σ : WalkState ι G)
     (l : Nat) : Except (WalkStop ι G) (WalkState ι G) :=
   let pre := σ.answers.summaries
-  match visitBody G images env σ l with
+  match visitBodyInspect G images env σ l with
   | .ok σ' => .ok { σ' with answers := keepSummariesOf pre σ'.answers }
   | .error stop =>
     recordWalkInspect
-      (fun _ =>
+      (fun nodeSubtypes =>
         let (stopEntry, stopDetail) := diagnoseStop G images env σ.walk σ.fresh l stop
-        walkInspect G env.nodes env.live σ.walk env.isHead (some l) (some (toString stop.outcome.outcome)) stopEntry (some stopDetail))
+        walkInspect G env.nodes env.live σ.walk env.isHead env.claimed (some env.goal) nodeSubtypes
+          (some l) (some (toString stop.outcome.outcome)) stopEntry (some stopDetail))
       (.error { stop with answers := keepSummariesOf pre stop.answers })
 
 @[csimp] theorem visit_eq_fast : @visit = @visitFast := by
@@ -6561,7 +6646,7 @@ def runWalk (G : NormalGraph ι) (images : InstanceImageCheck G) (pool : List (T
   let _ := clock σ.lastKind σ.lastStamp σ.walk.visited
   let reachable := (env.reached.toList.filter id).length
   return dumpWalk (fun _ => walkText env.nodes env.live σ.walk) (σ, reachable)
-    (fun _ => walkInspect G env.nodes env.live σ.walk env.isHead)
+    (fun nodeSubtypes => walkInspect G env.nodes env.live σ.walk env.isHead env.claimed (some env.goal) nodeSubtypes)
 
 /-- Check the start node of a local-confinement table: owned/holder sets are
 empty, and `publicSlots` is empty when `modHolders = none` or consists only of
