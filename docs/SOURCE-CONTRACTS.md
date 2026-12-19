@@ -3382,17 +3382,31 @@ explicitly exempted when Node lacks the host API); `--contracts=ts` renders
 both `requires` and `ensures` on external signatures. The specification audit
 establishes the general claim.
 
-`ArrayProto`, `StringProto`, `NumberProto`, `BigIntProto` and `BooleanProto`
-are records of readonly members read from TypeScript's `ReadonlyArray`/`Array`
-and `String`, `Number`, `BigInt`, `Boolean` through the declarative contracts
-(`tools/contracts/arrays.d.ts` and `tools/contracts/primitives.d.ts`, loaded by
-`tools/array-prototype.mts`): only listed members, each read from the declaration
-whose text is the reviewed one, at the receiver the entry names (`readonly
-T[]` for `ReadonlyArray`, `T[]` for a mutator, the primitive for a
-primitive's member), without dropped parameters. `ArrayProto` joins a
-unit's declarations wherever an array or tuple type reaches it: one the file
-writes, or one a declaration it reads states (an imported value's type, a
-declared type's member, a library contract's result). An entry may state its
+`ArrayProto`, `StringProto`, `NumberProto`, `BigIntProto`, `BooleanProto` and
+`FunctionProto` are records of readonly members read from TypeScript's
+`ReadonlyArray`/`Array`, `String`, `Number`, `BigInt`, `Boolean` and `Function`
+through the declarative contracts (`tools/contracts/arrays.d.ts`,
+`tools/contracts/primitives.d.ts`, and `tools/contracts/collections.d.ts`,
+loaded by `tools/array-prototype.mts`): only listed members, each read from the
+declaration whose text is the reviewed one, at the receiver the entry names
+(`readonly T[]` for `ReadonlyArray`, `T[]` for a mutator, the primitive for a
+primitive's member, `Function` for `Function.prototype`), without dropped
+parameters. Both the front end and Lean select primitive and function prototypes and their
+members on demand by intersecting each access's property-key domain (`KeyDemand`
+in `tools/array-prototype.mts`: exact literal/symbol keys, numeric/bigint
+`ToString` keys, or open keys; `PrototypeDemand` in `SourceFacts.lean`) against
+each prototype contract's declared entries: own properties such as `length`,
+numeric indices, and keys not declared on a prototype produce an empty
+intersection and omit the prototype altogether. `ArrayProto` joins a file's
+declarations in full wherever an array or tuple type or cross-module import
+reaches it (`builtinsAt` / `namesArray` in `tools/declaration-finalize.mts`:
+written types, imported values, declared members, or a demanded prototype method
+such as `String.prototype.split`), keeping `SourceTypes.arrayExcludedKeys` and
+cross-module `StoreMap` built-ins (`BuiltinsRel`) uniform, and is omitted
+altogether otherwise. Each unit and closure
+receives only the prototype bindings its body demands (`[[Array.prototype]]` on
+array allocation; primitive and function prototypes whose declared keys
+intersect the body's read keys). An entry may state its
 signature family instead, with $`\omega`$ the entry of member $`m`$ of prototype
 $`p`$, and $`R_j`$ its reviewed receiver (defaulting to $`p`$):
 

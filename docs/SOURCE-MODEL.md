@@ -480,9 +480,10 @@ is refused ([model limits](SOURCE-FRAGMENT.md#model-limits)).
 
 ## Primitive members
 
-A member read on a primitive is read through the
+A member read on a primitive reads directly from the
 built-in wrapper prototype (`String.prototype`, `Number.prototype`,
-`BigInt.prototype`, `Boolean.prototype`) with the primitive as receiver; a
+`BigInt.prototype`, `Boolean.prototype`, with no temporary wrapper allocation)
+and invokes the member with the primitive as receiver; a
 string's `length` and indices are its own
 ([prototype contracts](SOURCE-CONTRACTS.md#prototype-contracts)). Each member
 those prototypes list states the empty footprint, so a call of one is a

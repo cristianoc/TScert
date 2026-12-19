@@ -344,9 +344,14 @@ by subtyping; or a scheme row's variadic signatures. -/
   let early := scope.any fun b => reads.contains b.source.name && match b.storage with
     | .early .. => true
     | _ => false
+  let G := SourceTypes.graph (← table)
+  let protoKeys : String → Option (List PropKey) := fun n =>
+    (scope.zip Γ).findSome? fun (b, P) =>
+      if b.source.name == n then some (protoMemberKeys G P) else none
+  let protoReads := (exprPrototypeDemand lam).toNames protoKeys
   let caps := scope.zipIdx.filter fun (b, _) =>
     b.source.name != "" &&
-      (reads.contains b.source.name || SourceTypes.prototypeNames.contains b.source.name ||
+      (reads.contains b.source.name || protoReads.contains b.source.name ||
         (early && b.source.name == Fragment.throwUninitializedName))
   let Cs ← caps.mapM fun (_, i) => match Γ[i]? with
     | some C => pure C
