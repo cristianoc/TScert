@@ -251,7 +251,7 @@ def retypeFromFragment (force : List String := []) : Retype Synthesis.Walk := fu
   let (T, fc, completion, declarations, spanEntries, iteratorStartCurrents, exprsAt, reads) ← match cachedWalk with
     | some w => pure (Synthesis.retypeFromWalk T w fc "xec")
     | none => SinglePass.timedKind "lower: of elaborateSome, the walk" fun _ =>
-        SinglePass.work "walk: retype" (fr.fnItem f) fun _ => Synthesis.retypeUnitWith T f fc (module.map (fun v => (v.1, moduleValueType v)) ++ schemes) generics "xec" force scope (initBinders := if init then fr.initBinders else []) (moduleCells := moduleCellNames module)
+        SinglePass.work "walk: retype" (fr.fnItem f) fun _ => Synthesis.retypeUnitWith T f fc (module.map (fun v => (v.1, moduleValueType v)) ++ schemes) generics "xec" force scope (initBinders := if init then fr.initBinders else []) (moduleCells := moduleCellNames module) (protoKeys := protoKeysOfModule T module)
   let (graphs, prologues) ← fr.flowGraphs f init
   let owner := if init then (0, 0) else f.namePos
   let exprMap : Std.HashMap Span (SourceClaims.Candidate Tree) := fc.exprs.foldl (fun m (sp, c) => m.insert sp c) {}
@@ -514,6 +514,7 @@ def instancesFromWalk (force : List String := []) : Instances Synthesis.Walk := 
         | .labels A => some (e.pos, A)
         | _ => none)
       (initBinders := if init then fr.initBinders else [])
+      (protoKeys := protoKeysOfModule T module)
   let expressions := w.instances.filterMap fun (pos, θ) => do
     let (_, _, name, _) ← calls.find? (·.1 == pos)
     let g ← used.find? (·.name == name)

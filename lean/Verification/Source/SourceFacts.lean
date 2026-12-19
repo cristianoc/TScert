@@ -210,9 +210,169 @@ partial def stmtNames : Fragment.Stmt → List String
   | .closing _ c b => c.flatMap stmtNames ++ b.flatMap stmtNames
   | .brk .. | .cont .. => []
 
-/-- Module values available to lowering a body, including its implicit reads. -/
-def moduleReadNames (body : List Fragment.Stmt) : List String :=
-  (body.flatMap stmtNames ++ SourceTypes.prototypeNames ++ [Fragment.throwUninitializedName]).eraseDups
+/-- Built-in prototype operations a piece of source syntax can perform:
+- `allocArray`: constructs an array value (array literal, rest parameter, or
+  non-slice array-rest pattern/assignment), requiring `[[Array.prototype]]`;
+- `openRead`: reads a member at a key not fixed statically (may reach any
+  member of any in-scope prototype);
+- `readKeys`: statically known property keys read from values (by `.read`,
+  resolved `.index`, `.tagMember`, or object destructuring). -/
+structure PrototypeDemand where
+  allocArray : Bool := false
+  openRead : Bool := false
+  readKeys : List PropKey := []
+  deriving Repr, DecidableEq, Inhabited
+
+def PrototypeDemand.or (a b : PrototypeDemand) : PrototypeDemand :=
+  { allocArray := a.allocArray || b.allocArray,
+    openRead := a.openRead || b.openRead,
+    readKeys := b.readKeys.foldl (fun ks k => if ks.contains k then ks else k :: ks) a.readKeys }
+
+def PrototypeDemand.fold {α : Type} (xs : List α) (f : α → PrototypeDemand) : PrototypeDemand :=
+  xs.foldl (fun acc x => acc.or (f x)) {}
+
+/-- The property keys declared by a prototype record contract `P` in `G`. -/
+@[nospecialize] def protoMemberKeys [BEq ι] (G : PositiveGraphs.NormalGraph ι) (P : ProgramTyping.Ty ι) : List PropKey :=
+  match PositiveRules.expand G P with
+  | [.refs gs [] ws _ _ _ _] => (Stored.views gs ++ ws).map Prod.fst
+  | _ => []
+
+/-- Extract graph labels from a `graphClaim` JSON term (`{"top": false, "atoms": [{"a": "graph", "label": ...}]}`). -/
+def graphClaimLabels (j : Lean.Json) : Option (List EquationGraphs.Tree) := do
+  let atoms ← (j.getObjValAs? (Array Lean.Json) "atoms").toOption
+  atoms.toList.mapM fun a => do
+    guard ((a.getObjValAs? String "a").toOption == some "graph")
+    (EquationGraphs.Tree.fromJson (a.getObjValD "label")).toOption
+
+/-- Whether built-in prototype binding `name` is demanded by `d`, given its
+declared contract keys (`some ks`) or `none` when unavailable:
+- `[[Array.prototype]]` is demanded iff `d.allocArray` (arrays read their own
+  `[[proto]]` field on member access and need the binding only when allocating);
+- any other built-in prototype (primitive wrapper or `[[Function.prototype]]`)
+  is demanded iff `d.openRead` or some read key belongs to `ks` (or `d.readKeys`
+  is non-empty when keys are unavailable). -/
+def PrototypeDemand.demandsProto (d : PrototypeDemand) (name : String) (memberKeys : Option (List PropKey)) : Bool :=
+  if name == SourceTypes.arrayPrototypeName then d.allocArray
+  else match memberKeys with
+    | some ks => d.openRead || d.readKeys.any ks.contains
+    | none => d.openRead || !d.readKeys.isEmpty
+
+/-- The hidden prototype module names demanded by `d`, intersected with each
+available prototype contract's declared keys `protoKeys`. -/
+def PrototypeDemand.toNames (d : PrototypeDemand) (protoKeys : String → Option (List PropKey) := fun _ => none) :
+    List String :=
+  SourceTypes.prototypeNames.filter fun name => d.demandsProto name (protoKeys name)
+
+mutual
+partial def patternPrototypeDemand : Fragment.Pattern Fragment.Expr → PrototypeDemand
+  | .name .. => {}
+  | .object _ props rest =>
+    let propKey : PrototypeDemand := { readKeys := props.map fun (k, _, _) => PropKey.str k }
+    let fromProps := PrototypeDemand.fold props fun (_, t, d) =>
+      (patternPrototypeDemand t).or ((d.map exprPrototypeDemand).getD {})
+    let fromRest := match rest with
+      | some (_, t) => patternPrototypeDemand t
+      | none => {}
+    propKey.or (fromProps.or fromRest)
+  | .array _ elems rest =>
+    let fromElems := PrototypeDemand.fold elems fun (_, t, d) =>
+      (patternPrototypeDemand t).or ((d.map exprPrototypeDemand).getD {})
+    let fromRest := match rest with
+      | some (_, _, slice, t) => ({ allocArray := !slice } : PrototypeDemand).or (patternPrototypeDemand t)
+      | none => {}
+    fromElems.or fromRest
+
+partial def arrayElemPrototypeDemand (el : Fragment.ArrayElem Fragment.Expr) : PrototypeDemand :=
+  (exprPrototypeDemand el.target).or ((el.default_.map exprPrototypeDemand).getD {})
+
+/-- Exhaustive syntactic prototype demand over `Fragment.Expr` (recursing into
+nested lambdas so an enclosing function keeps every prototype its closures capture). -/
+partial def exprPrototypeDemand : Fragment.Expr → PrototypeDemand
+  | .var .. | .lit .. => {}
+  | .logical _ _ l r | .coalesce _ l r | .optional _ _ l r | .withObject _ _ l r
+  | .equality _ _ l r | .singletonTest _ _ _ _ l r | .elemAt _ l r | .arith _ _ l r
+  | .inKeys _ l r | .comma _ l r | .logicalAssign _ _ l r | .withValue _ l r _ _ =>
+    (exprPrototypeDemand l).or (exprPrototypeDemand r)
+  | .shapeTest _ _ _ e | .not _ e | .cast _ _ e | .unary _ _ e
+  | .nullishAssign _ _ _ e | .assign _ _ _ e =>
+    exprPrototypeDemand e
+  | .tagMember _ _ field _ _ e =>
+    let base := exprPrototypeDemand e
+    match field with
+    | none => base
+    | some k => base.or { readKeys := [k] }
+  | .alloc _ _ es | .build _ _ es =>
+    PrototypeDemand.fold es exprPrototypeDemand
+  | .read _ field e =>
+    (exprPrototypeDemand e).or { readKeys := [field] }
+  | .write _ _ r v =>
+    (exprPrototypeDemand r).or (exprPrototypeDemand v)
+  | .index _ field e key =>
+    let fk : PrototypeDemand := match field with
+      | none => { openRead := true }
+      | some s => { readKeys := [.str s] }
+    ((exprPrototypeDemand e).or (exprPrototypeDemand key)).or fk
+  | .indexWrite _ _ r k v | .elemWrite _ r k v =>
+    ((exprPrototypeDemand r).or (exprPrototypeDemand k)).or (exprPrototypeDemand v)
+  | .arrayLit _ elems _ =>
+    ({ allocArray := true } : PrototypeDemand).or (PrototypeDemand.fold elems exprPrototypeDemand)
+  | .arrayAssign _ targets rest rhs =>
+    let fromRest := match rest with
+      | some (_, slice, el) => ({ allocArray := !slice } : PrototypeDemand).or (arrayElemPrototypeDemand el)
+      | none => {}
+    (fromRest.or (exprPrototypeDemand rhs)).or (PrototypeDemand.fold targets arrayElemPrototypeDemand)
+  | .update _ _ target rhs _ =>
+    (exprPrototypeDemand target).or ((rhs.map exprPrototypeDemand).getD {})
+  | .objectAssign _ target sources =>
+    (exprPrototypeDemand target).or (PrototypeDemand.fold sources exprPrototypeDemand)
+  | .lambda _ _ _ _ defaults rest _ _ _ _ _ body =>
+    (({ allocArray := rest } : PrototypeDemand).or (exprPrototypeDemand body)).or
+      (PrototypeDemand.fold defaults fun (_, d) => exprPrototypeDemand d)
+  | .ctor _ lam statics =>
+    (exprPrototypeDemand lam).or (PrototypeDemand.fold statics fun (_, e) => exprPrototypeDemand e)
+  | .construct _ callee args _ _ | .call _ callee args _ _ _ | .invoke _ callee args _ _ =>
+    (exprPrototypeDemand callee).or (PrototypeDemand.fold args exprPrototypeDemand)
+  | .bindWithReceiver _ callee receiver args | .callWithReceiver _ callee receiver args =>
+    ((exprPrototypeDemand callee).or (exprPrototypeDemand receiver)).or
+      (PrototypeDemand.fold args exprPrototypeDemand)
+  | .applyWithReceiver _ callee receiver list _ =>
+    ((exprPrototypeDemand callee).or (exprPrototypeDemand receiver)).or
+      ((list.map exprPrototypeDemand).getD {})
+  | .ifBody _ c t e =>
+    ((exprPrototypeDemand c).or (exprPrototypeDemand t)).or (exprPrototypeDemand e)
+  | .block _ body =>
+    stmtsPrototypeDemand body
+
+/-- Exhaustive syntactic prototype demand over `Fragment.Stmt`. -/
+partial def stmtPrototypeDemand : Fragment.Stmt → PrototypeDemand
+  | .ret _ e | .effect _ e | .throw _ e => exprPrototypeDemand e
+  | .constants _ bs | .mutables _ bs => PrototypeDemand.fold bs fun b => exprPrototypeDemand b.init
+  | .destructure _ target d init =>
+    ((patternPrototypeDemand target).or ((d.map exprPrototypeDemand).getD {})).or (exprPrototypeDemand init)
+  | .ite _ c t e =>
+    ((exprPrototypeDemand c).or (stmtsPrototypeDemand t)).or ((e.map stmtsPrototypeDemand).getD {})
+  | .loop _ c b u _ =>
+    ((exprPrototypeDemand c).or (stmtsPrototypeDemand b)).or (stmtsPrototypeDemand u)
+  | .forOf _ _ _ _ iterable body =>
+    (exprPrototypeDemand iterable).or (stmtsPrototypeDemand body)
+  | .block _ _ body => stmtsPrototypeDemand body
+  | .tryStmt _ b h f =>
+    ((stmtsPrototypeDemand b).or ((h.map fun (_, hs) => stmtsPrototypeDemand hs).getD {})).or
+      ((f.map stmtsPrototypeDemand).getD {})
+  | .closing _ c b => (stmtsPrototypeDemand c).or (stmtsPrototypeDemand b)
+  | .brk .. | .cont .. => {}
+
+partial def stmtsPrototypeDemand (body : List Fragment.Stmt) : PrototypeDemand :=
+  PrototypeDemand.fold body stmtPrototypeDemand
+end
+
+/-- Module values available to lowering a body, including only the built-in
+prototypes whose declared contract keys intersect the body's read keys (or
+`[[Array.prototype]]` when the body allocates an array). -/
+def moduleReadNames (body : List Fragment.Stmt) (hasRest : Bool := false)
+    (protoKeys : String → Option (List PropKey) := fun _ => none) : List String :=
+  let proto := ({ allocArray := hasRest } : PrototypeDemand).or (stmtsPrototypeDemand body)
+  (body.flatMap stmtNames ++ proto.toNames protoKeys ++ [Fragment.throwUninitializedName]).eraseDups
 
 /-! ### Owned objects
 

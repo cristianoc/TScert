@@ -292,7 +292,7 @@ def Front.captureNames (fr : Front) (j : Nat) : List String :=
       else fr.moduleFunctions ++ fr.moduleConstants ++ fr.incomingConstants
     let generic := (fr.generics.filter fun g => !(initClaims.isSome && fr.classNames.contains g.name)).filter fun g =>
       (fn.body.flatMap Fragment.Stmt.callees).any (·.2.2.1 == g.name) || (Fragment.stmtsFreeNames fn.body).contains g.name
-    let mentioned := moduleReadNames fn.body
+    let mentioned := moduleReadNames fn.body (fn.params.any (·.rest)) (protoKeysOfModule fr.d.types base)
     (base.map (·.1) ++ generic.map (·.name)).filter mentioned.contains
 
 /-- Each unit's captures by name: the module values it reads, each at the
