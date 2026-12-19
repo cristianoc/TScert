@@ -1747,7 +1747,44 @@ private def encodeInspectEdge (e : SinglePass.InspectEdge) : Json :=
     ("targetLabel", toJson e.targetLabel),
     ("pushed", toJson e.pushed),
     ("meets", toJson e.meets),
-    ("carried", Json.arr (e.carried.map encodeInspectImplication).toArray)
+    ("carried", Json.arr (e.carried.map encodeInspectImplication).toArray),
+    ("factsAdded", Json.arr (e.factsAdded.map encodeInspectFact).toArray),
+    ("factsDropped", Json.arr (e.factsDropped.map encodeInspectFact).toArray)
+  ]
+
+private def encodeInspectSubtypeCheck (s : SinglePass.InspectSubtypeCheck) : Json :=
+  Json.mkObj [
+    ("source", toJson s.source),
+    ("target", toJson s.target),
+    ("ok", toJson s.ok),
+    ("witness", toJson s.witness)
+  ]
+
+private def encodeInspectPremiseCheck (p : SinglePass.InspectPremiseCheck) : Json :=
+  Json.mkObj [
+    ("kind", toJson p.kind),
+    ("text", toJson p.text),
+    ("ok", toJson p.ok),
+    ("detail", toJson p.detail)
+  ]
+
+private def encodeInspectRuleAttempt (a : SinglePass.InspectRuleAttempt) : Json :=
+  Json.mkObj [
+    ("rule", toJson a.rule),
+    ("synthesized", toJson a.synthesized),
+    ("ok", toJson a.ok),
+    ("reason", toJson a.reason),
+    ("subtypes", Json.arr (a.subtypes.map encodeInspectSubtypeCheck).toArray),
+    ("premises", Json.arr (a.premises.map encodeInspectPremiseCheck).toArray)
+  ]
+
+private def encodeInspectStopDetail (d : SinglePass.InspectStopDetail) : Json :=
+  Json.mkObj [
+    ("phase", toJson d.phase),
+    ("expected", toJson d.expected),
+    ("attempts", Json.arr (d.attempts.map encodeInspectRuleAttempt).toArray),
+    ("subtypes", Json.arr (d.subtypes.map encodeInspectSubtypeCheck).toArray),
+    ("premises", Json.arr (d.premises.map encodeInspectPremiseCheck).toArray)
   ]
 
 private def encodeInspectNode (n : SinglePass.InspectNode) : Json :=
@@ -1763,6 +1800,7 @@ private def encodeInspectNode (n : SinglePass.InspectNode) : Json :=
     ("resultName", toJson n.resultName),
     ("slotsAfter", Json.arr (n.slotsAfter.map fun (s, nm) => Json.arr #[toJson s, toJson nm]).toArray),
     ("resultType", toJson n.resultType),
+    ("factsEntry", Json.arr (n.factsEntry.map encodeInspectFact).toArray),
     ("factsAdded", Json.arr (n.factsAdded.map encodeInspectFact).toArray),
     ("factsDropped", Json.arr (n.factsDropped.map encodeInspectFact).toArray),
     ("factsAfter", Json.arr (n.factsAfter.map encodeInspectFact).toArray),
@@ -1777,6 +1815,7 @@ private def encodeInspectWalk (w : SinglePass.InspectWalk) : Json :=
     ("visited", toJson w.visited),
     ("stopNode", toJson w.stopNode),
     ("stopReason", toJson w.stopReason),
+    ("stopDetail", match w.stopDetail with | some d => encodeInspectStopDetail d | none => .null),
     ("nodes", Json.arr (w.nodes.map encodeInspectNode)),
     ("edges", Json.arr (w.edges.map encodeInspectEdge))
   ]
