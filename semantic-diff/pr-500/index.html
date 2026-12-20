@@ -179,8 +179,8 @@ ul.effect .pipeline { color:var(--muted) } ul.effect .now.unsound { color:#b3261
 .ins-facts-head.ins-diff-add, .ins-facts-head.ins-diff-del { padding-left:12px; margin-left:20px }
 .ins-banner.ins-diff-add, .ins-banner.ins-diff-del, .ins-node.stopped.ins-diff-del, .ins-stop.ins-diff-del, .ins-fact.ins-diff-add, .ins-fact.ins-diff-del { box-shadow:none }
 a { color:var(--accent) } :focus-visible { outline:2px solid var(--accent); outline-offset:2px }
-@media (max-width:520px) { dl.facts { grid-template-columns:minmax(0,1fr) } .card > header { flex-direction:column } }</style></head><body><main><header><h1>Commit Records</h1><p class="lede">2 commits, rendered from their records.</p></header>
-<section><h2>Branches</h2><ul class="summary"><li><a href="#g-pr-500"><code>1eacae67541bcbb6c8c5f5d5502f92a1a9544446..pr-500</code></a><ul><li>2 commits</li><li>changes: 1 Lowering, 1 Tooling, 1 Semantics, 1 Rule, 1 Theorem, 1 Wire, 1 Proposal</li><li>parts: <span class="chip">lean-lowering</span> <span class="chip">tools</span> <span class="chip">tests</span> <span class="chip strong">lean-semantics</span> <span class="chip">lean-rules</span> <span class="chip">lean-proofs</span> <span class="chip">parser</span> <span class="chip strong">wire</span> <span class="chip">docs</span></li><li>wire: GraphRow.proto ({&quot;proto&quot;:[...]}); TypeDefinition.excludedKeys; interface RowTable emits {&quot;proto&quot;:[]} and refuses non-empty clauses</li></ul></li></ul></section>
+@media (max-width:520px) { dl.facts { grid-template-columns:minmax(0,1fr) } .card > header { flex-direction:column } }</style></head><body><main><header><h1>Commit Records</h1><p class="lede">3 commits, rendered from their records.</p></header>
+<section><h2>Branches</h2><ul class="summary"><li><a href="#g-pr-500"><code>1eacae67541bcbb6c8c5f5d5502f92a1a9544446..pr-500</code></a><ul><li>3 commits</li><li>changes: 3 Lowering, 1 Tooling, 1 Semantics, 1 Rule, 1 Theorem, 1 Wire, 2 Proposal</li><li>parts: <span class="chip">lean-lowering</span> <span class="chip">tools</span> <span class="chip">tests</span> <span class="chip strong">lean-semantics</span> <span class="chip">lean-rules</span> <span class="chip">lean-proofs</span> <span class="chip">parser</span> <span class="chip strong">wire</span> <span class="chip">docs</span></li><li>wire: GraphRow.proto ({&quot;proto&quot;:[...]}); TypeDefinition.excludedKeys; interface RowTable emits {&quot;proto&quot;:[]} and refuses non-empty clauses</li><li>wire: none</li></ul></li></ul></section>
 <h2 id="g-pr-500"><code>1eacae67541bcbb6c8c5f5d5502f92a1a9544446..pr-500</code></h2><article class="card" id="c-fa63e44ca"><header><div><div class="sha">fa63e44ca · Cristiano Calcagno · Dec 19, 15:22</div><h3>Fold dead entry stubs and clean up array and contracts CLI rendering</h3></div><span class="pill neutral">no-behaviour-change</span></header>
 <h4 class="change">Why</h4><div class="prose"><p>After CFG compaction, a single-statement function still opened with a dead <code>n1: null : null → n0</code> entry stub because compaction did not fold an entry null-noop node into its sole successor. Meanwhile <code>-dcalculus</code> rendered array wrapper records as raw internal <code>{ []: [1, 2]; readonly [[proto]]: … }</code> objects, <code>-dcontracts --color</code> colored <code>- Assumed values:</code> bullets as red dropped facts, and symbol-key hashes (<code>sym#1704556512007</code>) were split by the <code>#N</code> slot-token colorizer.</p></div>
 <h4 class="change"><span class="act modified">modified</span>Lowering <span class="target">CFG compaction: fold dead entry null-noop stub</span></h4><div class="versions"><figure><figcaption>Before</figcaption><div class="lowering"><div class="cond"><span class="tgt"><span class="m-con">CFG</span> <span class="m-text">compaction removed interior <code class="m-code"><span class="tk-k">null</span></code> noop nodes but left a trivial</span></span></div><div class="cond"><span class="tgt"><span class="m-text">entry node <code class="m-code">n1: <span class="tk-k">null</span> : <span class="tk-k">null</span> → n0</code> whenever the entry jumped straight to</span></span></div><div class="cond"><span class="tgt"><span class="m-text">its successor without reading the pushed</span> <span class="m-lit">null</span> <span class="m-text">value, adding an extra node</span></span></div><div class="cond"><span class="tgt"><span class="m-text">and <code class="m-code">+ [value] %<span class="tk-t">K</span> ∈ <span class="tk-k">null</span></code> fact</span>.</span></div></div></figure><figure><figcaption>After</figcaption><div class="lowering"><div class="cond"><span class="tgt"><span class="m-con">CFG</span> <span class="m-text">compaction folds a side-effect-free entry <code class="m-code"><span class="tk-k">null</span></code> stub into its sole</span></span></div><div class="cond"><span class="tgt"><span class="m-text">successor when the pushed slot is dead across the successor graph</span>,</span></div><div class="cond"><span class="tgt"><span class="m-text">remapping de Bruijn slots and slot names cleanly (preserving exception</span></span></div><div class="cond"><span class="tgt"><span class="m-text">handlers and live parameter names</span>).</span></div></div></figure></div>
@@ -328,5 +328,437 @@ a { color:var(--accent) } :focus-visible { outline:2px solid var(--accent); outl
  tools/declaration-graph.mts                        |  93 ++++++-
  tools/declaration-types.mts                        |   4 +
  tools/type-graph.mts                               |  10 +-</pre></details>
+</article>
+<article class="card" id="c-28c23b783"><header><div><div class="sha">28c23b783 · Cristiano Calcagno · Dec 20, 04:31</div><h3>Fix demand collection, union normalization, and planned callable lowering for opaque ArrayProto</h3></div><span class="pill ok">verified</span></header>
+<h4 class="change">Why</h4><div class="prose"><p>Representing <code>ArrayProto</code> as an opaque prototype handle with demand-driven methods exposed four issues across 13 pipeline cases: - Iterable spreads (<code>[...iter]</code>, <code>f(...iter)</code>) and array-rest destructuring (<code>const [a, ...rest] = iter</code>) desugar in the front end to a collecting loop calling <code>items.push(step.value)</code>, but <code>collectClientArrayDemand</code> walked only <code>for...of</code> and object destructuring, omitting <code>push</code> and <code>[Symbol.iterator]</code> from <code>ArrayProto</code> and refusing 9 iterable spread and destructuring cases with <code>read of a field 'push' the contract does not name</code>. - <code>BindingEnvironment.installCore</code> renamed structural head bodies and defaults without re-normalizing unions, whereas equation hash-consing canonicalizes renamed unions; when per-unit <code>ArrayProto</code> trimming shifted head indices between producer and reader, <code>invalid-flat-map-module-function</code> rejected with <code>binding template differs in the reader</code>. - Lowering of <code>Object.assign(fn, { … })</code> (<code>withValue</code>), <code>bindWithReceiver</code>, and <code>ctor</code> built a direct proof plan carrying the exact checked rest spine (<code>code.arrays</code>) and then emitted the node without the plan, forcing search to pick the first <code>RestSpine</code> in the pool by head order; when head order shifted, <code>variadicCallableField</code> in <code>rest-unbounded</code> and <code>callables/variadic-arguments</code> selected a spine with a different presence tag and failed the code-table check (<code>expression at node 5: its derivation</code>). - <code>invalid-generic-bound-literal</code> matched the old union arm rendering order (<code>object | number | string</code> instead of <code>number | string | object</code>) for the identical refusal.</p></div>
+<h4 class="change"><span class="act modified">modified</span>Proposal <span class="target">front end: demand-driven ArrayProto keys</span></h4><div class="versions"><figure><figcaption>Before</figcaption><div class="prose"><p><code>collectClientArrayDemand</code> recorded <code>[Symbol.iterator]</code> for <code>for...of</code> and property names for object binding patterns.</p></div></figure><figure><figcaption>After</figcaption><div class="prose"><p><code>collectClientArrayDemand</code> also records <code>[Symbol.iterator]</code> and <code>push</code> for spread elements (<code>SpreadElement</code>) and <code>[Symbol.iterator]</code> (plus <code>push</code> when a rest element is present) for array binding patterns (<code>ArrayBindingPattern</code>).</p></div></figure></div>
+<h4 class="change"><span class="act modified">modified</span>Lowering <span class="target">binding installation: union canonicalization on rename</span></h4><div class="versions"><figure><figcaption>Before</figcaption><div class="lowering"><div class="cond"><span class="tgt"><code class="m-code"><span class="tk-t">BindingEnvironment</span>.installCore</code>'<var>s</var> <code class="m-code">renameDraft</code> <span class="m-text">renamed union arms</span> <span class="m-text">in</span></span></div><div class="cond"><span class="tgt"><span class="m-text">structural head bodies and defaults without <code class="m-code">normUnion</code>, disagreeing with</span></span></div><div class="cond"><span class="tgt"><span class="m-text">the hash-consed target when head order changed</span>.</span></div></div></figure><figure><figcaption>After</figcaption><div class="lowering"><div class="cond"><span class="tgt"><code class="m-code">renameDraft</code> <span class="m-text">normalizes every renamed union in <code class="m-code">body</code> and <code class="m-code">defaults</code> via</span></span></div><div class="cond"><span class="tgt"><code class="m-code">normUnion</code>, <span class="m-text">matching</span> <code class="m-code"><span class="tk-t">Finishing</span>.hashCons</code>.</span></div></div></figure></div>
+<h4 class="change"><span class="act modified">modified</span>Lowering <span class="target">expression atoms: preserve direct proof plans for withValue, bindWithReceiver, and ctor</span></h4><div class="versions"><figure><figcaption>Before</figcaption><div class="lowering"><div class="cond"><span class="tgt"><code class="m-code">.bindWithReceiver | .withValue | .ctor</code> <span class="m-text">emitted their lowered term via</span></span></div><div class="cond"><span class="tgt"><code class="m-code">emitAt</code>, <span class="m-text">discarding the <code class="m-code"><span class="tk-t">DirectProof</span>.<span class="tk-t">Plan</span></code> returned by</span> <code class="m-code">closureExpr</code>.</span></div></div></figure><figure><figcaption>After</figcaption><div class="lowering"><div class="cond"><span class="tgt"><code class="m-code">.bindWithReceiver | .withValue | .ctor</code> <span class="m-text">emit via <code class="m-code">emitPlanned</code>, matching</span></span></div><div class="cond"><span class="tgt"><code class="m-code">.lambda</code>, <span class="m-text">so the exact checked derivation (including <code class="m-code">.callableGraph</code> rest</span></span></div><div class="cond"><span class="tgt"><span class="m-text">spines) reaches the single pass without order-dependent pool guessing</span>.</span></div></div></figure></div>
+<h4 class="change">Effect</h4><ul class="effect"><li><details><summary><code>bind-union-host</code> <span class="kind positive">positive</span> <span class="was">unverified</span> <span class="arrow">→</span> <span class="now">verified</span> <span class="why">ArrayProto includes demanded push and [Symbol.iterator]</span></summary><pre class="code"><span class="tk-c">// The iterator protocol over a union of iterables: GetIterator gives a union</span>
+<span class="tk-c">// of iterators, and `next` (and `return`) is bound to whichever the iterator</span>
+<span class="tk-c">// is, `%iterator.next.bind(%iterator)`, a member bound to a union of hosts.</span>
+<span class="tk-c">// The bound function takes what every host's member takes and returns the</span>
+<span class="tk-c">// union of their results: two `IteratorResult`s, each with its own</span>
+<span class="tk-c">// `TReturn`, of which the loop reads the not-done arms' values.</span>
+<span class="tk-k">class</span> <span class="tk-t">Countdown</span> {
+  left: number;
+  <span class="tk-k">constructor</span>(left: number) {
+    <span class="tk-k">this</span>.left = left;
+  }
+  next(): <span class="tk-t">IteratorResult</span>&lt;number, <span class="tk-k">undefined</span>&gt; {
+    <span class="tk-k">const</span> n = <span class="tk-k">this</span>.left;
+    <span class="tk-k">if</span> (n &lt;= <span class="tk-n">0</span>) <span class="tk-k">return</span> { done: <span class="tk-k">true</span>, value: <span class="tk-k">undefined</span> };
+    <span class="tk-k">this</span>.left = n - <span class="tk-n">1</span>;
+    <span class="tk-k">return</span> { done: <span class="tk-k">false</span>, value: n };
+  }
+  <span class="tk-k">return</span>(): <span class="tk-t">IteratorResult</span>&lt;number, <span class="tk-k">undefined</span>&gt; {
+    <span class="tk-k">this</span>.left = <span class="tk-n">0</span>;
+    <span class="tk-k">return</span> { done: <span class="tk-k">true</span>, value: <span class="tk-k">undefined</span> };
+  }
+  [<span class="tk-t">Symbol</span>.iterator](): <span class="tk-t">Countdown</span> {
+    <span class="tk-k">return</span> <span class="tk-k">this</span>;
+  }
+}
+
+<span class="tk-c">// An iterator whose return value is a string: its `done` result's value.</span>
+<span class="tk-k">class</span> <span class="tk-t">Repeat</span> {
+  times: number;
+  <span class="tk-k">readonly</span> value: number;
+  <span class="tk-k">constructor</span>(times: number, value: number) {
+    <span class="tk-k">this</span>.times = times;
+    <span class="tk-k">this</span>.value = value;
+  }
+  next(): <span class="tk-t">IteratorResult</span>&lt;number, string&gt; {
+    <span class="tk-k">const</span> t = <span class="tk-k">this</span>.times;
+    <span class="tk-k">if</span> (t &lt;= <span class="tk-n">0</span>) <span class="tk-k">return</span> { done: <span class="tk-k">true</span>, value: <span class="tk-s">&quot;finished&quot;</span> };
+    <span class="tk-k">this</span>.times = t - <span class="tk-n">1</span>;
+    <span class="tk-k">return</span> { done: <span class="tk-k">false</span>, value: <span class="tk-k">this</span>.value };
+  }
+  <span class="tk-k">return</span>(): <span class="tk-t">IteratorResult</span>&lt;number, string&gt; {
+    <span class="tk-k">this</span>.times = <span class="tk-n">0</span>;
+    <span class="tk-k">return</span> { done: <span class="tk-k">true</span>, value: <span class="tk-s">&quot;closed&quot;</span> };
+  }
+  [<span class="tk-t">Symbol</span>.iterator](): <span class="tk-t">Repeat</span> {
+    <span class="tk-k">return</span> <span class="tk-k">this</span>;
+  }
+}
+
+<span class="tk-k">type</span> <span class="tk-t">Steps</span> = <span class="tk-t">Countdown</span> | <span class="tk-t">Repeat</span>;
+
+<span class="tk-c">// The protocol over a union of iterables: `next` and `return` each bound to</span>
+<span class="tk-c">// whichever iterator GetIterator gave; the values are the yields' `number`.</span>
+<span class="tk-k">export</span> <span class="tk-k">function</span> total(it: <span class="tk-t">Steps</span>): number {
+  <span class="tk-k">let</span> sum = <span class="tk-n">0</span>;
+  <span class="tk-k">for</span> (<span class="tk-k">const</span> v <span class="tk-k">of</span> it) sum = sum + v;
+  <span class="tk-k">return</span> sum;
+}
+
+<span class="tk-c">// `break` closes the iterator through its `return`, bound the same way.</span>
+<span class="tk-k">export</span> <span class="tk-k">function</span> firstOver(it: <span class="tk-t">Countdown</span> | <span class="tk-t">Repeat</span>, limit: number): number {
+  <span class="tk-k">let</span> found = -<span class="tk-n">1</span>;
+  <span class="tk-k">for</span> (<span class="tk-k">const</span> v <span class="tk-k">of</span> it) {
+    <span class="tk-k">if</span> (v &gt; limit) {
+      found = v;
+      <span class="tk-k">break</span>;
+    }
+  }
+  <span class="tk-k">return</span> found;
+}
+
+<span class="tk-c">// The protocol in a closure's body.</span>
+<span class="tk-k">export</span> <span class="tk-k">function</span> later(it: <span class="tk-t">Steps</span>): () =&gt; number {
+  <span class="tk-k">return</span> (): number =&gt; {
+    <span class="tk-k">let</span> sum = <span class="tk-n">0</span>;
+    <span class="tk-k">for</span> (<span class="tk-k">const</span> v <span class="tk-k">of</span> it) sum = sum + v;
+    <span class="tk-k">return</span> sum;
+  };
+}
+
+<span class="tk-c">// A union of a set and a readonly set: the spread runs the protocol over a</span>
+<span class="tk-c">// `SetIterator` or the overlay's `Iterator`, its `next` bound to whichever.</span>
+<span class="tk-k">export</span> <span class="tk-k">function</span> merged(
+  bound: <span class="tk-t">ReadonlySet</span>&lt;string&gt; | <span class="tk-t">Set</span>&lt;string&gt;,
+  more: <span class="tk-k">readonly</span> string[],
+): number {
+  <span class="tk-k">return</span> <span class="tk-k">new</span> <span class="tk-t">Set</span>([...bound, ...more]).size;
+}
+
+<span class="tk-c">// An alias nested in a union: the host's labels, not the spelling, split.</span>
+<span class="tk-k">export</span> <span class="tk-k">function</span> nestedAlias(it: <span class="tk-t">Steps</span> | <span class="tk-t">Countdown</span>): number {
+  <span class="tk-k">let</span> sum = <span class="tk-n">0</span>;
+  <span class="tk-k">for</span> (<span class="tk-k">const</span> v <span class="tk-k">of</span> it) sum = sum + v;
+  <span class="tk-k">return</span> sum;
+}
+
+<span class="tk-c">// One host: its member bound to it, returning its own result.</span>
+<span class="tk-k">export</span> <span class="tk-k">function</span> countdown(it: <span class="tk-t">Countdown</span>): number {
+  <span class="tk-k">let</span> sum = <span class="tk-n">0</span>;
+  <span class="tk-k">for</span> (<span class="tk-k">const</span> v <span class="tk-k">of</span> it) sum = sum + v;
+  <span class="tk-k">return</span> sum;
+}</pre></details></li><li><details><summary><code>blocker-spread-in-conditional</code> <span class="kind positive">positive</span> <span class="was">unverified</span> <span class="arrow">→</span> <span class="now">verified</span> <span class="why">ArrayProto includes demanded push and [Symbol.iterator]</span></summary><pre class="code"><span class="tk-c">// A spread of a program's iterable in a conditional's branch, after a test</span>
+<span class="tk-c">// reading a member: JavaScript runs the test once, then the iterator's code</span>
+<span class="tk-c">// in the branch the test selects, which no placement of the collection</span>
+<span class="tk-c">// before the statement reproduces. The construct `visitType`</span>
+<span class="tk-c">// (`tools/type-term.mts`) avoids, for these census functions:</span>
+<span class="tk-c">// type-term.mts#classInstance, type-term.mts#constructorForms,</span>
+<span class="tk-c">// type-term.mts#expandIdentity, type-term.mts#expandMapped,</span>
+<span class="tk-c">// type-term.mts#indexKinds, type-term.mts#intersection, type-term.mts#mapped,</span>
+<span class="tk-c">// type-term.mts#mapTypeParts, type-term.mts#members, type-term.mts#overloadTerm,</span>
+<span class="tk-c">// type-term.mts#promiseOf, type-term.mts#quantified, type-term.mts#readTypeTerm,</span>
+<span class="tk-c">// type-term.mts#sameIndex, type-term.mts#sameOptionalIndex,</span>
+<span class="tk-c">// type-term.mts#sameOptionalTerm, type-term.mts#sameStatics,</span>
+<span class="tk-c">// type-term.mts#sameTerm, type-term.mts#sameTerms, type-term.mts#signature,</span>
+<span class="tk-c">// type-term.mts#signatures, type-term.mts#someType, type-term.mts#statedResult,</span>
+<span class="tk-c">// type-term.mts#statementOf, type-term.mts#substitute, type-term.mts#tuple,</span>
+<span class="tk-c">// type-term.mts#typeParts, type-term.mts#typeTerm,</span>
+<span class="tk-c">// type-term.mts#validateAnnotation, type-term.mts#visitType.</span>
+<span class="tk-k">type</span> <span class="tk-t">Term</span> =
+  | { <span class="tk-k">readonly</span> k: <span class="tk-s">&quot;scheme&quot;</span>; <span class="tk-k">readonly</span> binders: <span class="tk-k">readonly</span> string[] }
+  | { <span class="tk-k">readonly</span> k: <span class="tk-s">&quot;atom&quot;</span> };
+
+<span class="tk-k">export</span> <span class="tk-k">function</span> names(
+  term: <span class="tk-t">Term</span>,
+  bound: <span class="tk-t">ReadonlySet</span>&lt;string&gt;,
+): <span class="tk-t">ReadonlySet</span>&lt;string&gt; {
+  <span class="tk-k">const</span> inner =
+    term.k !== <span class="tk-s">&quot;scheme&quot;</span> ? bound : <span class="tk-k">new</span> <span class="tk-t">Set</span>([...bound, ...term.binders]);
+  <span class="tk-k">return</span> inner;
+}</pre></details></li><li><details><summary><code>spread-readonly-map-values-refused</code> <span class="kind positive">positive</span> <span class="was">unverified</span> <span class="arrow">→</span> <span class="now">verified</span> <span class="why">ArrayProto includes demanded push and [Symbol.iterator]</span></summary><pre class="code"><span class="tk-c">// A spread of a `ReadonlyMap`'s `values()`, as `collectInstances`'s</span>
+<span class="tk-c">// `[...instances.values()]` in `declaration-graph.mts`: lowered via the</span>
+<span class="tk-c">// iterator protocol like a loop over the same call (`for-of-readonly-map-values`).</span>
+<span class="tk-k">export</span> <span class="tk-k">function</span> listed(m: <span class="tk-t">ReadonlyMap</span>&lt;string, number&gt;): number[] {
+  <span class="tk-k">return</span> [...m.values()];
+}</pre></details></li><li><details><summary><code>spread-program-iterable</code> <span class="kind positive">positive</span> <span class="was">unverified</span> <span class="arrow">→</span> <span class="now">verified</span> <span class="why">ArrayProto includes demanded push and [Symbol.iterator]</span></summary><pre class="code"><span class="tk-c">// A spread of an iterable the program defines, `...list`, is the fresh array</span>
+<span class="tk-c">// of the values its iterator yields until done: the protocol runs before the</span>
+<span class="tk-c">// statement, where nothing it evaluates before the spread can change, and</span>
+<span class="tk-c">// closes nothing (a spread steps to the end).</span>
+<span class="tk-k">class</span> <span class="tk-t">Cell</span> {
+  <span class="tk-k">constructor</span>(
+    <span class="tk-k">readonly</span> value: number,
+    <span class="tk-k">readonly</span> next: <span class="tk-t">Cell</span> | <span class="tk-k">null</span>,
+  ) {}
+}
+
+<span class="tk-k">class</span> <span class="tk-t">LinkedList</span> {
+  <span class="tk-k">constructor</span>(<span class="tk-k">readonly</span> head: <span class="tk-t">Cell</span> | <span class="tk-k">null</span>) {}
+  [<span class="tk-t">Symbol</span>.iterator](): <span class="tk-t">Iterator</span>&lt;number&gt; {
+    <span class="tk-k">let</span> node = <span class="tk-k">this</span>.head;
+    <span class="tk-k">return</span> {
+      next: (): <span class="tk-t">IteratorResult</span>&lt;number&gt; =&gt; {
+        <span class="tk-k">const</span> current = node;
+        <span class="tk-k">if</span> (current === <span class="tk-k">null</span>) <span class="tk-k">return</span> { done: <span class="tk-k">true</span>, value: <span class="tk-k">undefined</span> };
+        node = current.next;
+        <span class="tk-k">return</span> { done: <span class="tk-k">false</span>, value: current.value };
+      },
+      <span class="tk-k">return</span>: (): <span class="tk-t">IteratorResult</span>&lt;number&gt; =&gt; ({ done: <span class="tk-k">true</span>, value: <span class="tk-k">undefined</span> }),
+    };
+  }
+}
+
+<span class="tk-k">function</span> sum(...xs: number[]): number {
+  <span class="tk-k">let</span> total = <span class="tk-n">0</span>;
+  <span class="tk-k">for</span> (<span class="tk-k">const</span> x <span class="tk-k">of</span> xs) total = total + x;
+  <span class="tk-k">return</span> total;
+}
+
+<span class="tk-k">export</span> <span class="tk-k">function</span> spread(values: <span class="tk-t">Iterable</span>&lt;number&gt;): number {
+  <span class="tk-k">return</span> sum(...values);
+}
+
+<span class="tk-k">export</span> <span class="tk-k">function</span> spreadAfter(list: <span class="tk-t">LinkedList</span>, first: number): number {
+  <span class="tk-k">return</span> sum(first, ...list, <span class="tk-n">1</span>);
+}
+
+<span class="tk-k">export</span> <span class="tk-k">function</span> copy(list: <span class="tk-t">LinkedList</span>): number[] {
+  <span class="tk-k">const</span> xs = [...list];
+  <span class="tk-k">return</span> xs;
+}</pre></details></li><li><details><summary><code>pattern-program-iterable</code> <span class="kind positive">positive</span> <span class="was">unverified</span> <span class="arrow">→</span> <span class="now">verified</span> <span class="why">ArrayProto includes demanded push and [Symbol.iterator]</span></summary><pre class="code"><span class="tk-c">// An array pattern over an iterable the program defines steps its iterator</span>
+<span class="tk-c">// once per element (a hole too), the rest to the end; a pattern without a</span>
+<span class="tk-c">// rest closes the iterator when it is not done. A name bound past the end</span>
+<span class="tk-c">// is `undefined`.</span>
+<span class="tk-k">class</span> <span class="tk-t">Cell</span> {
+  <span class="tk-k">constructor</span>(
+    <span class="tk-k">readonly</span> value: number,
+    <span class="tk-k">readonly</span> next: <span class="tk-t">Cell</span> | <span class="tk-k">null</span>,
+  ) {}
+}
+
+<span class="tk-k">class</span> <span class="tk-t">LinkedList</span> {
+  <span class="tk-k">constructor</span>(
+    <span class="tk-k">readonly</span> head: <span class="tk-t">Cell</span> | <span class="tk-k">null</span>,
+    <span class="tk-k">readonly</span> log: { closed: number },
+  ) {}
+  [<span class="tk-t">Symbol</span>.iterator](): <span class="tk-t">Iterator</span>&lt;number&gt; {
+    <span class="tk-k">let</span> node = <span class="tk-k">this</span>.head;
+    <span class="tk-k">const</span> log = <span class="tk-k">this</span>.log;
+    <span class="tk-k">return</span> {
+      next: (): <span class="tk-t">IteratorResult</span>&lt;number&gt; =&gt; {
+        <span class="tk-k">const</span> current = node;
+        <span class="tk-k">if</span> (current === <span class="tk-k">null</span>) <span class="tk-k">return</span> { done: <span class="tk-k">true</span>, value: <span class="tk-k">undefined</span> };
+        node = current.next;
+        <span class="tk-k">return</span> { done: <span class="tk-k">false</span>, value: current.value };
+      },
+      <span class="tk-k">return</span>: (): <span class="tk-t">IteratorResult</span>&lt;number&gt; =&gt; {
+        log.closed = log.closed + <span class="tk-n">1</span>;
+        <span class="tk-k">return</span> { done: <span class="tk-k">true</span>, value: <span class="tk-k">undefined</span> };
+      },
+    };
+  }
+}
+
+<span class="tk-k">export</span> <span class="tk-k">function</span> firstAndThird(list: <span class="tk-t">LinkedList</span>): number {
+  <span class="tk-k">const</span> [a, , c] = list;
+  <span class="tk-k">if</span> (a === <span class="tk-k">undefined</span> || c === <span class="tk-k">undefined</span>) <span class="tk-k">return</span> <span class="tk-n">0</span>;
+  <span class="tk-k">return</span> a + c;
+}
+
+<span class="tk-k">export</span> <span class="tk-k">function</span> tail(list: <span class="tk-t">LinkedList</span>): number[] {
+  <span class="tk-k">const</span> [head, ...rest] = list;
+  <span class="tk-k">return</span> head === <span class="tk-k">undefined</span> ? [] : rest;
+}
+
+<span class="tk-k">export</span> <span class="tk-k">function</span> only(values: <span class="tk-t">Iterable</span>&lt;string&gt;): string {
+  <span class="tk-k">const</span> [first] = values;
+  <span class="tk-k">return</span> first ?? <span class="tk-s">&quot;&quot;</span>;
+}</pre></details></li><li><details><summary><code>spread-program-iterable-in-logical</code> <span class="kind positive">positive</span> <span class="was">unverified</span> <span class="arrow">→</span> <span class="now">verified</span> <span class="why">ArrayProto includes demanded push and [Symbol.iterator]</span></summary><pre class="code"><span class="tk-c">// A spread of a program's iterable (`ReadonlyMap.values()`) on the right-hand</span>
+<span class="tk-c">// side of `&amp;&amp;` inside an `if` condition runs in place only when the guard</span>
+<span class="tk-c">// holds (declaration-graph.mts#collectDeclarations line 3883).</span>
+<span class="tk-k">export</span> <span class="tk-k">function</span> hasSpelled(
+  binders: <span class="tk-t">ReadonlyMap</span>&lt;number, { spelled: string }&gt;,
+  id: number,
+  name: string,
+): boolean {
+  <span class="tk-k">if</span> (
+    !binders.has(id) &amp;&amp;
+    [...binders.values()].some((b) =&gt; b.spelled === name)
+  ) {
+    <span class="tk-k">return</span> <span class="tk-k">true</span>;
+  }
+  <span class="tk-k">return</span> <span class="tk-k">false</span>;
+}</pre></details></li><li><details><summary><code>invalid-spread-readonly-map-values</code> <span class="kind negative">negative</span> <span class="was">wrong failure</span> <span class="arrow">→</span> <span class="now">expected</span> <span class="why">reaches intended refusal instead of missing ArrayProto.push</span></summary><pre class="code"><span class="tk-c">// Spreading a ReadonlyMap's values() inside a findIndex callback: a program's</span>
+<span class="tk-c">// object meeting ReadonlyMap may shrink the list in next(), so findIndex cannot</span>
+<span class="tk-c">// assume a spine-preserving callback.</span>
+<span class="tk-k">export</span> <span class="tk-k">function</span> first(
+  names: <span class="tk-t">ReadonlyMap</span>&lt;string, number&gt;,
+  list: <span class="tk-k">readonly</span> number[],
+): number {
+  <span class="tk-k">let</span> seen = <span class="tk-n">0</span>;
+  list.findIndex((n: number): boolean =&gt; {
+    seen = n;
+    <span class="tk-k">const</span> items = [...names.values()];
+    <span class="tk-k">return</span> items.length &gt; <span class="tk-n">0</span>;
+  });
+  <span class="tk-k">return</span> seen;
+}</pre></details></li><li><details><summary><code>invalid-spread-program-iterable</code> <span class="kind negative">negative</span> <span class="was">wrong failure</span> <span class="arrow">→</span> <span class="now">expected</span> <span class="why">reaches intended refusal instead of missing ArrayProto.push</span></summary><pre class="code"><span class="tk-c">// The fresh array a spread collects holds what the iterator yields: strings</span>
+<span class="tk-c">// here, which a callee collecting numbers does not take. The iterator states</span>
+<span class="tk-c">// no `return`, which a spread never calls.</span>
+<span class="tk-k">class</span> <span class="tk-t">Words</span> {
+  <span class="tk-k">constructor</span>(<span class="tk-k">readonly</span> words: string[]) {}
+  [<span class="tk-t">Symbol</span>.iterator](): { next(): <span class="tk-t">IteratorResult</span>&lt;string&gt; } {
+    <span class="tk-k">let</span> index = <span class="tk-n">0</span>;
+    <span class="tk-k">const</span> words = <span class="tk-k">this</span>.words;
+    <span class="tk-k">return</span> {
+      next: (): <span class="tk-t">IteratorResult</span>&lt;string&gt; =&gt; {
+        <span class="tk-k">const</span> i = index;
+        index = i + <span class="tk-n">1</span>;
+        <span class="tk-k">const</span> word = words.at(i);
+        <span class="tk-k">return</span> word === <span class="tk-k">undefined</span>
+          ? { done: <span class="tk-k">true</span>, value: <span class="tk-k">undefined</span> }
+          : { done: <span class="tk-k">false</span>, value: word };
+      },
+    };
+  }
+}
+
+<span class="tk-k">function</span> sum(...xs: number[]): number {
+  <span class="tk-k">return</span> xs.length;
+}
+
+<span class="tk-k">export</span> <span class="tk-k">function</span> total(words: <span class="tk-t">Words</span>): number {
+  <span class="tk-k">return</span> sum(...words);
+}</pre></details></li><li><code>invalid-spread-program-iterable-in-logical  negative</code> <span class="was">wrong failure</span> <span class="arrow">→</span> <span class="now">expected</span> <span class="why">reaches intended refusal instead of missing ArrayProto.push</span></li><li><details><summary><code>invalid-flat-map-module-function</code> <span class="kind negative">negative</span> <span class="was">wrong failure</span> <span class="arrow">→</span> <span class="now">expected</span> <span class="why">reader accepts normalized binding template and reaches intended refusal</span></summary><pre class="code"><span class="tk-k">const</span> box: { v: string | number } = { v: <span class="tk-s">&quot;ok&quot;</span> };
+
+<span class="tk-k">const</span> named = (path: string): string[] =&gt; {
+  box.v = <span class="tk-n">1</span>;
+  <span class="tk-k">return</span> [...<span class="tk-k">new</span> <span class="tk-t">Set</span>([path, path.replace(/^x/, <span class="tk-s">&quot;y&quot;</span>)])];
+};
+
+<span class="tk-k">export</span> <span class="tk-k">function</span> paths(launcher: string, directory: string): string {
+  <span class="tk-k">if</span> (<span class="tk-k">typeof</span> box.v !== <span class="tk-s">&quot;string&quot;</span>) <span class="tk-k">return</span> <span class="tk-s">&quot;&quot;</span>;
+  [launcher, directory].flatMap(named);
+  <span class="tk-k">return</span> <mark>box.v</mark>;
+}</pre></details></li><li><details><summary><code>rest-unbounded</code> <span class="kind positive">positive</span> <span class="was">unverified</span> <span class="arrow">→</span> <span class="now">verified</span> <span class="why">variadicCallableField preserves its checked callableGraph plan</span></summary><pre class="code"><span class="tk-c">// An array rest collects any number of arguments into one fresh array. A</span>
+<span class="tk-c">// spread passes an array's elements among them, read where it is written.</span>
+<span class="tk-k">function</span> collects(first: boolean, ...rest: boolean[]): boolean[] {
+  <span class="tk-k">return</span> rest;
+}
+<span class="tk-k">function</span> spreadsAmongActuals(seed: boolean): (boolean | <span class="tk-k">undefined</span>)[] {
+  <span class="tk-k">const</span> values: boolean[] = [seed, seed];
+  <span class="tk-k">const</span> collect = (...rest: (boolean | <span class="tk-k">undefined</span>)[]): (boolean | <span class="tk-k">undefined</span>)[] =&gt;
+    rest;
+  <span class="tk-k">return</span> collect(seed, ...values, seed);
+}
+<span class="tk-k">function</span> variadicAsFixed(seed: boolean): boolean[] {
+  <span class="tk-k">const</span> collect = (...rest: boolean[]): boolean[] =&gt; rest;
+  <span class="tk-k">const</span> apply = (f: (x: boolean) =&gt; boolean[]): boolean[] =&gt; f(seed);
+  <span class="tk-k">return</span> apply(collect);
+}
+<span class="tk-k">function</span> omitsBeforeRest(seed: boolean): boolean | <span class="tk-k">undefined</span> {
+  <span class="tk-k">const</span> first = (x?: boolean, ...rest: boolean[]): boolean | <span class="tk-k">undefined</span> =&gt; x;
+  <span class="tk-k">return</span> first();
+}
+<span class="tk-k">function</span> variadicCallableField(seed: boolean): boolean[] {
+  <span class="tk-k">const</span> f = <span class="tk-t">Object</span>.assign&lt;
+    (...rest: boolean[]) =&gt; boolean[],
+    { value: boolean }
+  &gt;((...rest: boolean[]): boolean[] =&gt; rest, { value: seed });
+  f.value = !seed;
+  <span class="tk-k">return</span> f(f.value, seed);
+}
+<span class="tk-k">function</span> readsBeforeLaterWrite(seed: boolean): (boolean | <span class="tk-k">undefined</span>)[] {
+  <span class="tk-k">const</span> values: boolean[] = [seed];
+  <span class="tk-k">const</span> collect = (...rest: (boolean | <span class="tk-k">undefined</span>)[]): (boolean | <span class="tk-k">undefined</span>)[] =&gt;
+    rest;
+  <span class="tk-k">return</span> collect(...values, (values[<span class="tk-n">0</span>] = !seed));
+}</pre></details></li><li><details><summary><code>callables/variadic-arguments</code> <span class="kind positive">positive</span> <span class="was">unverified</span> <span class="arrow">→</span> <span class="now">verified</span> <span class="why">variadicCallableField preserves its checked callableGraph plan</span></summary><pre class="code"><span class="tk-c">// Any number of arguments collected into an array rest, arrays spread among</span>
+<span class="tk-c">// them, and a collector passed where a callback is expected.</span>
+<span class="tk-k">function</span> returnsRest(seed: boolean, ...flags: boolean[]): boolean[] {
+  <span class="tk-k">return</span> flags;
+}
+<span class="tk-k">function</span> callsCollector(seed: boolean): boolean[] {
+  <span class="tk-k">const</span> collect = (first: boolean, ...rest: boolean[]): boolean[] =&gt; rest;
+  <span class="tk-k">return</span> collect(seed, seed, !seed);
+}
+<span class="tk-k">function</span> spreadsIntoRest(seed: boolean): (boolean | <span class="tk-k">undefined</span>)[] {
+  <span class="tk-k">const</span> values: boolean[] = [seed, seed];
+  <span class="tk-k">const</span> collect = (
+    first: boolean,
+    ...rest: (boolean | <span class="tk-k">undefined</span>)[]
+  ): (boolean | <span class="tk-k">undefined</span>)[] =&gt; rest;
+  <span class="tk-k">return</span> collect(seed, ...values, seed, ...values);
+}
+<span class="tk-k">function</span> spreadsTupleIntoRest(seed: boolean): boolean[] {
+  <span class="tk-k">const</span> pair: [boolean, boolean] = [seed, seed];
+  <span class="tk-k">const</span> collect = (...rest: boolean[]): boolean[] =&gt; rest;
+  <span class="tk-k">return</span> collect(...pair);
+}
+<span class="tk-k">function</span> passesCollectorOn(seed: boolean): boolean {
+  <span class="tk-k">const</span> collect = (first: boolean, ...rest: boolean[]): boolean =&gt; first;
+  <span class="tk-k">const</span> apply = (f: (first: boolean, ...rest: boolean[]) =&gt; boolean): boolean =&gt;
+    f(seed, seed);
+  <span class="tk-k">return</span> apply(collect);
+}
+<span class="tk-k">function</span> variadicAsFixed(seed: boolean): boolean[] {
+  <span class="tk-k">const</span> collect = (...rest: boolean[]): boolean[] =&gt; rest;
+  <span class="tk-k">const</span> apply = (f: (x: boolean) =&gt; boolean[]): boolean[] =&gt; f(seed);
+  <span class="tk-k">return</span> apply(collect);
+}
+<span class="tk-k">function</span> omitsBeforeRest(seed: boolean): boolean | <span class="tk-k">undefined</span> {
+  <span class="tk-k">const</span> first = (x?: boolean, ...rest: boolean[]): boolean | <span class="tk-k">undefined</span> =&gt; x;
+  <span class="tk-k">return</span> first();
+}
+<span class="tk-k">function</span> mixedSignatures(seed: boolean): boolean[] {
+  <span class="tk-k">const</span> collect: ((x: boolean) =&gt; boolean[]) &amp;
+    ((...rest: boolean[]) =&gt; boolean[]) = (...rest: boolean[]): boolean[] =&gt;
+    rest;
+  <span class="tk-k">const</span> one = collect(seed);
+  <span class="tk-k">return</span> collect(seed, seed);
+}
+<span class="tk-k">function</span> variadicCallableField(seed: boolean): boolean[] {
+  <span class="tk-k">const</span> f = <span class="tk-t">Object</span>.assign&lt;
+    (...rest: boolean[]) =&gt; boolean[],
+    { value: boolean }
+  &gt;((...rest: boolean[]): boolean[] =&gt; rest, { value: seed });
+  f.value = !seed;
+  <span class="tk-k">return</span> f(f.value, seed);
+}</pre></details></li><li><details><summary><code>invalid-generic-bound-literal</code> <span class="kind negative">negative</span> <span class="was">wrong failure</span> <span class="arrow">→</span> <span class="now">expected</span> <span class="why">regex updated for union arm ordering</span></summary><pre class="code"><span class="tk-c">// A function is no Json value: the literal built at the bound's dictionary</span>
+<span class="tk-c">// arm does not meet it.</span>
+<span class="tk-k">type</span> <span class="tk-t">Json</span> = <span class="tk-k">null</span> | boolean | number | string | <span class="tk-t">Json</span>[] | { [key: string]: <span class="tk-t">Json</span> };
+<span class="tk-k">function</span> keep&lt;<span class="tk-t">T</span> <span class="tk-k">extends</span> <span class="tk-t">Json</span>&gt;(x: <span class="tk-t">T</span>): <span class="tk-t">T</span> {
+  <span class="tk-k">return</span> x;
+}
+<span class="tk-k">export</span> <span class="tk-k">function</span> bad(): <span class="tk-t">Json</span> {
+  <span class="tk-k">return</span> <mark>keep({ name: <span class="tk-s">&quot;test&quot;</span>, f: () =&gt; <span class="tk-n">1</span> })</mark>;
+}</pre></details></li></ul>
+<h4 class="change">Inspection <span class="target">rest-unbounded#variadicCallableField --explain</span></h4><details class="ins-src"><summary>Source: <code>pipeline/examples/rest-unbounded.ts</code></summary><pre class="code"><span class="tk-c">// An array rest collects any number of arguments into one fresh array. A</span>
+<span class="tk-c">// spread passes an array's elements among them, read where it is written.</span>
+<span class="tk-k">function</span> collects(first: boolean, ...rest: boolean[]): boolean[] {
+  <span class="tk-k">return</span> rest;
+}
+<span class="tk-k">function</span> spreadsAmongActuals(seed: boolean): (boolean | <span class="tk-k">undefined</span>)[] {
+  <span class="tk-k">const</span> values: boolean[] = [seed, seed];
+  <span class="tk-k">const</span> collect = (...rest: (boolean | <span class="tk-k">undefined</span>)[]): (boolean | <span class="tk-k">undefined</span>)[] =&gt;
+    rest;
+  <span class="tk-k">return</span> collect(seed, ...values, seed);
+}
+<span class="tk-k">function</span> variadicAsFixed(seed: boolean): boolean[] {
+  <span class="tk-k">const</span> collect = (...rest: boolean[]): boolean[] =&gt; rest;
+  <span class="tk-k">const</span> apply = (f: (x: boolean) =&gt; boolean[]): boolean[] =&gt; f(seed);
+  <span class="tk-k">return</span> apply(collect);
+}
+<span class="tk-k">function</span> omitsBeforeRest(seed: boolean): boolean | <span class="tk-k">undefined</span> {
+  <span class="tk-k">const</span> first = (x?: boolean, ...rest: boolean[]): boolean | <span class="tk-k">undefined</span> =&gt; x;
+  <span class="tk-k">return</span> first();
+}
+<span class="tk-k">function</span> variadicCallableField(seed: boolean): boolean[] {
+  <span class="tk-k">const</span> f = <span class="tk-t">Object</span>.assign&lt;
+    (...rest: boolean[]) =&gt; boolean[],
+    { value: boolean }
+  &gt;((...rest: boolean[]): boolean[] =&gt; rest, { value: seed });
+  f.value = !seed;
+  <span class="tk-k">return</span> f(f.value, seed);
+}
+<span class="tk-k">function</span> readsBeforeLaterWrite(seed: boolean): (boolean | <span class="tk-k">undefined</span>)[] {
+  <span class="tk-k">const</span> values: boolean[] = [seed];
+  <span class="tk-k">const</span> collect = (...rest: (boolean | <span class="tk-k">undefined</span>)[]): (boolean | <span class="tk-k">undefined</span>)[] =&gt;
+    rest;
+  <span class="tk-k">return</span> collect(...values, (values[<span class="tk-n">0</span>] = !seed));
+}</pre></details><div class="versions stacked"><figure><figcaption>Before</figcaption><div class="inspection"><div class="ins-panel summary"><div class="ins-unit ins-diff-del"><span class="ins-mark fail">✗</span><span class="unit">variadicCallableField@858</span><span class="verdict principled">[unverified]</span><span class="ins-eff-text">single pass: refused: expression at node <span class="tk-n">5</span>: its derivation</span></div></div></div></figure><figure><figcaption>After</figcaption><div class="inspection"><div class="ins-panel summary"><div class="ins-unit ins-diff-add"><span class="ins-mark ok">✓</span><span class="unit">variadicCallableField@858</span><span class="verdict ok">[verified]</span><span class="ins-chip gap">sameFile</span><span class="ins-eff-text">any (<span class="tk-n">87</span>.8k hb · <span class="tk-n">8</span> steps · subtype <span class="tk-n">20</span>)</span></div></div></div></figure></div>
+<h4 class="change">Soundness</h4><div class="prose"><p><code>SourceClaimJson.PassUnit.unitAccepted_sound</code> and <code>Verification.Tests.AxiomCheck</code> are unchanged and build with 0 <code>sorry</code> and 0 project axioms; <code>emitPlanned</code> supplies only untrusted hints that <code>renderKnownUsing</code> and <code>PassChecker.stepTree</code> still check against the real code table.</p></div>
+<dl class="facts"><dt>Parts</dt><dd><span class="chip">lean-lowering</span> <span class="chip">parser</span> <span class="chip">tests</span> <span class="chip">tools</span></dd><dt>Lean</dt><dd>Verification.Source.GroupProjection.BindingEnvironment.installCore · Verification.SourceElaboration.LoweringAtoms.compileAtom</dd><dt>Wire</dt><dd>none</dd><dt>Trust</dt><dd><span class="none">none</span></dd><dt>Tests</dt><dd>rest-unbounded variadic-arguments bind-union-host blocker-spread-in-conditional invalid-flat-map-module-function invalid-generic-bound-literal spread-program-iterable pattern-program-iterable spread-program-iterable-in-logical spread-readonly-map-values-refused</dd></dl>
+<details><summary>4 files changed, 16 insertions(+), 7 deletions(-)</summary><pre class="code"> lean/Verification/Source/GroupProjection.lean |  4 ++--
+ lean/Verification/Source/Lowering/Atoms.lean  |  2 +-
+ pipeline/cases.mts                            |  2 +-
+ tools/declaration-graph.mts                   | 15 ++++++++++++---</pre></details>
 </article>
 </main></body></html>
