@@ -374,18 +374,9 @@ type InspectPremiseCheckData = {
   ok: boolean;
   detail: string | null;
 };
-type InspectRuleAttemptData = {
-  rule: string;
-  synthesized: string | null;
-  ok: boolean;
-  reason: string | null;
-  subtypes: InspectSubtypeCheckData[];
-  premises: InspectPremiseCheckData[];
-};
 type InspectStopDetailData = {
   phase: string;
   expected: string | null;
-  attempts: InspectRuleAttemptData[];
   subtypes: InspectSubtypeCheckData[];
   premises: InspectPremiseCheckData[];
 };
@@ -662,27 +653,11 @@ export function decodeUnitInspections(rawList: readonly unknown[] | undefined): 
       }
       return res;
     };
-    const decodeRuleAttempts = (raw: readonly unknown[]): InspectRuleAttemptData[] => {
-      const res: InspectRuleAttemptData[] = [];
-      for (const a of raw) {
-        if (!isObj(a)) continue;
-        res.push({
-          rule: strField(a, "rule"),
-          synthesized: optStrField(a, "synthesized"),
-          ok: boolField(a, "ok"),
-          reason: optStrField(a, "reason"),
-          subtypes: decodeSubtypeChecks(arrField(a, "subtypes")),
-          premises: decodePremiseChecks(arrField(a, "premises")),
-        });
-      }
-      return res;
-    };
     const decodeStopDetail = (raw: unknown): InspectStopDetailData | null => {
       if (!isObj(raw)) return null;
       return {
         phase: strField(raw, "phase"),
         expected: optStrField(raw, "expected"),
-        attempts: decodeRuleAttempts(arrField(raw, "attempts")),
         subtypes: decodeSubtypeChecks(arrField(raw, "subtypes")),
         premises: decodePremiseChecks(arrField(raw, "premises")),
       };
@@ -1006,6 +981,18 @@ export function formatExplainSummary(
   return lines.join("\n") + "\n";
 }
 
+function formatSubtypeLine(sub: InspectSubtypeCheckData, rewrite: (s: string) => string): string {
+  const mark = sub.ok ? "✓" : "✗";
+  const wit = sub.witness !== null ? ` (${sub.witness})` : "";
+  return `subtype: ${rewrite(sub.source)} <: ${sub.target} ${mark}${wit}`;
+}
+
+function formatPremiseLine(prem: InspectPremiseCheckData, rewrite: (s: string) => string): string {
+  const mark = prem.ok ? "✓" : "✗";
+  const extra = prem.detail !== null ? ` (${rewrite(prem.detail)})` : "";
+  return `premise [${prem.kind}]: ${rewrite(prem.text)} ${mark}${extra}`;
+}
+
 function formatNodeSubtypesLines(
   subtypes: readonly InspectSubtypeCheckData[],
   rewrite: (s: string) => string,
@@ -1013,18 +1000,12 @@ function formatNodeSubtypesLines(
   out: string[],
 ): void {
   if (subtypes.length === 0) return;
-  let passed = 0;
-  let failed = 0;
-  for (const s of subtypes) {
-    if (s.ok) passed++;
-    else failed++;
-  }
+  const passed = subtypes.filter((s) => s.ok).length;
+  const failed = subtypes.length - passed;
   const counts = passed > 0 && failed > 0 ? `${passed} ✓, ${failed} ✗` : passed > 0 ? `${passed} ✓` : `${failed} ✗`;
   out.push(`${indent}subtypes:  ${counts}`);
   for (const sub of subtypes) {
-    const mark = sub.ok ? "✓" : "✗";
-    const wit = sub.witness !== null ? ` (${sub.witness})` : "";
-    out.push(`${indent}  subtype: ${rewrite(sub.source)} <: ${sub.target} ${mark}${wit}`);
+    out.push(`${indent}  ${formatSubtypeLine(sub, rewrite)}`);
   }
 }
 
@@ -1038,41 +1019,23 @@ function formatStopDetailLines(
   if (detail.expected !== null) {
     out.push(`${indent}expected: ${detail.expected}`);
   }
-  const printedSubtypes = new Set<string>();
-  const printedPremises = new Set<string>();
-  for (const att of detail.attempts) {
-    const synth = att.synthesized !== null ? ` ⇒ ${att.synthesized}` : "";
-    const why = att.reason !== null ? `  (${rewrite(att.reason)})` : "";
-    out.push(`${indent}tried ${rewrite(att.rule)}${synth}${why}`);
-    const isMultiCheck = att.subtypes.length > 1;
-    for (const sub of att.subtypes) {
-      if (!showPassingSubtypes && isMultiCheck && sub.ok) continue;
-      const mark = sub.ok ? "✓" : "✗";
-      const wit = sub.witness !== null ? ` (${sub.witness})` : "";
-      const line = `subtype: ${rewrite(sub.source)} <: ${sub.target} ${mark}${wit}`;
-      printedSubtypes.add(line);
-      out.push(`${indent}  ${line}`);
-    }
-    for (const prem of att.premises) {
-      const mark = prem.ok ? "✓" : "✗";
-      const extra = prem.detail !== null ? ` (${rewrite(prem.detail)})` : "";
-      const line = `premise [${prem.kind}]: ${rewrite(prem.text)} ${mark}${extra}`;
-      printedPremises.add(line);
-      out.push(`${indent}  ${line}`);
-    }
-  }
-  for (const sub of detail.subtypes) {
-    if (!showPassingSubtypes && sub.ok) continue;
-    const mark = sub.ok ? "✓" : "✗";
-    const wit = sub.witness !== null ? ` (${sub.witness})` : "";
-    const line = `subtype: ${rewrite(sub.source)} <: ${sub.target} ${mark}${wit}`;
-    if (!printedSubtypes.has(line)) out.push(`${indent}${line}`);
+  // Show failing checks against `detail.expected` first; show secondary pool probes and passing checks under `-dsubtypes`.
+  const failing = detail.subtypes.filter((s) => !s.ok);
+  const directFailing =
+    detail.expected !== null ? failing.filter((s) => s.target === detail.expected) : [];
+  const shownFailing =
+    !showPassingSubtypes && directFailing.length > 0
+      ? directFailing
+      : [...directFailing, ...failing.filter((s) => !directFailing.includes(s))];
+  const ordered = [
+    ...shownFailing,
+    ...(showPassingSubtypes ? detail.subtypes.filter((s) => s.ok) : []),
+  ];
+  for (const sub of ordered) {
+    out.push(`${indent}${formatSubtypeLine(sub, rewrite)}`);
   }
   for (const prem of detail.premises) {
-    const mark = prem.ok ? "✓" : "✗";
-    const extra = prem.detail !== null ? ` (${rewrite(prem.detail)})` : "";
-    const line = `premise [${prem.kind}]: ${rewrite(prem.text)} ${mark}${extra}`;
-    if (!printedPremises.has(line)) out.push(`${indent}${line}`);
+    out.push(`${indent}${formatPremiseLine(prem, rewrite)}`);
   }
 }
 
@@ -2414,12 +2377,6 @@ function colorizeInspectionLine(line: string, section: "work" | "lowering" | "co
   }
   if (t.startsWith("expected:")) {
     return lead + dim("expected:") + magenta(t.slice(9));
-  }
-  const triedM = /^(tried)(\s+)(.*?)(?:\s+(⇒)\s+(.*?))?(?:(\s{2})(\([^)]*\)))?$/.exec(t);
-  if (triedM && triedM[1] !== undefined && triedM[2] !== undefined && triedM[3] !== undefined) {
-    const synth = triedM[4] !== undefined && triedM[5] !== undefined ? ` ${dim(triedM[4])} ${magenta(triedM[5])}` : "";
-    const reason = triedM[6] !== undefined && triedM[7] !== undefined ? triedM[6] + red(triedM[7]) : "";
-    return lead + yellow(triedM[1]) + triedM[2] + bold(colorizeSlotsAndStrings(triedM[3])) + synth + reason;
   }
   const subsHead = /^(subtypes:)(\s+)(.*)$/.exec(t);
   if (subsHead && subsHead[1] !== undefined && subsHead[3] !== undefined) {

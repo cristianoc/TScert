@@ -146,9 +146,7 @@ function main(): void {
     assert.match(refused.stdout, /facts on entry:\s+\d+ active/);
     assert.match(refused.stdout, /✗ STOPPED AT n\d+: refused: expression at node \d+: %\d+/);
     assert.match(refused.stdout, /expected: number/);
-    assert.match(refused.stdout, /tried var \(%\d+\) ⇒ undefined \| number  \(subtype failed\)/);
     assert.match(refused.stdout, /subtype: undefined \| number <: number ✗ \(undefined\)/);
-    assert.doesNotMatch(refused.stdout, /tried knownValue/);
     assert.doesNotMatch(refused.stdout, /Verification\.Tm\./);
     assert.match(refused.stdout, /── deterministic work \(`UnitWork`\) ──/);
 
@@ -243,17 +241,16 @@ function main(): void {
     assert.match(strIdxAll.stdout, /facts on entry:\s+5 active/);
     assert.match(strIdxAll.stdout, /✗ STOPPED AT n0: refused: expression at node 0: %s\[%6\]/);
     assert.match(strIdxAll.stdout, /expected: string/);
-    assert.match(strIdxAll.stdout, /tried elemStr ⇒ string \| undefined  \(subtype failed\)/);
     assert.match(strIdxAll.stdout, /subtype: string \| undefined <: string ✗ \(undefined\)/);
 
     const strIdxRaw = runCliProc([strIdxFile, "--project", badProj, "--fn", "greet", "-dcalculus", "-dfacts", "--raw-slots"], 1, env);
     assert.match(strIdxRaw.stdout, /facts on entry:\s+5 active/);
     assert.match(strIdxRaw.stdout, /edge → n3\(.*?\)\s+\(\+2 -4\)/);
-    assert.match(strIdxRaw.stdout, /tried elemStr ⇒ string \| undefined  \(subtype failed\)/);
+    assert.match(strIdxRaw.stdout, /subtype: string \| undefined <: string ✗ \(undefined\)/);
 
     const strIdxColor = runCliProc([strIdxFile, "--project", badProj, "--fn", "greet", "--explain", "--color"], 1, env);
     assert.match(strIdxColor.stdout, /\x1b\[.*expected:/);
-    assert.match(strIdxColor.stdout, /\x1b\[.*elemStr/);
+    assert.match(strIdxColor.stdout, /\x1b\[.*subtype:/);
     assert.match(strIdxColor.stdout, /✗/);
 
     const strIdxJson = runCliProc([strIdxFile, "--project", badProj, "--fn", "greet", "--explain", "--json"], 1, env);
@@ -280,31 +277,27 @@ function main(): void {
         stopDetail.phase === "expression" &&
         "expected" in stopDetail &&
         stopDetail.expected === "string" &&
-        "attempts" in stopDetail &&
-        Array.isArray(stopDetail.attempts) &&
-        stopDetail.attempts.length > 0,
+        "subtypes" in stopDetail &&
+        Array.isArray(stopDetail.subtypes) &&
+        stopDetail.subtypes.length > 0,
       `expected structured stopDetail in JSON, got ${JSON.stringify(stopDetail)}`,
     );
-    const firstAttempt: unknown = stopDetail.attempts[0];
-    assert.ok(
-      typeof firstAttempt === "object" &&
-        firstAttempt !== null &&
-        "rule" in firstAttempt &&
-        firstAttempt.rule === "elemStr" &&
-        "subtypes" in firstAttempt &&
-        Array.isArray(firstAttempt.subtypes) &&
-        firstAttempt.subtypes.length === 1,
-      `expected elemStr attempt in JSON, got ${JSON.stringify(firstAttempt)}`,
+    const failingSub = stopDetail.subtypes.find(
+      (s: unknown): s is Record<string, unknown> =>
+        typeof s === "object" &&
+        s !== null &&
+        "ok" in s &&
+        s.ok === false &&
+        "source" in s &&
+        s.source === "string | undefined" &&
+        "target" in s &&
+        s.target === "string" &&
+        "witness" in s &&
+        s.witness === "undefined",
     );
-    const firstSub: unknown = firstAttempt.subtypes[0];
     assert.ok(
-      typeof firstSub === "object" &&
-        firstSub !== null &&
-        "ok" in firstSub &&
-        firstSub.ok === false &&
-        "witness" in firstSub &&
-        firstSub.witness === "undefined",
-      `expected undefined witness in JSON, got ${JSON.stringify(firstSub)}`,
+      failingSub !== undefined,
+      `expected failing string | undefined <: string (undefined) in JSON, got ${JSON.stringify(stopDetail.subtypes)}`,
     );
     const walkNodes: unknown = "nodes" in firstWalk ? firstWalk.nodes : [];
     assert.ok(Array.isArray(walkNodes));
@@ -334,8 +327,8 @@ function main(): void {
     );
 
     // 14. Refused `@ensures` postcondition and refused bounds-checked array write:
-    //     postcondition premises show `result` with ✓/✗, and `boundedWrite` decomposes
-    //     each missing arithmetic bound premise cleanly without raw `Verification.Tm.`.
+    //     postcondition premises show `result` with ✓/✗, bounds premises decompose
+    //     missing arithmetic bounds, and `-dsubtypes` shows the passing element subtype.
     const premFile = join(badProj, "premise-refusals.ts");
     writeFileSync(
       premFile,
@@ -353,12 +346,11 @@ function main(): void {
         "",
       ].join("\n"),
     );
-    const premOut = runCliProc([premFile, "--project", badProj, "-dcalculus", "-dfacts"], 1, env);
+    const premOut = runCliProc([premFile, "--project", badProj, "-dcalculus", "-dfacts", "-dsubtypes"], 1, env);
     assert.match(premOut.stdout, /✗ STOPPED AT n0: refused: return at node 0: the postcondition/);
     assert.match(premOut.stdout, /premise \[postcondition\]: int\(result\) ✓/);
     assert.match(premOut.stdout, /premise \[postcondition\]: -result ≤ -10 ✗/);
     assert.match(premOut.stdout, /✗ STOPPED AT n\d+: refused: expression at node \d+: %xs\.\[\] := /);
-    assert.match(premOut.stdout, /tried boundedWrite ⇒ number  \(bounds premise missing\)/);
     assert.match(premOut.stdout, /subtype: 1 <: number ✓/);
     assert.match(premOut.stdout, /premise \[bounds\]: int\(%i\) ✗/);
     assert.match(premOut.stdout, /premise \[bounds\]: %i ≤ len\(%xs\) ✗/);
