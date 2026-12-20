@@ -4193,7 +4193,10 @@ function collectIterationsAndIntrinsics(g: GraphState): void {
     const isProgram = picked.startsWith("client");
     if (isProgram) {
       g.work.arrayDemand.keys.add("[Symbol.iterator]");
-      if (spread) g.work.arrayDemand.keys.add("push");
+      const patternRest = !spread && iterable.parent && ts.isVariableDeclaration(iterable.parent) &&
+        iterable.parent.initializer === iterable && ts.isArrayBindingPattern(iterable.parent.name) &&
+        iterable.parent.name.elements.some(e => ts.isBindingElement(e) && !!e.dotDotDotToken);
+      if (spread || patternRest) g.work.arrayDemand.keys.add("push");
     }
     const listed = spread && !isProgram ? spreadName(picked) : picked;
     if (!isProgram && !listedIterations.has(listed)) {
@@ -4227,8 +4230,6 @@ function collectIterationsAndIntrinsics(g: GraphState): void {
       }
     }
     if (fixed) continue;
-    const parts = type && isUnionType(type) ? type.getTypes() : type ? [type] : [];
-    if (parts.some(p => iterationKind(p).startsWith("client"))) g.work.arrayDemand.keys.add("push");
     if (!listedRests.has(index)) {
       listedRests.add(index);
       const intrinsic = restFromIntrinsic(index);
