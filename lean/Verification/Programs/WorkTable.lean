@@ -122,21 +122,10 @@ structure InspectPremiseCheck where
   detail : Option String := none
   deriving Repr, BEq, Inhabited
 
-/-- One typing rule or branch attempted at a stopped node. -/
-structure InspectRuleAttempt where
-  rule : String
-  synthesized : Option String := none
-  ok : Bool := false
-  reason : Option String := none
-  subtypes : List InspectSubtypeCheck := []
-  premises : List InspectPremiseCheck := []
-  deriving Repr, BEq, Inhabited
-
 /-- Structured explanation of why the walk stopped at `stopNode`. -/
 structure InspectStopDetail where
   phase : String
   expected : Option String := none
-  attempts : List InspectRuleAttempt := []
   subtypes : List InspectSubtypeCheck := []
   premises : List InspectPremiseCheck := []
   deriving Repr, BEq, Inhabited

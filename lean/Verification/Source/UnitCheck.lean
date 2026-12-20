@@ -1768,21 +1768,10 @@ private def encodeInspectPremiseCheck (p : SinglePass.InspectPremiseCheck) : Jso
     ("detail", toJson p.detail)
   ]
 
-private def encodeInspectRuleAttempt (a : SinglePass.InspectRuleAttempt) : Json :=
-  Json.mkObj [
-    ("rule", toJson a.rule),
-    ("synthesized", toJson a.synthesized),
-    ("ok", toJson a.ok),
-    ("reason", toJson a.reason),
-    ("subtypes", Json.arr (a.subtypes.map encodeInspectSubtypeCheck).toArray),
-    ("premises", Json.arr (a.premises.map encodeInspectPremiseCheck).toArray)
-  ]
-
 private def encodeInspectStopDetail (d : SinglePass.InspectStopDetail) : Json :=
   Json.mkObj [
     ("phase", toJson d.phase),
     ("expected", toJson d.expected),
-    ("attempts", Json.arr (d.attempts.map encodeInspectRuleAttempt).toArray),
     ("subtypes", Json.arr (d.subtypes.map encodeInspectSubtypeCheck).toArray),
     ("premises", Json.arr (d.premises.map encodeInspectPremiseCheck).toArray)
   ]
