@@ -182,18 +182,25 @@ initialize inspectEnabled : IO.Ref Bool ← IO.mkRef false
 /-- Walks captured during the current `inspect-unit` request. -/
 initialize inspectWalks : IO.Ref (Array InspectWalk) ← IO.mkRef #[]
 
+/-- Node currently being visited during an `inspect-unit` walk (`none` on the
+normal verification path, so `CertificateProducer.observeSubtypeQuery` is a
+single `IO.Ref.get` check with zero allocations). -/
+initialize inspectActiveNode : IO.Ref (Option Nat) ← IO.mkRef none
+
 /-- Per-node subtype checks recorded during the active walk (`inspect-unit` only). -/
 initialize inspectNodeSubtypes : IO.Ref (Std.HashMap Nat (Array InspectSubtypeCheck)) ← IO.mkRef {}
 
 /-- Begin capturing structured walk traces for one `inspect-unit` request. -/
 def resetInspectWalks : BaseIO Unit := do
   inspectWalks.set #[]
+  inspectActiveNode.set none
   inspectNodeSubtypes.set {}
   inspectEnabled.set true
 
 /-- Finish capturing structured walk traces and return them. -/
 def takeInspectWalks : BaseIO (Array InspectWalk) := do
   inspectEnabled.set false
+  inspectActiveNode.set none
   inspectNodeSubtypes.set {}
   let ws ← inspectWalks.get
   inspectWalks.set #[]
@@ -204,12 +211,11 @@ def recordInspectWalk (w : InspectWalk) : BaseIO Unit := do
   if ← inspectEnabled.get then
     inspectWalks.modify (·.push w)
 
-/-- Append subtype checks observed at node `l` during an inspected walk. -/
-def recordInspectNodeSubtypes (l : Nat) (xs : Array InspectSubtypeCheck) : BaseIO Unit := do
-  if !xs.isEmpty && (← inspectEnabled.get) then
-    inspectNodeSubtypes.modify fun m =>
-      let cur := m.getD l #[]
-      m.insert l (cur ++ xs)
+/-- Append one subtype check observed at node `l` during an inspected walk. -/
+def recordInspectNodeSubtype (l : Nat) (c : InspectSubtypeCheck) : BaseIO Unit := do
+  inspectNodeSubtypes.modify fun m =>
+    let cur := m.getD l #[]
+    m.insert l (cur.push c)
 
 /-- Consume and clear the per-node subtype checks recorded for the current walk. -/
 def takeInspectNodeSubtypes : BaseIO (Std.HashMap Nat (Array InspectSubtypeCheck)) := do
@@ -224,6 +230,21 @@ def withoutUnitWork {α : Type} (f : Unit → α) : BaseIO α := do
   let r := f ()
   if was then unitWorkEnabled.set true
   pure r
+
+private unsafe def withInspectNodeImpl {α : Type} (l : Nat) (f : Unit → α) : α :=
+  unsafeBaseIO do
+    if !(← inspectEnabled.get) then
+      return f ()
+    let prev ← inspectActiveNode.get
+    inspectActiveNode.set (some l)
+    let r := f ()
+    inspectActiveNode.set prev
+    pure r
+
+/-- Logical identity for `f ()`; scopes `inspectActiveNode` to `some l` while
+visiting node `l` under `inspect-unit`, with zero overhead otherwise. -/
+@[implemented_by withInspectNodeImpl] def withInspectNode {α : Type} (_l : Nat) (f : Unit → α) : α :=
+  f ()
 
 private def bumpCounter (k : WorkKind) (n : Nat) : BaseIO Unit := do
   if ← unitWorkEnabled.get then

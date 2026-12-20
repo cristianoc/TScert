@@ -109,7 +109,7 @@ def exitsDiagnosed (G : NormalGraph ι) (images : InstanceImageCheck G) (droppab
     | none => .ok none
     | some rg => (regionalAt G images env l en sd rg answers σ.regionIn).map some
   match regional with
-  | .error why => .error (WalkStop.mk (.refused why) sd.counts answers sd.trace)
+  | .error why => .error (WalkStop.mk (.refused why) sd.counts answers sd.trace .regional)
   | .ok regional =>
     let regionIn := match regional with
       | some r => r.regionIn
