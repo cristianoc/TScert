@@ -62,7 +62,7 @@ theorem subtypeAnswersSound (G : NormalGraph ι) (images : InstanceImageCheck G)
     SubtypeAnswersSound G images := by
   intro A B ans h n W v hv
   have hincl : ∀ η, FamLe (mixedMeaning G η A) (mixedMeaning G η B) := by
-    unfold subtypeUsing at h
+    unfold subtypeUsing observeSubtypeQuery at h
     split at h
     · rename_i r hr
       split at h

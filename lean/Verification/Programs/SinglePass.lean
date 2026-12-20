@@ -3803,12 +3803,30 @@ omit [DecidableEq ι] [Hashable ι] [Instantiates ι] in
 theorem StopOutcome.outcome_ne_accepted (s : StopOutcome ι) : s.outcome ≠ .accepted := by
   cases s <;> simp [StopOutcome.outcome]
 
-/-- Where a walk stopped: its outcome, counts, answers and trace. -/
+/-- Structured phase where a walk stopped, carried on `WalkStop` so refusal
+diagnosis dispatches on structure instead of parsing English strings. -/
+inductive StopPhase where
+  | expressionTerm
+  | expression
+  | shape
+  | returnStep
+  | edge
+  | head
+  | assertion
+  | footprint
+  | regional
+  | notHandled
+  | observed
+  | other
+  deriving Repr, BEq, Inhabited
+
+/-- Where a walk stopped: its outcome, counts, answers, trace, and structured phase. -/
 structure WalkStop (ι : Type) [BEq ι] [Hashable ι] (G : NormalGraph ι) where
   outcome : StopOutcome ι
   counts : Counts
   answers : Answered G
   trace : Trace
+  phase : StopPhase := .other
 
 /-- The walk on fuel: the queue's first node visited, then the rest; a fuel
 that runs out before the queue does is a refusal. -/
@@ -3816,7 +3834,7 @@ def drive {G : NormalGraph ι} (visit : WalkState ι G → Nat → Except (WalkS
     Nat → WalkState ι G → Except (WalkStop ι G) (WalkState ι G)
   | 0, σ => match σ.queue with
     | [] => .ok σ
-    | _ => .error (WalkStop.mk (.refused "the walk's fuel") σ.counts σ.answers σ.trace)
+    | _ => .error (WalkStop.mk (.refused "the walk's fuel") σ.counts σ.answers σ.trace .other)
   | fuel + 1, σ => match σ.queue with
     | [] => .ok σ
     | l :: rest => match visit { σ with queue := rest } l with
@@ -4113,11 +4131,11 @@ def setup (G : NormalGraph ι) (images : InstanceImageCheck G) (pool : List (Ty 
   let edgeCount := nodes.foldl (fun acc node => acc + (successors node.continuation).length + node.handler.toList.length) 0
   let counts : Counts := { nodes := n, edges := edgeCount }
   let trace0 : Trace := {}
-  if claimed.size != n then .error (WalkStop.mk (.notHandled "claim count") counts answers trace0) else
+  if claimed.size != n then .error (WalkStop.mk (.notHandled "claim count") counts answers trace0 .notHandled) else
   -- Program syntax holds no location (`ObjectCoherence.sourceTerm`): its
   -- references are then valid in every world (`ControlFlow.program_source_refsOk`).
   if !(P.all fun node => ObjectCoherence.sourceTerm node.expression) then
-    .error (WalkStop.mk (.refused "a node expression holding a location") counts answers trace0) else
+    .error (WalkStop.mk (.refused "a node expression holding a location") counts answers trace0 .other) else
   let index := KnownIndex.of known
   -- The type of `undefined` alone, among the pool's: a call's omitted
   -- receiver is read at it.
@@ -4128,7 +4146,7 @@ def setup (G : NormalGraph ι) (images : InstanceImageCheck G) (pool : List (Ty 
   -- where its fuel ends before its stack does. A statement entry that is no
   -- loop head is an ordinary node.
   let (ended, loopHeads, reached) := loopHeadsRun nodes start
-  if !ended then .error (WalkStop.mk (.refused "the loop heads' fuel") counts answers trace0) else
+  if !ended then .error (WalkStop.mk (.refused "the loop heads' fuel") counts answers trace0 .other) else
   let _ := cuts
   let isHead : Array Bool := if start < n then loopHeads.set! start true else loopHeads
   -- Whether an edge enters the start: the start is then entered as any
@@ -4139,16 +4157,16 @@ def setup (G : NormalGraph ι) (images : InstanceImageCheck G) (pool : List (Ty 
   -- A regional check assumes the regions' input facts at the start, which
   -- no edge into it establishes.
   if startEntered && regional.isSome then
-    .error (WalkStop.mk (.notHandled "spine regions with an edge into the start") counts answers trace0) else
+    .error (WalkStop.mk (.notHandled "spine regions with an edge into the start") counts answers trace0 .notHandled) else
   -- Under spine regions, the entry's fields the regions read
   -- (`ArgumentPathTracking.checkEntryFields`, as `goto_bounded` checks them).
   if (match regional with
       | some rg => !GraphCode.ArgumentPathTracking.checkEntryFields G inputs rg.regions
       | none => false) then
-    .error (WalkStop.mk (.refused "spine regions: the entry's fields") counts answers trace0) else
+    .error (WalkStop.mk (.refused "spine regions: the entry's fields") counts answers trace0 .regional) else
   -- One written assertion per label (`byLabel` reads the first).
   if (assertions.map (·.1)).eraseDups.length != assertions.length then
-    .error (WalkStop.mk (.refused "a label with two written assertions") counts answers trace0) else
+    .error (WalkStop.mk (.refused "a label with two written assertions") counts answers trace0 .other) else
   let stated := byLabel n assertions
   let trace : Trace := if tracing then
       let e : Array (Option State) := Array.replicate n none
@@ -4161,7 +4179,7 @@ def setup (G : NormalGraph ι) (images : InstanceImageCheck G) (pool : List (Ty 
   match entryRefusal G inputs claims start goal (stated.getD start none) ((supplied.getD start none).getD [])
       ((givenImplies[start]?).getD []) ((givenArgs[start]?).getD []) ((givenInputs[start]?).getD [])
       entryIndices entrySeparation with
-  | some why => .error (WalkStop.mk (.refused why) counts answers trace)
+  | some why => .error (WalkStop.mk (.refused why) counts answers trace .other)
   | none =>
     -- In-degrees without the edges into heads, of the edges from nodes the
     -- start reaches: a node no path from the start reaches never runs.
@@ -4349,14 +4367,14 @@ def visitEntry (G : NormalGraph ι) (images : InstanceImageCheck G) (env : WalkE
   let trace := entryTrace env σ l es
   let (predViews, predNames) := entryPreds env σ l es
   match referenceRefusal G env l es.base with
-  | some why => .error (WalkStop.mk (.refused why) counts σ.answers trace)
+  | some why => .error (WalkStop.mk (.refused why) counts σ.answers trace .other)
   | none =>
     let entry := withStated env l es.base
     -- Observing a node whose step is refused: its state on entry alone.
     if env.observeEntry && env.observe == some l then
       let before := (materialize entry width (List.range width) true).1
       let o : Observation ι := { label := l, before, after := before, preds := predViews, names := predNames, implies := slotImplOf entry.names es.implies }
-      .error (WalkStop.mk (.observed o) counts σ.answers trace)
+      .error (WalkStop.mk (.observed o) counts σ.answers trace .observed)
     else
       .ok { counts, trace, fresh := es.fresh, lastStamp, here, entry, implies := es.implies, predViews, predNames,
             merge := es.merge }
@@ -4378,9 +4396,9 @@ def stepRun (G : NormalGraph ι) (images : InstanceImageCheck G) (env : WalkEnv 
   let node := env.nodes[l]!
   let c := env.claimed[l]!
   if !passShapeCheck' G c.type node.continuation then
-    .error (WalkStop.mk (.refused s!"the shape of node {l}") counts answers trace)
+    .error (WalkStop.mk (.refused s!"the shape of node {l}") counts answers trace .shape)
   else match timedKind "node mentioned" fun _ => mentioned 0 node.expression with
-  | none => .error (WalkStop.mk (.notHandled s!"term at node {l}: {(reprStr node.expression).take 200}") counts answers trace)
+  | none => .error (WalkStop.mk (.notHandled s!"term at node {l}: {(reprStr node.expression).take 200}") counts answers trace .notHandled)
   | some ms =>
     let ms := (keepFirst {} ms).2.toList
     let (stepped, stats, a) := checkedStep G images env.pool env.fuel env.suggestions env.index env.codes env.aliases
@@ -4391,7 +4409,7 @@ def stepRun (G : NormalGraph ι) (images : InstanceImageCheck G) (env : WalkEnv 
     -- the refusal is printed (`stepPreconditionsAt`).
     | .error why => .error (WalkStop.mk (.refused why none
         (if stats.underivable then some (Thunk.mk fun _ => (stepPreconditionsAt G c node entry ms).map .step) else none))
-        (addStats counts stats) a trace)
+        (addStats counts stats) a trace (if stats.underivable then .expressionTerm else .expression))
 
 /-- The step's derivation as the checks after it read it: the step's, else
 a variable read at the node's sequent. -/
@@ -4739,7 +4757,7 @@ def visitStep (G : NormalGraph ι) (images : InstanceImageCheck G) (env : WalkEn
       let before := (materialize entry width (List.range width) true).1
       let after := (materialize { entry with names := pushedNames, store := st.store } (width + 1) (List.range (width + 1)) true).1
       let o : Observation ι := { label := l, before, after, preds := en.predViews, names := en.predNames, implies := slotImplOf entry.names en.implies }
-      .error (WalkStop.mk (.observed o) counts a trace)
+      .error (WalkStop.mk (.observed o) counts a trace .observed)
     else
       let deriv := derivOf c node st
       let sums := a.summaries.toList
@@ -4748,12 +4766,12 @@ def visitStep (G : NormalGraph ι) (images : InstanceImageCheck G) (env : WalkEn
         (fun _ => returnAliasesAt G c node entry st.store st.result env.startNames)
       let bounded := checked.1
       let record := checked.2
-      if !bounded then .error (WalkStop.mk (.outsideBound l) counts a trace)
+      if !bounded then .error (WalkStop.mk (.outsideBound l) counts a trace .footprint)
       else
         let (yields, a1) := stepYields G images env l entry en.implies st a
         let thrownTy := thrownTyOf env node
         if node.handler.isSome && thrownTy.isNone then
-          .error (WalkStop.mk (.refused s!"handler of node {l}") counts a1 trace)
+          .error (WalkStop.mk (.refused s!"handler of node {l}") counts a1 trace .edge)
         else
           let thrown := st.fresh
           let fresh := if node.handler.isSome then st.fresh + 1 else st.fresh
@@ -4770,7 +4788,7 @@ def visitStep (G : NormalGraph ι) (images : InstanceImageCheck G) (env : WalkEn
             | some why => .error (WalkStop.mk (.refused why none (if env.ensures.isEmpty then none else
                 some (Thunk.mk fun _ => some (.postcondition (returnFactsAt G env.ensures env.claimed[l]! entry
                   (keptStep (HeapExpressionRules.framedReadContext G (env.claimed[l]!).context) (HeapExpressionRules.directTypeSpineQuery G (env.claimed[l]!).context) (framedAt env.framed l) entry st).store st.result env.startNames)))))
-                counts a2 trace)
+                counts a2 trace .returnStep)
             | none =>
               .ok { stepAnswers := σ.answers, steppedAnswers := a, yieldAnswers := a1, answers := a2, counts, trace,
                     fresh, lastKind, ms, st, outFresh, bounded, returned := true, yields, thrownTy, thrown,
@@ -5049,7 +5067,7 @@ def exitTypes (G : NormalGraph ι) (images : InstanceImageCheck G) (env : WalkEn
     let (found, a) := timedKind "edge search" fun _ => checkedEdge G images env.claimed tc.context Γk t observed ko answers
     let answers := keepSummaries answers a
     if !found && isHandler then
-      .error (WalkStop.mk (.refused s!"handler edge from node {l} to node {t.label}") counts answers acc.trace)
+      .error (WalkStop.mk (.refused s!"handler edge from node {l} to node {t.label}") counts answers acc.trace .edge)
     else if found then .ok ({ acc with answers, counts }, .edge ko)
     else
       -- The edge's context as the step's yields refine it
@@ -5067,7 +5085,7 @@ def exitTypes (G : NormalGraph ι) (images : InstanceImageCheck G) (env : WalkEn
             (found, keepSummaries answers a, ExitTyped.mixed Γm outL)
           else (found, answers, ExitTyped.mixed Γm outL)
       if !found then
-        .error (WalkStop.mk (.refused s!"edge from node {l} to node {t.label}{if l == env.debugNode then s!" fields {reprStr (readFields ko 0)} links {reprStr ko.links} diff {reprStr diff} implies {reprStr (en.implies.map fun x => (x.test, x.target))} names {reprStr (entry.names.take 6)} yields {reprStr (ys.map fun y => (y.target, y.conditional))}" else ""}") counts answers acc.trace)
+        .error (WalkStop.mk (.refused s!"edge from node {l} to node {t.label}{if l == env.debugNode then s!" fields {reprStr (readFields ko 0)} links {reprStr ko.links} diff {reprStr diff} implies {reprStr (en.implies.map fun x => (x.test, x.target))} names {reprStr (entry.names.take 6)} yields {reprStr (ys.map fun y => (y.target, y.conditional))}" else ""}") counts answers acc.trace .edge)
       else .ok ({ acc with answers, counts }, typed)
 
 /-- **A refused edge's facts** (`EdgeFacts`), from node `l` at its exit
@@ -5138,25 +5156,25 @@ def headExit (G : NormalGraph ι) (images : InstanceImageCheck G) (env : WalkEnv
     let due := failing.map (fun (a, b) => (EdgeRequirement.implication a b, [a, b]))
     .error (WalkStop.mk (.refused s!"edge from node {l} into statement entry {t.label}: an implication{match failing with
       | some (a, b) => s!" {a} {b}"
-      | none => ""}" none (requirementDetail G env l exit t tc Γ names edgeStore due)) acc.counts answers acc.trace)
+      | none => ""}" none (requirementDetail G env l exit t tc Γ names edgeStore due)) acc.counts answers acc.trace .head)
   -- The slots it states hold the promised input, or an input's entry
   -- value, hold it on every edge.
   else if !vacuous && ((env.givenInputs[t.label]?).getD []).any (fun (j, q) => names[PointClaims.slot t.mapping j]? != env.startNames[q]?) then
     let failing := ((env.givenInputs[t.label]?).getD []).find? (fun (j, q) => names[PointClaims.slot t.mapping j]? != env.startNames[q]?)
     let due := failing.map (fun (j, q) => (EdgeRequirement.inputValue j q, [j]))
     .error (WalkStop.mk (.refused s!"edge from node {l} into statement entry {t.label}: an input's value" none
-      (requirementDetail G env l exit t tc Γ names edgeStore due)) acc.counts answers acc.trace)
+      (requirementDetail G env l exit t tc Γ names edgeStore due)) acc.counts answers acc.trace .head)
   else if !vacuous && ((env.givenArgs[t.label]?).getD []).any (fun j => names[PointClaims.slot t.mapping j]? != env.argName) then
     let failing := ((env.givenArgs[t.label]?).getD []).find? (fun j => names[PointClaims.slot t.mapping j]? != env.argName)
     let due := failing.map (fun j => (EdgeRequirement.promisedInput j, [j]))
     .error (WalkStop.mk (.refused s!"edge from node {l} into statement entry {t.label}: the promised input" none
-      (requirementDetail G env l exit t tc Γ names edgeStore due)) acc.counts answers acc.trace)
+      (requirementDetail G env l exit t tc Γ names edgeStore due)) acc.counts answers acc.trace .head)
   else if !vacuous && (headFreshAt env t.label).any (fun j => !(names[PointClaims.slot t.mapping j]?).any freshOut.contains) then
-    .error (WalkStop.mk (.refused s!"edge from node {l} into statement entry {t.label}: a fresh slot") acc.counts answers acc.trace)
+    .error (WalkStop.mk (.refused s!"edge from node {l} into statement entry {t.label}: a fresh slot") acc.counts answers acc.trace .head)
   else
     -- The head's given state is entailed on every edge into it.
     match env.given[t.label]! with
-    | none => .error (WalkStop.mk (.refused s!"head {t.label}") acc.counts answers acc.trace)
+    | none => .error (WalkStop.mk (.refused s!"head {t.label}") acc.counts answers acc.trace .head)
     | some req =>
       let slots := (atomsOf req).flatMap Atom.names
       let srcSlots := slots.map (PointClaims.slot t.mapping)
@@ -5173,7 +5191,7 @@ def headExit (G : NormalGraph ι) (images : InstanceImageCheck G) (env : WalkEnv
           else acc.trace
         .error (WalkStop.mk (.refused s!"edge from node {l} into statement entry {t.label}: lacks {missing.length} of its facts"
           (some (t.label, missing.filterMap fun a => match a with | .index x => some (.index x) | .link g => some (.link g) | _ => none))
-          (some (Thunk.mk fun _ => some (.edge (edgeFactsAt G env l exit t tc Γ .facts req src []))))) counts answers trace)
+          (some (Thunk.mk fun _ => some (.edge (edgeFactsAt G env l exit t tc Γ .facts req src []))))) counts answers trace .head)
       else .ok { acc with edges, answers, counts }
 
 /-- A target's assertion established on an edge into a node other than a
@@ -5205,7 +5223,7 @@ def assertionExit (G : NormalGraph ι) {images : InstanceImageCheck G} (env : Wa
             { acc.trace with missing := missing.filterMap fun a => a.rename fun i => names[PointClaims.slot t.mapping i]? }
           else acc.trace
         .error (WalkStop.mk (.refused s!"edge from node {l} into node {t.label}: its assertion lacks {missing.length} of its facts" none
-          (some (Thunk.mk fun _ => some (.edge (edgeFactsAt G env l exit t tc Γe .facts req k []))))) counts acc.answers trace)
+          (some (Thunk.mk fun _ => some (.edge (edgeFactsAt G env l exit t tc Γe .facts req k []))))) counts acc.answers trace .assertion)
       else .ok { acc with counts }
 
 /-- An edge into a node other than a head carried in (`exitStep`): the
@@ -5266,13 +5284,13 @@ def exitStep (G : NormalGraph ι) (images : InstanceImageCheck G) (env : WalkEnv
   let pushedNames := st.result :: entry.names
   let acc := if env.tracing then { acc with trace := { acc.trace with edge := some t.label } } else acc
   match env.claimed[t.label]? with
-  | none => .error (WalkStop.mk (.refused s!"edge from {l}") acc.counts acc.answers acc.trace)
+  | none => .error (WalkStop.mk (.refused s!"edge from {l}") acc.counts acc.answers acc.trace .edge)
   | some tc =>
     let Γ := if isHandler then sd.thrownTy.getD [] :: c.context else if pushed then c.type :: c.context else c.context
     let names := if isHandler then sd.thrown :: entry.names else if pushed then pushedNames else entry.names
     -- The mapping gives the target's width over the exit's names.
     if !mappingWidthOk t.mapping names.length tc.context.length then
-      .error (WalkStop.mk (.refused s!"edge from {l}: its mapping's width") acc.counts acc.answers acc.trace)
+      .error (WalkStop.mk (.refused s!"edge from {l}: its mapping's width") acc.counts acc.answers acc.trace .edge)
     else
     -- The edge's own facts: an observation of the result; a throw's, the
     -- entry's facts no heap change affects.
@@ -5336,7 +5354,7 @@ def visitExits (G : NormalGraph ι) (images : InstanceImageCheck G) (env : WalkE
     | none => .ok none
     | some rg => (regionalAt G images env l en sd rg answers σ.regionIn).map some
   match regional with
-  | .error why => .error (WalkStop.mk (.refused why) sd.counts answers sd.trace)
+  | .error why => .error (WalkStop.mk (.refused why) sd.counts answers sd.trace .regional)
   | .ok regional =>
     let regionIn := match regional with
       | some r => r.regionIn
@@ -5500,98 +5518,8 @@ def visitBodyFast (G : NormalGraph ι) (images : InstanceImageCheck G) (env : Wa
       simp only [keptDone_light, visitExits_light]
       split <;> rfl
 
-/-- Exhaustive human-readable rendering of a normalized `Ty ι` against `G`. -/
-@[nospecialize] partial def tyText {ι : Type} (G : NormalGraph ι) (depth : Nat) (A : Ty ι) : String :=
-  if A.isEmpty then "never"
-  else if depth == 0 then "…"
-  else
-    let go := tyText G (depth - 1)
-    let renderField := fun (k : PropKey) (v : Ty ι) => s!"{DebugText.key k}: {go v}"
-    let renderObj := fun (first : List (PropKey × StorageRole × Ty ι)) (views : List (PropKey × Ty ι))
-        (opt : List (OptionalField (Ty ι))) (extra : String) =>
-      let fs := (first.take 4).map fun (k, _, v) => renderField k v
-      let vs := (views.take 4).map fun (k, t) => s!"readonly {renderField k t}"
-      let os := (opt.take 3).map fun o => s!"{DebugText.key o.key}?: {go o.type}"
-      let parts := fs ++ vs ++ os ++ (if extra.isEmpty then [] else [extra])
-      let more := if first.length > 4 || views.length > 4 || opt.length > 3 then ", …" else ""
-      if parts.isEmpty then "{}" else "{ " ++ String.intercalate "; " parts ++ more ++ " }"
-    let renderList := fun (first : PositiveNormalization.Tuple (Ty ι)) =>
-      let prefixT := if first.readonly then "readonly " else ""
-      match first.required.isEmpty && first.optional.isEmpty, first.rest with
-      | true, some r => s!"{prefixT}{go r}[]"
-      | _, _ =>
-          let elems := (first.required.take 4 |>.map go) ++
-            (first.optional.take 2 |>.map fun o => s!"{go o}?") ++
-            (match first.rest with | some r => [s!"...{go r}[]"] | none => [])
-          s!"{prefixT}[" ++ String.intercalate ", " elems ++ (if first.required.length > 4 then ", …" else "") ++ "]"
-    let renderClause : PositiveNormalization.Clause (Ty ι) → String
-      | .nul => "null"
-      | .undef => "undefined"
-      | .bool => "boolean"
-      | .boolLit b => if b then "true" else "false"
-      | .num => "number"
-      | .numLit bits => DebugText.numBits bits
-      | .numIn bits => String.intercalate " | " (bits.take 6 |>.map DebugText.numBits) ++ (if bits.length > 6 then " | …" else "")
-      | .int => "SafeInt"
-      | .str => "string"
-      | .strLit s => s.quote
-      | .strIn ss => String.intercalate " | " (ss.take 6 |>.map String.quote) ++ (if ss.length > 6 then " | …" else "")
-      | .bigint => "bigint"
-      | .bigintLit v => s!"{v}n"
-      | .symbol => "symbol"
-      | .symbolLit id => s!"unique symbol({id})"
-      | .top => "unknown"
-      | .source => "value"
-      | .refs first _ views opt methods _ _ =>
-          let arraySpine? : Option (Ty ι) :=
-            if !opt.isEmpty || !methods.isEmpty then none
-            else match first, views with
-              | [(k1, .arraySpine, s)], [(k2, _)] =>
-                  if k1 == CallArguments.arraySpineField && k2 == CallArguments.protoField then some s else none
-              | [(k1, .arraySpine, s), (k2, .field, _)], [] =>
-                  if k1 == CallArguments.arraySpineField && k2 == CallArguments.protoField then some s else none
-              | [], [(k1, s), (k2, _)] =>
-                  if k1 == CallArguments.arraySpineField && k2 == CallArguments.protoField then some s else none
-              | _, _ => none
-          match arraySpine? with
-          | some s =>
-              match s.flatMap (fun a => G a) with
-              | [.list l _] => renderList l
-              | _ => s!"Array<{go s}>"
-          | none => renderObj first views opt ""
-      | .dict first _ views idxs opt _ _ _ _ =>
-          let ix := if idxs.isEmpty then "" else "[index]"
-          renderObj first views opt ix
-      | .arrs arrows variadic =>
-          match arrows.head?, variadic.head? with
-          | some a, _ =>
-              let ps := String.intercalate ", " (a.arguments.take 4 |>.map go) ++ (if a.arguments.length > 4 then ", …" else "")
-              s!"({ps}) => {go a.result}"
-          | none, some v =>
-              let ps := String.intercalate ", " ((v.arguments.1.take 3 |>.map go) ++ [s!"...{go v.arguments.2}[]"])
-              s!"({ps}) => {go v.result}"
-          | none, none => "Function"
-      | .callable first _ arrows variadic _ =>
-          let sig := match arrows.head?, variadic.head? with
-            | some a, _ => s!"({String.intercalate ", " (a.arguments.take 3 |>.map go)}) => {go a.result}"
-            | none, some v => s!"(...{go v.arguments.2}[]) => {go v.result}"
-            | none, none => "callable"
-          if first.isEmpty then sig else s!"{sig} & {renderObj first [] [] ""}"
-      | .ctors sigs _ _ _ _ =>
-          match sigs.head? with
-          | some s => s!"new ({String.intercalate ", " (s.arguments.take 3 |>.map go)}) => {go s.result}"
-          | none => "constructor"
-      | .list first _ => renderList first
-      | .pack first _ =>
-          match first.rest with
-          | some r => s!"...{go r}[]"
-          | none => "...[" ++ String.intercalate ", " (first.required.take 4 |>.map go) ++ "]"
-      | .view fmt _ => (DebugText.oneLine fmt).replace "Verification.ViewFormat." ""
-    let allClauses := A.flatMap (fun a => G a)
-    let protoTags := A.filterMap (fun a => (G.protos a).map Prod.fst)
-    let pieces := (protoTags ++ (allClauses.take 8).map renderClause).eraseDups
-    let body := String.intercalate " | " pieces
-    if allClauses.length > 8 then body ++ s!" | … ({allClauses.length} arms)" else body
+/-- Re-export `DebugText.tyText` for inspection callers (`UnitCheck`). -/
+abbrev tyText := @DebugText.tyText
 
 /-- Structured fact record for `inspect-unit`. -/
 def Atom.inspectFact : Atom → InspectFact
@@ -5622,82 +5550,7 @@ def slotValStr (names : List Nat) (i : Nat) : String :=
   | some v => s!"v{v}"
   | none => s!"#{i}"
 
-/-- Structural witness explaining why a subtype query `A <: B` failed, computed
-only on refusal during `inspect-unit`. -/
-@[nospecialize] def subtypeWitness (G : NormalGraph ι) (images : InstanceImageCheck G)
-    (A B : Ty ι) (answers : Answered G) : Option String × Answered G := Id.run do
-  let mut answers := answers
-  let diff := PositiveCertificates.diffLabels B A
-  let arms := if diff.isEmpty then A else diff
-  let mut failing : List ι := []
-  for a in arms do
-    let (r, a') := subtypeUsing G images [a] B answers
-    answers := keepSummaries answers a'
-    if r.value.isNone then failing := failing ++ [a]
-  let a :: rest := failing | return (some (tyText G 2 A), answers)
-  if !rest.isEmpty then
-    let shown := (failing.take 4).map fun x => tyText G 2 [x]
-    let suffix := if failing.length > 4 then s!", … (+{failing.length - 4})" else ""
-    return (some (String.intercalate ", " shown ++ suffix), answers)
-  if PositiveCertificates.structurallyHopeless G [a] B then
-    return (some (tyText G 2 [a]), answers)
-  -- Single arm with structural overlap: pinpoint missing/mismatched record field or callable mismatch.
-  match PositiveRules.expand G [a] with
-  | [.refs fs _ vs os _ _ _] =>
-    let srcMut := Stored.views fs
-    let srcView := srcMut ++ vs
-    for bClause in PositiveRules.expand G B do
-      match bClause with
-      | .refs tfs _ tvs _ _ _ _ =>
-        for (k, _, Tb) in tfs do
-          match srcMut.lookup k with
-          | some Ta =>
-            let (r1, a1) := subtypeUsing G images Ta Tb answers
-            answers := keepSummaries answers a1
-            if r1.value.isNone then
-              return (some s!"field '{DebugText.key k}': {tyText G 2 Ta} ≰ {tyText G 2 Tb}", answers)
-            let (r2, a2) := subtypeUsing G images Tb Ta answers
-            answers := keepSummaries answers a2
-            if r2.value.isNone then
-              return (some s!"mutable field '{DebugText.key k}': {tyText G 2 Tb} ≰ {tyText G 2 Ta}", answers)
-          | none =>
-            if (srcView.lookup k).isSome then
-              return (some s!"field '{DebugText.key k}' is readonly", answers)
-            else if (os.find? (·.key == k)).isSome then
-              return (some s!"field '{DebugText.key k}' is optional", answers)
-            else
-              return (some s!"missing field '{DebugText.key k}'", answers)
-        for (k, Tb) in tvs do
-          match srcView.lookup k with
-          | some Ta =>
-            let (r1, a1) := subtypeUsing G images Ta Tb answers
-            answers := keepSummaries answers a1
-            if r1.value.isNone then
-              return (some s!"field '{DebugText.key k}': {tyText G 2 Ta} ≰ {tyText G 2 Tb}", answers)
-          | none =>
-            if (os.find? (·.key == k)).isSome then
-              return (some s!"field '{DebugText.key k}' is optional", answers)
-            else
-              return (some s!"missing field '{DebugText.key k}'", answers)
-      | _ => pure ()
-  | [.arrs L _] | [.callable _ _ L _ _] =>
-    for bClause in PositiveRules.expand G B do
-      match bClause with
-      | .arrs M _ | .callable _ _ M _ _ =>
-        if let (some p, some q) := (L.head?, M.head?) then
-          if p.arguments.length != q.arguments.length then
-            return (some s!"arity {p.arguments.length} vs {q.arguments.length}", answers)
-          if !p.effect.covers q.effect then
-            return (some "effect does not cover target", answers)
-          let (rr, a1) := subtypeUsing G images p.result q.result answers
-          answers := keepSummaries answers a1
-          if rr.value.isNone then
-            return (some s!"return {tyText G 2 p.result} ≰ {tyText G 2 q.result}", answers)
-      | _ => pure ()
-  | _ => pure ()
-  return (some (tyText G 2 [a]), answers)
-
-/-- Decompose `IndexWrites.bounded k a i strict` into individual arithmetic
+/-- Decompose `IndexWrites.bounded k a i strict` into its `HeapKnowledge.lengthBoundIn`
 premises (`int`, lower bound `0 ≤ i`, upper bound `i < len(a)` / `i ≤ len(a)`). -/
 def diagnoseBoundsPremises (k : Knowledge) (names : List Nat) (a i : Nat) (strict : Bool) :
     List InspectPremiseCheck :=
@@ -5708,14 +5561,15 @@ def diagnoseBoundsPremises (k : Knowledge) (names : List Nat) (a i : Nat) (stric
     [{ kind := "bounds", text := s!"0 ≤ {vI} {rel} len({vA})", ok := true, detail := some "bound atom" }]
   else
     let K := HeapKnowledge.knownOf k.indices
+    let aliases := HeapLinks.aliases k.links a
     let intOk := HeapKnowledge.intSlot k.indices i
     let lowerOk := K.entails (.le [(.value i, -1)] 0)
-    let aliases := HeapLinks.aliases k.links a
     let lenDefined := aliases.any fun y => HeapKnowledge.termDefined k.indices (.length y)
     let upperOk := aliases.any fun y =>
       HeapKnowledge.termDefined k.indices (.length y) &&
       K.entails (.le [(.value i, 1), (.length y, -1)] (if strict then -1 else 0))
-    let maxOk := K.entails (.le [(.value i, 1)] ((maxArrayLength : Int) - 1))
+    let maxOk := HeapKnowledge.lengthBoundIn K aliases k.indices i strict ||
+      K.entails (.le [(.value i, 1)] ((maxArrayLength : Int) - 1))
     let base : List InspectPremiseCheck := [
       { kind := "bounds", text := s!"int({vI})", ok := intOk },
       { kind := "bounds", text := s!"0 ≤ {vI}", ok := lowerOk },
@@ -5725,36 +5579,40 @@ def diagnoseBoundsPremises (k : Knowledge) (names : List Nat) (a i : Nat) (stric
     if maxOk then base
     else base ++ [{ kind := "bounds", text := s!"{vI} < maxArrayLength", ok := false }]
 
-@[nospecialize] def entryStartOf (G : NormalGraph ι) {images : InstanceImageCheck G}
-    (env : WalkEnv ι G images) (w : Walk ι) (fresh : Nat) (l : Nat) : EntryStart ι :=
-  let c := env.claimed[l]!
-  let width := c.context.length
-  match env.given[l]! with
-  | some g =>
-    let (st, imp, fr) := headEntry g (l == env.start && !env.startEntered) width fresh env.startNames env.argName
-      ((env.givenArgs[l]?).getD []) ((env.givenInputs[l]?).getD []) ((env.givenImplies[l]?).getD []) (headFreshAt env l) env.skipApart
-    { base := st, implies := imp, fresh := fr, merge := none, merged := none }
-  | none => match w.incoming[l]! with
-    | [s] => { base := s, implies := (w.incomingImpl[l]!).headD [], fresh, merge := none, merged := none }
-    | [] => { base := { names := [] }, implies := [], fresh, merge := none, merged := none }
-    | s :: rest =>
-      let mg := mergeState G c.context (s :: rest) w.incomingEdges[l]! fresh
-      { base := mg.state, implies := mg.implies, fresh := mg.fresh, merge := some (c.context, fresh), merged := some mg }
+/-- Deduplicate subtype checks while preserving evaluation order. -/
+def dedupSubtypes (xs : Array InspectSubtypeCheck) : List InspectSubtypeCheck := Id.run do
+  let mut out : Array InspectSubtypeCheck := #[]
+  let mut seen : Std.HashSet (String × String × Bool) := {}
+  for c in xs do
+    let key := (c.source, c.target, c.ok)
+    if !seen.contains key then
+      out := out.push c
+      seen := seen.insert key
+  return out.toList
 
-/-- Structured refusal detail for a stopped node `l`, driven directly by the
-real `visitBody` subtype checks recorded in `nodeSubtypes` plus structured
-premise diagnostics from `stop.outcome` and `IndexWrites`. -/
+/-- Structured refusal detail and clean reason for a stopped node `l`, driven
+by `stop.phase`, the real `subtypeUsing` trace in `nodeSubtypes`, and existing
+`IndexWrites`/`RefusalDetail` data. -/
 @[nospecialize] def diagnoseStop (G : NormalGraph ι) {images : InstanceImageCheck G}
-    (env : WalkEnv ι G images) (w : Walk ι) (fresh : Nat) (l : Nat) (stop : WalkStop ι G)
+    (env : WalkEnv ι G images) (σ : WalkState ι G) (l : Nat) (stop : WalkStop ι G)
     (nodeSubtypes : Std.HashMap Nat (Array InspectSubtypeCheck)) :
-    Option State × InspectStopDetail := Id.run do
-  let es := entryStartOf G env w fresh l
+    Option State × String × InspectStopDetail := Id.run do
+  let es := entryStart G env σ l
   let entry := withStated env l es.base
   let node := env.nodes[l]!
   let c := env.claimed[l]!
-  let recordedSubs := (nodeSubtypes.getD l #[]).toList
-  match stop.outcome with
-  | .outsideBound _ =>
+  let recordedSubs := dedupSubtypes (nodeSubtypes.getD l #[])
+  let expected := some (DebugText.tyText G 2 c.type)
+  let detailOpt : Option (Thunk (Option (RefusalDetail ι))) := match stop.outcome with
+    | .refused _ _ d => d
+    | _ => none
+  let stopReason : String := match stop.phase with
+    | .expressionTerm =>
+      let exprTxt := DebugText.termWith (fun i => slotValStr entry.names i) 8 [] node.expression
+      s!"refused: expression at node {l}: {exprTxt}"
+    | _ => toString stop.outcome.outcome
+  match stop.phase with
+  | .footprint =>
     let mut prems : Array InspectPremiseCheck := #[]
     if let some (⟨Φ, Ψ⟩, ret) := env.bound then
       prems := prems.push {
@@ -5762,51 +5620,46 @@ premise diagnostics from `stop.outcome` and `IndexWrites`. -/
         text := s!"bound normal={DebugText.oneLine Φ} exc={DebugText.oneLine Ψ} ret={DebugText.oneLine ret}",
         ok := false
       }
-    return (some entry, { phase := "footprint", expected := some (tyText G 2 c.type), subtypes := recordedSubs, premises := prems.toList })
-  | .notHandled _ =>
-    return (some entry, { phase := "notHandled", expected := some (tyText G 2 c.type), subtypes := recordedSubs })
-  | .observed _ =>
-    return (some entry, { phase := "observed", expected := some (tyText G 2 c.type), subtypes := recordedSubs })
-  | .refused why _ detail =>
-    let expected := some (tyText G 2 c.type)
-    -- 1. Expression / step refusal
-    if why.startsWith "expression at node " || why.startsWith "the shape of node " then
-      let mut prems : Array InspectPremiseCheck := #[]
-      let boundsTarget : Option (Nat × Nat × Bool) := match node.expression with
-        | .elemAt (.readAt f (.var arr)) (.var idx) =>
-          if f == arraySpineKey then some (arr, idx, true) else none
-        | .writeAt f (.var arr) (.setElem (.readAt _ (.var _)) (.var idx) _) =>
-          if f == arraySpineKey then some (arr, idx, false) else none
-        | _ => none
-      if let some (arr, idx, strict) := boundsTarget then
-        let ms := match mentioned 0 node.expression with
-          | some xs => (keepFirst {} xs).2.toList
-          | none => []
-        let wholeStep := wholeStepOf G c.context entry.store node.expression
-        let (k, _, _) := materialize entry c.context.length ms wholeStep
-        let kE := IndexWrites.typedKnowledge G c.context (KnowledgeExpand.expandLinks (KnowledgeExpand.ctxOf G c.context) k) ms
-        for p in diagnoseBoundsPremises kE entry.names arr idx strict do
-          prems := prems.push p
-      if let some dThunk := detail then
-        if let some (.step sp) := dThunk.get then
-          match sp.step with
-          | .write => pure ()
-          | _ =>
-            for sig in sp.signatures do
-              for (pf?, ok) in sig.atoms do
-                let txt := match pf? with | some F => renderSlotIndexFact entry.names F | none => "(untracked precondition)"
-                prems := prems.push { kind := "precondition", text := txt, ok }
-              if let some (slot, req, ok) := sig.requires then
-                prems := prems.push {
-                  kind := "precondition",
-                  text := s!"elem {slotValStr entry.names slot}: {DebugText.elemPred req}",
-                  ok
-                }
-      return (some entry, { phase := "expression", expected, subtypes := recordedSubs, premises := prems.toList })
-    -- 2. Return / postcondition / type-guard promise refusal
-    if why.startsWith "return at node " then
-      if let some dThunk := detail then
-        if let some (.postcondition rf) := dThunk.get then
+    return (some entry, stopReason, { phase := "footprint", expected, subtypes := recordedSubs, premises := prems.toList })
+  | .notHandled =>
+    return (some entry, stopReason, { phase := "notHandled", expected, subtypes := recordedSubs })
+  | .observed =>
+    return (some entry, stopReason, { phase := "observed", expected, subtypes := recordedSubs })
+  | .expressionTerm | .expression | .shape =>
+    let mut prems : Array InspectPremiseCheck := #[]
+    let boundsTarget : Option (Nat × Nat × Bool) :=
+      match IndexWrites.boundedReadSlots node.expression with
+      | some (arr, .inl idx) => some (arr, idx, true)
+      | _ => (IndexWrites.boundedSlots node.expression).map fun (arr, idx, _) => (arr, idx, false)
+    if let some (arr, idx, strict) := boundsTarget then
+      let ms := match mentioned 0 node.expression with
+        | some xs => (keepFirst {} xs).2.toList
+        | none => []
+      let wholeStep := wholeStepOf G c.context entry.store node.expression
+      let (k, _, _) := materialize entry c.context.length ms wholeStep
+      let kE := IndexWrites.typedKnowledge G c.context (KnowledgeExpand.expandLinks (KnowledgeExpand.ctxOf G c.context) k) ms
+      for p in diagnoseBoundsPremises kE entry.names arr idx strict do
+        prems := prems.push p
+    if let some dThunk := detailOpt then
+      if let some (.step sp) := dThunk.get then
+        match sp.step with
+        | .write => pure ()
+        | _ =>
+          for sig in sp.signatures do
+            for (pf?, ok) in sig.atoms do
+              let txt := match pf? with | some F => renderSlotIndexFact entry.names F | none => "(untracked precondition)"
+              prems := prems.push { kind := "precondition", text := txt, ok }
+            if let some (slot, req, ok) := sig.requires then
+              prems := prems.push {
+                kind := "precondition",
+                text := s!"elem {slotValStr entry.names slot}: {DebugText.elemPred req}",
+                ok
+              }
+    return (some entry, stopReason, { phase := "expression", expected, subtypes := recordedSubs, premises := prems.toList })
+  | .returnStep =>
+    if let some dThunk := detailOpt then
+      if let some (.postcondition rf) := dThunk.get then
+        if rf.facts.any (!·.2) then
           let namesPushed := es.fresh :: entry.names
           let resTag := s!"v{es.fresh}"
           let prems : List InspectPremiseCheck := rf.facts.map fun (pf?, ok) =>
@@ -5814,66 +5667,45 @@ premise diagnostics from `stop.outcome` and `IndexWrites`. -/
               | some F => (renderSlotIndexFact namesPushed F).replace resTag "result"
               | none => "(untracked @ensures)"
             { kind := "postcondition", text := txt, ok }
-          return (some entry, { phase := "postcondition", expected, subtypes := recordedSubs, premises := prems })
-      match env.goal with
-      | .plain R =>
-        return (some entry, { phase := "return", expected := some (tyText G 2 R), subtypes := recordedSubs })
-      | .guards T _ | .asserts T _ =>
-        let answered := match env.goal with | .guards .. => true | _ => false
-        let answerOk := if answered then BranchRefinement.onlyBoolean G c.type else PromiseCalls.onlyUndef G c.type
-        let prems : List InspectPremiseCheck := [
-          { kind := "promise", text := if answered then "return type is boolean" else "return type is undefined", ok := answerOk }
-        ]
-        return (some entry, { phase := "promise", expected := some (tyText G 2 T), subtypes := recordedSubs, premises := prems })
-    -- 3. Edge / head / assertion refusal
-    if why.startsWith "edge from node " || why.startsWith "handler edge from node " then
-      let phase := if (why.splitOn "statement entry").length > 1 then "head"
-        else if (why.splitOn "assertion").length > 1 then "assertion"
-        else "edge"
-      if let some dThunk := detail then
-        if let some (.edge ef) := dThunk.get then
-          let targetNames := match (Exit.ofNode node)[ef.exit]? with
-            | some ex =>
-              let pushedNames := if ex.isHandler || ex.pushed then es.fresh :: entry.names else entry.names
-              mapNames pushedNames ex.target.mapping
-            | none => entry.names
-          let estPrems := (atomsOf ef.established).map fun a =>
-            { kind := "edge-fact", text := renderSlotAtom targetNames a, ok := true : InspectPremiseCheck }
-          let lackPrems := (atomsOf ef.lacking).map fun a =>
-            { kind := "edge-fact", text := renderSlotAtom targetNames a, ok := false : InspectPremiseCheck }
-          return (some entry, { phase, expected, subtypes := recordedSubs, premises := lackPrems ++ estPrems })
-      return (some entry, { phase, expected, subtypes := recordedSubs })
-    -- 4. Regional / other refusal
-    let phase := if why.startsWith "spine regions" then "regional" else "refused"
-    return (some entry, { phase, expected, subtypes := recordedSubs })
-
-/-- Collect certified passing subtype coercions (`.sub`, `.merge`) from a node's
-`ProgramCertificates.Evidence` tree so even cache-hit coercions appear on the node. -/
-@[nospecialize] partial def collectEvidenceSubtypes {ι : Type} (G : NormalGraph ι) :
-    ProgramCertificates.Evidence ι → List InspectSubtypeCheck
-  | .node j (.sub _) [p] =>
-    let src := tyText G 2 (ProgramCertificates.claim p).type
-    let tgt := tyText G 2 j.type
-    let rest := collectEvidenceSubtypes G p
-    if src == tgt then rest
-    else { source := src, target := tgt, ok := true } :: rest
-  | .node _ (.merge subs) ps =>
-    let here := subs.filterMap fun (A, B, _) =>
-      let s := tyText G 2 A
-      let t := tyText G 2 B
-      if s == t then none else some { source := s, target := t, ok := true : InspectSubtypeCheck }
-    here ++ ps.flatMap (collectEvidenceSubtypes G)
-  | .node _ _ ps => ps.flatMap (collectEvidenceSubtypes G)
+          return (some entry, stopReason, { phase := "postcondition", expected, subtypes := recordedSubs, premises := prems })
+    match env.goal with
+    | .plain R =>
+      return (some entry, stopReason, { phase := "return", expected := some (DebugText.tyText G 2 R), subtypes := recordedSubs })
+    | .guards T _ | .asserts T _ =>
+      let answered := match env.goal with | .guards .. => true | _ => false
+      let answerOk := if answered then BranchRefinement.onlyBoolean G c.type else PromiseCalls.onlyUndef G c.type
+      let prems : List InspectPremiseCheck := [
+        { kind := "promise", text := if answered then "return type is boolean" else "return type is undefined", ok := answerOk }
+      ]
+      return (some entry, stopReason, { phase := "promise", expected := some (DebugText.tyText G 2 T), subtypes := recordedSubs, premises := prems })
+  | .edge | .head | .assertion =>
+    let phase := match stop.phase with | .head => "head" | .assertion => "assertion" | _ => "edge"
+    if let some dThunk := detailOpt then
+      if let some (.edge ef) := dThunk.get then
+        let targetNames := match (Exit.ofNode node)[ef.exit]? with
+          | some ex =>
+            let pushedNames := if ex.isHandler || ex.pushed then es.fresh :: entry.names else entry.names
+            mapNames pushedNames ex.target.mapping
+          | none => entry.names
+        let estPrems := (atomsOf ef.established).map fun a =>
+          { kind := "edge-fact", text := renderSlotAtom targetNames a, ok := true : InspectPremiseCheck }
+        let lackPrems := (atomsOf ef.lacking).map fun a =>
+          { kind := "edge-fact", text := renderSlotAtom targetNames a, ok := false : InspectPremiseCheck }
+        return (some entry, stopReason, { phase, expected, subtypes := recordedSubs, premises := lackPrems ++ estPrems })
+    return (some entry, stopReason, { phase, expected, subtypes := recordedSubs })
+  | .regional =>
+    return (some entry, stopReason, { phase := "regional", expected, subtypes := recordedSubs })
+  | .other =>
+    return (some entry, stopReason, { phase := "refused", expected, subtypes := recordedSubs })
 
 /-- Structured walk trace captured for `inspect-unit` (`-dcalculus`, `-dfacts`, `-dsubtypes`). -/
 @[nospecialize] def walkInspect {ι : Type} [DecidableEq ι] (G : NormalGraph ι) (nodes : Array Node) (live : Array LiveSlots)
     (w : Walk ι) (isHead : Array Bool := #[])
-    (claimed : Array (PointClaim ι) := #[]) (goal : Option (Goal ι) := none)
     (nodeSubtypes : Std.HashMap Nat (Array InspectSubtypeCheck) := {})
     (stopNode : Option Nat := none) (stopReason : Option String := none)
     (stopEntry : Option State := none) (stopDetail : Option InspectStopDetail := none) : InspectWalk := Id.run do
   let renderImpl (im : PromiseCalls.Implication ι) : InspectImplication :=
-    { test := im.test, target := im.target, type := tyText G 2 im.type }
+    { test := im.test, target := im.target, type := DebugText.tyText G 2 im.type }
   let mut outNodes : Array InspectNode := Array.mkEmpty nodes.size
   for l in [0:nodes.size] do
     let nd := nodes[l]?
@@ -5883,11 +5715,10 @@ premise diagnostics from `stop.outcome` and `IndexWrites`. -/
     let handlerStr := nd.bind (fun n => n.handler.map DebugText.target)
     let liveList := (live[l]?).bind (·.slots) |>.map fun L => (L.toList.toArray.qsort (· < ·)).toList
     let visited := (lw.map (·.visited)).getD false
-    let resTy := (lw.bind (·.stepped)).bind (·.stepDeriv) |>.map fun ev => tyText G 2 (ProgramCertificates.claim ev).type
+    let resTy := (lw.bind (·.stepped)).bind (·.stepDeriv) |>.map fun ev => DebugText.tyText G 2 (ProgramCertificates.claim ev).type
     let impls := (lw.map fun x => x.implies.map renderImpl).getD []
     let bounded := (lw.map (·.bounded)).getD false
     let returned := (lw.map (·.returned)).getD false
-    let isRet := (nd.map fun n => match n.continuation with | .ret => true | _ => false).getD false
     let entryOpt : Option State := (lw.bind (·.entry)).orElse fun _ =>
       if stopNode == some l then stopEntry else none
     let entryNames := (entryOpt.map (·.names)).getD []
@@ -5913,41 +5744,24 @@ premise diagnostics from `stop.outcome` and `IndexWrites`. -/
         let slots := e.names.zipIdx.map fun (n, i) => (i, n)
         (slots, entryFs, [], [], entryFs)
       | _, _ => ([], [], [], [], [])
-    -- Merge certified Evidence coercions, actual `.ret` return checks, and runtime `subtypeUsing` checks for node `l`.
-    let mut nodeSubs : Array InspectSubtypeCheck := #[]
-    let mut seenSub : Std.HashSet (String × String × Bool) := {}
-    let pushSub := fun (arr : Array InspectSubtypeCheck) (seen : Std.HashSet (String × String × Bool))
-        (c : InspectSubtypeCheck) =>
-      let key := (c.source, c.target, c.ok)
-      if seen.contains key then (arr, seen) else (arr.push c, seen.insert key)
-    if let some ev := (lw.bind (·.stepped)).bind (·.stepDeriv) then
-      for c in collectEvidenceSubtypes G ev do
-        let (a', s') := pushSub nodeSubs seenSub c
-        nodeSubs := a'; seenSub := s'
-    if isRet && returned then
-      if let (some c, some (.plain R)) := (claimed[l]?, goal) then
-        if !same c.type R then
-          let sStr := tyText G 2 c.type
-          let tStr := tyText G 2 R
-          if sStr != tStr then
-            let (a', s') := pushSub nodeSubs seenSub { source := sStr, target := tStr, ok := true }
-            nodeSubs := a'; seenSub := s'
-    for c in nodeSubtypes.getD l #[] do
-      let (a', s') := pushSub nodeSubs seenSub c
-      nodeSubs := a'; seenSub := s'
+    let nodeSubs := dedupSubtypes (nodeSubtypes.getD l #[])
     outNodes := outNodes.push {
       id := l, term := termStr, ssaTerm := ssaTermStr, continuation := contStr, handler := handlerStr,
       liveSlots := liveList, visited, entryNames, resultName, slotsAfter, resultType := resTy,
       factsEntry := entryAll, factsAdded := added, factsDropped := dropped, factsAfter := afterAll,
-      implies := impls, subtypes := nodeSubs.toList, bounded, returned
+      implies := impls, subtypes := nodeSubs, bounded, returned
     }
   -- Pair each non-head edge `u → v` with its post-transfer `State` from `w.incoming[v].reverse`
-  -- to report facts gained/dropped across the edge (slot projection, branch narrowing, handler filtering).
+  -- and with its `Exit.ofNode` entry (for exact `isHandler`) to report facts gained/dropped across edges.
   let incomingRev : Array (Array State) := w.incoming.map fun ls => ls.reverse.toArray
   let mut cursor : Array Nat := Array.replicate nodes.size 0
+  let mut exitCursor : Array Nat := Array.replicate nodes.size 0
   let mut outEdges : Array InspectEdge := Array.mkEmpty w.edges.size
   for e in w.edges do
     let tgt := e.target.label
+    let exitIdx := exitCursor.getD e.source 0
+    exitCursor := exitCursor.set! e.source (exitIdx + 1)
+    let isHandlerEdge := ((nodes[e.source]?).bind fun nd => (Exit.ofNode nd)[exitIdx]?).map (·.isHandler) |>.getD false
     let targetIsHead := isHead.getD tgt false
     let mut edgeAdded : List InspectFact := []
     let mut edgeDropped : List InspectFact := []
@@ -5956,7 +5770,6 @@ premise diagnostics from `stop.outcome` and `IndexWrites`. -/
       cursor := cursor.set! tgt (idx + 1)
       if e.meets then
         if let some dstState := (incomingRev[tgt]?).bind (·[idx]?) then
-          let isHandlerEdge := ((nodes[e.source]?).bind (·.handler)).any fun h => h == e.target && e.pushed
           let srcStateOpt : Option State :=
             if isHandlerEdge then (w.labels[e.source]?).bind (·.entry)
             else (w.labels[e.source]?).bind (·.after)
@@ -5987,71 +5800,19 @@ premise diagnostics from `stop.outcome` and `IndexWrites`. -/
     stopDetail
   }
 
-/-- Runtime hook around `visitBody` that records every newly evaluated subtype
-query `(A, B) ↦ ok` into `inspectNodeSubtypes[l]` ONLY when `inspectEnabled` is
-true (`inspect-unit`); when false, immediately tail-calls `visitBody` with zero
-extra allocations or refcount bumps. -/
-private unsafe def visitBodyInspectImpl (G : NormalGraph ι) (images : InstanceImageCheck G)
-    (env : WalkEnv ι G images) (σ : WalkState ι G) (l : Nat) :
-    Except (WalkStop ι G) (WalkState ι G) :=
-  unsafeBaseIO do
-    if !(← inspectEnabled.get) then
-      return visitBody G images env σ l
-    let preKeys : Std.HashSet (Ty ι × Ty ι) :=
-      σ.answers.subtypes.fold (fun acc k _ => acc.insert k) {}
-    let res := visitBody G images env σ l
-    let collectMap := fun (m : Std.HashMap (Ty ι × Ty ι) (CheckResult ι (SubtypeChoices ι)))
-        (skip : Std.HashSet (Ty ι × Ty ι)) =>
-      -- Omit internal `diffLabels` sub-queries `(A', B)` when the parent query `(A, B)` is already in `m`.
-      let subQueries : Std.HashSet (Ty ι × Ty ι) := m.fold (fun acc (A, B) _ =>
-        if skip.contains (A, B) then acc
-        else
-          let A' := PositiveCertificates.diffLabels B A
-          if !A'.isEmpty && A'.length < A.length then acc.insert (A', B) else acc) {}
-      m.fold (fun (acc : Array InspectSubtypeCheck) (A, B) r =>
-        if skip.contains (A, B) || subQueries.contains (A, B) then acc
-        else
-          let ok := r.value.isSome
-          let src := tyText G 2 A
-          let tgt := tyText G 2 B
-          if ok && src == tgt then acc
-          else
-            let wit := if ok then none else (subtypeWitness G images A B {}).1
-            acc.push { source := src, target := tgt, ok, witness := wit }) #[]
-    let added ← withoutUnitWork fun _ =>
-      let first := collectMap (match res with | .ok σ' => σ'.answers.subtypes | .error stop => stop.answers.subtypes) preKeys
-      match res with
-      | .error _ =>
-        if first.any (!·.ok) then first
-        else
-          let σFresh := { σ with answers := { σ.answers with subtypes := {} } }
-          let rerunMap := match visitBody G images env σFresh l with
-            | .ok σ' => σ'.answers.subtypes
-            | .error stop => stop.answers.subtypes
-          collectMap rerunMap {}
-      | .ok _ => first
-    recordInspectNodeSubtypes l added
-    pure res
-
-/-- Logical identity for `visitBody`; captures per-node subtype checks during `inspect-unit`. -/
-@[implemented_by visitBodyInspectImpl] def visitBodyInspect (G : NormalGraph ι) (images : InstanceImageCheck G)
-    (env : WalkEnv ι G images) (σ : WalkState ι G) (l : Nat) :
-    Except (WalkStop ι G) (WalkState ι G) :=
-  visitBody G images env σ l
-
 /-- `visit`, holding of the walk's state it started from its read-summary
 table alone. -/
 def visitFast (G : NormalGraph ι) (images : InstanceImageCheck G) (env : WalkEnv ι G images) (σ : WalkState ι G)
     (l : Nat) : Except (WalkStop ι G) (WalkState ι G) :=
   let pre := σ.answers.summaries
-  match visitBodyInspect G images env σ l with
+  match withInspectNode l fun _ => visitBody G images env σ l with
   | .ok σ' => .ok { σ' with answers := keepSummariesOf pre σ'.answers }
   | .error stop =>
     recordWalkInspect
       (fun nodeSubtypes =>
-        let (stopEntry, stopDetail) := diagnoseStop G env σ.walk σ.fresh l stop nodeSubtypes
-        walkInspect G env.nodes env.live σ.walk env.isHead env.claimed (some env.goal) nodeSubtypes
-          (some l) (some (toString stop.outcome.outcome)) stopEntry (some stopDetail))
+        let (stopEntry, stopReason, stopDetail) := diagnoseStop G env σ l stop nodeSubtypes
+        walkInspect G env.nodes env.live σ.walk env.isHead nodeSubtypes
+          (some l) (some stopReason) stopEntry (some stopDetail))
       (.error { stop with answers := keepSummariesOf pre stop.answers })
 
 @[csimp] theorem visit_eq_fast : @visit = @visitFast := by
@@ -6123,7 +5884,7 @@ def runWalk (G : NormalGraph ι) (images : InstanceImageCheck G) (pool : List (T
   let _ := clock σ.lastKind σ.lastStamp σ.walk.visited
   let reachable := (env.reached.toList.filter id).length
   return dumpWalk (fun _ => walkText env.nodes env.live σ.walk) (σ, reachable)
-    (fun nodeSubtypes => walkInspect G env.nodes env.live σ.walk env.isHead env.claimed (some env.goal) nodeSubtypes)
+    (fun nodeSubtypes => walkInspect G env.nodes env.live σ.walk env.isHead nodeSubtypes)
 
 /-- Check the start node of a local-confinement table: owned/holder sets are
 empty, and `publicSlots` is empty when `modHolders = none` or consists only of

@@ -306,5 +306,100 @@ def sep (f : HeapSeparation.Fact) : String :=
   let ps := f.partners.map fun (p, ks) => s!"v{p}{fieldsStr (some ks)}"
   s!"apart(v{f.slot}{fieldsStr f.fields}, {String.intercalate ", " ps})"
 
+/-- Exhaustive human-readable rendering of a normalized `Ty ι` against `G`. -/
+@[nospecialize] partial def tyText {ι : Type} (G : PositiveGraphs.NormalGraph ι) (depth : Nat)
+    (A : ProgramTyping.Ty ι) : String :=
+  if A.isEmpty then "never"
+  else if depth == 0 then "…"
+  else
+    let go := tyText G (depth - 1)
+    let renderField := fun (k : PropKey) (v : ProgramTyping.Ty ι) => s!"{key k}: {go v}"
+    let renderObj := fun (first : List (PropKey × StorageRole × ProgramTyping.Ty ι))
+        (views : List (PropKey × ProgramTyping.Ty ι))
+        (opt : List (OptionalField (ProgramTyping.Ty ι))) (extra : String) =>
+      let fs := (first.take 4).map fun (k, _, v) => renderField k v
+      let vs := (views.take 4).map fun (k, t) => s!"readonly {renderField k t}"
+      let os := (opt.take 3).map fun o => s!"{key o.key}?: {go o.type}"
+      let parts := fs ++ vs ++ os ++ (if extra.isEmpty then [] else [extra])
+      let more := if first.length > 4 || views.length > 4 || opt.length > 3 then ", …" else ""
+      if parts.isEmpty then "{}" else "{ " ++ String.intercalate "; " parts ++ more ++ " }"
+    let renderList := fun (first : PositiveNormalization.Tuple (ProgramTyping.Ty ι)) =>
+      let prefixT := if first.readonly then "readonly " else ""
+      match first.required.isEmpty && first.optional.isEmpty, first.rest with
+      | true, some r => s!"{prefixT}{go r}[]"
+      | _, _ =>
+          let elems := (first.required.take 4 |>.map go) ++
+            (first.optional.take 2 |>.map fun o => s!"{go o}?") ++
+            (match first.rest with | some r => [s!"...{go r}[]"] | none => [])
+          s!"{prefixT}[" ++ String.intercalate ", " elems ++ (if first.required.length > 4 then ", …" else "") ++ "]"
+    let renderClause : PositiveNormalization.Clause (ProgramTyping.Ty ι) → String
+      | .nul => "null"
+      | .undef => "undefined"
+      | .bool => "boolean"
+      | .boolLit b => if b then "true" else "false"
+      | .num => "number"
+      | .numLit bits => numBits bits
+      | .numIn bits => String.intercalate " | " (bits.take 6 |>.map numBits) ++ (if bits.length > 6 then " | …" else "")
+      | .int => "SafeInt"
+      | .str => "string"
+      | .strLit s => s.quote
+      | .strIn ss => String.intercalate " | " (ss.take 6 |>.map String.quote) ++ (if ss.length > 6 then " | …" else "")
+      | .bigint => "bigint"
+      | .bigintLit v => s!"{v}n"
+      | .symbol => "symbol"
+      | .symbolLit id => s!"unique symbol({id})"
+      | .top => "unknown"
+      | .source => "value"
+      | .refs first _ views opt methods _ _ =>
+          let arraySpine? : Option (ProgramTyping.Ty ι) :=
+            if !opt.isEmpty || !methods.isEmpty then none
+            else match first, views with
+              | [(k1, .arraySpine, s)], [(k2, _)] =>
+                  if k1 == CallArguments.arraySpineField && k2 == CallArguments.protoField then some s else none
+              | [(k1, .arraySpine, s), (k2, .field, _)], [] =>
+                  if k1 == CallArguments.arraySpineField && k2 == CallArguments.protoField then some s else none
+              | [], [(k1, s), (k2, _)] =>
+                  if k1 == CallArguments.arraySpineField && k2 == CallArguments.protoField then some s else none
+              | _, _ => none
+          match arraySpine? with
+          | some s =>
+              match s.flatMap (fun a => G a) with
+              | [.list l _] => renderList l
+              | _ => s!"Array<{go s}>"
+          | none => renderObj first views opt ""
+      | .dict first _ views idxs opt _ _ _ _ =>
+          let ix := if idxs.isEmpty then "" else "[index]"
+          renderObj first views opt ix
+      | .arrs arrows variadic =>
+          match arrows.head?, variadic.head? with
+          | some a, _ =>
+              let ps := String.intercalate ", " (a.arguments.take 4 |>.map go) ++ (if a.arguments.length > 4 then ", …" else "")
+              s!"({ps}) => {go a.result}"
+          | none, some v =>
+              let ps := String.intercalate ", " ((v.arguments.1.take 3 |>.map go) ++ [s!"...{go v.arguments.2}[]"])
+              s!"({ps}) => {go v.result}"
+          | none, none => "Function"
+      | .callable first _ arrows variadic _ =>
+          let sig := match arrows.head?, variadic.head? with
+            | some a, _ => s!"({String.intercalate ", " (a.arguments.take 3 |>.map go)}) => {go a.result}"
+            | none, some v => s!"(...{go v.arguments.2}[]) => {go v.result}"
+            | none, none => "callable"
+          if first.isEmpty then sig else s!"{sig} & {renderObj first [] [] ""}"
+      | .ctors sigs _ _ _ _ =>
+          match sigs.head? with
+          | some s => s!"new ({String.intercalate ", " (s.arguments.take 3 |>.map go)}) => {go s.result}"
+          | none => "constructor"
+      | .list first _ => renderList first
+      | .pack first _ =>
+          match first.rest with
+          | some r => s!"...{go r}[]"
+          | none => "...[" ++ String.intercalate ", " (first.required.take 4 |>.map go) ++ "]"
+      | .view fmt _ => (oneLine fmt).replace "Verification.ViewFormat." ""
+    let allClauses := A.flatMap (fun a => G a)
+    let protoTags := A.filterMap (fun a => (G.protos a).map Prod.fst)
+    let pieces := (protoTags ++ (allClauses.take 8).map renderClause).eraseDups
+    let body := String.intercalate " | " pieces
+    if allClauses.length > 8 then body ++ s!" | … ({allClauses.length} arms)" else body
+
 end Verification.DebugText
 

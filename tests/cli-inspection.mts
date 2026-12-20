@@ -388,8 +388,28 @@ function main(): void {
     const strSubs = runCliProc([strIdxFile, "--project", badProj, "--fn", "greet", "-dcalculus", "-dsubtypes"], 1, env);
     assert.match(strSubs.stdout, /── calculus & subtypes ──/);
     assert.match(strSubs.stdout, /subtype: undefined <: value ✓/);
-    assert.match(strSubs.stdout, /subtype: string \| undefined <: string ✗ \(undefined\)/);
+    const calcSubSection = strSubs.stdout.split("── calculus & subtypes ──")[1] ?? "";
+    const failingMatches = calcSubSection.match(/subtype: string \| undefined <: string ✗ \(undefined\)/g) ?? [];
+    assert.strictEqual(failingMatches.length, 1, `expected stopped-node failing subtype once in calculus section, got ${failingMatches.length}`);
     assert.doesNotMatch(strSubs.stdout, /subtype: number <: string ✓/);
+
+    // 16. Closure refusal under `--explain` rewrites `vK` to SSA register names via `member.codes`.
+    const closureFile = join(badProj, "closure-refusal.ts");
+    writeFileSync(
+      closureFile,
+      [
+        "export function makeWriter(xs: number[]): (i: number) => void {",
+        "  return (i: number): void => {",
+        "    xs[i] = 1;",
+        "  };",
+        "}",
+        "",
+      ].join("\n"),
+    );
+    const closureExplain = runCliProc([closureFile, "--project", badProj, "--explain"], 1, env);
+    assert.match(closureExplain.stdout, /premise \[bounds\]: int\(%i\) ✗/);
+    assert.match(closureExplain.stdout, /premise \[bounds\]: %i ≤ len\(%xs\) ✗/);
+    assert.doesNotMatch(closureExplain.stdout, /premise \[bounds\]: .*\bv\d+\b/);
 
     process.stdout.write("cli-inspection: --lang, --help, --explain, --fn, -dlowering/-dcalculus/-dfacts/-dsubtypes/-deffects/-dwork/-dcontracts/-dall, --raw-slots, --json, refused-unit STOPPED trace, and edge fact projection all passed\n");
   } finally {
