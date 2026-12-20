@@ -1050,7 +1050,7 @@ Mappings discard only the temporaries introduced by this expression. -/
     emitPlanned e.span p (.bind next) Γ A (scope := scope)
   | .bindWithReceiver .. | .withValue .. | .ctor .. =>
     let t ← LoweringExpression.closureExpr recursive fc scope Γ e
-    emitAt e.span t.term (.bind next) Γ A (scope := scope)
+    emitPlanned e.span t (.bind next) Γ A (scope := scope)
   | .construct _ callee args spreads _ => do
     let original := (← originalExpression).getD e
     if let .construct _ originalCallee _ _ written := original then

@@ -695,8 +695,8 @@ private def BindingEnvironment.installCore (env : BindingEnvironment) (fr : Fron
   let renameDraft := fun (f : Nat → Nat) (d : Draft) =>
     let rn := treeRename f
     { d with
-      body := d.body.map (·.map rn (·.map rn)), kind := match d.kind with | .method owner k => .method (f owner) k | k => k,
-      defaults := d.defaults.map fun (i,A) => (i,A.map rn) }
+      body := d.body.map (·.map rn (fun U => normUnion (U.map rn))), kind := match d.kind with | .method owner k => .method (f owner) k | k => k,
+      defaults := d.defaults.map fun (i,A) => (i, normUnion (A.map rn)) }
   let mut combined := T.heads
   for (d, i) in env.heads.zipIdx do
     if numbers[i]! ≥ T.heads.size then combined := combined.push (renameDraft (numbers[·]!) d)
