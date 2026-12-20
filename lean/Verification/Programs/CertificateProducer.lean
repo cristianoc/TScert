@@ -1,6 +1,7 @@
 module
 
 public import Verification.Programs.ControlFlow
+public import Verification.Programs.DebugText
 public import Verification.Programs.WorkTable
 public import Std.Data.HashMap
 
@@ -790,6 +791,55 @@ where
     let s := { s with subtypes := s.subtypes.insert (A, B) r }
     (r, if h : r.accepted = true then s.prove A B (subtypeSearchCore_sound h) else s)
 
+/-- Failing union arms explaining why `A <: B` failed, computed only on failing
+subtype checks during `inspect-unit`. -/
+@[nospecialize] private def failingUnionArms [DecidableEq ι] [Hashable ι] [Instantiates ι]
+    (G : NormalGraph ι) (images : InstanceImageCheck G) (A B : Ty ι) : Option String := Id.run do
+  let diff := PositiveCertificates.diffLabels B A
+  let arms := if diff.isEmpty then A else diff
+  let mut failing : List ι := []
+  for a in arms do
+    let r := subtypeSearchCore G images [a] B
+    if r.value.isNone then failing := failing ++ [a]
+  if failing.isEmpty then return some (DebugText.tyText G 2 A)
+  let shown := (failing.take 4).map fun x => DebugText.tyText G 2 [x]
+  let suffix := if failing.length > 4 then s!", … (+{failing.length - 4})" else ""
+  return some (String.intercalate ", " shown ++ suffix)
+
+/-- Runtime hook recording a top-level `subtypeUsing` query into
+`SinglePass.inspectNodeSubtypes[l]` ONLY when `SinglePass.inspectActiveNode` is
+`some l` (`inspect-unit`). On the normal verification path it performs a single
+`IO.Ref.get` returning `none` with zero allocations. -/
+@[nospecialize] private unsafe def observeSubtypeQueryImpl [DecidableEq ι] [Hashable ι] [Instantiates ι]
+    (G : NormalGraph ι) (images : InstanceImageCheck G) (A B : Ty ι)
+    (res : CheckResult ι (PositiveCertificates.SubtypeChoices ι) × Answered G) :
+    CheckResult ι (PositiveCertificates.SubtypeChoices ι) × Answered G :=
+  unsafeBaseIO do
+    match ← SinglePass.inspectActiveNode.get with
+    | none => pure res
+    | some l =>
+      SinglePass.inspectActiveNode.set none
+      let entry ← SinglePass.withoutUnitWork fun _ =>
+        let ok := res.1.value.isSome
+        let src := DebugText.tyText G 2 A
+        let tgt := DebugText.tyText G 2 B
+        if ok && src == tgt then none
+        else
+          let wit := if ok then none else failingUnionArms G images A B
+          some ({ source := src, target := tgt, ok, witness := wit } : SinglePass.InspectSubtypeCheck)
+      SinglePass.inspectActiveNode.set (some l)
+      if let some c := entry then
+        SinglePass.recordInspectNodeSubtype l c
+      pure res
+
+/-- Logical identity for `res`; records top-level subtype checks during `inspect-unit`. -/
+@[implemented_by observeSubtypeQueryImpl]
+def observeSubtypeQuery [DecidableEq ι] [Hashable ι] [Instantiates ι]
+    (_G : NormalGraph ι) (_images : InstanceImageCheck _G) (_A _B : Ty ι)
+    (res : CheckResult ι (PositiveCertificates.SubtypeChoices ι) × Answered _G) :
+    CheckResult ι (PositiveCertificates.SubtypeChoices ι) × Answered _G :=
+  res
+
 /-- Subtype search as the producer asks it: an answered request is answered
 again from its first answer, `subtypeSearch`'s for the same graph, image
 check, source and target, an acceptance where its inclusion is among the
@@ -797,6 +847,7 @@ proved ones (`proved`). Untrusted: the consumer checks every result. -/
 @[nospecialize] def subtypeUsing [DecidableEq ι] [Hashable ι] [Instantiates ι]
     (G : NormalGraph ι) (images : InstanceImageCheck G) (A B : Ty ι) :
     SearchM G (PositiveCertificates.SubtypeChoices ι) := fun s =>
+  observeSubtypeQuery G images A B <|
   match s.subtypes.get? (A, B) with
   -- A cached acceptance stands where its inclusion is proved
   -- (`proved_sound`), as its one writer below records it.

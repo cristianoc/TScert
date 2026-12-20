@@ -1041,12 +1041,17 @@ function formatStopDetailLines(
 
 function appendExplainStopDetail(ins: UnitInspectionData, showPassingSubtypes: boolean, out: string[]): void {
   for (const member of ins.members) {
-    const walk = matchWalkForMember(member, ins.walks);
-    if (walk === null || walk.stopDetail === null) continue;
-    const ordered = orderNodesFromEntry(member.start, member.nodes);
-    const { fmtVal } = buildSsaNames(ordered, walk);
-    formatStopDetailLines(walk.stopDetail, (s) => rewriteValNames(s, fmtVal), "      ", showPassingSubtypes, out);
-    return;
+    const graphs: readonly { start: number; nodes: readonly StaticNodeData[]; walk: InspectWalkData | null }[] = [
+      { start: member.start, nodes: member.nodes, walk: matchWalkForMember(member, ins.walks) },
+      ...member.codes.map((code) => ({ start: code.start, nodes: code.nodes, walk: matchWalkForCode(code, ins.walks) })),
+    ];
+    for (const { start, nodes, walk } of graphs) {
+      if (walk === null || walk.stopDetail === null) continue;
+      const ordered = orderNodesFromEntry(start, nodes);
+      const { fmtVal } = buildSsaNames(ordered, walk);
+      formatStopDetailLines(walk.stopDetail, (s) => rewriteValNames(s, fmtVal), "      ", showPassingSubtypes, out);
+      return;
+    }
   }
   for (const walk of ins.walks) {
     if (walk.stopDetail !== null) {
@@ -1442,15 +1447,20 @@ function cleanSummaryReason(line: string, ins: UnitInspectionData | undefined): 
   if (m === null || m[1] === undefined || m[2] === undefined || ins === undefined) return line;
   const nodeId = Number(m[2]);
   for (const member of ins.members) {
-    const walk = matchWalkForMember(member, ins.walks);
-    if (walk === null || walk.stopNode !== nodeId) continue;
-    const sn = member.nodes.find((n) => n.id === nodeId);
-    const wn = walk.nodes[nodeId];
-    if (sn === undefined || wn === undefined) continue;
-    const ordered = orderNodesFromEntry(member.start, member.nodes);
-    const { fmtVal } = buildSsaNames(ordered, walk);
-    const term = stoppedNodeTerm(sn, wn, ordered, walk, fmtVal) ?? sn.term;
-    return `${m[1]}${term}`;
+    const graphs: readonly { start: number; nodes: readonly StaticNodeData[]; walk: InspectWalkData | null }[] = [
+      { start: member.start, nodes: member.nodes, walk: matchWalkForMember(member, ins.walks) },
+      ...member.codes.map((code) => ({ start: code.start, nodes: code.nodes, walk: matchWalkForCode(code, ins.walks) })),
+    ];
+    for (const { start, nodes, walk } of graphs) {
+      if (walk === null || walk.stopNode !== nodeId) continue;
+      const sn = nodes.find((n) => n.id === nodeId);
+      const wn = walk.nodes[nodeId];
+      if (sn === undefined || wn === undefined) continue;
+      const ordered = orderNodesFromEntry(start, nodes);
+      const { fmtVal } = buildSsaNames(ordered, walk);
+      const term = stoppedNodeTerm(sn, wn, ordered, walk, fmtVal) ?? sn.term;
+      return `${m[1]}${term}`;
+    }
   }
   return line;
 }
@@ -1655,10 +1665,8 @@ function formatGraphNodesSsa(
     const resTy = wn?.resultType !== null && wn?.resultType !== undefined ? ` : ${wn.resultType}` : "";
 
     let instText: string;
-    let stopTermDisplay = sn.term;
     if (wn !== null && wn.visited && wn.ssaTerm !== null) {
       const expr = rewriteValNames(wn.ssaTerm, fmtVal);
-      stopTermDisplay = expr;
       const res = wn.resultName !== null ? fmtVal(wn.resultName) : null;
       const handlerStr = fmtHandler(sn);
       if (sn.contKind === "ret") {
@@ -1697,7 +1705,6 @@ function formatGraphNodesSsa(
     } else if (wn !== null && isStopped) {
       const expr = stoppedNodeTerm(sn, wn, ordered, walk, fmtVal);
       if (expr !== null) {
-        stopTermDisplay = expr;
         const rawHandler = sn.handler !== null ? `  throws → n${sn.handlerTarget?.label ?? sn.handler}` : "";
         if (sn.contKind === "ret" && !expr.startsWith("throw ")) {
           instText = `return ${expr}${resTy}${rawHandler}${role}${loc}`;
@@ -1732,76 +1739,99 @@ function formatGraphNodesSsa(
       }
     }
 
-    if (showFacts && wn !== null) {
-      if (!wn.visited && !isStopped) {
-        out.push("        (not visited)");
-      } else {
-        if (wn.implies.length > 0) {
-          for (const im of wn.implies) {
-            out.push(`        ⇒ if ${fmtVal(im.test)} is true: ${fmtVal(im.target)} : ${im.type}`);
-          }
+    formatNodeTraceTail(
+      sn,
+      wn,
+      walk,
+      isStopped,
+      edgesBySource.get(sn.id) ?? [],
+      showFacts,
+      showSubtypes,
+      fmtVal,
+      (s) => rewriteValNames(s, fmtVal),
+      (e) => `n${e.targetLabel}`,
+      null,
+      out,
+    );
+  }
+}
+
+/** Shared facts, edge-diff, subtypes, and stop-detail tail for both SSA and raw-slot node printers. */
+function formatNodeTraceTail(
+  sn: StaticNodeData,
+  wn: InspectWalkNodeData | null,
+  walk: InspectWalkData | null,
+  isStopped: boolean,
+  outEdges: readonly InspectEdgeData[],
+  showFacts: boolean,
+  showSubtypes: boolean,
+  fmtVal: (v: number) => string,
+  rewrite: (s: string) => string,
+  fmtEdgeTarget: (e: InspectEdgeData) => string,
+  beforeImplies: (() => void) | null,
+  out: string[],
+): void {
+  if (showFacts && wn !== null) {
+    if (!wn.visited && !isStopped) {
+      out.push("        (not visited)");
+    } else {
+      if (beforeImplies !== null) beforeImplies();
+      for (const im of wn.implies) {
+        out.push(`        ⇒ if ${fmtVal(im.test)} is true: ${fmtVal(im.target)} : ${im.type}`);
+      }
+      if (isStopped && !wn.visited) {
+        out.push(`        facts on entry:  ${wn.factsEntry.length} active`);
+        for (const f of wn.factsEntry) {
+          const tag = f.kind === "index" ? "" : `[${f.kind}] `;
+          out.push(`          ${tag}${rewrite(f.text)}`);
         }
-        if (isStopped && !wn.visited) {
-          if (wn.factsEntry.length > 0) {
-            out.push(`        facts on entry:  ${wn.factsEntry.length} active`);
-            for (const f of wn.factsEntry) {
+      } else if (wn.factsAdded.length > 0 || wn.factsDropped.length > 0) {
+        out.push(`        facts:  ${wn.factsAfter.length} active (+${wn.factsAdded.length} -${wn.factsDropped.length})`);
+        for (const f of wn.factsAdded) {
+          const tag = f.kind === "index" ? "" : `[${f.kind}] `;
+          out.push(`          + ${tag}${rewrite(f.text)}`);
+        }
+        for (const f of wn.factsDropped) {
+          const tag = f.kind === "index" ? "" : `[${f.kind}] `;
+          out.push(`          - ${tag}${rewrite(f.text)}`);
+        }
+      }
+      for (const e of outEdges) {
+        const edgeTarget = fmtEdgeTarget(e);
+        if (!e.meets) {
+          out.push(`        edge → ${edgeTarget}  [pruned / unreachable]`);
+        } else {
+          const hasDiff = e.factsAdded.length > 0 || e.factsDropped.length > 0;
+          const diffPart = hasDiff ? `  (+${e.factsAdded.length} -${e.factsDropped.length})` : "";
+          const carryPart = e.carried.length > 0
+            ? `  carries: ${e.carried.map((im) => `if ${fmtVal(im.test)}: ${fmtVal(im.target)} : ${im.type}`).join("; ")}`
+            : "";
+          if (hasDiff || e.carried.length > 0) {
+            out.push(`        edge → ${edgeTarget}${diffPart}${carryPart}`);
+            for (const f of e.factsAdded) {
               const tag = f.kind === "index" ? "" : `[${f.kind}] `;
-              out.push(`          ${tag}${rewriteValNames(f.text, fmtVal)}`);
+              out.push(`          + ${tag}${rewrite(f.text)}`);
             }
-          } else {
-            out.push("        facts on entry:  0 active");
-          }
-        } else if (wn.factsAdded.length > 0 || wn.factsDropped.length > 0) {
-          out.push(`        facts:  ${wn.factsAfter.length} active (+${wn.factsAdded.length} -${wn.factsDropped.length})`);
-          for (const f of wn.factsAdded) {
-            const tag = f.kind === "index" ? "" : `[${f.kind}] `;
-            out.push(`          + ${tag}${rewriteValNames(f.text, fmtVal)}`);
-          }
-          for (const f of wn.factsDropped) {
-            const tag = f.kind === "index" ? "" : `[${f.kind}] `;
-            out.push(`          - ${tag}${rewriteValNames(f.text, fmtVal)}`);
-          }
-        }
-        const outEdges = edgesBySource.get(sn.id) ?? [];
-        for (const e of outEdges) {
-          const edgeTarget = `n${e.targetLabel}`;
-          if (!e.meets) {
-            out.push(`        edge → ${edgeTarget}  [pruned / unreachable]`);
-          } else {
-            const hasDiff = e.factsAdded.length > 0 || e.factsDropped.length > 0;
-            const diffPart = hasDiff ? `  (+${e.factsAdded.length} -${e.factsDropped.length})` : "";
-            const carryPart = e.carried.length > 0
-              ? `  carries: ${e.carried.map((im) => `if ${fmtVal(im.test)}: ${fmtVal(im.target)} : ${im.type}`).join("; ")}`
-              : "";
-            if (hasDiff || e.carried.length > 0) {
-              out.push(`        edge → ${edgeTarget}${diffPart}${carryPart}`);
-              for (const f of e.factsAdded) {
-                const tag = f.kind === "index" ? "" : `[${f.kind}] `;
-                out.push(`          + ${tag}${rewriteValNames(f.text, fmtVal)}`);
-              }
-              for (const f of e.factsDropped) {
-                const tag = f.kind === "index" ? "" : `[${f.kind}] `;
-                out.push(`          - ${tag}${rewriteValNames(f.text, fmtVal)}`);
-              }
+            for (const f of e.factsDropped) {
+              const tag = f.kind === "index" ? "" : `[${f.kind}] `;
+              out.push(`          - ${tag}${rewrite(f.text)}`);
             }
           }
         }
       }
     }
+  }
 
-    if (showSubtypes && wn !== null && (wn.visited || isStopped) && wn.subtypes.length > 0) {
-      formatNodeSubtypesLines(wn.subtypes, (s) => rewriteValNames(s, fmtVal), "        ", out);
-    }
+  const stopRendersSubtypes =
+    isStopped && walk !== null && walk.stopDetail !== null && walk.stopDetail.subtypes.length > 0;
+  if (showSubtypes && !stopRendersSubtypes && wn !== null && (wn.visited || isStopped) && wn.subtypes.length > 0) {
+    formatNodeSubtypesLines(wn.subtypes, rewrite, "        ", out);
+  }
 
-    if (isStopped && walk.stopReason !== null) {
-      const cleanReason = walk.stopReason.replace(
-        /^(refused: expression at node \d+: )Verification\.Tm\.[\s\S]+$/,
-        `$1${stopTermDisplay}`,
-      );
-      out.push(`        ✗ STOPPED AT n${sn.id}: ${cleanReason}`);
-      if (walk.stopDetail !== null) {
-        formatStopDetailLines(walk.stopDetail, (s) => rewriteValNames(s, fmtVal), "          ", showSubtypes, out);
-      }
+  if (isStopped && walk?.stopReason !== null && walk?.stopReason !== undefined) {
+    out.push(`        ✗ STOPPED AT n${sn.id}: ${rewrite(walk.stopReason)}`);
+    if (walk.stopDetail !== null) {
+      formatStopDetailLines(walk.stopDetail, rewrite, "          ", showSubtypes, out);
     }
   }
 }
@@ -1863,82 +1893,27 @@ function formatGraphNodesRaw(
       }
     }
 
-    if (showFacts && wn !== null) {
-      if (!wn.visited && !isStopped) {
-        out.push("        (not visited)");
-      } else {
-        if (wn.slotsAfter.length > 0) {
-          const binds = wn.slotsAfter
-            .map(([s, nm]) => `${labelSlotAfter(s, sn.slotNames, wn.visited, pushes)}=v${nm}`)
-            .join(" ");
-          out.push(`        names:  ${binds}`);
-        }
-        if (wn.implies.length > 0) {
-          for (const im of wn.implies) {
-            out.push(`        ⇒ if v${im.test} is true: v${im.target} : ${im.type}`);
+    formatNodeTraceTail(
+      sn,
+      wn,
+      walk,
+      isStopped,
+      edgesBySource.get(sn.id) ?? [],
+      showFacts,
+      showSubtypes,
+      (v) => `v${v}`,
+      (s) => s,
+      (e) => e.target,
+      wn !== null && wn.slotsAfter.length > 0
+        ? () => {
+            const binds = wn.slotsAfter
+              .map(([s, nm]) => `${labelSlotAfter(s, sn.slotNames, wn.visited, pushes)}=v${nm}`)
+              .join(" ");
+            out.push(`        names:  ${binds}`);
           }
-        }
-        if (isStopped && !wn.visited) {
-          if (wn.factsEntry.length > 0) {
-            out.push(`        facts on entry:  ${wn.factsEntry.length} active`);
-            for (const f of wn.factsEntry) {
-              const tag = f.kind === "index" ? "" : `[${f.kind}] `;
-              out.push(`          ${tag}${f.text}`);
-            }
-          } else {
-            out.push("        facts on entry:  0 active");
-          }
-        } else if (wn.factsAdded.length > 0 || wn.factsDropped.length > 0) {
-          out.push(`        facts:  ${wn.factsAfter.length} active (+${wn.factsAdded.length} -${wn.factsDropped.length})`);
-          for (const f of wn.factsAdded) {
-            const tag = f.kind === "index" ? "" : `[${f.kind}] `;
-            out.push(`          + ${tag}${f.text}`);
-          }
-          for (const f of wn.factsDropped) {
-            const tag = f.kind === "index" ? "" : `[${f.kind}] `;
-            out.push(`          - ${tag}${f.text}`);
-          }
-        }
-        const outEdges = edgesBySource.get(sn.id) ?? [];
-        for (const e of outEdges) {
-          if (!e.meets) {
-            out.push(`        edge → ${e.target}  [pruned / unreachable]`);
-          } else {
-            const hasDiff = e.factsAdded.length > 0 || e.factsDropped.length > 0;
-            const diffPart = hasDiff ? `  (+${e.factsAdded.length} -${e.factsDropped.length})` : "";
-            const carryPart = e.carried.length > 0
-              ? `  carries: ${e.carried.map((im) => `if v${im.test}: v${im.target} : ${im.type}`).join("; ")}`
-              : "";
-            if (hasDiff || e.carried.length > 0) {
-              out.push(`        edge → ${e.target}${diffPart}${carryPart}`);
-              for (const f of e.factsAdded) {
-                const tag = f.kind === "index" ? "" : `[${f.kind}] `;
-                out.push(`          + ${tag}${f.text}`);
-              }
-              for (const f of e.factsDropped) {
-                const tag = f.kind === "index" ? "" : `[${f.kind}] `;
-                out.push(`          - ${tag}${f.text}`);
-              }
-            }
-          }
-        }
-      }
-    }
-
-    if (showSubtypes && wn !== null && (wn.visited || isStopped) && wn.subtypes.length > 0) {
-      formatNodeSubtypesLines(wn.subtypes, (s) => s, "        ", out);
-    }
-
-    if (isStopped && walk?.stopReason !== null && walk?.stopReason !== undefined) {
-      const cleanReason = walk.stopReason.replace(
-        /^(refused: expression at node \d+: )Verification\.Tm\.[\s\S]+$/,
-        `$1${sn.term}`,
-      );
-      out.push(`        ✗ STOPPED AT n${sn.id}: ${cleanReason}`);
-      if (walk.stopDetail !== null) {
-        formatStopDetailLines(walk.stopDetail, (s) => s, "          ", showSubtypes, out);
-      }
-    }
+        : null,
+      out,
+    );
   }
 }
 
