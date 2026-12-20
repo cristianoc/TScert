@@ -151,7 +151,7 @@ def templateProblem (sig : Signature) (h : Header) : GraphRow Tree (List Tree) �
         operandsProblem sig h .operand s!"variadic signature {ri}" r.operands)
   | .param .. => some "a parameter row is no template: parameters come from applications"
   | .meet .. => some "a meet row is no template: intersections are meet labels"
-  | .proto cs =>
+  | .proto _ cs =>
     if !h.binders.isEmpty then some s!"a built-in prototype row binds no locals, {h.binders.length} declared"
     else if h.parameters != 0 then some s!"a built-in prototype row takes no parameters, {h.parameters} declared"
     else cs.zipIdx.findSome? fun (c, ci) => operandsProblem sig h .operand s!"proto clause {ci}" c.operands
@@ -166,7 +166,7 @@ def toTemplateRow (sig : Signature) (head : Fin sig.length) :
         (referenceOf? sig sig[head] b).map (·, T.filterMap (expressionOf? sig sig[head])))
       (rests.map (RestArrow.map (·.filterMap (expressionOf? sig sig[head])))) resolution construct
   | .param .. | .meet .. => .clauses []
-  | .proto cs => .proto (cs.map (Clause.map (·.filterMap (expressionOf? sig sig[head]))))
+  | .proto tag cs => .proto tag (cs.map (Clause.map (·.filterMap (expressionOf? sig sig[head]))))
 
 def eraseRow (row : RowTemplate sig head) : GraphRow Tree (List Tree) :=
   row.map (fun r => r.1.1) (·.map (·.1))

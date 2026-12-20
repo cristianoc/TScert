@@ -32,23 +32,24 @@ structure RowTable where
 def RowTable.graph (t : RowTable) : NormalGraph Nat :=
   NormalGraph.ofRowMap (fun n => t.rows.getD n (.clauses [])) t.builtins
 
-/-- Every built-in prototype row of a decoded `RowTable` is an opaque `.proto []` handle. -/
+/-- Every built-in prototype row of a decoded `RowTable` is an opaque `.proto tag []` handle. -/
 def RowTable.EmptyProto (t : RowTable) : Prop :=
-  ∀ i cs, t.rows.getD i (.clauses []) = .proto cs → cs = []
+  ∀ i tag cs, t.rows.getD i (.clauses []) = .proto tag cs → cs = []
 
 /-- A `RowTable` with empty prototype rows is unconditionally `ProtoSound` at every
-host prototype family `P`. -/
-theorem RowTable.protoSound_of_emptyProto {t : RowTable} (ht : t.EmptyProto) (P : ValueFamily) :
+host prototype environment `P`. -/
+theorem RowTable.protoSound_of_emptyProto {t : RowTable} (ht : t.EmptyProto) (P : ProtoEnv) :
     (t.graph.withProtoFam P).ProtoSound := by
   apply NormalGraph.protoSound_of_empty
-  intro i cs hpr
+  intro i tag cs hpr
   simp only [NormalGraph.withProtoFam, RowTable.graph, NormalGraph.ofRowMap] at hpr
   cases hr : t.rows.getD i (.clauses []) with
-  | proto cs' =>
+  | proto tag' cs' =>
     rw [hr] at hpr
-    injection hpr with hcs
+    injection hpr with hpair
+    injection hpair with _ hcs
     subst hcs
-    exact ht i cs' hr
+    exact ht i tag' cs' hr
   | clauses _ => rw [hr] at hpr; cases hpr
   | scheme _ _ _ _ _ _ => rw [hr] at hpr; cases hpr
   | param _ _ _ => rw [hr] at hpr; cases hpr
@@ -130,10 +131,10 @@ def canonNatList (S : List Nat) : List Nat :=
   (S.mergeSort (· ≤ ·)).eraseDups
 
 /-- Encode a store row into a `RowTable` row: built-in prototype rows become
-opaque `.proto []` handles (one row, independent of which prototype methods
+opaque `.proto tag []` handles (one row, independent of which prototype methods
 the unit demanded). -/
 @[nospecialize] def encodeTableRow {ι : Type} (at_ : ι → Nat) : GraphRow ι → GraphRow Nat
-  | .proto _ => .proto []
+  | .proto tag _ => .proto tag []
   | r => r.map at_ (fun S => canonNatList (S.map at_))
 
 /-- **A module's interface rows**: the rows of the store `T` on the region
@@ -184,7 +185,7 @@ def RowTable.restrict (t : RowTable) (names : List String) : RowTable := Id.run 
     let row := t.rows[i]!
     let children := match row with
       | .param binder _ _ => [binder]
-      | .proto _ => []
+      | .proto _ _ => []
       | _ => row.operands.flatten
     pending := children ++ pending
   let index := fun i => positions[i]!
@@ -215,7 +216,7 @@ def decodeRowTable (j : Json) (interfaces : List (String × List Nat)) : Except 
     | .param l _ _ => [l]
     | r => r.operands.flatten
   unless rows.all (fun r => inTable (named r)) do throw "interface rows name a position outside their table"
-  unless rows.all (fun | .proto cs => cs.isEmpty | _ => true) do
+  unless rows.all (fun | .proto _ cs => cs.isEmpty | _ => true) do
     throw "interface prototype rows carry no clauses"
   let builtins ← match ← jField j "builtins" with
     | .null => pure none

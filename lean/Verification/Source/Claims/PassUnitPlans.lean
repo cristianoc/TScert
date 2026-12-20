@@ -69,8 +69,8 @@ theorem except_bind_ok {ε α β : Type} {x : Except ε α} {k : α → Except �
   | error e => cases h
   | ok a => exact ⟨a, rfl, h⟩
 
-private theorem plansOnFront_shape {ast claims fr frInit names standIns force qualified depends closure proposed slots known cached proposalInputs f updated}
-    (h : plansOnFront ast claims fr frInit names standIns force qualified depends closure proposed slots known cached proposalInputs = .ok (f, updated)) :
+private theorem plansOnFront_shape {ast claims fr frInit names standIns force qualified depends closure proposed slots known cached proposalInputs protoFam f updated}
+    (h : plansOnFront ast claims fr frInit names standIns force qualified depends closure proposed slots known cached proposalInputs protoFam = .ok (f, updated)) :
     f.p.modules = [] ∧ ∃ plans₀ : List (Except String (FunctionPlan EquationStore.State EquationGraphs.Tree)),
       f.plans = plans₀.map fun e => e.bind (FunctionPlan.over f.F) := by
   unfold plansOnFront at h
@@ -83,9 +83,9 @@ theorem fragmentPlansAndFront_shape {ast : Json} {fileKey : String} {budget : Po
     {names : Option (List String)} {standIns : StandIns} {force : List String}
     {imported : List (String × QualifiedEffect)} {depends : List (String × List String)}
     {closure proposed : Bool} {front : Option (PlanningFront force)} {interfaceSlots : Bool}
-    {known : List (String × Option StandIn)} {f : FilePlans} {updated}
+    {known : List (String × Option StandIn)} {protoFam : PositiveGraphs.ProtoEnv} {f : FilePlans} {updated}
     (h : fragmentPlansAndFront ast fileKey budget names standIns force imported depends closure proposed front
-      interfaceSlots known = .ok (f, updated)) :
+      interfaceSlots known protoFam = .ok (f, updated)) :
     f.p.modules = [] ∧ ∃ plans₀ : List (Except String (FunctionPlan EquationStore.State EquationGraphs.Tree)),
       f.plans = plans₀.map fun e => e.bind (FunctionPlan.over f.F) := by
   unfold fragmentPlansAndFront at h
@@ -110,9 +110,9 @@ theorem fragmentPlansCore_shape {ast : Json} {fileKey : String} {budget : Positi
     {names : Option (List String)} {standIns : StandIns} {force : List String}
     {imported : List (String × QualifiedEffect)} {depends : List (String × List String)}
     {closure proposed : Bool} {front : Option (PlanningFront force)} {interfaceSlots : Bool}
-    {known : List (String × Option StandIn)} {f : FilePlans}
+    {known : List (String × Option StandIn)} {protoFam : PositiveGraphs.ProtoEnv} {f : FilePlans}
     (h : fragmentPlansCore ast fileKey budget names standIns force imported depends closure proposed front
-      interfaceSlots known = .ok f) :
+      interfaceSlots known protoFam = .ok f) :
     f.p.modules = [] ∧ ∃ plans₀ : List (Except String (FunctionPlan EquationStore.State EquationGraphs.Tree)),
       f.plans = plans₀.map fun e => e.bind (FunctionPlan.over f.F) := by
   obtain ⟨⟨_, _⟩, hp, h⟩ := except_bind_ok h
@@ -125,9 +125,9 @@ theorem fragmentPlansCore_overStore {ast : Json} {fileKey : String} {budget : Po
     {names : Option (List String)} {standIns : StandIns} {force : List String}
     {imported : List (String × QualifiedEffect)} {depends : List (String × List String)}
     {closure proposed : Bool} {front : Option (PlanningFront force)} {interfaceSlots : Bool}
-    {known : List (String × Option StandIn)} {f : FilePlans}
+    {known : List (String × Option StandIn)} {protoFam : PositiveGraphs.ProtoEnv} {f : FilePlans}
     (h : fragmentPlansCore ast fileKey budget names standIns force imported depends closure proposed front
-      interfaceSlots known = .ok f) :
+      interfaceSlots known protoFam = .ok f) :
     OverStore f := by
   obtain ⟨-, plans₀, hp⟩ := fragmentPlansCore_shape h
   intro i p hi
@@ -147,9 +147,9 @@ theorem fragmentPlansCore_modules {ast : Json} {fileKey : String} {budget : Posi
     {names : Option (List String)} {standIns : StandIns} {force : List String}
     {imported : List (String × QualifiedEffect)} {depends : List (String × List String)}
     {closure proposed : Bool} {front : Option (PlanningFront force)} {interfaceSlots : Bool}
-    {known : List (String × Option StandIn)} {f : FilePlans}
+    {known : List (String × Option StandIn)} {protoFam : PositiveGraphs.ProtoEnv} {f : FilePlans}
     (h : fragmentPlansCore ast fileKey budget names standIns force imported depends closure proposed front
-      interfaceSlots known = .ok f) :
+      interfaceSlots known protoFam = .ok f) :
     f.p.modules = [] :=
   (fragmentPlansCore_shape h).1
 

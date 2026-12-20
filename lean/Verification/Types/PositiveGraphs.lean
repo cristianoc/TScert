@@ -160,9 +160,13 @@ assignment algebra, rather than a separate implementation. -/
 abbrev ValueFam (A : Fam) : Prop := ParameterValid .value A
 abbrev ValueFamily := ParameterFamily .value
 
-/-- Every closed value as a `ValueFamily` (the default `NormalGraph.protoFam`). -/
+/-- Every closed value as a `ValueFamily` (the default host prototype family). -/
 def ValueFamily.top : ValueFamily :=
   ⟨topT, ⟨⟨fun _ _ _ h => h, fun _ _ _ _ _ h => h⟩, fun _ _ _ h => h⟩⟩
+
+/-- Host prototype environment mapping each built-in prototype tag (such as
+`"ArrayProto"`) to its runtime value family. -/
+abbrev ProtoEnv := String → ValueFamily
 
 abbrev MixedFamily := ParameterFamily .mixed
 abbrev MixedAssignment (ι : Type) := ParameterAssignment .mixed ι
@@ -458,12 +462,13 @@ structure NormalGraph (ι : Type) where
   /-- A meet row's further value parameter rows: its value is what the
   assignment gives each of them as well (`U ⊓ T` for `U extends T`, `T & U`). -/
   meetParams : ι → List ι := fun _ => []
-  /-- A built-in prototype row's demanded clauses (interpreted conjunctively
-  together with `protoFam`; `some []` is the opaque built-in handle). -/
-  protos : ι → Option (List (Clause (List ι))) := fun _ => none
-  /-- The host's built-in `Array.prototype` family (`Π`). Semantic only;
+  /-- A built-in prototype row's identity tag and demanded clauses (interpreted
+  conjunctively together with `protoFam tag`; `some (tag, [])` is the opaque
+  built-in handle for `tag`). -/
+  protos : ι → Option (String × List (Clause (List ι))) := fun _ => none
+  /-- The host's built-in prototype families (`Π(tag)`). Semantic only;
   no check reads it. -/
-  protoFam : ValueFamily := ValueFamily.top
+  protoFam : ProtoEnv := fun _ => ValueFamily.top
   /-- What the parameter rows mean. Semantic only. -/
   env : MixedAssignment ι := ParameterAssignment.empty .mixed
   /-- The reviewed substitution universe is fixed across the graph's tower. -/
@@ -535,11 +540,11 @@ def NormalGraph.protoActive (G : NormalGraph ι) (i : ι) : Bool :=
 built-in prototype row's demanded clauses. -/
 def NormalGraph.protoClauses (G : NormalGraph ι) (i : ι) : List (Clause (List ι)) :=
   if G.plain i then G.rows i else match G.protos i with
-    | some cs => cs
+    | some (_, cs) => cs
     | none => []
 
-/-- Replace the semantic built-in prototype family without changing any checked row. -/
-def NormalGraph.withProtoFam (P : ValueFamily) (G : NormalGraph ι) : NormalGraph ι :=
+/-- Replace the semantic built-in prototype environment without changing any checked row. -/
+def NormalGraph.withProtoFam (P : ProtoEnv) (G : NormalGraph ι) : NormalGraph ι :=
   { G with protoFam := P }
 
 /-- A label's clauses. A parameter, scheme or meet row has none: whatever
@@ -1294,7 +1299,7 @@ noncomputable def partSemWithArgs (G : NormalGraph ι) (I : ParameterInterpretat
   | some s => schemeSemWithArgs I (builtinExc G (setSem fun l => X (I.builtinsAt, l))) (fun η' S => setSem (fun l => X (η', l)) S) η s
   | none =>
     match G.protos q with
-    | some cs => fun n W v => G.protoFam.1 n W v ∧
+    | some (tag, cs) => fun n W v => (G.protoFam tag).1 n W v ∧
         builtinExc G (setSem fun l => X (I.builtinsAt, l)) n W v ∧
         ∀ c ∈ cs, rowSem G (setSem fun l => X (I.builtinsAt, l)) (setSem fun l => X (I.builtinsAt, l))
           (I.arguments I.builtinsAt (setSem fun l => X (I.builtinsAt, l))) c n W v
@@ -1317,7 +1322,7 @@ noncomputable def qLayerWithArgs (G : NormalGraph ι) (I : ParameterInterpretati
           (I.arguments ηi.1 (setSem fun l => X (ηi.1, l)))) cs n W v
     | none =>
       match G.protos ηi.2 with
-      | some cs => fun n W v => G.protoFam.1 n W v ∧
+      | some (tag, cs) => fun n W v => (G.protoFam tag).1 n W v ∧
           builtinExc G (setSem fun l => X (I.builtinsAt, l)) n W v ∧
           ∀ c ∈ cs, rowSem G (setSem fun l => X (I.builtinsAt, l)) (setSem fun l => X (I.builtinsAt, l))
             (I.arguments I.builtinsAt (setSem fun l => X (I.builtinsAt, l))) c n W v
@@ -1471,8 +1476,8 @@ theorem partSem_invWithArgs (G : NormalGraph ι) (I : ParameterInterpretation ι
       cases hq : G.schemes i with
       | none =>
         cases hpr : G.protos i with
-        | some cs =>
-          refine interT_adm _ _ G.protoFam.2.1 (interT_adm _ _ (builtinExc_adm G _)
+        | some tc =>
+          refine interT_adm _ _ (G.protoFam tc.1).2.1 (interT_adm _ _ (builtinExc_adm G _)
             ⟨fun n W v h c hc => (rowSem_adm G _ _ _ c).down n W v (h c hc),
              fun n W U hx v h c hc => (rowSem_adm G _ _ _ c).mono n W U hx v (h c hc)⟩)
         | none => exact setSem_adm (fun c => rowSem_adm G _ _ _ c) (G i)
@@ -1597,7 +1602,7 @@ theorem mixedDenote_value (G : NormalGraph ι) (η : MixedAssignment ι) (i : ι
       | none =>
         simp only [hm] at h
         cases hpr : G.protos i with
-        | some cs => simp only [hpr] at h; exact G.protoFam.2.2 n W v h.1
+        | some tc => simp only [hpr] at h; exact (G.protoFam tc.1).2.2 n W v h.1
         | none =>
           simp only [hpr] at h
           obtain ⟨c, _, hc⟩ := h
@@ -1805,11 +1810,11 @@ theorem unfold_plain {G : NormalGraph ι} {i : ι} (hi : G.plain i = true) (n W 
   simp only [qLayerWithArgs, hi.1.1.1, hi.1.1.2, hi.1.2, hi.2, Bool.false_eq_true, ite_false]
   rfl
 
-/-- **Host prototype soundness**: `G.protoFam` meets every demanded clause of
-every built-in prototype row of `G`. Trivially true when `G` has no prototype
-rows or only opaque `.proto []` handles. -/
+/-- **Host prototype soundness**: `G.protoFam tag` meets every demanded clause of
+every built-in prototype row of `G` tagged `tag`. Trivially true when `G` has no
+prototype rows or only opaque `.proto tag []` handles. -/
 def NormalGraph.ProtoSound (G : NormalGraph ι) : Prop :=
-  ∀ i cs, G.protos i = some cs → ∀ n W v, G.protoFam.1 n W v →
+  ∀ i tag cs, G.protos i = some (tag, cs) → ∀ n W v, (G.protoFam tag).1 n W v →
     ∀ c ∈ cs, rowSem G (setSem fun l => qDenoteWithArgs G (mixedParameters G) (ParameterAssignment.empty .mixed, l))
       (setSem fun l => qDenoteWithArgs G (mixedParameters G) (ParameterAssignment.empty .mixed, l))
       ((mixedParameters G).arguments (ParameterAssignment.empty .mixed)
@@ -1817,28 +1822,28 @@ def NormalGraph.ProtoSound (G : NormalGraph ι) : Prop :=
 
 /-- A graph with no demanded clauses on any prototype row is unconditionally `ProtoSound`. -/
 theorem NormalGraph.protoSound_of_empty {G : NormalGraph ι}
-    (h : ∀ i cs, G.protos i = some cs → cs = []) : G.ProtoSound := by
-  intro i cs hi n W v _ c hc
-  rw [h i cs hi] at hc
+    (h : ∀ i tag cs, G.protos i = some (tag, cs) → cs = []) : G.ProtoSound := by
+  intro i tag cs hi n W v _ c hc
+  rw [h i tag cs hi] at hc
   cases hc
 
-/-- Under `G.ProtoSound`, every built-in prototype row denotes
-`G.protoFam ∩ builtinExc G`, independent of the parameter assignment `η` and
-of which demanded clauses `cs` the row carries. -/
-theorem proto_denote_eq {G : NormalGraph ι} (hs : G.ProtoSound) {i : ι} {cs}
+/-- Under `G.ProtoSound`, every built-in prototype row tagged `tag` denotes
+`G.protoFam tag ∩ builtinExc G`, independent of the parameter assignment `η`
+and of which demanded clauses `cs` the row carries. -/
+theorem proto_denote_eq {G : NormalGraph ι} (hs : G.ProtoSound) {i : ι} {tag cs}
     (hp : G.params i = false) (hsch : G.schemes i = none) (hm : G.meets i = none)
-    (hpr : G.protos i = some cs) (η : MixedAssignment ι) (n : Nat) (W : WorldT n) (v : Val) :
+    (hpr : G.protos i = some (tag, cs)) (η : MixedAssignment ι) (n : Nat) (W : WorldT n) (v : Val) :
     qDenoteWithArgs G (mixedParameters G) (η, i) n W v ↔
-      G.protoFam.1 n W v ∧ builtinExc G (setSem fun l => qDenoteWithArgs G (mixedParameters G) (ParameterAssignment.empty .mixed, l)) n W v := by
+      (G.protoFam tag).1 n W v ∧ builtinExc G (setSem fun l => qDenoteWithArgs G (mixedParameters G) (ParameterAssignment.empty .mixed, l)) n W v := by
   rw [qDenoteWithArgs_unfold]
   simp only [qLayerWithArgs, hp, hsch, hm, hpr, Bool.false_eq_true, ite_false, mixedParameters]
-  exact ⟨fun h => ⟨h.1, h.2.1⟩, fun hv => ⟨hv.1, hv.2, hs i cs hpr n W v hv.1⟩⟩
+  exact ⟨fun h => ⟨h.1, h.2.1⟩, fun hv => ⟨hv.1, hv.2, hs i tag cs hpr n W v hv.1⟩⟩
 
 /-- Every member of a built-in prototype row satisfies each of its demanded clauses,
 at every `protoFam` (without needing `ProtoSound`). -/
-theorem proto_clause_holds {G : NormalGraph ι} {i : ι} {cs c}
+theorem proto_clause_holds {G : NormalGraph ι} {i : ι} {tag cs c}
     (hp : G.params i = false) (hsch : G.schemes i = none) (hm : G.meets i = none)
-    (hpr : G.protos i = some cs) (hc : c ∈ cs) (η : MixedAssignment ι) (n : Nat) (W : WorldT n) (v : Val)
+    (hpr : G.protos i = some (tag, cs)) (hc : c ∈ cs) (η : MixedAssignment ι) (n : Nat) (W : WorldT n) (v : Val)
     (h : qDenoteWithArgs G (mixedParameters G) (η, i) n W v) :
     rowSem G (setSem fun l => qDenoteWithArgs G (mixedParameters G) (ParameterAssignment.empty .mixed, l))
       (setSem fun l => qDenoteWithArgs G (mixedParameters G) (ParameterAssignment.empty .mixed, l))

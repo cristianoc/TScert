@@ -5580,8 +5580,8 @@ def visitBodyFast (G : NormalGraph ι) (images : InstanceImageCheck G) (env : Wa
           | none => "...[" ++ String.intercalate ", " (first.required.take 4 |>.map go) ++ "]"
       | .view fmt _ => (DebugText.oneLine fmt).replace "Verification.ViewFormat." ""
     let allClauses := A.flatMap (fun a => G a)
-    let hasProto := A.any (fun a => (G.protos a).isSome)
-    let pieces := ((if hasProto then ["ArrayProto"] else []) ++ (allClauses.take 8).map renderClause).eraseDups
+    let protoTags := A.filterMap (fun a => (G.protos a).map Prod.fst)
+    let pieces := (protoTags ++ (allClauses.take 8).map renderClause).eraseDups
     let body := String.intercalate " | " pieces
     if allClauses.length > 8 then body ++ s!" | … ({allClauses.length} arms)" else body
 

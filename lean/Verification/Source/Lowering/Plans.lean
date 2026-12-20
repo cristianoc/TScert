@@ -385,8 +385,7 @@ field or view, or, for a key an own-key bound does not admit, its prototype's, a
   | [.refs fs [] vs _ _ ks _] => (Stored.views fs).lookup fld <|> vs.lookup fld <|> do
       if !ks.any (fun K => !K.admits fld) then none
       let P ← (Stored.views fs ++ vs).lookup SourceTypes.protoField
-      let [.refs gs [] ws _ _ _ _] := PositiveRules.expandProto G P | none
-      (Stored.views gs ++ ws.filter (·.1 != lengthKey)).lookup fld
+      PositiveRules.viewOf G P fld
   | [.callable fs _ _ _ _] => (Stored.views fs).lookup fld
   | _ => none
 
@@ -569,8 +568,7 @@ bag, or an explicit union of cell contracts each naming the field. -/
       let inherited : Option (Ty Tree × Ty Tree) := do
         if !ks.any (fun K => !K.admits fld) then none
         let P ← (Stored.views fs ++ vs).lookup SourceTypes.protoField
-        let [.refs gs [] ws _ _ _ _] := PositiveRules.expandProto G P | none
-        let B ← (Stored.views gs ++ ws.filter (·.1 != lengthKey)).lookup fld
+        let B ← PositiveRules.viewOf G P fld
         pure (P, B)
       let some (P, B) := inherited | throw s!"read of a field '{fld}' the contract does not name"
       recordMember P fld

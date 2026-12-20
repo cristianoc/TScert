@@ -1772,9 +1772,9 @@ export type SchemeRow<L = number> = { scheme: { binders: L[]; signatures: Arrow<
   construct?: true } };
 /** `also`: the further value parameters the row meets beside `meet`. */
 type MeetRow = { meet: number; clauses: Row; also?: number[] };
-/** A built-in prototype row (`GraphRow.proto`): opaque prototype handle with
- * its demanded clauses. */
-type ProtoRow<L = number> = { proto: Row<L> };
+/** A built-in prototype row (`GraphRow.proto`): opaque prototype handle tagged
+ * by prototype identity with its demanded clauses. */
+type ProtoRow<L = number> = { proto: string; clauses: Row<L> };
 type GraphRow = Row | ParamRow | SchemeRow | MeetRow | ProtoRow;
 export type TypeGraph = GraphRow[];
 
@@ -2285,8 +2285,9 @@ export function decodeGraph(value: Json | undefined): TypeGraph {
   const graph: TypeGraph = [];
   rows.forEach((row, index) => {
     if (isJsonObject(row) && "proto" in row) {
-      const r = obj(row, ["proto"]);
-      graph.push({ proto: clauses(r.proto) });
+      const r = obj(row, ["clauses", "proto"]);
+      if (typeof r.proto !== "string") throw Error("invalid prototype row");
+      graph.push({ proto: r.proto, clauses: clauses(r.clauses) });
       return;
     }
     if (isJsonObject(row) && "meet" in row) {

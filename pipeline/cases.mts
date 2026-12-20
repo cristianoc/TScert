@@ -5554,5 +5554,5 @@ export const cases: Case[] = [
     /source effect refusal at \[\d+,\d+\): the polymorphic effect for 'widerAdapter' is not established/),
   positive("demand-driven-prototypes", "contract-driven prototype demand omits unused prototypes (`string.length`, plain-object sibling `readField`), loads only accessed primitive members (`charAt`, narrowed union-of-literal `trim`/`toUpperCase`), and lowers primitive reads directly from the prototype slot"),
   negative("invalid-demand-driven-prototype-excluded-key", "an array's `Array.prototype.push` cannot be cast to `{ push: number }` even when no array method is called (run under Node: `typeof xs.push === \"function\"`)"),
-  positive("array-proto-demand-link", "a 0-method array unit (`mk`) links through compact `.proto []` row tables with non-array siblings (`len`, `greet`), `push`-calling (`appendOne`), `map`-calling (`doubled`), and `Iterable`-upcasting (`asIterable`) callers"),
+  positive("array-proto-demand-link", "a 0-method array unit (`mk`) links through compact `.proto \"ArrayProto\" []` row tables with non-array siblings (`len`, `greet`), `push`-calling (`appendOne`), `map`-calling (`doubled`), `Iterable`-upcasting (`asIterable`), and computed-key (`pickMethod`) callers"),
 ];

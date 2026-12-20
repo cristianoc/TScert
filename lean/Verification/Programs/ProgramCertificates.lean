@@ -580,18 +580,6 @@ allocation gives it. -/
       s.signatures.all fun p => codes ⟨arity, E, K, start, Cs, ⟨U, p.arguments, p.result, p.effect⟩, none⟩
   | none => false
 
-/-- The prototype type `P` has a field or view `f` at `A` (plain clause row, or
-a closed field of an active built-in prototype row). -/
-@[nospecialize] def ProtoMember [DecidableEq ι] (G : NormalGraph ι) (P : Ty ι) (f : PropKey) (A : Ty ι) : Prop :=
-  match expandProto G P with
-  | [.refs gs [] ws _ _ _ _] =>
-    (f, A) ∈ Stored.views gs ++ ws.filter (·.1 != lengthKey) ∧ (G.plainTy P = true ∨ builtinsFree G A = true)
-  | _ => False
-
-instance [DecidableEq ι] (G : NormalGraph ι) (P : Ty ι) (f : PropKey) (A : Ty ι) :
-    Decidable (ProtoMember G P f A) := by
-  unfold ProtoMember; split <;> infer_instance
-
 /-- Proofs that the member signature `c` covers the claimed `q`: each claimed
 parameter within the member's, then the member's result within the claimed. -/
 @[nospecialize] def CallProofsUsing [DecidableEq ι] (G : NormalGraph ι) (images : PositiveCertificates.InstanceImageCheck G) (q : Arrow (Ty ι))
@@ -1077,7 +1065,7 @@ declared bounds. -/
       (match expand G ja.type with
        | [.refs fs [] vs _ _ ks _] =>
          (∃ K ∈ ks, K.admits f = false) ∧ (CallArguments.protoField, P) ∈ Stored.views fs ++ vs ∧
-         ProtoMember G P f j.type
+         PositiveRules.viewOf G P f = some j.type
        | _ => False)
     | _, _ => False
   | .readOptional A U =>
@@ -2556,14 +2544,7 @@ theorem local_sound [DecidableEq ι] {G : NormalGraph ι}
     split at hr
     · rename_i fs vs ks he
       obtain ⟨⟨K, hK, hf⟩, hpr, hP⟩ := hr
-      unfold ProtoMember at hP
-      split at hP
-      · rename_i gs ws ks' hPe
-        refine .readProto ha he hK hf hpr hPe hP.1 ?_
-        rcases hP.2 with hpl | hfree
-        · exact .inl hpl
-        · exact .inr (builtinsFree_mixedValues hfree G.env)
-      · contradiction
+      exact .readProto ha he hK hf hpr hP
     · contradiction
   · rename_i A U _ _ f a ja
     rcases hl with ⟨hΓ, ht, hUnd, eq, hinh, hr⟩

@@ -166,7 +166,7 @@ scheme rows; a scheme row as
 its bounds, variadic signatures and resolution groups left out when empty, a parameter row as
 `{"param": label, "name": name, "kind": "value" | "arguments" | "packed" | "spine"}`, a meet
 row as `{"meet": binder, "clauses": [...]}`, and a built-in prototype row as
-`{"proto": [...]}`, whatever the labels are. -/
+`{"proto": tag, "clauses": [...]}`, whatever the labels are. -/
 instance [ToJson ι] [ToJson α] : ToJson (GraphRow ι α) := ⟨fun
   | .clauses cs => toJson cs
   | .scheme bs sigs bounds rests resolution construct => Json.mkObj [("scheme",
@@ -178,15 +178,15 @@ instance [ToJson ι] [ToJson α] : ToJson (GraphRow ι α) := ⟨fun
   | .param l n k => Json.mkObj [("param", toJson l), ("name", toJson n), ("kind", toJson k)]
   | .meet p cs ps => Json.mkObj ([("meet", toJson p), ("clauses", toJson cs)] ++
       (if ps.isEmpty then [] else [("also", toJson ps)]))
-  | .proto cs => Json.mkObj [("proto", toJson cs)]⟩
+  | .proto tag cs => Json.mkObj [("proto", toJson tag), ("clauses", toJson cs)]⟩
 
 instance [FromJson ι] [FromJson α] : FromJson (GraphRow ι α) := ⟨fun j =>
   match j with
   | .arr _ => GraphRow.clauses <$> fromJson? j
   | _ => match j.getObjVal? "scheme", j.getObjVal? "param", j.getObjVal? "meet", j.getObjVal? "proto" with
     | .error _, .error _, .error _, .ok p => do
-      fieldsExactly j ["proto"]
-      return .proto (← fromJson? p)
+      fieldsExactly j ["proto", "clauses"]
+      return .proto (← fromJson? p) (← fromJson? (← j.getObjVal? "clauses"))
     | .error _, .error _, .ok p, .error _ => do
       fieldsExactly j (["meet", "clauses"] ++ ["also"].filter (fun k => (j.getObjVal? k).isOk))
       return .meet (← fromJson? p) (← fromJson? (← j.getObjVal? "clauses"))

@@ -603,36 +603,47 @@ control("module interfaces: rows of another signature", async (): Promise<void> 
 });
 
 control("module interfaces: forged prototype row table entries", async (): Promise<void> => {
-  // Built-in prototype rows serialize on the wire as compact opaque `{"proto":[]}`
-  // handles. Forging clauses onto a prototype row is refused by the table decoder,
-  // and replacing the prototype row with a plain clause row is refused by the
-  // store-map check.
+  // Built-in prototype rows serialize on the wire as compact opaque
+  // `{"proto":"ArrayProto","clauses":[]}` handles. Forging clauses onto a
+  // prototype row is refused by the table decoder, forging a different
+  // prototype tag is refused by the store-map check, and replacing the
+  // prototype row with a plain clause row is refused by the store-map check.
   const artifacts = run("interface-rows-symbol-order-value-import");
   const fragment = fragmentOf(artifacts);
   let protoIdx = -1;
   let tableLen = 0;
+  const isEmptyArrayProto = (r: unknown): boolean =>
+    typeof r === "object" && r !== null && !Array.isArray(r) &&
+    "proto" in r && r.proto === "ArrayProto" &&
+    "clauses" in r && Array.isArray(r.clauses) && r.clauses.length === 0;
   const honest = checkCalleeWithRowTable(fragment, "count", "widest", (tbl) => {
     assert.ok(Array.isArray(tbl.types));
     tableLen = tbl.types.length;
-    protoIdx = tbl.types.findIndex((r: unknown) => JSON.stringify(r) === '{"proto":[]}');
+    protoIdx = tbl.types.findIndex(isEmptyArrayProto);
   });
   assert.equal(honest.accepted, true, `honest compact row table: ${honest.refusal}`);
-  assert.ok(protoIdx >= 0, "published RowTable carries compact {\"proto\":[]} handle");
+  assert.ok(protoIdx >= 0, 'published RowTable carries compact {"proto":"ArrayProto","clauses":[]} handle');
   assert.ok(tableLen < 50, `expected compact RowTable (< 50 rows), got ${tableLen}`);
   // Forging clauses into the wire `.proto` row is refused by `decodeRowTable`.
   assert.throws(() => {
     checkCalleeWithRowTable(fragment, "count", "widest", (tbl) => {
       assert.ok(Array.isArray(tbl.types));
-      tbl.types[protoIdx] = { proto: ["nul"] };
+      tbl.types[protoIdx] = { proto: "ArrayProto", clauses: ["nul"] };
     });
   }, /interface prototype rows carry no clauses/);
-  // Replacing `{"proto":[]}` with a plain empty clause row `[]` is refused by StoreMaps.
+  // Forging a different prototype tag is refused by StoreMaps.
+  const wrongTag = checkCalleeWithRowTable(fragment, "count", "widest", (tbl) => {
+    assert.ok(Array.isArray(tbl.types));
+    tbl.types[protoIdx] = { proto: "OtherProto", clauses: [] };
+  });
+  assert.equal(wrongTag.accepted, false, "mismatched prototype tag refused");
+  // Replacing `{"proto":"ArrayProto","clauses":[]}` with a plain empty clause row `[]` is refused by StoreMaps.
   const plainProto = checkCalleeWithRowTable(fragment, "count", "widest", (tbl) => {
     assert.ok(Array.isArray(tbl.types));
     tbl.types[protoIdx] = [];
   });
   assert.equal(plainProto.accepted, false, "plain clause row in place of proto row refused");
-  say(`forged prototype row table entries: compact ${tableLen}-row table accepted; non-empty proto and plain-clause replacement refused`);
+  say(`forged prototype row table entries: compact ${tableLen}-row table accepted; non-empty proto, mismatched tag, and plain-clause replacement refused`);
 });
 
 control("module interfaces: a guard's promise rows forged", async (): Promise<void> => {

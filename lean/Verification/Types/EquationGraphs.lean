@@ -553,7 +553,7 @@ def RowTemplate.wellBound (head : Fin sig.length) : RowTemplate sig head → Boo
       bounds.all (fun (b, T) => (bs.any fun p => decide (p = b)) &&
         T.all (fun t => t.1.lexical false))
   | .param .. | .meet .. => false
-  | .proto cs => sig[head].binders.isEmpty && sig[head].parameters == 0 && cs.all Clause.noPoly
+  | .proto _ cs => sig[head].binders.isEmpty && sig[head].parameters == 0 && cs.all Clause.noPoly
 
 abbrev Template (sig : Signature) (head : Fin sig.length) :=
   { body : RowTemplate sig head // body.wellBound head = true }
@@ -817,6 +817,8 @@ structure Equations where
   body : (head : Fin signature.length) → Template signature head
   builtins : Option (ArrayBuiltins (Label signature)) := none
   domain : SchemeDomain (Label signature) .mixed := .ordinary
+  /-- Host prototype environment (`NormalGraph.protoFam`). Semantic only. -/
+  protoFam : ProtoEnv := fun _ => ValueFamily.top
   /-- Rows computed once (`Equations.memo`). A cached row is the label's row
   (`cached_row`); the compiler reads rows through the cache
   (`Equations.row_eq_cached`). -/
@@ -914,6 +916,7 @@ theorem Equations.row_eq_rowFrom (equations : Equations) (label : Label equation
 
 def Equations.graph (equations : Equations) : NormalGraph (Label equations.signature) :=
   { NormalGraph.ofRowMap equations.row equations.builtins equations.domain equations.literal with
+    protoFam := equations.protoFam,
     labelHash := fun l => hash l.1, overlapping := fun l => (equations.overlaps l).getD false,
     intLabel := equations.intLabel }
 
@@ -975,6 +978,7 @@ compiler runs it in place of `graph` (`graph_eq_forms`). -/
 def Equations.graphForms (equations : Equations) : NormalGraph (Label equations.signature) :=
   { NormalGraph.ofRowMapForms equations.row equations.form equations.builtins equations.domain
       equations.literal with
+    protoFam := equations.protoFam,
     labelHash := fun l => hash l.1, overlapping := fun l => (equations.overlaps l).getD false,
     intLabel := equations.intLabel }
 
