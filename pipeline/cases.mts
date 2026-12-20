@@ -4106,7 +4106,7 @@ export const cases: Case[] = [
     project: "pipeline/imports-project" },
   positive("generic-literal-method", "a declared generic value's type literal with a method over its binder, read at each call's instance with the binder its ground argument"),
   positive("generic-bound-literals", "a fresh object literal at `T extends Json` is built at the bound's dictionary arm with its exact keys; primitives below a bound instantiate the binder, not the bound"),
-  negative("invalid-generic-bound-literal", "a literal holding a function is no Json value", /source direct obligation at \[276,310\): quantified call does not satisfy the closure's bound: cannot establish object ≤ null \| true \| false \| object \| number \| string \| indexed/),
+  negative("invalid-generic-bound-literal", "a literal holding a function is no Json value", /source direct obligation at \[276,310\): quantified call does not satisfy the closure's bound: cannot establish object ≤ null \| true \| false \| number \| string \| object \| indexed/),
   positive("generic-literal-bound", "a fresh array literal at a parameter whose binders are bounded by literal types is built at the parameter read at those bounds, keeping its literals"),
   negative("invalid-generic-literal-bound", "a literal outside the binder's literal bound is not held by the pair built at it", /source direct obligation at \[296,310\): quantified call does not satisfy the closure's bound: cannot establish number ≤ numeric literal/),
   positive("generic-spread-readonly", "a spread of a readonly array into a generic rest reads its elements"),

@@ -3910,12 +3910,21 @@ function mayBeArray(type: Type): boolean {
   return (type.flags & PRIMITIVE_ONLY_FLAGS) === 0;
 }
 
-/** Collect array prototype keys demanded syntactically by `for...of` loops and
- * object destructuring patterns in `client`. */
+/** Collect array prototype keys demanded syntactically by `for...of` loops,
+ * iterable spreads, array destructuring (including rest collection via
+ * `push`), and object destructuring patterns in `client`. */
 function collectClientArrayDemand(client: SourceFile, demand: KeyDemand): void {
   const visit = (node: Node): void => {
     if (ts.isForOfStatement(node)) demand.keys.add("[Symbol.iterator]");
-    else if (ts.isObjectBindingPattern(node)) {
+    else if (ts.isSpreadElement(node)) {
+      demand.keys.add("[Symbol.iterator]");
+      demand.keys.add("push");
+    } else if (ts.isArrayBindingPattern(node)) {
+      demand.keys.add("[Symbol.iterator]");
+      for (const el of node.elements) {
+        if (ts.isBindingElement(el) && el.dotDotDotToken) demand.keys.add("push");
+      }
+    } else if (ts.isObjectBindingPattern(node)) {
       for (const el of node.elements) {
         if (el.propertyName) {
           if (ts.isIdentifier(el.propertyName) || ts.isStringLiteral(el.propertyName) ||
