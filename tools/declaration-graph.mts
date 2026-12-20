@@ -3911,10 +3911,16 @@ function mayBeArray(type: Type): boolean {
 }
 
 /** Collect property keys destructured by object binding patterns in `client`
- * (not covered by `operationsRequested.memberReceivers`). */
-function collectObjectBindingDemand(client: SourceFile, demand: KeyDemand): void {
+ * (not covered by `operationsRequested.memberReceivers`), dispatching by the
+ * pattern's type to primitive, function, and array prototype demands alike. */
+function collectObjectBindingDemand(
+  checker: Checker,
+  client: SourceFile,
+  onDemand: (type: Type | undefined, at: Span, demand: KeyDemand) => void,
+): void {
   const visit = (node: Node): void => {
     if (ts.isObjectBindingPattern(node)) {
+      const demand = emptyKeyDemand();
       for (const el of node.elements) {
         if (el.propertyName) {
           if (ts.isIdentifier(el.propertyName) || ts.isStringLiteral(el.propertyName) ||
@@ -3929,6 +3935,10 @@ function collectObjectBindingDemand(client: SourceFile, demand: KeyDemand): void
           demand.keys.add(el.name.text);
         }
       }
+      if (demand.open || demand.keys.size > 0) {
+        const span: Span = [node.getStart(client), node.end];
+        onDemand(checker.getTypeAtLocation(node), span, demand);
+      }
     }
     node.forEachChild(visit);
   };
@@ -3939,7 +3949,7 @@ function collectObjectBindingDemand(client: SourceFile, demand: KeyDemand): void
  * collected declarations so structural subtyping against `Array.prototype`
  * (e.g. `Iterable<T>`) demands the corresponding prototype members. */
 function collectTermArrayDemand(terms: readonly (TypeTerm | null | undefined)[],
-    symbols: readonly DeclarationIdentity[], demand: KeyDemand): void {
+    knownSymbols: ReadonlyMap<number, string>, demand: KeyDemand): void {
   const visit = (term: TypeTerm | null | undefined): void => {
     if (!term) return;
     visitType(term, t => {
@@ -3948,10 +3958,8 @@ function collectTermArrayDemand(terms: readonly (TypeTerm | null | undefined)[],
         if (typeof f.name === "string") {
           demand.keys.add(f.name);
         } else {
-          const id = symbols[f.name.symbol];
-          if (id && id.module.startsWith("typescript/lib/")) {
-            demand.keys.add(`[Symbol.${id.name}]`);
-          }
+          const name = knownSymbols.get(f.name.symbol);
+          if (name !== undefined) demand.keys.add(name);
         }
       }
     });
@@ -3985,7 +3993,11 @@ function collectPrototypes(g: GraphState): void {
     }
   };
   const arrayDemand = g.work.arrayDemand;
-  collectObjectBindingDemand(client, arrayDemand);
+  collectObjectBindingDemand(checker, client, (type, span, demand) => {
+    for (const kind of type ? primitivesOf(type) : []) addPrimitiveDemand(kind, span, demand);
+    if (!type || mayBeArray(type)) mergeKeyDemand(arrayDemand, demand);
+    if (type && functionLike(checker, type)) addFunctionDemand(span, demand);
+  });
   for (const span of operationsRequested.memberReceivers ?? []) {
     const receiver = expressionAt(client, span);
     if (!receiver) throw declarationError(span, "TypeScript member receiver missing");
@@ -4181,7 +4193,7 @@ function collectIterationsAndIntrinsics(g: GraphState): void {
     const isProgram = picked.startsWith("client");
     if (isProgram) {
       g.work.arrayDemand.keys.add("[Symbol.iterator]");
-      if (spread || (operationsRequested.restTargets?.length ?? 0) > 0) g.work.arrayDemand.keys.add("push");
+      if (spread) g.work.arrayDemand.keys.add("push");
     }
     const listed = spread && !isProgram ? spreadName(picked) : picked;
     if (!isProgram && !listedIterations.has(listed)) {
@@ -4215,6 +4227,8 @@ function collectIterationsAndIntrinsics(g: GraphState): void {
       }
     }
     if (fixed) continue;
+    const parts = type && isUnionType(type) ? type.getTypes() : type ? [type] : [];
+    if (parts.some(p => iterationKind(p).startsWith("client"))) g.work.arrayDemand.keys.add("push");
     if (!listedRests.has(index)) {
       listedRests.add(index);
       const intrinsic = restFromIntrinsic(index);
@@ -6094,11 +6108,18 @@ function closeAndFinalizeGraph(g: GraphState, initialApplications: WrittenApplic
       if (policy.arraySpec) return arrayPrototype(checker, client, ov, policy.arraySpec, policy.arraySpec);
       const demand = emptyKeyDemand();
       mergeKeyDemand(demand, g.work.arrayDemand);
+      const knownSymbols = new Map<number, string>();
+      for (const entry of arraySpec) {
+        const m = /^\[Symbol\.(\w+)\]$/.exec(entry.name);
+        if (!m?.[1]) continue;
+        const id = ov.wellKnownSymbol(m[1]);
+        if (id !== null) knownSymbols.set(id, entry.name);
+      }
       collectTermArrayDemand([
         ...allDefs.flatMap(d => [d.expression, ...d.bases]),
         ...values.map(v => v.type),
         ...applications.flatMap(a => [...a.args, ...a.bounds]),
-      ], symbols, demand);
+      ], knownSymbols, demand);
       return arrayPrototype(checker, client, ov, demandedSpecEntries(arraySpec, demand), arraySpec);
     },
   });

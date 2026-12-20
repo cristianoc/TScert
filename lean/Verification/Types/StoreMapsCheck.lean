@@ -70,10 +70,10 @@ variable {ι κ : Type} [DecidableEq ι] [Hashable ι] [DecidableEq κ] [Hashabl
 /-- A row's shape: its kind, whether it is a scheme, a meet or a built-in
 prototype, and its clauses' skeletons. -/
 @[nospecialize] def shapeKey {α : Type} (G : NormalGraph α) (i : α) :
-    Option ParameterKind × Bool × Bool × Bool × List (Clause Nat) :=
-  (G.parameterKinds i, (G.schemes i).isSome, (G.meets i).isSome, (G.protos i).isSome, (G.rows i).map skeleton)
+    Option ParameterKind × Bool × Bool × Option String × List (Clause Nat) :=
+  (G.parameterKinds i, (G.schemes i).isSome, (G.meets i).isSome, (G.protos i).map Prod.fst, (G.rows i).map skeleton)
 
-abbrev Shape := Option ParameterKind × Bool × Bool × Bool × List (Clause Nat)
+abbrev Shape := Option ParameterKind × Bool × Bool × Option String × List (Clause Nat)
 
 /-- A discriminating structural fingerprint of a clause skeleton, equal for
 equal clause skeletons and separating distinct literals and field-key sets. -/
@@ -419,7 +419,7 @@ has none and the label needs none. -/
   decide (H.parameterKinds (φ i) = G.parameterKinds i) &&
   schemeOkB G H φ inD σ i && meetOkB G H φ σ i &&
   sameMembersB φ (G.meetParams i) (H.meetParams (φ i)) &&
-  ((H.protos (φ i)).isSome == (G.protos i).isSome) &&
+  ((H.protos (φ i)).map Prod.fst == (G.protos i).map Prod.fst) &&
   (!G.plain i || rowsRelB φ σ (G.rows i) (H.rows (φ i))) &&
   (reads G i).all inD && (meetParts G i).all inD &&
   invOkB φ inv bind i
@@ -618,7 +618,7 @@ structure LabelFacts (G : NormalGraph ι) (H : NormalGraph κ) (φ : ι → κ) 
   meetsNone : G.meets i = none → H.meets (φ i) = none
   meets : ∀ p cs, G.meets i = some (p, cs) → ∃ cs', H.meets (φ i) = some (φ p, cs') ∧ RowsRel φ cs cs'
   meetParams : ∀ x, x ∈ H.meetParams (φ i) ↔ x ∈ (G.meetParams i).map φ
-  protos : (H.protos (φ i)).isSome = (G.protos i).isSome
+  protos : (H.protos (φ i)).map Prod.fst = (G.protos i).map Prod.fst
   rows : G.plain i = true → RowsRel φ (G.rows i) (H.rows (φ i))
   reads : ∀ j ∈ PositiveRules.reads G i, inD j = true
   parts : ∀ j ∈ meetParts G i, inD j = true

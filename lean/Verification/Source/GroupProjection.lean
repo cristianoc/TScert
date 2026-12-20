@@ -370,13 +370,17 @@ structure MissingReads where
   resolution : List ImplicitDependency
   deriving ToJson, Inhabited
 
-/-- Property keys mentioned anywhere in a JSON term: read/write `"field"` keys
-and object/destructuring `"fields"` entry `"name"` keys. Used to trim `ArrayProto`
-per unit to only the prototype methods that unit can reach. -/
-private partial def collectDemandedKeys (j : Json) (seen : Std.HashSet Json) : Std.HashSet Json :=
+/-- Property keys and open-read status (`k == "index"` with computed key)
+mentioned in a JSON slice: read/write `"field"` keys and object/destructuring
+`"fields"` entry `"name"` keys. Used to trim `ArrayProto` per unit to only the
+prototype methods that unit can reach while keeping all emitted fields whenever
+an open computed index read (`arr[k]`) is present. -/
+private partial def collectDemandedKeys (j : Json) (seen : Std.HashSet Json) (openRead : Bool) :
+    Std.HashSet Json × Bool :=
   match j with
-  | .arr xs => xs.foldl (fun acc v => collectDemandedKeys v acc) seen
+  | .arr xs => xs.foldl (fun (s, o) v => collectDemandedKeys v s o) (seen, openRead)
   | .obj fields =>
+    let openRead := openRead || (kindOf j == some "index" && !(j.getObjVal? "field").isOk)
     let seen := match j.getObjVal? "field" with
       | .ok k => seen.insert k
       | .error _ => seen
@@ -385,27 +389,22 @@ private partial def collectDemandedKeys (j : Json) (seen : Std.HashSet Json) : S
           | .ok k => acc.insert k
           | .error _ => acc) seen
       | .error _ => seen
-    fields.foldl (fun acc _ v => collectDemandedKeys v acc) seen
-  | _ => seen
+    fields.foldl (fun (s, o) _ v => collectDemandedKeys v s o) (seen, openRead)
+  | _ => (seen, openRead)
 
-private def hasForOf (j : Json) : Bool :=
-  reaches (fun o => kindOf o == some "forOf") j
-
-/-- Trim `ArrayProto`'s `expression.fields` to only keys in `demanded` (plus
-symbol hooks when `hasForOf` or `join`/`toString`/`sort` is demanded), always
-preserving the full `excludedKeys` list so array own-key exclusion is invariant. -/
-private def trimArrayProtoRow (row : Json) (demanded : Std.HashSet Json) (forOf : Bool) : Json :=
+/-- Trim `ArrayProto`'s `expression.fields` to only keys in `demanded` (keeping
+all emitted fields when `openRead` is true, and always keeping optional
+absent-hook fields such as `[Symbol.toPrimitive]?: undefined` which reference no
+schemes), while preserving the full `excludedKeys` list so array own-key
+exclusion is invariant. -/
+private def trimArrayProtoRow (row : Json) (demanded : Std.HashSet Json) (openRead : Bool) : Json :=
+  if openRead then row else
   let expr := row.getObjValD "expression"
   match expr.getObjValAs? (Array Json) "fields" with
   | .error _ => row
   | .ok fields =>
-    let needsToPrim := demanded.contains (.str "join") ||
-      demanded.contains (.str "toString") || demanded.contains (.str "sort")
-    let keepField := fun (f : Json) =>
-      let name := f.getObjValD "name"
-      demanded.contains name ||
-        ((name.getObjVal? "symbol").isOk && (forOf || needsToPrim))
-    let kept := fields.filter keepField
+    let kept := fields.filter fun f =>
+      demanded.contains (f.getObjValD "name") || f.getObjValD "optional" == .bool true
     if kept.size == fields.size then row
     else
       let row := if (row.getObjVal? "excludedKeys").isOk then row
@@ -438,31 +437,39 @@ def DeclarationIndex.slice (index : DeclarationIndex) (code : Json) (names : Lis
   let initial := if readBuiltins || reachesPrototype inputs then initial.insert arrayProtoIdentity else initial
   let mut seen := initial
   let mut definitions := []
-  let mut arrayProtoNeeded := false
+  let mut arrayProtoNeeded := initial.contains arrayProtoIdentity && index.definitions.contains arrayProtoIdentity
+  let expandFrom (start : List Json) (deferProto : Bool) (seen0 : Std.HashSet Json)
+      (defs0 : List (Nat × Json)) (res0 : Bool) (proto0 : Bool) :
+      Std.HashSet Json × List (Nat × Json) × Bool × Bool := Id.run do
+    let mut seen := seen0
+    let mut defs := defs0
+    let mut res := res0
+    let mut proto := proto0
+    let mut active := start
+    for _ in [:index.definitions.size] do
+      let some id := active.head? | break
+      active := active.tail
+      defs := index.definitions.getD id [] ++ defs
+      res := res || index.usesResolution.contains id
+      for child in index.references.getD id [] do
+        if !seen.contains child then
+          seen := seen.insert child
+          if deferProto && child == arrayProtoIdentity then
+            if index.definitions.contains child then proto := true
+          else if index.definitions.contains child then
+            active := child :: active
+    return (seen, defs, res, proto)
   -- First expand every non-ArrayProto definition reached from `inputs`.
-  let mut active := initial.toList.filter fun id =>
-    if id == arrayProtoIdentity then false else index.definitions.contains id
-  if initial.contains arrayProtoIdentity && index.definitions.contains arrayProtoIdentity then
-    arrayProtoNeeded := true
-  for _ in [:index.definitions.size] do
-    let some id := active.head? | break
-    active := active.tail
-    definitions := index.definitions.getD id [] ++ definitions
-    resolutionRead := resolutionRead || index.usesResolution.contains id
-    for child in index.references.getD id [] do
-      if !seen.contains child then
-        seen := seen.insert child
-        if child == arrayProtoIdentity then
-          if index.definitions.contains child then arrayProtoNeeded := true
-        else if index.definitions.contains child then
-          active := child :: active
-  -- Trim `ArrayProto` to the keys demanded by `inputs` and reached definitions,
-  -- then expand only the definitions referenced by the kept `ArrayProto` fields.
+  let initActive := initial.toList.filter fun id => id != arrayProtoIdentity && index.definitions.contains id
+  (seen, definitions, resolutionRead, arrayProtoNeeded) :=
+    expandFrom initActive true seen definitions resolutionRead arrayProtoNeeded
+  -- Trim `ArrayProto` to the keys demanded by `inputs` and reached definitions
+  -- (or keep all emitted fields under an open computed index read), then expand
+  -- only the definitions referenced by the kept `ArrayProto` fields.
   if arrayProtoNeeded then
-    let demanded := collectDemandedKeys (Json.arr #[inputs, ordered definitions]) {}
-    let forOf := hasForOf code
+    let (demanded, openRead) := collectDemandedKeys (Json.arr #[inputs, ordered definitions]) {} false
     let trimmedRows := (index.definitions.getD arrayProtoIdentity []).map fun (pos, row) =>
-      (pos, trimArrayProtoRow row demanded forOf)
+      (pos, trimArrayProtoRow row demanded openRead)
     definitions := trimmedRows ++ definitions
     let mut protoActive := []
     for (_, row) in trimmedRows do
@@ -475,15 +482,8 @@ def DeclarationIndex.slice (index : DeclarationIndex) (code : Json) (names : Lis
         if !seen.contains child then
           seen := seen.insert child
           if index.definitions.contains child then protoActive := child :: protoActive
-    for _ in [:index.definitions.size] do
-      let some id := protoActive.head? | break
-      protoActive := protoActive.tail
-      definitions := index.definitions.getD id [] ++ definitions
-      resolutionRead := resolutionRead || index.usesResolution.contains id
-      for child in index.references.getD id [] do
-        if !seen.contains child then
-          seen := seen.insert child
-          if index.definitions.contains child then protoActive := child :: protoActive
+    (seen, definitions, resolutionRead, _) :=
+      expandFrom protoActive false seen definitions resolutionRead false
   let doc := index.document.setObjVal! "roots" roots |>.setObjVal! "values" values
     |>.setObjVal! "definitions" (ordered definitions) |>.setObjVal! "applications" applications
   let missingResolution := if resolutionRead then

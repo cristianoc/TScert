@@ -698,7 +698,8 @@ def plansOnFront (ast claims : Json) (fr : Front) (frInit : Thunk Front)
     (qualified : List (String × QualifiedEffect)) (depends : List (String × List String))
     (closure proposed interfaceSlots : Bool) (known : List (String × Option StandIn))
     (cached : PassProposals.RoundState (List (TypedInitialization fr force)))
-    (proposalInputs : Option ProposalInputs := none) :
+    (proposalInputs : Option ProposalInputs := none)
+    (protoFam : PositiveGraphs.ProtoEnv := fun _ => PositiveGraphs.ValueFamily.top) :
     Except String (FilePlans × PassProposals.RoundState (List (TypedInitialization fr force))) := do
   let consumers := match proposalInputs with
     | some inputs => inputs.consumers
@@ -811,7 +812,7 @@ def plansOnFront (ast claims : Json) (fr : Front) (frInit : Thunk Front)
       | .ok (A, r) => (r.types, acc ++ [(v.1, A)])
       | .error _ => (T, acc)
   let F ← SinglePass.timedKind "lower: freeze" fun _ => SinglePass.work "prepare: freeze" (fileItem ast) fun _ =>
-    EquationStore.freeze T
+    EquationStore.freeze T protoFam
   let plans := SinglePass.timedKind "lower: plans over the store" fun _ =>
     SinglePass.work "prepare: plans over the store" (fileItem ast) fun _ => plans.map fun e => e.bind (FunctionPlan.over F)
   let slots := slotTypes.filterMap fun (n, A) =>
@@ -834,7 +835,8 @@ def fragmentPlansAndFront (ast : Json) (fileKey : String) (budget : PositiveCert
     (imported : List (String × QualifiedEffect) := [])
     (depends : List (String × List String) := []) (closure : Bool := false) (proposed : Bool := false)
     (front : Option (PlanningFront force) := none) (interfaceSlots : Bool := false)
-    (known : List (String × Option StandIn) := []) :
+    (known : List (String × Option StandIn) := [])
+    (protoFam : PositiveGraphs.ProtoEnv := fun _ => PositiveGraphs.ValueFamily.top) :
     Except String (FilePlans × Option (PlanningFront force)) := do
   let ast := ast.setObjVal! "modules" (Json.arr #[])
   -- A stand-in's footprint first; then the footprint the module's units
@@ -847,14 +849,14 @@ def fragmentPlansAndFront (ast : Json) (fileKey : String) (budget : PositiveCert
       let prepared : PlanningFront force := if qualified == supplied.qualified then supplied else
         { raw := supplied.raw, claims := supplied.claims, qualified, proposalInputs := supplied.proposalInputs }
       let (f, rounds) ← plansOnFront ast prepared.claims prepared.base.get.1 prepared.base.get.2 names
-        standIns force qualified depends closure proposed interfaceSlots known prepared.rounds prepared.proposalInputs
+        standIns force qualified depends closure proposed interfaceSlots known prepared.rounds prepared.proposalInputs protoFam
       return (f, some { prepared with rounds })
   let claims ← SinglePass.work "prepare: claims" (fileItem ast) fun _ => fragmentClaims ast fileKey standIns force
   let raw ← SinglePass.timedKind "lower: fileFront" fun _ =>
     SinglePass.work "prepare: file lowering" (fileItem ast) fun _ =>
       fileFront ast claims fileKey budget qualified (lenient := true)
   let (fr, frInit) := initializationFront raw force
-  let (f, _) ← plansOnFront ast claims fr frInit names standIns force qualified depends closure proposed interfaceSlots known { planning := [] }
+  let (f, _) ← plansOnFront ast claims fr frInit names standIns force qualified depends closure proposed interfaceSlots known { planning := [] } none protoFam
   return (f, none)
 
 /-- The ordinary planner consumes the plans of the same group operation. -/
@@ -863,10 +865,11 @@ def fragmentPlansCore (ast : Json) (fileKey : String) (budget : PositiveCertific
     (imported : List (String × QualifiedEffect) := [])
     (depends : List (String × List String) := []) (closure : Bool := false) (proposed : Bool := false)
     (front : Option (PlanningFront force) := none) (interfaceSlots : Bool := false)
-    (known : List (String × Option StandIn) := []) :
+    (known : List (String × Option StandIn) := [])
+    (protoFam : PositiveGraphs.ProtoEnv := fun _ => PositiveGraphs.ValueFamily.top) :
     Except String FilePlans := do
   return (← fragmentPlansAndFront ast fileKey budget names standIns force imported depends closure proposed
-    front interfaceSlots known).1
+    front interfaceSlots known protoFam).1
 
 /-- A module unit's identity on the wire: `module:<location>#<unit>`. -/
 def moduleUnitId (location unit : String) : String := s!"module:{location}#{unit}"

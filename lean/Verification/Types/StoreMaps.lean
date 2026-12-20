@@ -204,7 +204,7 @@ structure StoreMap (G : NormalGraph ι) (H : NormalGraph κ) where
   meets : ∀ i, D i → ∀ p cs, G.meets i = some (p, cs) →
     ∃ cs', H.meets (φ i) = some (φ p, cs') ∧ RowsRel φ cs cs'
   meetParams : ∀ i, D i → ∀ x, x ∈ H.meetParams (φ i) ↔ x ∈ (G.meetParams i).map φ
-  protos : ∀ i, D i → (H.protos (φ i)).isSome = (G.protos i).isSome
+  protos : ∀ i, D i → (H.protos (φ i)).map Prod.fst = (G.protos i).map Prod.fst
   rows : ∀ i, D i → G.plain i = true → RowsRel φ (G.rows i) (H.rows (φ i))
   allowed : ∀ i, D i → ∀ s, G.schemes i = some s → ∀ s', H.schemes (φ i) = some s' → ∀ As,
     H.domain.allowed s' As ↔ G.domain.allowed s As
@@ -268,9 +268,9 @@ theorem meets_isNone {i : ι} (hi : m.D i) : (H.meets (m.φ i)).isNone = (G.meet
   | none => rw [m.meetsNone i hi hs]; rfl
   | some pc => obtain ⟨cs', h, -⟩ := m.meets i hi pc.1 pc.2 hs; rw [h]; rfl
 
-/-- Reinterpret a store map at a shared host prototype family `P` (definitional:
+/-- Reinterpret a store map at a shared host prototype environment `P` (definitional:
 no structural field of `StoreMap` reads `protoFam`). -/
-def withProtoFam (P : ValueFamily) : StoreMap (G.withProtoFam P) (H.withProtoFam P) :=
+def withProtoFam (P : ProtoEnv) : StoreMap (G.withProtoFam P) (H.withProtoFam P) :=
   { m with }
 
 /-- Prototype consistency for semantic invariance: either the mapped region has
@@ -798,52 +798,59 @@ private theorem part_eq_at (hpr : m.ProtoConsistent) {n : Nat}
               simp only [PositiveRules.reads, hs]
               exact List.mem_flatMap.mpr ⟨c, List.mem_append_left _ hc, List.mem_flatten.mpr ⟨S, hS, hj⟩⟩))
         exact iff_of_eq (congrFun (congrFun (congrFun heq n) W) v)
-      | some csG =>
+      | some tcG =>
+        obtain ⟨tag, csG⟩ := tcG
         rcases hpr with hnone | ⟨hpf, hpG, hpH⟩
         · rw [hnone q hq] at hgp; cases hgp
-        · have hhpIs : (H.protos (m.φ q)).isSome = true := by rw [m.protos q hq, hgp]; rfl
-          obtain ⟨csH, hhp⟩ := Option.isSome_iff_exists.mp hhpIs
-          rw [hhp]
-          have hXset : ∀ S, Agree (setSem (fun l => qDenoteWithArgs G (mixedParameters G) (ParameterAssignment.empty .mixed, l)) S)
-              (setSem (fun l => Xn (ParameterAssignment.empty .mixed, l)) S) n := fun S =>
-            setSem_congr n (fun l => hXag (ParameterAssignment.empty .mixed, l)) S
-          have hYset : ∀ S, Agree (setSem (fun l => qDenoteWithArgs H (mixedParameters H) (ParameterAssignment.empty .mixed, l)) S)
-              (setSem (fun l => Yn (ParameterAssignment.empty .mixed, l)) S) n := fun S =>
-            setSem_congr n (fun l => hYag (ParameterAssignment.empty .mixed, l)) S
-          have hGcs : ∀ c ∈ csG,
-              rowSem G (setSem fun l => Xn ((mixedParameters G).builtinsAt, l))
-                (setSem fun l => Xn ((mixedParameters G).builtinsAt, l))
-                ((mixedParameters G).arguments (mixedParameters G).builtinsAt
-                  (setSem fun l => Xn ((mixedParameters G).builtinsAt, l))) c n W v ↔
-              rowSem G (setSem fun l => qDenoteWithArgs G (mixedParameters G) (ParameterAssignment.empty .mixed, l))
-                (setSem fun l => qDenoteWithArgs G (mixedParameters G) (ParameterAssignment.empty .mixed, l))
-                ((mixedParameters G).arguments (ParameterAssignment.empty .mixed)
-                  (setSem fun l => qDenoteWithArgs G (mixedParameters G) (ParameterAssignment.empty .mixed, l))) c n W v := by
-            intro c _
-            exact (rowSem_congr G _ _ _ _ _ _ n hXset hXset
-              ((mixedParameters G).arguments_nonexp _ _ _ _ n (fun _ _ _ _ _ => Iff.rfl) hXset) c W v).symm
-          have hHcs : ∀ c ∈ csH,
-              rowSem H (setSem fun l => Yn ((mixedParameters H).builtinsAt, l))
-                (setSem fun l => Yn ((mixedParameters H).builtinsAt, l))
-                ((mixedParameters H).arguments (mixedParameters H).builtinsAt
-                  (setSem fun l => Yn ((mixedParameters H).builtinsAt, l))) c n W v ↔
-              rowSem H (setSem fun l => qDenoteWithArgs H (mixedParameters H) (ParameterAssignment.empty .mixed, l))
-                (setSem fun l => qDenoteWithArgs H (mixedParameters H) (ParameterAssignment.empty .mixed, l))
-                ((mixedParameters H).arguments (ParameterAssignment.empty .mixed)
-                  (setSem fun l => qDenoteWithArgs H (mixedParameters H) (ParameterAssignment.empty .mixed, l))) c n W v := by
-            intro c _
-            exact (rowSem_congr H _ _ _ _ _ _ n hYset hYset
-              ((mixedParameters H).arguments_nonexp _ _ _ _ n (fun _ _ _ _ _ => Iff.rfl) hYset) c W v).symm
-          have hexc : builtinExc H (setSem fun l => Yn ((mixedParameters H).builtinsAt, l)) n W v ↔
-              builtinExc G (setSem fun l => Xn ((mixedParameters G).builtinsAt, l)) n W v := by
-            exact iff_of_eq (congrFun (congrFun (congrFun (m.builtinExc_eq (values_agree h m.related_empty)) n) W) v)
-          constructor
-          · rintro ⟨hf, he, _⟩
-            have hfg : G.protoFam.1 n W v := hpf ▸ hf
-            refine ⟨hfg, hexc.mp he, fun c hc => (hGcs c hc).mpr (hpG q csG hgp n W v hfg c hc)⟩
-          · rintro ⟨hf, he, _⟩
-            have hfh : H.protoFam.1 n W v := hpf.symm ▸ hf
-            refine ⟨hfh, hexc.mpr he, fun c hc => (hHcs c hc).mpr (hpH (m.φ q) csH hhp n W v hfh c hc)⟩
+        · have htag := m.protos q hq
+          rw [hgp] at htag
+          cases hhp : H.protos (m.φ q) with
+          | none => rw [hhp] at htag; cases htag
+          | some tcH =>
+            obtain ⟨tagH, csH⟩ := tcH
+            rw [hhp] at htag
+            simp only [Option.map_some, Option.some.injEq] at htag
+            subst tagH
+            have hXset : ∀ S, Agree (setSem (fun l => qDenoteWithArgs G (mixedParameters G) (ParameterAssignment.empty .mixed, l)) S)
+                (setSem (fun l => Xn (ParameterAssignment.empty .mixed, l)) S) n := fun S =>
+              setSem_congr n (fun l => hXag (ParameterAssignment.empty .mixed, l)) S
+            have hYset : ∀ S, Agree (setSem (fun l => qDenoteWithArgs H (mixedParameters H) (ParameterAssignment.empty .mixed, l)) S)
+                (setSem (fun l => Yn (ParameterAssignment.empty .mixed, l)) S) n := fun S =>
+              setSem_congr n (fun l => hYag (ParameterAssignment.empty .mixed, l)) S
+            have hGcs : ∀ c ∈ csG,
+                rowSem G (setSem fun l => Xn ((mixedParameters G).builtinsAt, l))
+                  (setSem fun l => Xn ((mixedParameters G).builtinsAt, l))
+                  ((mixedParameters G).arguments (mixedParameters G).builtinsAt
+                    (setSem fun l => Xn ((mixedParameters G).builtinsAt, l))) c n W v ↔
+                rowSem G (setSem fun l => qDenoteWithArgs G (mixedParameters G) (ParameterAssignment.empty .mixed, l))
+                  (setSem fun l => qDenoteWithArgs G (mixedParameters G) (ParameterAssignment.empty .mixed, l))
+                  ((mixedParameters G).arguments (ParameterAssignment.empty .mixed)
+                    (setSem fun l => qDenoteWithArgs G (mixedParameters G) (ParameterAssignment.empty .mixed, l))) c n W v := by
+              intro c _
+              exact (rowSem_congr G _ _ _ _ _ _ n hXset hXset
+                ((mixedParameters G).arguments_nonexp _ _ _ _ n (fun _ _ _ _ _ => Iff.rfl) hXset) c W v).symm
+            have hHcs : ∀ c ∈ csH,
+                rowSem H (setSem fun l => Yn ((mixedParameters H).builtinsAt, l))
+                  (setSem fun l => Yn ((mixedParameters H).builtinsAt, l))
+                  ((mixedParameters H).arguments (mixedParameters H).builtinsAt
+                    (setSem fun l => Yn ((mixedParameters H).builtinsAt, l))) c n W v ↔
+                rowSem H (setSem fun l => qDenoteWithArgs H (mixedParameters H) (ParameterAssignment.empty .mixed, l))
+                  (setSem fun l => qDenoteWithArgs H (mixedParameters H) (ParameterAssignment.empty .mixed, l))
+                  ((mixedParameters H).arguments (ParameterAssignment.empty .mixed)
+                    (setSem fun l => qDenoteWithArgs H (mixedParameters H) (ParameterAssignment.empty .mixed, l))) c n W v := by
+              intro c _
+              exact (rowSem_congr H _ _ _ _ _ _ n hYset hYset
+                ((mixedParameters H).arguments_nonexp _ _ _ _ n (fun _ _ _ _ _ => Iff.rfl) hYset) c W v).symm
+            have hexc : builtinExc H (setSem fun l => Yn ((mixedParameters H).builtinsAt, l)) n W v ↔
+                builtinExc G (setSem fun l => Xn ((mixedParameters G).builtinsAt, l)) n W v := by
+              exact iff_of_eq (congrFun (congrFun (congrFun (m.builtinExc_eq (values_agree h m.related_empty)) n) W) v)
+            constructor
+            · rintro ⟨hf, he, _⟩
+              have hfg : (G.protoFam tag).1 n W v := by rw [← hpf]; exact hf
+              refine ⟨hfg, hexc.mp he, fun c hc => (hGcs c hc).mpr (hpG q tag csG hgp n W v hfg c hc)⟩
+            · rintro ⟨hf, he, _⟩
+              have hfh : (H.protoFam tag).1 n W v := by rw [hpf]; exact hf
+              refine ⟨hfh, hexc.mpr he, fun c hc => (hHcs c hc).mpr (hpH (m.φ q) tag csH hhp n W v hfh c hc)⟩
 
 private theorem layer_eq_at (hpr : m.ProtoConsistent) {n : Nat}
     (h : m.StepPremise

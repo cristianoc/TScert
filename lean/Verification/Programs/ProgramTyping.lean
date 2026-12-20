@@ -299,13 +299,10 @@ inductive HasTyWith (G : NormalGraph ι) (images : PositiveCertificates.Instance
   | readProto {a : Tm} {Ref P : Ty ι} {fs : List (Stored (Ty ι))} {vs : List (PropKey × Ty ι)}
       {os : List (OptionalField (Ty ι))}
       {ms : List (MethodMembers.Sig (Ty ι))} {ks : List KeyBound} {K : KeyBound}
-      {gs : List (Stored (Ty ι))} {ws : List (PropKey × Ty ι)} {os' : List (OptionalField (Ty ι))}
-      {ms' : List (MethodMembers.Sig (Ty ι))}
-      {ks' : List KeyBound} {st st' : List PropKey} {f : PropKey} {A : Ty ι} :
+      {st : List PropKey} {f : PropKey} {A : Ty ι} :
       HasTyWith G images subtyping Γ a Ref → Represents G Ref (.refs fs [] vs os ms ks st) → K ∈ ks → K.admits f = false →
-      (CallArguments.protoField, P) ∈ Stored.views fs ++ vs → RepresentsProto G P (.refs gs [] ws os' ms' ks' st') →
-      (f, A) ∈ Stored.views gs ++ ws.filter (·.1 != lengthKey) →
-      (G.plainTy P = true ∨ meaning G A = builtinValues G A) → HasTyWith G images subtyping Γ (.readAt f a) A
+      (CallArguments.protoField, P) ∈ Stored.views fs ++ vs → PositiveRules.viewOf G P f = some A →
+      HasTyWith G images subtyping Γ (.readAt f a) A
   /-- An optional field, writable or readonly, reads at its type or, where the
   object lacks the key, as `undefined`. -/
   | readOptional {a : Tm} {Ref : Ty ι} {fs : List (Stored (Ty ι))} {vs : List (PropKey × Ty ι)}
@@ -1753,7 +1750,7 @@ theorem HasTyUsing.sound {G : NormalGraph ι} {images : PositiveCertificates.Ins
             viewsT_at_plain (ReferenceConjunctions.mem_viewsOf.mpr ⟨A, hm, rfl⟩) hns hviews
           cases he'
           exact read_view_rule (meaning_valOnly G A) k _ h l hw' hh' hf' hl hag hρk
-  | @readProto Γ a Ref P fs vs os ms ks K gs ws os' ms' ks' st st' f A ha hr hK hf hpr hP hm hclosed ih =>
+  | @readProto Γ a Ref P fs vs os ms ks K st f A ha hr hK hf hpr hP ih =>
     intro n W h ρ he hw hh href
     apply Safe_bind (Tm.readAt f) Step.readC Raises.readC (by ctx_refs) n W h _ hw hh (by simp [RefsOk, refs])
       (ih n W h ρ he hw hh href)
@@ -1772,29 +1769,8 @@ theorem HasTyUsing.sound {G : NormalGraph ι} {images : PositiveCertificates.Ins
     have hmiss := ownKeysT_lookup (hs.2.2.2.2.1 K hK) hf
     refine read_proto_rule j U heap l hu hok hmiss hpf hl hag ?_ hvr
     intro i V h' hV hh' u hu hur
-    rcases representsProto_raw hP i V u hu with ⟨_, hp⟩ | ⟨hnf, hp⟩
-    · rcases List.mem_append.mp hm with hm | hm
-      · obtain ⟨_, hm⟩ := Stored.mem_views.mp hm
-        obtain ⟨flds', l', c', oid'', rfl, hf', hl', hag'⟩ :=
-          recT_at (ReferenceConjunctions.mem_famsOf.mpr ⟨A, hm, rfl⟩) hp.1.1
-        exact read_rule (meaning_valOnly G A) i V h' l' hV hh' hf' hl' hag' hur
-      · obtain ⟨hm, hml⟩ := List.mem_filter.mp hm
-        obtain ⟨flds', l', c', oid'', rfl, hf', hl', hag'⟩ :=
-          viewsT_at (ReferenceConjunctions.mem_viewsOf.mpr ⟨A, hm, rfl⟩) (by simpa using hml) hp.2.1
-        exact read_view_rule (meaning_valOnly G A) i V h' l' hV hh' hf' hl' hag' hur
-    · have hAeq : builtinValues G A = meaning G A := by
-        rcases hclosed with hpl | heq
-        · rw [hnf] at hpl; cases hpl
-        · exact heq.symm
-      rcases List.mem_append.mp hm with hm | hm
-      · obtain ⟨_, hm⟩ := Stored.mem_views.mp hm
-        obtain ⟨flds', l', c', oid'', rfl, hf', hl', hag'⟩ :=
-          recT_at (ReferenceConjunctions.mem_famsOf.mpr ⟨A, hm, rfl⟩) hp.1.1
-        exact read_rule (meaning_valOnly G A) i V h' l' hV hh' hf' hl' (by simpa [hAeq] using hag') hur
-      · obtain ⟨hm, hml⟩ := List.mem_filter.mp hm
-        obtain ⟨flds', l', c', oid'', rfl, hf', hl', hag'⟩ :=
-          viewsT_at (ReferenceConjunctions.mem_viewsOf.mpr ⟨A, hm, rfl⟩) (by simpa using hml) hp.2.1
-        exact read_view_rule (meaning_valOnly G A) i V h' l' hV hh' hf' hl' (by simpa [hAeq] using hag') hur
+    obtain ⟨flds', l', c', oid'', rfl, hf', hl', hag'⟩ := PositiveRules.viewOf_at hP hu
+    exact read_view_rule (meaning_valOnly G A) i V h' l' hV hh' hf' hl' hag' hur
   | @readOptional Γ a Ref fs vs os ms ks st f r _ A U ha hr hm hUnd _ ih =>
     intro n W h ρ he hw hh href
     apply Safe_bind (Tm.readAt f) Step.readC Raises.readC (by ctx_refs) n W h _ hw hh (by simp [RefsOk, refs])
@@ -3368,14 +3344,14 @@ theorem HasTyUsing.sound_plainAlloc {G : NormalGraph ι}
       have haval : isVal (instantiate 0 ρ _) = true := isVal_of_plainVal ha hp he
       exact Safe.plainNew_of_no_grow (readAt_no_grow_step _) hw hh (.inr ⟨_, haval, rfl⟩)
         (HasTyUsing.sound (HasTyWith.readView ha hr hc hm hexcl) (p + 1) W h ρ he hw hh href)
-  | readProto ha hr hK hKa hpf hPr hm hcl _ =>
+  | readProto ha hr hK hKa hpf hPr _ =>
     simp only [isPlainAllocTerm] at hp
     cases n with
     | zero => exact href
     | succ p =>
       have haval : isVal (instantiate 0 ρ _) = true := isVal_of_plainVal ha hp he
       exact Safe.plainNew_of_no_grow (readAt_no_grow_step _) hw hh (.inr ⟨_, haval, rfl⟩)
-        (HasTyUsing.sound (HasTyWith.readProto ha hr hK hKa hpf hPr hm hcl) (p + 1) W h ρ he hw hh href)
+        (HasTyUsing.sound (HasTyWith.readProto ha hr hK hKa hpf hPr) (p + 1) W h ρ he hw hh href)
   | readOptional ha hr hm hUnd hst _ =>
     simp only [isPlainAllocTerm] at hp
     cases n with

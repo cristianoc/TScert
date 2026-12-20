@@ -655,32 +655,34 @@ function prototype(checker: Checker, at: Node, library: SpecLibrary, proto: Prot
     return first;
   };
 
+  const libraryMethods = (from: string, name: string): { member: ts.MethodSignatureDeclaration; source: ts.SourceFile }[] => {
+    const named: { member: ts.MethodSignatureDeclaration; source: ts.SourceFile }[] = [];
+    for (const part of libraryOf(from)) {
+      if (!library.libraryFile(part.getSourceFile())) continue;
+      for (const m of part.members) {
+        if (!ts.isMethodSignatureDeclaration(m)) continue;
+        const mName = ts.isIdentifier(m.name) ? m.name.text : m.name.getText(part.getSourceFile());
+        if (mName === name) named.push({ member: m, source: part.getSourceFile() });
+      }
+    }
+    return named;
+  };
+  const propertyKeyOf = (name: string): PropertyKey | null => {
+    const symMatch = /^\[Symbol\.(\w+)\]$/.exec(name);
+    if (!symMatch?.[1]) return name;
+    const id = library.wellKnownSymbol(symMatch[1]);
+    return id !== null ? { symbol: id } : null;
+  };
+
   for (const name of proto.validateInterfaces ?? []) libraryOf(name);
   let excludedKeys: PropertyKey[] | undefined;
   if (proto.excludedFrom) {
     excludedKeys = [];
     for (const entry of proto.excludedFrom) {
-      let present = false;
-      for (const part of libraryOf(entry.from)) {
-        if (!library.libraryFile(part.getSourceFile())) continue;
-        for (const m of part.members) {
-          if (!ts.isMethodSignatureDeclaration(m)) continue;
-          const mName = ts.isIdentifier(m.name) ? m.name.text : m.name.getText(part.getSourceFile());
-          if (mName === entry.name) {
-            present = true;
-            break;
-          }
-        }
-        if (present) break;
-      }
-      if (!present && !admitted.get(entry.from)?.has(entry.name)) continue;
-      const symMatch = /^\[Symbol\.(\w+)\]$/.exec(entry.name);
-      if (symMatch?.[1]) {
-        const id = library.wellKnownSymbol(symMatch[1]);
-        if (id !== null) excludedKeys.push({ symbol: id });
-      } else {
-        excludedKeys.push(entry.name);
-      }
+      if (libraryMethods(entry.from, entry.name).length === 0 && !admitted.get(entry.from)?.has(entry.name))
+        continue;
+      const key = propertyKeyOf(entry.name);
+      if (key !== null) excludedKeys.push(key);
     }
   }
   // Each entry's trust fields are checked as the library spec is loaded, at the
@@ -692,15 +694,7 @@ function prototype(checker: Checker, at: Node, library: SpecLibrary, proto: Prot
   for (const entry of proto.entries) {
     // The reviewed declaration is the library's: a merged one is validated
     // by its contract (`mergeRefusal`), never selected by its spelling.
-    const named: { member: ts.MethodSignatureDeclaration; source: ts.SourceFile }[] = [];
-    for (const part of libraryOf(entry.from)) {
-      if (!library.libraryFile(part.getSourceFile())) continue;
-      for (const m of part.members) {
-        if (!ts.isMethodSignatureDeclaration(m)) continue;
-        const mName = ts.isIdentifier(m.name) ? m.name.text : m.name.getText(part.getSourceFile());
-        if (mName === entry.name) named.push({ member: m, source: part.getSourceFile() });
-      }
-    }
+    const named = libraryMethods(entry.from, entry.name);
     if (!named.length) {
       // A member the project's standard library does not declare, as `at`
       // before ES2022, is part of the prototype where a merge states it at

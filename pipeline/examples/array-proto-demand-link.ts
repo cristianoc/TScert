@@ -1,9 +1,10 @@
 // Cross-unit linking across distinct demanded Array.prototype method subsets:
 // - `len` and `greet` use no arrays;
-// - `mk` allocates an array with 0 demanded ArrayProto methods (`.proto []`);
+// - `mk` allocates an array with 0 demanded ArrayProto methods (`.proto "ArrayProto" []`);
 // - `appendOne` calls `mk` and demands `push`;
 // - `doubled` calls `mk` and demands `map`;
-// - `asIterable` calls `mk` and demands `[Symbol.iterator]` via `Iterable<number>`.
+// - `asIterable` calls `mk` and demands `[Symbol.iterator]` via `Iterable<number>`;
+// - `pickMethod` reads a computed key (`arr[k]`) so `openRead` keeps emitted ArrayProto fields.
 function len(x: string): number {
   return x.length;
 }
@@ -29,4 +30,9 @@ export function doubled(x: number): number[] {
 
 export function asIterable(x: number): Iterable<number> {
   return mk(x);
+}
+
+export function pickMethod(x: number, k: "push"): unknown {
+  const xs = mk(x);
+  return xs[k];
 }

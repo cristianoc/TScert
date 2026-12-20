@@ -21,7 +21,7 @@ inductive GraphRow (ι : Type) (Operand : Type := List ι) where
       (resolution : List ResolutionSlots := []) (construct : Bool := false)
   | param (label : ι) (name : String) (kind : ParameterKind)
   | meet (binder : ι) (union : List (Clause Operand)) (also : List ι := [])
-  | proto (clauses : List (Clause Operand))
+  | proto (tag : String) (clauses : List (Clause Operand))
   deriving DecidableEq, Repr, Inhabited
 
 /-- Rename binding positions and type operands separately. In an equation,
@@ -35,7 +35,7 @@ def GraphRow.map (binding : ι → κ) (operand : α → β) : GraphRow ι α �
       (rests.map (RestArrow.map operand)) resolution construct
   | .param b name kind => .param (binding b) name kind
   | .meet b cs also => .meet (binding b) (cs.map (Clause.map operand)) (also.map binding)
-  | .proto cs => .proto (cs.map (Clause.map operand))
+  | .proto tag cs => .proto tag (cs.map (Clause.map operand))
 
 /-- Only a clause row contributes ordinary clauses. Other row kinds have
 separate interpretations; an unsupported kind must not turn into a clause. -/
@@ -51,7 +51,7 @@ def GraphRow.operands : GraphRow ι → List (List ι)
       bounds.map (fun b => b.1 :: b.2) ++ rests.flatMap RestArrow.operands
   | .param _ _ _ => []
   | .meet p cs ps => (p :: ps) :: cs.flatMap Clause.operands
-  | .proto cs => cs.flatMap Clause.operands
+  | .proto _ cs => cs.flatMap Clause.operands
 
 /-- Interpret a single, exhaustive row description. This is shared by the
 finite protocol and equation graphs: no representation gets its own choices
@@ -76,7 +76,7 @@ def NormalGraph.ofRowMap (row : ι → GraphRow ι)
       | .meet _ _ ps => ps
       | .clauses .. | .scheme .. | .param .. | .proto .. => []
     protos i := match row i with
-      | .proto cs => some cs
+      | .proto tag cs => some (tag, cs)
       | .clauses .. | .scheme .. | .param .. | .meet .. => none }
 
 /-- Whether a row is a clause row, a scheme, a parameter, a meet or a built-in prototype. -/

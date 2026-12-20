@@ -240,7 +240,7 @@ def rowLabels (r : GraphRow Tree) : List Tree :=
       rests.flatMap fun a => a.operands.flatten
   | .param l _ _ => [l]
   | .meet p cs ps => p :: ps ++ cs.flatMap fun c => c.operands.flatten
-  | .proto cs => cs.flatMap fun c => c.operands.flatten
+  | .proto _ cs => cs.flatMap fun c => c.operands.flatten
 
 /-- The projection of `mentioned`: positions for them and for the labels
 their rows name, `depth` row references deep; past that, a label is an
@@ -276,12 +276,13 @@ def projectWith (row : Tree → GraphRow Tree) (name : Tree → String) (mention
 /-! ### The store -/
 
 instance : ToJson State where
-  toJson s := .arr (s.heads.map fun d => Json.mkObj ([
+  toJson s := .arr (s.heads.zipIdx.map fun (d, idx) => Json.mkObj ([
       ("name", toJson d.name),
       ("parameters", toJson (d.kinds.zipIdx.map fun (k, i) =>
         Json.mkObj [("name", toJson s!"T{i}"), ("kind", toJson k)]))] ++
     (if d.binders.isEmpty then [] else [("binders", toJson (d.binders.map fun b =>
         Json.mkObj [("name", toJson b.name), ("kind", toJson b.kind)]))]) ++
+    (if s.proto == some idx && !s.excluded.isEmpty then [("excluded", toJson s.excluded)] else []) ++
     [("body", match d.body with
       | some b => toJson b
       | none => .null)]))
@@ -292,8 +293,10 @@ and template. The built-ins is what the templates state: the prototype an
 array's clause views, and the keys that prototype's row provides. -/
 instance : FromJson State where
   fromJson? j := do
-    let heads ← (← j.getArr?).mapM fun h => do
-      let fields := ["name", "parameters", "body"] ++ if (h.getObjVal? "binders").isOk then ["binders"] else []
+    let parsed ← (← j.getArr?).mapM fun h => do
+      let fields := ["name", "parameters", "body"] ++
+        (if (h.getObjVal? "binders").isOk then ["binders"] else []) ++
+        (if (h.getObjVal? "excluded").isOk then ["excluded"] else [])
       fieldsExactly h fields
       let kinds ← (← (← h.getObjVal? "parameters").getArr?).mapM fun p => do
         fieldsExactly p ["name", "kind"]
@@ -305,13 +308,21 @@ instance : FromJson State where
           return (⟨← b.getObjValAs? String "name", ← b.getObjValAs? ParameterKind "kind"⟩ : Binder)
         | .error _ => pure #[]
       if (h.getObjVal? "binders").isOk && binders.isEmpty then throw "binders are left out when there are none"
+      let excludedOpt : Option (List PropKey) ← match h.getObjVal? "excluded" with
+        | .ok ex => some <$> fromJson? ex
+        | .error _ => pure none
       let body : GraphRow Tree (List Tree) ← fromJson? (← h.getObjVal? "body")
       let kind : HeadKind := match body with
         | .clauses _ => if kinds.isEmpty then .primitive else .literal
-        | .proto _ => .proto
+        | .proto _ _ => .proto
         | _ => .scheme
-      return ({ name := ← h.getObjValAs? String "name", kind, kinds := kinds.toList,
-                binders := binders.toList, body := some body } : Draft)
+      let name ← h.getObjValAs? String "name"
+      let draft : Draft := {
+        name := name, kind := kind, kinds := kinds.toList,
+        binders := binders.toList, body := some body
+      }
+      return (draft, excludedOpt)
+    let heads := parsed.map Prod.fst
     let keys := (List.range heads.size).foldl (fun (m : Std.HashMap String Nat) h =>
       match heads[h]!.kind, heads[h]!.body with
       | .primitive, some (.clauses cs) => if m.contains s!"ground|{spelling cs}" then m
@@ -328,10 +339,14 @@ instance : FromJson State where
       | [] => pure (false, none, [])
       | [[.app p args]] =>
         if !args.toList.isEmpty then throw "an array's prototype is a nullary head's application"
-        let cs := match heads[p]?.bind (·.body) with
-          | some (.clauses cs) | some (.proto cs) => cs
-          | _ => []
-        pure (true, some p, arrayExcludedKeysOf cs)
+        let ex := match parsed[p]?.bind Prod.snd with
+          | some ks => ks
+          | none =>
+            let cs := match heads[p]?.bind (·.body) with
+              | some (.clauses cs) | some (.proto _ cs) => cs
+              | _ => []
+            arrayExcludedKeysOf cs
+        pure (true, some p, ex)
       | _ => throw "every array views one prototype, a nullary head's application"
     -- The built-ins' `unknown`, the type of an array's elements, where arrays are.
     let unknown : Draft := { name := "unknown", kind := .primitive, kinds := [], body := some (.clauses [.source]) }
@@ -782,7 +797,7 @@ private def protoOperands : Clause (List Tree) → List (List Tree)
 
 private def headClauses (s : State) (g : Nat) : List (Clause (List Tree)) :=
   match (s.heads[g]?).bind (·.body) with
-  | some (.clauses cs) | some (.proto cs) => cs
+  | some (.clauses cs) | some (.proto _ cs) => cs
   | _ => []
 
 /-- The heads a prototype operand applies, through its meets; none where a
@@ -817,7 +832,7 @@ def tagPrototypes (s : State) : Except String Unit := do
       -- `clauseKeys` reads, never a callable object or another shape.
       let record := match (s.heads[g]?).bind (·.body) with
         | some (.clauses cs@(_ :: _)) => cs.all fun c => match c with | .refs .. | .dict .. => true | _ => false
-        | some (.proto cs) => cs.all fun c => match c with | .refs .. | .dict .. => true | _ => false
+        | some (.proto _ cs) => cs.all fun c => match c with | .refs .. | .dict .. => true | _ => false
         | _ => false
       if !record then
         throw s!"{(s.heads[h]?).map (·.name) |>.getD "a head"}: a prototype is stated as no record"
@@ -926,12 +941,12 @@ structure Frozen where
 templates binding exactly their locals, meet normal form, a kind per
 parameter. Variances are the checker's, computed when a check asks
 (`Equations.variances`). -/
-def freeze (s : State) : Except String Frozen := do
+def freeze (s : State) (protoFam : ProtoEnv := fun _ => ValueFamily.top) : Except String Frozen := do
   let bodies ← s.heads.mapM fun d => match d.body with
     | some b => pure b
     | none => throw s!"{d.name}: its row was never lowered"
   let E ← Equations.ofRaw (rawHeads s.heads bodies)
-  let E := { E with builtins := if s.arrays then builtinsOf E s.proto (s.keys.get? unknownKey) s.excluded else none }
+  let E := { E with protoFam, builtins := if s.arrays then builtinsOf E s.proto (s.keys.get? unknownKey) s.excluded else none }
   let E := E.memo.withOverlaps
   let ⟨p⟩ ← primitive E
   tagPrototypes s

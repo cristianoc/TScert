@@ -1076,6 +1076,15 @@ theorem builtinsFree_reassign [DecidableEq ι] (G : NormalGraph ι) (η : MixedA
   simp only [builtinsFree, readsFrom_reassign, freeMapOf_reassign]
   rfl
 
+/-- Prototype member lookup reads the graph's rows only. -/
+theorem viewOf_reassign [DecidableEq ι] (G : NormalGraph ι) (η : MixedAssignment ι) (P : List ι) (f : PropKey) :
+    viewOf (reassign G η) P f = viewOf G P f := by
+  have hplain : (reassign G η).plainTy = G.plainTy := rfl
+  have hclauses : (reassign G η).clauses = G.clauses := rfl
+  have hproto : (reassign G η).protoActive = G.protoActive := rfl
+  have hprotos : (reassign G η).protos = G.protos := rfl
+  simp only [viewOf, expand, clausesOf, hplain, hclauses, hproto, hprotos, builtinsFree_reassign]
+
 /-- The same check at a reassignment of the graph's parameter rows. Its
 obligation quantifies over every assignment and reads no `env`, so one proof
 serves every reassignment (`Parametricity`). -/

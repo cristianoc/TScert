@@ -83,7 +83,7 @@ row with its demanded clauses. -/
 @[nospecialize] def expandProto (G : NormalGraph ι) (S : List ι) : List (Clause (List ι)) :=
   if G.plainTy S then clausesOf G S
   else match S with
-    | [i] => if G.protoActive i then (G.protos i).getD [] else []
+    | [i] => if G.protoActive i then ((G.protos i).map Prod.snd).getD [] else []
     | _ => []
 
 /-- Decompose one clause into an exactly equivalent finite union. `bool` is the
@@ -1037,6 +1037,70 @@ where
       if seen.contains l || acc.contains l then acc else l :: acc) []
     if fresh.isEmpty then seen else go fuel (seen ++ fresh.reverse) fresh.reverse
 
+@[nospecialize] def labelBucketAdd (G : NormalGraph ι) (m : Std.HashMap UInt64 (List ι)) (l : ι) :
+    Std.HashMap UInt64 (List ι) :=
+  let k := G.labelHash l
+  m.insert k (l :: m.getD k [])
+
+theorem labelBucketHas_add [DecidableEq ι] (G : NormalGraph ι) (m : Std.HashMap UInt64 (List ι)) (a l : ι) :
+    labelBucketHas G (labelBucketAdd G m a) l = ((l == a) || labelBucketHas G m l) := by
+  unfold labelBucketHas labelBucketAdd
+  rw [Std.HashMap.getD_insert]
+  by_cases hk : G.labelHash a = G.labelHash l
+  · by_cases h : l = a <;> simp [hk, h]
+  · have hne : (l == a) = false := beq_false_of_ne (fun h => hk (h ▸ rfl))
+    simp [hk, hne]
+
+/-- `readsFrom` with `seen` and `acc` indexed by `G.labelHash` for `O(1)`
+membership tests: what the compiler runs (`readsFrom_eq_fast`). -/
+@[nospecialize] def readsFromFast [DecidableEq ι] (G : NormalGraph ι) (fuel : Nat) (S : List ι) : List ι :=
+  let S := S.eraseDups
+  go fuel S (labelBucketSet G S) S
+where
+  go : Nat → List ι → Std.HashMap UInt64 (List ι) → List ι → List ι
+  | 0, seen, _, _ => seen
+  | fuel + 1, seen, seenSet, frontier =>
+    let (fresh, seenSet') := (frontier.flatMap (reads G)).foldl (fun (acc, set) l =>
+      if labelBucketHas G set l then (acc, set) else (l :: acc, labelBucketAdd G set l)) ([], seenSet)
+    if fresh.isEmpty then seen else go fuel (seen ++ fresh.reverse) seenSet' fresh.reverse
+
+private theorem readsFromFast_fold [DecidableEq ι] (G : NormalGraph ι) (seen : List ι) :
+    ∀ (xs acc : List ι) (set : Std.HashMap UInt64 (List ι)),
+      (∀ l, labelBucketHas G set l = (seen.contains l || acc.contains l)) →
+      let r := xs.foldl (fun (acc, set) l =>
+        if labelBucketHas G set l then (acc, set) else (l :: acc, labelBucketAdd G set l)) (acc, set)
+      r.1 = xs.foldl (fun acc l => if seen.contains l || acc.contains l then acc else l :: acc) acc ∧
+      ∀ l, labelBucketHas G r.2 l = (seen.contains l || r.1.contains l)
+  | [], acc, set, hset => ⟨rfl, hset⟩
+  | x :: xs, acc, set, hset => by
+    simp only [List.foldl_cons, hset x]
+    split
+    · exact readsFromFast_fold G seen xs acc set hset
+    · refine readsFromFast_fold G seen xs (x :: acc) (labelBucketAdd G set x) (fun l => ?_)
+      rw [labelBucketHas_add, hset l, List.contains_cons]
+      cases (l == x) <;> cases seen.contains l <;> cases acc.contains l <;> rfl
+
+private theorem readsFromFast_go_eq [DecidableEq ι] (G : NormalGraph ι) :
+    ∀ fuel (seen : List ι) (set : Std.HashMap UInt64 (List ι)) (frontier : List ι),
+      (∀ l, labelBucketHas G set l = seen.contains l) →
+      readsFromFast.go G fuel seen set frontier = readsFrom.go G fuel seen frontier
+  | 0, _, _, _, _ => rfl
+  | fuel + 1, seen, set, frontier, hset => by
+    simp only [readsFromFast.go, readsFrom.go]
+    have hfold := readsFromFast_fold G seen (frontier.flatMap (reads G)) [] set
+      (fun l => by simpa using hset l)
+    rcases hfold with ⟨hf1, hf2⟩
+    rw [hf1]
+    split
+    · rfl
+    · refine readsFromFast_go_eq G fuel _ _ _ (fun l => ?_)
+      rw [hf2 l, hf1, List.contains_append, List.contains_reverse]
+
+@[csimp] theorem readsFrom_eq_fast : @readsFrom = @readsFromFast := by
+  funext ι _ G fuel S
+  exact (readsFromFast_go_eq G fuel S.eraseDups (labelBucketSet G S.eraseDups) S.eraseDups
+    (labelBucketHas_of G S.eraseDups)).symm
+
 /-- The free parameter rows of the rows of `D`, by iteration to a fixed point:
 a parameter row is free in itself, and a row has the free rows of what it
 reads, except a scheme row's own binders. Untrusted: `FreeOk` checks it. -/
@@ -1255,7 +1319,7 @@ prototype row). -/
     | [i] =>
       if G.protoActive i then
         match G.protos i with
-        | some [.refs a bs vs _ _ _ _] =>
+        | some (_, [.refs a bs vs _ _ _ _]) =>
           match ((Stored.views (a :: bs).flatten ++ vs.filter (·.1 != lengthKey)).find? (·.1 == k)).map (·.2) with
           | some F => if builtinsFree G F then some F else none
           | none => none
@@ -3125,7 +3189,8 @@ theorem viewOf_at [DecidableEq ι] {G : NormalGraph ι} {η : MixedAssignment ι
         · rename_i hact
           cases hpr : G.protos i with
           | none => rw [hpr] at hF; cases hF
-          | some cs =>
+          | some tc =>
+            obtain ⟨tag, cs⟩ := tc
             rw [hpr] at hF
             cases cs with
             | nil => simp at hF
@@ -3189,8 +3254,9 @@ theorem lacksKey_at {G : NormalGraph ι} {η : MixedAssignment ι} {P : List ι}
         · simp only [hact, ite_true] at hk
           cases hpr : G.protos i with
           | none => simp [hpr] at hk
-          | some cs =>
-            simp only [hpr, Option.getD_some] at hk
+          | some tc =>
+            obtain ⟨tag, cs⟩ := tc
+            simp only [hpr, Option.map_some, Option.getD_some] at hk
             cases cs with
             | nil => simp at hk
             | cons cl rest =>

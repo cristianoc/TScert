@@ -108,13 +108,6 @@ theorem instanceCandidates_reassign (sub : Option (Renaming G)) (fuel : Nat) (s 
   rw [unifiedInstance_reassign, matchedInstance_reassign]
 
 omit [Hashable ι] [Instantiates ι] in
-private theorem viewOf_reassign (P : List ι) (f : PropKey) :
-    PositiveRules.viewOf (reassign G η) P f = PositiveRules.viewOf G P f := by
-  unfold PositiveRules.viewOf
-  simp only [builtinsFree_reassign]
-  rfl
-
-omit [Hashable ι] [Instantiates ι] in
 private theorem protoChain_reassign (d : Nat) (P : List ι) :
     PositiveCertificates.protoChain (reassign G η) d P = PositiveCertificates.protoChain G d P := by
   induction d generalizing P with

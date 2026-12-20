@@ -65,8 +65,9 @@ def entryRealized_of_step
     {budget : PositiveCertificates.SearchBudget} {force : List String} {fuel : Nat}
     {«given» : Std.HashMap String Json} {m : ModuleNeed} {fm₀ : FilePlans} {forced : StandIns}
     {imported : List (String × QualifiedEffect)} {depends : List (String × List String)}
+    {protoFam : PositiveGraphs.ProtoEnv}
     (hplan : fragmentPlansCore m.module.document m.module.location budget (some m.names) forced force imported
-      depends true true none true = .ok fm₀)
+      depends true true none true [] protoFam = .ok fm₀)
     {ok : List String} {incoming : Established} {reads : List FragmentRead} {tables : List (String × RowTable)}
     (hok : ∀ u ∈ ok, ∃ l ∈ (stepPlans (interfacePrepare «given») m.module.location fm₀ reads incoming tables).fr.leaders,
         moduleUnitId m.module.location ((stepPlans (interfacePrepare «given») m.module.location fm₀ reads incoming tables).fr.unitId l) = u ∧
@@ -95,12 +96,13 @@ interface computation publishing `e` (its module, plans and accepted set as
 `EstablishedStep` states them), a layout of the module at units of the
 step's accepted set whose realization `Chosen` names. -/
 def StepLayouts (budget : PositiveCertificates.SearchBudget) (force : List String) (fuel : Nat)
-    («given» : Std.HashMap String Json) (Chosen : (e : Entry) → EntryRealized e → Prop) (e : Entry) : Prop :=
+    («given» : Std.HashMap String Json) (Chosen : (e : Entry) → EntryRealized e → Prop) (e : Entry)
+    (protoFam : PositiveGraphs.ProtoEnv := fun _ => PositiveGraphs.ValueFamily.top) : Prop :=
   ∀ (hrun : ∀ (ι : Type) [Labels ι], RunSound ι) (hkeep : ∀ (ι : Type) [Labels ι], RunKeepsSummaries ι)
     (m : ModuleNeed) (fm₀ : FilePlans) (forced : StandIns)
     (imported : List (String × QualifiedEffect)) (depends : List (String × List String))
     (hplan : fragmentPlansCore m.module.document m.module.location budget (some m.names) forced force imported
-      depends true true none true = .ok fm₀)
+      depends true true none true [] protoFam = .ok fm₀)
     (ok : List String) (incoming : Established) (reads : List FragmentRead) (tables : List (String × RowTable))
     (hok : ∀ u ∈ ok, ∃ l ∈ (stepPlans (interfacePrepare given) m.module.location fm₀ reads incoming tables).fr.leaders,
         moduleUnitId m.module.location ((stepPlans (interfacePrepare given) m.module.location fm₀ reads incoming tables).fr.unitId l) = u ∧
@@ -118,9 +120,9 @@ theorem realized_of_established
     (hrun : ∀ (ι : Type) [Labels ι], RunSound ι) (hkeep : ∀ (ι : Type) [Labels ι], RunKeepsSummaries ι)
     {budget : PositiveCertificates.SearchBudget} {force : List String} {fuel : Nat}
     {given : Std.HashMap String Json} {Chosen : (e : Entry) → EntryRealized e → Prop}
-    {needs : List ModuleNeed} {incoming : Established} {e : Entry}
-    (hstep : EstablishedStep budget force (interfacePrepare given) (interfaceCheck fuel force given) needs incoming e)
-    (hlay : StepLayouts budget force fuel given Chosen e) : ∃ src : EntryRealized e, Chosen e src := by
+    {needs : List ModuleNeed} {incoming : Established} {e : Entry} {protoFam : PositiveGraphs.ProtoEnv}
+    (hstep : EstablishedStep budget force (interfacePrepare given) (interfaceCheck fuel force given) needs incoming e protoFam)
+    (hlay : StepLayouts budget force fuel given Chosen e protoFam) : ∃ src : EntryRealized e, Chosen e src := by
   obtain ⟨m, -, -, -, fm₀, forced, imported, depends, reads, tables, hplan, ok, he, -, hok⟩ := hstep
   obtain ⟨L, hL⟩ := hlay hrun hkeep m fm₀ forced imported depends hplan ok incoming reads tables hok he
   exact ⟨_, hL⟩
@@ -135,10 +137,10 @@ theorem entries_realized
     (hrun : ∀ (ι : Type) [Labels ι], RunSound ι) (hkeep : ∀ (ι : Type) [Labels ι], RunKeepsSummaries ι)
     {budget : PositiveCertificates.SearchBudget} {force : List String} {fuel : Nat}
     {given : Std.HashMap String Json} {Chosen : (e : Entry) → EntryRealized e → Prop}
-    {M : Type} (order : List M) (est reads : M → List Entry) (hord : ReadsEarlier order est reads)
+    {M : Type} {protoFam : PositiveGraphs.ProtoEnv} (order : List M) (est reads : M → List Entry) (hord : ReadsEarlier order est reads)
     (hstep : ∀ m ∈ order, (∀ e ∈ reads m, ∃ src : EntryRealized e, Chosen e src) → ∀ e ∈ est m,
-      (∃ needs incoming, EstablishedStep budget force (interfacePrepare given) (interfaceCheck fuel force given) needs incoming e) ∧
-      StepLayouts budget force fuel given Chosen e) :
+      (∃ needs incoming, EstablishedStep budget force (interfacePrepare given) (interfaceCheck fuel force given) needs incoming e protoFam) ∧
+      StepLayouts budget force fuel given Chosen e protoFam) :
     ∀ m ∈ order, ∀ e ∈ est m, ∃ src : EntryRealized e, Chosen e src :=
   linkModules order est reads (fun e => ∃ src : EntryRealized e, Chosen e src) hord fun m hm hreads e he => by
     obtain ⟨⟨needs, incoming, hs⟩, hl⟩ := hstep m hm hreads e he
@@ -197,10 +199,10 @@ theorem crossModule_safe
     {budget : PositiveCertificates.SearchBudget}
     {force : List String} {fuel : Nat}
     {given : Std.HashMap String Json} {Chosen : (e : Entry) → EntryRealized e → Prop}
-    {M : Type} (order : List M) (est reads : M → List Entry) (hord : ReadsEarlier order est reads)
+    {M : Type} {protoFam : PositiveGraphs.ProtoEnv} (order : List M) (est reads : M → List Entry) (hord : ReadsEarlier order est reads)
     (hstep : ∀ m ∈ order, (∀ e ∈ reads m, ∃ src : EntryRealized e, Chosen e src) → ∀ e ∈ est m,
-      (∃ needs incoming, EstablishedStep budget force (interfacePrepare given) (interfaceCheck fuel force given) needs incoming e) ∧
-      StepLayouts budget force fuel given Chosen e)
+      (∃ needs incoming, EstablishedStep budget force (interfacePrepare given) (interfaceCheck fuel force given) needs incoming e protoFam) ∧
+      StepLayouts budget force fuel given Chosen e protoFam)
     {f : FilePlans} {selection : Option (List String)} {S : List String} (hover : OverStore f)
     (hsafe : ∀ u ∈ S, ∃ i ∈ f.fr.selected selection, f.fr.unitId i = u ∧ PassUnitSafe f i)
     (layout : ModuleLayout f selection S) (kinds : String → Nat → OutsideKind) {N : Nat} (W₀ : WorldT N)
@@ -232,14 +234,16 @@ structure UnitScc where
 /-- **An SCC's established slots backed by row-table checks**: each slot of kind
 `established e` holds the callee SCC's function value, agrees on its signature
 via `EdgeRowCheck` (either a `Certified` callee's `RowTable` checked inside the
-caller or a link-time `rowTablesAgree` check on a parallel `Stated` edge), and
-has `W₀` above the callee's base world. -/
+caller or a link-time `rowTablesAgree` check on a parallel `Stated` edge) under
+a shared host prototype environment satisfying both stores' demanded prototype
+clauses, and has `W₀` above the callee's base world. -/
 def SccSlots {f : FilePlans} {selection : Option (List String)} {S : List String}
     (m : ModuleLayout f selection S) (kinds : String → Nat → OutsideKind)
     (Chosen : (e : Entry) → EntryRealized e → Prop) {N : Nat} (W₀ : WorldT N) : Prop :=
   ∀ u ∈ m.D, ∀ (k : Nat) v A e, (m.code u).slots[k]? = some (Slot.outside v) → (m.code u).captures[k]? = some A →
     kinds u k = .established e → ∀ src : EntryRealized e, Chosen e src →
       HoldsModuleValue src v ∧ EdgeRowCheck src f A ∧
+        (graphOf src.fm).protoFam = (graphOf f).protoFam ∧
         (graphOf src.fm).ProtoSound ∧ (graphOf f).ProtoSound ∧ Above src.base W₀
 
 /-- Row-table-checked SCC slots satisfy `ChosenSlots` (proved). -/
@@ -248,25 +252,27 @@ theorem chosenSlots_of_sccSlots {f : FilePlans} {selection : Option (List String
     {Chosen : (e : Entry) → EntryRealized e → Prop} {N : Nat} {W₀ : WorldT N}
     (h : SccSlots m kinds Chosen W₀) : ChosenSlots m kinds Chosen W₀ := by
   intro u hu k v A e hs hA hk src hsrc
-  obtain ⟨hv, hrow, hsrcP, hfP, hbase⟩ := h u hu k v A e hs hA hk src hsrc
-  exact ⟨hv, hrow.signatureAgrees hsrcP hfP, hbase⟩
+  obtain ⟨hv, hrow, hpf, hsrcP, hfP, hbase⟩ := h u hu k v A e hs hA hk src hsrc
+  exact ⟨hv, hrow.signatureAgrees hpf hsrcP hfP, hbase⟩
 
 /-- **The per-SCC DAG theorem** (proved, instantiating `crossModule_safe` at
 `M := UnitScc`): over any topological order `order : List UnitScc` of the
 compositional dependency DAG (`ReadsEarlier`), with every inter-SCC edge
 discharged by `SccSlots` (handling both `Certified` edges checked inside the
-caller and parallel `Stated` edges linked by `rowTablesAgree`), every laid-out
-function meets its interface at every budget and its captures meet their types
-in every world above `W₀`. -/
+caller and parallel `Stated` edges linked by `rowTablesAgree`) under any shared
+host prototype environment `protoFam`, every laid-out function meets its
+interface at every budget and its captures meet their types in every world
+above `W₀`. -/
 theorem sccDag_safe
     (hrun : ∀ (ι : Type) [Labels ι], RunSound ι) (hkeep : ∀ (ι : Type) [Labels ι], RunKeepsSummaries ι)
     {budget : PositiveCertificates.SearchBudget}
     {force : List String} {fuel : Nat}
     {given : Std.HashMap String Json} {Chosen : (e : Entry) → EntryRealized e → Prop}
+    {protoFam : PositiveGraphs.ProtoEnv}
     (order : List UnitScc) (est reads : UnitScc → List Entry) (hord : ReadsEarlier order est reads)
     (hstep : ∀ scc ∈ order, (∀ e ∈ reads scc, ∃ src : EntryRealized e, Chosen e src) → ∀ e ∈ est scc,
-      (∃ needs incoming, EstablishedStep budget force (interfacePrepare given) (interfaceCheck fuel force given) needs incoming e) ∧
-      StepLayouts budget force fuel given Chosen e)
+      (∃ needs incoming, EstablishedStep budget force (interfacePrepare given) (interfaceCheck fuel force given) needs incoming e protoFam) ∧
+      StepLayouts budget force fuel given Chosen e protoFam)
     {f : FilePlans} {selection : Option (List String)} {S : List String} (hover : OverStore f)
     (hsafe : ∀ u ∈ S, ∃ i ∈ f.fr.selected selection, f.fr.unitId i = u ∧ PassUnitSafe f i)
     (layout : ModuleLayout f selection S) (kinds : String → Nat → OutsideKind) {N : Nat} (W₀ : WorldT N)

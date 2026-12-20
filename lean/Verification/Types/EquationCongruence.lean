@@ -593,7 +593,7 @@ theorem Equations.values_step (equations : Equations) (apps : equations.Applicat
   | meet bs cs also =>
     have h := (equations.body ha).2
     simp [body, RowTemplate.wellBound] at h
-  | proto cs =>
+  | proto tag cs =>
     have h := (equations.body ha).2
     simp only [body, RowTemplate.wellBound, Bool.and_eq_true, beq_iff_eq] at h
     have hA : A = [] := List.eq_nil_of_length_eq_zero (va.trans h.1.2)
@@ -772,7 +772,7 @@ theorem Equations.arguments_step (equations : Equations) (apps : equations.Appli
   | scheme bs sigs bounds rests resolution =>
     simp [NormalGraph.clauses, NormalGraph.plain, NormalGraph.params, Equations.graph,
       NormalGraph.ofRowMap, Equations.row, Equations.baseRow, Template.instantiate, body, GraphRow.map, GraphRow.union]
-  | proto cs =>
+  | proto _ cs =>
     simp [NormalGraph.clauses, NormalGraph.plain, NormalGraph.params, Equations.graph,
       NormalGraph.ofRowMap, Equations.row, Equations.baseRow, Template.instantiate, body, GraphRow.map, GraphRow.union]
   | param label name kind =>

@@ -32,7 +32,7 @@ structure DomainRegion (G : NormalGraph ι) (domain : SchemeDomain ι .mixed)
     (D : ι → Prop) : Prop where
   reads : ∀ i, D i → ∀ j ∈ PositiveRules.reads G i, D j
   parts : ∀ i, D i → ∀ j ∈ meetParts G i, D j
-  protos : ∀ i, D i → ∀ cs, G.protos i = some cs → ∀ c ∈ cs, ∀ S ∈ c.operands, ∀ j ∈ S, D j
+  protos : ∀ i, D i → ∀ tag cs, G.protos i = some (tag, cs) → ∀ c ∈ cs, ∀ S ∈ c.operands, ∀ j ∈ S, D j
   builtins : ∀ r, G.builtins = some r → ∀ j ∈ r.proto, D j
   unknown : ∀ r, G.builtins = some r → ∀ j ∈ r.unknown, D j
   allowed : ∀ i, D i → ∀ s, G.schemes i = some s → ∀ As,
@@ -242,17 +242,18 @@ private theorem DomainRegion.part {G : NormalGraph ι}
       exact R.scheme h η i hi s hs
     | none =>
       cases hpr : G.protos i with
-      | some cs =>
+      | some tc =>
+        obtain ⟨tag, cs⟩ := tc
         funext n W v
         apply propext
-        change (G.protoFam.1 n W v ∧
+        change ((G.protoFam tag).1 n W v ∧
             builtinExc { G with domain := domain } (setSem fun l => Y (ParameterAssignment.empty .mixed, l)) n W v ∧
             ∀ c ∈ cs, rowSem { G with domain := domain }
               (setSem fun l => Y (ParameterAssignment.empty .mixed, l))
               (setSem fun l => Y (ParameterAssignment.empty .mixed, l))
               ((mixedParameters { G with domain := domain }).arguments (ParameterAssignment.empty .mixed)
                 (setSem fun l => Y (ParameterAssignment.empty .mixed, l))) c n W v) ↔
-          (G.protoFam.1 n W v ∧
+          ((G.protoFam tag).1 n W v ∧
             builtinExc G (setSem fun l => X (ParameterAssignment.empty .mixed, l)) n W v ∧
             ∀ c ∈ cs, rowSem G
               (setSem fun l => X (ParameterAssignment.empty .mixed, l))
@@ -261,7 +262,7 @@ private theorem DomainRegion.part {G : NormalGraph ι}
                 (setSem fun l => X (ParameterAssignment.empty .mixed, l))) c n W v)
         rw [R.exc h]
         refine and_congr Iff.rfl (and_congr Iff.rfl (forall_congr' fun c => imp_congr_right fun hc => ?_))
-        have hD : ∀ S ∈ c.operands, ∀ j ∈ S, D j := R.protos i hi cs hpr c hc
+        have hD : ∀ S ∈ c.operands, ∀ j ∈ S, D j := R.protos i hi tag cs hpr c hc
         have h1 : rowSem { G with domain := domain }
             (setSem fun l => Y (ParameterAssignment.empty .mixed, l))
             (setSem fun l => Y (ParameterAssignment.empty .mixed, l))

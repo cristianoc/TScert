@@ -226,12 +226,13 @@ function states (`d.functions`, the claims the walk proposed). -/
 def EstablishedStep (budget : PositiveCertificates.SearchBudget) (force : List String)
     (prepare : String → FilePlans → FilePlans)
     (check : FilePlans → List Nat → List String × Except String (List String))
-    (needs : List ModuleNeed) (incoming : Established) (e : Entry) : Prop :=
+    (needs : List ModuleNeed) (incoming : Established) (e : Entry)
+    (protoFam : PositiveGraphs.ProtoEnv := fun _ => PositiveGraphs.ValueFamily.top) : Prop :=
   ∃ m ∈ needs, e.1.1 = m.module.location ∧ e.1.2 ∈ m.names ∧
   ∃ (fm₀ : FilePlans) (forced : StandIns) (imported : List (String × QualifiedEffect))
     (depends : List (String × List String)) (reads : List FragmentRead) (tables : List (String × RowTable)),
     fragmentPlansCore m.module.document m.module.location budget (some m.names) forced force imported depends
-      true true none true = .ok fm₀ ∧
+      true true none true [] protoFam = .ok fm₀ ∧
     ∃ ok : List String, e.2.2 ∈ ok ∧
       (∃ u ∈ (stepPlans prepare m.module.location fm₀ reads incoming tables).fr.units,
         ∃ c ∈ (stepPlans prepare m.module.location fm₀ reads incoming tables).fr.d.functions,
@@ -279,8 +280,9 @@ theorem step_units_safe
     {budget : PositiveCertificates.SearchBudget} {force : List String} {fuel : Nat}
     {given : Std.HashMap String Json} {m : ModuleNeed} {fm₀ : FilePlans} {forced : StandIns}
     {imported : List (String × QualifiedEffect)} {depends : List (String × List String)}
+    {protoFam : PositiveGraphs.ProtoEnv}
     (hplan : fragmentPlansCore m.module.document m.module.location budget (some m.names) forced force imported
-      depends true true none true = .ok fm₀)
+      depends true true none true [] protoFam = .ok fm₀)
     {ok : List String} {incoming : Established} {reads : List FragmentRead} {tables : List (String × RowTable)}
     (hok : ∀ u ∈ ok, ∃ l ∈ (stepPlans (fun location f => f.withHeadFacts (RequestCli.forModule location given) false given.isEmpty) m.module.location fm₀
           reads incoming tables).fr.leaders,
