@@ -703,13 +703,15 @@ instance : Monad (SearchM G) where
 
 /-- As `CheckResult.orElse`, the answers of the failed attempt kept. -/
 @[nospecialize] def orElse (x : SearchM G α) (next : Unit → SearchM G α) : SearchM G α := fun s =>
-  let (r, s) := x s
-  match r.value with
-  | some a => (⟨some a, none⟩, s)
-  | none =>
-    let (t, s) := next () s
-    (if t.value.isSome then { t with exhaustion := none }
-     else { t with exhaustion := r.exhaustion <|> t.exhaustion }, s)
+  SinglePass.withInspectChoice (fun (p : CheckResult ι α × Answered G) => p.1.value.isSome)
+    (fun _ => x s)
+    (fun _ (r, s) =>
+      match r.value with
+      | some a => (⟨some a, none⟩, s)
+      | none =>
+        let (t, s) := next () s
+        (if t.value.isSome then { t with exhaustion := none }
+         else { t with exhaustion := r.exhaustion <|> t.exhaustion }, s))
 
 instance : Alternative (SearchM G) where
   failure := lift failure
@@ -739,10 +741,12 @@ its exhaustion. -/
 /-- `x`'s value where it has one, else `y`, `x`'s exhaustion dropped, as an
 `if let some e := x then e else y` over pure results. -/
 @[nospecialize] def firstOr (x : SearchM G α) (y : SearchM G α) : SearchM G α := fun s =>
-  let (r, s) := x s
-  match r.value with
-  | some a => (pure a, s)
-  | none => y s
+  SinglePass.withInspectChoice (fun (p : CheckResult ι α × Answered G) => p.1.value.isSome)
+    (fun _ => x s)
+    (fun _ (r, s) =>
+      match r.value with
+      | some a => (pure a, s)
+      | none => y s)
 
 /-- A step whose result is read as a value of a state computation. -/
 @[inline] def toState (x : SearchM G α) : StateM (Answered G) (CheckResult ι α) := fun s => x s
@@ -752,16 +756,24 @@ end SearchM
 /-- As `List.findCheck?`, the answers threaded through the candidates.
 Tail-recursive over the candidate list so long pools run in constant stack space. -/
 @[nospecialize] def _root_.List.findSearch? {ι : Type} [BEq ι] [Hashable ι] {G : NormalGraph ι} (xs : List β)
-    (f : β → SearchM G α) : SearchM G α :=
-  go none xs
-where
-  go (exh : Option (Exhaustion ι)) : List β → SearchM G α
-    | [] => fun s => (⟨none, exh⟩, s)
-    | x :: xs => fun s =>
+    (f : β → SearchM G α) : SearchM G α := fun s =>
+  let res := SinglePass.withInspectFind
+    (fun (p : CheckResult ι α × Answered G) => p.1.value.isSome)
+    (fun (acc, s) x =>
       let (r, s) := f x s
       match r.value with
       | some a => (⟨some a, none⟩, s)
-      | none => go (exh <|> r.exhaustion) xs s
+      | none => (⟨none, acc.exhaustion <|> r.exhaustion⟩, s))
+    (⟨none, none⟩, s) xs
+  res
+
+/-- Try primary (own/synthesized) candidates first, then remaining `pool`
+candidates marked speculative for `inspect-unit` provenance. -/
+@[nospecialize] def findPrimaryThenPool {ι : Type} [BEq ι] [Hashable ι] [DecidableEq β]
+    {G : NormalGraph ι} (primary pool : List β) (f : β → SearchM G α) : SearchM G α :=
+  (primary.findSearch? f).orElse fun _ => fun s =>
+    SinglePass.withInspectSpeculative fun _ =>
+      (pool.filter (!primary.contains ·)).findSearch? f s
 
 /-- Fast check for `Represents G B c` (`G.plainTy B ∧ expand G B = [c]`),
 short-circuiting multi-label unions as soon as two non-empty clauses appear. -/
@@ -818,6 +830,8 @@ subtype checks during `inspect-unit`. -/
     match ← SinglePass.inspectActiveNode.get with
     | none => pure res
     | some l =>
+      let origin ← SinglePass.inspectSubtypeOrigin.get
+      let speculative ← SinglePass.inspectSpeculative.get
       SinglePass.inspectActiveNode.set none
       let entry ← SinglePass.withoutUnitWork fun _ =>
         let ok := res.1.value.isSome
@@ -826,7 +840,7 @@ subtype checks during `inspect-unit`. -/
         if ok && src == tgt then none
         else
           let wit := if ok then none else failingUnionArms G images A B
-          some ({ source := src, target := tgt, ok, witness := wit } : SinglePass.InspectSubtypeCheck)
+          some ({ source := src, target := tgt, ok, witness := wit, origin, speculative } : SinglePass.InspectSubtypeCheck)
       SinglePass.inspectActiveNode.set (some l)
       if let some c := entry then
         SinglePass.recordInspectNodeSubtype l c
@@ -888,6 +902,11 @@ table of read summaries. -/
     (e : ProgramCertificates.Evidence ι) (codes : CodeEntry ι → Bool := fun _ => false) : SearchM G Unit := fun s =>
   (checkTreeResult G (s.images images) e codes s.summaries.toList, s)
 
+/-- Scope a `SearchM` computation with a provenance label during `inspect-unit`. -/
+@[inline] def withSearchOrigin {ι : Type} [BEq ι] [Hashable ι] {G : NormalGraph ι}
+    (origin : Unit → String) (m : SearchM G α) : SearchM G α := fun s =>
+  SinglePass.withInspectOrigin origin fun _ => m s
+
 /-- The index of a read summary for a read of `f` at a receiver of type `C`
 at result `B`: each member's view of `f`, compared to `B` where it differs.
 A new summary is checked once (`checkReadSummaryResult`) and appended to
@@ -896,6 +915,7 @@ result. Untrusted: the consumer checks the table and each use. -/
 @[nospecialize] def summaryUsing [DecidableEq ι] [Hashable ι] [Instantiates ι]
     (G : NormalGraph ι) (images : InstanceImageCheck G) (C : Ty ι) (f : PropKey) (B : Ty ι) :
     SearchM G Nat := fun s =>
+  SinglePass.withInspectOrigin (fun _ => s!"read .{DebugText.key f}") fun _ =>
   match s.summaryAnswers.get? (C, f, B) with
   | some r => (r, s)
   | none =>
@@ -927,6 +947,7 @@ subtype searches when `ObjectMerge.MergeOk G d R S N` already holds. -/
 @[nospecialize] def mergeSubsUsing [DecidableEq ι] [Hashable ι] [Instantiates ι] (G : NormalGraph ι)
     (images : InstanceImageCheck G) (d : List PropKey) (R S N : Ty ι) :
     SearchM G (List (Ty ι × Ty ι × PositiveCertificates.SubtypeChoices ι)) := fun s0 =>
+  SinglePass.withInspectOrigin (fun _ => "merge") fun _ =>
   if ObjectMerge.MergeOk G d R S N then (pure [], s0)
   else if !G.plainTy R || !G.plainTy S then (failure, s0)
   else Id.run do
@@ -974,25 +995,37 @@ claimed rest within the member's too. -/
 @[nospecialize] def memberProofsUsing [DecidableEq ι] [Hashable ι] [Instantiates ι] (G : NormalGraph ι) (images : InstanceImageCheck G) (O : Ty ι) (k : PropKey)
     (F : Ty ι) : SearchM G (List (List (PositiveCertificates.SubtypeChoices ι) × PositiveCertificates.SubtypeChoices ι) ×
       List (List (PositiveCertificates.SubtypeChoices ι) × PositiveCertificates.SubtypeChoices ι × PositiveCertificates.SubtypeChoices ι) ×
-      List (PositiveCertificates.SubtypeChoices ι)) := do
-  let m ← ProgramTyping.memberOf G O k
-  -- At a quantified signature, the member bound to its host is the scheme.
-  if expand G F = [] && m.schemes.contains F then return ([], [], [])
-  let [.arrs L S] := expand G F | none
-  let calls ← L.mapM fun q => m.calls.findSearch? fun c => do
-    if q.arguments.length != c.arguments.length || !c.effect.bindCovers 0 q.effect then none
-    let ps ← (q.arguments.zip c.arguments).mapM fun (D, C) => subtypeUsing G images D C
-    let pr ← subtypeUsing G images c.result q.result
-    pure (ps, pr)
-  let rests ← S.mapM fun s => m.rests.findSearch? fun c => do
-    if s.arguments.1.length != c.arguments.1.length || !c.effect.bindCovers 0 s.effect then none
-    let ps ← (s.arguments.1.zip c.arguments.1).mapM fun (D, C) => subtypeUsing G images D C
-    let pe ← subtypeUsing G images s.arguments.2 c.arguments.2
-    let pr ← subtypeUsing G images c.result s.result
-    pure (ps, pe, pr)
-  -- The object's type within each type the member's host must meet.
-  let receivers ← m.receivers.mapM fun T => subtypeUsing G images O T
-  pure (calls, rests, receivers)
+      List (PositiveCertificates.SubtypeChoices ι)) :=
+  withSearchOrigin (fun _ => s!"member .{DebugText.key k}") do
+    let m ← ProgramTyping.memberOf G O k
+    -- At a quantified signature, the member bound to its host is the scheme.
+    if expand G F = [] && m.schemes.contains F then return ([], [], [])
+    let [.arrs L S] := expand G F | none
+    let calls ← L.mapM fun q => m.calls.findSearch? fun c => do
+      if q.arguments.length != c.arguments.length || !c.effect.bindCovers 0 q.effect then none
+      let ps ← (q.arguments.zip c.arguments).mapM fun (D, C) => subtypeUsing G images D C
+      let pr ← subtypeUsing G images c.result q.result
+      pure (ps, pr)
+    let rests ← S.mapM fun s => m.rests.findSearch? fun c => do
+      if s.arguments.1.length != c.arguments.1.length || !c.effect.bindCovers 0 s.effect then none
+      let ps ← (s.arguments.1.zip c.arguments.1).mapM fun (D, C) => subtypeUsing G images D C
+      let pe ← subtypeUsing G images s.arguments.2 c.arguments.2
+      let pr ← subtypeUsing G images c.result s.result
+      pure (ps, pe, pr)
+    -- The object's type within each type the member's host must meet.
+    let receivers ← m.receivers.mapM fun T => subtypeUsing G images O T
+    pure (calls, rests, receivers)
+
+/-- Scope subtype provenance to the rule and term carried by evidence `e`. -/
+@[nospecialize] def withEvidenceOrigin {ι α : Type} (e : ProgramCertificates.Evidence ι) (f : Unit → α) : α :=
+  let r := match e with | .node _ r _ => r
+  SinglePass.withInspectRuleOrigin (fun _ => DebugText.ruleName r)
+    (fun names => DebugText.termWithNames names (claim e).term) (DebugText.ruleIsLeaf r) f
+
+/-- Scope a `SearchM` computation to the rule and term carried by evidence `e`. -/
+@[inline] def withSearchEvidenceOrigin {ι : Type} [BEq ι] [Hashable ι] {G : NormalGraph ι}
+    (e : ProgramCertificates.Evidence ι) (m : SearchM G α) : SearchM G α := fun s =>
+  withEvidenceOrigin e fun _ => m s
 
 /-- A subsumption step to `A`. Where the types are not comparable as they are,
 search proposes a comparison with each aliased label read as its alias, which
@@ -1001,11 +1034,12 @@ only a body check that admits those aliases accepts. -/
     (aliases : List (ι × ι)) (e : ProgramCertificates.Evidence ι) (A : Ty ι) :
     SearchM G (ProgramCertificates.Evidence ι) := do
   if (claim e).type = A then return e
-  let p ← (subtypeUsing G images (claim e).type A).orElse fun _ =>
-    if aliases.isEmpty then none else
-      subtypeUsing G images (ProgramCertificates.renameTy aliases (claim e).type)
-        (ProgramCertificates.renameTy aliases A)
-  return .node ⟨(claim e).context, (claim e).term, A⟩ (.sub p) [e]
+  withSearchEvidenceOrigin e do
+    let p ← (subtypeUsing G images (claim e).type A).orElse fun _ =>
+      if aliases.isEmpty then none else
+        subtypeUsing G images (ProgramCertificates.renameTy aliases (claim e).type)
+          (ProgramCertificates.renameTy aliases A)
+    return .node ⟨(claim e).context, (claim e).term, A⟩ (.sub p) [e]
 
 /-- A subsumption step to `A` by a comparison already made: `p` compares
 `e`'s type to `A`, as `coerce` would compare them again. -/
@@ -1075,6 +1109,12 @@ pool's, each once. -/
   | some R => R :: pool.filter (· != R)
   | none => pool
 
+/-- Search a term's synthesized type first, then remaining `pool` candidates
+marked speculative for `inspect-unit` provenance. -/
+@[nospecialize] def findSynthesizedFirst [DecidableEq ι] [Hashable ι] {G : NormalGraph ι}
+    (Γ : List (Ty ι)) (a : Tm) (pool : List (Ty ι)) (f : Ty ι → SearchM G α) : SearchM G α :=
+  findPrimaryThenPool (synthesized G Γ a).toList pool f
+
 /-- Search ordinary typing rules. Every recursive expression request decreases
 search fuel, including implicit let typing. Suggestions only prioritize candidate
 types; every premise is proved in the actual context, even when the suggestion
@@ -1109,10 +1149,12 @@ came from a different context. No execution budget is inspected. -/
         let ps ← B.mapM fun b => recur (Γ.set i [b]) t A
         pure (ProgramCertificates.Evidence.node ⟨Γ,t,A⟩ (.unionVar i) ps)
     -- The types an operand may be read at as a string: a slot's own, then
-    -- the pool's, each all strings.
-    let stringOperands := fun (a : Tm) =>
-      ((match a with | .var i => (Γ[i]?).toList | _ => []) ++ pool).filter fun S =>
+    -- the pool's (speculative), each all strings.
+    let findStringOperands := fun (a : Tm) (f : Ty ι → SearchM G (ProgramCertificates.Evidence ι)) =>
+      let own := (match a with | .var i => (Γ[i]?).toList | _ => []).filter fun S =>
         decide (Answers G S .isStr true)
+      let rest := pool.filter fun S => decide (Answers G S .isStr true)
+      findPrimaryThenPool own rest f
     let tryLitOrFam := fun (litC : Clause (Ty ι)) (litR : Rule ι) (famC : Clause (Ty ι)) (famR : Rule ι)
         (direct? : Option ι) =>
       if representsClause G A litC then pure (leaf A litR)
@@ -1203,9 +1245,11 @@ came from a different context. No execution budget is inspected. -/
           if args.length > p.arguments.length ||
             !(p.effect.plain || p.effect.promise.isNone && admits p.effect t) then none else do
           let ef ← recur Γ f F
-          let eas ← (args.zip p.arguments).mapM fun (a,D) => recur Γ a D
-          let eus ← (p.arguments.drop args.length).mapM fun D => recur Γ .undef D
-          let sub ← subtypeUsing G images p.result A
+          let eas ← (args.zip p.arguments).zipIdx.mapM fun ((a,D), idx) =>
+            withSearchOrigin (fun _ => s!"arg #{idx}") (recur Γ a D)
+          let eus ← (p.arguments.drop args.length).zipIdx.mapM fun (D, idx) =>
+            withSearchOrigin (fun _ => s!"arg #{args.length + idx}") (recur Γ .undef D)
+          let sub ← withSearchOrigin (fun _ => "construct result") (subtypeUsing G images p.result A)
           pure (coerceBy sub (.node ⟨Γ,t,p.result⟩ (.construct p.effect) (ef :: eas ++ eus)) A)
         -- A variadic construct signature: the fixed actuals at its
         -- parameters, then the further parts as a variadic call's.
@@ -1213,24 +1257,28 @@ came from a different context. No execution budget is inspected. -/
           let k := Ps.length
           if args.length < k || (flags.take k).any id || !effect.plain then none else do
           let ef ← recur Γ f F
-          let eas ← (args.zip Ps).mapM fun (a,D) => recur Γ a D
+          let eas ← (args.zip Ps).zipIdx.mapM fun ((a,D), idx) =>
+            withSearchOrigin (fun _ => s!"arg #{idx}") (recur Γ a D)
           let parts := args.drop k
           let partFlags := flags.drop k
           let eps ← if partFlags.any id then do
               let E ← restElem G P
-              parts.mapM fun a => match a with
+              parts.zipIdx.mapM fun (a, idx) =>
+                withSearchOrigin (fun _ => s!"arg #{k + idx}") <| match a with
                 | .spread s => pool.findSearch? fun S =>
                     if decide (SpreadsInto G S E) then recur Γ s S else none
                 | a => recur Γ a E
             else do
               let [.pack T []] := expand G P | none
-              parts.zipIdx.mapM fun (a, i) => do recur Γ a (← positionTy T i)
-          let sub ← subtypeUsing G images B A
+              parts.zipIdx.mapM fun (a, i) => do
+                withSearchOrigin (fun _ => s!"arg #{k + i}") (recur Γ a (← positionTy T i))
+          let sub ← withSearchOrigin (fun _ => "construct result") (subtypeUsing G images B A)
           let e := ProgramCertificates.Evidence.node ⟨Γ,t,B⟩ (.constructRest k partFlags P) (ef :: eas ++ eps)
           (checkTreeS G images e).map fun _ => coerceBy sub e A
       let (seenOwn, ownArr) := keepFirst {} own
-      return (ownArr.toList.findSearch? tryCtor).orElse fun _ =>
-        pool.findSearch? fun F => if seenOwn.contains F then failure else tryCtor F
+      return (ownArr.toList.findSearch? tryCtor).orElse fun _ => fun s =>
+        SinglePass.withInspectSpeculative fun _ =>
+          (pool.findSearch? fun F => if seenOwn.contains F then failure else tryCtor F) s
     -- `.bind`'s forwarding descriptor: a leaf whose checker reads the saved
     -- slots from the context; the claimed type, or a pool type, is its result.
     | .makeAt (.bound (.var _) (.var _) _) [] [] =>
@@ -1274,8 +1322,9 @@ came from a different context. No execution budget is inspected. -/
         if preferred.isEmpty then pool.findSearch? tryLet
         else
           let (seenPref, prefArr) := keepFirst {} preferred
-          (prefArr.toList.findSearch? tryLet).orElse fun _ =>
-            pool.findSearch? fun B => if seenPref.contains B then failure else tryLet B
+          (prefArr.toList.findSearch? tryLet).orElse fun _ => fun s =>
+            SinglePass.withInspectSpeculative fun _ =>
+              (pool.findSearch? fun B => if seenPref.contains B then failure else tryLet B) s
     | .invoke f recv args =>
       -- A callee read from a slot is tried first at the slot's own type, a
       -- fixed signature of it before its variadic ones (a call of a guard at
@@ -1298,9 +1347,11 @@ came from a different context. No execution budget is inspected. -/
           let parts := args.drop k
           if !omitted.isEmpty && !parts.isEmpty then none else do
           let ef ← recur Γ f F
-          let er ← recur Γ recv Rt
-          let eas ← (args.zip Ps).mapM fun (a,D) => recur Γ a D
-          let eus ← omitted.mapM fun D => recur Γ .undef D
+          let er ← withSearchOrigin (fun _ => "receiver") (recur Γ recv Rt)
+          let eas ← (args.zip Ps).zipIdx.mapM fun ((a,D), idx) =>
+            withSearchOrigin (fun _ => s!"arg #{idx}") (recur Γ a D)
+          let eus ← omitted.zipIdx.mapM fun (D, idx) =>
+            withSearchOrigin (fun _ => s!"arg #{k + idx}") (recur Γ .undef D)
           let flags := parts.map fun a => match a with | .spread _ => true | _ => false
           -- A rest that is a packed binder takes one spread of the spine of
           -- one of its values, after the fixed actuals.
@@ -1308,20 +1359,22 @@ came from a different context. No execution budget is inspected. -/
               (parts, P.find? fun l => G.parameterKinds l == some .packed) then
             if key == CallArguments.arraySpineField && omitted.isEmpty then
               let ea ← ((Γ ++ pool).filter fun C => decide (PackedBy G C q)).findSearch? fun C => recur Γ a C
-              let sub ← subtypeUsing G images B A
+              let sub ← withSearchOrigin (fun _ => "call result") (subtypeUsing G images B A)
               let e := ProgramCertificates.Evidence.node ⟨Γ,t,B⟩
                 (.callPacked effect k q P) (ef :: er :: eas ++ [ea])
               return ← (checkTreeS G images e).map fun _ => coerceBy sub e A
           let eps ← if flags.any id then do
               let E ← restElem G P
-              parts.mapM fun a => match a with
+              parts.zipIdx.mapM fun (a, idx) =>
+                withSearchOrigin (fun _ => s!"arg #{k + idx}") <| match a with
                 | .spread s => pool.findSearch? fun S =>
                     if decide (SpreadsInto G S E) then recur Γ s S else none
                 | a => recur Γ a E
             else do
               let [.pack T []] := expand G P | none
-              parts.zipIdx.mapM fun (a, i) => do recur Γ a (← positionTy T i)
-          let sub ← subtypeUsing G images B A
+              parts.zipIdx.mapM fun (a, i) => do
+                withSearchOrigin (fun _ => s!"arg #{k + i}") (recur Γ a (← positionTy T i))
+          let sub ← withSearchOrigin (fun _ => "call result") (subtypeUsing G images B A)
           let e := ProgramCertificates.Evidence.node ⟨Γ,t,B⟩
             (.callRest effect k omitted.length flags P) (ef :: er :: eas ++ eus ++ eps)
           (checkTreeS G images e).map fun _ => coerceBy sub e A
@@ -1348,15 +1401,19 @@ came from a different context. No execution budget is inspected. -/
           if args.length > p.arguments.length then none else do
             let omitted := p.arguments.drop args.length
             let ef ← recur Γ f F
-            let er ← recur Γ recv p.receiver
-            let eas ← (args.zip p.arguments).mapM fun (a,D) => recur Γ a D
-            let eus ← omitted.mapM fun D => recur Γ .undef D
-            let sub ← subtypeUsing G images p.result A
+            let er ← withSearchOrigin (fun _ => "receiver") (recur Γ recv p.receiver)
+            let eas ← (args.zip p.arguments).zipIdx.mapM fun ((a,D), idx) =>
+              withSearchOrigin (fun _ => s!"arg #{idx}") (recur Γ a D)
+            let eus ← omitted.zipIdx.mapM fun (D, idx) =>
+              withSearchOrigin (fun _ => s!"arg #{args.length + idx}") (recur Γ .undef D)
+            let sub ← withSearchOrigin (fun _ => "call result") (subtypeUsing G images p.result A)
             pure (coerceBy sub (.node ⟨Γ,t,p.result⟩ (r p.effect) (ef :: er :: eas ++ eus)) A)
         (ordered.findSearch? fun p => if stating p && admits p.effect t then attempt p else none) <|>
           ordered.findSearch? fun p => if stating p then none else attempt p
       -- A callee or, for a method dispatched on its object, the receiver.
-      return (direct own <|> variadic own <|> variadic pool <|> direct pool).firstOr
+      let poolCalls : SearchM G (ProgramCertificates.Evidence ι) := fun s =>
+        SinglePass.withInspectSpeculative fun _ => (variadic pool <|> direct pool) s
+      return (direct own <|> variadic own <|> poolCalls).firstOr
         (splitReceiver f <|> splitReceiver recv)
     | .makeAt .absent ns inits =>
       return (A :: pool).findSearch? fun R => do
@@ -1386,7 +1443,7 @@ came from a different context. No execution budget is inspected. -/
       -- A key of a class within an index's reads through it: a string
       -- through a string index, a number through a number or string index, a
       -- symbol through a symbol index.
-      return (synthesizedFirst G Γ a (A :: pool)).findSearch? fun R => do
+      return findSynthesizedFirst Γ a (A :: pool) fun R => do
         let [.dict _ [] _ ix _ _ _ _ _] := expand G R | none
         ix.findSearch? fun (Kx, E) =>
         [IndexKeys.strings, .numeric, .symbols].findSearch? fun KK => do
@@ -1398,10 +1455,11 @@ came from a different context. No execution budget is inspected. -/
               let B := E ++ U
               let ea ← recur Γ a R
               let ek ← recur Γ key K
-              let sub ← subtypeUsing G images B A
-              pure (coerceBy sub (.node ⟨Γ,t,B⟩ (.indexDict Kx KK E U) [ea, ek]) A)
+              let e := ProgramCertificates.Evidence.node ⟨Γ,t,B⟩ (.indexDict Kx KK E U) [ea, ek]
+              let sub ← fun s => withEvidenceOrigin e fun _ => subtypeUsing G images B A s
+              pure (coerceBy sub e A)
     | .readAt f a =>
-      let direct := (synthesizedFirst G Γ a pool).findSearch? fun R => do
+      let direct := findSynthesizedFirst Γ a pool fun R => do
         -- An invariant field reads at its contract; a view field at its bound;
         -- an optional field, writable or readonly, at its type or `undefined`; a key a
         -- bound does not admit at the prototype's field or view.
@@ -1427,8 +1485,9 @@ came from a different context. No execution budget is inspected. -/
                 if expand G U == [.undef] then some (B ++ U, Rule.readDict K B U) else none
           | _ => none )
         let ea ← recur Γ a R
-        let sub ← subtypeUsing G images B A
-        pure (coerceBy sub (.node ⟨Γ,t,B⟩ r [ea]) A)
+        let e := ProgramCertificates.Evidence.node ⟨Γ,t,B⟩ r [ea]
+        let sub ← fun s => withEvidenceOrigin e fun _ => subtypeUsing G images B A s
+        pure (coerceBy sub e A)
       -- A read of a slot holding a union, each member's view of the key
       -- within `A`: one checked summary of the request's table.
       let summarized : SearchM G (ProgramCertificates.Evidence ι) := do
@@ -1439,7 +1498,7 @@ came from a different context. No execution budget is inspected. -/
         pure (.node ⟨Γ,t,A⟩ (.readSummary k) [])
       return summarized.orElse fun _ => direct.orElse fun _ => splitReceiver a
     | .writeAt f a b =>
-      let direct := (synthesizedFirst G Γ a pool).findSearch? fun R => do
+      let direct := findSynthesizedFirst Γ a pool fun R => do
         let (fs,r) ← match expand G R with
           | [.refs fs [] _ _ _ _ _] => some (fs,Rule.write)
           | [.callable fs _ _ _ _] | [.ctors _ _ fs _ _] => some (fs,Rule.writeCallable)
@@ -1496,11 +1555,12 @@ came from a different context. No execution budget is inspected. -/
       let fast := hintsA.findSearch? fun R => do
         let ea ← recur Γ a R
         (hintsB.filter (okPair R)).findSearch? (tryPair R ea)
-      return fast.orElse fun _ =>
-        let operands := pool.filter okOperand
-        (hintsA ++ operands).findSearch? fun R => do
-          let ea ← recur Γ a R
-          ((hintsB ++ operands).filter (okPair R)).findSearch? (tryPair R ea)
+      return fast.orElse fun _ => fun s =>
+        SinglePass.withInspectSpeculative fun _ =>
+          let operands := pool.filter okOperand
+          ((hintsA ++ operands).findSearch? fun R => do
+            let ea ← recur Γ a R
+            ((hintsB ++ operands).filter (okPair R)).findSearch? (tryPair R ea)) s
     -- A literal with spreads: a spine type of any length at some element
     -- type, each plain part at it, and for each spread a pool spine type
     -- whose elements it admits.
@@ -1532,10 +1592,10 @@ came from a different context. No execution budget is inspected. -/
         (checkTreeS G images e).bind fun _ => coerce G images aliases e A
     | .elemAt a i =>
       -- A spine read through a union of array objects splits the receiver.
-      let direct := (synthesizedFirst G Γ a pool).findSearch? fun L => do
+      let direct := findSynthesizedFirst Γ a pool fun L => do
         let [.list T []] := expand G L | none
         let ea ← recur Γ a L
-        (synthesizedFirst G Γ i pool).findSearch? fun I => do
+        findSynthesizedFirst Γ i pool fun I => do
           let ei ← recur Γ i I
           match expand G I with
           | [.numLit b] => do
@@ -1557,10 +1617,12 @@ came from a different context. No execution budget is inspected. -/
                 (checkTreeS G images e).bind fun _ => coerce G images aliases e A
             | _ => none
       -- A string's code unit at a numeric key: a string or `undefined`.
-      let string := (stringOperands a).findSearch? fun S => do
+      let ownIdx := (match i with | .var k => (Γ[k]?).toList | _ => []).filter fun I =>
+        decide (Answers G I .isNum true)
+      let poolIdx := pool.filter fun I => decide (Answers G I .isNum true)
+      let string := findStringOperands a fun S => do
         let ea ← recur Γ a S
-        pool.findSearch? fun I => do
-          if !decide (Answers G I .isNum true) then none else do
+        findPrimaryThenPool ownIdx poolIdx fun I => do
           let ei ← recur Γ i I
           (A :: pool).findSearch? fun T => do
             if expand G T != [.str] then none else do
@@ -1571,10 +1633,10 @@ came from a different context. No execution budget is inspected. -/
         let .readAt _ receiver := a | none
         splitReceiver receiver
     | .setElem a i v =>
-      return (synthesizedFirst G Γ a pool).findSearch? fun L => do
+      return findSynthesizedFirst Γ a pool fun L => do
         let [.list T []] := expand G L | none
         let ea ← recur Γ a L
-        (synthesizedFirst G Γ i pool).findSearch? fun I => do
+        findSynthesizedFirst Γ i pool fun I => do
           let [.numLit b] := expand G I | none
           let ei ← recur Γ i I
           let k ← indexOfBits b
@@ -1583,7 +1645,7 @@ came from a different context. No execution budget is inspected. -/
           let e := ProgramCertificates.Evidence.node ⟨Γ,t,L⟩ .setElem [ea,ei,ev]
           (checkTreeS G images e).bind fun _ => coerce G images aliases e A
     | .lenOf a =>
-      let spine := (synthesizedFirst G Γ a pool).findSearch? fun L => do
+      let spine := findSynthesizedFirst Γ a pool fun L => do
         let [.list _ []] := expand G L | none
         let ea ← recur Γ a L
         (A :: pool).findSearch? fun N =>
@@ -1591,7 +1653,7 @@ came from a different context. No execution budget is inspected. -/
           let e := ProgramCertificates.Evidence.node ⟨Γ,t,N⟩ .len [ea]
           (checkTreeS G images e).bind fun _ => coerce G images aliases e A
       -- A string's own `length`.
-      return spine <|> (stringOperands a).findSearch? fun S => do
+      return spine <|> findStringOperands a fun S => do
         let ea ← recur Γ a S
         (A :: pool).findSearch? fun N =>
           if !representsClause G N .num then none else
@@ -1602,9 +1664,9 @@ came from a different context. No execution budget is inspected. -/
       -- type; the result the requested type, when every pair of their
       -- clauses merges into it, else a pool type coerced to it.
       let slot (x : Tm) := match x with | .var i => Γ[i]?.toList | _ => []
-      return (slot a ++ pool).findSearch? fun R => do
+      return findPrimaryThenPool (slot a) pool fun R => do
         let ea ← recur Γ a R
-        (slot b ++ pool).findSearch? fun S => do
+        findPrimaryThenPool (slot b) pool fun S => do
           let eb ← recur Γ b S
           (A :: pool).findSearch? fun N => do
             let subs ← mergeSubsUsing G images d R S N
@@ -1619,9 +1681,9 @@ came from a different context. No execution budget is inspected. -/
         | .refs [(_, _, T)] [] [] [] [] _ => some T
         | .dict [] [] [] [(_, T)] [] [] [] _ => some T
         | _ => none
-      return (slot k ++ pool).findSearch? fun K => do
+      return findPrimaryThenPool (slot k) pool fun K => do
         let ek ← recur Γ k K
-        (slot a ++ held.eraseDups ++ pool).findSearch? fun B => do
+        findPrimaryThenPool (slot a ++ held.eraseDups) pool fun B => do
           let ea ← recur Γ a B
           (A :: pool).findSearch? fun N =>
             if ComputedKey.KeyedOk G K B N then
@@ -1629,8 +1691,8 @@ came from a different context. No execution budget is inspected. -/
             else none
     | .throw a =>
       -- A throw has every type; its operand, at a type of its own.
-      let types := (match a with | .var i => Γ[i]?.toList | _ => []) ++ pool
-      return types.findSearch? fun B => do
+      let own := match a with | .var i => Γ[i]?.toList | _ => []
+      return findPrimaryThenPool own pool fun B => do
         if !(decide (SourceValues G B)) then none else do
         let ea ← recur Γ a B
         some (ProgramCertificates.Evidence.node ⟨Γ,t,A⟩ .throw [ea])
@@ -1750,83 +1812,84 @@ observation comes from graph dispatch, never from supplied point annotations. -/
     (observed : Option (Nat × BranchRefinement.Observation) := none)
     (fields : List (Nat × PropKey) := []) (optionals : List (Nat × PropKey) := [])
     (cells : HeapFacts.Facts := []) :
-    SearchM G (EdgeEvidence ι) := do
-  let c ← claims[target.label]?
-  -- An edge out of a context no environment meets is never taken
-  -- (`vacuous-edge`): the checker needs no slot evidence.
-  if ControlFlow.unsatisfiable G Γ then
-    return List.replicate c.context.length {}
-  if let some (tested, o) := observed then
-    if Γ[tested]?.isNone then failure
-    -- An observation the tested type rules out: the edge is never taken.
-    if (Γ[tested]?).any (fun A => BranchRefinement.impossible G A o || BranchRefinement.impossibleKey G A o) then
+    SearchM G (EdgeEvidence ι) :=
+  withSearchOrigin (fun _ => s!"edge → n{target.label}") do
+    let c ← claims[target.label]?
+    -- An edge out of a context no environment meets is never taken
+    -- (`vacuous-edge`): the checker needs no slot evidence.
+    if ControlFlow.unsatisfiable G Γ then
       return List.replicate c.context.length {}
-  if let some slots := target.mapping then
-    if slots.length != c.context.length then failure
-  -- Each target slot with the source slot its mapping reads (the lengths
-  -- agree, as just checked), the source context read by index.
-  let sources := match target.mapping with
-    | none => List.range c.context.length
-    | some slots => slots
-  let Γs := Γ.toArray
-  (c.context.zip sources).mapM fun (B, s) => do
-    let A ← Γs[s]?
-    match observed with
-    | some (tested, o) =>
-      if s == tested then
-        match o with
-        | .boolean q =>
-          -- The answer is a member of the target's type, or the target's
-          -- type holds every value of the tested one.
-          if BranchRefinement.booleanMember G B q then pure {} else subtypeUsing G images A B
-        | .tag t q =>
-          if BranchRefinement.tagMember G B t q then pure {}
-          else (subtypeUsing G images (BranchRefinement.tagSlice G A t q) B).orElse fun _ =>
-            -- A passed `in` test: the key is present from then on.
-            if BranchRefinement.presentKey t q (BranchRefinement.promotes G (BranchRefinement.tagSlice G A t q) B)
-            then some {}
-            -- A passed `Array.isArray`: a record's member is a built-in array.
-            else if t == .isArray && q && BranchRefinement.arraySlice G A B then some {}
-            -- A type parameter's value: its meet with what the test admits.
-            else if BranchRefinement.meetSlice G A B t q then some {}
-            -- A tag set: the elements the test leaves.
-            else if BranchRefinement.setSlice G A B t q then some {}
-            -- `unknown`: the kinds the test leaves.
-            else if BranchRefinement.sourceSlice G A B t q then some {}
-            -- A passed `in` test dropping arms with an uninhabited optional field at `k`.
-            else match t, q with
-            | .hasKey k, true =>
-              let S := BranchRefinement.hasKeySlice G (BranchRefinement.tagSlice G A (.hasKey k) true) k
-              (subtypeUsing G images S B).orElse fun _ =>
-                if BranchRefinement.promotes G S B k then some {} else none
-            | _, _ => none
-      else ((subtypeUsing G images A B).orElse (fun _ => match o with
-        -- An object the tested value was read from keeps the labels whose
-        -- field admits the observation.
-        | .tag t q => (fields ++ optionals).findSearch? fun (k, f) =>
-            if k == s then subtypeUsing G images (BranchRefinement.fieldSlice G A f t q) B
+    if let some (tested, o) := observed then
+      if Γ[tested]?.isNone then failure
+      -- An observation the tested type rules out: the edge is never taken.
+      if (Γ[tested]?).any (fun A => BranchRefinement.impossible G A o || BranchRefinement.impossibleKey G A o) then
+        return List.replicate c.context.length {}
+    if let some slots := target.mapping then
+      if slots.length != c.context.length then failure
+    -- Each target slot with the source slot its mapping reads (the lengths
+    -- agree, as just checked), the source context read by index.
+    let sources := match target.mapping with
+      | none => List.range c.context.length
+      | some slots => slots
+    let Γs := Γ.toArray
+    (c.context.zip sources).mapM fun (B, s) => do
+      let A ← Γs[s]?
+      match observed with
+      | some (tested, o) =>
+        if s == tested then
+          match o with
+          | .boolean q =>
+            -- The answer is a member of the target's type, or the target's
+            -- type holds every value of the tested one.
+            if BranchRefinement.booleanMember G B q then pure {} else subtypeUsing G images A B
+          | .tag t q =>
+            if BranchRefinement.tagMember G B t q then pure {}
+            else (subtypeUsing G images (BranchRefinement.tagSlice G A t q) B).orElse fun _ =>
+              -- A passed `in` test: the key is present from then on.
+              if BranchRefinement.presentKey t q (BranchRefinement.promotes G (BranchRefinement.tagSlice G A t q) B)
+              then some {}
+              -- A passed `Array.isArray`: a record's member is a built-in array.
+              else if t == .isArray && q && BranchRefinement.arraySlice G A B then some {}
+              -- A type parameter's value: its meet with what the test admits.
+              else if BranchRefinement.meetSlice G A B t q then some {}
+              -- A tag set: the elements the test leaves.
+              else if BranchRefinement.setSlice G A B t q then some {}
+              -- `unknown`: the kinds the test leaves.
+              else if BranchRefinement.sourceSlice G A B t q then some {}
+              -- A passed `in` test dropping arms with an uninhabited optional field at `k`.
+              else match t, q with
+              | .hasKey k, true =>
+                let S := BranchRefinement.hasKeySlice G (BranchRefinement.tagSlice G A (.hasKey k) true) k
+                (subtypeUsing G images S B).orElse fun _ =>
+                  if BranchRefinement.promotes G S B k then some {} else none
+              | _, _ => none
+        else ((subtypeUsing G images A B).orElse (fun _ => match o with
+          -- An object the tested value was read from keeps the labels whose
+          -- field admits the observation.
+          | .tag t q => (fields ++ optionals).findSearch? fun (k, f) =>
+              if k == s then subtypeUsing G images (BranchRefinement.fieldSlice G A f t q) B
+              else none
+          | .boolean _ => none) |>.orElse fun _ =>
+          -- One read through an optional key, where the observation rules out
+          -- the `undefined` an absent key reads: the key is present.
+          if BranchRefinement.excludesUndef o && optionals.any (fun (k, f) =>
+              k == s && BranchRefinement.promotes G A B f)
+          then some {} else none) |>.orElse (fun _ => match o with
+          -- Read through an optional key the observation shows present: the
+          -- object keeps the labels of its present slice.
+          | .tag t q =>
+            if BranchRefinement.excludesUndef o then optionals.findSearch? fun (k, f) =>
+              if k == s then subtypeUsing G images (BranchRefinement.presentSlice G A f t q) B
+              else none
             else none
-        | .boolean _ => none) |>.orElse fun _ =>
-        -- One read through an optional key, where the observation rules out
-        -- the `undefined` an absent key reads: the key is present.
-        if BranchRefinement.excludesUndef o && optionals.any (fun (k, f) =>
-            k == s && BranchRefinement.promotes G A B f)
-        then some {} else none) |>.orElse (fun _ => match o with
-        -- Read through an optional key the observation shows present: the
-        -- object keeps the labels of its present slice.
-        | .tag t q =>
-          if BranchRefinement.excludesUndef o then optionals.findSearch? fun (k, f) =>
-            if k == s then subtypeUsing G images (BranchRefinement.presentSlice G A f t q) B
+          | .boolean _ => none) |>.orElse fun _ =>
+          -- An object a cell fact is about keeps the labels its field's
+          -- observed contents admit.
+          cells.findSearch? fun fct =>
+            if fct.slot == s then
+              subtypeUsing G images (BranchRefinement.factSlice G A fct.field fct.contents.atomsView) B
             else none
-          else none
-        | .boolean _ => none) |>.orElse fun _ =>
-        -- An object a cell fact is about keeps the labels its field's
-        -- observed contents admit.
-        cells.findSearch? fun fct =>
-          if fct.slot == s then
-            subtypeUsing G images (BranchRefinement.factSlice G A fct.field fct.contents.atomsView) B
-          else none
-    | none => subtypeUsing G images A B
+      | none => subtypeUsing G images A B
 
 /-- Known derivations by a key of their claims (the context's length and the
 claimed type), each bucket in list order. Search only. -/
@@ -1865,7 +1928,7 @@ read/value rule may succeed when ordinary derivation search cannot. -/
   | .writeAt _ (.var a) (.setElem (.readAt _ (.var _)) (.var i) (.var v)) =>
     if let (some R, some V) := (j.context[a]?, j.context[v]?) then
       if let some E := IndexWrites.writableElement G R then
-        let compared ← (subtypeUsing G images V E).result
+        let compared ← (withSearchOrigin (fun _ => "boundedWrite") (subtypeUsing G images V E)).result
         if let some p := compared.value then
           let sums ← currentSummaries
           let eff : HeapExpressionRules.StepEvidence ι := .boundedWrite a i v p
@@ -1875,125 +1938,140 @@ read/value rule may succeed when ordinary derivation search cannot. -/
   let admits := admits?.getD fun (eff : CallEffects.Effect) (t : Tm) =>
     PromiseCalls.preconditionHolds (HeapKnowledge.unguardedByTypes G j.context k) eff t
   let own := own?.getD (j.type :: j.context).eraseDups
-  let ordinary ← (SearchM.orElse (SearchM.lift (CheckResult.fromOption (known.find? j))) fun _ =>
-    (expressionWithUsing G images own suggestions aliases admits fuel j.context j.term j.type).orElse fun _ =>
-      expressionWithUsing G images pool suggestions aliases admits fuel j.context j.term j.type).result
-  let mut incomplete := ordinary.exhaustion
-  let mut choices : List (HeapExpressionRules.StepEvidence ι) := []
-  match j.term with
-  | .var i =>
-    if let some R := HeapExpressionRules.valuesAt G j.context k i then
-      choices := [.knownValue i R]
-  | .readAt fld (.var i) =>
-    let cell := HeapKnowledge.cellBy k (HeapLinks.aliases k.links) i fld
-    choices := cell.toList.map fun C => .observedRead i C
-    -- A read a live read link answers: the linked slot's value, at its type;
-    -- first a slot read links leave from, so that a read of a longer path
-    -- finds its next link (a path's witnesses, HOST-FAMILIES.md, "Entries").
-    let onward := fun (y : Nat) => k.links.any fun g => g.cell == y && !g.alias
-    for g in k.links.filter (onward ·.value) ++ k.links.filter (!onward ·.value) do
-      if (HeapLinks.aliases k.links i).contains g.cell && g.field == fld && !g.alias then
-        if let some B := j.context[g.value]? then
-          let compared ← (subtypeUsing G images B j.type).result
+  let ordinarySearch : SearchM G (Evidence ι) :=
+    SearchM.orElse (SearchM.lift (CheckResult.fromOption (known.find? j))) fun _ =>
+      (expressionWithUsing G images own suggestions aliases admits fuel j.context j.term j.type).orElse fun _ =>
+        expressionWithUsing G images pool suggestions aliases admits fuel j.context j.term j.type
+  let selectWith (ordinary : CheckResult ι (Evidence ι)) :
+      SearchM G (Option (Evidence ι) × HeapExpressionRules.StepEvidence ι × HeapKnowledge.Knowledge) := do
+    let mut incomplete := ordinary.exhaustion
+    let mut choices : List (HeapExpressionRules.StepEvidence ι) := []
+    match j.term with
+    | .var i =>
+      if let some R := HeapExpressionRules.valuesAt G j.context k i then
+        choices := [.knownValue i R]
+    | .readAt fld (.var i) =>
+      let cell := HeapKnowledge.cellBy k (HeapLinks.aliases k.links) i fld
+      choices := cell.toList.map fun C => .observedRead i C
+      -- A read a live read link answers: the linked slot's value, at its type;
+      -- first a slot read links leave from, so that a read of a longer path
+      -- finds its next link (a path's witnesses, HOST-FAMILIES.md, "Entries").
+      let onward := fun (y : Nat) => k.links.any fun g => g.cell == y && !g.alias
+      for g in k.links.filter (onward ·.value) ++ k.links.filter (!onward ·.value) do
+        if (HeapLinks.aliases k.links i).contains g.cell && g.field == fld && !g.alias then
+          if let some B := j.context[g.value]? then
+            let compared ← (withSearchOrigin (fun _ => "linkedRead") (subtypeUsing G images B j.type)).result
+            incomplete := incomplete <|> compared.exhaustion
+            if let some p := compared.value then
+              choices := choices ++ [.linkedRead i g.value p]
+      -- Read at the fixed contract once, then try each answer the location's
+      -- facts give: a nullish exclusion's, and an observed tag's.
+      if let some Ref := j.context[i]? then
+        let observed := cell.toList.flatMap (·.unitTags)
+        let answers := (([Tag.isUndef, .isNul, .isNullish].map (·, false)) ++ [(Tag.truthy, true), (Tag.truthy, false)] ++
+          observed).eraseDups.filter fun (t, q) => cell.any (·.answers t q)
+        if !answers.isEmpty then
+          -- The contract the read is typed at: the record's field, or a
+          -- dictionary's index, with `undefined` where the key is absent.
+          let contract : Option (Ty ι) := match expand G Ref with
+            | [.refs fs _ vs _ _ _ _] => if HeapExpressionRules.fieldOperand (expand G Ref) fld then (Stored.views fs).lookup fld <|> vs.lookup fld else none
+            -- A union of records each fixing the field: the union of their
+            -- fields' types, which a read of the union gives.
+            | cs@(_ :: _ :: _) =>
+              if HeapExpressionRules.fieldOperand cs fld then
+                (cs.foldlM (m := Option) (fun (acc : Std.HashSet ι × Array ι) c => match c with
+                  | PositiveNormalization.Clause.refs fs _ vs _ _ _ _ => ((Stored.views fs).lookup fld <|> vs.lookup fld).map fun (T : Ty ι) =>
+                      T.foldl (fun (seen, out) l => if seen.contains l then (seen, out) else (seen.insert l, out.push l)) acc
+                  | _ => none) ({}, #[])).map (fun p => p.2.toList)
+              else none
+            | [.dict _ _ _ ds _ _ _ cs _] =>
+              if HeapExpressionRules.optionalOperand (expand G Ref) fld then
+                -- The graph's `undefined` row, among the labels the search knows.
+                let undef := (j.type :: own ++ pool).findSome? fun T => T.find? fun l =>
+                  G.plain l && match G l with | [.undef] => true | _ => false
+                match ((ds ++ cellViews cs).find? (HeapExpressionRules.stringIndex · fld)), undef with
+                | some d, some u => some (u :: d.2).eraseDups
+                | _, _ => none
+              else none
+            | _ => none
+          if let some C := contract then
+              -- A dictionary's read finds `undefined` where the key is absent:
+              -- its row is searched beside the contract.
+              let undefs := C.filterMap fun l => match G l with | [.undef] => some [l] | _ => none
+              let searched ← (expressionWithUsing G images (C :: undefs ++ own) suggestions aliases admits fuel j.context j.term C).result
+              incomplete := incomplete <|> searched.exhaustion
+              if let some e := searched.value then
+                for (tag, q) in answers do
+                  let compared ← (withSearchOrigin (fun _ => "slicedRead") (subtypeUsing G images (BranchRefinement.tagSlice G C tag q) j.type)).result
+                  incomplete := incomplete <|> compared.exhaustion
+                  match compared.value with
+                  | some p => choices := choices ++ [.slicedRead tag q i e p]
+                  | none =>
+                    if (tag == .isArray && q && BranchRefinement.arraySlice G C j.type) ||
+                        BranchRefinement.sourceSlice G C j.type tag q then
+                      choices := choices ++ [.slicedRead tag q i e {}]
+    | .writeAt _ (.var a) (.setElem (.readAt _ (.var _)) (.var i) (.var v)) =>
+      -- A write at a run-time index: the value's type below the array's
+      -- element type (`IndexWrites.boundedWriteCheck`).
+      if let (some R, some V) := (j.context[a]?, j.context[v]?) then
+        if let some E := IndexWrites.writableElement G R then
+          let compared ← (withSearchOrigin (fun _ => "boundedWrite") (subtypeUsing G images V E)).result
           incomplete := incomplete <|> compared.exhaustion
           if let some p := compared.value then
-            choices := choices ++ [.linkedRead i g.value p]
-    -- Read at the fixed contract once, then try each answer the location's
-    -- facts give: a nullish exclusion's, and an observed tag's.
-    if let some Ref := j.context[i]? then
-      let observed := cell.toList.flatMap (·.unitTags)
-      let answers := (([Tag.isUndef, .isNul, .isNullish].map (·, false)) ++ [(Tag.truthy, true), (Tag.truthy, false)] ++
-        observed).eraseDups.filter fun (t, q) => cell.any (·.answers t q)
-      if !answers.isEmpty then
-        -- The contract the read is typed at: the record's field, or a
-        -- dictionary's index, with `undefined` where the key is absent.
-        let contract : Option (Ty ι) := match expand G Ref with
-          | [.refs fs _ vs _ _ _ _] => if HeapExpressionRules.fieldOperand (expand G Ref) fld then (Stored.views fs).lookup fld <|> vs.lookup fld else none
-          -- A union of records each fixing the field: the union of their
-          -- fields' types, which a read of the union gives.
-          | cs@(_ :: _ :: _) =>
-            if HeapExpressionRules.fieldOperand cs fld then
-              (cs.foldlM (m := Option) (fun (acc : Std.HashSet ι × Array ι) c => match c with
-                | PositiveNormalization.Clause.refs fs _ vs _ _ _ _ => ((Stored.views fs).lookup fld <|> vs.lookup fld).map fun (T : Ty ι) =>
-                    T.foldl (fun (seen, out) l => if seen.contains l then (seen, out) else (seen.insert l, out.push l)) acc
-                | _ => none) ({}, #[])).map (fun p => p.2.toList)
-            else none
-          | [.dict _ _ _ ds _ _ _ cs _] =>
-            if HeapExpressionRules.optionalOperand (expand G Ref) fld then
-              -- The graph's `undefined` row, among the labels the search knows.
-              let undef := (j.type :: own ++ pool).findSome? fun T => T.find? fun l =>
-                G.plain l && match G l with | [.undef] => true | _ => false
-              match ((ds ++ cellViews cs).find? (HeapExpressionRules.stringIndex · fld)), undef with
-              | some d, some u => some (u :: d.2).eraseDups
-              | _, _ => none
-            else none
-          | _ => none
-        if let some C := contract then
-            -- A dictionary's read finds `undefined` where the key is absent:
-            -- its row is searched beside the contract.
-            let undefs := C.filterMap fun l => match G l with | [.undef] => some [l] | _ => none
-            let searched ← (expressionWithUsing G images (C :: undefs ++ own) suggestions aliases admits fuel j.context j.term C).result
-            incomplete := incomplete <|> searched.exhaustion
-            if let some e := searched.value then
-              for (tag, q) in answers do
-                let compared ← (subtypeUsing G images (BranchRefinement.tagSlice G C tag q) j.type).result
-                incomplete := incomplete <|> compared.exhaustion
-                match compared.value with
-                | some p => choices := choices ++ [.slicedRead tag q i e p]
-                | none =>
-                  if (tag == .isArray && q && BranchRefinement.arraySlice G C j.type) ||
-                      BranchRefinement.sourceSlice G C j.type tag q then
-                    choices := choices ++ [.slicedRead tag q i e {}]
-  | .writeAt _ (.var a) (.setElem (.readAt _ (.var _)) (.var i) (.var v)) =>
-    -- A write at a run-time index: the value's type below the array's
-    -- element type (`IndexWrites.boundedWriteCheck`).
-    if let (some R, some V) := (j.context[a]?, j.context[v]?) then
-      if let some E := IndexWrites.writableElement G R then
-        let compared ← (subtypeUsing G images V E).result
-        incomplete := incomplete <|> compared.exhaustion
-        if let some p := compared.value then
-          choices := choices ++ [.boundedWrite a i v p]
-  | .elemAt (.readAt f (.var a)) (.num b) =>
-    if ordinary.value.isNone && f == arraySpineKey then
-      if let (some R, some idx) := (j.context[a]?, indexOfBits b) then
-        if IndexWrites.constLengthBound k a idx then
-          if let some E := IndexWrites.readableElement G R (some idx) then
-            let compared ← (subtypeUsing G images E j.type).result
-            incomplete := incomplete <|> compared.exhaustion
-            if let some p := compared.value then
-              choices := choices ++ [.boundedRead a 0 p]
-  | .elemAt (.readAt f (.var a)) (.var i) =>
-    if ordinary.value.isNone && f == arraySpineKey then
-      if IndexWrites.bounded k a i true then
-        if let some R := j.context[a]? then
-          if let some E := IndexWrites.readableElement G R none then
-            let compared ← (subtypeUsing G images E j.type).result
-            incomplete := incomplete <|> compared.exhaustion
-            if let some p := compared.value then
-              choices := choices ++ [.boundedRead a i p]
-  | _ => pure ()
-  if let some e := ordinary.value then
-    match j.term with
-    | .readAt fld (.var i) =>
-      if let some Ref := j.context[i]? then
-        if HeapExpressionRules.fieldOperand (expand G Ref) fld ||
-            HeapExpressionRules.optionalOperand (expand G Ref) fld then
-          choices := choices ++ [.typedRead i e]
-    | .makeAt .. | .merge .. | .makeKey .. | .arrLit .. =>
-      choices := choices ++ [.allocated e]
-    | .writeAt _ (.var i) (.var v) =>
-      choices := choices ++ [.written i v (HeapExpressionRules.valuesAt G j.context k v) e]
+            choices := choices ++ [.boundedWrite a i v p]
+    | .elemAt (.readAt f (.var a)) (.num b) =>
+      if ordinary.value.isNone && f == arraySpineKey then
+        if let (some R, some idx) := (j.context[a]?, indexOfBits b) then
+          if IndexWrites.constLengthBound k a idx then
+            if let some E := IndexWrites.readableElement G R (some idx) then
+              let compared ← (withSearchOrigin (fun _ => "boundedRead") (subtypeUsing G images E j.type)).result
+              incomplete := incomplete <|> compared.exhaustion
+              if let some p := compared.value then
+                choices := choices ++ [.boundedRead a 0 p]
+    | .elemAt (.readAt f (.var a)) (.var i) =>
+      if ordinary.value.isNone && f == arraySpineKey then
+        if IndexWrites.bounded k a i true then
+          if let some R := j.context[a]? then
+            if let some E := IndexWrites.readableElement G R none then
+              let compared ← (withSearchOrigin (fun _ => "boundedRead") (subtypeUsing G images E j.type)).result
+              incomplete := incomplete <|> compared.exhaustion
+              if let some p := compared.value then
+                choices := choices ++ [.boundedRead a i p]
     | _ => pure ()
-    choices := choices ++ [.created e,.pure e,.reading e,.ordinary e]
-  let sums ← currentSummaries
-  for effect in choices do
-    let checked := checker.select j k effect codes sums
-    incomplete := incomplete <|> checked.exhaustion
-    if let some out := checked.value then
-      -- Effect evidence validates this header itself; an ordinary derivation
-      -- is not required for the precise read/value alternatives.
-      return (ordinary.value,effect,out)
-  SearchM.lift ⟨none, incomplete⟩
+    if let some e := ordinary.value then
+      match j.term with
+      | .readAt fld (.var i) =>
+        if let some Ref := j.context[i]? then
+          if HeapExpressionRules.fieldOperand (expand G Ref) fld ||
+              HeapExpressionRules.optionalOperand (expand G Ref) fld then
+            choices := choices ++ [.typedRead i e]
+      | .makeAt .. | .merge .. | .makeKey .. | .arrLit .. =>
+        choices := choices ++ [.allocated e]
+      | .writeAt _ (.var i) (.var v) =>
+        choices := choices ++ [.written i v (HeapExpressionRules.valuesAt G j.context k v) e]
+      | _ => pure ()
+      choices := choices ++ [.created e,.pure e,.reading e,.ordinary e]
+    let sums ← currentSummaries
+    for effect in choices do
+      let checked := checker.select j k effect codes sums
+      incomplete := incomplete <|> checked.exhaustion
+      if let some out := checked.value then
+        -- Effect evidence validates this header itself; an ordinary derivation
+        -- is not required for the precise read/value alternatives.
+        return (ordinary.value,effect,out)
+    SearchM.lift ⟨none, incomplete⟩
+  fun s =>
+    let (res, s') := SinglePass.withInspectChoice
+      (fun (p : CheckResult ι (Option (Evidence ι) × HeapExpressionRules.StepEvidence ι × HeapKnowledge.Knowledge) × Answered G) => p.1.value.isSome)
+      (fun _ =>
+        let (ord, s1) := ordinarySearch s
+        match ord.value with
+        | some _ => selectWith ord s1
+        | none => (⟨none, ord.exhaustion⟩, s1))
+      (fun _ (r1, s1) =>
+        if r1.value.isSome then (r1, s1)
+        else selectWith ⟨none, r1.exhaustion⟩ s1)
+    (res, s')
 
 /-- A continuation's destinations, in the order the edges are numbered: the
 checker (`GraphCode`) and the diagnostics read them here. -/

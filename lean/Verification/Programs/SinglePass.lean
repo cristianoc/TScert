@@ -1284,7 +1284,9 @@ def directCall (G : NormalGraph ι) (images : InstanceImageCheck G) (Γ : List (
           let some B := Γ[i]? | ok := false; break
           if same B D then parts := parts.push (leaf i B)
           else
-            let (res, a') := subtypeUsing G images B D answers
+            let (res, a') := withInspectOrigin
+              (fun _ => if parts.size == 0 then "receiver" else s!"arg #{parts.size - 1}")
+              fun _ => subtypeUsing G images B D answers
             answers := a'
             match res.value with
             | some pr => parts := parts.push (coerceBy pr (leaf i B) D)
@@ -1297,7 +1299,9 @@ def directCall (G : NormalGraph ι) (images : InstanceImageCheck G) (Γ : List (
           if (ProgramCertificates.checkTreeUsing G images e (fun _ => false) []) then parts := parts.push e
           else
             let U := undefTy.getD []
-            let (res, a') := subtypeUsing G images U D answers
+            let (res, a') := withInspectOrigin
+              (fun _ => if parts.size == 0 then "receiver" else s!"arg #{parts.size - 1}")
+              fun _ => subtypeUsing G images U D answers
             answers := a'
             match res.value with
             | some pr => parts := parts.push (coerceBy pr (ProgramCertificates.Evidence.node ⟨Γ, Tm.undef, U⟩ ProgramCertificates.Rule.undef []) D)
@@ -1311,7 +1315,7 @@ def directCall (G : NormalGraph ι) (images : InstanceImageCheck G) (Γ : List (
       let _ := argSlots
       let ef := leaf f F
       let (res, a') := if same p.result A then (CheckResult.ofBool true |>.map fun _ => ({} : PositiveCertificates.SubtypeChoices ι), answers)
-        else subtypeUsing G images p.result A answers
+        else withInspectOrigin (fun _ => "call result") fun _ => subtypeUsing G images p.result A answers
       answers := a'
       let some sub := res.value | continue
       return (some (coerceBy sub (.node ⟨Γ, t, p.result⟩ (r p.effect) (ef :: parts.toList)) A, phase), answers)
@@ -3560,30 +3564,37 @@ def checkedStep (G : NormalGraph ι) (images : InstanceImageCheck G) (pool : Lis
       else admitsNear kPre.get eff t
     -- A call of a slot: its derivation read off the callee's signatures
     -- (`directCall`), its step `ordinary`; otherwise the search.
-    let (direct, a0) := match node.expression with
-      | .invoke .. => timedKind "direct call" fun _ => directCall G images Γr node.expression c.type admits undefTy answers
-      | _ => (none, answers)
-    answers := keepSummaries answers a0
-    let sums := answers.summaries.toList
-    let (r, a, directFast) := match direct with
-      | some (e, _) =>
-        -- The proved layers' output (`Checker.ordinary`) at the call's
-        -- `ordinary` step over the facts it names.
-        let step : HeapExpressionRules.StepEvidence ι := .ordinary e
-        match passChecker with
-        | .ordinary =>
-          let (res, derivOk, precond, pres) := timedKind "direct call output" fun _ =>
-            PromiseCalls.ordinaryStepFusedLazy G (answers.images images) j kE kPre e codes sums
-          (res.map fun (out : Thunk Knowledge) => (some e, step, if pres then out.get else ({} : Knowledge)), answers, some (derivOk, precond, pres))
-        | _ =>
-          (timedKind "direct call output" fun _ => (checker.select j kE step codes sums).map fun out =>
-            (some e, step, out), answers, none)
-      | none =>
-        let (r, a) := timedKind (if kindKey == "invoke" then s!"invoke facts {(atomsOf k).length / 10 * 10}" else kindKey) fun _ =>
-          expressionEffectUsing G images pool fuel j kE suggestions index codes aliases checker (some own)
-            (some admits) answers
-        (r, a, none)
-    answers := keepSummaries answers a
+    let (direct, r, a, directFast) := withInspectChoice
+      (fun p => p.2.1.value.isSome)
+      (fun _ =>
+        let (direct, a0) := match node.expression with
+          | .invoke .. => timedKind "direct call" fun _ => directCall G images Γr node.expression c.type admits undefTy answers
+          | _ => (none, answers)
+        let a0' := keepSummaries answers a0
+        match direct with
+        | some (e, _) =>
+          let sums := a0'.summaries.toList
+          -- The proved layers' output (`Checker.ordinary`) at the call's
+          -- `ordinary` step over the facts it names.
+          let step : HeapExpressionRules.StepEvidence ι := .ordinary e
+          match passChecker with
+          | .ordinary =>
+            let (res, derivOk, precond, pres) := timedKind "direct call output" fun _ =>
+              PromiseCalls.ordinaryStepFusedLazy G (a0'.images images) j kE kPre e codes sums
+            (direct, res.map fun (out : Thunk Knowledge) => (some e, step, if pres then out.get else ({} : Knowledge)), a0', some (derivOk, precond, pres))
+          | _ =>
+            (direct, timedKind "direct call output" fun _ => (checker.select j kE step codes sums).map fun out =>
+              (some e, step, out), a0', none)
+        | none => (none, ⟨none, none⟩, a0', none))
+      (fun _ (direct, r1, a0', directFast) =>
+        match direct with
+        | some _ => (direct, r1, a0', directFast)
+        | none =>
+          let (r, a) := timedKind (if kindKey == "invoke" then s!"invoke facts {(atomsOf k).length / 10 * 10}" else kindKey) fun _ =>
+            expressionEffectUsing G images pool fuel j kE suggestions index codes aliases checker (some own)
+              (some admits) a0'
+          (none, r, keepSummaries a0' a, none))
+    answers := a
     stats := { stats with rules := stats.rules + 1, directCalls := stats.directCalls + (if direct.isSome then 1 else 0) }
     let some (deriv, effect, searched) := r.value |
       if direct.isNone && allowPoly && PolyCalls.isScopedMake G c node then
@@ -3608,7 +3619,7 @@ def checkedStep (G : NormalGraph ι) (images : InstanceImageCheck G) (pool : Lis
       if !derivOk then
         match allowPoly, direct with
         | true, some (e, _) =>
-          if decide (ProgramCertificates.claim e = j) && PolyCalls.polyTree G (answers.images images) kE codes sums e then
+          if decide (ProgramCertificates.claim e = j) && PolyCalls.polyTree G (answers.images images) kE codes answers.summaries.toList e then
             polyUsed := some e
             preserving := false
           else return (.error s!"expression at node {l}: its derivation", stats, answers)
@@ -5496,7 +5507,7 @@ def visitBodyFast (G : NormalGraph ι) (images : InstanceImageCheck G) (env : Wa
       let stepSummaries := sd.stepAnswers.summaries.size
       let σx := { σ with walk := { σ.walk with labels := #[], visits := #[] } }
       let sdx := sd.light
-      match visitExits G images env σx l en (keptDone env l en sdx) with
+      match withInspectOrigin (fun _ => "edge") fun _ => visitExits G images env σx l en (keptDone env l en sdx) with
       | .error stop => .error stop
       | .ok ex =>
         .ok { walk := { labels := labels.set! l { LabelWalk.ofVisit fresh en sdx (ex.regional.map (·.state)) with
@@ -5515,7 +5526,7 @@ def visitBodyFast (G : NormalGraph ι) (images : InstanceImageCheck G) (env : Wa
   · split
     · rfl
     · rename_i sd _
-      simp only [keptDone_light, visitExits_light]
+      simp only [keptDone_light, visitExits_light, withInspectOrigin]
       split <;> rfl
 
 /-- Re-export `DebugText.tyText` for inspection callers (`UnitCheck`). -/
@@ -5579,15 +5590,25 @@ def diagnoseBoundsPremises (k : Knowledge) (names : List Nat) (a i : Nat) (stric
     if maxOk then base
     else base ++ [{ kind := "bounds", text := s!"{vI} < maxArrayLength", ok := false }]
 
-/-- Deduplicate subtype checks while preserving evaluation order. -/
+/-- Deduplicate subtype checks while preserving evaluation order, preferring
+non-speculative and more-specific provenance labels when the same judgment is
+observed more than once (e.g. `directCall` followed by `search`). -/
 def dedupSubtypes (xs : Array InspectSubtypeCheck) : List InspectSubtypeCheck := Id.run do
   let mut out : Array InspectSubtypeCheck := #[]
-  let mut seen : Std.HashSet (String × String × Bool) := {}
+  let mut idxByKey : Std.HashMap (String × String × Bool) Nat := {}
   for c in xs do
     let key := (c.source, c.target, c.ok)
-    if !seen.contains key then
+    match idxByKey.get? key with
+    | none =>
+      idxByKey := idxByKey.insert key out.size
       out := out.push c
-      seen := seen.insert key
+    | some idx =>
+      let prev := out[idx]!
+      let better :=
+        (prev.speculative && !c.speculative) ||
+        (prev.speculative == c.speculative && (c.origin.map String.length |>.getD 0) > (prev.origin.map String.length |>.getD 0))
+      if better then
+        out := out.set! idx c
   return out.toList
 
 /-- Structured refusal detail and clean reason for a stopped node `l`, driven
@@ -5744,7 +5765,8 @@ by `stop.phase`, the real `subtypeUsing` trace in `nodeSubtypes`, and existing
         let slots := e.names.zipIdx.map fun (n, i) => (i, n)
         (slots, entryFs, [], [], entryFs)
       | _, _ => ([], [], [], [], [])
-    let nodeSubs := dedupSubtypes (nodeSubtypes.getD l #[])
+    let rawSubs := dedupSubtypes (nodeSubtypes.getD l #[])
+    let nodeSubs := if stopNode == some l then rawSubs else rawSubs.filter (·.ok)
     outNodes := outNodes.push {
       id := l, term := termStr, ssaTerm := ssaTermStr, continuation := contStr, handler := handlerStr,
       liveSlots := liveList, visited, entryNames, resultName, slotsAfter, resultType := resTy,
@@ -5805,7 +5827,7 @@ table alone. -/
 def visitFast (G : NormalGraph ι) (images : InstanceImageCheck G) (env : WalkEnv ι G images) (σ : WalkState ι G)
     (l : Nat) : Except (WalkStop ι G) (WalkState ι G) :=
   let pre := σ.answers.summaries
-  match withInspectNode l fun _ => visitBody G images env σ l with
+  match withInspectNode l (fun _ => (entryStart G env σ l).base.names) fun _ => visitBody G images env σ l with
   | .ok σ' => .ok { σ' with answers := keepSummariesOf pre σ'.answers }
   | .error stop =>
     recordWalkInspect

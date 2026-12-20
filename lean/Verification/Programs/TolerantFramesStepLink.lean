@@ -398,7 +398,7 @@ theorem checkedStep_ok {G : NormalGraph ι} {images : InstanceImageCheck G} {poo
         StepAccepted G (passChecker.withAnswered a1).1 (passChecker.withAnswered a1).2 codes c node entry ms fresh effect a1.summaries.toList st allowPoly ∧
         ans = a1) := by
   unfold checkedStep at h
-  simp only [Id.run, timedKind, PassChecker.stepWhole_eq] at h
+  simp only [Id.run, timedKind, withInspectChoice, PassChecker.stepWhole_eq] at h
   generalize hD : directCall G images (PromiseCalls.intRefine G c.context _) node.expression c.type _ undefTy answers = D at h
   generalize hS : expressionEffectUsing G images pool fuel _ _ suggestions index codes aliases _ _ _ = S at h
   generalize hM : materialize entry c.context.length ms _ = M at h
@@ -458,7 +458,7 @@ theorem checkedStep_ok {G : NormalGraph ι} {images : InstanceImageCheck G} {poo
       simp only [CheckResult.map, Option.map_map, Option.map_eq_some_iff, Function.comp_apply,
         get_thunk_pure, Prod.mk.injEq] at hRV
       obtain ⟨out, hOV, -, rfl, rfl⟩ := hRV
-      simp only [Option.isSome_some, ite_true, keepSummaries_self] at h
+      simp only [Option.isSome_some, ite_true] at h
       refine ⟨.ordinary e, keepSummaries answers a0, keepSummaries answers a0, ha0, .inl rfl, ?_⟩
       cases hT : checkTreeUsing G ((keepSummaries answers a0).images images) e codes (keepSummaries answers a0).summaries.toList with
       | true =>
@@ -533,7 +533,7 @@ theorem checkedStep_ok {G : NormalGraph ι} {images : InstanceImageCheck G} {poo
         close_errors
       simp only [CheckResult.map, Option.map_eq_some_iff, Prod.mk.injEq] at hRV
       obtain ⟨out, hOV, -, rfl, rfl⟩ := hRV
-      simp only [Option.isSome_some, ite_true, keepSummaries_self] at h
+      simp only [Option.isSome_some, ite_true] at h
       refine ⟨.ordinary e, keepSummaries answers a0, keepSummaries answers a0, ha0, .inl rfl, ?_⟩
       step_rest
 

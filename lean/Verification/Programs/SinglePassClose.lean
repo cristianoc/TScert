@@ -29,7 +29,10 @@ def WalkEnv.rebound {G : NormalGraph ι} {images : InstanceImageCheck G} (env : 
 theorem stepRun_rebound (G : NormalGraph ι) (images : InstanceImageCheck G) (env : WalkEnv ι G images) b d l entry
     fresh answers counts trace :
     stepRun G images (env.rebound b d) l entry fresh answers counts trace =
-      stepRun G images env l entry fresh answers counts trace := rfl
+      stepRun G images env l entry fresh answers counts trace := by
+  unfold stepRun
+  simp only [WalkEnv.rebound]
+  rfl
 
 theorem stepYields_rebound (G : NormalGraph ι) (images : InstanceImageCheck G) (env : WalkEnv ι G images) b d l entry
     implies st answers :
@@ -517,6 +520,9 @@ theorem visitExits_ungraded (G : NormalGraph ι) (images : InstanceImageCheck G)
 
 theorem stepRun_ungraded (G : NormalGraph ι) (images : InstanceImageCheck G) (env : WalkEnv ι G images) :
     stepRun G images env.ungraded = stepRun G images env := by
+  funext l entry fresh answers counts trace
+  unfold stepRun
+  simp only [WalkEnv.ungraded]
   rfl
 
 theorem stepYields_ungraded (G : NormalGraph ι) (images : InstanceImageCheck G) (env : WalkEnv ι G images) :

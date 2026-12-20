@@ -367,6 +367,8 @@ type InspectSubtypeCheckData = {
   target: string;
   ok: boolean;
   witness: string | null;
+  origin: string | null;
+  speculative: boolean;
 };
 type InspectPremiseCheckData = {
   kind: string;
@@ -636,6 +638,8 @@ export function decodeUnitInspections(rawList: readonly unknown[] | undefined): 
           target: strField(s, "target"),
           ok: boolField(s, "ok"),
           witness: optStrField(s, "witness"),
+          origin: optStrField(s, "origin"),
+          speculative: boolField(s, "speculative"),
         });
       }
       return res;
@@ -984,7 +988,8 @@ export function formatExplainSummary(
 function formatSubtypeLine(sub: InspectSubtypeCheckData, rewrite: (s: string) => string): string {
   const mark = sub.ok ? "✓" : "✗";
   const wit = sub.witness !== null ? ` (${sub.witness})` : "";
-  return `subtype: ${rewrite(sub.source)} <: ${sub.target} ${mark}${wit}`;
+  const tag = sub.origin !== null ? ` [${rewrite(sub.origin)}]` : "";
+  return `subtype${tag}: ${rewrite(sub.source)} <: ${sub.target} ${mark}${wit}`;
 }
 
 function formatPremiseLine(prem: InspectPremiseCheckData, rewrite: (s: string) => string): string {
@@ -1019,19 +1024,11 @@ function formatStopDetailLines(
   if (detail.expected !== null) {
     out.push(`${indent}expected: ${detail.expected}`);
   }
-  // Show failing checks against `detail.expected` first; show secondary pool probes and passing checks under `-dsubtypes`.
   const failing = detail.subtypes.filter((s) => !s.ok);
-  const directFailing =
-    detail.expected !== null ? failing.filter((s) => s.target === detail.expected) : [];
-  const shownFailing =
-    !showPassingSubtypes && directFailing.length > 0
-      ? directFailing
-      : [...directFailing, ...failing.filter((s) => !directFailing.includes(s))];
-  const ordered = [
-    ...shownFailing,
-    ...(showPassingSubtypes ? detail.subtypes.filter((s) => s.ok) : []),
-  ];
-  for (const sub of ordered) {
+  const primaryFailing = failing.filter((s) => !s.speculative);
+  const shownFailing = primaryFailing.length > 0 ? primaryFailing : failing;
+  const passing = showPassingSubtypes ? detail.subtypes.filter((s) => s.ok && !s.speculative) : [];
+  for (const sub of [...passing, ...shownFailing]) {
     out.push(`${indent}${formatSubtypeLine(sub, rewrite)}`);
   }
   for (const prem of detail.premises) {
@@ -2360,17 +2357,41 @@ function colorizeInspectionLine(line: string, section: "work" | "lowering" | "co
       .replace(/(\d+\s+✗)/g, (m) => red(m));
     return lead + dim(subsHead[1]) + (subsHead[2] ?? "  ") + rest;
   }
-  const subM = /^(subtype:)(\s+)(.*?)(\s+<:\s+)(.*?)(\s+)([✓✗])(.*)$/.exec(t);
-  if (subM && subM[1] !== undefined && subM[3] !== undefined && subM[4] !== undefined && subM[5] !== undefined && subM[7] !== undefined) {
-    const ok = subM[7] === "✓";
-    const mark = ok ? boldGreen("✓") : boldRed("✗");
-    const tail = subM[8] !== undefined && subM[8] !== "" ? (ok ? dim(subM[8]) : red(subM[8])) : "";
-    const slotPrefix = /^((?:%[A-Za-z0-9_.$]+|v\d+|#\d+))(\s+:\s+)(.*)$/.exec(subM[3]);
-    const srcCol =
-      slotPrefix && slotPrefix[1] !== undefined && slotPrefix[2] !== undefined && slotPrefix[3] !== undefined
-        ? cyan(slotPrefix[1]) + dim(slotPrefix[2]) + magenta(slotPrefix[3])
-        : magenta(subM[3]);
-    return lead + dim(subM[1]) + (subM[2] ?? " ") + srcCol + dim(subM[4]) + magenta(subM[5]) + (subM[6] ?? " ") + mark + tail;
+  if (t.startsWith("subtype:") || t.startsWith("subtype [")) {
+    let originPart = "";
+    let restStart = -1;
+    if (t.startsWith("subtype:")) {
+      restStart = 8;
+    } else {
+      let depth = 0;
+      for (let i = 8; i < t.length; i++) {
+        const ch = t[i];
+        if (ch === "[") depth++;
+        else if (ch === "]") {
+          depth--;
+          if (depth === 0 && t[i + 1] === ":") {
+            originPart = t.slice(8, i + 1);
+            restStart = i + 2;
+            break;
+          }
+        }
+      }
+    }
+    if (restStart >= 0) {
+      const subM = /^(\s+)(.*?)(\s+<:\s+)(.*?)(\s+)([✓✗])(.*)$/.exec(t.slice(restStart));
+      if (subM && subM[2] !== undefined && subM[3] !== undefined && subM[4] !== undefined && subM[6] !== undefined) {
+        const ok = subM[6] === "✓";
+        const mark = ok ? boldGreen("✓") : boldRed("✗");
+        const tail = subM[7] !== undefined && subM[7] !== "" ? (ok ? dim(subM[7]) : red(subM[7])) : "";
+        const slotPrefix = /^((?:%[A-Za-z0-9_.$]+|v\d+|#\d+))(\s+:\s+)(.*)$/.exec(subM[2]);
+        const srcCol =
+          slotPrefix && slotPrefix[1] !== undefined && slotPrefix[2] !== undefined && slotPrefix[3] !== undefined
+            ? cyan(slotPrefix[1]) + dim(slotPrefix[2]) + magenta(slotPrefix[3])
+            : magenta(subM[2]);
+        const head = originPart !== "" ? dim("subtype ") + yellow(originPart) + dim(":") : dim("subtype:");
+        return lead + head + (subM[1] ?? " ") + srcCol + dim(subM[3]) + magenta(subM[4]) + (subM[5] ?? " ") + mark + tail;
+      }
+    }
   }
   const premM = /^(premise)(\s+)(\[[^\]]+\]:)(\s+)(.*?)(\s+)([✓✗])(.*)$/.exec(t);
   if (premM && premM[1] !== undefined && premM[3] !== undefined && premM[5] !== undefined && premM[7] !== undefined) {

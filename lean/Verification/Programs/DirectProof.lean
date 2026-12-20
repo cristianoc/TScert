@@ -62,7 +62,9 @@ what it did the first time. -/
 def coerceM (G : NormalGraph ι) (images : InstanceImageCheck G) (e : Evidence ι) (A : Ty ι) :
     RenderM G (Evidence ι) := do
   if (claim e).type = A then return e
-  let (found, answers) := subtypeUsing G images (claim e).type A (← get).answers
+  let cache ← get
+  let (found, answers) := CertificateProducer.withEvidenceOrigin e fun _ =>
+    subtypeUsing G images (claim e).type A cache.answers
   modify fun c => { c with answers, active := c.active <|> found.exhaustion }
   let some p := found.value | failure
   return .node ⟨(claim e).context, (claim e).term, A⟩ (.sub p) [e]

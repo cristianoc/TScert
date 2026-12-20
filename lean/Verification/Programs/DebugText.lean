@@ -401,5 +401,81 @@ def sep (f : HeapSeparation.Fact) : String :=
     let body := String.intercalate " | " pieces
     if allClauses.length > 8 then body ++ s!" | … ({allClauses.length} arms)" else body
 
+/-- Short human-readable name for every constructor of `ProgramCertificates.Rule`
+(exhaustive by induction). -/
+@[nospecialize] def ruleName {ι : Type} : ProgramCertificates.Rule ι → String
+  | .var => "var"
+  | .nul => "null"
+  | .undef => "undef"
+  | .tru => "true"
+  | .fls => "false"
+  | .truLit => "trueLit"
+  | .flsLit => "falseLit"
+  | .numLit => "numLit"
+  | .num => "num"
+  | .strLit => "strLit"
+  | .str => "str"
+  | .bigintLit => "bigintLit"
+  | .bigint => "bigint"
+  | .funGraph _ => "funGraph"
+  | .funGraphSelf => "funGraphSelf"
+  | .ctorScheme _ => "ctorScheme"
+  | .ctorGraph _ => "ctorGraph"
+  | .callableGraph _ => "callableGraph"
+  | .app _ => "call"
+  | .letE => "let"
+  | .alloc => "alloc"
+  | .read => "read"
+  | .readView => "readView"
+  | .write => "write"
+  | .arith => "arith"
+  | .test => "test"
+  | .readDict .. => "readDict"
+  | .indexDict .. => "indexDict"
+  | .readOptional .. => "readOptional"
+  | .readProto _ => "readProto"
+  | .arrLit => "arrLit"
+  | .elem => "elem"
+  | .setElem => "setElem"
+  | .len => "len"
+  | .lenStr => "lenStr"
+  | .elemStr .. => "elemStr"
+  | .elemOpt _ => "elemOpt"
+  | .elemAny _ => "elemAny"
+  | .ifBool => "ifBool"
+  | .ifTrue => "ifTrue"
+  | .ifFalse => "ifFalse"
+  | .ifKnown _ => "ifKnown"
+  | .ifBoolVar .. => "ifBoolVar"
+  | .unionVar _ => "unionVar"
+  | .callCallable _ => "callCallable"
+  | .readCallable => "readCallable"
+  | .readBagView => "readBagView"
+  | .writeCallable => "writeCallable"
+  | .arrParts .. => "arrParts"
+  | .callRest .. => "callRest"
+  | .callPacked .. => "callPacked"
+  | .bindE => "bind"
+  | .bindRestE => "bindRest"
+  | .bindMember .. => "bindMember"
+  | .construct _ => "construct"
+  | .constructRest .. => "constructRest"
+  | .sub _ => "sub"
+  | .throw => "throw"
+  | .merge _ => "merge"
+  | .makeKey => "makeKey"
+  | .lenView _ => "lenView"
+  | .readSummary _ => "readSummary"
+
+/-- Whether a `ProgramCertificates.Rule` is a leaf (variable or literal). -/
+@[nospecialize] def ruleIsLeaf {ι : Type} : ProgramCertificates.Rule ι → Bool
+  | .var | .nul | .undef | .tru | .fls | .truLit | .flsLit
+  | .numLit | .num | .strLit | .str | .bigintLit | .bigint => true
+  | _ => false
+
+/-- Format a term using entry slot names (`vK`, falling back to `#i`). -/
+def termWithNames (names : List Nat) (t : Tm) : String :=
+  termWith (fun i => match names[i]? with | some v => s!"v{v}" | none => s!"#{i}") 8 [] t
+
 end Verification.DebugText
 

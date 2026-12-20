@@ -59,7 +59,7 @@ theorem directCall_reassign (Γ : List (Ty ι)) (t : Tm) (A : Ty ι) (adm : Call
     directCall (reassign G η) (images.reassign η) Γ t A adm undefTy (Answered.reassign a η) =
       ((directCall G images Γ t A adm undefTy a).1, Answered.reassign (directCall G images Γ t A adm undefTy a).2 η) := by
   unfold directCall
-  simp only [Parametricity.expand_reassign]
+  simp only [SinglePass.withInspectOrigin, Parametricity.expand_reassign]
   split
   · rename_i f recv args
     split

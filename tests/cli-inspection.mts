@@ -146,7 +146,7 @@ function main(): void {
     assert.match(refused.stdout, /facts on entry:\s+\d+ active/);
     assert.match(refused.stdout, /✗ STOPPED AT n\d+: refused: expression at node \d+: %\d+/);
     assert.match(refused.stdout, /expected: number/);
-    assert.match(refused.stdout, /subtype: undefined \| number <: number ✗ \(undefined\)/);
+    assert.match(refused.stdout, /subtype \[var %\d+\]: undefined \| number <: number ✗ \(undefined\)/);
     assert.doesNotMatch(refused.stdout, /Verification\.Tm\./);
     assert.match(refused.stdout, /── deterministic work \(`UnitWork`\) ──/);
 
@@ -241,16 +241,17 @@ function main(): void {
     assert.match(strIdxAll.stdout, /facts on entry:\s+5 active/);
     assert.match(strIdxAll.stdout, /✗ STOPPED AT n0: refused: expression at node 0: %s\[%6\]/);
     assert.match(strIdxAll.stdout, /expected: string/);
-    assert.match(strIdxAll.stdout, /subtype: string \| undefined <: string ✗ \(undefined\)/);
+    assert.match(strIdxAll.stdout, /subtype \[elemStr on %s\[%6\]\]: string \| undefined <: string ✗ \(undefined\)/);
 
     const strIdxRaw = runCliProc([strIdxFile, "--project", badProj, "--fn", "greet", "-dcalculus", "-dfacts", "--raw-slots"], 1, env);
     assert.match(strIdxRaw.stdout, /facts on entry:\s+5 active/);
     assert.match(strIdxRaw.stdout, /edge → n3\(.*?\)\s+\(\+2 -4\)/);
-    assert.match(strIdxRaw.stdout, /subtype: string \| undefined <: string ✗ \(undefined\)/);
+    assert.match(strIdxRaw.stdout, /subtype \[elemStr on v\d+\[v\d+\]\]: string \| undefined <: string ✗ \(undefined\)/);
 
     const strIdxColor = runCliProc([strIdxFile, "--project", badProj, "--fn", "greet", "--explain", "--color"], 1, env);
     assert.match(strIdxColor.stdout, /\x1b\[.*expected:/);
-    assert.match(strIdxColor.stdout, /\x1b\[.*subtype:/);
+    assert.match(strIdxColor.stdout, /\x1b\[.*subtype /);
+    assert.match(strIdxColor.stdout, /\[elemStr on %s\[%6\]\]/);
     assert.match(strIdxColor.stdout, /✗/);
 
     const strIdxJson = runCliProc([strIdxFile, "--project", badProj, "--fn", "greet", "--explain", "--json"], 1, env);
@@ -293,11 +294,16 @@ function main(): void {
         "target" in s &&
         s.target === "string" &&
         "witness" in s &&
-        s.witness === "undefined",
+        s.witness === "undefined" &&
+        "origin" in s &&
+        typeof s.origin === "string" &&
+        s.origin.startsWith("elemStr on ") &&
+        "speculative" in s &&
+        s.speculative === false,
     );
     assert.ok(
       failingSub !== undefined,
-      `expected failing string | undefined <: string (undefined) in JSON, got ${JSON.stringify(stopDetail.subtypes)}`,
+      `expected non-speculative elemStr string | undefined <: string (undefined) in JSON, got ${JSON.stringify(stopDetail.subtypes)}`,
     );
     const walkNodes: unknown = "nodes" in firstWalk ? firstWalk.nodes : [];
     assert.ok(Array.isArray(walkNodes));
@@ -351,21 +357,22 @@ function main(): void {
     assert.match(premOut.stdout, /premise \[postcondition\]: int\(result\) ✓/);
     assert.match(premOut.stdout, /premise \[postcondition\]: -result ≤ -10 ✗/);
     assert.match(premOut.stdout, /✗ STOPPED AT n\d+: refused: expression at node \d+: %xs\.\[\] := /);
-    assert.match(premOut.stdout, /subtype: 1 <: number ✓/);
+    assert.match(premOut.stdout, /subtype \[boundedWrite\]: 1 <: number ✓/);
     assert.match(premOut.stdout, /premise \[bounds\]: int\(%i\) ✗/);
     assert.match(premOut.stdout, /premise \[bounds\]: %i ≤ len\(%xs\) ✗/);
     assert.doesNotMatch(premOut.stdout, /Verification\.Tm\./);
 
     // 15. `-dsubtypes` shows succeeding (`✓`) as well as failing (`✗`) subtype checks per node
-    //     without fabricating subtyping on non-return or narrowed branch nodes.
+    //     with provenance `[origin]`, pruning speculative `pool` retries and discarded branches.
     const pairSubs = runCliProc([statedFile, "--fn", "pairAt", "-dsubtypes"], 0, env);
     assert.match(pairSubs.stdout, /── subtypes ──/);
     assert.match(pairSubs.stdout, /subtypes:\s+\d+ ✓/);
-    assert.match(pairSubs.stdout, /subtype: undefined <: value ✓/);
-    assert.match(pairSubs.stdout, /subtype: 1 <: number ✓/);
-    assert.match(pairSubs.stdout, /subtype: number\[\] <: readonly number\[\] ✓/);
-    assert.doesNotMatch(pairSubs.stdout, /subtype: null <: number ✓/);
-    assert.doesNotMatch(pairSubs.stdout, /subtype: null \| number\[\] <: null ✓/);
+    assert.match(pairSubs.stdout, /subtype \[receiver\]: undefined <: value ✓/);
+    assert.match(pairSubs.stdout, /subtype \[arg #\d+\]: 1 <: number ✓/);
+    assert.match(pairSubs.stdout, /subtype \[arg #\d+\]: number\[\] <: readonly number\[\] ✓/);
+    assert.doesNotMatch(pairSubs.stdout, /✗/);
+    assert.doesNotMatch(pairSubs.stdout, /subtype.*null <: number ✓/);
+    assert.doesNotMatch(pairSubs.stdout, /subtype.*null \| number\[\] <: null ✓/);
 
     const widenFile = join(badProj, "widen.ts");
     writeFileSync(
@@ -380,18 +387,29 @@ function main(): void {
     );
     const widenSubs = runCliProc([widenFile, "--project", badProj, "-dcalculus", "-dsubtypes", "--color"], 0, env);
     assert.match(widenSubs.stdout, /── calculus & subtypes ──/);
-    assert.match(widenSubs.stdout, /subtype:.*?"yes".*?<:.*?string \| number.*?✓/);
-    assert.match(widenSubs.stdout, /subtype:.*?42.*?<:.*?string \| number.*?✓/);
+    assert.match(widenSubs.stdout, /subtype .*?\[var %\d+\].*?"yes".*?<:.*?string \| number.*?✓/);
+    assert.match(widenSubs.stdout, /subtype .*?\[var %\d+\].*?42.*?<:.*?string \| number.*?✓/);
+    assert.doesNotMatch(widenSubs.stdout, /✗/);
     assert.doesNotMatch(widenSubs.stdout, /true \| false.*<:.*true/);
     assert.doesNotMatch(widenSubs.stdout, /true \| false.*<:.*string \| number/);
 
     const strSubs = runCliProc([strIdxFile, "--project", badProj, "--fn", "greet", "-dcalculus", "-dsubtypes"], 1, env);
     assert.match(strSubs.stdout, /── calculus & subtypes ──/);
-    assert.match(strSubs.stdout, /subtype: undefined <: value ✓/);
+    assert.match(strSubs.stdout, /subtype \[receiver\]: undefined <: value ✓/);
     const calcSubSection = strSubs.stdout.split("── calculus & subtypes ──")[1] ?? "";
-    const failingMatches = calcSubSection.match(/subtype: string \| undefined <: string ✗ \(undefined\)/g) ?? [];
-    assert.strictEqual(failingMatches.length, 1, `expected stopped-node failing subtype once in calculus section, got ${failingMatches.length}`);
-    assert.doesNotMatch(strSubs.stdout, /subtype: number <: string ✓/);
+    const failingMatches =
+      calcSubSection.match(/subtype \[elemStr on %s\[%6\]\]: string \| undefined <: string ✗ \(undefined\)/g) ?? [];
+    assert.strictEqual(
+      failingMatches.length,
+      1,
+      `expected stopped-node failing subtype once in calculus section, got ${failingMatches.length}`,
+    );
+    // Speculative `pool` retries on operands must not pollute the refusal trace.
+    assert.doesNotMatch(strSubs.stdout, /number <: never ✗/);
+    assert.doesNotMatch(strSubs.stdout, /number <: 6 ✗/);
+    assert.doesNotMatch(strSubs.stdout, /string <: never ✗/);
+    assert.doesNotMatch(strSubs.stdout, /string <: "hello, " ✗/);
+    assert.doesNotMatch(strSubs.stdout, /subtype.*number <: string ✓/);
 
     // 16. Closure refusal under `--explain` rewrites `vK` to SSA register names via `member.codes`.
     const closureFile = join(badProj, "closure-refusal.ts");
@@ -411,7 +429,48 @@ function main(): void {
     assert.match(closureExplain.stdout, /premise \[bounds\]: %i ≤ len\(%xs\) ✗/);
     assert.doesNotMatch(closureExplain.stdout, /premise \[bounds\]: .*\bv\d+\b/);
 
-    process.stdout.write("cli-inspection: --lang, --help, --explain, --fn, -dlowering/-dcalculus/-dfacts/-dsubtypes/-deffects/-dwork/-dcontracts/-dall, --raw-slots, --json, refused-unit STOPPED trace, and edge fact projection all passed\n");
+    // 17. Accepted nodes with branch narrowing and bounded array reads emit zero phantom `✗` checks.
+    const prunedFile = join(badProj, "pruned-accepted.ts");
+    writeFileSync(
+      prunedFile,
+      [
+        "export function narrowOrRead(xs: readonly number[], x: string | undefined): number {",
+        "  if (x !== undefined) return x.length;",
+        "  if (xs.length > 0) return xs[0];",
+        "  return 0;",
+        "}",
+        "",
+      ].join("\n"),
+    );
+    const prunedOut = runCliProc([prunedFile, "--project", badProj, "-dcalculus", "-dsubtypes"], 0, env);
+    assert.match(prunedOut.stdout, /✓ verified/);
+    assert.doesNotMatch(prunedOut.stdout, /✗/);
+
+    // 18. Direct call refusal attributes the failing argument check to `[arg #0]` cleanly.
+    const badArgFile = join(badProj, "bad-call-arg.ts");
+    writeFileSync(
+      badArgFile,
+      [
+        "function takeStr(s: string): number {",
+        "  return s.length;",
+        "}",
+        "export function callWithMaybe(x: string | undefined): number {",
+        "  return takeStr(x);",
+        "}",
+        "",
+      ].join("\n"),
+    );
+    const badArgOut = runCliProc(
+      [badArgFile, "--project", badProj, "--fn", "callWithMaybe", "-dcalculus", "-dsubtypes"],
+      1,
+      env,
+    );
+    assert.match(badArgOut.stdout, /subtype \[receiver\]: undefined <: value ✓/);
+    assert.match(badArgOut.stdout, /subtype \[arg #0 \(%x\)\]: undefined \| string <: string ✗ \(undefined\)/);
+
+    process.stdout.write(
+      "cli-inspection: --lang, --help, --explain, --fn, -dlowering/-dcalculus/-dfacts/-dsubtypes/-deffects/-dwork/-dcontracts/-dall, --raw-slots, --json, refused-unit STOPPED trace, and edge fact projection all passed\n",
+    );
   } finally {
     rmSync(workDir, { recursive: true, force: true });
   }
