@@ -3910,21 +3910,11 @@ function mayBeArray(type: Type): boolean {
   return (type.flags & PRIMITIVE_ONLY_FLAGS) === 0;
 }
 
-/** Collect array prototype keys demanded syntactically by `for...of` loops,
- * iterable spreads, array destructuring (including rest collection via
- * `push`), and object destructuring patterns in `client`. */
-function collectClientArrayDemand(client: SourceFile, demand: KeyDemand): void {
+/** Collect property keys destructured by object binding patterns in `client`
+ * (not covered by `operationsRequested.memberReceivers`). */
+function collectObjectBindingDemand(client: SourceFile, demand: KeyDemand): void {
   const visit = (node: Node): void => {
-    if (ts.isForOfStatement(node)) demand.keys.add("[Symbol.iterator]");
-    else if (ts.isSpreadElement(node)) {
-      demand.keys.add("[Symbol.iterator]");
-      demand.keys.add("push");
-    } else if (ts.isArrayBindingPattern(node)) {
-      demand.keys.add("[Symbol.iterator]");
-      for (const el of node.elements) {
-        if (ts.isBindingElement(el) && el.dotDotDotToken) demand.keys.add("push");
-      }
-    } else if (ts.isObjectBindingPattern(node)) {
+    if (ts.isObjectBindingPattern(node)) {
       for (const el of node.elements) {
         if (el.propertyName) {
           if (ts.isIdentifier(el.propertyName) || ts.isStringLiteral(el.propertyName) ||
@@ -3995,7 +3985,7 @@ function collectPrototypes(g: GraphState): void {
     }
   };
   const arrayDemand = g.work.arrayDemand;
-  collectClientArrayDemand(client, arrayDemand);
+  collectObjectBindingDemand(client, arrayDemand);
   for (const span of operationsRequested.memberReceivers ?? []) {
     const receiver = expressionAt(client, span);
     if (!receiver) throw declarationError(span, "TypeScript member receiver missing");
@@ -4189,6 +4179,10 @@ function collectIterationsAndIntrinsics(g: GraphState): void {
       : kinds.includes("client") ? "client" : kinds.includes("client-method") ? "client-method" : union ?? "other";
     if (picked === "array" || picked === "other") continue;
     const isProgram = picked.startsWith("client");
+    if (isProgram) {
+      g.work.arrayDemand.keys.add("[Symbol.iterator]");
+      if (spread || (operationsRequested.restTargets?.length ?? 0) > 0) g.work.arrayDemand.keys.add("push");
+    }
     const listed = spread && !isProgram ? spreadName(picked) : picked;
     if (!isProgram && !listedIterations.has(listed)) {
       listedIterations.add(listed);
