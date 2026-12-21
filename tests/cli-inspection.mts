@@ -477,8 +477,8 @@ function main(): void {
     // 19. `--rule` and `--rules` export and inspect rules directly from the verifier catalog.
     const ruleElemStr = runCliProc(["--rule", "elemStr"], 0, env);
     assert.match(ruleElemStr.stdout, /rule elemStr\s+\[typing · Verification\.ProgramTyping\.HasTyWith\.elemStr\]/);
-    assert.match(ruleElemStr.stdout, /Answers G S isStr true/);
-    assert.match(ruleElemStr.stdout, /Γ ⊢ a\[i\] : T \+\+ U/);
+    assert.match(ruleElemStr.stdout, /Answers_G\(S, isStr\) = true/);
+    assert.match(ruleElemStr.stdout, /Γ ⊢ a\[i\] : T \| U/);
     assert.match(ruleElemStr.stdout, /evidence: Verification\.ProgramCertificates\.Rule\.elemStr/);
     assert.match(ruleElemStr.stdout, /proved by: Verification\.ProgramTyping\.HasTyUsing\.sound/);
 
