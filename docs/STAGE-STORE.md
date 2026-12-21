@@ -271,8 +271,11 @@ and the module hooks it runs Node's resolver and loader through
   `/usr/lib`, `/dev`, the root directory and its links `/var`, `/tmp`,
   `/etc` themselves), its own executable package, its launcher and an empty
   working directory of the process's own, each allowed as named and as
-  named through those links; three probes of the system's libraries
-  (`~/.CFUserTextEncoding`, `/AppleInternal`, `/Library/Preferences/Logging`)
+  named through those links; known probes of the system's libraries
+  (`~/.CFUserTextEncoding`, `/AppleInternal`, `/Library/Preferences/Logging`,
+  and the timezone paths `/etc/localtime`, `/var/db/timezone` — each with its
+  `/private/…` target — and `/usr/share/zoneinfo` reached when `_os_log`
+  formats an error timestamp)
   are denied without the kill, answering absent every time. On Linux it runs
   under bubblewrap, in new namespaces whose file system holds only its
   executable package and the empty working directory, both read-only, and
