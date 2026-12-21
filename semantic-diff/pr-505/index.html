@@ -180,22 +180,229 @@ ul.effect .pipeline { color:var(--muted) } ul.effect .now.unsound { color:#b3261
 .ins-banner.ins-diff-add, .ins-banner.ins-diff-del, .ins-node.stopped.ins-diff-del, .ins-stop.ins-diff-del, .ins-fact.ins-diff-add, .ins-fact.ins-diff-del { box-shadow:none }
 a { color:var(--accent) } :focus-visible { outline:2px solid var(--accent); outline-offset:2px }
 @media (max-width:520px) { dl.facts { grid-template-columns:minmax(0,1fr) } .card > header { flex-direction:column } }</style></head><body><main><header><h1>Commit Records</h1><p class="lede">2 commits, rendered from their records.</p></header>
-<section><h2>Branches</h2><ul class="summary"><li><a href="#g-pr-505"><code>3e4151a50d1d726a9db623e2a2af2a55cbd2e9b4..pr-505</code></a><ul><li>2 commits</li><li>parts: </li></ul></li></ul></section>
-<h2 id="g-pr-505"><code>3e4151a50d1d726a9db623e2a2af2a55cbd2e9b4..pr-505</code></h2><article class="card" id="c-52ae55541"><header><div><div class="sha">52ae55541 · cristianocalcagno-m · Dec 21, 08:49</div><h3>Soft-deny macOS timezone probes in compiler-channel sandbox profile</h3></div></header>
-<p>On macOS 27.3 (26C62), denying /Library/Preferences/Logging during __CFInitialize causes _os_trace_read_plist_at to log an error via _os_log_error_impl -&gt; localtime_r -&gt; tzload -&gt; access(), probing /etc/localtime and /var/db/timezone. Those paths were outside the soft-denied probes list, triggering Rule 1's SIGKILL on compiler startup.</p>
-<p>Add the timezone probe paths (/etc/localtime, /private/etc/localtime, /var/db/timezone, /private/var/db/timezone, /usr/share/zoneinfo) to the soft-denied probes list so the compiler remains confined and deterministic across host timezones without being killed during dyld initialization.</p>
-<details><summary>2 files changed, 13 insertions(+), 7 deletions(-)</summary><pre class="code"> docs/STAGE-STORE.md        |  6 ++++--
- tools/compiler-channel.mts | 14 +++++++++-----</pre></details>
+<section><h2>Branches</h2><ul class="summary"><li><a href="#g-pr-505"><code>3e4151a50d1d726a9db623e2a2af2a55cbd2e9b4..pr-505</code></a><ul><li>2 commits</li><li>changes: 1 Tooling, 1 Lowering</li><li>parts: <span class="chip">tools</span> <span class="chip">docs</span> <span class="chip">lean-lowering</span> <span class="chip">tests</span></li><li>wire: none</li></ul></li></ul></section>
+<h2 id="g-pr-505"><code>3e4151a50d1d726a9db623e2a2af2a55cbd2e9b4..pr-505</code></h2><article class="card" id="c-789f43b2c"><header><div><div class="sha">789f43b2c · Cristiano Calcagno · Dec 21, 17:54</div><h3>Soft-deny macOS timezone probes in compiler-channel sandbox profile</h3></div><span class="pill neutral">no-behaviour-change</span></header>
+<h4 class="change">Why</h4><div class="prose"><p>On macOS 27.3 (26C62), denying <code>/Library/Preferences/Logging</code> during <code>__CFInitialize</code> causes <code>_os_trace_read_plist_at</code> to log an error via <code>_os_log_error_impl</code> -&gt; <code>localtime_r</code> -&gt; <code>tzload</code> -&gt; <code>access()</code>, probing <code>/etc/localtime</code> and <code>/var/db/timezone</code>. Because those paths were outside the soft-denied probe list, Rule 1 killed the compiler process with SIGKILL during dyld initialization.</p></div>
+<h4 class="change"><span class="act modified">modified</span>Tooling <span class="target">compiler-channel: macOS sandbox timezone probes</span></h4><div class="versions"><figure><figcaption>Before</figcaption><pre class="code"><span class="ln">The macOS Seatbelt profile soft-denied only `~/.CFUserTextEncoding`,</span><span class="ln">`/AppleInternal`, and `/Library/Preferences/Logging`, killing the compiler</span><span class="ln">on any other probe.</span></pre></figure><figure><figcaption>After</figcaption><pre class="code"><span class="ln">The profile also soft-denies `/etc/localtime` and `/var/db/timezone` (each</span><span class="ln">paired with its `/private/...` target via `named`) and</span><span class="ln">`/usr/share/zoneinfo`, answering absent without killing the process and</span><span class="ln">keeping compiler startup deterministic across host timezones.</span></pre></figure></div>
+<dl class="facts"><dt>Parts</dt><dd><span class="chip">tools</span> <span class="chip">docs</span></dd><dt>Trust</dt><dd><span class="none">none</span></dd><dt>Tests</dt><dd>observed-stages</dd></dl>
+<details><summary>2 files changed, 19 insertions(+), 8 deletions(-)</summary><pre class="code"> docs/STAGE-STORE.md        |  7 +++++--
+ tools/compiler-channel.mts | 20 ++++++++++++++------</pre></details>
 </article>
-<article class="card" id="c-5940d6c4b"><header><div><div class="sha">5940d6c4b · cristianocalcagno-m · Dec 21, 12:56</div><h3>Allow recursive type aliases guarded by head declarations</h3></div></header>
-<p>Recursive non-head type aliases reaching themselves through a head declaration (such as <code>ReadonlyMap&lt;string, TreeNode&gt;</code> or a generic interface <code>Box&lt;Nested&lt;T&gt;&gt;</code>) were previously refused as unguarded alias cycles because <code>reference</code> eagerly lowered its type arguments under the active <code>ctx.aliases</code> set before checking whether the target declaration was a head.</p>
-<p>Lift such cyclic head-declaration applications into a <code>Job.instance</code> head via <code>occurrence</code> (just like literal objects, arrays, tuples, and functions), whose row instantiates the target declaration's clause body at the lowered arguments once the cycle is tied. Non-cyclic references and genuinely unguarded alias cycles are unaffected.</p>
-<p>Add positive and negative regression cases (<code>recursive-interface-alias</code> and <code>invalid-recursive-interface-alias</code>) with Node runtime witnesses.</p>
-<details><summary>6 files changed, 111 insertions(+), 1 deletion(-)</summary><pre class="code"> lean/Verification/Source/Equations/Core.lean       | 48 ++++++++++++++++++++++
- lean/Verification/Source/Equations/State.lean      |  3 +-
- pipeline/cases.mts                                 |  3 ++
- .../examples/invalid-recursive-interface-alias.ts  | 11 +++++
- pipeline/examples/recursive-interface-alias.ts     | 44 ++++++++++++++++++++
- tests/node-runs.mts                                |  3 ++</pre></details>
+<article class="card" id="c-42bca8b77"><header><div><div class="sha">42bca8b77 · Cristiano Calcagno · Dec 21, 17:54</div><h3>Allow recursive type aliases guarded by head declarations</h3></div><span class="pill ok">verified</span></header>
+<h4 class="change">Why</h4><div class="prose"><p>A recursive non-head type alias reaching itself through a head declaration (such as <code>type TreeNode = string | ReadonlyMap&lt;string, TreeNode&gt;</code> or <code>type Nested&lt;T&gt; = T | Box&lt;Nested&lt;T&gt;&gt;</code>) was refused as an unguarded alias cycle because type-reference lowering eagerly lowered its type arguments under the active alias set before checking whether the target declaration was a head.</p></div>
+<h4 class="change"><span class="act modified">modified</span>Lowering <span class="target">type reader: head-guarded recursive alias instances</span></h4><div class="versions"><figure><figcaption>Before</figcaption><div class="lowering"><div class="cond"><span class="tgt"><code class="m-code">reference</code> <span class="m-text">lowered every argument under <code class="m-code">ctx.aliases</code> before checking</span></span></div><div class="cond"><span class="tgt"><span class="m-text">whether the referenced declaration was a head, refusing any recursive</span></span></div><div class="cond"><span class="tgt"><span class="m-text">alias whose cycle passed through a head declaration</span>.</span></div></div></figure><figure><figcaption>After</figcaption><div class="lowering"><div class="cond"><span class="tgt"><span class="m-text">When a reference's target is a head declaration (other than native</span></span></div><div class="cond"><span class="tgt"><code class="m-code"><span class="tk-t">Promise</span></code>, <span class="m-text">whose head identity is required) and a linear visited-set scan</span></span></div><div class="cond"><span class="tgt">(<code class="m-code">reachesAlias</code>) <span class="m-text">finds an active alias in its arguments, <code class="m-code">reference</code> lifts</span></span></div><div class="cond"><span class="tgt"><span class="m-text">the application into a <code class="m-code"><span class="tk-t">Job</span>.instance</code> head via <code class="m-code">occurrence</code> with a</span></span></div><div class="cond"><span class="tgt"><span class="m-text">readable name, deferring argument lowering and clause instantiation until</span></span></div><div class="cond"><span class="tgt"><span class="m-text">the cycle is tied via shared</span> <code class="m-code">lowerRefArgs</code>. <span class="m-text">Non-head aliases wrapping a</span></span></div><div class="cond"><span class="tgt"><span class="m-text">cyclic argument expand their parameters syntactically</span></span><span class="note">(<code>substJsonParams</code>)</span></div><div class="cond"><span class="tgt"><span class="m-text">before lowering so guarded cycles through alias wrappers tie finitely</span>,</span></div><div class="cond"><span class="tgt"><span class="m-text">while unguarded alias cycles are still </span><span class="refused">refused</span>. <code class="m-code">tryEnsure</code> <span class="m-text">returns</span> <span class="m-lit">false</span></span></div><div class="cond"><span class="tgt"><span class="m-text">for <code class="m-code">.instance</code> jobs whose underlying declaration head is currently</span></span></div><div class="cond"><span class="tgt"><span class="m-text">processing so ground intersections fall back to symbolic</span> <code class="m-code">meetUnions</code></span></div><div class="cond"><span class="tgt"><span class="m-text">instead of deadlocking</span>.</span></div></div></figure></div>
+<h4 class="change">Effect</h4><ul class="effect"><li><details><summary><code>recursive-interface-alias</code> <span class="kind positive">positive</span> <span class="was">new</span> <span class="arrow">→</span> <span class="now">verified</span> <span class="why">ReadonlyMap, generic interface, covariance, mutual, intersection, non-regular</span></summary><pre class="code"><span class="tk-c">// A recursive type alias guarded by a head declaration (`ReadonlyMap` or a</span>
+<span class="tk-c">// user interface) lifts the cyclic application into its own head so the cycle</span>
+<span class="tk-c">// ties finitely in the equation graph.</span>
+<span class="tk-k">export</span> <span class="tk-k">type</span> <span class="tk-t">TreeNode</span> =
+  | string
+  | number
+  | boolean
+  | <span class="tk-k">null</span>
+  | <span class="tk-t">ReadonlyMap</span>&lt;string, <span class="tk-t">TreeNode</span>&gt;;
+
+<span class="tk-k">export</span> <span class="tk-k">function</span> lookupPath(
+  root: <span class="tk-t">TreeNode</span>,
+  keys: <span class="tk-k">readonly</span> string[],
+): <span class="tk-t">TreeNode</span> | <span class="tk-k">undefined</span> {
+  <span class="tk-k">let</span> current: <span class="tk-t">TreeNode</span> = root;
+  <span class="tk-k">for</span> (<span class="tk-k">const</span> key <span class="tk-k">of</span> keys) {
+    <span class="tk-k">if</span> (<span class="tk-k">typeof</span> current !== <span class="tk-s">&quot;object&quot;</span> || current === <span class="tk-k">null</span>) {
+      <span class="tk-k">return</span> <span class="tk-k">undefined</span>;
+    }
+    <span class="tk-k">const</span> next: <span class="tk-t">TreeNode</span> | <span class="tk-k">undefined</span> = current.<span class="tk-k">get</span>(key);
+    <span class="tk-k">if</span> (next === <span class="tk-k">undefined</span>) {
+      <span class="tk-k">return</span> <span class="tk-k">undefined</span>;
+    }
+    current = next;
+  }
+  <span class="tk-k">return</span> current;
+}
+
+<span class="tk-k">export</span> <span class="tk-k">function</span> singleEntry(key: string, value: <span class="tk-t">TreeNode</span>): <span class="tk-t">TreeNode</span> {
+  <span class="tk-k">const</span> m = <span class="tk-k">new</span> <span class="tk-t">Map</span>&lt;string, <span class="tk-t">TreeNode</span>&gt;();
+  m.<span class="tk-k">set</span>(key, value);
+  <span class="tk-k">return</span> m;
+}
+
+<span class="tk-k">interface</span> <span class="tk-t">Box</span>&lt;<span class="tk-t">T</span>&gt; {
+  <span class="tk-k">readonly</span> value: <span class="tk-t">T</span>;
+}
+
+<span class="tk-k">type</span> <span class="tk-t">Nested</span>&lt;<span class="tk-t">T</span>&gt; = <span class="tk-t">T</span> | <span class="tk-t">Box</span>&lt;<span class="tk-t">Nested</span>&lt;<span class="tk-t">T</span>&gt;&gt;;
+
+<span class="tk-k">export</span> <span class="tk-k">function</span> unwrapOnce(x: <span class="tk-t">Nested</span>&lt;number&gt;): <span class="tk-t">Nested</span>&lt;number&gt; {
+  <span class="tk-k">if</span> (<span class="tk-k">typeof</span> x === <span class="tk-s">&quot;number&quot;</span>) <span class="tk-k">return</span> x;
+  <span class="tk-k">return</span> x.value;
+}
+
+<span class="tk-k">export</span> <span class="tk-k">function</span> widenNested(x: <span class="tk-t">Nested</span>&lt;number&gt;): <span class="tk-t">Nested</span>&lt;number | string&gt; {
+  <span class="tk-k">return</span> x;
+}
+
+<span class="tk-k">type</span> <span class="tk-t">StrMap</span>&lt;<span class="tk-t">V</span>&gt; = <span class="tk-t">ReadonlyMap</span>&lt;string, <span class="tk-t">V</span>&gt;;
+<span class="tk-k">type</span> <span class="tk-t">StrTree</span> = string | <span class="tk-t">Box</span>&lt;<span class="tk-t">StrMap</span>&lt;<span class="tk-t">StrTree</span>&gt;&gt;;
+
+<span class="tk-k">export</span> <span class="tk-k">function</span> lookupAliasMap(
+  tree: <span class="tk-t">StrTree</span>,
+  key: string,
+): <span class="tk-t">StrTree</span> | <span class="tk-k">undefined</span> {
+  <span class="tk-k">if</span> (<span class="tk-k">typeof</span> tree === <span class="tk-s">&quot;string&quot;</span>) <span class="tk-k">return</span> tree;
+  <span class="tk-k">return</span> tree.value.<span class="tk-k">get</span>(key);
+}
+
+<span class="tk-k">type</span> <span class="tk-t">MutualA</span> = string | <span class="tk-t">Box</span>&lt;<span class="tk-t">MutualB</span>&gt;;
+<span class="tk-k">type</span> <span class="tk-t">MutualB</span> = number | <span class="tk-t">MutualA</span>;
+
+<span class="tk-k">export</span> <span class="tk-k">function</span> unwrapMutual(x: <span class="tk-t">MutualB</span>): string | number | <span class="tk-t">MutualB</span> {
+  <span class="tk-k">if</span> (<span class="tk-k">typeof</span> x === <span class="tk-s">&quot;string&quot;</span> || <span class="tk-k">typeof</span> x === <span class="tk-s">&quot;number&quot;</span>) <span class="tk-k">return</span> x;
+  <span class="tk-k">return</span> x.value;
+}
+
+<span class="tk-k">interface</span> <span class="tk-t">TaggedBox</span>&lt;<span class="tk-t">T</span>&gt; {
+  <span class="tk-k">readonly</span> value: <span class="tk-t">T</span>;
+  <span class="tk-k">readonly</span> tagged: <span class="tk-t">TaggedTree</span> &amp; { <span class="tk-k">readonly</span> tag: string };
+}
+<span class="tk-k">type</span> <span class="tk-t">TaggedTree</span> = string | <span class="tk-t">TaggedBox</span>&lt;<span class="tk-t">TaggedTree</span>&gt;;
+
+<span class="tk-k">export</span> <span class="tk-k">function</span> readTag(node: <span class="tk-t">TaggedTree</span>): string {
+  <span class="tk-k">if</span> (<span class="tk-k">typeof</span> node === <span class="tk-s">&quot;string&quot;</span>) <span class="tk-k">return</span> node;
+  <span class="tk-k">return</span> node.tagged.tag;
+}
+
+<span class="tk-k">type</span> <span class="tk-t">DeepBox</span>&lt;<span class="tk-t">T</span>&gt; = <span class="tk-t">T</span> | <span class="tk-t">Box</span>&lt;<span class="tk-t">DeepBox</span>&lt;<span class="tk-t">Box</span>&lt;<span class="tk-t">T</span>&gt;&gt;&gt;;
+
+<span class="tk-k">export</span> <span class="tk-k">function</span> peekDeep(x: <span class="tk-t">DeepBox</span>&lt;number&gt;): number {
+  <span class="tk-k">if</span> (<span class="tk-k">typeof</span> x === <span class="tk-s">&quot;number&quot;</span>) <span class="tk-k">return</span> x;
+  <span class="tk-k">const</span> inner = x.value;
+  <span class="tk-k">if</span> (<span class="tk-s">&quot;value&quot;</span> <span class="tk-k">in</span> inner &amp;&amp; <span class="tk-k">typeof</span> inner.value === <span class="tk-s">&quot;number&quot;</span>) <span class="tk-k">return</span> inner.value;
+  <span class="tk-k">return</span> <span class="tk-n">0</span>;
+}</pre></details></li><li><details><summary><code>invalid-recursive-interface-alias</code> <span class="kind negative">negative</span> <span class="was">new</span> <span class="arrow">→</span> <span class="now">refused</span> <span class="why">non-null assertion on ReadonlyMap.get returns undefined at runtime</span></summary><pre class="code"><span class="tk-c">// `ReadonlyMap.get` may return `undefined` even when the value type is a</span>
+<span class="tk-c">// recursive alias through `ReadonlyMap`: asserting `!` compiles under strict</span>
+<span class="tk-c">// TypeScript, returns `undefined` at runtime, and must be refused by TScert.</span>
+<span class="tk-k">export</span> <span class="tk-k">type</span> <span class="tk-t">TreeNode</span> = string | number | <span class="tk-t">ReadonlyMap</span>&lt;string, <span class="tk-t">TreeNode</span>&gt;;
+
+<span class="tk-k">export</span> <span class="tk-k">function</span> missingAsNode(
+  root: <span class="tk-t">ReadonlyMap</span>&lt;string, <span class="tk-t">TreeNode</span>&gt;,
+  key: string,
+): <span class="tk-t">TreeNode</span> {
+  <span class="tk-k">return</span> <mark>root.<span class="tk-k">get</span>(key)!</mark>;
+}</pre></details></li><li><details><summary><code>invalid-recursive-interface-alias-mutation</code> <span class="kind negative">negative</span> <span class="was">new</span> <span class="arrow">→</span> <span class="now">refused</span> <span class="why">mutable recursive interface alias widening violates invariance</span></summary><pre class="code"><span class="tk-c">// A mutable recursive interface alias is invariant in its element type:</span>
+<span class="tk-c">// widening `MutNested&lt;number&gt;` to `MutNested&lt;number | null&gt;` through a cast</span>
+<span class="tk-c">// lets a caller overwrite `box.value = null`, corrupting the original</span>
+<span class="tk-c">// `MutNested&lt;number&gt;` at runtime.</span>
+<span class="tk-k">interface</span> <span class="tk-t">MutBox</span>&lt;<span class="tk-t">T</span>&gt; {
+  value: <span class="tk-t">T</span>;
+}
+
+<span class="tk-k">type</span> <span class="tk-t">MutNested</span>&lt;<span class="tk-t">T</span>&gt; = <span class="tk-t">T</span> | <span class="tk-t">MutBox</span>&lt;<span class="tk-t">MutNested</span>&lt;<span class="tk-t">T</span>&gt;&gt;;
+
+<span class="tk-k">export</span> <span class="tk-k">function</span> corruptBox(box: <span class="tk-t">MutBox</span>&lt;<span class="tk-t">MutNested</span>&lt;number&gt;&gt;): number {
+  <span class="tk-k">const</span> widened: <span class="tk-t">MutNested</span>&lt;number | <span class="tk-k">null</span>&gt; = <mark>box <span class="tk-k">as</span> <span class="tk-t">MutNested</span>&lt;number | <span class="tk-k">null</span>&gt;</mark>;
+  <span class="tk-k">if</span> (<span class="tk-k">typeof</span> widened === <span class="tk-s">&quot;object&quot;</span> &amp;&amp; widened !== <span class="tk-k">null</span>) {
+    widened.value = <span class="tk-k">null</span>;
+  }
+  <span class="tk-k">const</span> inner = box.value;
+  <span class="tk-k">return</span> <span class="tk-k">typeof</span> inner === <span class="tk-s">&quot;number&quot;</span> ? inner : <span class="tk-n">0</span>;
+}</pre></details></li></ul>
+<h4 class="change">Inspection <span class="target">recursive-interface-alias#unwrapOnce -dcalculus</span></h4><details class="ins-src"><summary>Source: <code>pipeline/examples/recursive-interface-alias.ts</code></summary><pre class="code"><span class="tk-c">// A recursive type alias guarded by a head declaration (`ReadonlyMap` or a</span>
+<span class="tk-c">// user interface) lifts the cyclic application into its own head so the cycle</span>
+<span class="tk-c">// ties finitely in the equation graph.</span>
+<span class="tk-k">export</span> <span class="tk-k">type</span> <span class="tk-t">TreeNode</span> =
+  | string
+  | number
+  | boolean
+  | <span class="tk-k">null</span>
+  | <span class="tk-t">ReadonlyMap</span>&lt;string, <span class="tk-t">TreeNode</span>&gt;;
+
+<span class="tk-k">export</span> <span class="tk-k">function</span> lookupPath(
+  root: <span class="tk-t">TreeNode</span>,
+  keys: <span class="tk-k">readonly</span> string[],
+): <span class="tk-t">TreeNode</span> | <span class="tk-k">undefined</span> {
+  <span class="tk-k">let</span> current: <span class="tk-t">TreeNode</span> = root;
+  <span class="tk-k">for</span> (<span class="tk-k">const</span> key <span class="tk-k">of</span> keys) {
+    <span class="tk-k">if</span> (<span class="tk-k">typeof</span> current !== <span class="tk-s">&quot;object&quot;</span> || current === <span class="tk-k">null</span>) {
+      <span class="tk-k">return</span> <span class="tk-k">undefined</span>;
+    }
+    <span class="tk-k">const</span> next: <span class="tk-t">TreeNode</span> | <span class="tk-k">undefined</span> = current.<span class="tk-k">get</span>(key);
+    <span class="tk-k">if</span> (next === <span class="tk-k">undefined</span>) {
+      <span class="tk-k">return</span> <span class="tk-k">undefined</span>;
+    }
+    current = next;
+  }
+  <span class="tk-k">return</span> current;
+}
+
+<span class="tk-k">export</span> <span class="tk-k">function</span> singleEntry(key: string, value: <span class="tk-t">TreeNode</span>): <span class="tk-t">TreeNode</span> {
+  <span class="tk-k">const</span> m = <span class="tk-k">new</span> <span class="tk-t">Map</span>&lt;string, <span class="tk-t">TreeNode</span>&gt;();
+  m.<span class="tk-k">set</span>(key, value);
+  <span class="tk-k">return</span> m;
+}
+
+<span class="tk-k">interface</span> <span class="tk-t">Box</span>&lt;<span class="tk-t">T</span>&gt; {
+  <span class="tk-k">readonly</span> value: <span class="tk-t">T</span>;
+}
+
+<span class="tk-k">type</span> <span class="tk-t">Nested</span>&lt;<span class="tk-t">T</span>&gt; = <span class="tk-t">T</span> | <span class="tk-t">Box</span>&lt;<span class="tk-t">Nested</span>&lt;<span class="tk-t">T</span>&gt;&gt;;
+
+<span class="tk-k">export</span> <span class="tk-k">function</span> unwrapOnce(x: <span class="tk-t">Nested</span>&lt;number&gt;): <span class="tk-t">Nested</span>&lt;number&gt; {
+  <span class="tk-k">if</span> (<span class="tk-k">typeof</span> x === <span class="tk-s">&quot;number&quot;</span>) <span class="tk-k">return</span> x;
+  <span class="tk-k">return</span> x.value;
+}
+
+<span class="tk-k">export</span> <span class="tk-k">function</span> widenNested(x: <span class="tk-t">Nested</span>&lt;number&gt;): <span class="tk-t">Nested</span>&lt;number | string&gt; {
+  <span class="tk-k">return</span> x;
+}
+
+<span class="tk-k">type</span> <span class="tk-t">StrMap</span>&lt;<span class="tk-t">V</span>&gt; = <span class="tk-t">ReadonlyMap</span>&lt;string, <span class="tk-t">V</span>&gt;;
+<span class="tk-k">type</span> <span class="tk-t">StrTree</span> = string | <span class="tk-t">Box</span>&lt;<span class="tk-t">StrMap</span>&lt;<span class="tk-t">StrTree</span>&gt;&gt;;
+
+<span class="tk-k">export</span> <span class="tk-k">function</span> lookupAliasMap(
+  tree: <span class="tk-t">StrTree</span>,
+  key: string,
+): <span class="tk-t">StrTree</span> | <span class="tk-k">undefined</span> {
+  <span class="tk-k">if</span> (<span class="tk-k">typeof</span> tree === <span class="tk-s">&quot;string&quot;</span>) <span class="tk-k">return</span> tree;
+  <span class="tk-k">return</span> tree.value.<span class="tk-k">get</span>(key);
+}
+
+<span class="tk-k">type</span> <span class="tk-t">MutualA</span> = string | <span class="tk-t">Box</span>&lt;<span class="tk-t">MutualB</span>&gt;;
+<span class="tk-k">type</span> <span class="tk-t">MutualB</span> = number | <span class="tk-t">MutualA</span>;
+
+<span class="tk-k">export</span> <span class="tk-k">function</span> unwrapMutual(x: <span class="tk-t">MutualB</span>): string | number | <span class="tk-t">MutualB</span> {
+  <span class="tk-k">if</span> (<span class="tk-k">typeof</span> x === <span class="tk-s">&quot;string&quot;</span> || <span class="tk-k">typeof</span> x === <span class="tk-s">&quot;number&quot;</span>) <span class="tk-k">return</span> x;
+  <span class="tk-k">return</span> x.value;
+}
+
+<span class="tk-k">interface</span> <span class="tk-t">TaggedBox</span>&lt;<span class="tk-t">T</span>&gt; {
+  <span class="tk-k">readonly</span> value: <span class="tk-t">T</span>;
+  <span class="tk-k">readonly</span> tagged: <span class="tk-t">TaggedTree</span> &amp; { <span class="tk-k">readonly</span> tag: string };
+}
+<span class="tk-k">type</span> <span class="tk-t">TaggedTree</span> = string | <span class="tk-t">TaggedBox</span>&lt;<span class="tk-t">TaggedTree</span>&gt;;
+
+<span class="tk-k">export</span> <span class="tk-k">function</span> readTag(node: <span class="tk-t">TaggedTree</span>): string {
+  <span class="tk-k">if</span> (<span class="tk-k">typeof</span> node === <span class="tk-s">&quot;string&quot;</span>) <span class="tk-k">return</span> node;
+  <span class="tk-k">return</span> node.tagged.tag;
+}
+
+<span class="tk-k">type</span> <span class="tk-t">DeepBox</span>&lt;<span class="tk-t">T</span>&gt; = <span class="tk-t">T</span> | <span class="tk-t">Box</span>&lt;<span class="tk-t">DeepBox</span>&lt;<span class="tk-t">Box</span>&lt;<span class="tk-t">T</span>&gt;&gt;&gt;;
+
+<span class="tk-k">export</span> <span class="tk-k">function</span> peekDeep(x: <span class="tk-t">DeepBox</span>&lt;number&gt;): number {
+  <span class="tk-k">if</span> (<span class="tk-k">typeof</span> x === <span class="tk-s">&quot;number&quot;</span>) <span class="tk-k">return</span> x;
+  <span class="tk-k">const</span> inner = x.value;
+  <span class="tk-k">if</span> (<span class="tk-s">&quot;value&quot;</span> <span class="tk-k">in</span> inner &amp;&amp; <span class="tk-k">typeof</span> inner.value === <span class="tk-s">&quot;number&quot;</span>) <span class="tk-k">return</span> inner.value;
+  <span class="tk-k">return</span> <span class="tk-n">0</span>;
+}</pre></details><div class="versions stacked"><figure><figcaption>After</figcaption><div class="inspection"><div class="ins-panel summary"><div class="ins-fn-head ins-diff-add"><span class="ins-k">function</span> <span class="unit">unwrapOnce@951</span> <code class="ins-sig">(x: number | { <span class="tk-k">readonly</span> value: { <span class="tk-k">readonly</span> value: … } | number }) =&gt; number | { <span class="tk-k">readonly</span> value: { <span class="tk-k">readonly</span> value: … } | number }</code></div><div class="ins-fn-meta ins-diff-add"><span class="ins-k">effect</span><span class="ins-v">pure ({})</span></div><div class="ins-graph-head ins-diff-add"><span class="ins-graph-name">body unwrapOnce(%x)</span> <span class="ins-chip neutral">entry n4, 5 nodes; visited 5/5</span></div><div class="ins-node entry ins-diff-add"><span class="ins-nmark">▸</span><span class="ins-nid">n4:</span><span class="ins-term">if (typeof <span class="ins-slot">%x</span> === <span class="tk-s">&quot;number&quot;</span>) → <span class="ins-slot">n0</span> else → <span class="ins-slot">n2</span></span><span class="ins-role">tag-dispatch</span></div><div class="ins-node ins-diff-add"><span class="ins-nmark"> </span><span class="ins-nid">n1:</span><span class="ins-term">return <span class="ins-slot">%x</span> : number | { readonly value: { readonly value: … } | number }</span></div><div class="ins-node ins-diff-add"><span class="ins-nmark"> </span><span class="ins-nid">n3:</span><span class="ins-term"><span class="ins-slot">%2</span> = <span class="ins-slot">%x</span>.value : number | { readonly value: { readonly value: … } | number };  return <span class="ins-slot">%2</span></span></div></div></div></figure></div>
+<h4 class="change">Soundness</h4><div class="prose"><p>Lifted <code>.instance</code> heads produce ordinary equation-graph nodes whose clauses are checked identically by <code>SinglePass</code> and <code>unitAccepted_sound</code>; native <code>Promise</code> recursion stays refused so <code>HeadKind.declaration</code> is never erased, and <code>forged-unguarded-alias</code> / <code>forged-unguarded-head-alias</code> confirm unguarded cycles remain refused. <code>Verification.Tests.AxiomCheck</code> passes with zero project axioms.</p></div>
+<dl class="facts"><dt>Parts</dt><dd><span class="chip">lean-lowering</span> <span class="chip">docs</span> <span class="chip">tests</span></dd><dt>Lean</dt><dd>Verification.Source.Equations.reachesAlias · Verification.Source.Equations.substJsonParams · Verification.Source.Equations.lowerRefArgs · Verification.Source.Equations.Job.instance</dd><dt>Wire</dt><dd>none</dd><dt>Trust</dt><dd><span class="none">none</span></dd><dt>Tests</dt><dd><span class="test pos">recursive-interface-alias</span> <span class="test neg">invalid-recursive-interface-alias</span> <span class="test neg">invalid-recursive-interface-alias-mutation</span> <span class="test forged">unguarded-alias</span> <span class="test forged">unguarded-head-alias</span></dd></dl>
+<details><summary>10 files changed, 239 insertions(+), 13 deletions(-)</summary><pre class="code"> docs/RECURSIVE-EQUATIONS.md                        |   2 +-
+ lean/Verification/Source/Equations/Core.lean       | 104 +++++++++++++++++++--
+ lean/Verification/Source/Equations/Interning.lean  |   4 +-
+ lean/Verification/Source/Equations/State.lean      |   3 +-
+ pipeline/cases.mts                                 |   5 +
+ .../invalid-recursive-interface-alias-mutation.ts  |  18 ++++
+ .../examples/invalid-recursive-interface-alias.ts  |  11 +++
+ pipeline/examples/recursive-interface-alias.ts     |  87 +++++++++++++++++
+ tests/node-runs.mts                                |   8 ++
+ tests/single-pass-controls.mts                     |  10 +-</pre></details>
 </article>
 </main></body></html>
