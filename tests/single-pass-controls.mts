@@ -1260,7 +1260,15 @@ control("forged fragment: binder roles, an unguarded alias, written applications
     assert(next.k === "union");
     d.expression = { k: "union", parts: [{ k: "parameter", index: 0, span }, must(next.parts[0], "Box<[T]>")], span };
   }), "unguarded alias",
-  /unguarded alias cycle through Box: a recursive alias must reach itself through an object, array, tuple or function type/);
+  /unguarded alias cycle through Box: a recursive alias must reach itself through an object, array, tuple, function or interface\/class type/);
+  refusedFile(forgeDefinition("recursive-interface-alias", "Nested", "forged-unguarded-head-alias", (d) => {
+    assert(d.expression?.k === "union");
+    const boxPart = must(d.expression.parts[1], "Box<Nested<T>>");
+    assert(boxPart.k === "reference");
+    const nestedSelf = must(boxPart.args[0], "Nested<T>");
+    d.expression = { k: "union", parts: [boxPart, nestedSelf], span };
+  }), "unguarded alias combined with head declaration",
+  /unguarded alias cycle through Nested: a recursive alias must reach itself through an object, array, tuple, function or interface\/class type/);
   const dependent = (fragment: Ast): Ast["declarations"]["applications"][number] =>
     must(fragment.declarations.applications.find((a) => a.site.endsWith("#dependent")), "dependent's B<U>");
   refusedFile(forgeDocument("written-scopes", "forged-written-argument", (fragment) => {

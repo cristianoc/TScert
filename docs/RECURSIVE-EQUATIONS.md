@@ -192,7 +192,7 @@ Declaration lowering (`Source/Equations/Lowering.lean`) compiles TypeScript decl
 - **Generic methods** become quantified signatures; type-parameter defaults are elaboration hints, and every concrete instance is checked against bounds.
 - **Type literals** inside definitions are λ-lifted into auxiliary definitions over their free type variables (`L⟨γ⃗⟩ = literal`).
 - **Packed binders** used both as values and as rest argument packs share one packed-sort parameter $`\alpha`$ (value and pack components; [EXPRESSION-TYPING.md](EXPRESSION-TYPING.md#packed-binders)).
-- **Other aliases** are inlined; unguarded cycles (such as `type T<X> = X | T<[X]>`) are refused.
+- **Other aliases** are inlined. A recursive alias guarded by a head declaration (such as `type Tree = string | ReadonlyMap<string, Tree>`, directly or through intermediate non-head aliases) lifts the cyclic head application into an auxiliary head of its own so the cycle ties finitely (excluding native `Promise`, whose declaration identity must stay intact); unguarded cycles (such as `type T<X> = X | T<[X]>`) are refused.
 - **Written type applications** check declaration bounds over the compacted equations under the standard comparison budget ([OBLIGATION-DIAGNOSTICS.md](OBLIGATION-DIAGNOSTICS.md#direct-obligations)).
 - **Callable intersections** (`Record & Function`) are combined into `callable` clauses only at ground intersections during lowering, outside the scope of substitution.
 

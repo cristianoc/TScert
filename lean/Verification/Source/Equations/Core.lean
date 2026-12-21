@@ -88,11 +88,57 @@ partial def declHead (i : Nat) : M Nat := do
   alloc s!"decl|{i}" { name := d.name, kind, kinds }
     fun h => some (.declaration h i)
 
-/-- A reference: its arguments, one per parameter, applied to the
-declaration's head or inlined into its alias. Its bounds are its written
-application's (`writtenObligations`). -/
-partial def reference (ctx : Ctx) (term : Json) : M Union := do
-  let i ← referenceIndex term
+/-- Whether `term` reaches one of the active non-head aliases `targets`
+without passing through a guarding literal constructor (`object`, `array`,
+`tuple`, `function`, `constructor`, `scheme`). Uses a shared visited set so
+DAGs of non-head aliases are traversed in linear time. -/
+partial def reachesAlias (s : State) (targets : List Nat) (term : Json) : Bool :=
+  (go term).run' {}
+where
+  go (term : Json) : StateM (Std.HashSet Nat) Bool := do
+    match kindOf term with
+    | some "array" | some "tuple" | some "object" | some "function"
+    | some "constructor" | some "scheme" => return false
+    | some "union" | some "intersection" =>
+      for p in (term.getObjValAs? (Array Json) "parts").toOption.getD #[] do
+        if ← go p then return true
+      return false
+    | some "reference" =>
+      if let some target := (term.getObjVal? "reference").toOption.bind (fun r => (r.getObjVal? "target").toOption) then
+        if let [j] := ((s.identities.get? target).getD []).filter (fun j => s.doc[j]!.identity == target) then
+          if targets.contains j then return true
+          if !s.doc[j]!.isHead && s.doc[j]!.expression != .null then
+            if !(← get).contains j then
+              modify (·.insert j)
+              if ← go s.doc[j]!.expression then return true
+      for a in (term.getObjValAs? (Array Json) "args").toOption.getD #[] do
+        if ← go a then return true
+      return false
+    | _ => return false
+
+/-- Syntactically substitute declaration parameter indices (`{"k":"parameter","index":k}`)
+with `args[k]` inside a non-head alias body, returning `none` if a nested
+`scheme` binder would capture a free binder name of `args`. -/
+partial def substJsonParams (args : Array Json) (argBinders : List String) (j : Json) : Option Json :=
+  match j with
+  | .arr xs => .arr <$> xs.mapM (substJsonParams args argBinders)
+  | .obj m =>
+    if kindOf j == some "parameter" then
+      match (j.getObjVal? "index").toOption.bind (fun v => v.getNat?.toOption) with
+      | some idx => args[idx]?
+      | none => some j
+    else
+      let captured :=
+        if kindOf j == some "scheme" then
+          let bs := (j.getObjValAs? (Array Json) "binders").toOption.getD #[]
+          bs.any fun b => match b.getObjValAs? String "name" with | .ok n => argBinders.contains n | _ => false
+        else false
+      if captured then none
+      else Json.mkObj <$> m.toList.mapM (fun (k, v) => (k, ·) <$> substJsonParams args argBinders v)
+  | _ => some j
+
+/-- Lower a reference's type arguments and any packed-parameter argument lists. -/
+partial def lowerRefArgs (ctx : Ctx) (i : Nat) (term : Json) : M (List Union) := do
   let argTerms := (← arr term "args").toList
   let supplied ← argTerms.mapM (lowerType ctx)
   let values ← application ctx i supplied
@@ -101,7 +147,37 @@ partial def reference (ctx : Ctx) (term : Json) : M Union := do
   let packs ← (← packedOf i).mapM fun p => do
     let some t := argTerms[p]? | throw s!"{ctx.site}: no argument for a packed parameter"
     packOf ctx t
-  instantiateDecl ctx i (values ++ packs)
+  return values ++ packs
+
+/-- A reference: its arguments, one per parameter, applied to the
+declaration's head or inlined into its alias. Its bounds are its written
+application's (`writtenObligations`). -/
+partial def reference (ctx : Ctx) (term : Json) : M Union := do
+  let i ← referenceIndex term
+  let argTerms := (← arr term "args").toList
+  let s ← get
+  let d := s.doc[i]!
+  if !ctx.aliases.isEmpty && d.expression != .null && argTerms.any (reachesAlias s ctx.aliases) then
+    if d.isHead then
+      if ImplicitDependency.promise.selects d.identity then
+        throw s!"{ctx.site}: recursive alias through native Promise is not supported"
+      -- A recursive alias reaching itself through a head declaration (such as
+      -- `ReadonlyMap<string, TreeNode>` or `interface Box<T>`) is guarded by
+      -- that declaration's clause row: lift the application into a head of its
+      -- own so the cycle ties finitely (§8.3).
+      let headName := s!"{d.name} at {(term.getObjValD "span").compress}"
+      return [← occurrence ctx "instance" term (name? := some headName) (job := fun h c => .instance h c i term)]
+    else if !ctx.aliases.contains i && argTerms.length == d.parameters.size && (← packedOf i).isEmpty then
+      -- A non-head alias wrapping a head or literal constructor (e.g.
+      -- `type StrMap<V> = ReadonlyMap<string, V>; type Tree = string | StrMap<Tree>`):
+      -- expand syntactically in `ctx` before lowering cyclic arguments so any
+      -- inner guarding head or literal constructor ties the cycle, while an
+      -- unguarded cycle still fails at `ctx.aliases`.
+      let argBinders := argTerms.flatMap fun t =>
+        (mentions [] t).filterMap fun | .binder n => some n | _ => none
+      if let some expanded := substJsonParams argTerms.toArray argBinders d.expression then
+        return ← lowerType { ctx with aliases := i :: ctx.aliases } expanded
+  instantiateDecl ctx i (← lowerRefArgs ctx i term)
 
 /-- The argument lists an argument of a packed parameter adds to it: an
 array's or a tuple's, the lists a call collects into one of its arrays; a
@@ -144,7 +220,7 @@ partial def instantiateDecl (ctx : Ctx) (i : Nat) (values : List Union) : M Unio
     throw s!"{ctx.site}: {d.name} has no equation: each application states the type it denotes"
   if d.isHead then return [mkApp (← declHead i) values]
   if ctx.aliases.contains i then
-    throw s!"{ctx.site}: unguarded alias cycle through {d.name}: a recursive alias must reach itself through an object, array, tuple or function type"
+    throw s!"{ctx.site}: unguarded alias cycle through {d.name}: a recursive alias must reach itself through an object, array, tuple, function or interface/class type"
   let inner := { ctx with decl := some i, params := values.toArray, packSlots := ← declarationPackSlots i, self := none }
   lowerType { inner with binders := [], aliases := i :: ctx.aliases } d.expression
 
@@ -213,12 +289,16 @@ partial def groundRows (parts : List Union) : M (Option (List (List (Clause (Lis
     rows := rows ++ [cs]
   return some rows
 
-/-- Lower a head's row now, if it is not being lowered. -/
+/-- Lower a head's row now, if neither it nor its underlying declaration head
+(for a lifted `.instance` job) is currently being lowered. -/
 partial def tryEnsure (h : Nat) : M Bool := do
   if (← draft h).body.isSome then return true
   if (← get).processing.contains h then return false
   match (← get).jobs.find? (·.head == h) with
   | some job =>
+    if let .instance _ _ i _ := job then
+      let g ← declHead i
+      if (← get).processing.contains g then return false
     modify fun s => { s with jobs := s.jobs.filter (·.head != h) }
     runJob job
     return true
@@ -710,6 +790,14 @@ partial def runJob (job : Job) : M Unit := do
   let row ← match job with
     | .declaration h i => declarationRow h i
     | .term _ ctx term => termRow ctx term
+    | .instance _ ctx i term =>
+      let g ← declHead i
+      if !(← tryEnsure g) then
+        throw s!"{ctx.site}: cannot instantiate cyclic declaration {(← draft g).name}"
+      let some (.clauses cs) := (← draft g).body
+        | throw s!"{ctx.site}: {(← draft g).name} is not a clause row"
+      let args ← lowerRefArgs ctx i term
+      pure (.clauses (instantiateClauses cs args))
     | .spine _ ctx term =>
       let readonly ← bool term "readonly"
       let presence : ArrayPresence ← fromJson? (← field term "presence")
