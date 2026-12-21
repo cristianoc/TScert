@@ -31,10 +31,10 @@ def command (args : List String) : IO UInt32 := do
   | ["--lower-control-flow", astPath] =>
       Verification.RequestCli.flowFile astPath
   | ["--export", "rules", "arithmetic"] => do
-      IO.print Verification.RuleExport.rulesMarkdown
+      IO.print (Verification.RuleExport.rulesMarkdown ())
       return 0
   | ["--export", "rules", "catalog"] => do
-      IO.print Verification.RuleExport.catalogJson
+      IO.print (Verification.RuleExport.catalogJson ())
       return 0
   | _ => usage
 where

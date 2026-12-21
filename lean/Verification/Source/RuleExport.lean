@@ -1,17 +1,12 @@
 module
 
 public meta import Lean.Elab.Term
-public meta import Lean.DocString
 public import Lean.Data.Json
 public import Verification.Semantics.Footprints.ArithmeticRules
 meta import Verification.Semantics.Footprints.ArithmeticRules
 public import Verification.Semantics.Footprints.StringPostconditions
 meta import Verification.Semantics.Footprints.StringPostconditions
-public meta import Verification.Programs.ProgramTyping
-public meta import Verification.Programs.ProgramCertificates
-public meta import Verification.Types.PositiveRules
-public meta import Verification.Types.PositiveCertificates
-public meta import Verification.Programs.HeapExpressionRules.Defs
+public meta import Verification.Source.RuleExportMeta
 
 @[expose] public section
 
@@ -29,10 +24,13 @@ form `rulesMarkdown` writes.
 
 `verifier --export rules catalog` writes a JSON catalog covering every
 rule-bearing inductive in the verifier (`HasTyWith`, `Rule`, `CallArrow`,
-`ArrowCert`, `StepEvidence`) extracted directly from the Lean kernel
-environment at compile time (`inductiveRules%`), alongside `ruleEntries`.
-Both `dev/generated-sections.mts` (`docs/RULES.md`, `docs/REQUEST-PROTOCOL.md`)
-and the CLI (`--rule`, `--rules`) read from this single export. -/
+`ArrowCert`, `StepEvidence`) pre-serialized at compile time by
+`RuleExportMeta.inductiveCatalogFields%` (a `meta import`, so none of the
+`MetaM` formatting code is linked into `verifier`), alongside `ruleEntries`,
+the compile-time-verified non-1:1 `Rule ↔ HasTyWith` link table, and
+`arithmeticMarkdown`. Both `dev/generated-sections.mts` (`docs/RULES.md`,
+`docs/REQUEST-PROTOCOL.md`, standalone LaTeX/PDF) and the CLI (`--rule`,
+`--rules`) read from this single export. -/
 namespace Verification.RuleExport
 open Lean Verification.ArithmeticRules
 
@@ -110,12 +108,85 @@ def varText : RuleVar → String
   | .result => "result"
   | .len x => s!"|{baseText x}|"
 
-/-- A fact `Σ aᵢ·vᵢ ≤ b`, each coefficient in parentheses. -/
+/-- A fact `Σ aᵢ·vᵢ ≤ b`, each coefficient in parentheses (the machine-readable
+form `rulesMarkdown` writes for `decodeRules`). -/
 def factBody (F : RuleFact) : String :=
   let terms := F.terms.map fun (x, a) => s!"({coefText a})·{varText x}"
   s!"{" + ".intercalate terms} ≤ {coefText F.bound}"
 
 def factText (F : RuleFact) : String := s!"`{factBody F}`"
+
+/-- Named constants used in human-readable arithmetic rule displays. -/
+def namedBound (n : Int) : String :=
+  if n == 9007199254740991 then "M"
+  else if n == -9007199254740991 then "-M"
+  else if n == 4294967295 then "U32"
+  else if n == 2147483647 then "I32"
+  else if n == -2147483648 then "-I32 - 1"
+  else if n == 65535 then "0xffff"
+  else if n == 1114111 then "0x10ffff"
+  else toString n
+
+def readableCoef (c : Coef) : String :=
+  if c.byPower == 0 && c.byConstant == 0 then namedBound c.lit
+  else coefText c
+
+def negCoef (c : Coef) : Coef :=
+  { lit := -c.lit, byConstant := -c.byConstant, byPower := -c.byPower }
+
+def coefIsNeg (c : Coef) : Bool :=
+  if c.byPower ≠ 0 then c.byPower < 0
+  else if c.byConstant ≠ 0 then c.byConstant < 0
+  else c.lit < 0
+
+def coefIsOne (c : Coef) : Bool :=
+  c.byPower == 0 && c.byConstant == 0 && c.lit == 1
+
+def coefIsZero (c : Coef) : Bool :=
+  c.byPower == 0 && c.byConstant == 0 && c.lit == 0
+
+def formatTermList (ts : List (RuleVar × Coef)) : String :=
+  match ts with
+  | [] => "0"
+  | _ =>
+    let pieces := ts.map fun (x, a) =>
+      if coefIsOne a then varText x
+      else if a.byPower == 0 && a.byConstant == 0 then s!"{namedBound a.lit}·{varText x}"
+      else s!"({coefText a})·{varText x}"
+    " + ".intercalate pieces
+
+/-- Format a linear fact as `(lhs, op, rhs)` by moving negative terms to the
+right-hand side. -/
+def splitReadableFact (F : RuleFact) : String × String × String :=
+  let pos := F.terms.filter fun (_, a) => !coefIsNeg a
+  let neg := (F.terms.filter fun (_, a) => coefIsNeg a).map fun (x, a) => (x, negCoef a)
+  if pos.isEmpty && !neg.isEmpty then
+    let bNeg := negCoef F.bound
+    (readableCoef bNeg, "≤", formatTermList neg)
+  else
+    let lhs := formatTermList pos
+    let rhs :=
+      if neg.isEmpty then readableCoef F.bound
+      else if coefIsZero F.bound then formatTermList neg
+      else if coefIsNeg F.bound then s!"{formatTermList neg} - {readableCoef (negCoef F.bound)}"
+      else s!"{formatTermList neg} + {readableCoef F.bound}"
+    (lhs, "≤", rhs)
+
+/-- Format a list of `RuleFact`s into readable inequalities, pairing opposite
+bounds into `=` and chaining `a ≤ b` + `b ≤ c` into `a ≤ b ≤ c`. -/
+def readableFacts (fs : List RuleFact) : List String :=
+  let rec go : List (String × String × String) → List String
+    | [] => []
+    | [(l, op, r)] => [s!"{l} {op} {r}"]
+    | (l1, "≤", r1) :: (l2, "≤", r2) :: rest =>
+      if l1 == r2 && r1 == l2 then
+        s!"{l1} = {r1}" :: go rest
+      else if r1 == l2 then
+        s!"{l1} ≤ {r1} ≤ {r2}" :: go rest
+      else
+        s!"{l1} ≤ {r1}" :: go ((l2, "≤", r2) :: rest)
+    | (l, op, r) :: rest => s!"{l} {op} {r}" :: go rest
+  go (fs.map splitReadableFact)
 
 /-- The operator's name in the calculus (`Arith`). -/
 def arithText : Arith → String
@@ -180,6 +251,15 @@ def atomText : RuleAtom → String
   | .othersKept c i => s!"`kept {varText c} ≠ {varText i}`"
   | .implies F G => s!"`{factBody F} ⇒ {factBody G}`"
 
+def readableAtomText : RuleAtom → String
+  | .elem c i v false => s!"{varText c}[{varText i}] ≐ {varText v}"
+  | .elem c i v true => s!"{varText c}[{varText i}] ≐ conv({varText v})"
+  | .othersKept c i => s!"kept {varText c} ≠ {varText i}"
+  | .implies F G =>
+    let (l1, o1, r1) := splitReadableFact F
+    let (l2, o2, r2) := splitReadableFact G
+    s!"{l1} {o1} {r1} ⇒ {l2} {o2} {r2}"
+
 def regionText : Region → String
   | .st => "st" | .vw => "vw" | .val => "val"
   | .spine x => s!"{varText x}.spine" | .cells x => s!"{varText x}.cells"
@@ -212,8 +292,9 @@ def ruleMarkdown (r : ArithRule) (decl : Name) (e : Evidence r) (ms : List Name)
   (if r.allocates then ["", "The result is allocated."] else [])
 
 /-- **The rules' document**: the soundness statement, its proof over every
-rule, and each rule in the paper's order. -/
-def rulesMarkdown : String :=
+rule, and each rule in the paper's order. Behind a unit thunk so normal
+verification invocations pay zero startup initialization. -/
+def rulesMarkdown (_ : Unit := ()) : String :=
   let header := ["# Step rules", "",
     s!"The rules of `{``rules}`, in the paper's order. A proved rule is sound by `{``ArithRule.Sound}`, " ++
       s!"which `{``rules_sound}` proves of every proved rule; an assumed rule names the native contracts it rests on.", "",
@@ -225,229 +306,9 @@ def rulesMarkdown : String :=
 #guard coefText { byPower := -1 } == "-2^k"
 #guard coefText {} == "0"
 
-/-! ### Compile-time extraction of inductive rule declarations -/
-
-/-- A named parameter or data field extracted from an inductive constructor. -/
-structure InductiveRuleField where
-  name : String
-  type : String
-  deriving Repr, BEq
-
-/-- One constructor extracted directly from a Lean `inductive` declaration at
-compile time: its exact kernel name, docstring, quantified parameters, data
-fields, `Prop` premises, conclusion judgment, and soundness theorem. -/
-structure InductiveRuleEntry where
-  family : String
-  inductiveDecl : String
-  name : String
-  declaration : String
-  soundness : String
-  doc : String
-  params : List InductiveRuleField
-  fields : List InductiveRuleField
-  premises : List String
-  conclusion : String
-  deriving Repr, BEq
-
-/-- `inductiveRules% "family" InductiveDecl SoundnessThm`: extract every
-constructor of `InductiveDecl` from the Lean environment at compile time,
-resolving both `InductiveDecl` and `SoundnessThm` against the environment so
-renames or deletions fail to compile. -/
-syntax "inductiveRules% " str ident ident : term
-
-open Elab Term Meta in
-private meta def ppExprOneLine (e : Expr) : MetaM String :=
-  withOptions (fun o =>
-    o |>.setBool `pp.explicit false
-      |>.setBool `pp.universes false
-      |>.setBool `pp.fullNames false
-      |>.setBool `pp.notation true
-      |>.setBool `pp.fieldNotation true) do
-    let fmt ← PrettyPrinter.ppExpr e
-    let raw := fmt.pretty 10000
-    -- Collapse any residual line breaks / repeated spaces to one clean line.
-    let collapsed := String.intercalate " " ((raw.splitOn "\n").map (fun l => l.trimAscii.toString) |>.filter (!·.isEmpty))
-    pure collapsed
-
-open Elab Term Meta in
-private meta def moduleLeanPath (modName : Name) : System.FilePath :=
-  let comps := modName.components.map (·.toString)
-  System.FilePath.mk ("/".intercalate comps ++ ".lean")
-
-open Elab Term Meta in
-private meta def cleanDocBlock (raw : String) : String :=
-  let s := raw.trimAscii.toString
-  let s := if s.startsWith "/--" then (s.drop 3).toString else s
-  let s := if s.endsWith "-/" then (s.dropEnd 2).toString else s
-  let lines := (s.splitOn "\n").map (fun l => l.trimAscii.toString)
-  -- Join wrapped lines inside a paragraph with spaces while keeping blank-line breaks.
-  let (paras, cur) := lines.foldl (fun (acc : List String × List String) l =>
-    if l.isEmpty then
-      if acc.2.isEmpty then acc else (acc.1 ++ [" ".intercalate acc.2], [])
-    else (acc.1, acc.2 ++ [l])) ([], [])
-  let paras := if cur.isEmpty then paras else paras ++ [" ".intercalate cur]
-  "\n\n".intercalate paras
-
-open Elab Term Meta in
-private meta def extractCtorIdent (line : String) : Option String :=
-  let t := line.trimAscii.toString
-  if !t.startsWith "|" then none
-  else
-    let rest := (t.drop 1).toString.trimAscii.toString
-    let idChars := rest.toList.takeWhile fun c => c.isAlphanum || c == '_' || c == '\''
-    if idChars.isEmpty then none else some (String.ofList idChars)
-
-open Elab Term Meta in
-private meta def readInductiveDocs (env : Environment) (indName : Name) : IO (Std.HashMap String String) := do
-  let some modIdx := env.getModuleIdxFor? indName | return {}
-  let some modName := env.header.moduleNames[modIdx.toNat]? | return {}
-  let path := moduleLeanPath modName
-  if !(← path.pathExists) then return {}
-  let text ← IO.FS.readFile path
-  let shortInd := indName.getString!
-  let headerPrefix := s!"inductive {shortInd}"
-  let lines := text.splitOn "\n"
-  let mut inDecl := false
-  let mut seenWhere := false
-  let mut inDoc := false
-  let mut docBuf : List String := []
-  let mut pendingDoc := ""
-  let mut out : Std.HashMap String String := {}
-  for line in lines do
-    if !inDecl then
-      if line.startsWith headerPrefix then
-        let after := (line.drop headerPrefix.length).toString
-        if after.isEmpty || after.startsWith " " || after.startsWith "{" || after.startsWith "(" || after.startsWith ":" then
-          inDecl := true
-          seenWhere := line.trimAscii.toString.endsWith "where"
-    else if !seenWhere then
-      if line.trimAscii.toString.endsWith "where" then
-        seenWhere := true
-    else
-      let trimmed := line.trimAscii.toString
-      if inDoc then
-        docBuf := docBuf ++ [line]
-        if trimmed.endsWith "-/" then
-          inDoc := false
-          pendingDoc := cleanDocBlock ("\n".intercalate docBuf)
-          docBuf := []
-      else if trimmed.isEmpty then
-        continue
-      else if !line.startsWith " " && !line.startsWith "\t" then
-        break
-      else if trimmed.startsWith "deriving" then
-        break
-      else if trimmed.startsWith "/--" then
-        if trimmed.endsWith "-/" && trimmed.length >= 5 then
-          pendingDoc := cleanDocBlock trimmed
-        else
-          inDoc := true
-          docBuf := [line]
-      else if let some ctor := extractCtorIdent trimmed then
-        if !pendingDoc.isEmpty then
-          out := out.insert ctor pendingDoc
-          pendingDoc := ""
-      else if trimmed.startsWith "--" then
-        continue
-      else
-        pendingDoc := ""
-  return out
-
-open Elab Term Meta in
-elab_rules : term
-  | `(inductiveRules% $fam $indId $thmId) => do
-    let famStr := fam.getString
-    let indName ← realizeGlobalConstNoOverloadWithInfo indId
-    let thmName ← realizeGlobalConstNoOverloadWithInfo thmId
-    let env ← getEnv
-    let ConstantInfo.inductInfo indVal ← getConstInfo indName
-      | throwError "{indName} is not an inductive declaration"
-    let fileDocs ← readInductiveDocs env indName
-    let mut entryTerms : Array (TSyntax `term) := #[]
-    for ctorName in indVal.ctors do
-      let shortName := ctorName.getString!
-      let doc := match ← findDocString? env ctorName with
-        | some d => d.trimAscii.toString
-        | none => fileDocs.getD shortName ""
-      let ConstantInfo.ctorInfo ctorVal ← getConstInfo ctorName
-        | throwError "{ctorName} is not a constructor"
-      let (params, fields, premises, conclusion) ←
-        forallTelescope ctorVal.type fun fvars body => do
-          let bodyIsProp ← isProp body
-          let mut ps : Array (String × String) := #[]
-          let mut fs : Array (String × String) := #[]
-          let mut hs : Array String := #[]
-          for fvar in fvars.toList.drop indVal.numParams do
-            let ldecl ← fvar.fvarId!.getDecl
-            let tyStr ← ppExprOneLine ldecl.type
-            if bodyIsProp then
-              if ← isProp ldecl.type then
-                hs := hs.push tyStr
-              else
-                ps := ps.push (ldecl.userName.toString, tyStr)
-            else
-              if ldecl.binderInfo.isExplicit then
-                fs := fs.push (ldecl.userName.toString, tyStr)
-              else
-                ps := ps.push (ldecl.userName.toString, tyStr)
-          let concl ← if bodyIsProp then ppExprOneLine body else pure ""
-          pure (ps, fs, hs, concl)
-      let paramTerms ← params.mapM fun (n, t) =>
-        `(InductiveRuleField.mk $(quote n) $(quote t))
-      let fieldTerms ← fields.mapM fun (n, t) =>
-        `(InductiveRuleField.mk $(quote n) $(quote t))
-      let premTerms : Array (TSyntax `term) := premises.map fun h => (quote h : TSyntax `term)
-      let entryTerm ← `(InductiveRuleEntry.mk
-        $(quote famStr)
-        $(quote indName.toString)
-        $(quote shortName)
-        $(quote ctorName.toString)
-        $(quote thmName.toString)
-        $(quote doc)
-        [$paramTerms,*]
-        [$fieldTerms,*]
-        [$premTerms,*]
-        $(quote conclusion))
-      entryTerms := entryTerms.push entryTerm
-    let listTerm ← `([$entryTerms,*])
-    elabTerm listTerm (some (mkApp (mkConst ``List [0]) (mkConst ``InductiveRuleEntry)))
-
-/-- All expression-typing rules of `HasTyWith`, extracted at compile time. -/
-def typingRules : List InductiveRuleEntry :=
-  inductiveRules% "typing" Verification.ProgramTyping.HasTyWith Verification.ProgramTyping.HasTyUsing.sound
-
-/-- All derivation-certificate constructors of `Rule`, extracted at compile time. -/
-def evidenceRules : List InductiveRuleEntry :=
-  inductiveRules% "evidence" Verification.ProgramCertificates.Rule Verification.ProgramCertificates.checkTreeUsing_sound
-
-/-- All arrow-subtyping rules of `CallArrow`, extracted at compile time. -/
-def arrowRules : List InductiveRuleEntry :=
-  inductiveRules% "arrow" Verification.PositiveRules.CallArrow Verification.PositiveCertificates.checkArrowWith_sound
-
-/-- All arrow-subtyping certificate constructors of `ArrowCert`, extracted at compile time. -/
-def arrowCertRules : List InductiveRuleEntry :=
-  inductiveRules% "arrowCert" Verification.PositiveCertificates.ArrowCert Verification.PositiveCertificates.checkArrowWith_sound
-
-/-- All heap-expression step evidence constructors of `StepEvidence`, extracted at compile time. -/
-def stepEvidenceRules : List InductiveRuleEntry :=
-  inductiveRules% "step" Verification.HeapExpressionRules.StepEvidence Verification.HeapExpressionRules.Checker.sound
-
-def encodeField (f : InductiveRuleField) : Json :=
-  Json.mkObj [("name", toJson f.name), ("type", toJson f.type)]
-
-def encodeInductiveRule (e : InductiveRuleEntry) : Json :=
-  Json.mkObj [
-    ("family", toJson e.family),
-    ("inductive", toJson e.inductiveDecl),
-    ("name", toJson e.name),
-    ("declaration", toJson e.declaration),
-    ("soundness", toJson e.soundness),
-    ("doc", toJson e.doc),
-    ("params", Json.arr (e.params.map encodeField).toArray),
-    ("fields", Json.arr (e.fields.map encodeField).toArray),
-    ("premises", Json.arr (e.premises.map toJson).toArray),
-    ("conclusion", toJson e.conclusion)
-  ]
+open Verification.RuleExportMeta in
+def inductiveCatalogFields (_ : Unit := ()) : String :=
+  inductiveCatalogFields%
 
 def encodeArithRule (e : RuleEntry) : Json :=
   let r := e.rule
@@ -465,25 +326,20 @@ def encodeArithRule (e : RuleEntry) : Json :=
     ("variables", Json.arr (r.variables.map fun (x, role, sort) =>
       Json.mkObj [("var", toJson (varText x)), ("role", toJson (roleText r role)), ("sort", toJson (sortText sort))]).toArray),
     ("constant", match r.right with | .constant c => toJson (constantText c) | _ => Json.null),
-    ("premises", Json.arr (r.premises.map fun f => toJson (factBody f)).toArray),
-    ("conclusion", Json.arr (r.conclusion.map fun f => toJson (factBody f)).toArray),
-    ("atoms", Json.arr (r.atoms.map fun a => toJson (atomText a)).toArray),
+    ("premises", Json.arr (readableFacts r.premises |>.map toJson).toArray),
+    ("conclusion", Json.arr (readableFacts r.conclusion |>.map toJson).toArray),
+    ("atoms", Json.arr (r.atoms.map fun a => toJson (readableAtomText a)).toArray),
     ("effect", Json.arr (r.effect.map fun (g, d) => toJson s!"{regionText g}: {changeText d}").toArray),
     ("allocates", toJson r.allocates)
   ]
 
-/-- **Complete rule catalog JSON**: every rule-bearing inductive in the verifier
-plus every arithmetic/string/view/library step rule, exported from a single
-compile-time source of truth. -/
-def catalogJson : String :=
-  let obj := Json.mkObj [
-    ("typing", Json.arr (typingRules.map encodeInductiveRule).toArray),
-    ("evidence", Json.arr (evidenceRules.map encodeInductiveRule).toArray),
-    ("arrow", Json.arr (arrowRules.map encodeInductiveRule).toArray),
-    ("arrowCert", Json.arr (arrowCertRules.map encodeInductiveRule).toArray),
-    ("step", Json.arr (stepEvidenceRules.map encodeInductiveRule).toArray),
-    ("arithmetic", Json.arr (ruleEntries.map encodeArithRule).toArray)
-  ]
-  obj.compress ++ "\n"
+/-- **Complete rule catalog JSON**: every rule-bearing inductive in the verifier,
+its compile-time-verified certificate links, every arithmetic/string/view/library
+step rule, and `arithmeticMarkdown`, exported from one compile-time source of
+truth behind a unit thunk so normal runs pay zero startup cost. -/
+def catalogJson (_ : Unit := ()) : String :=
+  let arith := (Json.arr (ruleEntries.map encodeArithRule).toArray).compress
+  let md := (toJson (rulesMarkdown ())).compress
+  "{" ++ inductiveCatalogFields () ++ ",\"arithmetic\":" ++ arith ++ ",\"arithmeticMarkdown\":" ++ md ++ "}\n"
 
 end Verification.RuleExport

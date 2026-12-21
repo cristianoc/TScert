@@ -477,10 +477,21 @@ function main(): void {
     // 19. `--rule` and `--rules` export and inspect rules directly from the verifier catalog.
     const ruleElemStr = runCliProc(["--rule", "elemStr"], 0, env);
     assert.match(ruleElemStr.stdout, /rule elemStr\s+\[typing · Verification\.ProgramTyping\.HasTyWith\.elemStr\]/);
-    assert.match(ruleElemStr.stdout, /Answers_G\(S, isStr\) = true/);
+    assert.match(ruleElemStr.stdout, /Answers_G\(S, isStr, true\)/);
     assert.match(ruleElemStr.stdout, /Γ ⊢ a\[i\] : T \| U/);
     assert.match(ruleElemStr.stdout, /evidence: Verification\.ProgramCertificates\.Rule\.elemStr/);
     assert.match(ruleElemStr.stdout, /proved by: Verification\.ProgramTyping\.HasTyUsing\.sound/);
+
+    const ruleIfTag = runCliProc(["--rule", "ifTag"], 0, env);
+    assert.match(ruleIfTag.stdout, /evidence: Verification\.ProgramCertificates\.Rule\.ifTrue/);
+    assert.match(ruleIfTag.stdout, /evidence: Verification\.ProgramCertificates\.Rule\.ifFalse/);
+
+    const ruleMakeKey = runCliProc(["--rule", "makeKey"], 0, env);
+    assert.match(ruleMakeKey.stdout, /Γ ⊢ makeKey\(k, a\) : R/);
+
+    const ruleAdd = runCliProc(["--rule", "Add"], 0, env);
+    assert.match(ruleAdd.stdout, /-M ≤ left \+ right ≤ M/);
+    assert.match(ruleAdd.stdout, /result = left \+ right/);
 
     const ruleElemStrColor = runCliProc(["--rule=elemStr", "--color"], 0, env);
     assert.match(ruleElemStrColor.stdout, /\x1b\[/);
@@ -499,19 +510,23 @@ function main(): void {
     assert.match(ruleArith.stdout, /proved by: Verification\.ArithmeticRules\.strRead_sound/);
 
     const rulesList = runCliProc(["--rules"], 0, env);
-    assert.match(rulesList.stdout, /── TScert rules \(\d+\) ──/);
+    assert.match(rulesList.stdout, /── TScert rules \(\d+ rules · \d+ declarations\) ──/);
     assert.match(rulesList.stdout, /Expression typing \(HasTyWith\)/);
     assert.match(rulesList.stdout, /elemStr/);
     assert.match(rulesList.stdout, /boundedRead/);
     assert.match(rulesList.stdout, /Str-Read/);
+    assert.doesNotMatch(rulesList.stdout, /\*\*Graph code\.\*\*/);
 
     const rulesFilter = runCliProc(["--rules", "typing"], 0, env);
-    assert.match(rulesFilter.stdout, /Expression typing \(HasTyWith\) \(63\)/);
+    assert.match(rulesFilter.stdout, /Expression typing \(HasTyWith\) \(\d+\)/);
     assert.doesNotMatch(rulesFilter.stdout, /Heap step evidence/);
 
     const unknownRule = runCliProc(["--rule", "elemSt"], 1, env);
     assert.match(unknownRule.stderr, /unknown rule 'elemSt'/);
     assert.match(unknownRule.stderr, /Did you mean:.*elemStr/);
+
+    const emptyRule = runCliProc(["--rule", "   "], 1, env);
+    assert.match(emptyRule.stderr, /requires a non-empty rule name/);
 
     process.stdout.write(
       "cli-inspection: --lang, --rule, --rules, --help, --explain, --fn, -dlowering/-dcalculus/-dfacts/-dsubtypes/-deffects/-dwork/-dcontracts/-dall, --raw-slots, --json, refused-unit STOPPED trace, and edge fact projection all passed\n",

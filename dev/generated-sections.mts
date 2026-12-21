@@ -21,18 +21,17 @@
  * documents, each preceded by a comment carrying the rule's declaration and
  * evidence, and a page drawn as dev/record-render.mts draws records.
  */
-import { execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { CSS, rules as ruleBlocks } from "./record-render.mts";
 import { FACES } from "./style-tokens.mts";
 import {
   loadRuleCatalog,
-  renderRuleMathBlock,
+  pairedCertificatesFor,
   type CatalogField,
   type CatalogInductiveRule,
   type RuleCatalog,
-} from "../pipeline/inspect-cli.mts";
+} from "../tools/rule-catalog.mts";
 
 const root: string = resolve(import.meta.dirname, "..");
 
@@ -245,10 +244,9 @@ export function decodeRules(source: string): RulesDocument {
   return { statement: intro[1] ?? "", soundness: intro[2] ?? "", rules };
 }
 
-/** The verifier's export of the step rules. */
+/** The verifier's export of the step rules, decoded from the single catalog spawn. */
 function exportedRules(): RulesDocument {
-  const verifier = join(root, "lean/.lake/build/bin/verifier");
-  return decodeRules(execFileSync(verifier, ["--export", "rules", "arithmetic"], { encoding: "utf8" }));
+  return decodeRules(ruleCatalog().arithmeticMarkdown);
 }
 
 /* ---- One renderer, three notations ---- */
@@ -824,7 +822,8 @@ function rulesOverviewMarkdown(cat: RuleCatalog): string {
   const rows: readonly [string, number, string, string, string][] = [
     ["[Expression typing](#expression-typing-rules)", cat.typing.length, "`Verification.ProgramTyping.HasTyWith`", "`HasTyUsing.sound`", "`--rules typing`"],
     ["[Derivation certificates](#derivation-certificate-rules)", cat.evidence.length, "`Verification.ProgramCertificates.Rule`", "`checkTreeUsing_sound`", "`--rules evidence`"],
-    ["[Arrow subtyping](#arrow-subtyping-rules)", cat.arrow.length, "`Verification.PositiveRules.CallArrow` / `ArrowCert`", "`checkArrowWith_sound`", "`--rules arrow`"],
+    ["[Arrow subtyping](#arrow-subtyping-rules)", cat.arrow.length, "`Verification.PositiveRules.CallArrow`", "`checkArrowWith_sound`", "`--rules arrow`"],
+    ["[Arrow certificates](#arrow-subtyping-rules)", cat.arrowCert.length, "`Verification.PositiveCertificates.ArrowCert`", "`checkArrowWith_sound`", "`--rules arrowcert`"],
     ["[Heap step evidence](#heap-step-evidence-rules)", cat.step.length, "`Verification.HeapExpressionRules.StepEvidence`", "`Checker.sound`", "`--rules step`"],
     ["[Arithmetic, string, view & library steps](#step-rules-arithmetic-strings-views-library)", cat.arithmetic.length, "`Verification.ArithmeticRules.rules`", "`rules_sound` / audited native contracts", "`--rules arithmetic`"],
   ];
@@ -839,10 +838,9 @@ function rulesOverviewMarkdown(cat: RuleCatalog): string {
 }
 
 function inductiveMathRulesMarkdown(
+  cat: RuleCatalog,
   rules: readonly CatalogInductiveRule[],
-  pairedCerts: readonly CatalogInductiveRule[],
 ): string {
-  const certByName = new Map(pairedCerts.map((c) => [c.name, c]));
   const sections: string[] = [];
   for (const r of rules) {
     const lines: string[] = [`### \`${r.name}\``, ""];
@@ -850,21 +848,19 @@ function inductiveMathRulesMarkdown(
       lines.push(r.doc, "");
     }
     lines.push("```math", renderRuleMathBlock(r), "```", "");
-    const cert = certByName.get(r.name);
+    const certs = pairedCertificatesFor(cat, r);
     const certNote =
-      cert !== undefined
-        ? ` Certificate: \`${cert.declaration}\` (fields: ${formatFieldsInline(cert.fields)}).`
-        : r.family === "typing"
-          ? r.name === "ifTag"
-            ? " Certificate: `ProgramCertificates.Rule.ifTrue` / `Rule.ifFalse`."
-            : r.name === "funScheme"
-              ? " Certificate: `ProgramCertificates.Rule.funGraph`."
-              : r.name === "allocDict"
-                ? " Certificate: `ProgramCertificates.Rule.alloc`."
-                : r.name === "bindScheme"
-                  ? " Certificate: `ProgramCertificates.Rule.bindMember`."
-                  : ""
-          : "";
+      certs.length === 0
+        ? ""
+        : " Certificate: " +
+          certs
+            .map(({ cert, note }) => {
+              const fields = formatFieldsInline(cert.fields);
+              const extra = note !== undefined && note !== "" ? `, ${note}` : "";
+              return `\`${cert.declaration}\` (fields: ${fields}${extra})`;
+            })
+            .join("; ") +
+          ".";
     lines.push(`Declared by \`${r.declaration}\`; proved by \`${r.soundness}\`.${certNote}`);
     sections.push(lines.join("\n"));
   }
@@ -873,19 +869,30 @@ function inductiveMathRulesMarkdown(
 
 function evidenceTableMarkdown(cat: RuleCatalog): string {
   const typingNames = new Set(cat.typing.map((t) => t.name));
+  const linksByEv = new Map<string, typeof cat.certLinks>();
+  for (const l of cat.certLinks) {
+    const list = linksByEv.get(l.evidence) ?? [];
+    list.push(l);
+    linksByEv.set(l.evidence, list);
+  }
   const lines = [
     "| Certificate (`Rule`) | Fields | Typing rule / justification |",
     "| --- | --- | --- |",
   ];
   for (const e of cat.evidence) {
     const fields = e.fields.length === 0 ? "—" : escapeTableCell(e.fields.map((f) => `\`${f.name}: ${f.type}\``).join(", "));
-    const target = typingNames.has(e.name)
-      ? `[\`${e.name}\`](#${e.name.toLowerCase()})`
-      : e.name === "ifTrue" || e.name === "ifFalse"
-        ? "[`ifTag`](#iftag) (recorded answer)"
-        : e.name === "readSummary"
-          ? "derived (`readSummary_sound` via [`unionVar`](#unionvar) + [`readView`](#readview) + [`sub`](#sub))"
-          : `\`${e.soundness}\``;
+    const targets: string[] = [];
+    if (typingNames.has(e.name)) {
+      targets.push(`[\`${e.name}\`](#${e.name.toLowerCase()})`);
+    }
+    for (const l of linksByEv.get(e.name) ?? []) {
+      if (l.typing !== undefined) {
+        targets.push(`[\`${l.typing}\`](#${l.typing.toLowerCase()}) (${l.note})`);
+      } else if (l.derived !== undefined) {
+        targets.push(`\`${l.derived}\` (${l.note})`);
+      }
+    }
+    const target = targets.length > 0 ? targets.join("; ") : `\`${e.soundness}\``;
     lines.push(`| \`${e.name}\` | ${fields} | ${target} |`);
   }
   return lines.join("\n");
@@ -947,11 +954,11 @@ export const registry: readonly Section[] = [
   { id: "rules-overview", destination: "docs/RULES.md", format: "markdown",
     produce: (): string => rulesOverviewMarkdown(ruleCatalog()) },
   { id: "typing-rules", destination: "docs/RULES.md", format: "markdown",
-    produce: (): string => inductiveMathRulesMarkdown(ruleCatalog().typing, ruleCatalog().evidence) },
+    produce: (): string => inductiveMathRulesMarkdown(ruleCatalog(), ruleCatalog().typing) },
   { id: "evidence-rules", destination: "docs/RULES.md", format: "markdown",
     produce: (): string => evidenceTableMarkdown(ruleCatalog()) },
   { id: "arrow-rules", destination: "docs/RULES.md", format: "markdown",
-    produce: (): string => inductiveMathRulesMarkdown(ruleCatalog().arrow, ruleCatalog().arrowCert) },
+    produce: (): string => inductiveMathRulesMarkdown(ruleCatalog(), ruleCatalog().arrow) },
   { id: "step-evidence-rules", destination: "docs/RULES.md", format: "markdown",
     produce: (): string => stepEvidenceRulesMarkdown(ruleCatalog()) },
   { id: "arithmetic-rules-all", destination: "docs/RULES.md", format: "markdown",
@@ -1038,74 +1045,328 @@ export function run(check: boolean): string[] {
   return differences;
 }
 
-const LATEX_UNICODE_MAP: Readonly<Record<string, string>> = {
-  "Γ": "$\\Gamma$",
-  "Δ": "$\\Delta$",
-  "ι": "$\\iota$",
-  "η": "$\\eta$",
-  "⊢": "$\\vdash$",
-  "⊣": "$\\dashv$",
-  "≡": "$\\equiv$",
-  "∀": "$\\forall$",
-  "∃": "$\\exists$",
-  "∈": "$\\in$",
-  "∉": "$\\notin$",
-  "→": "$\\to$",
-  "⇒": "$\\Rightarrow$",
-  "↦": "$\\mapsto$",
-  "∨": "$\\lor$",
-  "∧": "$\\land$",
-  "≠": "$\\ne$",
-  "≤": "$\\le$",
-  "≥": "$\\ge$",
-  "×": "$\\times$",
-  "⟨": "$\\langle$",
-  "⟩": "$\\rangle$",
-  "⟦": "$[\\![$",
-  "⟧": "$]\\!]$",
-  "·": "$\\cdot$",
-  "∅": "$\\varnothing$",
-  "≐": "$\\doteq$",
-  "…": "\\ldots{}",
-  "—": "---",
-  "–": "--",
-  "¬": "$\\neg$",
+/* ---- Unified Unicode-to-LaTeX / KaTeX math and standalone PDF export ---- */
+
+/** Single Unicode-to-LaTeX symbol map shared by KaTeX math blocks (`docs/RULES.md`),
+ * pdflatex math blocks, and LaTeX prose/code escaping. */
+const MATH_UNICODE: Readonly<Record<string, { tex: string; atom?: boolean }>> = {
+  "Γ": { tex: "\\Gamma", atom: true },
+  "Δ": { tex: "\\Delta", atom: true },
+  "ι": { tex: "\\iota", atom: true },
+  "η": { tex: "\\eta", atom: true },
+  "α": { tex: "\\alpha", atom: true },
+  "β": { tex: "\\beta", atom: true },
+  "σ": { tex: "\\sigma", atom: true },
+  "τ": { tex: "\\tau", atom: true },
+  "ρ": { tex: "\\rho", atom: true },
+  "λ": { tex: "\\lambda", atom: true },
+  "′": { tex: "'", atom: true },
+  "−": { tex: "-" },
+  "⊆": { tex: "\\subseteq" },
+  "⊑": { tex: "\\sqsubseteq" },
+  "⊥": { tex: "\\bot", atom: true },
+  "⊤": { tex: "\\top", atom: true },
+  "⊢": { tex: "\\vdash" },
+  "⊣": { tex: "\\dashv" },
+  "≡": { tex: "\\equiv" },
+  "∀": { tex: "\\forall" },
+  "∃": { tex: "\\exists" },
+  "∈": { tex: "\\in" },
+  "∉": { tex: "\\notin" },
+  "→": { tex: "\\to" },
+  "⇒": { tex: "\\Rightarrow" },
+  "↦": { tex: "\\mapsto" },
+  "∨": { tex: "\\lor" },
+  "∧": { tex: "\\land" },
+  "≠": { tex: "\\ne" },
+  "≤": { tex: "\\le" },
+  "≥": { tex: "\\ge" },
+  "×": { tex: "\\times" },
+  "⟨": { tex: "\\langle", atom: true },
+  "⟩": { tex: "\\rangle", atom: true },
+  "⟦": { tex: "[\\![", atom: true },
+  "⟧": { tex: "]\\!]", atom: true },
+  "·": { tex: "\\cdot" },
+  "∅": { tex: "\\varnothing", atom: true },
+  "≐": { tex: "\\doteq" },
+  "…": { tex: "\\ldots", atom: true },
+  "¬": { tex: "\\neg" },
+  "|": { tex: "\\mid" },
 };
 
-function escapeLatexRaw(text: string, isCode: boolean): string {
+const TEXT_UNICODE: Readonly<Record<string, string>> = {
+  "—": "---",
+  "–": "--",
+};
+
+function escapeKatexText(word: string): string {
+  return word.replace(/([_{}%#&$])/g, "\\$1");
+}
+
+/** Convert a structurally formatted calculus proposition into strict KaTeX- and
+ * pdflatex-valid math mode LaTeX. */
+export function leanPropToKatex(readable: string): string {
+  const tokens: { text: string; kind: "atom" | "op" | "space" }[] = [];
+  let i = 0;
+  while (i < readable.length) {
+    if (readable.startsWith("≡_G", i)) {
+      tokens.push({ text: "\\equiv_G", kind: "op" });
+      i += 3;
+      continue;
+    }
+    if (readable.startsWith("⊢_R", i)) {
+      tokens.push({ text: "\\vdash_R", kind: "op" });
+      i += 3;
+      continue;
+    }
+    if (readable.startsWith("<:", i)) {
+      tokens.push({ text: "\\mathrel{<:}", kind: "op" });
+      i += 2;
+      continue;
+    }
+    if (readable.startsWith("++", i)) {
+      tokens.push({ text: "\\mathbin{+\\!+}", kind: "op" });
+      i += 2;
+      continue;
+    }
+    if (readable.startsWith(":=", i)) {
+      tokens.push({ text: "\\mathrel{:=}", kind: "op" });
+      i += 2;
+      continue;
+    }
+    if (readable.startsWith("::", i)) {
+      tokens.push({ text: "\\mathbin{::}", kind: "op" });
+      i += 2;
+      continue;
+    }
+    if (readable.startsWith("=>", i)) {
+      tokens.push({ text: "\\Rightarrow", kind: "op" });
+      i += 2;
+      continue;
+    }
+    if (readable.startsWith("...", i)) {
+      tokens.push({ text: "\\ldots", kind: "atom" });
+      i += 3;
+      continue;
+    }
+    const ch = readable[i] ?? "";
+    const sym = MATH_UNICODE[ch];
+    if (sym !== undefined) {
+      tokens.push({ text: sym.tex, kind: sym.atom === true ? "atom" : "op" });
+      i++;
+      continue;
+    }
+    if (ch === " ") {
+      while (i < readable.length && readable[i] === " ") i++;
+      tokens.push({ text: " ", kind: "space" });
+      continue;
+    }
+    if (ch === "{" || ch === "}") {
+      tokens.push({ text: `\\${ch}`, kind: "atom" });
+      i++;
+      continue;
+    }
+    if (/[()\[\],.:;=<>+\-*?!'"]/.test(ch)) {
+      const isOp = ch === "=" || ch === "<" || ch === ">" || ch === "+" || ch === "-" || ch === ":";
+      tokens.push({ text: ch === ":" ? "\\mathrel{:}" : ch, kind: isOp ? "op" : "atom" });
+      i++;
+      continue;
+    }
+    if (/[A-Za-z_]/.test(ch)) {
+      let j = i;
+      while (j < readable.length && /[A-Za-z0-9_']/.test(readable[j] ?? "")) j++;
+      const word = readable.slice(i, j);
+      i = j;
+      // Compound subscript `Ident_{...}` (e.g. `CodeOffers_{reassign(G, ...)}`)
+      if (word.endsWith("_") && readable[i] === "{") {
+        let depth = 0;
+        let k = i;
+        while (k < readable.length) {
+          if (readable[k] === "{") depth++;
+          else if (readable[k] === "}") {
+            depth--;
+            if (depth === 0) break;
+          }
+          k++;
+        }
+        if (depth === 0 && k < readable.length) {
+          const inner = readable.slice(i + 1, k);
+          i = k + 1;
+          const base = word.slice(0, -1);
+          tokens.push({ text: `\\mathrm{${escapeKatexText(base)}}_{${leanPropToKatex(inner)}}`, kind: "atom" });
+          continue;
+        }
+      }
+      if (word.endsWith("_G")) {
+        tokens.push({ text: `\\mathrm{${escapeKatexText(word.slice(0, -2))}}_G`, kind: "atom" });
+      } else if (word.endsWith("_R")) {
+        tokens.push({ text: `\\mathrm{${escapeKatexText(word.slice(0, -2))}}_R`, kind: "atom" });
+      } else if (word.length === 1 || /^[A-Za-z][0-9']+$/.test(word)) {
+        tokens.push({ text: word, kind: "atom" });
+      } else {
+        tokens.push({ text: `\\mathrm{${escapeKatexText(word)}}`, kind: "atom" });
+      }
+      continue;
+    }
+    if (/[0-9]/.test(ch)) {
+      let j = i;
+      while (j < readable.length && /[0-9]/.test(readable[j] ?? "")) j++;
+      tokens.push({ text: readable.slice(i, j), kind: "atom" });
+      i = j;
+      continue;
+    }
+    tokens.push({ text: escapeKatexText(ch), kind: "atom" });
+    i++;
+  }
+
+  let out = "";
+  for (let k = 0; k < tokens.length; k++) {
+    const cur = tokens[k];
+    if (cur === undefined) continue;
+    if (cur.kind === "space") {
+      const prev = tokens[k - 1];
+      const next = tokens[k + 1];
+      out += prev !== undefined && next !== undefined && prev.kind === "atom" && next.kind === "atom" ? "\\ " : " ";
+    } else {
+      if (/\\[A-Za-z]+$/.test(out) && /^[A-Za-z]/.test(cur.text)) {
+        out += " ";
+      }
+      out += cur.text;
+    }
+  }
+  return out.trim();
+}
+
+/** Pack premise rows cleanly: pair typing judgments with an immediately
+ * following representation/answer premise, then binary-search the tightest
+ * row width keeping the minimal row count (even when one wide premise exceeds
+ * `maxRowChars`, still balancing the shorter rows). */
+function packBalancedRows(readablePrems: readonly string[], katexPrems: readonly string[], maxRowChars: number): string[] {
+  if (katexPrems.length === 0) return [];
+  const units: { katex: string; len: number }[] = [];
+  for (let i = 0; i < katexPrems.length; i++) {
+    const curR = readablePrems[i] ?? "";
+    const curK = katexPrems[i] ?? "";
+    const nextR = readablePrems[i + 1];
+    const nextK = katexPrems[i + 1];
+    if (
+      nextR !== undefined &&
+      nextK !== undefined &&
+      curR.includes("⊢") &&
+      (nextR.includes("≡_G") || nextR.startsWith("Answers_G(")) &&
+      curR.length + 4 + nextR.length <= maxRowChars
+    ) {
+      units.push({ katex: `${curK} \\quad ${nextK}`, len: curR.length + 4 + nextR.length });
+      i++;
+    } else {
+      units.push({ katex: curK, len: curR.length });
+    }
+  }
+
+  const packWith = (limit: number): string[] => {
+    const out: string[] = [];
+    let items: string[] = [];
+    let len = 0;
+    for (const u of units) {
+      if (items.length > 0 && len + 4 + u.len > limit) {
+        out.push(items.join(" \\qquad "));
+        items = [u.katex];
+        len = u.len;
+      } else {
+        items.push(u.katex);
+        len = items.length === 1 ? u.len : len + 4 + u.len;
+      }
+    }
+    if (items.length > 0) out.push(items.join(" \\qquad "));
+    return out;
+  };
+
+  const greedy = packWith(maxRowChars);
+  const minRows = greedy.length;
+  const fittingLens = units.map((u) => u.len).filter((l) => l <= maxRowChars);
+  let lo = fittingLens.length > 0 ? Math.max(...fittingLens) : maxRowChars;
+  let hi = maxRowChars;
+  let best = greedy;
+  while (lo <= hi) {
+    const mid = Math.floor((lo + hi) / 2);
+    const attempt = packWith(mid);
+    if (attempt.length <= minRows) {
+      best = attempt;
+      hi = mid - 1;
+    } else {
+      lo = mid + 1;
+    }
+  }
+  return best;
+}
+
+/** Render an inductive inference rule (`HasTyWith` or `CallArrow`) as a KaTeX /
+ * LaTeX `\frac{...}{...}` math expression. */
+export function renderRuleMathBlock(rule: CatalogInductiveRule, maxRowChars: number = 88): string {
+  const katexPrems = rule.premises.map(leanPropToKatex);
+  const concl = leanPropToKatex(rule.conclusion);
+  const rows = packBalancedRows(rule.premises, katexPrems, maxRowChars);
+  const num =
+    rows.length === 0
+      ? ""
+      : rows.length === 1
+        ? rows[0] ?? ""
+        : `\\begin{gathered} ${rows.join(" \\\\ ")} \\end{gathered}`;
+  return `\\frac{${num}}{${concl}}\\ (\\textsf{${escapeKatexText(rule.name)}})`;
+}
+
+function escapeLatexPlainChar(ch: string, next: string | undefined, isCode: boolean): string {
+  const textUni = TEXT_UNICODE[ch];
+  if (textUni !== undefined) return textUni;
+  if (ch === "\\") return "\\textbackslash{}";
+  if (ch === "{") return "\\{";
+  if (ch === "}") return "\\}";
+  if (ch === "_") return isCode ? "\\_\\allowbreak{}" : "\\_";
+  if (ch === "$" || ch === "&" || ch === "%" || ch === "#") return "\\" + ch;
+  if (ch === "^") return "\\textasciicircum{}";
+  if (ch === "~") return "\\textasciitilde{}";
+  if (ch === "-" && isCode && next === "-") return "-{}";
+  if (ch === "." && isCode) return ".\\allowbreak{}";
+  return ch;
+}
+
+function escapeLatexProse(text: string): string {
   let out = "";
   for (let i = 0; i < text.length; i++) {
     const ch = text[i] ?? "";
-    const uni = LATEX_UNICODE_MAP[ch];
-    if (uni !== undefined) {
-      out += uni;
-    } else if (ch === "\\") {
-      out += "\\textbackslash{}";
-    } else if (ch === "{") {
-      out += "\\{";
-    } else if (ch === "}") {
-      out += "\\}";
-    } else if (ch === "_") {
-      out += isCode ? "\\_\\allowbreak{}" : "\\_";
-    } else if (ch === "$" || ch === "&" || ch === "%" || ch === "#") {
-      out += "\\" + ch;
-    } else if (ch === "^") {
-      out += "\\textasciicircum{}";
-    } else if (ch === "~") {
-      out += "\\textasciitilde{}";
-    } else if (ch === "-" && isCode && text[i + 1] === "-") {
-      out += "-{}";
-    } else if (ch === "." && isCode) {
-      out += ".\\allowbreak{}";
+    const mathUni = MATH_UNICODE[ch];
+    if (mathUni !== undefined && ch !== "|") {
+      out += ch === "…" ? "\\ldots{}" : `$${mathUni.tex}$`;
     } else {
-      out += ch;
+      out += escapeLatexPlainChar(ch, text[i + 1], false);
     }
   }
   return out;
 }
 
+/** Escape inline code for pdflatex, keeping math-mode `$...$` strictly outside
+ * `\texttt{...}` so font commands never nest around math symbols. */
 function escapeLatexCode(code: string): string {
-  return `\\texttt{${escapeLatexRaw(code, true)}}`;
+  let out = "";
+  let buf = "";
+  const flush = (): void => {
+    if (buf !== "") {
+      out += `\\texttt{${buf}}`;
+      buf = "";
+    }
+  };
+  for (let i = 0; i < code.length; i++) {
+    const ch = code[i] ?? "";
+    const mathUni = MATH_UNICODE[ch];
+    if (mathUni !== undefined && ch !== "|") {
+      flush();
+      out += ch === "…" ? "\\ldots{}" : `$${mathUni.tex}$`;
+    } else {
+      buf += escapeLatexPlainChar(ch, code[i + 1], true);
+    }
+  }
+  flush();
+  return out === "" ? "\\texttt{}" : out;
 }
 
 /** Convert Lean Markdown docstring prose (`**bold**`, `` `code` ``, Unicode math)
@@ -1135,7 +1396,7 @@ function markdownProseToLatex(text: string): string {
         }
         let next = i + 1;
         while (next < para.length && para[next] !== "`" && !para.startsWith("**", next)) next++;
-        out += escapeLatexRaw(para.slice(i, next), false);
+        out += escapeLatexProse(para.slice(i, next));
         i = next;
       }
       return out;
@@ -1148,35 +1409,35 @@ function fitMathLatex(tex: string): string {
 }
 
 function latexInductiveSection(
+  cat: RuleCatalog,
   rules: readonly CatalogInductiveRule[],
-  pairedCerts: readonly CatalogInductiveRule[],
 ): string {
-  const certByName = new Map(pairedCerts.map((c) => [c.name, c]));
   const blocks: string[] = [];
   for (const r of rules) {
     const lines: string[] = [
       `\\needspace{5\\baselineskip}`,
-      `\\subsection*{\\texttt{${escapeLatexRaw(r.name, true)}}}\\label{rule:${r.family}:${r.name}}`,
+      `\\subsection*{${escapeLatexCode(r.name)}}\\label{rule:${r.family}:${r.name}}`,
     ];
     if (r.doc !== "") {
       lines.push(markdownProseToLatex(r.doc));
     }
     lines.push(fitMathLatex(renderRuleMathBlock(r, 84)));
-    const cert = certByName.get(r.name);
+    const certs = pairedCertificatesFor(cat, r);
     const certNote =
-      cert !== undefined
-        ? ` \\textbf{Certificate:} ${escapeLatexCode(cert.declaration)} (${cert.fields.length === 0 ? "no fields" : cert.fields.map((f) => escapeLatexCode(`${f.name}: ${f.type}`)).join(", ")}).`
-        : r.family === "typing"
-          ? r.name === "ifTag"
-            ? ` \\textbf{Certificate:} ${escapeLatexCode("ProgramCertificates.Rule.ifTrue")} / ${escapeLatexCode("Rule.ifFalse")}.`
-            : r.name === "funScheme"
-              ? ` \\textbf{Certificate:} ${escapeLatexCode("ProgramCertificates.Rule.funGraph")}.`
-              : r.name === "allocDict"
-                ? ` \\textbf{Certificate:} ${escapeLatexCode("ProgramCertificates.Rule.alloc")}.`
-                : r.name === "bindScheme"
-                  ? ` \\textbf{Certificate:} ${escapeLatexCode("ProgramCertificates.Rule.bindMember")}.`
-                  : ""
-          : "";
+      certs.length === 0
+        ? ""
+        : " \\textbf{Certificate:} " +
+          certs
+            .map(({ cert, note }) => {
+              const fields =
+                cert.fields.length === 0
+                  ? "no fields"
+                  : cert.fields.map((f) => escapeLatexCode(`${f.name}: ${f.type}`)).join(", ");
+              const extra = note !== undefined && note !== "" ? `, ${escapeLatexProse(note)}` : "";
+              return `${escapeLatexCode(cert.declaration)} (${fields}${extra})`;
+            })
+            .join("; ") +
+          ".";
     lines.push(
       `{\\footnotesize\\raggedright\\noindent\\textbf{Declared:} ${escapeLatexCode(r.declaration)}; \\textbf{proved by:} ${escapeLatexCode(r.soundness)}.${certNote}\\par}\\medskip`,
     );
@@ -1186,22 +1447,39 @@ function latexInductiveSection(
 }
 
 /** Standalone pdflatex-ready LaTeX document of every verifier rule across all
- * five rule families (`HasTyWith`, `Rule`, `CallArrow`/`ArrowCert`,
+ * six rule families (`HasTyWith`, `Rule`, `CallArrow`, `ArrowCert`,
  * `StepEvidence`, and `ArithmeticRules`). */
 export function rulesLatex(cat: RuleCatalog, doc: RulesDocument): string {
-  const total = cat.typing.length + cat.evidence.length + cat.arrow.length + cat.step.length + cat.arithmetic.length;
+  const total =
+    cat.typing.length +
+    cat.evidence.length +
+    cat.arrow.length +
+    cat.arrowCert.length +
+    cat.step.length +
+    cat.arithmetic.length;
   const typingNames = new Set(cat.typing.map((t) => t.name));
+  const linksByEv = new Map<string, typeof cat.certLinks>();
+  for (const l of cat.certLinks) {
+    const list = linksByEv.get(l.evidence) ?? [];
+    list.push(l);
+    linksByEv.set(l.evidence, list);
+  }
 
   const evidenceRows = cat.evidence
     .map((e) => {
       const fields = e.fields.length === 0 ? "---" : e.fields.map((f) => escapeLatexCode(`${f.name}: ${f.type}`)).join(", ");
-      const target = typingNames.has(e.name)
-        ? `\\hyperref[rule:typing:${e.name}]{${escapeLatexCode(e.name)}}`
-        : e.name === "ifTrue" || e.name === "ifFalse"
-          ? `\\hyperref[rule:typing:ifTag]{${escapeLatexCode("ifTag")}} (answer)`
-          : e.name === "readSummary"
-            ? `derived (${escapeLatexCode("readSummary_sound")})`
-            : escapeLatexCode(e.soundness);
+      const targets: string[] = [];
+      if (typingNames.has(e.name)) {
+        targets.push(`\\hyperref[rule:typing:${e.name}]{${escapeLatexCode(e.name)}}`);
+      }
+      for (const l of linksByEv.get(e.name) ?? []) {
+        if (l.typing !== undefined) {
+          targets.push(`\\hyperref[rule:typing:${l.typing}]{${escapeLatexCode(l.typing)}} (${escapeLatexProse(l.note)})`);
+        } else if (l.derived !== undefined) {
+          targets.push(`${escapeLatexCode(l.derived)} (${escapeLatexProse(l.note)})`);
+        }
+      }
+      const target = targets.length > 0 ? targets.join("; ") : escapeLatexCode(e.soundness);
       return `${escapeLatexCode(e.name)} & ${fields} & ${target} \\\\`;
     })
     .join("\n");
@@ -1210,7 +1488,7 @@ export function rulesLatex(cat: RuleCatalog, doc: RulesDocument): string {
     .map((r) => {
       const lines = [
         `\\needspace{4\\baselineskip}`,
-        `\\subsection*{\\texttt{${escapeLatexRaw(r.name, true)}}}\\label{rule:step:${r.name}}`,
+        `\\subsection*{${escapeLatexCode(r.name)}}\\label{rule:step:${r.name}}`,
       ];
       if (r.doc !== "") lines.push(markdownProseToLatex(r.doc));
       const fields = r.fields.length === 0 ? "none" : r.fields.map((f) => escapeLatexCode(`${f.name}: ${f.type}`)).join(", ");
@@ -1270,7 +1548,7 @@ export function rulesLatex(cat: RuleCatalog, doc: RulesDocument): string {
 \\maketitle
 
 \\noindent
-This document is generated programmatically from ${escapeLatexCode("verifier --export rules catalog")} and ${escapeLatexCode("verifier --export rules arithmetic")}. Every rule, premise, conclusion, certificate field, and soundness theorem below comes directly from TScert's Lean~4 declarations (${total} rules across five families).
+This document is generated programmatically from ${escapeLatexCode("verifier --export rules catalog")}. Every rule, premise, conclusion, certificate field, and soundness theorem below comes directly from TScert's Lean~4 declarations (${total} declarations across six families).
 
 \\section{Overview}
 
@@ -1281,7 +1559,8 @@ This document is generated programmatically from ${escapeLatexCode("verifier --e
 \\midrule
 \\hyperref[sec:typing]{Expression typing} & ${cat.typing.length} & ${escapeLatexCode("ProgramTyping.HasTyWith")} & ${escapeLatexCode("HasTyUsing.sound")} \\\\
 \\hyperref[sec:evidence]{Derivation certificates} & ${cat.evidence.length} & ${escapeLatexCode("ProgramCertificates.Rule")} & ${escapeLatexCode("checkTreeUsing_sound")} \\\\
-\\hyperref[sec:arrow]{Arrow subtyping} & ${cat.arrow.length} & ${escapeLatexCode("PositiveRules.CallArrow")} / ${escapeLatexCode("ArrowCert")} & ${escapeLatexCode("checkArrowWith_sound")} \\\\
+\\hyperref[sec:arrow]{Arrow subtyping} & ${cat.arrow.length} & ${escapeLatexCode("PositiveRules.CallArrow")} & ${escapeLatexCode("checkArrowWith_sound")} \\\\
+\\hyperref[sec:arrow]{Arrow certificates} & ${cat.arrowCert.length} & ${escapeLatexCode("PositiveCertificates.ArrowCert")} & ${escapeLatexCode("checkArrowWith_sound")} \\\\
 \\hyperref[sec:step]{Heap step evidence} & ${cat.step.length} & ${escapeLatexCode("HeapExpressionRules.StepEvidence")} & ${escapeLatexCode("Checker.sound")} \\\\
 \\hyperref[sec:arithmetic]{Arithmetic, strings, views, library} & ${cat.arithmetic.length} & ${escapeLatexCode("ArithmeticRules.rules")} & ${escapeLatexCode("rules_sound")} / audited \\\\
 \\midrule
@@ -1297,7 +1576,7 @@ This document is generated programmatically from ${escapeLatexCode("verifier --e
 
 All ${cat.typing.length} constructors of ${escapeLatexCode("Verification.ProgramTyping.HasTyWith")}, in declaration order. Write $\\Gamma \\vdash t : A$ for ${escapeLatexCode("HasTyWith G images subtyping Γ t A")} and $T \\equiv_G c$ for ${escapeLatexCode("Represents G T c")}.
 
-${latexInductiveSection(cat.typing, cat.evidence)}
+${latexInductiveSection(cat, cat.typing)}
 
 \\newpage
 \\section{Derivation certificate rules}\\label{sec:evidence}
@@ -1305,7 +1584,7 @@ ${latexInductiveSection(cat.typing, cat.evidence)}
 All ${cat.evidence.length} constructors of ${escapeLatexCode("Verification.ProgramCertificates.Rule")} accepted in derivation trees (${escapeLatexCode("checkTreeUsing_sound")}).
 
 {\\footnotesize
-\\begin{longtable}{@{}>{\\raggedright\\arraybackslash}p{0.18\\linewidth} >{\\raggedright\\arraybackslash}p{0.52\\linewidth} >{\\raggedright\\arraybackslash}p{0.24\\linewidth}@{}}
+\\begin{longtable}{@{}>{\\raggedright\\arraybackslash}p{0.18\\linewidth} >{\\raggedright\\arraybackslash}p{0.50\\linewidth} >{\\raggedright\\arraybackslash}p{0.26\\linewidth}@{}}
 \\toprule
 \\textbf{Certificate} & \\textbf{Fields} & \\textbf{Typing rule / proof} \\\\
 \\midrule
@@ -1319,9 +1598,9 @@ ${evidenceRows}
 \\newpage
 \\section{Arrow subtyping rules}\\label{sec:arrow}
 
-All ${cat.arrow.length} constructors of ${escapeLatexCode("Verification.PositiveRules.CallArrow")}, paired with their executable certificates in ${escapeLatexCode("Verification.PositiveCertificates.ArrowCert")}. Write $L; S \\vdash_R q$ for ${escapeLatexCode("CallArrow compat elem R L S q")}.
+All ${cat.arrow.length} constructors of ${escapeLatexCode("Verification.PositiveRules.CallArrow")}, paired with their ${cat.arrowCert.length} executable certificates in ${escapeLatexCode("Verification.PositiveCertificates.ArrowCert")}. Write $L; S \\vdash_R q$ for ${escapeLatexCode("CallArrow compat elem R L S q")}.
 
-${latexInductiveSection(cat.arrow, cat.arrowCert)}
+${latexInductiveSection(cat, cat.arrow)}
 
 \\newpage
 \\section{Heap step evidence rules}\\label{sec:step}

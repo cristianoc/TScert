@@ -96,10 +96,13 @@ rules-tex: build-lean ## export all verifier rules as standalone LaTeX to RULES_
 	node dev/generated-sections.mts --tex $(RULES_TEX)
 
 rules-pdf: build-lean ## export all verifier rules to LaTeX and compile a PDF at RULES_PDF (default $$TMPDIR/tscert-rules.pdf)
-	@workdir=$$(mktemp -d); trap 'rm -rf "$$workdir"' EXIT; \
+	@set -e; workdir=$$(mktemp -d); trap 'rm -rf "$$workdir"' EXIT; \
 	node dev/generated-sections.mts --tex "$$workdir/tscert-rules.tex" >/dev/null; \
-	pdflatex -interaction=nonstopmode -halt-on-error -output-directory "$$workdir" "$$workdir/tscert-rules.tex" >/dev/null; \
-	pdflatex -interaction=nonstopmode -halt-on-error -output-directory "$$workdir" "$$workdir/tscert-rules.tex" >/dev/null; \
+	for pass in 1 2; do \
+	  if ! pdflatex -interaction=nonstopmode -halt-on-error -output-directory "$$workdir" "$$workdir/tscert-rules.tex" >"$$workdir/pdflatex.log" 2>&1; then \
+	    tail -n 40 "$$workdir/pdflatex.log" >&2; exit 1; \
+	  fi; \
+	done; \
 	mkdir -p "$$(dirname "$(RULES_PDF)")"; \
 	cp "$$workdir/tscert-rules.pdf" "$(RULES_PDF)"; \
 	echo "$(RULES_PDF)"
