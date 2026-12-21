@@ -302,13 +302,13 @@ def literalName (term : Json) : String :=
 applied to their values here (§8.1). The key is the occurrence's text and the
 kinds of what it mentions: equal keys lower to equal templates. -/
 def occurrence (ctx : Ctx) (tag : String) (term : Json) (shadow : List String := [])
-    (binders : List Binder := []) (job : Nat → Ctx → Job) : M Tree := do
+    (binders : List Binder := []) (job : Nat → Ctx → Job) (name? : Option String := none) : M Tree := do
   let items := liftedItems ctx (mentions shadow term)
   let args ← items.mapM fun it => (ctxValue ctx it : Except String Union)
   let kinds := items.map (ctxKind ctx)
   let key := s!"{tag}|{spelling kinds}|{term.compress}"
   let kind := if tag == "scheme" then HeadKind.scheme else .literal
-  let h ← alloc key { name := literalName term, kind, kinds, binders } fun h =>
+  let h ← alloc key { name := name?.getD (literalName term), kind, kinds, binders } fun h =>
     some (job h (liftedCtx ctx items h))
   return mkApp h args
 

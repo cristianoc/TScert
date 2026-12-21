@@ -40,6 +40,7 @@ structure Draft where
 inductive Job where
   | declaration (head index : Nat)
   | term (head : Nat) (ctx : Ctx) (term : Json)
+  | instance (head : Nat) (ctx : Ctx) (index : Nat) (term : Json)
   | spine (head : Nat) (ctx : Ctx) (term : Json)
   | pack (head : Nat) (ctx : Ctx) (required : List Json) (rest : Option Json)
   | scheme (head : Nat) (ctx : Ctx) (term : Json)
@@ -49,7 +50,7 @@ inductive Job where
   deriving Inhabited
 
 def Job.head : Job → Nat
-  | .declaration h _ | .term h .. | .spine h .. | .pack h .. | .scheme h .. | .unit h .. | .row h _ => h
+  | .declaration h _ | .term h .. | .instance h .. | .spine h .. | .pack h .. | .scheme h .. | .unit h .. | .row h _ => h
 
 /-- A declared bound to check where an application is written (§8.2): the
 actual union within the declared one. Inside a template, `owner` is the head
