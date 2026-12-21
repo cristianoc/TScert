@@ -61,7 +61,8 @@ abbrev RenderM {ι : Type} [DecidableEq ι] [Hashable ι] (G : NormalGraph ι) :
 what it did the first time. -/
 def coerceM (G : NormalGraph ι) (images : InstanceImageCheck G) (e : Evidence ι) (A : Ty ι) :
     RenderM G (Evidence ι) := do
-  if (claim e).type = A then return e
+  if (claim e).type = A then
+    return (CertificateProducer.withEvidenceOrigin e fun _ => CertificateProducer.observeReflexiveSubtype G A e)
   let cache ← get
   let (found, answers) := CertificateProducer.withEvidenceOrigin e fun _ =>
     subtypeUsing G images (claim e).type A cache.answers

@@ -1279,29 +1279,35 @@ def directCall (G : NormalGraph ι) (images : InstanceImageCheck G) (Γ : List (
       let mut ok := true
       let operands := (recv, p.receiver) :: (args.zip p.arguments)
       for (a, D) in operands do
+        let role := fun _ => if parts.size == 0 then "receiver" else s!"arg #{parts.size - 1}"
         match a with
         | .var i =>
           let some B := Γ[i]? | ok := false; break
-          if same B D then parts := parts.push (leaf i B)
+          let e := leaf i B
+          if same B D then
+            let e := withInspectOrigin role fun _ =>
+              CertificateProducer.withEvidenceOrigin e fun _ =>
+                CertificateProducer.observeReflexiveSubtype G B e
+            parts := parts.push e
           else
-            let (res, a') := withInspectOrigin
-              (fun _ => if parts.size == 0 then "receiver" else s!"arg #{parts.size - 1}")
-              fun _ => subtypeUsing G images B D answers
+            let (res, a') := withInspectOrigin role fun _ =>
+              CertificateProducer.withEvidenceOrigin e fun _ =>
+                subtypeUsing G images B D answers
             answers := a'
             match res.value with
-            | some pr => parts := parts.push (coerceBy pr (leaf i B) D)
+            | some pr => parts := parts.push (coerceBy pr e D)
             | none =>
               ok := timedKind s!"direct: operand subtype" fun _ => false
               break
         | .undef =>
           -- `undefined` at its own type, coerced to `D`, as the search finds it.
           let e := ProgramCertificates.Evidence.node ⟨Γ, Tm.undef, D⟩ ProgramCertificates.Rule.undef []
-          if (ProgramCertificates.checkTreeUsing G images e (fun _ => false) []) then parts := parts.push e
+          if (ProgramCertificates.checkTreeUsing G images e (fun _ => false) []) then
+            let e := withInspectOrigin role fun _ => CertificateProducer.observeReflexiveSubtype G D e
+            parts := parts.push e
           else
             let U := undefTy.getD []
-            let (res, a') := withInspectOrigin
-              (fun _ => if parts.size == 0 then "receiver" else s!"arg #{parts.size - 1}")
-              fun _ => subtypeUsing G images U D answers
+            let (res, a') := withInspectOrigin role fun _ => subtypeUsing G images U D answers
             answers := a'
             match res.value with
             | some pr => parts := parts.push (coerceBy pr (ProgramCertificates.Evidence.node ⟨Γ, Tm.undef, U⟩ ProgramCertificates.Rule.undef []) D)
@@ -1314,7 +1320,10 @@ def directCall (G : NormalGraph ι) (images : InstanceImageCheck G) (Γ : List (
       if !ok then continue
       let _ := argSlots
       let ef := leaf f F
-      let (res, a') := if same p.result A then (CheckResult.ofBool true |>.map fun _ => ({} : PositiveCertificates.SubtypeChoices ι), answers)
+      let (res, a') := if same p.result A then
+          withInspectOrigin (fun _ => "call result") fun _ =>
+            CertificateProducer.observeReflexiveSubtype G p.result
+              (CheckResult.ofBool true |>.map fun _ => ({} : PositiveCertificates.SubtypeChoices ι), answers)
         else withInspectOrigin (fun _ => "call result") fun _ => subtypeUsing G images p.result A answers
       answers := a'
       let some sub := res.value | continue
@@ -5590,24 +5599,21 @@ def diagnoseBoundsPremises (k : Knowledge) (names : List Nat) (a i : Nat) (stric
     if maxOk then base
     else base ++ [{ kind := "bounds", text := s!"{vI} < maxArrayLength", ok := false }]
 
-/-- Deduplicate subtype checks while preserving evaluation order, preferring
-non-speculative and more-specific provenance labels when the same judgment is
-observed more than once (e.g. `directCall` followed by `search`). -/
+/-- Deduplicate subtype checks while preserving evaluation order, keeping
+distinct provenance sites separate and preferring non-speculative checks when
+the same site and judgment are observed more than once. -/
 def dedupSubtypes (xs : Array InspectSubtypeCheck) : List InspectSubtypeCheck := Id.run do
   let mut out : Array InspectSubtypeCheck := #[]
-  let mut idxByKey : Std.HashMap (String × String × Bool) Nat := {}
+  let mut idxByKey : Std.HashMap (Option String × String × String × Bool) Nat := {}
   for c in xs do
-    let key := (c.source, c.target, c.ok)
+    let key := (c.origin, c.source, c.target, c.ok)
     match idxByKey.get? key with
     | none =>
       idxByKey := idxByKey.insert key out.size
       out := out.push c
     | some idx =>
       let prev := out[idx]!
-      let better :=
-        (prev.speculative && !c.speculative) ||
-        (prev.speculative == c.speculative && (c.origin.map String.length |>.getD 0) > (prev.origin.map String.length |>.getD 0))
-      if better then
+      if prev.speculative && !c.speculative then
         out := out.set! idx c
   return out.toList
 

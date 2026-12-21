@@ -837,13 +837,10 @@ subtype checks during `inspect-unit`. -/
         let ok := res.1.value.isSome
         let src := DebugText.tyText G 2 A
         let tgt := DebugText.tyText G 2 B
-        if ok && src == tgt then none
-        else
-          let wit := if ok then none else failingUnionArms G images A B
-          some ({ source := src, target := tgt, ok, witness := wit, origin, speculative } : SinglePass.InspectSubtypeCheck)
+        let wit := if ok then none else failingUnionArms G images A B
+        ({ source := src, target := tgt, ok, witness := wit, origin, speculative } : SinglePass.InspectSubtypeCheck)
       SinglePass.inspectActiveNode.set (some l)
-      if let some c := entry then
-        SinglePass.recordInspectNodeSubtype l c
+      SinglePass.recordInspectNodeSubtype l entry
       pure res
 
 /-- Logical identity for `res`; records top-level subtype checks during `inspect-unit`. -/
@@ -852,6 +849,32 @@ def observeSubtypeQuery [DecidableEq ι] [Hashable ι] [Instantiates ι]
     (_G : NormalGraph ι) (_images : InstanceImageCheck _G) (_A _B : Ty ι)
     (res : CheckResult ι (PositiveCertificates.SubtypeChoices ι) × Answered _G) :
     CheckResult ι (PositiveCertificates.SubtypeChoices ι) × Answered _G :=
+  res
+
+/-- Runtime hook recording a reflexive subtype obligation (`A <: A ✓`) during
+`inspect-unit` when a fast path discharges `A = B` without calling `subtypeUsing`.
+Zero overhead when `inspectActiveNode` is `none`. -/
+@[nospecialize] private unsafe def observeReflexiveSubtypeImpl {α : Type} [DecidableEq ι] [Hashable ι] [Instantiates ι]
+    (G : NormalGraph ι) (A : Ty ι) (res : α) : α :=
+  unsafeBaseIO do
+    match ← SinglePass.inspectActiveNode.get with
+    | none => pure res
+    | some l =>
+      let origin ← SinglePass.inspectSubtypeOrigin.get
+      let speculative ← SinglePass.inspectSpeculative.get
+      SinglePass.inspectActiveNode.set none
+      let entry ← SinglePass.withoutUnitWork fun _ =>
+        let ty := DebugText.tyText G 2 A
+        ({ source := ty, target := ty, ok := true, witness := none, origin, speculative } : SinglePass.InspectSubtypeCheck)
+      SinglePass.inspectActiveNode.set (some l)
+      SinglePass.recordInspectNodeSubtype l entry
+      pure res
+
+/-- Logical identity for `res`; records a reflexive subtype check (`A <: A ✓`)
+during `inspect-unit`, with zero overhead otherwise. -/
+@[implemented_by observeReflexiveSubtypeImpl]
+def observeReflexiveSubtype {α : Type} [DecidableEq ι] [Hashable ι] [Instantiates ι]
+    (_G : NormalGraph ι) (_A : Ty ι) (res : α) : α :=
   res
 
 /-- Subtype search as the producer asks it: an answered request is answered
@@ -1033,7 +1056,8 @@ only a body check that admits those aliases accepts. -/
 @[nospecialize] def coerce [DecidableEq ι] [Hashable ι] [Instantiates ι] (G : NormalGraph ι) (images : InstanceImageCheck G)
     (aliases : List (ι × ι)) (e : ProgramCertificates.Evidence ι) (A : Ty ι) :
     SearchM G (ProgramCertificates.Evidence ι) := do
-  if (claim e).type = A then return e
+  if (claim e).type = A then
+    return (withEvidenceOrigin e fun _ => observeReflexiveSubtype G A e)
   withSearchEvidenceOrigin e do
     let p ← (subtypeUsing G images (claim e).type A).orElse fun _ =>
       if aliases.isEmpty then none else

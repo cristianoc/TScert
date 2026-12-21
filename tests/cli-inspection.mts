@@ -368,8 +368,9 @@ function main(): void {
     assert.match(pairSubs.stdout, /── subtypes ──/);
     assert.match(pairSubs.stdout, /subtypes:\s+\d+ ✓/);
     assert.match(pairSubs.stdout, /subtype \[receiver\]: undefined <: value ✓/);
-    assert.match(pairSubs.stdout, /subtype \[arg #\d+\]: 1 <: number ✓/);
-    assert.match(pairSubs.stdout, /subtype \[arg #\d+\]: number\[\] <: readonly number\[\] ✓/);
+    assert.match(pairSubs.stdout, /subtype \[arg #\d+ \(%\d+\)\]: 1 <: number ✓/);
+    assert.match(pairSubs.stdout, /subtype \[arg #\d+ \(%\d+\)\]: number\[\] <: readonly number\[\] ✓/);
+    assert.match(pairSubs.stdout, /subtype \[call result\]: number <: number ✓/);
     assert.doesNotMatch(pairSubs.stdout, /✗/);
     assert.doesNotMatch(pairSubs.stdout, /subtype.*null <: number ✓/);
     assert.doesNotMatch(pairSubs.stdout, /subtype.*null \| number\[\] <: null ✓/);
@@ -396,6 +397,10 @@ function main(): void {
     const strSubs = runCliProc([strIdxFile, "--project", badProj, "--fn", "greet", "-dcalculus", "-dsubtypes"], 1, env);
     assert.match(strSubs.stdout, /── calculus & subtypes ──/);
     assert.match(strSubs.stdout, /subtype \[receiver\]: undefined <: value ✓/);
+    assert.match(strSubs.stdout, /subtype \[arg #0 \(%name\)\]: string <: string ✓/);
+    assert.match(strSubs.stdout, /subtype \[call result\]: number <: number ✓/);
+    assert.match(strSubs.stdout, /subtype \[var %s\]: string <: string ✓/);
+    assert.match(strSubs.stdout, /subtype \[var %6\]: number <: number ✓/);
     const calcSubSection = strSubs.stdout.split("── calculus & subtypes ──")[1] ?? "";
     const failingMatches =
       calcSubSection.match(/subtype \[elemStr on %s\[%6\]\]: string \| undefined <: string ✗ \(undefined\)/g) ?? [];
