@@ -2840,27 +2840,174 @@ function rewriteLeanApp(text: string, head: string, arity: number, render: (args
   return out;
 }
 
+/** Strip redundant type annotations on bounded universal quantifiers:
+ * `∀ (x : SomeType), x ∈ S → P` -> `∀ x ∈ S. P`. */
+function simplifyBoundedForalls(text: string): string {
+  let s = text;
+  let prev = "";
+  while (s !== prev) {
+    prev = s;
+    let out = "";
+    let pos = 0;
+    while (pos < s.length) {
+      const idx = s.indexOf("∀ (", pos);
+      if (idx === -1) {
+        out += s.slice(pos);
+        break;
+      }
+      const binder = readLeanArg(s, idx + 2);
+      if (binder === null || !binder[0].startsWith("(")) {
+        out += s.slice(pos, idx + 3);
+        pos = idx + 3;
+        continue;
+      }
+      const inner = stripOuterParens(binder[0]);
+      const colon = inner.indexOf(" : ");
+      const varName = colon === -1 ? "" : inner.slice(0, colon).trim();
+      const afterBinder = binder[1];
+      if (varName === "" || !/^[A-Za-z_][A-Za-z0-9_']*$/.test(varName) || !s.startsWith(", ", afterBinder)) {
+        out += s.slice(pos, idx + 3);
+        pos = idx + 3;
+        continue;
+      }
+      const afterComma = afterBinder + 2;
+      const memPrefix = `${varName} ∈ `;
+      if (!s.startsWith(memPrefix, afterComma)) {
+        out += s.slice(pos, idx + 3);
+        pos = idx + 3;
+        continue;
+      }
+      const arrowIdx = s.indexOf(" → ", afterComma + memPrefix.length);
+      if (arrowIdx === -1) {
+        out += s.slice(pos, idx + 3);
+        pos = idx + 3;
+        continue;
+      }
+      const coll = s.slice(afterComma + memPrefix.length, arrowIdx).trim();
+      out += s.slice(pos, idx) + `∀ ${varName} ∈ ${coll}. `;
+      pos = arrowIdx + 3;
+    }
+    s = out;
+  }
+  return s;
+}
+
+/** Rewrite union-type list concatenation `X ++ Y` to `X | Y` inside a type slot. */
+function formatTypeReadable(ty: string): string {
+  return ty.replace(/\s+\+\+\s+/g, " | ");
+}
+
+/** Format a positive clause in clean mathematical notation. */
+function formatClauseReadable(clause: string): string {
+  const c = stripOuterParens(clause);
+  if (c === "str") return "string";
+  if (c === "num") return "number";
+  if (c === "bool") return "boolean";
+  if (c === "nul") return "null";
+  if (c === "undef") return "undefined";
+  if (c === "bigint") return "bigint";
+  const singleArg = /^(numLit|strLit|boolLit|bigintLit|keyClause)\s+(.+)$/.exec(c);
+  if (singleArg && singleArg[1] !== undefined && singleArg[2] !== undefined) {
+    return `${singleArg[1]}(${stripOuterParens(singleArg[2])})`;
+  }
+  if (c.startsWith("arrs ")) {
+    const a1 = readLeanArg(c, "arrs ".length);
+    const a2 = a1 ? readLeanArg(c, a1[1]) : null;
+    if (a1 && a2 && a2[1] === c.length) {
+      return a2[0] === "[]" ? `arrs(${stripOuterParens(a1[0])})` : `arrs(${stripOuterParens(a1[0])}; ${stripOuterParens(a2[0])})`;
+    }
+  }
+  if (c.startsWith("list ")) {
+    const a1 = readLeanArg(c, "list ".length);
+    const a2 = a1 ? readLeanArg(c, a1[1]) : null;
+    if (a1 && a2 && a2[1] === c.length) {
+      return a2[0] === "[]" ? `list(${stripOuterParens(a1[0])})` : `list(${stripOuterParens(a1[0])}; ${stripOuterParens(a2[0])})`;
+    }
+  }
+  return c;
+}
+
+/** Rewrite `head arg1 ... argN` into `name(arg1, ..., argN)` for graph/relation predicates. */
+function rewriteGraphPred(text: string, head: string, arity: number, render: (args: readonly string[]) => string): string {
+  return rewriteLeanApp(text, head, arity, (args) => render(args.map(stripOuterParens)));
+}
+
 /** Render a raw Lean `Prop` premise or conclusion in readable calculus notation
  * while preserving every premise, variable, and side condition verbatim. */
 export function formatLeanPropReadable(raw: string): string {
-  let s = raw
-    .replace(/\b(?:ProgramTyping|PositiveNormalization|PositiveRules|PositiveCertificates|CallEffects|CallArguments|ObjectMerge|ComputedKey|MethodMembers|StorageRole|PayloadRole|Clause|Tag|IndexKeys|Tm)\./g, "");
-  // Simplify `HasTyWith G images subtyping Γ t A` -> `Γ ⊢ t : A`
+  let s = raw.replace(
+    /\b(?:ProgramTyping|PositiveNormalization|PositiveRules|PositiveCertificates|PositiveGraphs|CallEffects|CallArguments|ObjectMerge|ComputedKey|MethodMembers|StorageRole|PayloadRole|Clause|Tag|IndexKeys|Tm)\./g,
+    "",
+  );
+  // Bounded universal quantifiers: `∀ (x : T), x ∈ S → P` -> `∀ x ∈ S. P`
+  s = simplifyBoundedForalls(s);
+  // Context lookup & update: `Γ[i]? = some A` -> `Γ(i) = A`, `Γ.set i T` -> `Γ[i ↦ T]`
+  s = s.replace(/([A-Za-zΓΔ][A-Za-z0-9_.]*)\[([^\]]+)\]\?\s*=\s*some\s+([^\s,.)]+)/g, "$1($2) = $3");
+  s = s.replace(/([A-Za-zΓΔ][A-Za-z0-9_.]*)\[([^\]]+)\]\?\s*=\s*none\b/g, "$1($2) = none");
+  s = rewriteLeanApp(s, "Γ.set", 2, (args) => `Γ[${stripOuterParens(args[0] ?? "i")} ↦ ${stripOuterParens(args[1] ?? "T")}]`);
+  // Core typing & arrow judgments
   s = rewriteLeanApp(s, "HasTyWith G images subtyping", 3, (args) => {
     const ctx = stripOuterParens(args[0] ?? "Γ");
     const tm = formatTermReadable(stripOuterParens(args[1] ?? "t"));
-    const ty = stripOuterParens(args[2] ?? "A");
+    const ty = formatTypeReadable(stripOuterParens(args[2] ?? "A"));
     return `${ctx} ⊢ ${tm} : ${ty}`;
   });
-  // Simplify `CallArrow compat elem R L S q` -> `L; S ⊢_R q`
   s = rewriteLeanApp(s, "CallArrow compat elem R L S", 1, (args) => `L; S ⊢_R ${stripOuterParens(args[0] ?? "q")}`);
-  // Simplify `Represents G T c` -> `T ≡_G c`
-  s = rewriteLeanApp(s, "Represents G", 2, (args) => `${stripOuterParens(args[0] ?? "T")} ≡_G ${stripOuterParens(args[1] ?? "c")}`);
+  s = rewriteLeanApp(s, "Represents G", 2, (args) => {
+    const ty = stripOuterParens(args[0] ?? "T");
+    const cl = formatClauseReadable(args[1] ?? "c");
+    return `${ty} ≡_G ${cl}`;
+  });
+  // Subtyping premise
+  s = rewriteLeanApp(s, "subtyping.check", 3, (args) => {
+    const a = stripOuterParens(args[0] ?? "A");
+    const b = stripOuterParens(args[1] ?? "B");
+    const c = stripOuterParens(args[2] ?? "cert");
+    return `subtyping(${a}, ${b}, ${c})`;
+  });
+  s = s.replace(/subtyping\(([^,]+), ([^,]+), ([^)]+)\)\s*=\s*true/g, "$1 <: $2  (by $3)");
+  // Graph-indexed predicates in uniform `Name_G(args)` style
+  s = rewriteGraphPred(s, "Answers G", 3, ([t, k, q]) => `Answers_G(${t}, ${k}) = ${q}`);
+  s = rewriteGraphPred(s, "Payload G", 2, ([r, a]) => `Payload_G(${r}, ${a})`);
+  s = rewriteGraphPred(s, "OperatorTypes G", 4, ([op, a, b, n]) => `OperatorTypes_G(${op}, ${a}, ${b}, ${n})`);
+  s = rewriteGraphPred(s, "KindOffers G", 3, ([k, l, st]) => `KindOffers_G(${k}, ${l}, ${st})`);
+  s = rewriteGraphPred(s, "RestParts G", 2, ([p, ps]) => `RestParts_G(${p}, ${ps})`);
+  s = rewriteGraphPred(s, "PackedBy G", 2, ([a, t]) => `PackedBy_G(${a}, ${t})`);
+  s = rewriteGraphPred(s, "SpreadsInto G", 2, ([a, e]) => `SpreadsInto_G(${a}, ${e})`);
+  s = rewriteGraphPred(s, "SourceValues G", 1, ([a]) => `SourceValues_G(${a})`);
+  s = rewriteGraphPred(s, "Uninhabited G", 1, ([a]) => `Uninhabited_G(${a})`);
+  s = rewriteGraphPred(s, "expand G", 1, ([a]) => `expand_G(${a})`);
+  s = rewriteGraphPred(s, "members G", 1, ([a]) => `members_G(${a})`);
+  s = rewriteGraphPred(s, "restSigs G", 1, ([a]) => `restSigs_G(${a})`);
+  s = rewriteGraphPred(s, "callSigs G", 1, ([a]) => `callSigs_G(${a})`);
+  s = rewriteGraphPred(s, "restElem G", 1, ([a]) => `restElem_G(${a})`);
+  s = rewriteGraphPred(s, "memberOf G", 2, ([o, k]) => `memberOf_G(${o}, ${k})`);
+  s = rewriteGraphPred(s, "viewOf G", 2, ([p, f]) => `viewOf_G(${p}, ${f})`);
+  s = rewriteGraphPred(s, "numIn G", 1, ([a]) => `numIn_G(${a})`);
+  s = rewriteGraphPred(s, "lengthExcluded G", 1, ([a]) => `lengthExcluded_G(${a})`);
+  s = rewriteGraphPred(s, "capturesFree G", 2, ([sc, cs]) => `capturesFree_G(${sc}, ${cs})`);
+  s = rewriteGraphPred(s, "allocBuiltins G", 1, ([ps]) => `allocBuiltins_G(${ps})`);
+  s = rewriteGraphPred(s, "KeyedOk G", 3, ([k, a, r]) => `KeyedOk_G(${k}, ${a}, ${r})`);
+  s = rewriteGraphPred(s, "CoveredCallUsing G images", 2, ([q, c]) => `CoveredCall_G(${q}, ${c})`);
+  s = rewriteGraphPred(s, "CoveredRestUsing G images", 2, ([q, c]) => `CoveredRest_G(${q}, ${c})`);
+  s = rewriteGraphPred(s, "checkUsing G images", 3, ([o, t, p]) => `check_G(${o}, ${t}, ${p})`);
+  s = rewriteGraphPred(s, "Domains R", 2, ([as, bs]) => `Domains_R(${as}, ${bs})`);
+  s = rewriteGraphPred(s, "RestFixed elem R", 2, ([st, q]) => `RestFixed_R(${st}, ${q})`);
+  // Clean up clause atoms inside `∈ expand_G(B)`
+  s = s.replace(/\b(boolLit|numLit|strLit|bigintLit)\s+([^\s,.)∈]+)/g, "$1($2)");
   return s;
 }
 
 function formatTermReadable(tm: string): string {
   const t = tm.trim();
+  if (t === "nul") return "null";
+  if (t === "undef") return "undefined";
+  if (t === "tru") return "true";
+  if (t === "fls") return "false";
+  const single = /^(var|num|str|bigint)\s+(.+)$/.exec(t);
+  if (single && single[1] !== undefined && single[2] !== undefined) {
+    return `${single[1]}(${stripOuterParens(single[2])})`;
+  }
   const splitDot = (): [string, string] | null => {
     if (t.startsWith("(")) {
       const head = readLeanArg(t, 0);
@@ -2875,40 +3022,97 @@ function formatTermReadable(tm: string): string {
   const dotted = splitDot();
   if (dotted !== null) {
     const [recv, rest] = dotted;
-    if (rest === "throw") return `throw ${recv}`;
+    const fmtRecv = formatTermReadable(recv);
+    if (rest === "throw") return `throw ${fmtRecv}`;
+    if (rest === "lenOf") return `len(${fmtRecv})`;
     if (rest.startsWith("elemAt ")) {
-      return `${recv}[${stripOuterParens(rest.slice("elemAt ".length))}]`;
+      return `${fmtRecv}[${formatTermReadable(stripOuterParens(rest.slice("elemAt ".length)))}]`;
+    }
+    if (rest.startsWith("setElem ")) {
+      const a1 = readLeanArg(rest, "setElem ".length);
+      const a2 = a1 ? readLeanArg(rest, a1[1]) : null;
+      if (a1 && a2 && a2[1] === rest.length) {
+        return `${fmtRecv}[${formatTermReadable(stripOuterParens(a1[0]))}] := ${formatTermReadable(stripOuterParens(a2[0]))}`;
+      }
     }
     if (rest.startsWith("indexAt ")) {
-      return `${recv}[${stripOuterParens(rest.slice("indexAt ".length))}]`;
+      return `${fmtRecv}[${formatTermReadable(stripOuterParens(rest.slice("indexAt ".length)))}]`;
     }
     if (rest.startsWith("letE ")) {
-      return `let ${recv} in ${stripOuterParens(rest.slice("letE ".length))}`;
+      return `let ${fmtRecv} in ${formatTermReadable(stripOuterParens(rest.slice("letE ".length)))}`;
+    }
+    if (rest.startsWith("invoke ")) {
+      const a1 = readLeanArg(rest, "invoke ".length);
+      const a2 = a1 ? readLeanArg(rest, a1[1]) : null;
+      if (a1 && a2 && a2[1] === rest.length) {
+        return `${fmtRecv}.call(${formatTermReadable(stripOuterParens(a1[0]))}, ${stripOuterParens(a2[0])})`;
+      }
+    }
+    if (rest.startsWith("construct ")) {
+      return `new ${fmtRecv}(${stripOuterParens(rest.slice("construct ".length))})`;
     }
     if (rest.startsWith("ite ")) {
       const a1 = readLeanArg(rest, "ite ".length);
       const a2 = a1 ? readLeanArg(rest, a1[1]) : null;
       if (a1 && a2 && a2[1] === rest.length) {
-        return `if ${recv} then ${stripOuterParens(a1[0])} else ${stripOuterParens(a2[0])}`;
+        return `if ${fmtRecv} then ${formatTermReadable(stripOuterParens(a1[0]))} else ${formatTermReadable(stripOuterParens(a2[0]))}`;
       }
+    }
+  }
+  if (t.startsWith("test ")) {
+    const r1 = readLeanArg(t, "test ".length);
+    const r2 = r1 ? readLeanArg(t, r1[1]) : null;
+    if (r1 && r2 && r2[1] === t.length) {
+      return `test(${stripOuterParens(r1[0])}, ${formatTermReadable(stripOuterParens(r2[0]))})`;
+    }
+  }
+  if (t.startsWith("arith ")) {
+    const r1 = readLeanArg(t, "arith ".length);
+    const r2 = r1 ? readLeanArg(t, r1[1]) : null;
+    const r3 = r2 ? readLeanArg(t, r2[1]) : null;
+    if (r1 && r2 && r3 && r3[1] === t.length) {
+      return `arith(${stripOuterParens(r1[0])}, ${formatTermReadable(stripOuterParens(r2[0]))}, ${formatTermReadable(stripOuterParens(r3[0]))})`;
+    }
+  }
+  if (t.startsWith("setElem ")) {
+    const r1 = readLeanArg(t, "setElem ".length);
+    const r2 = r1 ? readLeanArg(t, r1[1]) : null;
+    const r3 = r2 ? readLeanArg(t, r2[1]) : null;
+    if (r1 && r2 && r3 && r3[1] === t.length) {
+      return `${formatTermReadable(stripOuterParens(r1[0]))}[${formatTermReadable(stripOuterParens(r2[0]))}] := ${formatTermReadable(stripOuterParens(r3[0]))}`;
     }
   }
   if (t.startsWith("readAt ")) {
     const r1 = readLeanArg(t, "readAt ".length);
     const r2 = r1 ? readLeanArg(t, r1[1]) : null;
-    if (r1 && r2 && r2[1] === t.length) return `${stripOuterParens(r2[0])}.${stripOuterParens(r1[0])}`;
+    if (r1 && r2 && r2[1] === t.length) return `${formatTermReadable(stripOuterParens(r2[0]))}.${stripOuterParens(r1[0])}`;
   }
   if (t.startsWith("writeAt ")) {
     const r1 = readLeanArg(t, "writeAt ".length);
     const r2 = r1 ? readLeanArg(t, r1[1]) : null;
     const r3 = r2 ? readLeanArg(t, r2[1]) : null;
     if (r1 && r2 && r3 && r3[1] === t.length) {
-      return `${stripOuterParens(r2[0])}.${stripOuterParens(r1[0])} := ${stripOuterParens(r3[0])}`;
+      return `${formatTermReadable(stripOuterParens(r2[0]))}.${stripOuterParens(r1[0])} := ${formatTermReadable(stripOuterParens(r3[0]))}`;
     }
   }
   if (t.startsWith("lenOf ")) {
     const r1 = readLeanArg(t, "lenOf ".length);
-    if (r1 && r1[1] === t.length) return `len(${stripOuterParens(r1[0])})`;
+    if (r1 && r1[1] === t.length) return `len(${formatTermReadable(stripOuterParens(r1[0]))})`;
+  }
+  if (t.startsWith("makeKey ")) {
+    const r1 = readLeanArg(t, "makeKey ".length);
+    const r2 = r1 ? readLeanArg(t, r1[1]) : null;
+    if (r1 && r2 && r2[1] === t.length) {
+      return `makeKey(${formatTermReadable(stripOuterParens(r1[0]))}, ${formatTermReadable(stripOuterParens(r2[0]))})`;
+    }
+  }
+  if (t.startsWith("merge ")) {
+    const r1 = readLeanArg(t, "merge ".length);
+    const r2 = r1 ? readLeanArg(t, r1[1]) : null;
+    const r3 = r2 ? readLeanArg(t, r2[1]) : null;
+    if (r1 && r2 && r3 && r3[1] === t.length) {
+      return `merge(${stripOuterParens(r1[0])}, ${formatTermReadable(stripOuterParens(r2[0]))}, ${formatTermReadable(stripOuterParens(r3[0]))})`;
+    }
   }
   return t;
 }
@@ -2926,6 +3130,7 @@ const KATEX_SYMBOLS: Readonly<Record<string, string>> = {
   "∉": "\\notin",
   "→": "\\to",
   "⇒": "\\Rightarrow",
+  "↦": "\\mapsto",
   "∨": "\\lor",
   "∧": "\\land",
   "≠": "\\ne",
@@ -2939,6 +3144,7 @@ const KATEX_SYMBOLS: Readonly<Record<string, string>> = {
   "≐": "\\doteq",
   "…": "\\ldots",
   "¬": "\\neg",
+  "|": "\\mid",
 };
 
 function escapeKatexText(word: string): string {
@@ -2958,6 +3164,11 @@ export function leanPropToKatex(readable: string): string {
     if (readable.startsWith("⊢_R", i)) {
       tokens.push({ text: "\\vdash_R", kind: "op" });
       i += 3;
+      continue;
+    }
+    if (readable.startsWith("<:", i)) {
+      tokens.push({ text: "\\mathrel{<:}", kind: "op" });
+      i += 2;
       continue;
     }
     if (readable.startsWith("++", i)) {
@@ -3007,7 +3218,13 @@ export function leanPropToKatex(readable: string): string {
       let end = i + 1;
       while (end < readable.length && /[A-Za-z0-9_']/.test(readable[end] ?? "")) end++;
       const word = readable.slice(i, end);
-      const tex = word.length === 1 || (word.length === 2 && word.endsWith("'")) ? word : `\\mathsf{${escapeKatexText(word)}}`;
+      const subM = /^([A-Za-z][A-Za-z0-9]+)_([GR])$/.exec(word);
+      const tex =
+        subM && subM[1] !== undefined && subM[2] !== undefined
+          ? `\\mathsf{${escapeKatexText(subM[1])}}_${subM[2]}`
+          : word.length === 1 || (word.length === 2 && word.endsWith("'"))
+            ? word
+            : `\\mathsf{${escapeKatexText(word)}}`;
       tokens.push({ text: tex, kind: "atom" });
       i = end;
       continue;
@@ -3051,28 +3268,78 @@ export function leanPropToKatex(readable: string): string {
   return out.join("").replace(/\s+/g, " ").trim();
 }
 
+/** Group premises into balanced rows so paired premises stay together and single
+ * orphan premises do not dangle on a trailing line. */
+function packBalancedRows(readablePrems: readonly string[], katexPrems: readonly string[], maxRowChars: number): string[] {
+  const n = readablePrems.length;
+  if (n === 0) return [];
+  const totalLen = readablePrems.reduce((acc, p) => acc + p.length, 0) + 4 * (n - 1);
+  if (totalLen <= maxRowChars) return [katexPrems.join(" \\quad ")];
+
+  // Pair each typing premise `Γ ⊢ x : T` with an immediately following `Answers_G(T, ...)`
+  // or `T ≡_G ...` constraint into an atomic visual unit when it fits in a row.
+  const units: { katex: string; len: number }[] = [];
+  for (let i = 0; i < n; i++) {
+    const curR = readablePrems[i] ?? "";
+    const curK = katexPrems[i] ?? "";
+    const nextR = readablePrems[i + 1];
+    const nextK = katexPrems[i + 1];
+    const isTyping = curR.includes(" ⊢ ");
+    const nextConstrains =
+      nextR !== undefined &&
+      (nextR.startsWith("Answers_G(") || nextR.includes(" ≡_G ")) &&
+      curR.length + 4 + nextR.length <= maxRowChars;
+    if (isTyping && nextConstrains && nextK !== undefined) {
+      units.push({ katex: `${curK} \\quad ${nextK}`, len: curR.length + 4 + nextR.length });
+      i++;
+    } else {
+      units.push({ katex: curK, len: curR.length });
+    }
+  }
+
+  const packWith = (limit: number): string[] => {
+    const out: string[] = [];
+    let items: string[] = [];
+    let len = 0;
+    for (const u of units) {
+      if (items.length > 0 && len + 4 + u.len > limit) {
+        out.push(items.join(" \\qquad "));
+        items = [u.katex];
+        len = u.len;
+      } else {
+        items.push(u.katex);
+        len = items.length === 1 ? u.len : len + 4 + u.len;
+      }
+    }
+    if (items.length > 0) out.push(items.join(" \\qquad "));
+    return out;
+  };
+
+  const greedy = packWith(maxRowChars);
+  const minRows = greedy.length;
+  let lo = Math.max(...units.map((u) => u.len));
+  let hi = maxRowChars;
+  let best = greedy;
+  while (lo <= hi) {
+    const mid = Math.floor((lo + hi) / 2);
+    const attempt = packWith(mid);
+    if (attempt.length <= minRows) {
+      best = attempt;
+      hi = mid - 1;
+    } else {
+      lo = mid + 1;
+    }
+  }
+  return best;
+}
+
 /** Render an inductive inference rule (`HasTyWith` or `CallArrow`) as a KaTeX /
  * LaTeX `\frac{...}{...}` math expression (wrapping long premise lists cleanly). */
 export function renderRuleMathBlock(rule: CatalogInductiveRule, maxRowChars: number = 88): string {
   const readablePrems = rule.premises.map(formatLeanPropReadable);
   const katexPrems = readablePrems.map(leanPropToKatex);
   const concl = leanPropToKatex(formatLeanPropReadable(rule.conclusion));
-  const rows: string[] = [];
-  let rowItems: string[] = [];
-  let rowLen = 0;
-  for (let i = 0; i < katexPrems.length; i++) {
-    const kp = katexPrems[i] ?? "";
-    const rLen = (readablePrems[i] ?? "").length;
-    if (rowItems.length > 0 && rowLen + rLen > maxRowChars) {
-      rows.push(rowItems.join(" \\quad "));
-      rowItems = [kp];
-      rowLen = rLen;
-    } else {
-      rowItems.push(kp);
-      rowLen += rLen + 4;
-    }
-  }
-  if (rowItems.length > 0) rows.push(rowItems.join(" \\quad "));
+  const rows = packBalancedRows(readablePrems, katexPrems, maxRowChars);
   const num =
     rows.length === 0
       ? ""

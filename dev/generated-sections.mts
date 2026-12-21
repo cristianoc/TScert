@@ -1161,7 +1161,7 @@ function latexInductiveSection(
     if (r.doc !== "") {
       lines.push(markdownProseToLatex(r.doc));
     }
-    lines.push(fitMathLatex(renderRuleMathBlock(r, 72)));
+    lines.push(fitMathLatex(renderRuleMathBlock(r, 84)));
     const cert = certByName.get(r.name);
     const certNote =
       cert !== undefined
