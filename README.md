@@ -121,7 +121,10 @@ Exact statement and complete TCB:
   (`unitAccepted_sound`, `UnitAccepted.unit`, `unitVerdict_sound`,
   `replayedUnit_sound`) and
   [docs/SINGLE-PASS-THEOREM.md](docs/SINGLE-PASS-THEOREM.md).
-- **Type system & single pass:** [docs/POSITIVE-TYPES.md](docs/POSITIVE-TYPES.md),
+- **Type system, rules & single pass:** [docs/RULES.md](docs/RULES.md)
+  (complete, programmatically exported catalog of all verifier rules; also
+  `--rules` / `--rule <name>`), [docs/EXPRESSION-TYPING.md](docs/EXPRESSION-TYPING.md),
+  [docs/POSITIVE-TYPES.md](docs/POSITIVE-TYPES.md),
   [docs/RECURSIVE-EQUATIONS.md](docs/RECURSIVE-EQUATIONS.md),
   [docs/FOOTPRINTS.md](docs/FOOTPRINTS.md),
   [docs/ARITHMETIC.md](docs/ARITHMETIC.md), and

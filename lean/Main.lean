@@ -33,6 +33,9 @@ def command (args : List String) : IO UInt32 := do
   | ["--export", "rules", "arithmetic"] => do
       IO.print Verification.RuleExport.rulesMarkdown
       return 0
+  | ["--export", "rules", "catalog"] => do
+      IO.print Verification.RuleExport.catalogJson
+      return 0
   | _ => usage
 where
   usage : IO UInt32 := do
@@ -40,6 +43,7 @@ where
     IO.eprintln "       verifier --unit-worker   (JSON-line requests on standard input)"
     IO.eprintln "       verifier --lower-control-flow <ast.json>"
     IO.eprintln "       verifier --export rules arithmetic   (the arithmetic rules as Markdown)"
+    IO.eprintln "       verifier --export rules catalog      (all rule families as JSON)"
     IO.eprintln "       (any mode may be preceded by --subtype-rounds <rounds>)"
     IO.eprintln "       (control invocations may add --force-proposals <names> after the budget)"
     return 2

@@ -474,8 +474,47 @@ function main(): void {
     assert.match(badArgOut.stdout, /subtype \[receiver \(undefined\)\]: undefined <: value ✓/);
     assert.match(badArgOut.stdout, /subtype \[arg #0 \(%x\)\]: undefined \| string <: string ✗ \(undefined\)/);
 
+    // 19. `--rule` and `--rules` export and inspect rules directly from the verifier catalog.
+    const ruleElemStr = runCliProc(["--rule", "elemStr"], 0, env);
+    assert.match(ruleElemStr.stdout, /rule elemStr\s+\[typing · Verification\.ProgramTyping\.HasTyWith\.elemStr\]/);
+    assert.match(ruleElemStr.stdout, /Answers G S isStr true/);
+    assert.match(ruleElemStr.stdout, /Γ ⊢ a\[i\] : T \+\+ U/);
+    assert.match(ruleElemStr.stdout, /evidence: Verification\.ProgramCertificates\.Rule\.elemStr/);
+    assert.match(ruleElemStr.stdout, /proved by: Verification\.ProgramTyping\.HasTyUsing\.sound/);
+
+    const ruleElemStrColor = runCliProc(["--rule=elemStr", "--color"], 0, env);
+    assert.match(ruleElemStrColor.stdout, /\x1b\[/);
+    assert.match(ruleElemStrColor.stdout, /elemStr/);
+
+    const ruleElemStrJson = runCliProc(["--rule", "elemStr", "--json"], 0, env);
+    const parsedRule: unknown = JSON.parse(ruleElemStrJson.stdout);
+    assert.ok(parsedRule !== null && typeof parsedRule === "object" && "rules" in parsedRule);
+
+    const ruleStep = runCliProc(["--rule", "boundedRead"], 0, env);
+    assert.match(ruleStep.stdout, /rule boundedRead\s+\[step · Verification\.HeapExpressionRules\.StepEvidence\.boundedRead\]/);
+    assert.match(ruleStep.stdout, /proved by: Verification\.HeapExpressionRules\.Checker\.sound/);
+
+    const ruleArith = runCliProc(["--rule", "strRead"], 0, env);
+    assert.match(ruleArith.stdout, /rule Str-Read\s+\[arithmetic\/strings · Verification\.ArithmeticRules\.strRead\]/);
+    assert.match(ruleArith.stdout, /proved by: Verification\.ArithmeticRules\.strRead_sound/);
+
+    const rulesList = runCliProc(["--rules"], 0, env);
+    assert.match(rulesList.stdout, /── TScert rules \(\d+\) ──/);
+    assert.match(rulesList.stdout, /Expression typing \(HasTyWith\)/);
+    assert.match(rulesList.stdout, /elemStr/);
+    assert.match(rulesList.stdout, /boundedRead/);
+    assert.match(rulesList.stdout, /Str-Read/);
+
+    const rulesFilter = runCliProc(["--rules", "typing"], 0, env);
+    assert.match(rulesFilter.stdout, /Expression typing \(HasTyWith\) \(63\)/);
+    assert.doesNotMatch(rulesFilter.stdout, /Heap step evidence/);
+
+    const unknownRule = runCliProc(["--rule", "elemSt"], 1, env);
+    assert.match(unknownRule.stderr, /unknown rule 'elemSt'/);
+    assert.match(unknownRule.stderr, /Did you mean:.*elemStr/);
+
     process.stdout.write(
-      "cli-inspection: --lang, --help, --explain, --fn, -dlowering/-dcalculus/-dfacts/-dsubtypes/-deffects/-dwork/-dcontracts/-dall, --raw-slots, --json, refused-unit STOPPED trace, and edge fact projection all passed\n",
+      "cli-inspection: --lang, --rule, --rules, --help, --explain, --fn, -dlowering/-dcalculus/-dfacts/-dsubtypes/-deffects/-dwork/-dcontracts/-dall, --raw-slots, --json, refused-unit STOPPED trace, and edge fact projection all passed\n",
     );
   } finally {
     rmSync(workDir, { recursive: true, force: true });

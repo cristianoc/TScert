@@ -26,6 +26,13 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { CSS, rules as ruleBlocks } from "./record-render.mts";
 import { FACES } from "./style-tokens.mts";
+import {
+  loadRuleCatalog,
+  renderRuleMathBlock,
+  type CatalogField,
+  type CatalogInductiveRule,
+  type RuleCatalog,
+} from "../pipeline/inspect-cli.mts";
 
 const root: string = resolve(import.meta.dirname, "..");
 
@@ -798,6 +805,125 @@ function arithmeticRules(): RulesDocument {
   return rulesDocument;
 }
 
+let cachedCatalog: RuleCatalog | undefined;
+function ruleCatalog(): RuleCatalog {
+  cachedCatalog ??= loadRuleCatalog(join(root, "lean/.lake/build/bin/verifier"));
+  return cachedCatalog;
+}
+
+function formatFieldsInline(fields: readonly CatalogField[]): string {
+  if (fields.length === 0) return "none";
+  return fields.map((f) => `\`${f.name}: ${f.type}\``).join(", ");
+}
+
+function escapeTableCell(s: string): string {
+  return s.replace(/\|/g, "\\|");
+}
+
+function rulesOverviewMarkdown(cat: RuleCatalog): string {
+  const rows: readonly [string, number, string, string, string][] = [
+    ["[Expression typing](#expression-typing-rules)", cat.typing.length, "`Verification.ProgramTyping.HasTyWith`", "`HasTyUsing.sound`", "`--rules typing`"],
+    ["[Derivation certificates](#derivation-certificate-rules)", cat.evidence.length, "`Verification.ProgramCertificates.Rule`", "`checkTreeUsing_sound`", "`--rules evidence`"],
+    ["[Arrow subtyping](#arrow-subtyping-rules)", cat.arrow.length, "`Verification.PositiveRules.CallArrow` / `ArrowCert`", "`checkArrowWith_sound`", "`--rules arrow`"],
+    ["[Heap step evidence](#heap-step-evidence-rules)", cat.step.length, "`Verification.HeapExpressionRules.StepEvidence`", "`Checker.sound`", "`--rules step`"],
+    ["[Arithmetic, string, view & library steps](#step-rules-arithmetic-strings-views-library)", cat.arithmetic.length, "`Verification.ArithmeticRules.rules`", "`rules_sound` / audited native contracts", "`--rules arithmetic`"],
+  ];
+  const total = rows.reduce((n, r) => n + r[1], 0);
+  const out = [
+    "| Family | Count | Lean declaration | Soundness | CLI filter |",
+    "| --- | ---: | --- | --- | --- |",
+    ...rows.map(([fam, n, decl, sound, cli]) => `| ${fam} | ${n} | ${decl} | ${sound} | ${cli} |`),
+    `| **Total** | **${total}** | | | \`--rules\` / \`--rule <name>\` |`,
+  ];
+  return out.join("\n");
+}
+
+function inductiveMathRulesMarkdown(
+  rules: readonly CatalogInductiveRule[],
+  pairedCerts: readonly CatalogInductiveRule[],
+): string {
+  const certByName = new Map(pairedCerts.map((c) => [c.name, c]));
+  const sections: string[] = [];
+  for (const r of rules) {
+    const lines: string[] = [`### \`${r.name}\``, ""];
+    if (r.doc !== "") {
+      lines.push(r.doc, "");
+    }
+    lines.push("```math", renderRuleMathBlock(r), "```", "");
+    const cert = certByName.get(r.name);
+    const certNote =
+      cert !== undefined
+        ? ` Certificate: \`${cert.declaration}\` (fields: ${formatFieldsInline(cert.fields)}).`
+        : r.family === "typing"
+          ? r.name === "ifTag"
+            ? " Certificate: `ProgramCertificates.Rule.ifTrue` / `Rule.ifFalse`."
+            : r.name === "funScheme"
+              ? " Certificate: `ProgramCertificates.Rule.funGraph`."
+              : r.name === "allocDict"
+                ? " Certificate: `ProgramCertificates.Rule.alloc`."
+                : r.name === "bindScheme"
+                  ? " Certificate: `ProgramCertificates.Rule.bindMember`."
+                  : ""
+          : "";
+    lines.push(`Declared by \`${r.declaration}\`; proved by \`${r.soundness}\`.${certNote}`);
+    sections.push(lines.join("\n"));
+  }
+  return sections.join("\n\n");
+}
+
+function evidenceTableMarkdown(cat: RuleCatalog): string {
+  const typingNames = new Set(cat.typing.map((t) => t.name));
+  const lines = [
+    "| Certificate (`Rule`) | Fields | Typing rule / justification |",
+    "| --- | --- | --- |",
+  ];
+  for (const e of cat.evidence) {
+    const fields = e.fields.length === 0 ? "—" : escapeTableCell(e.fields.map((f) => `\`${f.name}: ${f.type}\``).join(", "));
+    const target = typingNames.has(e.name)
+      ? `[\`${e.name}\`](#${e.name.toLowerCase()})`
+      : e.name === "ifTrue" || e.name === "ifFalse"
+        ? "[`ifTag`](#iftag) (recorded answer)"
+        : e.name === "readSummary"
+          ? "derived (`readSummary_sound` via [`unionVar`](#unionvar) + [`readView`](#readview) + [`sub`](#sub))"
+          : `\`${e.soundness}\``;
+    lines.push(`| \`${e.name}\` | ${fields} | ${target} |`);
+  }
+  return lines.join("\n");
+}
+
+function stepEvidenceRulesMarkdown(cat: RuleCatalog): string {
+  const sections: string[] = [];
+  for (const r of cat.step) {
+    const lines: string[] = [`### \`${r.name}\``, ""];
+    if (r.doc !== "") {
+      lines.push(r.doc, "");
+    }
+    lines.push(`- **Declaration:** \`${r.declaration}\``);
+    lines.push(`- **Fields:** ${formatFieldsInline(r.fields)}`);
+    lines.push(`- **Soundness:** \`${r.soundness}\``);
+    sections.push(lines.join("\n"));
+  }
+  return sections.join("\n\n");
+}
+
+function allArithmeticRulesMarkdown(doc: RulesDocument): string {
+  const displays: readonly [Display, string][] = [
+    ["arithmetic", "Arithmetic"],
+    ["strings", "Strings"],
+    ["views", "Typed-array views"],
+    ["library", "Library functions"],
+  ];
+  return displays.map(([d, title]) => `### ${title}\n\n${markdownRules(doc, d)}`).join("\n\n");
+}
+
+function protocolRuleListMarkdown(cat: RuleCatalog): string {
+  const names = cat.evidence.map((e) => `\`${e.name}\``);
+  if (names.length === 0) throw new Error("rule catalog has no ProgramCertificates.Rule constructors");
+  const last = names[names.length - 1] ?? "";
+  const listed = names.length === 1 ? last : `${names.slice(0, -1).join(", ")} or ${last}`;
+  return `A derivation node names the\n[typing rule](RULES.md#expression-typing-rules) it applies:\n${listed}.`;
+}
+
 /** The generated sections, each with its destination, format and producer. */
 export const registry: readonly Section[] = [
   { id: "paper-arithmetic-rules", destination: "docs/drafts/tolerant-frames-note/note.tex", format: "latex",
@@ -816,6 +942,20 @@ export const registry: readonly Section[] = [
     produce: (): string => markdownRules(arithmeticRules(), "views") },
   { id: "library-rules", destination: "docs/SOURCE-CONTRACTS.md", format: "markdown",
     produce: (): string => markdownRules(arithmeticRules(), "library") },
+  { id: "protocol-rule-list", destination: "docs/REQUEST-PROTOCOL.md", format: "markdown",
+    produce: (): string => protocolRuleListMarkdown(ruleCatalog()) },
+  { id: "rules-overview", destination: "docs/RULES.md", format: "markdown",
+    produce: (): string => rulesOverviewMarkdown(ruleCatalog()) },
+  { id: "typing-rules", destination: "docs/RULES.md", format: "markdown",
+    produce: (): string => inductiveMathRulesMarkdown(ruleCatalog().typing, ruleCatalog().evidence) },
+  { id: "evidence-rules", destination: "docs/RULES.md", format: "markdown",
+    produce: (): string => evidenceTableMarkdown(ruleCatalog()) },
+  { id: "arrow-rules", destination: "docs/RULES.md", format: "markdown",
+    produce: (): string => inductiveMathRulesMarkdown(ruleCatalog().arrow, ruleCatalog().arrowCert) },
+  { id: "step-evidence-rules", destination: "docs/RULES.md", format: "markdown",
+    produce: (): string => stepEvidenceRulesMarkdown(ruleCatalog()) },
+  { id: "arithmetic-rules-all", destination: "docs/RULES.md", format: "markdown",
+    produce: (): string => allArithmeticRulesMarkdown(arithmeticRules()) },
 ];
 
 /** A marker line of a format: its kind and its section's identity. */

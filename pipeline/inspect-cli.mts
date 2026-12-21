@@ -32,6 +32,8 @@ export type ParsedCliInspect = {
   explain: boolean;
   json: boolean;
   lang: boolean;
+  rule: string | null;
+  rulesFilter: string | null;
   rawSlots: boolean;
   color: "auto" | "always" | "never";
   select: string[] | null;
@@ -56,13 +58,15 @@ const dumpNameMap: Readonly<Record<string, readonly DumpSection[]>> = {
   all: allDumpSections,
 };
 
-/** Parse progressive inspection flags (`--explain`, `--lang`, `--fn`, `-d*`,
- * `--dump=...`, `--raw-slots`, `--json`, `--color`, `--no-color`) while
- * leaving all existing CLI flags untouched. */
+/** Parse progressive inspection flags (`--explain`, `--lang`, `--rule`, `--rules`,
+ * `--fn`, `-d*`, `--dump=...`, `--raw-slots`, `--json`, `--color`, `--no-color`)
+ * while leaving all existing CLI flags untouched. */
 export function parseInspectArgs(rawArgs: readonly string[]): ParsedCliInspect {
   let explain = false;
   let json = false;
   let lang = false;
+  let rule: string | null = null;
+  let rulesFilter: string | null = null;
   let rawSlots = false;
   let color: "auto" | "always" | "never" = "auto";
   let select: string[] | null = null;
@@ -79,6 +83,29 @@ export function parseInspectArgs(rawArgs: readonly string[]): ParsedCliInspect {
       json = true;
     } else if (arg === "--lang" || arg === "--help-calculus") {
       lang = true;
+    } else if (arg === "--rule") {
+      const next = rawArgs[i + 1];
+      if (next === undefined || next.startsWith("-")) {
+        return { explain, json, lang, rule, rulesFilter, rawSlots, color, select, dumps, contractsFormat, rest, error: "--rule expects a rule name (e.g. --rule elemStr)" };
+      }
+      rule = next.trim();
+      i++;
+    } else if (arg.startsWith("--rule=")) {
+      const value = arg.slice("--rule=".length).trim();
+      if (value === "") {
+        return { explain, json, lang, rule, rulesFilter, rawSlots, color, select, dumps, contractsFormat, rest, error: "--rule= expects a rule name (e.g. --rule=elemStr)" };
+      }
+      rule = value;
+    } else if (arg === "--rules") {
+      const next = rawArgs[i + 1];
+      if (next !== undefined && !next.startsWith("-") && !next.endsWith(".ts") && !next.endsWith(".mts")) {
+        rulesFilter = next.trim();
+        i++;
+      } else {
+        rulesFilter = "";
+      }
+    } else if (arg.startsWith("--rules=")) {
+      rulesFilter = arg.slice("--rules=".length).trim();
     } else if (arg === "--raw-slots") {
       rawSlots = true;
     } else if (arg === "--color" || arg === "--color=always") {
@@ -90,7 +117,7 @@ export function parseInspectArgs(rawArgs: readonly string[]): ParsedCliInspect {
     } else if (arg === "--fn" || arg === "--select") {
       const next = rawArgs[i + 1];
       if (next === undefined || next.startsWith("-")) {
-        return { explain, json, lang, rawSlots, color, select, dumps, contractsFormat, rest, error: `${arg} expects a comma-separated list of function names` };
+        return { explain, json, lang, rule, rulesFilter, rawSlots, color, select, dumps, contractsFormat, rest, error: `${arg} expects a comma-separated list of function names` };
       }
       const names = next.split(",").map((s) => s.trim()).filter((s) => s !== "");
       select = select === null ? names : [...select, ...names];
@@ -112,19 +139,19 @@ export function parseInspectArgs(rawArgs: readonly string[]): ParsedCliInspect {
       const key = arg.slice(2);
       const mapped = dumpNameMap[key];
       if (mapped === undefined) {
-        return { explain, json, lang, rawSlots, color, select, dumps, contractsFormat, rest, error: `unknown dump flag '${arg}' (expected -dlowering, -dcalculus, -dfacts, -dsubtypes, -deffects, -dwork, -dcontracts, -dall)` };
+        return { explain, json, lang, rule, rulesFilter, rawSlots, color, select, dumps, contractsFormat, rest, error: `unknown dump flag '${arg}' (expected -dlowering, -dcalculus, -dfacts, -dsubtypes, -deffects, -dwork, -dcontracts, -dall)` };
       }
       for (const s of mapped) dumps.add(s);
       if (mapped.includes("contracts") && contractsFormat === null) contractsFormat = "text";
     } else if (arg.startsWith("--dump=")) {
       const items = arg.slice("--dump=".length).split(",").map((s) => s.trim()).filter((s) => s !== "");
       if (items.length === 0) {
-        return { explain, json, lang, rawSlots, color, select, dumps, contractsFormat, rest, error: "--dump= expects at least one section (lowering,calculus,facts,subtypes,effects,work,contracts,all)" };
+        return { explain, json, lang, rule, rulesFilter, rawSlots, color, select, dumps, contractsFormat, rest, error: "--dump= expects at least one section (lowering,calculus,facts,subtypes,effects,work,contracts,all)" };
       }
       for (const item of items) {
         const mapped = dumpNameMap[item];
         if (mapped === undefined) {
-          return { explain, json, lang, rawSlots, color, select, dumps, contractsFormat, rest, error: `unknown --dump section '${item}' (expected lowering, calculus, facts, subtypes, effects, work, contracts, all)` };
+          return { explain, json, lang, rule, rulesFilter, rawSlots, color, select, dumps, contractsFormat, rest, error: `unknown --dump section '${item}' (expected lowering, calculus, facts, subtypes, effects, work, contracts, all)` };
         }
         for (const s of mapped) dumps.add(s);
         if (mapped.includes("contracts") && contractsFormat === null) contractsFormat = "text";
@@ -134,7 +161,7 @@ export function parseInspectArgs(rawArgs: readonly string[]): ParsedCliInspect {
     }
   }
 
-  return { explain, json, lang, rawSlots, color, select, dumps, contractsFormat, rest, error: null };
+  return { explain, json, lang, rule, rulesFilter, rawSlots, color, select, dumps, contractsFormat, rest, error: null };
 }
 
 /** Whether ANSI color escapes should be emitted for human-readable output. */
@@ -2588,4 +2615,718 @@ export function colorizeInspection(text: string, enabled: boolean): string {
       return colorizeInspectionLine(line, section, isLang);
     })
     .join("\n");
+}
+
+// ── Programmatic rule catalog (`--rule`, `--rules`, `docs/RULES.md`) ────────
+
+export type CatalogField = {
+  name: string;
+  type: string;
+};
+
+export type CatalogInductiveRule = {
+  family: string;
+  inductive: string;
+  name: string;
+  declaration: string;
+  soundness: string;
+  doc: string;
+  params: CatalogField[];
+  fields: CatalogField[];
+  premises: string[];
+  conclusion: string;
+};
+
+export type CatalogArithRule = {
+  family: "arithmetic";
+  name: string;
+  declaration: string;
+  display: string;
+  operation: string;
+  evidence: { kind: "proved"; proof: string } | { kind: "assumed"; contracts: string[] };
+  lemmas: string[];
+  variables: { var: string; role: string; sort: string }[];
+  constant: string | null;
+  premises: string[];
+  conclusion: string[];
+  atoms: string[];
+  effect: string[];
+  allocates: boolean;
+};
+
+export type RuleCatalog = {
+  typing: CatalogInductiveRule[];
+  evidence: CatalogInductiveRule[];
+  arrow: CatalogInductiveRule[];
+  arrowCert: CatalogInductiveRule[];
+  step: CatalogInductiveRule[];
+  arithmetic: CatalogArithRule[];
+};
+
+function decodeCatalogFields(raw: readonly unknown[]): CatalogField[] {
+  const out: CatalogField[] = [];
+  for (const item of raw) {
+    if (!isObj(item)) continue;
+    out.push({ name: strField(item, "name"), type: strField(item, "type") });
+  }
+  return out;
+}
+
+function decodeInductiveRules(raw: readonly unknown[]): CatalogInductiveRule[] {
+  const out: CatalogInductiveRule[] = [];
+  for (const item of raw) {
+    if (!isObj(item)) continue;
+    out.push({
+      family: strField(item, "family"),
+      inductive: strField(item, "inductive"),
+      name: strField(item, "name"),
+      declaration: strField(item, "declaration"),
+      soundness: strField(item, "soundness"),
+      doc: strField(item, "doc"),
+      params: decodeCatalogFields(arrField(item, "params")),
+      fields: decodeCatalogFields(arrField(item, "fields")),
+      premises: strArrField(item, "premises"),
+      conclusion: strField(item, "conclusion"),
+    });
+  }
+  return out;
+}
+
+function decodeArithRules(raw: readonly unknown[]): CatalogArithRule[] {
+  const out: CatalogArithRule[] = [];
+  for (const item of raw) {
+    if (!isObj(item)) continue;
+    const evRaw = item["evidence"];
+    const evidence: CatalogArithRule["evidence"] =
+      isObj(evRaw) && strField(evRaw, "kind") === "proved"
+        ? { kind: "proved", proof: strField(evRaw, "proof") }
+        : { kind: "assumed", contracts: isObj(evRaw) ? strArrField(evRaw, "contracts") : [] };
+    const variables: { var: string; role: string; sort: string }[] = [];
+    for (const v of arrField(item, "variables")) {
+      if (!isObj(v)) continue;
+      variables.push({ var: strField(v, "var"), role: strField(v, "role"), sort: strField(v, "sort") });
+    }
+    out.push({
+      family: "arithmetic",
+      name: strField(item, "name"),
+      declaration: strField(item, "declaration"),
+      display: strField(item, "display"),
+      operation: strField(item, "operation"),
+      evidence,
+      lemmas: strArrField(item, "lemmas"),
+      variables,
+      constant: optStrField(item, "constant"),
+      premises: strArrField(item, "premises"),
+      conclusion: strArrField(item, "conclusion"),
+      atoms: strArrField(item, "atoms"),
+      effect: strArrField(item, "effect"),
+      allocates: boolField(item, "allocates"),
+    });
+  }
+  return out;
+}
+
+/** Invoke `verifier --export rules catalog` and decode the complete rule catalog. */
+export function loadRuleCatalog(verifierPath: string): RuleCatalog {
+  const res = spawnSync(verifierPath, ["--export", "rules", "catalog"], {
+    encoding: "utf8",
+    maxBuffer: 16 * 1024 * 1024,
+  });
+  if (res.status !== 0) {
+    throw new Error(`verifier --export rules catalog failed (exit ${res.status ?? -1}): ${(res.stderr || "").trim()}`);
+  }
+  const parsed: unknown = JSON.parse(res.stdout);
+  if (!isObj(parsed)) throw new Error("verifier --export rules catalog did not return a JSON object");
+  return {
+    typing: decodeInductiveRules(arrField(parsed, "typing")),
+    evidence: decodeInductiveRules(arrField(parsed, "evidence")),
+    arrow: decodeInductiveRules(arrField(parsed, "arrow")),
+    arrowCert: decodeInductiveRules(arrField(parsed, "arrowCert")),
+    step: decodeInductiveRules(arrField(parsed, "step")),
+    arithmetic: decodeArithRules(arrField(parsed, "arithmetic")),
+  };
+}
+
+/** Read one balanced Lean term argument starting at `pos`, returning `[arg, nextPos]`. */
+function readLeanArg(text: string, start: number): [string, number] | null {
+  let i = start;
+  while (i < text.length && text[i] === " ") i++;
+  if (i >= text.length) return null;
+  const ch = text[i];
+  if (ch === "(" || ch === "[" || ch === "{" || ch === "⟨") {
+    const close = ch === "(" ? ")" : ch === "[" ? "]" : ch === "{" ? "}" : "⟩";
+    let depth = 0;
+    const begin = i;
+    while (i < text.length) {
+      const c = text[i];
+      if (c === ch) depth++;
+      else if (c === close) {
+        depth--;
+        if (depth === 0) return [text.slice(begin, i + 1), i + 1];
+      }
+      i++;
+    }
+    return [text.slice(begin), text.length];
+  }
+  const begin = i;
+  while (i < text.length && text[i] !== " " && text[i] !== ")" && text[i] !== "]" && text[i] !== "}" && text[i] !== "," && text[i] !== ";") {
+    if (text[i] === "(" || text[i] === "[" || text[i] === "{") {
+      const inner = readLeanArg(text, i);
+      if (inner !== null) {
+        i = inner[1];
+        continue;
+      }
+    }
+    i++;
+  }
+  return i > begin ? [text.slice(begin, i), i] : null;
+}
+
+function stripOuterParens(s: string): string {
+  const t = s.trim();
+  if (!t.startsWith("(") || !t.endsWith(")")) return t;
+  let depth = 0;
+  for (let i = 0; i < t.length; i++) {
+    if (t[i] === "(") depth++;
+    else if (t[i] === ")") {
+      depth--;
+      if (depth === 0 && i < t.length - 1) return t;
+    }
+  }
+  return t.slice(1, -1).trim();
+}
+
+/** Replace every occurrence of a fixed-arity Lean head `head arg1 ... argN` with
+ * `render(args)`, respecting nested parentheses/brackets/braces. */
+function rewriteLeanApp(text: string, head: string, arity: number, render: (args: readonly string[]) => string): string {
+  let out = "";
+  let pos = 0;
+  while (pos < text.length) {
+    const idx = text.indexOf(head, pos);
+    if (idx === -1) {
+      out += text.slice(pos);
+      break;
+    }
+    const prev = idx > 0 ? text[idx - 1] : " ";
+    const afterHead = idx + head.length;
+    const next = afterHead < text.length ? text[afterHead] : " ";
+    const boundaryBefore = prev === undefined || !/[A-Za-z0-9_.]/.test(prev);
+    const boundaryAfter = next === " ";
+    if (!boundaryBefore || !boundaryAfter) {
+      out += text.slice(pos, afterHead);
+      pos = afterHead;
+      continue;
+    }
+    const args: string[] = [];
+    let cur = afterHead;
+    let ok = true;
+    for (let k = 0; k < arity; k++) {
+      const r = readLeanArg(text, cur);
+      if (r === null) {
+        ok = false;
+        break;
+      }
+      args.push(r[0]);
+      cur = r[1];
+    }
+    if (!ok) {
+      out += text.slice(pos, afterHead);
+      pos = afterHead;
+      continue;
+    }
+    out += text.slice(pos, idx) + render(args);
+    pos = cur;
+  }
+  return out;
+}
+
+/** Render a raw Lean `Prop` premise or conclusion in readable calculus notation
+ * while preserving every premise, variable, and side condition verbatim. */
+export function formatLeanPropReadable(raw: string): string {
+  let s = raw
+    .replace(/\b(?:ProgramTyping|PositiveNormalization|PositiveRules|PositiveCertificates|CallEffects|CallArguments|ObjectMerge|ComputedKey|MethodMembers|StorageRole|PayloadRole|Clause|Tag|IndexKeys|Tm)\./g, "");
+  // Simplify `HasTyWith G images subtyping Γ t A` -> `Γ ⊢ t : A`
+  s = rewriteLeanApp(s, "HasTyWith G images subtyping", 3, (args) => {
+    const ctx = stripOuterParens(args[0] ?? "Γ");
+    const tm = formatTermReadable(stripOuterParens(args[1] ?? "t"));
+    const ty = stripOuterParens(args[2] ?? "A");
+    return `${ctx} ⊢ ${tm} : ${ty}`;
+  });
+  // Simplify `CallArrow compat elem R L S q` -> `L; S ⊢_R q`
+  s = rewriteLeanApp(s, "CallArrow compat elem R L S", 1, (args) => `L; S ⊢_R ${stripOuterParens(args[0] ?? "q")}`);
+  // Simplify `Represents G T c` -> `T ≡_G c`
+  s = rewriteLeanApp(s, "Represents G", 2, (args) => `${stripOuterParens(args[0] ?? "T")} ≡_G ${stripOuterParens(args[1] ?? "c")}`);
+  return s;
+}
+
+function formatTermReadable(tm: string): string {
+  let t = tm.trim();
+  // Common dot-notation terms from Lean's pretty-printer: `a.elemAt i`, `a.indexAt k`, `a.letE b`, `c.ite t e`, `a.throw`
+  const elemM = /^([A-Za-z0-9_]+|\([^)]+\))\.elemAt\s+(.+)$/.exec(t);
+  if (elemM && elemM[1] !== undefined && elemM[2] !== undefined) return `${elemM[1]}[${elemM[2]}]`;
+  const idxM = /^([A-Za-z0-9_]+|\([^)]+\))\.indexAt\s+(.+)$/.exec(t);
+  if (idxM && idxM[1] !== undefined && idxM[2] !== undefined) return `${idxM[1]}[${idxM[2]}]`;
+  const letM = /^([A-Za-z0-9_]+|\([^)]+\))\.letE\s+(.+)$/.exec(t);
+  if (letM && letM[1] !== undefined && letM[2] !== undefined) return `let ${letM[1]} in ${letM[2]}`;
+  const iteM = /^([A-Za-z0-9_]+|\([^)]+\))\.ite\s+(\S+)\s+(.+)$/.exec(t);
+  if (iteM && iteM[1] !== undefined && iteM[2] !== undefined && iteM[3] !== undefined) {
+    return `if ${iteM[1]} then ${iteM[2]} else ${iteM[3]}`;
+  }
+  const thrM = /^([A-Za-z0-9_]+)\.throw$/.exec(t);
+  if (thrM && thrM[1] !== undefined) return `throw ${thrM[1]}`;
+  if (t.startsWith("readAt ")) {
+    const r1 = readLeanArg(t, "readAt ".length);
+    const r2 = r1 ? readLeanArg(t, r1[1]) : null;
+    if (r1 && r2 && r2[1] === t.length) return `${stripOuterParens(r2[0])}.${stripOuterParens(r1[0])}`;
+  }
+  if (t.startsWith("writeAt ")) {
+    const r1 = readLeanArg(t, "writeAt ".length);
+    const r2 = r1 ? readLeanArg(t, r1[1]) : null;
+    const r3 = r2 ? readLeanArg(t, r2[1]) : null;
+    if (r1 && r2 && r3 && r3[1] === t.length) {
+      return `${stripOuterParens(r2[0])}.${stripOuterParens(r1[0])} := ${stripOuterParens(r3[0])}`;
+    }
+  }
+  if (t.startsWith("lenOf ")) {
+    const r1 = readLeanArg(t, "lenOf ".length);
+    if (r1 && r1[1] === t.length) return `len(${stripOuterParens(r1[0])})`;
+  }
+  return t;
+}
+
+const KATEX_SYMBOLS: Readonly<Record<string, string>> = {
+  "Γ": "\\Gamma",
+  "Δ": "\\Delta",
+  "ι": "\\iota",
+  "η": "\\eta",
+  "⊢": "\\vdash",
+  "≡": "\\equiv",
+  "∀": "\\forall",
+  "∃": "\\exists",
+  "∈": "\\in",
+  "∉": "\\notin",
+  "→": "\\to",
+  "⇒": "\\Rightarrow",
+  "∨": "\\lor",
+  "∧": "\\land",
+  "≠": "\\ne",
+  "≤": "\\le",
+  "≥": "\\ge",
+  "×": "\\times",
+  "⟨": "\\langle",
+  "⟩": "\\rangle",
+  "·": "\\cdot",
+  "∅": "\\varnothing",
+  "≐": "\\doteq",
+  "…": "\\ldots",
+  "¬": "\\neg",
+};
+
+function escapeKatexText(word: string): string {
+  return word.replace(/([_{}%#&$])/g, "\\$1");
+}
+
+/** Convert a readable calculus proposition into strict KaTeX-valid LaTeX. */
+export function leanPropToKatex(readable: string): string {
+  const tokens: { text: string; kind: "atom" | "op" | "space" }[] = [];
+  let i = 0;
+  while (i < readable.length) {
+    if (readable.startsWith("≡_G", i)) {
+      tokens.push({ text: "\\equiv_G", kind: "op" });
+      i += 3;
+      continue;
+    }
+    if (readable.startsWith("⊢_R", i)) {
+      tokens.push({ text: "\\vdash_R", kind: "op" });
+      i += 3;
+      continue;
+    }
+    if (readable.startsWith("++", i)) {
+      tokens.push({ text: "\\mathbin{+\\!+}", kind: "op" });
+      i += 2;
+      continue;
+    }
+    if (readable.startsWith(":=", i)) {
+      tokens.push({ text: "\\mathrel{:=}", kind: "op" });
+      i += 2;
+      continue;
+    }
+    if (readable.startsWith("::", i)) {
+      tokens.push({ text: "\\mathbin{::}", kind: "op" });
+      i += 2;
+      continue;
+    }
+    if (readable.startsWith("=>", i)) {
+      tokens.push({ text: "\\Rightarrow", kind: "op" });
+      i += 2;
+      continue;
+    }
+    const ch = readable[i] ?? "";
+    const sym = KATEX_SYMBOLS[ch];
+    if (sym !== undefined) {
+      const isAtom = ch === "Γ" || ch === "Δ" || ch === "ι" || ch === "η" || ch === "∅" || ch === "⟨" || ch === "⟩";
+      tokens.push({ text: sym, kind: isAtom ? "atom" : "op" });
+      i++;
+      continue;
+    }
+    if (ch === "{") {
+      tokens.push({ text: "\\{", kind: "atom" });
+      i++;
+      continue;
+    }
+    if (ch === "}") {
+      tokens.push({ text: "\\}", kind: "atom" });
+      i++;
+      continue;
+    }
+    if (ch === "_" || ch === "%" || ch === "#" || ch === "&" || ch === "$") {
+      tokens.push({ text: "\\" + ch, kind: "atom" });
+      i++;
+      continue;
+    }
+    if (/[A-Za-z]/.test(ch)) {
+      let end = i + 1;
+      while (end < readable.length && /[A-Za-z0-9_']/.test(readable[end] ?? "")) end++;
+      const word = readable.slice(i, end);
+      const tex = word.length === 1 || (word.length === 2 && word.endsWith("'")) ? word : `\\mathsf{${escapeKatexText(word)}}`;
+      tokens.push({ text: tex, kind: "atom" });
+      i = end;
+      continue;
+    }
+    if (/[0-9]/.test(ch)) {
+      let end = i + 1;
+      while (end < readable.length && /[0-9]/.test(readable[end] ?? "")) end++;
+      tokens.push({ text: readable.slice(i, end), kind: "atom" });
+      i = end;
+      continue;
+    }
+    if (/\s/.test(ch)) {
+      while (i < readable.length && /\s/.test(readable[i] ?? "")) i++;
+      tokens.push({ text: " ", kind: "space" });
+      continue;
+    }
+    const isAtomPunct = ch === "(" || ch === ")" || ch === "[" || ch === "]" || ch === "." || ch === "?" || ch === "!";
+    tokens.push({ text: ch, kind: isAtomPunct ? "atom" : "op" });
+    i++;
+  }
+  const out: string[] = [];
+  for (let k = 0; k < tokens.length; k++) {
+    const tok = tokens[k];
+    if (tok === undefined) continue;
+    if (tok.kind === "space") {
+      const prev = k > 0 ? tokens[k - 1] : undefined;
+      const next = k + 1 < tokens.length ? tokens[k + 1] : undefined;
+      if (prev !== undefined && next !== undefined && prev.kind === "atom" && next.kind === "atom") {
+        out.push("\\, ");
+      } else {
+        out.push(" ");
+      }
+    } else {
+      const prev = k > 0 ? tokens[k - 1] : undefined;
+      if (prev !== undefined && prev.kind === "op" && prev.text.startsWith("\\") && /^[A-Za-z]/.test(tok.text)) {
+        out.push(" ");
+      }
+      out.push(tok.text);
+    }
+  }
+  return out.join("").replace(/\s+/g, " ").trim();
+}
+
+/** Render an inductive inference rule (`HasTyWith` or `CallArrow`) as a KaTeX
+ * `\frac{...}{...}` math expression (wrapping long premise lists cleanly). */
+export function renderRuleMathBlock(rule: CatalogInductiveRule): string {
+  const readablePrems = rule.premises.map(formatLeanPropReadable);
+  const katexPrems = readablePrems.map(leanPropToKatex);
+  const concl = leanPropToKatex(formatLeanPropReadable(rule.conclusion));
+  const rows: string[] = [];
+  let rowItems: string[] = [];
+  let rowLen = 0;
+  for (let i = 0; i < katexPrems.length; i++) {
+    const kp = katexPrems[i] ?? "";
+    const rLen = (readablePrems[i] ?? "").length;
+    if (rowItems.length > 0 && rowLen + rLen > 88) {
+      rows.push(rowItems.join(" \\quad "));
+      rowItems = [kp];
+      rowLen = rLen;
+    } else {
+      rowItems.push(kp);
+      rowLen += rLen + 4;
+    }
+  }
+  if (rowItems.length > 0) rows.push(rowItems.join(" \\quad "));
+  const num =
+    rows.length === 0
+      ? ""
+      : rows.length === 1
+        ? rows[0] ?? ""
+        : `\\begin{gathered} ${rows.join(" \\\\ ")} \\end{gathered}`;
+  return `\\frac{${num}}{${concl}}\\ (\\textsf{${escapeKatexText(rule.name)}})`;
+}
+
+function normalizeRuleKey(name: string): string {
+  return name.toLowerCase().replace(/[-_\s]/g, "");
+}
+
+function wrapPremisesText(prems: readonly string[], width: number): string[] {
+  const rows: string[] = [];
+  let cur = "";
+  for (const p of prems) {
+    if (cur.length > 0 && cur.length + 4 + p.length > width) {
+      rows.push(cur);
+      cur = p;
+    } else {
+      cur = cur.length === 0 ? p : `${cur}    ${p}`;
+    }
+  }
+  if (cur.length > 0) rows.push(cur);
+  return rows;
+}
+
+function formatInductiveRuleTerminal(
+  rule: CatalogInductiveRule,
+  pairedEvidence: CatalogInductiveRule | undefined,
+  useColor: boolean,
+): string {
+  const paint = (fn: (s: string) => string, s: string): string => (useColor ? fn(s) : s);
+  const lines: string[] = [];
+  lines.push(
+    `${paint(bold, "rule")} ${paint(boldCyan, rule.name)}  ${paint(dim, `[${rule.family} · ${rule.declaration}]`)}`,
+  );
+  if (rule.doc !== "") {
+    for (const para of rule.doc.split("\n\n")) {
+      lines.push(`  ${para}`);
+    }
+  }
+  if (rule.conclusion !== "") {
+    lines.push("");
+    const readablePrems = rule.premises.map(formatLeanPropReadable);
+    const readableConcl = formatLeanPropReadable(rule.conclusion);
+    const premRows = wrapPremisesText(readablePrems, 86);
+    const maxW = Math.max(24, readableConcl.length, ...premRows.map((r) => r.length));
+    for (const row of premRows) {
+      lines.push(`  ${paint(magenta, row)}`);
+    }
+    lines.push(`  ${paint(dim, "─".repeat(Math.min(maxW, 96)))} ${paint(yellow, `(${rule.name})`)}`);
+    lines.push(`  ${paint(boldGreen, readableConcl)}`);
+  }
+  if (rule.fields.length > 0) {
+    lines.push("");
+    const fs = rule.fields.map((f) => `(${f.name} : ${f.type})`).join(" ");
+    lines.push(`  ${paint(dim, "fields:")} ${paint(cyan, fs)}`);
+  }
+  if (pairedEvidence !== undefined) {
+    const fs =
+      pairedEvidence.fields.length === 0
+        ? "(no extra fields)"
+        : pairedEvidence.fields.map((f) => `(${f.name} : ${f.type})`).join(" ");
+    lines.push("");
+    lines.push(`  ${paint(dim, "evidence:")} ${paint(cyan, `${pairedEvidence.declaration}`)} ${paint(dim, fs)}`);
+  }
+  lines.push(`  ${paint(dim, "proved by:")} ${paint(green, rule.soundness)}`);
+  return lines.join("\n") + "\n";
+}
+
+function formatArithRuleTerminal(rule: CatalogArithRule, useColor: boolean): string {
+  const paint = (fn: (s: string) => string, s: string): string => (useColor ? fn(s) : s);
+  const lines: string[] = [];
+  lines.push(
+    `${paint(bold, "rule")} ${paint(boldCyan, rule.name)}  ${paint(dim, `[arithmetic/${rule.display} · ${rule.declaration}]`)}`,
+  );
+  lines.push(`  ${paint(dim, "operation:")} ${paint(yellow, rule.operation)}`);
+  if (rule.variables.length > 0) {
+    const vars = rule.variables.map((v) => `${v.var} : ${v.sort} (${v.role})`).join(", ");
+    lines.push(`  ${paint(dim, "variables:")} ${vars}`);
+  }
+  if (rule.constant !== null) {
+    lines.push(`  ${paint(dim, "constant:")} ${rule.constant}`);
+  }
+  lines.push("");
+  const premRows = rule.premises.length === 0 ? ["(no linear premises)"] : wrapPremisesText(rule.premises, 86);
+  const conclParts = [...rule.conclusion, ...rule.atoms.map((a) => a.replace(/`/g, ""))];
+  const conclLine = conclParts.length === 0 ? "(none)" : conclParts.join(",  ");
+  const maxW = Math.max(24, conclLine.length, ...premRows.map((r) => r.length));
+  for (const row of premRows) {
+    lines.push(`  ${paint(magenta, row)}`);
+  }
+  lines.push(`  ${paint(dim, "─".repeat(Math.min(maxW, 96)))} ${paint(yellow, `(${rule.name})`)}`);
+  lines.push(`  ${paint(boldGreen, conclLine)}`);
+  if (rule.effect.length > 0) {
+    lines.push(`  ${paint(dim, "effect:")} ${rule.effect.join(", ")}`);
+  }
+  if (rule.allocates) {
+    lines.push(`  ${paint(dim, "allocates:")} fresh result`);
+  }
+  const evText =
+    rule.evidence.kind === "proved"
+      ? `${paint(dim, "proved by:")} ${paint(green, rule.evidence.proof)}`
+      : `${paint(dim, "assumed of:")} ${paint(yellow, rule.evidence.contracts.join(", "))}`;
+  lines.push(`  ${evText}`);
+  if (rule.lemmas.length > 0) {
+    lines.push(`  ${paint(dim, "model lemmas:")} ${rule.lemmas.join(", ")}`);
+  }
+  return lines.join("\n") + "\n";
+}
+
+function firstSentence(doc: string): string {
+  const clean = doc.replace(/\s+/g, " ").trim();
+  if (clean === "") return "";
+  const dot = clean.indexOf(". ");
+  const cut = dot !== -1 && dot < 110 ? clean.slice(0, dot + 1) : clean.slice(0, 110);
+  return cut.length < clean.length && !cut.endsWith(".") ? cut + "…" : cut;
+}
+
+/** Run `--rule <name>` or `--rules [filter]` against the verifier's exported catalog. */
+export function runRuleQuery(
+  verifierPath: string,
+  ruleName: string | null,
+  rulesFilter: string | null,
+  asJson: boolean,
+  useColor: boolean,
+): { ok: boolean; text: string } {
+  const catalog = loadRuleCatalog(verifierPath);
+  const paint = (fn: (s: string) => string, s: string): string => (useColor ? fn(s) : s);
+
+  if (ruleName !== null) {
+    const target = normalizeRuleKey(ruleName);
+    const evByName = new Map(catalog.evidence.map((e) => [e.name, e]));
+    const certByName = new Map(catalog.arrowCert.map((e) => [e.name, e]));
+    const matchesInductive: { rule: CatalogInductiveRule; paired: CatalogInductiveRule | undefined }[] = [];
+    const seenPrimary = new Set<string>();
+    for (const r of catalog.typing) {
+      if (normalizeRuleKey(r.name) === target || normalizeRuleKey(r.declaration) === target) {
+        matchesInductive.push({ rule: r, paired: evByName.get(r.name) });
+        seenPrimary.add(`typing:${r.name}`);
+      }
+    }
+    for (const r of catalog.arrow) {
+      if (normalizeRuleKey(r.name) === target || normalizeRuleKey(r.declaration) === target) {
+        matchesInductive.push({ rule: r, paired: certByName.get(r.name) });
+        seenPrimary.add(`arrow:${r.name}`);
+      }
+    }
+    for (const r of catalog.step) {
+      if (normalizeRuleKey(r.name) === target || normalizeRuleKey(r.declaration) === target) {
+        matchesInductive.push({ rule: r, paired: undefined });
+      }
+    }
+    for (const r of catalog.evidence) {
+      if (!seenPrimary.has(`typing:${r.name}`) && (normalizeRuleKey(r.name) === target || normalizeRuleKey(r.declaration) === target)) {
+        matchesInductive.push({ rule: r, paired: undefined });
+      }
+    }
+    const matchesArith = catalog.arithmetic.filter(
+      (r) =>
+        normalizeRuleKey(r.name) === target ||
+        normalizeRuleKey(r.declaration) === target ||
+        normalizeRuleKey(r.declaration.split(".").at(-1) ?? "") === target,
+    );
+
+    if (matchesInductive.length === 0 && matchesArith.length === 0) {
+      const allNames = [
+        ...catalog.typing.map((r) => r.name),
+        ...catalog.evidence.map((r) => r.name),
+        ...catalog.arrow.map((r) => r.name),
+        ...catalog.step.map((r) => r.name),
+        ...catalog.arithmetic.map((r) => r.name),
+      ];
+      const unique = [...new Set(allNames)];
+      const near = unique.filter((n) => normalizeRuleKey(n).includes(target) || target.includes(normalizeRuleKey(n))).slice(0, 12);
+      const hint = near.length > 0 ? `\nDid you mean: ${near.join(", ")}?` : "\nRun `--rules` to list all rules.";
+      return { ok: false, text: `error: unknown rule '${ruleName}'${hint}\n` };
+    }
+
+    if (asJson) {
+      return {
+        ok: true,
+        text:
+          JSON.stringify(
+            {
+              query: ruleName,
+              rules: [
+                ...matchesInductive.map(({ rule, paired }) => ({ ...rule, ...(paired !== undefined ? { evidence: paired } : {}) })),
+                ...matchesArith,
+              ],
+            },
+            null,
+            2,
+          ) + "\n",
+      };
+    }
+
+    const blocks = [
+      ...matchesInductive.map(({ rule, paired }) => formatInductiveRuleTerminal(rule, paired, useColor)),
+      ...matchesArith.map((r) => formatArithRuleTerminal(r, useColor)),
+    ];
+    return { ok: true, text: blocks.join("\n") };
+  }
+
+  // `--rules [filter]` listing
+  const filter = (rulesFilter ?? "").trim().toLowerCase();
+  const isFamilyFilter = ["typing", "evidence", "arrow", "step", "arithmetic"].includes(filter);
+  const keepFamily = (fam: string): boolean => !isFamilyFilter || fam === filter;
+  const keepName = (name: string, doc: string): boolean =>
+    filter === "" || isFamilyFilter || name.toLowerCase().includes(filter) || doc.toLowerCase().includes(filter);
+
+  const filtered = {
+    typing: keepFamily("typing") ? catalog.typing.filter((r) => keepName(r.name, r.doc)) : [],
+    evidence: keepFamily("evidence") ? catalog.evidence.filter((r) => keepName(r.name, r.doc)) : [],
+    arrow: keepFamily("arrow") ? catalog.arrow.filter((r) => keepName(r.name, r.doc)) : [],
+    step: keepFamily("step") ? catalog.step.filter((r) => keepName(r.name, r.doc)) : [],
+    arithmetic: keepFamily("arithmetic") ? catalog.arithmetic.filter((r) => keepName(r.name, r.operation)) : [],
+  };
+
+  if (asJson) {
+    return { ok: true, text: JSON.stringify(filtered, null, 2) + "\n" };
+  }
+
+  const shownEvidence = filtered.evidence.filter(
+    (e) => !filtered.typing.some((t) => t.name === e.name) || filter === "evidence",
+  );
+  const lines: string[] = [];
+  const total =
+    filtered.typing.length +
+    shownEvidence.length +
+    filtered.arrow.length +
+    filtered.step.length +
+    filtered.arithmetic.length;
+  const headerSuffix = filter === "" ? "" : ` matching '${filter}'`;
+  lines.push(
+    `${paint(boldYellow, `── TScert rules (${total}${headerSuffix}) ──`)}  ${paint(dim, "(run `--rule <name>` for full premises and proof)")}`,
+  );
+  const addSection = (title: string, items: readonly { name: string; summary: string }[]): void => {
+    if (items.length === 0) return;
+    lines.push("");
+    lines.push(`${paint(bold, title)} ${paint(dim, `(${items.length})`)}`);
+    for (const item of items) {
+      const sum = item.summary === "" ? "" : `  ${paint(dim, item.summary)}`;
+      lines.push(`  ${paint(cyan, item.name.padEnd(18))}${sum}`);
+    }
+  };
+  addSection(
+    "Expression typing (HasTyWith)",
+    filtered.typing.map((r) => ({ name: r.name, summary: firstSentence(r.doc) || formatLeanPropReadable(r.conclusion) })),
+  );
+  addSection(
+    "Derivation certificates (Rule)",
+    shownEvidence.map((r) => ({
+      name: r.name,
+      summary: firstSentence(r.doc) || (r.fields.length === 0 ? "(unit tag)" : r.fields.map((f) => `${f.name}: ${f.type}`).join(", ")),
+    })),
+  );
+  addSection(
+    "Arrow subtyping (CallArrow / ArrowCert)",
+    filtered.arrow.map((r) => ({ name: r.name, summary: firstSentence(r.doc) || formatLeanPropReadable(r.conclusion) })),
+  );
+  addSection(
+    "Heap step evidence (StepEvidence)",
+    filtered.step.map((r) => ({
+      name: r.name,
+      summary: firstSentence(r.doc) || r.fields.map((f) => `${f.name}: ${f.type}`).join(", "),
+    })),
+  );
+  addSection(
+    "Arithmetic, string, view & library step rules (ArithmeticRules)",
+    filtered.arithmetic.map((r) => ({ name: r.name, summary: `${r.display} · ${r.operation}` })),
+  );
+  return { ok: true, text: lines.join("\n") + "\n" };
 }
