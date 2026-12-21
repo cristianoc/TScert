@@ -701,17 +701,41 @@ instance : Monad (SearchM G) where
   pure a := lift (pure a)
   bind := bind
 
-/-- As `CheckResult.orElse`, the answers of the failed attempt kept. -/
-@[nospecialize] def orElse (x : SearchM G α) (next : Unit → SearchM G α) : SearchM G α := fun s =>
-  SinglePass.withInspectChoice (fun (p : CheckResult ι α × Answered G) => p.1.value.isSome)
-    (fun _ => x s)
-    (fun _ (r, s) =>
+private unsafe def orElseImpl (x : SearchM G α) (next : Unit → SearchM G α) : SearchM G α := fun s =>
+  unsafeBaseIO do
+    match ← SinglePass.inspectActiveNode.get with
+    | none =>
+      let (r, s) := x s
       match r.value with
-      | some a => (⟨some a, none⟩, s)
+      | some a => pure (⟨some a, none⟩, s)
       | none =>
         let (t, s) := next () s
-        (if t.value.isSome then { t with exhaustion := none }
-         else { t with exhaustion := r.exhaustion <|> t.exhaustion }, s))
+        pure (if t.value.isSome then { t with exhaustion := none }
+              else { t with exhaustion := r.exhaustion <|> t.exhaustion }, s)
+    | some l =>
+      let mark ← SinglePass.inspectSubtypesMark l
+      let (r, s) := x s
+      match r.value with
+      | some a => pure (⟨some a, none⟩, s)
+      | none =>
+        let failed1 ← SinglePass.inspectSubtypesTakeFrom l mark
+        let (t, s) := next () s
+        if t.value.isSome then
+          pure ({ t with exhaustion := none }, s)
+        else
+          SinglePass.inspectSubtypesRestore l mark failed1
+          pure ({ t with exhaustion := r.exhaustion <|> t.exhaustion }, s)
+
+/-- As `CheckResult.orElse`, the answers of the failed attempt kept. -/
+@[nospecialize, implemented_by orElseImpl]
+def orElse (x : SearchM G α) (next : Unit → SearchM G α) : SearchM G α := fun s =>
+  let (r, s) := x s
+  match r.value with
+  | some a => (⟨some a, none⟩, s)
+  | none =>
+    let (t, s) := next () s
+    (if t.value.isSome then { t with exhaustion := none }
+     else { t with exhaustion := r.exhaustion <|> t.exhaustion }, s)
 
 instance : Alternative (SearchM G) where
   failure := lift failure
@@ -738,42 +762,115 @@ its exhaustion. -/
   let (r, s) := x s
   (pure r, s)
 
+private unsafe def firstOrImpl (x : SearchM G α) (y : SearchM G α) : SearchM G α := fun s =>
+  unsafeBaseIO do
+    match ← SinglePass.inspectActiveNode.get with
+    | none =>
+      let (r, s) := x s
+      match r.value with
+      | some a => pure (pure a, s)
+      | none => pure (y s)
+    | some l =>
+      let mark ← SinglePass.inspectSubtypesMark l
+      let (r, s) := x s
+      match r.value with
+      | some a => pure (pure a, s)
+      | none =>
+        let failed1 ← SinglePass.inspectSubtypesTakeFrom l mark
+        let (t, s) := y s
+        if !t.value.isSome then
+          SinglePass.inspectSubtypesRestore l mark failed1
+        pure (t, s)
+
 /-- `x`'s value where it has one, else `y`, `x`'s exhaustion dropped, as an
 `if let some e := x then e else y` over pure results. -/
-@[nospecialize] def firstOr (x : SearchM G α) (y : SearchM G α) : SearchM G α := fun s =>
-  SinglePass.withInspectChoice (fun (p : CheckResult ι α × Answered G) => p.1.value.isSome)
-    (fun _ => x s)
-    (fun _ (r, s) =>
-      match r.value with
-      | some a => (pure a, s)
-      | none => y s)
+@[nospecialize, implemented_by firstOrImpl]
+def firstOr (x : SearchM G α) (y : SearchM G α) : SearchM G α := fun s =>
+  let (r, s) := x s
+  match r.value with
+  | some a => (pure a, s)
+  | none => y s
 
 /-- A step whose result is read as a value of a state computation. -/
 @[inline] def toState (x : SearchM G α) : StateM (Answered G) (CheckResult ι α) := fun s => x s
 
 end SearchM
 
+@[nospecialize] private unsafe def _root_.List.findSearchImpl {ι : Type} [BEq ι] [Hashable ι] {G : NormalGraph ι}
+    (xs : List β) (f : β → SearchM G α) : SearchM G α := fun s =>
+  unsafeBaseIO do
+    match ← SinglePass.inspectActiveNode.get with
+    | none =>
+      let rec go (exh : Option (Exhaustion ι)) : List β → Answered G → CheckResult ι α × Answered G
+        | [], s => (⟨none, exh⟩, s)
+        | x :: xs, s =>
+          let (r, s) := f x s
+          match r.value with
+          | some a => (⟨some a, none⟩, s)
+          | none => go (exh <|> r.exhaustion) xs s
+      pure (go none xs s)
+    | some l =>
+      let mark ← SinglePass.inspectSubtypesMark l
+      let mut exh : Option (Exhaustion ι) := none
+      let mut st := s
+      let mut failed : Array SinglePass.InspectSubtypeCheck := #[]
+      for x in xs do
+        let (r, s') := f x st
+        st := s'
+        match r.value with
+        | some a => return (⟨some a, none⟩, st)
+        | none =>
+          exh := exh <|> r.exhaustion
+          let taken ← SinglePass.inspectSubtypesTakeFrom l mark
+          if !taken.isEmpty then failed := failed ++ taken
+      SinglePass.inspectSubtypesRestore l mark failed
+      pure (⟨none, exh⟩, st)
+
 /-- As `List.findCheck?`, the answers threaded through the candidates.
-Tail-recursive over the candidate list so long pools run in constant stack space. -/
-@[nospecialize] def _root_.List.findSearch? {ι : Type} [BEq ι] [Hashable ι] {G : NormalGraph ι} (xs : List β)
+Tail-recursive over the candidate list so long pools run in constant stack space,
+with zero extra closure or tuple allocations when `inspectActiveNode` is `none`. -/
+@[nospecialize, implemented_by List.findSearchImpl]
+def _root_.List.findSearch? {ι : Type} [BEq ι] [Hashable ι] {G : NormalGraph ι} (xs : List β)
     (f : β → SearchM G α) : SearchM G α := fun s =>
-  let res := SinglePass.withInspectFind
-    (fun (p : CheckResult ι α × Answered G) => p.1.value.isSome)
-    (fun (acc, s) x =>
+  go none xs s
+where
+  go (exh : Option (Exhaustion ι)) : List β → Answered G → CheckResult ι α × Answered G
+    | [], s => (⟨none, exh⟩, s)
+    | x :: xs, s =>
       let (r, s) := f x s
       match r.value with
       | some a => (⟨some a, none⟩, s)
-      | none => (⟨none, acc.exhaustion <|> r.exhaustion⟩, s))
-    (⟨none, none⟩, s) xs
-  res
+      | none => go (exh <|> r.exhaustion) xs s
+
+/-- Mark a `SearchM` computation as speculative `pool` operand retries during
+`inspect-unit`, with zero overhead otherwise. -/
+@[inline] def withSearchSpeculative {ι : Type} [BEq ι] [Hashable ι] {G : NormalGraph ι}
+    (m : SearchM G α) : SearchM G α := fun s =>
+  SinglePass.withInspectSpeculative fun _ => m s
+
+/-- Map a `SearchM` action over a list with a running index starting at `start`,
+avoiding `.zipIdx` intermediate list allocation on the hot path. -/
+@[nospecialize] def mapIndexedM {ι : Type} [BEq ι] [Hashable ι] {G : NormalGraph ι}
+    (start : Nat) (xs : List α) (f : Nat → α → SearchM G β) : SearchM G (List β) :=
+  go start xs
+where
+  go (idx : Nat) : List α → SearchM G (List β)
+    | [] => pure []
+    | x :: xs => do
+      let y ← f idx x
+      let ys ← go (idx + 1) xs
+      pure (y :: ys)
 
 /-- Try primary (own/synthesized) candidates first, then remaining `pool`
-candidates marked speculative for `inspect-unit` provenance. -/
+candidates marked speculative for `inspect-unit` provenance. Short-circuits
+directly to `pool.findSearch? f` when `primary` is empty (no list copy and no
+misclassification as speculative). -/
 @[nospecialize] def findPrimaryThenPool {ι : Type} [BEq ι] [Hashable ι] [DecidableEq β]
     {G : NormalGraph ι} (primary pool : List β) (f : β → SearchM G α) : SearchM G α :=
-  (primary.findSearch? f).orElse fun _ => fun s =>
-    SinglePass.withInspectSpeculative fun _ =>
-      (pool.filter (!primary.contains ·)).findSearch? f s
+  if primary.isEmpty then pool.findSearch? f
+  else
+    (primary.findSearch? f).orElse fun _ =>
+      withSearchSpeculative ((pool.filter (!primary.contains ·)).findSearch? f)
 
 /-- Fast check for `Represents G B c` (`G.plainTy B ∧ expand G B = [c]`),
 short-circuiting multi-label unions as soon as two non-empty clauses appear. -/
@@ -818,6 +915,17 @@ subtype checks during `inspect-unit`. -/
   let suffix := if failing.length > 4 then s!", … (+{failing.length - 4})" else ""
   return some (String.intercalate ", " shown ++ suffix)
 
+/-- Shared BaseIO helper: records an `InspectSubtypeCheck` for active node `l`
+with nested recording and work accounting disabled while formatting types. -/
+private unsafe def recordActiveSubtype (l : Nat)
+    (mk : Option String → Bool → SinglePass.InspectSubtypeCheck) : BaseIO Unit := do
+  let origin ← SinglePass.inspectSubtypeOrigin.get
+  let speculative ← SinglePass.inspectSpeculative.get
+  SinglePass.inspectActiveNode.set none
+  let entry ← SinglePass.withoutUnitWork fun _ => mk origin speculative
+  SinglePass.inspectActiveNode.set (some l)
+  SinglePass.recordInspectNodeSubtype l entry
+
 /-- Runtime hook recording a top-level `subtypeUsing` query into
 `SinglePass.inspectNodeSubtypes[l]` ONLY when `SinglePass.inspectActiveNode` is
 `some l` (`inspect-unit`). On the normal verification path it performs a single
@@ -830,17 +938,12 @@ subtype checks during `inspect-unit`. -/
     match ← SinglePass.inspectActiveNode.get with
     | none => pure res
     | some l =>
-      let origin ← SinglePass.inspectSubtypeOrigin.get
-      let speculative ← SinglePass.inspectSpeculative.get
-      SinglePass.inspectActiveNode.set none
-      let entry ← SinglePass.withoutUnitWork fun _ =>
+      recordActiveSubtype l fun origin speculative =>
         let ok := res.1.value.isSome
         let src := DebugText.tyText G 2 A
         let tgt := DebugText.tyText G 2 B
         let wit := if ok then none else failingUnionArms G images A B
-        ({ source := src, target := tgt, ok, witness := wit, origin, speculative } : SinglePass.InspectSubtypeCheck)
-      SinglePass.inspectActiveNode.set (some l)
-      SinglePass.recordInspectNodeSubtype l entry
+        { source := src, target := tgt, ok, witness := wit, origin, speculative }
       pure res
 
 /-- Logical identity for `res`; records top-level subtype checks during `inspect-unit`. -/
@@ -855,36 +958,29 @@ def observeSubtypeQuery [DecidableEq ι] [Hashable ι] [Instantiates ι]
 `inspect-unit` when a fast path discharges `A = B` without calling `subtypeUsing`.
 Zero overhead when `inspectActiveNode` is `none`. -/
 @[nospecialize] private unsafe def observeReflexiveSubtypeImpl {α : Type} [DecidableEq ι] [Hashable ι] [Instantiates ι]
-    (G : NormalGraph ι) (A : Ty ι) (res : α) : α :=
+    (origin : String) (G : NormalGraph ι) (A : Ty ι) (res : α) : α :=
   unsafeBaseIO do
     match ← SinglePass.inspectActiveNode.get with
     | none => pure res
     | some l =>
-      let origin ← SinglePass.inspectSubtypeOrigin.get
-      let speculative ← SinglePass.inspectSpeculative.get
-      SinglePass.inspectActiveNode.set none
-      let entry ← SinglePass.withoutUnitWork fun _ =>
+      recordActiveSubtype l fun _ speculative =>
         let ty := DebugText.tyText G 2 A
-        ({ source := ty, target := ty, ok := true, witness := none, origin, speculative } : SinglePass.InspectSubtypeCheck)
-      SinglePass.inspectActiveNode.set (some l)
-      SinglePass.recordInspectNodeSubtype l entry
+        { source := ty, target := ty, ok := true, witness := none, origin := some origin, speculative }
       pure res
 
 /-- Logical identity for `res`; records a reflexive subtype check (`A <: A ✓`)
-during `inspect-unit`, with zero overhead otherwise. -/
+with a static provenance label during `inspect-unit`, zero closures otherwise. -/
 @[implemented_by observeReflexiveSubtypeImpl]
 def observeReflexiveSubtype {α : Type} [DecidableEq ι] [Hashable ι] [Instantiates ι]
-    (_G : NormalGraph ι) (_A : Ty ι) (res : α) : α :=
+    (_origin : String) (_G : NormalGraph ι) (_A : Ty ι) (res : α) : α :=
   res
 
-/-- Subtype search as the producer asks it: an answered request is answered
-again from its first answer, `subtypeSearch`'s for the same graph, image
-check, source and target, an acceptance where its inclusion is among the
-proved ones (`proved`). Untrusted: the consumer checks every result. -/
-@[nospecialize] def subtypeUsing [DecidableEq ι] [Hashable ι] [Instantiates ι]
+/-- Unobserved cached subtype search: used for internal yield-witness
+materialization (`nodeYields` / `sliceYields`) that is not a source subtyping
+obligation. -/
+@[nospecialize] def subtypeUsingRaw [DecidableEq ι] [Hashable ι] [Instantiates ι]
     (G : NormalGraph ι) (images : InstanceImageCheck G) (A B : Ty ι) :
     SearchM G (PositiveCertificates.SubtypeChoices ι) := fun s =>
-  observeSubtypeQuery G images A B <|
   match s.subtypes.get? (A, B) with
   -- A cached acceptance stands where its inclusion is proved
   -- (`proved_sound`), as its one writer below records it.
@@ -915,6 +1011,15 @@ proved ones (`proved`). Untrusted: the consumer checks every result. -/
       let s := { s with subtypes := s.subtypes.insert (A, B) r }
       (r, if h : r.accepted = true then s.prove A B (subtypeSearchCore_sound h) else s)
 
+/-- Subtype search as the producer asks it: an answered request is answered
+again from its first answer, `subtypeSearch`'s for the same graph, image
+check, source and target, an acceptance where its inclusion is among the
+proved ones (`proved`). Untrusted: the consumer checks every result. -/
+@[nospecialize] def subtypeUsing [DecidableEq ι] [Hashable ι] [Instantiates ι]
+    (G : NormalGraph ι) (images : InstanceImageCheck G) (A B : Ty ι) :
+    SearchM G (PositiveCertificates.SubtypeChoices ι) := fun s =>
+  observeSubtypeQuery G images A B (subtypeUsingRaw G images A B s)
+
 /-- The read summaries of the current request's scope, as its table. -/
 @[inline] def currentSummaries [BEq ι] [Hashable ι] {G : NormalGraph ι} : SearchM G (List (ReadSummary ι)) := fun s =>
   (pure s.summaries.toList, s)
@@ -925,10 +1030,20 @@ table of read summaries. -/
     (e : ProgramCertificates.Evidence ι) (codes : CodeEntry ι → Bool := fun _ => false) : SearchM G Unit := fun s =>
   (checkTreeResult G (s.images images) e codes s.summaries.toList, s)
 
-/-- Scope a `SearchM` computation with a provenance label during `inspect-unit`. -/
+/-- Scope a `SearchM` computation with a static provenance label during `inspect-unit`. -/
 @[inline] def withSearchOrigin {ι : Type} [BEq ι] [Hashable ι] {G : NormalGraph ι}
-    (origin : Unit → String) (m : SearchM G α) : SearchM G α := fun s =>
+    (origin : String) (m : SearchM G α) : SearchM G α := fun s =>
   SinglePass.withInspectOrigin origin fun _ => m s
+
+/-- Scope a `SearchM` computation with a lazily formatted provenance label during `inspect-unit`. -/
+@[inline] def withSearchOriginLazy {ι : Type} [BEq ι] [Hashable ι] {G : NormalGraph ι}
+    (origin : Unit → String) (m : SearchM G α) : SearchM G α := fun s =>
+  SinglePass.withInspectOriginLazy origin fun _ => m s
+
+/-- Scope a `SearchM` computation with `"arg #{idx}"` provenance during `inspect-unit`. -/
+@[inline] def withSearchArgOrigin {ι : Type} [BEq ι] [Hashable ι] {G : NormalGraph ι}
+    (idx : Nat) (m : SearchM G α) : SearchM G α := fun s =>
+  SinglePass.withInspectArgOrigin idx fun _ => m s
 
 /-- The index of a read summary for a read of `f` at a receiver of type `C`
 at result `B`: each member's view of `f`, compared to `B` where it differs.
@@ -938,7 +1053,7 @@ result. Untrusted: the consumer checks the table and each use. -/
 @[nospecialize] def summaryUsing [DecidableEq ι] [Hashable ι] [Instantiates ι]
     (G : NormalGraph ι) (images : InstanceImageCheck G) (C : Ty ι) (f : PropKey) (B : Ty ι) :
     SearchM G Nat := fun s =>
-  SinglePass.withInspectOrigin (fun _ => s!"read .{DebugText.key f}") fun _ =>
+  SinglePass.withInspectOriginLazy (fun _ => s!"read .{DebugText.key f}") fun _ =>
   match s.summaryAnswers.get? (C, f, B) with
   | some r => (r, s)
   | none =>
@@ -970,7 +1085,7 @@ subtype searches when `ObjectMerge.MergeOk G d R S N` already holds. -/
 @[nospecialize] def mergeSubsUsing [DecidableEq ι] [Hashable ι] [Instantiates ι] (G : NormalGraph ι)
     (images : InstanceImageCheck G) (d : List PropKey) (R S N : Ty ι) :
     SearchM G (List (Ty ι × Ty ι × PositiveCertificates.SubtypeChoices ι)) := fun s0 =>
-  SinglePass.withInspectOrigin (fun _ => "merge") fun _ =>
+  SinglePass.withInspectOrigin "merge" fun _ =>
   if ObjectMerge.MergeOk G d R S N then (pure [], s0)
   else if !G.plainTy R || !G.plainTy S then (failure, s0)
   else Id.run do
@@ -1019,7 +1134,7 @@ claimed rest within the member's too. -/
     (F : Ty ι) : SearchM G (List (List (PositiveCertificates.SubtypeChoices ι) × PositiveCertificates.SubtypeChoices ι) ×
       List (List (PositiveCertificates.SubtypeChoices ι) × PositiveCertificates.SubtypeChoices ι × PositiveCertificates.SubtypeChoices ι) ×
       List (PositiveCertificates.SubtypeChoices ι)) :=
-  withSearchOrigin (fun _ => s!"member .{DebugText.key k}") do
+  withSearchOriginLazy (fun _ => s!"member .{DebugText.key k}") do
     let m ← ProgramTyping.memberOf G O k
     -- At a quantified signature, the member bound to its host is the scheme.
     if expand G F = [] && m.schemes.contains F then return ([], [], [])
@@ -1039,16 +1154,102 @@ claimed rest within the member's too. -/
     let receivers ← m.receivers.mapM fun T => subtypeUsing G images O T
     pure (calls, rests, receivers)
 
-/-- Scope subtype provenance to the rule and term carried by evidence `e`. -/
-@[nospecialize] def withEvidenceOrigin {ι α : Type} (e : ProgramCertificates.Evidence ι) (f : Unit → α) : α :=
+/-- Format evidence `e`'s provenance relative to an optional outer role and the
+current active node's entry names, accounting for enclosing `letE` binders. -/
+private unsafe def evidenceOriginText {ι : Type} (outer : Option String)
+    (e : ProgramCertificates.Evidence ι) : BaseIO String := do
+  let names ← SinglePass.inspectActiveNames.get
   let r := match e with | .node _ r _ => r
-  SinglePass.withInspectRuleOrigin (fun _ => DebugText.ruleName r)
-    (fun names => DebugText.termWithNames names (claim e).term) (DebugText.ruleIsLeaf r) f
+  let (rName, isLeaf) := DebugText.ruleInfo r
+  let depth := (claim e).context.length - names.length
+  let tm := DebugText.termWithNamesAt names depth (claim e).term
+  return SinglePass.formatRuleOrigin outer rName tm isLeaf
+
+@[nospecialize] private unsafe def withEvidenceOriginImpl {ι α : Type}
+    (e : ProgramCertificates.Evidence ι) (f : Unit → α) : α :=
+  unsafeBaseIO do
+    match ← SinglePass.inspectActiveNode.get with
+    | none => pure (f ())
+    | some _ =>
+      let prev ← SinglePass.inspectSubtypeOrigin.get
+      let next ← evidenceOriginText prev e
+      SinglePass.inspectSubtypeOrigin.set (some next)
+      let res := f ()
+      SinglePass.inspectSubtypeOrigin.set prev
+      pure res
+
+/-- Logical identity for `f ()`; scopes subtype provenance to the rule and term
+carried by evidence `e` during `inspect-unit`, with zero overhead otherwise. -/
+@[nospecialize, implemented_by withEvidenceOriginImpl]
+def withEvidenceOrigin {ι α : Type} (_e : ProgramCertificates.Evidence ι) (f : Unit → α) : α :=
+  f ()
 
 /-- Scope a `SearchM` computation to the rule and term carried by evidence `e`. -/
 @[inline] def withSearchEvidenceOrigin {ι : Type} [BEq ι] [Hashable ι] {G : NormalGraph ι}
     (e : ProgramCertificates.Evidence ι) (m : SearchM G α) : SearchM G α := fun s =>
   withEvidenceOrigin e fun _ => m s
+
+@[nospecialize] private unsafe def observeEvidenceReflexiveImpl {ι α : Type}
+    [DecidableEq ι] [Hashable ι] [Instantiates ι]
+    (G : NormalGraph ι) (e : ProgramCertificates.Evidence ι) (A : Ty ι) (res : α) : α :=
+  unsafeBaseIO do
+    match ← SinglePass.inspectActiveNode.get with
+    | none => pure res
+    | some l =>
+      let prev ← SinglePass.inspectSubtypeOrigin.get
+      let origin ← evidenceOriginText prev e
+      recordActiveSubtype l fun _ speculative =>
+        let ty := DebugText.tyText G 2 A
+        { source := ty, target := ty, ok := true, witness := none, origin := some origin, speculative }
+      pure res
+
+/-- Logical identity for `res`; records a reflexive check (`A <: A ✓`) attributed
+to evidence `e` during `inspect-unit`, with zero closure allocation otherwise. -/
+@[nospecialize, implemented_by observeEvidenceReflexiveImpl]
+def observeEvidenceReflexive {ι α : Type} [DecidableEq ι] [Hashable ι] [Instantiates ι]
+    (_G : NormalGraph ι) (_e : ProgramCertificates.Evidence ι) (_A : Ty ι) (res : α) : α :=
+  res
+
+@[nospecialize] private unsafe def observeArgReflexiveImpl {ι α : Type}
+    [DecidableEq ι] [Hashable ι] [Instantiates ι]
+    (G : NormalGraph ι) (argIdx : Nat) (e : ProgramCertificates.Evidence ι) (A : Ty ι) (res : α) : α :=
+  unsafeBaseIO do
+    match ← SinglePass.inspectActiveNode.get with
+    | none => pure res
+    | some l =>
+      let role := if argIdx == 0 then "receiver" else s!"arg #{argIdx - 1}"
+      let origin ← evidenceOriginText (some role) e
+      recordActiveSubtype l fun _ speculative =>
+        let ty := DebugText.tyText G 2 A
+        { source := ty, target := ty, ok := true, witness := none, origin := some origin, speculative }
+      pure res
+
+/-- Logical identity for `res`; records a reflexive operand check in `directCall`
+with `"receiver"`/`"arg #k"` + evidence provenance, zero closures/strings on the hot path. -/
+@[nospecialize, implemented_by observeArgReflexiveImpl]
+def observeArgReflexive {ι α : Type} [DecidableEq ι] [Hashable ι] [Instantiates ι]
+    (_G : NormalGraph ι) (_argIdx : Nat) (_e : ProgramCertificates.Evidence ι) (_A : Ty ι) (res : α) : α :=
+  res
+
+@[nospecialize] private unsafe def withArgRoleOriginImpl {ι α : Type}
+    (argIdx : Nat) (e : ProgramCertificates.Evidence ι) (f : Unit → α) : α :=
+  unsafeBaseIO do
+    match ← SinglePass.inspectActiveNode.get with
+    | none => pure (f ())
+    | some _ =>
+      let prev ← SinglePass.inspectSubtypeOrigin.get
+      let role := if argIdx == 0 then "receiver" else s!"arg #{argIdx - 1}"
+      let next ← evidenceOriginText (some role) e
+      SinglePass.inspectSubtypeOrigin.set (some next)
+      let res := f ()
+      SinglePass.inspectSubtypeOrigin.set prev
+      pure res
+
+/-- Logical identity for `f ()`; scopes `"receiver"`/`"arg #k"` + evidence
+provenance in one hook during `inspect-unit`, with zero string allocation otherwise. -/
+@[nospecialize, implemented_by withArgRoleOriginImpl]
+def withArgRoleOrigin {ι α : Type} (_argIdx : Nat) (_e : ProgramCertificates.Evidence ι) (f : Unit → α) : α :=
+  f ()
 
 /-- A subsumption step to `A`. Where the types are not comparable as they are,
 search proposes a comparison with each aliased label read as its alias, which
@@ -1057,7 +1258,7 @@ only a body check that admits those aliases accepts. -/
     (aliases : List (ι × ι)) (e : ProgramCertificates.Evidence ι) (A : Ty ι) :
     SearchM G (ProgramCertificates.Evidence ι) := do
   if (claim e).type = A then
-    return (withEvidenceOrigin e fun _ => observeReflexiveSubtype G A e)
+    return observeEvidenceReflexive G e A e
   withSearchEvidenceOrigin e do
     let p ← (subtypeUsing G images (claim e).type A).orElse fun _ =>
       if aliases.isEmpty then none else
@@ -1124,14 +1325,6 @@ it before the pool's types. Untrusted: it only orders alternatives. -/
     | [.refs fs [] vs _ _ _ _] => ((Stored.views fs).lookup f).orElse fun _ => vs.lookup f
     | _ => none
   | _ => none
-
-/-- Candidate types for a term's part: the synthesized one first, then the
-pool's, each once. -/
-@[nospecialize] def synthesizedFirst [DecidableEq ι] (G : NormalGraph ι) (Γ : List (Ty ι))
-    (a : Tm) (pool : List (Ty ι)) : List (Ty ι) :=
-  match synthesized G Γ a with
-  | some R => R :: pool.filter (· != R)
-  | none => pool
 
 /-- Search a term's synthesized type first, then remaining `pool` candidates
 marked speculative for `inspect-unit` provenance. -/
@@ -1269,11 +1462,11 @@ came from a different context. No execution budget is inspected. -/
           if args.length > p.arguments.length ||
             !(p.effect.plain || p.effect.promise.isNone && admits p.effect t) then none else do
           let ef ← recur Γ f F
-          let eas ← (args.zip p.arguments).zipIdx.mapM fun ((a,D), idx) =>
-            withSearchOrigin (fun _ => s!"arg #{idx}") (recur Γ a D)
-          let eus ← (p.arguments.drop args.length).zipIdx.mapM fun (D, idx) =>
-            withSearchOrigin (fun _ => s!"arg #{args.length + idx}") (recur Γ .undef D)
-          let sub ← withSearchOrigin (fun _ => "construct result") (subtypeUsing G images p.result A)
+          let eas ← mapIndexedM 0 (args.zip p.arguments) fun idx (a, D) =>
+            withSearchArgOrigin idx (recur Γ a D)
+          let eus ← mapIndexedM args.length (p.arguments.drop args.length) fun idx D =>
+            withSearchArgOrigin idx (recur Γ .undef D)
+          let sub ← withSearchOrigin "construct result" (subtypeUsing G images p.result A)
           pure (coerceBy sub (.node ⟨Γ,t,p.result⟩ (.construct p.effect) (ef :: eas ++ eus)) A)
         -- A variadic construct signature: the fixed actuals at its
         -- parameters, then the further parts as a variadic call's.
@@ -1281,28 +1474,27 @@ came from a different context. No execution budget is inspected. -/
           let k := Ps.length
           if args.length < k || (flags.take k).any id || !effect.plain then none else do
           let ef ← recur Γ f F
-          let eas ← (args.zip Ps).zipIdx.mapM fun ((a,D), idx) =>
-            withSearchOrigin (fun _ => s!"arg #{idx}") (recur Γ a D)
+          let eas ← mapIndexedM 0 (args.zip Ps) fun idx (a, D) =>
+            withSearchArgOrigin idx (recur Γ a D)
           let parts := args.drop k
           let partFlags := flags.drop k
           let eps ← if partFlags.any id then do
               let E ← restElem G P
-              parts.zipIdx.mapM fun (a, idx) =>
-                withSearchOrigin (fun _ => s!"arg #{k + idx}") <| match a with
+              mapIndexedM k parts fun idx a =>
+                withSearchArgOrigin idx <| match a with
                 | .spread s => pool.findSearch? fun S =>
                     if decide (SpreadsInto G S E) then recur Γ s S else none
                 | a => recur Γ a E
             else do
               let [.pack T []] := expand G P | none
-              parts.zipIdx.mapM fun (a, i) => do
-                withSearchOrigin (fun _ => s!"arg #{k + i}") (recur Γ a (← positionTy T i))
-          let sub ← withSearchOrigin (fun _ => "construct result") (subtypeUsing G images B A)
+              mapIndexedM 0 parts fun i a => do
+                withSearchArgOrigin (k + i) (recur Γ a (← positionTy T i))
+          let sub ← withSearchOrigin "construct result" (subtypeUsing G images B A)
           let e := ProgramCertificates.Evidence.node ⟨Γ,t,B⟩ (.constructRest k partFlags P) (ef :: eas ++ eps)
           (checkTreeS G images e).map fun _ => coerceBy sub e A
       let (seenOwn, ownArr) := keepFirst {} own
-      return (ownArr.toList.findSearch? tryCtor).orElse fun _ => fun s =>
-        SinglePass.withInspectSpeculative fun _ =>
-          (pool.findSearch? fun F => if seenOwn.contains F then failure else tryCtor F) s
+      return (ownArr.toList.findSearch? tryCtor).orElse fun _ =>
+        withSearchSpeculative (pool.findSearch? fun F => if seenOwn.contains F then failure else tryCtor F)
     -- `.bind`'s forwarding descriptor: a leaf whose checker reads the saved
     -- slots from the context; the claimed type, or a pool type, is its result.
     | .makeAt (.bound (.var _) (.var _) _) [] [] =>
@@ -1346,9 +1538,8 @@ came from a different context. No execution budget is inspected. -/
         if preferred.isEmpty then pool.findSearch? tryLet
         else
           let (seenPref, prefArr) := keepFirst {} preferred
-          (prefArr.toList.findSearch? tryLet).orElse fun _ => fun s =>
-            SinglePass.withInspectSpeculative fun _ =>
-              (pool.findSearch? fun B => if seenPref.contains B then failure else tryLet B) s
+          (prefArr.toList.findSearch? tryLet).orElse fun _ =>
+            withSearchSpeculative (pool.findSearch? fun B => if seenPref.contains B then failure else tryLet B)
     | .invoke f recv args =>
       -- A callee read from a slot is tried first at the slot's own type, a
       -- fixed signature of it before its variadic ones (a call of a guard at
@@ -1371,11 +1562,11 @@ came from a different context. No execution budget is inspected. -/
           let parts := args.drop k
           if !omitted.isEmpty && !parts.isEmpty then none else do
           let ef ← recur Γ f F
-          let er ← withSearchOrigin (fun _ => "receiver") (recur Γ recv Rt)
-          let eas ← (args.zip Ps).zipIdx.mapM fun ((a,D), idx) =>
-            withSearchOrigin (fun _ => s!"arg #{idx}") (recur Γ a D)
-          let eus ← omitted.zipIdx.mapM fun (D, idx) =>
-            withSearchOrigin (fun _ => s!"arg #{k + idx}") (recur Γ .undef D)
+          let er ← withSearchOrigin "receiver" (recur Γ recv Rt)
+          let eas ← mapIndexedM 0 (args.zip Ps) fun idx (a, D) =>
+            withSearchArgOrigin idx (recur Γ a D)
+          let eus ← mapIndexedM k omitted fun idx D =>
+            withSearchArgOrigin idx (recur Γ .undef D)
           let flags := parts.map fun a => match a with | .spread _ => true | _ => false
           -- A rest that is a packed binder takes one spread of the spine of
           -- one of its values, after the fixed actuals.
@@ -1383,22 +1574,22 @@ came from a different context. No execution budget is inspected. -/
               (parts, P.find? fun l => G.parameterKinds l == some .packed) then
             if key == CallArguments.arraySpineField && omitted.isEmpty then
               let ea ← ((Γ ++ pool).filter fun C => decide (PackedBy G C q)).findSearch? fun C => recur Γ a C
-              let sub ← withSearchOrigin (fun _ => "call result") (subtypeUsing G images B A)
+              let sub ← withSearchOrigin "call result" (subtypeUsing G images B A)
               let e := ProgramCertificates.Evidence.node ⟨Γ,t,B⟩
                 (.callPacked effect k q P) (ef :: er :: eas ++ [ea])
               return ← (checkTreeS G images e).map fun _ => coerceBy sub e A
           let eps ← if flags.any id then do
               let E ← restElem G P
-              parts.zipIdx.mapM fun (a, idx) =>
-                withSearchOrigin (fun _ => s!"arg #{k + idx}") <| match a with
+              mapIndexedM k parts fun idx a =>
+                withSearchArgOrigin idx <| match a with
                 | .spread s => pool.findSearch? fun S =>
                     if decide (SpreadsInto G S E) then recur Γ s S else none
                 | a => recur Γ a E
             else do
               let [.pack T []] := expand G P | none
-              parts.zipIdx.mapM fun (a, i) => do
-                withSearchOrigin (fun _ => s!"arg #{k + i}") (recur Γ a (← positionTy T i))
-          let sub ← withSearchOrigin (fun _ => "call result") (subtypeUsing G images B A)
+              mapIndexedM 0 parts fun i a => do
+                withSearchArgOrigin (k + i) (recur Γ a (← positionTy T i))
+          let sub ← withSearchOrigin "call result" (subtypeUsing G images B A)
           let e := ProgramCertificates.Evidence.node ⟨Γ,t,B⟩
             (.callRest effect k omitted.length flags P) (ef :: er :: eas ++ eus ++ eps)
           (checkTreeS G images e).map fun _ => coerceBy sub e A
@@ -1425,18 +1616,18 @@ came from a different context. No execution budget is inspected. -/
           if args.length > p.arguments.length then none else do
             let omitted := p.arguments.drop args.length
             let ef ← recur Γ f F
-            let er ← withSearchOrigin (fun _ => "receiver") (recur Γ recv p.receiver)
-            let eas ← (args.zip p.arguments).zipIdx.mapM fun ((a,D), idx) =>
-              withSearchOrigin (fun _ => s!"arg #{idx}") (recur Γ a D)
-            let eus ← omitted.zipIdx.mapM fun (D, idx) =>
-              withSearchOrigin (fun _ => s!"arg #{args.length + idx}") (recur Γ .undef D)
-            let sub ← withSearchOrigin (fun _ => "call result") (subtypeUsing G images p.result A)
+            let er ← withSearchOrigin "receiver" (recur Γ recv p.receiver)
+            let eas ← mapIndexedM 0 (args.zip p.arguments) fun idx (a, D) =>
+              withSearchArgOrigin idx (recur Γ a D)
+            let eus ← mapIndexedM args.length omitted fun idx D =>
+              withSearchArgOrigin idx (recur Γ .undef D)
+            let sub ← withSearchOrigin "call result" (subtypeUsing G images p.result A)
             pure (coerceBy sub (.node ⟨Γ,t,p.result⟩ (r p.effect) (ef :: er :: eas ++ eus)) A)
         (ordered.findSearch? fun p => if stating p && admits p.effect t then attempt p else none) <|>
           ordered.findSearch? fun p => if stating p then none else attempt p
       -- A callee or, for a method dispatched on its object, the receiver.
-      let poolCalls : SearchM G (ProgramCertificates.Evidence ι) := fun s =>
-        SinglePass.withInspectSpeculative fun _ => (variadic pool <|> direct pool) s
+      let poolCalls : SearchM G (ProgramCertificates.Evidence ι) :=
+        withSearchSpeculative (variadic pool <|> direct pool)
       return (direct own <|> variadic own <|> poolCalls).firstOr
         (splitReceiver f <|> splitReceiver recv)
     | .makeAt .absent ns inits =>
@@ -1480,7 +1671,7 @@ came from a different context. No execution budget is inspected. -/
               let ea ← recur Γ a R
               let ek ← recur Γ key K
               let e := ProgramCertificates.Evidence.node ⟨Γ,t,B⟩ (.indexDict Kx KK E U) [ea, ek]
-              let sub ← fun s => withEvidenceOrigin e fun _ => subtypeUsing G images B A s
+              let sub ← withSearchEvidenceOrigin e (subtypeUsing G images B A)
               pure (coerceBy sub e A)
     | .readAt f a =>
       let direct := findSynthesizedFirst Γ a pool fun R => do
@@ -1510,7 +1701,7 @@ came from a different context. No execution budget is inspected. -/
           | _ => none )
         let ea ← recur Γ a R
         let e := ProgramCertificates.Evidence.node ⟨Γ,t,B⟩ r [ea]
-        let sub ← fun s => withEvidenceOrigin e fun _ => subtypeUsing G images B A s
+        let sub ← withSearchEvidenceOrigin e (subtypeUsing G images B A)
         pure (coerceBy sub e A)
       -- A read of a slot holding a union, each member's view of the key
       -- within `A`: one checked summary of the request's table.
@@ -1579,12 +1770,12 @@ came from a different context. No execution budget is inspected. -/
       let fast := hintsA.findSearch? fun R => do
         let ea ← recur Γ a R
         (hintsB.filter (okPair R)).findSearch? (tryPair R ea)
-      return fast.orElse fun _ => fun s =>
-        SinglePass.withInspectSpeculative fun _ =>
+      return fast.orElse fun _ =>
+        withSearchSpeculative <|
           let operands := pool.filter okOperand
-          ((hintsA ++ operands).findSearch? fun R => do
+          (hintsA ++ operands).findSearch? fun R => do
             let ea ← recur Γ a R
-            ((hintsB ++ operands).filter (okPair R)).findSearch? (tryPair R ea)) s
+            ((hintsB ++ operands).filter (okPair R)).findSearch? (tryPair R ea)
     -- A literal with spreads: a spine type of any length at some element
     -- type, each plain part at it, and for each spread a pool spine type
     -- whose elements it admits.
@@ -1837,7 +2028,7 @@ observation comes from graph dispatch, never from supplied point annotations. -/
     (fields : List (Nat × PropKey) := []) (optionals : List (Nat × PropKey) := [])
     (cells : HeapFacts.Facts := []) :
     SearchM G (EdgeEvidence ι) :=
-  withSearchOrigin (fun _ => s!"edge → n{target.label}") do
+  withSearchOriginLazy (fun _ => s!"edge → n{target.label}") do
     let c ← claims[target.label]?
     -- An edge out of a context no environment meets is never taken
     -- (`vacuous-edge`): the checker needs no slot evidence.
@@ -1952,7 +2143,7 @@ read/value rule may succeed when ordinary derivation search cannot. -/
   | .writeAt _ (.var a) (.setElem (.readAt _ (.var _)) (.var i) (.var v)) =>
     if let (some R, some V) := (j.context[a]?, j.context[v]?) then
       if let some E := IndexWrites.writableElement G R then
-        let compared ← (withSearchOrigin (fun _ => "boundedWrite") (subtypeUsing G images V E)).result
+        let compared ← (withSearchOrigin "boundedWrite" (subtypeUsing G images V E)).result
         if let some p := compared.value then
           let sums ← currentSummaries
           let eff : HeapExpressionRules.StepEvidence ι := .boundedWrite a i v p
@@ -1984,7 +2175,7 @@ read/value rule may succeed when ordinary derivation search cannot. -/
       for g in k.links.filter (onward ·.value) ++ k.links.filter (!onward ·.value) do
         if (HeapLinks.aliases k.links i).contains g.cell && g.field == fld && !g.alias then
           if let some B := j.context[g.value]? then
-            let compared ← (withSearchOrigin (fun _ => "linkedRead") (subtypeUsing G images B j.type)).result
+            let compared ← (withSearchOrigin "linkedRead" (subtypeUsing G images B j.type)).result
             incomplete := incomplete <|> compared.exhaustion
             if let some p := compared.value then
               choices := choices ++ [.linkedRead i g.value p]
@@ -2026,7 +2217,7 @@ read/value rule may succeed when ordinary derivation search cannot. -/
               incomplete := incomplete <|> searched.exhaustion
               if let some e := searched.value then
                 for (tag, q) in answers do
-                  let compared ← (withSearchOrigin (fun _ => "slicedRead") (subtypeUsing G images (BranchRefinement.tagSlice G C tag q) j.type)).result
+                  let compared ← (withSearchOrigin "slicedRead" (subtypeUsing G images (BranchRefinement.tagSlice G C tag q) j.type)).result
                   incomplete := incomplete <|> compared.exhaustion
                   match compared.value with
                   | some p => choices := choices ++ [.slicedRead tag q i e p]
@@ -2039,7 +2230,7 @@ read/value rule may succeed when ordinary derivation search cannot. -/
       -- element type (`IndexWrites.boundedWriteCheck`).
       if let (some R, some V) := (j.context[a]?, j.context[v]?) then
         if let some E := IndexWrites.writableElement G R then
-          let compared ← (withSearchOrigin (fun _ => "boundedWrite") (subtypeUsing G images V E)).result
+          let compared ← (withSearchOrigin "boundedWrite" (subtypeUsing G images V E)).result
           incomplete := incomplete <|> compared.exhaustion
           if let some p := compared.value then
             choices := choices ++ [.boundedWrite a i v p]
@@ -2048,7 +2239,7 @@ read/value rule may succeed when ordinary derivation search cannot. -/
         if let (some R, some idx) := (j.context[a]?, indexOfBits b) then
           if IndexWrites.constLengthBound k a idx then
             if let some E := IndexWrites.readableElement G R (some idx) then
-              let compared ← (withSearchOrigin (fun _ => "boundedRead") (subtypeUsing G images E j.type)).result
+              let compared ← (withSearchOrigin "boundedRead" (subtypeUsing G images E j.type)).result
               incomplete := incomplete <|> compared.exhaustion
               if let some p := compared.value then
                 choices := choices ++ [.boundedRead a 0 p]
@@ -2057,7 +2248,7 @@ read/value rule may succeed when ordinary derivation search cannot. -/
         if IndexWrites.bounded k a i true then
           if let some R := j.context[a]? then
             if let some E := IndexWrites.readableElement G R none then
-              let compared ← (withSearchOrigin (fun _ => "boundedRead") (subtypeUsing G images E j.type)).result
+              let compared ← (withSearchOrigin "boundedRead" (subtypeUsing G images E j.type)).result
               incomplete := incomplete <|> compared.exhaustion
               if let some p := compared.value then
                 choices := choices ++ [.boundedRead a i p]
@@ -2085,17 +2276,20 @@ read/value rule may succeed when ordinary derivation search cannot. -/
         return (ordinary.value,effect,out)
     SearchM.lift ⟨none, incomplete⟩
   fun s =>
-    let (res, s') := SinglePass.withInspectChoice
-      (fun (p : CheckResult ι (Option (Evidence ι) × HeapExpressionRules.StepEvidence ι × HeapKnowledge.Knowledge) × Answered G) => p.1.value.isSome)
+    -- Scope rollback strictly to `ordinarySearch` returning `none`: when
+    -- `ordinarySearch` succeeds, `selectWith ord` runs once and is never
+    -- retried with `ordinary = none`.
+    (SinglePass.withInspectChoice
+      (fun (p : Bool × CheckResult ι (Option (Evidence ι) × HeapExpressionRules.StepEvidence ι × HeapKnowledge.Knowledge) × Answered G) =>
+        p.1 || p.2.1.value.isSome)
       (fun _ =>
         let (ord, s1) := ordinarySearch s
         match ord.value with
-        | some _ => selectWith ord s1
-        | none => (⟨none, ord.exhaustion⟩, s1))
-      (fun _ (r1, s1) =>
-        if r1.value.isSome then (r1, s1)
-        else selectWith ⟨none, r1.exhaustion⟩ s1)
-    (res, s')
+        | some _ => (true, selectWith ord s1)
+        | none => (false, (⟨none, ord.exhaustion⟩, s1)))
+      (fun _ (ranSelect, r1, s1) =>
+        if ranSelect then (true, r1, s1)
+        else (false, selectWith ⟨none, r1.exhaustion⟩ s1))).2
 
 /-- A continuation's destinations, in the order the edges are numbered: the
 checker (`GraphCode`) and the diagnostics read them here. -/
@@ -2232,7 +2426,7 @@ where
         | some A =>
           let sliced := BranchRefinement.fieldSlice G A g.field tag q
           if sliced == A then pure none else do
-          let r ← (subtypeUsing G images sliced sliced).toState
+          let r ← (subtypeUsingRaw G images sliced sliced).toState
           pure (r.value.map fun p => { conditional := true, target := g.cell, type := sliced, evidence := some p })
   tested (i : Nat) (tag : Tag) (q : Bool) : StateM (Answered G) (List (PromiseCalls.Yield ι)) :=
     match Γ[i]? with
@@ -2273,7 +2467,7 @@ where
       match (if sliced != A then none else decided ()) with
       | some B => pure [{ conditional := true, target := i, type := B, evidence := some {} }]
       | none => do
-        let r ← (subtypeUsing G images sliced sliced).toState
+        let r ← (subtypeUsingRaw G images sliced sliced).toState
         pure (match r.value with
           | some p => [{ conditional := true, target := i, type := sliced, evidence := some p }]
           | none => [])
@@ -2309,7 +2503,7 @@ where
     match Γ[j]? with
     | none => pure none
     | some _ => do
-      let r ← (subtypeUsing G images sliced sliced).toState
+      let r ← (subtypeUsingRaw G images sliced sliced).toState
       pure (r.value.map fun p => { conditional := true, target := j, type := sliced, evidence := some p })
   tagged (i : Nat) (tag : Tag) (q : Bool) : StateM (Answered G) (List (PromiseCalls.Yield ι)) := do
     let slot ← sliceAt i (BranchRefinement.tagSlice G (Γ[i]?.getD []) tag q)

@@ -41,6 +41,7 @@ theorem exitTypes_checked {env : WalkEnv ι G I} {l : Nat} {en : Entered ι} {sd
         (refinedContext G env.claimed[l]! (env.nodes[l]!).continuation (yieldsAtSlots en.entry.names ys)
           outAll.get first) outAll.get := by
   unfold exitTypes at h
+  simp (config := { zeta := false, iota := false, proj := false }) only [SinglePass.inspectPushScope, SinglePass.inspectRollbackStep, SinglePass.inspectPopScope] at h
   extract_lets node c width entry src counts ys outL Γr at h
   split at h
   rename_i ok a hd
@@ -49,7 +50,8 @@ theorem exitTypes_checked {env : WalkEnv ι G I} {l : Nat} {en : Entered ι} {sd
     cases h
     refine ⟨acc.yields.getD [], rfl, rfl, .inl (subtypesPass_of (observed := observed) (answers := acc.answers) ?_)⟩
     exact (congrArg Prod.fst hd).trans hok
-  · split at h
+  · extract_lets _ at h
+    split at h
     rename_i k pairs lookup hk
     extract_lets ko at h
     split at h
@@ -70,7 +72,7 @@ theorem exitTypes_checked {env : WalkEnv ι G I} {l : Nat} {en : Entered ι} {sd
         exact hh
       · split at h
         rename_i foundR a3 hr
-        extract_lets answersR at h
+        extract_lets answersR answersM at h
         split at h
         rename_i foundM a4 typ hmixed
         split at h
@@ -92,7 +94,7 @@ theorem exitTypes_checked {env : WalkEnv ι G I} {l : Nat} {en : Entered ι} {sd
               rename_i fm am2 hm
               have hfm : fm = true := (congrArg Prod.fst hmixed).trans htrue
               refine .inr ⟨Γm, ?_, edgeFound_of_checked ((congrArg Prod.fst hm).trans hfm)⟩
-              have hh := mixedOf_mixedContext G I Γ Γr tc.context t.mapping answersR
+              have hh := mixedOf_mixedContext G I Γ Γr tc.context t.mapping answersM
               rw [hmix] at hh
               exact hh
             · exact (hfr ((congrArg Prod.fst hmixed).trans htrue)).elim
@@ -136,13 +138,15 @@ theorem exitTypes_handler_checked {env : WalkEnv ι G I} {l : Nat} {en : Entered
             (if pushed then (env.claimed[l]!).context.length + 1 else (env.claimed[l]!).context.length)
             (0 :: (differing Γ tc.context t.mapping).map (·.2)) false).1) := by
   unfold exitTypes at h
+  simp (config := { zeta := false, iota := false, proj := false }) only [SinglePass.inspectPushScope, SinglePass.inspectRollbackStep, SinglePass.inspectPopScope] at h
   extract_lets node c width entry at h
   split at h
   rename_i ok a hd
   split at h
   · rename_i hok
     exact .inl (subtypesPass_of ((congrArg Prod.fst hd).trans hok))
-  · split at h
+  · extract_lets _ at h
+    split at h
     rename_i k pairs lookup hk
     extract_lets ko at h
     split at h

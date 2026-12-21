@@ -204,6 +204,10 @@ initialize inspectSpeculative : IO.Ref Bool ← IO.mkRef false
 /-- Per-node subtype checks recorded during the active walk (`inspect-unit` only). -/
 initialize inspectNodeSubtypes : IO.Ref (Std.HashMap Nat (Array InspectSubtypeCheck)) ← IO.mkRef {}
 
+/-- Stack of `(mark, failedChecks)` checkpoints for imperative candidate loops
+(`directCall`, `exitTypes`) during `inspect-unit`. -/
+initialize inspectRollbackStack : IO.Ref (Array (Nat × Array InspectSubtypeCheck)) ← IO.mkRef #[]
+
 /-- Begin capturing structured walk traces for one `inspect-unit` request. -/
 def resetInspectWalks : BaseIO Unit := do
   inspectWalks.set #[]
@@ -212,6 +216,7 @@ def resetInspectWalks : BaseIO Unit := do
   inspectSubtypeOrigin.set none
   inspectSpeculative.set false
   inspectNodeSubtypes.set {}
+  inspectRollbackStack.set #[]
   inspectEnabled.set true
 
 /-- Finish capturing structured walk traces and return them. -/
@@ -222,6 +227,7 @@ def takeInspectWalks : BaseIO (Array InspectWalk) := do
   inspectSubtypeOrigin.set none
   inspectSpeculative.set false
   inspectNodeSubtypes.set {}
+  inspectRollbackStack.set #[]
   let ws ← inspectWalks.get
   inspectWalks.set #[]
   pure ws
@@ -251,7 +257,7 @@ def withoutUnitWork {α : Type} (f : Unit → α) : BaseIO α := do
   if was then unitWorkEnabled.set true
   pure r
 
-private unsafe def withInspectNodeImpl {α : Type} (l : Nat) (names : Unit → List Nat) (f : Unit → α) : α :=
+private unsafe def withInspectNodeImpl {α : Type} (l : Nat) (f : Unit → α) : α :=
   unsafeBaseIO do
     if !(← inspectEnabled.get) then
       return f ()
@@ -259,24 +265,79 @@ private unsafe def withInspectNodeImpl {α : Type} (l : Nat) (names : Unit → L
     let prevNames ← inspectActiveNames.get
     let prevOrigin ← inspectSubtypeOrigin.get
     let prevSpec ← inspectSpeculative.get
+    let prevStack ← inspectRollbackStack.get
     inspectActiveNode.set (some l)
-    inspectActiveNames.set (names ())
+    inspectActiveNames.set []
     inspectSubtypeOrigin.set none
     inspectSpeculative.set false
+    inspectRollbackStack.set #[]
     let r := f ()
     inspectActiveNode.set prevNode
     inspectActiveNames.set prevNames
     inspectSubtypeOrigin.set prevOrigin
     inspectSpeculative.set prevSpec
+    inspectRollbackStack.set prevStack
     pure r
 
 /-- Logical identity for `f ()`; scopes `inspectActiveNode` to `some l` while
 visiting node `l` under `inspect-unit`, with zero overhead otherwise. -/
 @[implemented_by withInspectNodeImpl]
-def withInspectNode {α : Type} (_l : Nat) (_names : Unit → List Nat) (f : Unit → α) : α :=
+def withInspectNode {α : Type} (_l : Nat) (f : Unit → α) : α :=
   f ()
 
-private unsafe def withInspectOriginImpl {α : Type} (origin : Unit → String) (f : Unit → α) : α :=
+private unsafe def setInspectActiveNamesImpl {α : Type} (names : List Nat) (x : α) : α :=
+  unsafeBaseIO do
+    if (← inspectActiveNode.get).isSome then
+      inspectActiveNames.set names
+    pure x
+
+/-- Logical identity for `x`; records the node's entry slot names during
+`inspect-unit` once `visitEntry` has computed them, avoiding a second
+`entryStart` merge and allocating no closure on the hot path. -/
+@[implemented_by setInspectActiveNamesImpl]
+def setInspectActiveNames {α : Type} (_names : List Nat) (x : α) : α :=
+  x
+
+private unsafe def setInspectOriginImpl {α : Type} (origin : Option String) (x : α) : α :=
+  unsafeBaseIO do
+    if (← inspectActiveNode.get).isSome then
+      inspectSubtypeOrigin.set origin
+    pure x
+
+/-- Logical identity for `x`; sets or clears `inspectSubtypeOrigin` without
+allocating a closure or capturing linear walk state (`σx`) on the hot path. -/
+@[implemented_by setInspectOriginImpl]
+def setInspectOrigin {α : Type} (_origin : Option String) (x : α) : α :=
+  x
+
+/-- Format a composed rule/term provenance label uniformly from an optional outer
+role (`"receiver"`, `"arg #k"`, …), the rule name, the formatted term, and
+whether the rule is a leaf. -/
+def formatRuleOrigin (outer : Option String) (rule tm : String) (isLeaf : Bool) : String :=
+  match outer with
+  | some role =>
+    if isLeaf then s!"{role} ({tm})" else s!"{role}: {rule} on {tm}"
+  | none =>
+    if isLeaf then s!"{rule} {tm}" else s!"{rule} on {tm}"
+
+private unsafe def withInspectOriginImpl {α : Type} (origin : String) (f : Unit → α) : α :=
+  unsafeBaseIO do
+    match ← inspectActiveNode.get with
+    | none => pure (f ())
+    | some _ =>
+      let prev ← inspectSubtypeOrigin.get
+      inspectSubtypeOrigin.set (some origin)
+      let r := f ()
+      inspectSubtypeOrigin.set prev
+      pure r
+
+/-- Logical identity for `f ()`; attaches a static provenance label to subtype
+queries observed inside `f ()` during `inspect-unit`. -/
+@[implemented_by withInspectOriginImpl]
+def withInspectOrigin {α : Type} (_origin : String) (f : Unit → α) : α :=
+  f ()
+
+private unsafe def withInspectOriginLazyImpl {α : Type} (origin : Unit → String) (f : Unit → α) : α :=
   unsafeBaseIO do
     match ← inspectActiveNode.get with
     | none => pure (f ())
@@ -287,41 +348,27 @@ private unsafe def withInspectOriginImpl {α : Type} (origin : Unit → String) 
       inspectSubtypeOrigin.set prev
       pure r
 
-/-- Logical identity for `f ()`; attaches a provenance label to subtype queries
-observed inside `f ()` during `inspect-unit`, with zero overhead otherwise. -/
-@[implemented_by withInspectOriginImpl]
-def withInspectOrigin {α : Type} (_origin : Unit → String) (f : Unit → α) : α :=
+/-- Logical identity for `f ()`; attaches a lazily formatted provenance label
+during `inspect-unit`, with zero string allocation otherwise. -/
+@[implemented_by withInspectOriginLazyImpl]
+def withInspectOriginLazy {α : Type} (_origin : Unit → String) (f : Unit → α) : α :=
   f ()
 
-private unsafe def withInspectRuleOriginImpl {α : Type} (rule : Unit → String)
-    (term : List Nat → String) (isLeaf : Bool) (f : Unit → α) : α :=
+private unsafe def withInspectArgOriginImpl {α : Type} (idx : Nat) (f : Unit → α) : α :=
   unsafeBaseIO do
     match ← inspectActiveNode.get with
     | none => pure (f ())
     | some _ =>
       let prev ← inspectSubtypeOrigin.get
-      let names ← inspectActiveNames.get
-      let tm := term names
-      let next := match prev with
-        | some outer =>
-          if isLeaf then
-            if outer == "receiver" && tm == "undefined" then outer
-            else s!"{outer} ({tm})"
-          else s!"{outer}: {rule ()} on {tm}"
-        | none =>
-          if isLeaf then s!"{rule ()} {tm}"
-          else s!"{rule ()} on {tm}"
-      inspectSubtypeOrigin.set (some next)
+      inspectSubtypeOrigin.set (some s!"arg #{idx}")
       let r := f ()
       inspectSubtypeOrigin.set prev
       pure r
 
-/-- Logical identity for `f ()`; records a rule/term provenance label for
-`coerce` checks during `inspect-unit`, composing cleanly with any enclosing
-role (such as `"receiver"` or `"arg #0"`). -/
-@[implemented_by withInspectRuleOriginImpl]
-def withInspectRuleOrigin {α : Type} (_rule : Unit → String)
-    (_term : List Nat → String) (_isLeaf : Bool) (f : Unit → α) : α :=
+/-- Logical identity for `f ()`; attaches `"arg #{idx}"` provenance during
+`inspect-unit` with zero closure or string allocation otherwise. -/
+@[implemented_by withInspectArgOriginImpl]
+def withInspectArgOrigin {α : Type} (_idx : Nat) (f : Unit → α) : α :=
   f ()
 
 private unsafe def withInspectSpeculativeImpl {α : Type} (f : Unit → α) : α :=
@@ -342,33 +389,44 @@ otherwise. -/
 def withInspectSpeculative {α : Type} (f : Unit → α) : α :=
   f ()
 
+/-- Current subtype-log length for node `l` (transactional checkpoint). -/
+def inspectSubtypesMark (l : Nat) : BaseIO Nat := do
+  return ((← inspectNodeSubtypes.get).getD l #[]).size
+
+/-- Extract and shrink away subtype checks recorded for node `l` since `mark`. -/
+def inspectSubtypesTakeFrom (l mark : Nat) : BaseIO (Array InspectSubtypeCheck) := do
+  let m ← inspectNodeSubtypes.get
+  let cur := m.getD l #[]
+  if cur.size ≤ mark then
+    return #[]
+  let taken := cur.extract mark cur.size
+  inspectNodeSubtypes.set (m.insert l (cur.shrink mark))
+  return taken
+
+/-- Restore previously rolled-back `failed` checks before checks added since `mark`. -/
+def inspectSubtypesRestore (l mark : Nat) (failed : Array InspectSubtypeCheck) : BaseIO Unit := do
+  if failed.isEmpty then return ()
+  let m ← inspectNodeSubtypes.get
+  let cur := m.getD l #[]
+  let tail := cur.extract mark cur.size
+  inspectNodeSubtypes.set (m.insert l ((cur.shrink mark) ++ failed ++ tail))
+
 private unsafe def withInspectChoiceImpl {α : Type} (ok : α → Bool)
     (first : Unit → α) (second : Unit → α → α) : α :=
   unsafeBaseIO do
     match ← inspectActiveNode.get with
     | none => pure (second () (first ()))
     | some l =>
-      let m0 ← inspectNodeSubtypes.get
-      let mark := (m0.getD l #[]).size
+      let mark ← inspectSubtypesMark l
       let r1 := first ()
       if ok r1 then
         pure (second () r1)
       else
-        let m1 ← inspectNodeSubtypes.get
-        let cur1 := m1.getD l #[]
-        let failed1 := cur1.extract mark cur1.size
-        if !failed1.isEmpty then
-          inspectNodeSubtypes.set (m1.insert l (cur1.extract 0 mark))
+        let failed1 ← inspectSubtypesTakeFrom l mark
         let r2 := second () r1
-        if ok r2 then
-          pure r2
-        else
-          if !failed1.isEmpty then
-            let m2 ← inspectNodeSubtypes.get
-            let cur2 := m2.getD l #[]
-            let failed2 := cur2.extract mark cur2.size
-            inspectNodeSubtypes.set (m2.insert l ((cur2.extract 0 mark) ++ failed1 ++ failed2))
-          pure r2
+        if !ok r2 then
+          inspectSubtypesRestore l mark failed1
+        pure r2
 
 /-- Logical identity for `second () (first ())`; during `inspect-unit`, drops
 subtype checks from a failed first branch whenever the second branch succeeds,
@@ -377,44 +435,57 @@ and restores them in order when both fail. -/
 def withInspectChoice {α : Type} (_ok : α → Bool) (first : Unit → α) (second : Unit → α → α) : α :=
   second () (first ())
 
-/-- Tail-recursive list fold stopping at the first `ok` state. -/
-def findUntil {α β : Type} (ok : α → Bool) (step : α → β → α) (acc : α) : List β → α
-  | [] => acc
-  | x :: xs =>
-    let acc' := step acc x
-    if ok acc' then acc' else findUntil ok step acc' xs
-
-private unsafe def withInspectFindImpl {α β : Type} (ok : α → Bool) (step : α → β → α)
-    (init : α) (xs : List β) : α :=
+private unsafe def inspectPushScopeImpl {α : Type} (x : α) : α :=
   unsafeBaseIO do
     match ← inspectActiveNode.get with
-    | none => pure (findUntil ok step init xs)
+    | none => pure x
     | some l =>
-      let m0 ← inspectNodeSubtypes.get
-      let mark := (m0.getD l #[]).size
-      let mut acc := init
-      let mut failed : Array InspectSubtypeCheck := #[]
-      for x in xs do
-        acc := step acc x
-        if ok acc then
-          return acc
-        let m1 ← inspectNodeSubtypes.get
-        let cur := m1.getD l #[]
-        if cur.size > mark then
-          failed := failed ++ cur.extract mark cur.size
-          inspectNodeSubtypes.set (m1.insert l (cur.extract 0 mark))
-      if !failed.isEmpty then
-        let m2 ← inspectNodeSubtypes.get
-        let cur := m2.getD l #[]
-        inspectNodeSubtypes.set (m2.insert l (cur ++ failed))
-      pure acc
+      let mark ← inspectSubtypesMark l
+      inspectRollbackStack.modify (·.push (mark, #[]))
+      pure x
 
-/-- Logical identity for `findUntil ok step init xs`; constant stack space, and
-during `inspect-unit` discards subtype checks from earlier failed candidates
-once a later candidate succeeds. -/
-@[implemented_by withInspectFindImpl]
-def withInspectFind {α β : Type} (ok : α → Bool) (step : α → β → α) (init : α) (xs : List β) : α :=
-  findUntil ok step init xs
+/-- Logical identity for `x`; opens a subtype-rollback checkpoint for an
+imperative candidate loop during `inspect-unit`, zero closures on the hot path. -/
+@[implemented_by inspectPushScopeImpl]
+def inspectPushScope {α : Type} (x : α) : α := x
+
+private unsafe def inspectRollbackStepImpl {α : Type} (x : α) : α :=
+  unsafeBaseIO do
+    match ← inspectActiveNode.get with
+    | none => pure x
+    | some l =>
+      let st ← inspectRollbackStack.get
+      if h : st.size > 0 then
+        let idx := st.size - 1
+        let (mark, failed) := st[idx]
+        let taken ← inspectSubtypesTakeFrom l mark
+        if !taken.isEmpty then
+          inspectRollbackStack.set (st.set idx (mark, failed ++ taken))
+      pure x
+
+/-- Logical identity for `x`; rolls back subtype checks recorded by a failed
+candidate attempt into the enclosing checkpoint, zero closures on the hot path. -/
+@[implemented_by inspectRollbackStepImpl]
+def inspectRollbackStep {α : Type} (x : α) : α := x
+
+private unsafe def inspectPopScopeImpl {α : Type} (succeeded : Bool) (x : α) : α :=
+  unsafeBaseIO do
+    match ← inspectActiveNode.get with
+    | none => pure x
+    | some l =>
+      let st ← inspectRollbackStack.get
+      if h : st.size > 0 then
+        let (mark, failed) := st[st.size - 1]
+        inspectRollbackStack.set st.pop
+        if !succeeded then
+          inspectSubtypesRestore l mark failed
+      pure x
+
+/-- Logical identity for `x`; closes a subtype-rollback checkpoint, discarding
+failed candidate checks when `succeeded = true` and restoring them in order
+otherwise. Zero closures on the hot path. -/
+@[implemented_by inspectPopScopeImpl]
+def inspectPopScope {α : Type} (_succeeded : Bool) (x : α) : α := x
 
 private def bumpCounter (k : WorkKind) (n : Nat) : BaseIO Unit := do
   if ← unitWorkEnabled.get then

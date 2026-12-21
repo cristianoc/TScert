@@ -169,7 +169,7 @@ answers reassigned (`Answered.reassign`). -/
 theorem subtypeUsing_reassign (A B : Ty ι) (s : Answered G) :
     subtypeUsing (reassign G η) (images.reassign η) A B (Answered.reassign s η) =
       ((subtypeUsing G images A B s).1, Answered.reassign (subtypeUsing G images A B s).2 η) := by
-  unfold subtypeUsing observeSubtypeQuery
+  unfold subtypeUsing subtypeUsingRaw observeSubtypeQuery
   cases hget : s.subtypes.get? (A, B) with
   | some r =>
     have hget' : (Answered.reassign s η).subtypes.get? (A, B) = some r := hget
@@ -269,7 +269,7 @@ theorem returnCheck_reassign (goal : ControlFlow.Goal ι) (ensures : List HeapKn
         split
         · rfl
         · split
-          · simp only [subtypeUsing_reassign]
+          · simp only [SinglePass.withInspectOrigin, subtypeUsing_reassign]
           · rfl
     | asserts T _ =>
       dsimp only
@@ -279,7 +279,7 @@ theorem returnCheck_reassign (goal : ControlFlow.Goal ι) (ensures : List HeapKn
         split
         · rfl
         · split
-          · simp only [subtypeUsing_reassign]
+          · simp only [SinglePass.withInspectOrigin, subtypeUsing_reassign]
           · rfl
 
 omit [DecidableEq ι] [Hashable ι] [Instantiates ι] in

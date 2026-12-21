@@ -1260,7 +1260,7 @@ def directCall (G : NormalGraph ι) (images : InstanceImageCheck G) (Γ : List (
     | [PositiveNormalization.Clause.callable _ _ L _ _] => pure (L, ProgramCertificates.Rule.callCallable)
     | cs => return timedKind s!"direct: clauses {cs.length}" fun _ => (none, answers)
   let some argSlots := args.mapM (fun (a : Tm) => match a with | Tm.var i => some i | _ => none) | return timedKind "direct: args" fun _ => (none, answers)
-  let mut answers := answers
+  let mut answers := inspectPushScope answers
   -- A slot read at `D`: its leaf, coerced where its type is not `D`.
   let leaf := fun (i : Nat) (B : Ty ι) => ProgramCertificates.Evidence.node ⟨Γ, Tm.var i, B⟩ ProgramCertificates.Rule.var []
   let L : List (CallEffects.Arrow (Ty ι)) := L
@@ -1279,20 +1279,15 @@ def directCall (G : NormalGraph ι) (images : InstanceImageCheck G) (Γ : List (
       let mut ok := true
       let operands := (recv, p.receiver) :: (args.zip p.arguments)
       for (a, D) in operands do
-        let role := fun _ => if parts.size == 0 then "receiver" else s!"arg #{parts.size - 1}"
         match a with
         | .var i =>
           let some B := Γ[i]? | ok := false; break
           let e := leaf i B
           if same B D then
-            let e := withInspectOrigin role fun _ =>
-              CertificateProducer.withEvidenceOrigin e fun _ =>
-                CertificateProducer.observeReflexiveSubtype G B e
-            parts := parts.push e
+            parts := parts.push (CertificateProducer.observeArgReflexive G parts.size e B e)
           else
-            let (res, a') := withInspectOrigin role fun _ =>
-              CertificateProducer.withEvidenceOrigin e fun _ =>
-                subtypeUsing G images B D answers
+            let (res, a') := CertificateProducer.withArgRoleOrigin parts.size e fun _ =>
+              subtypeUsing G images B D answers
             answers := a'
             match res.value with
             | some pr => parts := parts.push (coerceBy pr e D)
@@ -1303,32 +1298,34 @@ def directCall (G : NormalGraph ι) (images : InstanceImageCheck G) (Γ : List (
           -- `undefined` at its own type, coerced to `D`, as the search finds it.
           let e := ProgramCertificates.Evidence.node ⟨Γ, Tm.undef, D⟩ ProgramCertificates.Rule.undef []
           if (ProgramCertificates.checkTreeUsing G images e (fun _ => false) []) then
-            let e := withInspectOrigin role fun _ => CertificateProducer.observeReflexiveSubtype G D e
-            parts := parts.push e
+            parts := parts.push (CertificateProducer.observeArgReflexive G parts.size e D e)
           else
             let U := undefTy.getD []
-            let (res, a') := withInspectOrigin role fun _ => subtypeUsing G images U D answers
+            let eu := ProgramCertificates.Evidence.node ⟨Γ, Tm.undef, U⟩ ProgramCertificates.Rule.undef []
+            let (res, a') := CertificateProducer.withArgRoleOrigin parts.size eu fun _ =>
+              subtypeUsing G images U D answers
             answers := a'
             match res.value with
-            | some pr => parts := parts.push (coerceBy pr (ProgramCertificates.Evidence.node ⟨Γ, Tm.undef, U⟩ ProgramCertificates.Rule.undef []) D)
+            | some pr => parts := parts.push (coerceBy pr eu D)
             | none =>
               ok := timedKind s!"direct: undefined operand" fun _ => false
               break
         | _ =>
           ok := timedKind s!"direct: operand term" fun _ => false
           break
-      if !ok then continue
+      if !ok then
+        answers := inspectRollbackStep answers
+        continue
       let _ := argSlots
       let ef := leaf f F
       let (res, a') := if same p.result A then
-          withInspectOrigin (fun _ => "call result") fun _ =>
-            CertificateProducer.observeReflexiveSubtype G p.result
-              (CheckResult.ofBool true |>.map fun _ => ({} : PositiveCertificates.SubtypeChoices ι), answers)
-        else withInspectOrigin (fun _ => "call result") fun _ => subtypeUsing G images p.result A answers
+          CertificateProducer.observeReflexiveSubtype "call result" G p.result
+            (CheckResult.ofBool true |>.map fun _ => ({} : PositiveCertificates.SubtypeChoices ι), answers)
+        else withInspectOrigin "call result" fun _ => subtypeUsing G images p.result A answers
       answers := a'
-      let some sub := res.value | continue
-      return (some (coerceBy sub (.node ⟨Γ, t, p.result⟩ (r p.effect) (ef :: parts.toList)) A, phase), answers)
-  return timedKind s!"direct: no signature of {L.length}" fun _ => (none, answers)
+      let some sub := res.value | answers := inspectRollbackStep answers; continue
+      return inspectPopScope true (some (coerceBy sub (.node ⟨Γ, t, p.result⟩ (r p.effect) (ef :: parts.toList)) A, phase), answers)
+  return timedKind s!"direct: no signature of {L.length}" fun _ => inspectPopScope false (none, answers)
 
 /-- Whether slot `f` in `Γ` is a callable declaring a signature with a fresh
 array result (`ExitSchema.freshResult`). -/
@@ -2307,7 +2304,7 @@ def returnCheck (G : NormalGraph ι) (images : InstanceImageCheck G) (goal : Goa
         | none => []
       let (within, answers) := held.foldl (fun (within, answers) p =>
         if within then (within, answers) else match refined[p]? with
-          | some B => let (res, a') := subtypeUsing G images B T answers; (res.value.isSome, a')
+          | some B => let (res, a') := withInspectOrigin "promise" fun _ => subtypeUsing G images B T answers; (res.value.isSome, a')
           | none => (false, answers)) (false, answers)
       (if !(answerOk && (vacuous || within)) then
         some s!"return at node {l}: the promise{if l == debugNode then s!" answer {answerOk} vacuous {vacuous} held {held} arg {argName} start {start} slot {goal.slot} names {entry.names} yields {ys.length}" else ""}"
@@ -3574,7 +3571,7 @@ def checkedStep (G : NormalGraph ι) (images : InstanceImageCheck G) (pool : Lis
     -- A call of a slot: its derivation read off the callee's signatures
     -- (`directCall`), its step `ordinary`; otherwise the search.
     let (direct, r, a, directFast) := withInspectChoice
-      (fun p => p.2.1.value.isSome)
+      (fun p => p.1.isSome)
       (fun _ =>
         let (direct, a0) := match node.expression with
           | .invoke .. => timedKind "direct call" fun _ => directCall G images Γr node.expression c.type admits undefTy answers
@@ -5071,9 +5068,10 @@ def exitTypes (G : NormalGraph ι) (images : InstanceImageCheck G) (env : WalkEn
   let c := env.claimed[l]!
   let width := c.context.length
   let entry := en.entry
-  let (ok, answers) := diffSubtypes G images Γ tc.context diff observed acc.answers
-  if ok then .ok ({ acc with answers }, .subtypes)
+  let (ok, answers) := diffSubtypes G images Γ tc.context diff observed (inspectPushScope acc.answers)
+  if ok then inspectPopScope true (.ok ({ acc with answers }, .subtypes))
   else
+    let answers := inspectRollbackStep answers
     -- The edge as the search reads it, its observation included.
     let counts := { acc.counts with edgeSearches := acc.counts.edgeSearches + 1 }
     let (ko, _, _) := materialize { names, store := edgeStore } (if pushed then width + 1 else width)
@@ -5087,9 +5085,10 @@ def exitTypes (G : NormalGraph ι) (images : InstanceImageCheck G) (env : WalkEn
     let (found, a) := timedKind "edge search" fun _ => checkedEdge G images env.claimed tc.context Γk t observed ko answers
     let answers := keepSummaries answers a
     if !found && isHandler then
-      .error (WalkStop.mk (.refused s!"handler edge from node {l} to node {t.label}") counts answers acc.trace .edge)
-    else if found then .ok ({ acc with answers, counts }, .edge ko)
+      inspectPopScope false (.error (WalkStop.mk (.refused s!"handler edge from node {l} to node {t.label}") counts answers acc.trace .edge))
+    else if found then inspectPopScope true (.ok ({ acc with answers, counts }, .edge ko))
     else
+      let answers := inspectRollbackStep answers
       -- The edge's context as the step's yields refine it
       -- (`produceNodeAt`): what a test or a promise establishes.
       let ys := acc.yields.getD []
@@ -5099,14 +5098,15 @@ def exitTypes (G : NormalGraph ι) (images : InstanceImageCheck G) (env : WalkEn
       let answers := keepSummaries answers a
       let (found, answers, typed) := if found then (found, answers, ExitTyped.refined Γ' outL ys)
         else
+          let answers := inspectRollbackStep answers
           let (Γm, answers) := mixedContext G images Γ Γ' tc.context t.mapping answers
           if Γm != Γ' then
             let (found, a) := checkedEdge G images env.claimed tc.context Γm t observed outL answers
             (found, keepSummaries answers a, ExitTyped.mixed Γm outL)
           else (found, answers, ExitTyped.mixed Γm outL)
       if !found then
-        .error (WalkStop.mk (.refused s!"edge from node {l} to node {t.label}{if l == env.debugNode then s!" fields {reprStr (readFields ko 0)} links {reprStr ko.links} diff {reprStr diff} implies {reprStr (en.implies.map fun x => (x.test, x.target))} names {reprStr (entry.names.take 6)} yields {reprStr (ys.map fun y => (y.target, y.conditional))}" else ""}") counts answers acc.trace .edge)
-      else .ok ({ acc with answers, counts }, typed)
+        inspectPopScope false (.error (WalkStop.mk (.refused s!"edge from node {l} to node {t.label}{if l == env.debugNode then s!" fields {reprStr (readFields ko 0)} links {reprStr ko.links} diff {reprStr diff} implies {reprStr (en.implies.map fun x => (x.test, x.target))} names {reprStr (entry.names.take 6)} yields {reprStr (ys.map fun y => (y.target, y.conditional))}" else ""}") counts answers acc.trace .edge))
+      else inspectPopScope true (.ok ({ acc with answers, counts }, typed))
 
 /-- **A refused edge's facts** (`EdgeFacts`), from node `l` at its exit
 `exit` to the target `t` (its claim `tc`), refused for `requirement`, the
@@ -5506,7 +5506,9 @@ def visitBodyFast (G : NormalGraph ι) (images : InstanceImageCheck G) (env : Wa
     (l : Nat) : Except (WalkStop ι G) (WalkState ι G) :=
   match visitEntry G images env σ l with
   | .error stop => .error stop
-  | .ok en => match visitStep G images env σ l en with
+  | .ok en =>
+    let en := setInspectActiveNames en.entry.names en
+    match visitStep G images env σ l en with
     | .error stop => .error stop
     | .ok sd =>
       let labels := σ.walk.labels
@@ -5514,9 +5516,9 @@ def visitBodyFast (G : NormalGraph ι) (images : InstanceImageCheck G) (env : Wa
       let fresh := σ.fresh
       let visited := σ.walk.visited
       let stepSummaries := sd.stepAnswers.summaries.size
-      let σx := { σ with walk := { σ.walk with labels := #[], visits := #[] } }
+      let σx := setInspectOrigin (some "edge") { σ with walk := { σ.walk with labels := #[], visits := #[] } }
       let sdx := sd.light
-      match withInspectOrigin (fun _ => "edge") fun _ => visitExits G images env σx l en (keptDone env l en sdx) with
+      match setInspectOrigin none (visitExits G images env σx l en (keptDone env l en sdx)) with
       | .error stop => .error stop
       | .ok ex =>
         .ok { walk := { labels := labels.set! l { LabelWalk.ofVisit fresh en sdx (ex.regional.map (·.state)) with
@@ -5532,10 +5534,11 @@ def visitBodyFast (G : NormalGraph ι) (images : InstanceImageCheck G) (env : Wa
   unfold visitBody visitBodyFast
   split
   · rfl
-  · split
+  · simp only [setInspectActiveNames]
+    split
     · rfl
     · rename_i sd _
-      simp only [keptDone_light, visitExits_light, withInspectOrigin]
+      simp only [keptDone_light, visitExits_light, setInspectOrigin]
       split <;> rfl
 
 /-- Re-export `DebugText.tyText` for inspection callers (`UnitCheck`). -/
@@ -5833,7 +5836,7 @@ table alone. -/
 def visitFast (G : NormalGraph ι) (images : InstanceImageCheck G) (env : WalkEnv ι G images) (σ : WalkState ι G)
     (l : Nat) : Except (WalkStop ι G) (WalkState ι G) :=
   let pre := σ.answers.summaries
-  match withInspectNode l (fun _ => (entryStart G env σ l).base.names) fun _ => visitBody G images env σ l with
+  match withInspectNode l fun _ => visitBody G images env σ l with
   | .ok σ' => .ok { σ' with answers := keepSummariesOf pre σ'.answers }
   | .error stop =>
     recordWalkInspect

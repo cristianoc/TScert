@@ -367,7 +367,7 @@ function main(): void {
     const pairSubs = runCliProc([statedFile, "--fn", "pairAt", "-dsubtypes"], 0, env);
     assert.match(pairSubs.stdout, /── subtypes ──/);
     assert.match(pairSubs.stdout, /subtypes:\s+\d+ ✓/);
-    assert.match(pairSubs.stdout, /subtype \[receiver\]: undefined <: value ✓/);
+    assert.match(pairSubs.stdout, /subtype \[receiver \(undefined\)\]: undefined <: value ✓/);
     assert.match(pairSubs.stdout, /subtype \[arg #\d+ \(%\d+\)\]: 1 <: number ✓/);
     assert.match(pairSubs.stdout, /subtype \[arg #\d+ \(%\d+\)\]: number\[\] <: readonly number\[\] ✓/);
     assert.match(pairSubs.stdout, /subtype \[call result\]: number <: number ✓/);
@@ -396,7 +396,7 @@ function main(): void {
 
     const strSubs = runCliProc([strIdxFile, "--project", badProj, "--fn", "greet", "-dcalculus", "-dsubtypes"], 1, env);
     assert.match(strSubs.stdout, /── calculus & subtypes ──/);
-    assert.match(strSubs.stdout, /subtype \[receiver\]: undefined <: value ✓/);
+    assert.match(strSubs.stdout, /subtype \[receiver \(undefined\)\]: undefined <: value ✓/);
     assert.match(strSubs.stdout, /subtype \[arg #0 \(%name\)\]: string <: string ✓/);
     assert.match(strSubs.stdout, /subtype \[call result\]: number <: number ✓/);
     assert.match(strSubs.stdout, /subtype \[var %s\]: string <: string ✓/);
@@ -450,6 +450,7 @@ function main(): void {
     const prunedOut = runCliProc([prunedFile, "--project", badProj, "-dcalculus", "-dsubtypes"], 0, env);
     assert.match(prunedOut.stdout, /✓ verified/);
     assert.doesNotMatch(prunedOut.stdout, /✗/);
+    assert.doesNotMatch(prunedOut.stdout, /subtype: /);
 
     // 18. Direct call refusal attributes the failing argument check to `[arg #0]` cleanly.
     const badArgFile = join(badProj, "bad-call-arg.ts");
@@ -470,7 +471,7 @@ function main(): void {
       1,
       env,
     );
-    assert.match(badArgOut.stdout, /subtype \[receiver\]: undefined <: value ✓/);
+    assert.match(badArgOut.stdout, /subtype \[receiver \(undefined\)\]: undefined <: value ✓/);
     assert.match(badArgOut.stdout, /subtype \[arg #0 \(%x\)\]: undefined \| string <: string ✗ \(undefined\)/);
 
     process.stdout.write(

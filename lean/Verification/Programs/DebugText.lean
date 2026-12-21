@@ -401,81 +401,77 @@ def sep (f : HeapSeparation.Fact) : String :=
     let body := String.intercalate " | " pieces
     if allClauses.length > 8 then body ++ s!" | … ({allClauses.length} arms)" else body
 
-/-- Short human-readable name for every constructor of `ProgramCertificates.Rule`
-(exhaustive by induction). -/
-@[nospecialize] def ruleName {ι : Type} : ProgramCertificates.Rule ι → String
-  | .var => "var"
-  | .nul => "null"
-  | .undef => "undef"
-  | .tru => "true"
-  | .fls => "false"
-  | .truLit => "trueLit"
-  | .flsLit => "falseLit"
-  | .numLit => "numLit"
-  | .num => "num"
-  | .strLit => "strLit"
-  | .str => "str"
-  | .bigintLit => "bigintLit"
-  | .bigint => "bigint"
-  | .funGraph _ => "funGraph"
-  | .funGraphSelf => "funGraphSelf"
-  | .ctorScheme _ => "ctorScheme"
-  | .ctorGraph _ => "ctorGraph"
-  | .callableGraph _ => "callableGraph"
-  | .app _ => "call"
-  | .letE => "let"
-  | .alloc => "alloc"
-  | .read => "read"
-  | .readView => "readView"
-  | .write => "write"
-  | .arith => "arith"
-  | .test => "test"
-  | .readDict .. => "readDict"
-  | .indexDict .. => "indexDict"
-  | .readOptional .. => "readOptional"
-  | .readProto _ => "readProto"
-  | .arrLit => "arrLit"
-  | .elem => "elem"
-  | .setElem => "setElem"
-  | .len => "len"
-  | .lenStr => "lenStr"
-  | .elemStr .. => "elemStr"
-  | .elemOpt _ => "elemOpt"
-  | .elemAny _ => "elemAny"
-  | .ifBool => "ifBool"
-  | .ifTrue => "ifTrue"
-  | .ifFalse => "ifFalse"
-  | .ifKnown _ => "ifKnown"
-  | .ifBoolVar .. => "ifBoolVar"
-  | .unionVar _ => "unionVar"
-  | .callCallable _ => "callCallable"
-  | .readCallable => "readCallable"
-  | .readBagView => "readBagView"
-  | .writeCallable => "writeCallable"
-  | .arrParts .. => "arrParts"
-  | .callRest .. => "callRest"
-  | .callPacked .. => "callPacked"
-  | .bindE => "bind"
-  | .bindRestE => "bindRest"
-  | .bindMember .. => "bindMember"
-  | .construct _ => "construct"
-  | .constructRest .. => "constructRest"
-  | .sub _ => "sub"
-  | .throw => "throw"
-  | .merge _ => "merge"
-  | .makeKey => "makeKey"
-  | .lenView _ => "lenView"
-  | .readSummary _ => "readSummary"
+/-- Short human-readable name and leaf flag for every constructor of
+`ProgramCertificates.Rule` (exhaustive by induction, no wildcard). -/
+@[nospecialize] def ruleInfo {ι : Type} : ProgramCertificates.Rule ι → String × Bool
+  | .var => ("var", true)
+  | .nul => ("null", true)
+  | .undef => ("undef", true)
+  | .tru => ("true", true)
+  | .fls => ("false", true)
+  | .truLit => ("trueLit", true)
+  | .flsLit => ("falseLit", true)
+  | .numLit => ("numLit", true)
+  | .num => ("num", true)
+  | .strLit => ("strLit", true)
+  | .str => ("str", true)
+  | .bigintLit => ("bigintLit", true)
+  | .bigint => ("bigint", true)
+  | .funGraph _ => ("funGraph", false)
+  | .funGraphSelf => ("funGraphSelf", false)
+  | .ctorScheme _ => ("ctorScheme", false)
+  | .ctorGraph _ => ("ctorGraph", false)
+  | .callableGraph _ => ("callableGraph", false)
+  | .app _ => ("call", false)
+  | .letE => ("let", false)
+  | .alloc => ("alloc", false)
+  | .read => ("read", false)
+  | .readView => ("readView", false)
+  | .write => ("write", false)
+  | .arith => ("arith", false)
+  | .test => ("test", false)
+  | .readDict .. => ("readDict", false)
+  | .indexDict .. => ("indexDict", false)
+  | .readOptional .. => ("readOptional", false)
+  | .readProto _ => ("readProto", false)
+  | .arrLit => ("arrLit", false)
+  | .elem => ("elem", false)
+  | .setElem => ("setElem", false)
+  | .len => ("len", false)
+  | .lenStr => ("lenStr", false)
+  | .elemStr .. => ("elemStr", false)
+  | .elemOpt _ => ("elemOpt", false)
+  | .elemAny _ => ("elemAny", false)
+  | .ifBool => ("ifBool", false)
+  | .ifTrue => ("ifTrue", false)
+  | .ifFalse => ("ifFalse", false)
+  | .ifKnown _ => ("ifKnown", false)
+  | .ifBoolVar .. => ("ifBoolVar", false)
+  | .unionVar _ => ("unionVar", false)
+  | .callCallable _ => ("callCallable", false)
+  | .readCallable => ("readCallable", false)
+  | .readBagView => ("readBagView", false)
+  | .writeCallable => ("writeCallable", false)
+  | .arrParts .. => ("arrParts", false)
+  | .callRest .. => ("callRest", false)
+  | .callPacked .. => ("callPacked", false)
+  | .bindE => ("bind", false)
+  | .bindRestE => ("bindRest", false)
+  | .bindMember .. => ("bindMember", false)
+  | .construct _ => ("construct", false)
+  | .constructRest .. => ("constructRest", false)
+  | .sub _ => ("sub", false)
+  | .throw => ("throw", false)
+  | .merge _ => ("merge", false)
+  | .makeKey => ("makeKey", false)
+  | .lenView _ => ("lenView", false)
+  | .readSummary _ => ("readSummary", false)
 
-/-- Whether a `ProgramCertificates.Rule` is a leaf (variable or literal). -/
-@[nospecialize] def ruleIsLeaf {ι : Type} : ProgramCertificates.Rule ι → Bool
-  | .var | .nul | .undef | .tru | .fls | .truLit | .flsLit
-  | .numLit | .num | .strLit | .str | .bigintLit | .bigint => true
-  | _ => false
-
-/-- Format a term using entry slot names (`vK`, falling back to `#i`). -/
-def termWithNames (names : List Nat) (t : Tm) : String :=
-  termWith (fun i => match names[i]? with | some v => s!"v{v}" | none => s!"#{i}") 8 [] t
+/-- Format a term using entry slot names (`vK`, falling back to `#i`), accounting
+for `depth` enclosing `letE` binders (`$let0`, …, `$let{depth-1}`). -/
+def termWithNamesAt (names : List Nat) (depth : Nat) (t : Tm) : String :=
+  let env := (List.range depth).reverse.map (s!"$let{·}")
+  termWith (fun i => match names[i]? with | some v => s!"v{v}" | none => s!"#{i}") 8 env t
 
 end Verification.DebugText
 

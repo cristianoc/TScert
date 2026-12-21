@@ -161,6 +161,7 @@ theorem exitTypes_prefix {env : WalkEnv ι G I} {l : Nat} {en : Entered ι} {sd 
     (h : exitTypes G I env l en sd out t tc Γ names store pushed handler obs first diff acc = .ok (result, typed)) :
     SumsPrefix acc.answers result.answers := by
   unfold exitTypes at h
+  simp (config := { zeta := false, iota := false, proj := false }) only [SinglePass.inspectPushScope, SinglePass.inspectRollbackStep, SinglePass.inspectPopScope] at h
   extract_lets node c width entry src counts ys outL Γr at h
   split at h
   rename_i ok a hd
@@ -168,7 +169,8 @@ theorem exitTypes_prefix {env : WalkEnv ι G I} {l : Nat} {en : Entered ι} {sd 
   rw [hd] at hp
   split at h
   · cases h; exact hp
-  · split at h
+  · extract_lets _ at h
+    split at h
     extract_lets ko at h
     split at h
     rename_i found a1 hf
@@ -179,7 +181,7 @@ theorem exitTypes_prefix {env : WalkEnv ι G I} {l : Nat} {en : Entered ι} {sd 
     · split at h
       · cases h; exact hp1
       · split at h
-        extract_lets answersR at h
+        extract_lets answersR answersM at h
         have hp3 : SumsPrefix acc.answers answersR := hp1.trans (keep_prefix _ _)
         split at h
         rename_i foundM a4 typ hmixed
@@ -188,7 +190,7 @@ theorem exitTypes_prefix {env : WalkEnv ι G I} {l : Nat} {en : Entered ι} {sd 
           · cases hmixed; exact hp3
           · split at hmixed
             rename_i Γm am hmix
-            have hm := mixedContext_prefix (I := I) Γ Γr tc.context t.mapping answersR
+            have hm := mixedContext_prefix (I := I) Γ Γr tc.context t.mapping answersM
             rw [hmix] at hm
             split at hmixed
             · split at hmixed
