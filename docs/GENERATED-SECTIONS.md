@@ -47,7 +47,7 @@ section's text. Each producer's export is computed once per run.
 
 ## The inductive rule catalog export
 
-`verifier --export rules catalog` prints a JSON document of every rule-bearing inductive (`HasTyWith`, `Rule`, `CallArrow`, `ArrowCert`, `StepEvidence`) extracted at compile time from the Lean environment (`RuleExport.inductiveRules%`), together with `ArithmeticRules.rules`. Both `dev/generated-sections.mts` (for [RULES.md](RULES.md) and [REQUEST-PROTOCOL.md](REQUEST-PROTOCOL.md)) and the CLI (`--rule <name>`, `--rules [filter]`) read from this single export.
+`verifier --export rules catalog` prints a JSON document of every rule-bearing inductive (`HasTyWith`, `Rule`, `CallArrow`, `ArrowCert`, `StepEvidence`) structurally formatted and pre-serialized at compile time from the Lean kernel environment (`RuleExportMeta.inductiveCatalogFields%`), together with compile-time-verified `Rule ↔ HasTyWith` certificate links, `ArithmeticRules.rules`, and `arithmeticMarkdown`. Both `dev/generated-sections.mts` (for [RULES.md](RULES.md), [REQUEST-PROTOCOL.md](REQUEST-PROTOCOL.md), and standalone LaTeX/PDF) and the CLI (`--rule <name>`, `--rules [filter]`) read from this single export via [`tools/rule-catalog.mts`](../tools/rule-catalog.mts).
 
 ## The step rules' export
 

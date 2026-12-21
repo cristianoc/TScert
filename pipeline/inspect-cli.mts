@@ -15,6 +15,12 @@ import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import type { Json } from "../tools/calculus.mts";
 import { decodeFlowDocument, type BindingPlan, type ExecutionOperation, type ExecutionPlan } from "../tools/source-flow.mts";
+import {
+  loadRuleCatalog,
+  pairedCertificatesFor,
+  type CatalogArithRule,
+  type CatalogInductiveRule,
+} from "../tools/rule-catalog.mts";
 import { readInvocationLog, type AttemptRecord, type UnitWork } from "./stages.mts";
 
 export type DumpSection = "lowering" | "calculus" | "facts" | "subtypes" | "effects" | "work" | "contracts";
@@ -2617,737 +2623,7 @@ export function colorizeInspection(text: string, enabled: boolean): string {
     .join("\n");
 }
 
-// ── Programmatic rule catalog (`--rule`, `--rules`, `docs/RULES.md`) ────────
-
-export type CatalogField = {
-  name: string;
-  type: string;
-};
-
-export type CatalogInductiveRule = {
-  family: string;
-  inductive: string;
-  name: string;
-  declaration: string;
-  soundness: string;
-  doc: string;
-  params: CatalogField[];
-  fields: CatalogField[];
-  premises: string[];
-  conclusion: string;
-};
-
-export type CatalogArithRule = {
-  family: "arithmetic";
-  name: string;
-  declaration: string;
-  display: string;
-  operation: string;
-  evidence: { kind: "proved"; proof: string } | { kind: "assumed"; contracts: string[] };
-  lemmas: string[];
-  variables: { var: string; role: string; sort: string }[];
-  constant: string | null;
-  premises: string[];
-  conclusion: string[];
-  atoms: string[];
-  effect: string[];
-  allocates: boolean;
-};
-
-export type RuleCatalog = {
-  typing: CatalogInductiveRule[];
-  evidence: CatalogInductiveRule[];
-  arrow: CatalogInductiveRule[];
-  arrowCert: CatalogInductiveRule[];
-  step: CatalogInductiveRule[];
-  arithmetic: CatalogArithRule[];
-};
-
-function decodeCatalogFields(raw: readonly unknown[]): CatalogField[] {
-  const out: CatalogField[] = [];
-  for (const item of raw) {
-    if (!isObj(item)) continue;
-    out.push({ name: strField(item, "name"), type: strField(item, "type") });
-  }
-  return out;
-}
-
-function decodeInductiveRules(raw: readonly unknown[]): CatalogInductiveRule[] {
-  const out: CatalogInductiveRule[] = [];
-  for (const item of raw) {
-    if (!isObj(item)) continue;
-    out.push({
-      family: strField(item, "family"),
-      inductive: strField(item, "inductive"),
-      name: strField(item, "name"),
-      declaration: strField(item, "declaration"),
-      soundness: strField(item, "soundness"),
-      doc: strField(item, "doc"),
-      params: decodeCatalogFields(arrField(item, "params")),
-      fields: decodeCatalogFields(arrField(item, "fields")),
-      premises: strArrField(item, "premises"),
-      conclusion: strField(item, "conclusion"),
-    });
-  }
-  return out;
-}
-
-function decodeArithRules(raw: readonly unknown[]): CatalogArithRule[] {
-  const out: CatalogArithRule[] = [];
-  for (const item of raw) {
-    if (!isObj(item)) continue;
-    const evRaw = item["evidence"];
-    const evidence: CatalogArithRule["evidence"] =
-      isObj(evRaw) && strField(evRaw, "kind") === "proved"
-        ? { kind: "proved", proof: strField(evRaw, "proof") }
-        : { kind: "assumed", contracts: isObj(evRaw) ? strArrField(evRaw, "contracts") : [] };
-    const variables: { var: string; role: string; sort: string }[] = [];
-    for (const v of arrField(item, "variables")) {
-      if (!isObj(v)) continue;
-      variables.push({ var: strField(v, "var"), role: strField(v, "role"), sort: strField(v, "sort") });
-    }
-    out.push({
-      family: "arithmetic",
-      name: strField(item, "name"),
-      declaration: strField(item, "declaration"),
-      display: strField(item, "display"),
-      operation: strField(item, "operation"),
-      evidence,
-      lemmas: strArrField(item, "lemmas"),
-      variables,
-      constant: optStrField(item, "constant"),
-      premises: strArrField(item, "premises"),
-      conclusion: strArrField(item, "conclusion"),
-      atoms: strArrField(item, "atoms"),
-      effect: strArrField(item, "effect"),
-      allocates: boolField(item, "allocates"),
-    });
-  }
-  return out;
-}
-
-/** Invoke `verifier --export rules catalog` and decode the complete rule catalog. */
-export function loadRuleCatalog(verifierPath: string): RuleCatalog {
-  const res = spawnSync(verifierPath, ["--export", "rules", "catalog"], {
-    encoding: "utf8",
-    maxBuffer: 16 * 1024 * 1024,
-  });
-  if (res.status !== 0) {
-    throw new Error(`verifier --export rules catalog failed (exit ${res.status ?? -1}): ${(res.stderr || "").trim()}`);
-  }
-  const parsed: unknown = JSON.parse(res.stdout);
-  if (!isObj(parsed)) throw new Error("verifier --export rules catalog did not return a JSON object");
-  return {
-    typing: decodeInductiveRules(arrField(parsed, "typing")),
-    evidence: decodeInductiveRules(arrField(parsed, "evidence")),
-    arrow: decodeInductiveRules(arrField(parsed, "arrow")),
-    arrowCert: decodeInductiveRules(arrField(parsed, "arrowCert")),
-    step: decodeInductiveRules(arrField(parsed, "step")),
-    arithmetic: decodeArithRules(arrField(parsed, "arithmetic")),
-  };
-}
-
-/** Read one balanced Lean term argument starting at `pos`, returning `[arg, nextPos]`. */
-function readLeanArg(text: string, start: number): [string, number] | null {
-  let i = start;
-  while (i < text.length && text[i] === " ") i++;
-  if (i >= text.length) return null;
-  const ch = text[i];
-  if (ch === "(" || ch === "[" || ch === "{" || ch === "⟨") {
-    const close = ch === "(" ? ")" : ch === "[" ? "]" : ch === "{" ? "}" : "⟩";
-    let depth = 0;
-    const begin = i;
-    while (i < text.length) {
-      const c = text[i];
-      if (c === ch) depth++;
-      else if (c === close) {
-        depth--;
-        if (depth === 0) return [text.slice(begin, i + 1), i + 1];
-      }
-      i++;
-    }
-    return [text.slice(begin), text.length];
-  }
-  const begin = i;
-  while (i < text.length && text[i] !== " " && text[i] !== ")" && text[i] !== "]" && text[i] !== "}" && text[i] !== "," && text[i] !== ";") {
-    if (text[i] === "(" || text[i] === "[" || text[i] === "{") {
-      const inner = readLeanArg(text, i);
-      if (inner !== null) {
-        i = inner[1];
-        continue;
-      }
-    }
-    i++;
-  }
-  return i > begin ? [text.slice(begin, i), i] : null;
-}
-
-function stripOuterParens(s: string): string {
-  const t = s.trim();
-  if (!t.startsWith("(") || !t.endsWith(")")) return t;
-  let depth = 0;
-  for (let i = 0; i < t.length; i++) {
-    if (t[i] === "(") depth++;
-    else if (t[i] === ")") {
-      depth--;
-      if (depth === 0 && i < t.length - 1) return t;
-    }
-  }
-  return t.slice(1, -1).trim();
-}
-
-/** Replace every occurrence of a fixed-arity Lean head `head arg1 ... argN` with
- * `render(args)`, respecting nested parentheses/brackets/braces. */
-function rewriteLeanApp(text: string, head: string, arity: number, render: (args: readonly string[]) => string): string {
-  let out = "";
-  let pos = 0;
-  while (pos < text.length) {
-    const idx = text.indexOf(head, pos);
-    if (idx === -1) {
-      out += text.slice(pos);
-      break;
-    }
-    const prev = idx > 0 ? text[idx - 1] : " ";
-    const afterHead = idx + head.length;
-    const next = afterHead < text.length ? text[afterHead] : " ";
-    const boundaryBefore = prev === undefined || !/[A-Za-z0-9_.]/.test(prev);
-    const boundaryAfter = next === " ";
-    if (!boundaryBefore || !boundaryAfter) {
-      out += text.slice(pos, afterHead);
-      pos = afterHead;
-      continue;
-    }
-    const args: string[] = [];
-    let cur = afterHead;
-    let ok = true;
-    for (let k = 0; k < arity; k++) {
-      const r = readLeanArg(text, cur);
-      if (r === null) {
-        ok = false;
-        break;
-      }
-      args.push(r[0]);
-      cur = r[1];
-    }
-    if (!ok) {
-      out += text.slice(pos, afterHead);
-      pos = afterHead;
-      continue;
-    }
-    out += text.slice(pos, idx) + render(args);
-    pos = cur;
-  }
-  return out;
-}
-
-/** Strip redundant type annotations on bounded universal quantifiers:
- * `∀ (x : SomeType), x ∈ S → P` -> `∀ x ∈ S. P`. */
-function simplifyBoundedForalls(text: string): string {
-  let s = text;
-  let prev = "";
-  while (s !== prev) {
-    prev = s;
-    let out = "";
-    let pos = 0;
-    while (pos < s.length) {
-      const idx = s.indexOf("∀ (", pos);
-      if (idx === -1) {
-        out += s.slice(pos);
-        break;
-      }
-      const binder = readLeanArg(s, idx + 2);
-      if (binder === null || !binder[0].startsWith("(")) {
-        out += s.slice(pos, idx + 3);
-        pos = idx + 3;
-        continue;
-      }
-      const inner = stripOuterParens(binder[0]);
-      const colon = inner.indexOf(" : ");
-      const varName = colon === -1 ? "" : inner.slice(0, colon).trim();
-      const afterBinder = binder[1];
-      if (varName === "" || !/^[A-Za-z_][A-Za-z0-9_']*$/.test(varName) || !s.startsWith(", ", afterBinder)) {
-        out += s.slice(pos, idx + 3);
-        pos = idx + 3;
-        continue;
-      }
-      const afterComma = afterBinder + 2;
-      const memPrefix = `${varName} ∈ `;
-      if (!s.startsWith(memPrefix, afterComma)) {
-        out += s.slice(pos, idx + 3);
-        pos = idx + 3;
-        continue;
-      }
-      const arrowIdx = s.indexOf(" → ", afterComma + memPrefix.length);
-      if (arrowIdx === -1) {
-        out += s.slice(pos, idx + 3);
-        pos = idx + 3;
-        continue;
-      }
-      const coll = s.slice(afterComma + memPrefix.length, arrowIdx).trim();
-      out += s.slice(pos, idx) + `∀ ${varName} ∈ ${coll}. `;
-      pos = arrowIdx + 3;
-    }
-    s = out;
-  }
-  return s;
-}
-
-/** Rewrite union-type list concatenation `X ++ Y` to `X | Y` inside a type slot. */
-function formatTypeReadable(ty: string): string {
-  return ty.replace(/\s+\+\+\s+/g, " | ");
-}
-
-/** Format a positive clause in clean mathematical notation. */
-function formatClauseReadable(clause: string): string {
-  const c = stripOuterParens(clause);
-  if (c === "str") return "string";
-  if (c === "num") return "number";
-  if (c === "bool") return "boolean";
-  if (c === "nul") return "null";
-  if (c === "undef") return "undefined";
-  if (c === "bigint") return "bigint";
-  const singleArg = /^(numLit|strLit|boolLit|bigintLit|keyClause)\s+(.+)$/.exec(c);
-  if (singleArg && singleArg[1] !== undefined && singleArg[2] !== undefined) {
-    return `${singleArg[1]}(${stripOuterParens(singleArg[2])})`;
-  }
-  if (c.startsWith("arrs ")) {
-    const a1 = readLeanArg(c, "arrs ".length);
-    const a2 = a1 ? readLeanArg(c, a1[1]) : null;
-    if (a1 && a2 && a2[1] === c.length) {
-      return a2[0] === "[]" ? `arrs(${stripOuterParens(a1[0])})` : `arrs(${stripOuterParens(a1[0])}; ${stripOuterParens(a2[0])})`;
-    }
-  }
-  if (c.startsWith("list ")) {
-    const a1 = readLeanArg(c, "list ".length);
-    const a2 = a1 ? readLeanArg(c, a1[1]) : null;
-    if (a1 && a2 && a2[1] === c.length) {
-      return a2[0] === "[]" ? `list(${stripOuterParens(a1[0])})` : `list(${stripOuterParens(a1[0])}; ${stripOuterParens(a2[0])})`;
-    }
-  }
-  return c;
-}
-
-/** Rewrite `head arg1 ... argN` into `name(arg1, ..., argN)` for graph/relation predicates. */
-function rewriteGraphPred(text: string, head: string, arity: number, render: (args: readonly string[]) => string): string {
-  return rewriteLeanApp(text, head, arity, (args) => render(args.map(stripOuterParens)));
-}
-
-/** Render a raw Lean `Prop` premise or conclusion in readable calculus notation
- * while preserving every premise, variable, and side condition verbatim. */
-export function formatLeanPropReadable(raw: string): string {
-  let s = raw.replace(
-    /\b(?:ProgramTyping|PositiveNormalization|PositiveRules|PositiveCertificates|PositiveGraphs|CallEffects|CallArguments|ObjectMerge|ComputedKey|MethodMembers|StorageRole|PayloadRole|Clause|Tag|IndexKeys|Tm)\./g,
-    "",
-  );
-  // Bounded universal quantifiers: `∀ (x : T), x ∈ S → P` -> `∀ x ∈ S. P`
-  s = simplifyBoundedForalls(s);
-  // Context lookup & update: `Γ[i]? = some A` -> `Γ(i) = A`, `Γ.set i T` -> `Γ[i ↦ T]`
-  s = s.replace(/([A-Za-zΓΔ][A-Za-z0-9_.]*)\[([^\]]+)\]\?\s*=\s*some\s+([^\s,.)]+)/g, "$1($2) = $3");
-  s = s.replace(/([A-Za-zΓΔ][A-Za-z0-9_.]*)\[([^\]]+)\]\?\s*=\s*none\b/g, "$1($2) = none");
-  s = rewriteLeanApp(s, "Γ.set", 2, (args) => `Γ[${stripOuterParens(args[0] ?? "i")} ↦ ${stripOuterParens(args[1] ?? "T")}]`);
-  // Core typing & arrow judgments
-  s = rewriteLeanApp(s, "HasTyWith G images subtyping", 3, (args) => {
-    const ctx = stripOuterParens(args[0] ?? "Γ");
-    const tm = formatTermReadable(stripOuterParens(args[1] ?? "t"));
-    const ty = formatTypeReadable(stripOuterParens(args[2] ?? "A"));
-    return `${ctx} ⊢ ${tm} : ${ty}`;
-  });
-  s = rewriteLeanApp(s, "CallArrow compat elem R L S", 1, (args) => `L; S ⊢_R ${stripOuterParens(args[0] ?? "q")}`);
-  s = rewriteLeanApp(s, "Represents G", 2, (args) => {
-    const ty = stripOuterParens(args[0] ?? "T");
-    const cl = formatClauseReadable(args[1] ?? "c");
-    return `${ty} ≡_G ${cl}`;
-  });
-  // Subtyping premise
-  s = rewriteLeanApp(s, "subtyping.check", 3, (args) => {
-    const a = stripOuterParens(args[0] ?? "A");
-    const b = stripOuterParens(args[1] ?? "B");
-    const c = stripOuterParens(args[2] ?? "cert");
-    return `subtyping(${a}, ${b}, ${c})`;
-  });
-  s = s.replace(/subtyping\(([^,]+), ([^,]+), ([^)]+)\)\s*=\s*true/g, "$1 <: $2  (by $3)");
-  // Graph-indexed predicates in uniform `Name_G(args)` style
-  s = rewriteGraphPred(s, "Answers G", 3, ([t, k, q]) => `Answers_G(${t}, ${k}) = ${q}`);
-  s = rewriteGraphPred(s, "Payload G", 2, ([r, a]) => `Payload_G(${r}, ${a})`);
-  s = rewriteGraphPred(s, "OperatorTypes G", 4, ([op, a, b, n]) => `OperatorTypes_G(${op}, ${a}, ${b}, ${n})`);
-  s = rewriteGraphPred(s, "KindOffers G", 3, ([k, l, st]) => `KindOffers_G(${k}, ${l}, ${st})`);
-  s = rewriteGraphPred(s, "RestParts G", 2, ([p, ps]) => `RestParts_G(${p}, ${ps})`);
-  s = rewriteGraphPred(s, "PackedBy G", 2, ([a, t]) => `PackedBy_G(${a}, ${t})`);
-  s = rewriteGraphPred(s, "SpreadsInto G", 2, ([a, e]) => `SpreadsInto_G(${a}, ${e})`);
-  s = rewriteGraphPred(s, "SourceValues G", 1, ([a]) => `SourceValues_G(${a})`);
-  s = rewriteGraphPred(s, "Uninhabited G", 1, ([a]) => `Uninhabited_G(${a})`);
-  s = rewriteGraphPred(s, "expand G", 1, ([a]) => `expand_G(${a})`);
-  s = rewriteGraphPred(s, "members G", 1, ([a]) => `members_G(${a})`);
-  s = rewriteGraphPred(s, "restSigs G", 1, ([a]) => `restSigs_G(${a})`);
-  s = rewriteGraphPred(s, "callSigs G", 1, ([a]) => `callSigs_G(${a})`);
-  s = rewriteGraphPred(s, "restElem G", 1, ([a]) => `restElem_G(${a})`);
-  s = rewriteGraphPred(s, "memberOf G", 2, ([o, k]) => `memberOf_G(${o}, ${k})`);
-  s = rewriteGraphPred(s, "viewOf G", 2, ([p, f]) => `viewOf_G(${p}, ${f})`);
-  s = rewriteGraphPred(s, "numIn G", 1, ([a]) => `numIn_G(${a})`);
-  s = rewriteGraphPred(s, "lengthExcluded G", 1, ([a]) => `lengthExcluded_G(${a})`);
-  s = rewriteGraphPred(s, "capturesFree G", 2, ([sc, cs]) => `capturesFree_G(${sc}, ${cs})`);
-  s = rewriteGraphPred(s, "allocBuiltins G", 1, ([ps]) => `allocBuiltins_G(${ps})`);
-  s = rewriteGraphPred(s, "KeyedOk G", 3, ([k, a, r]) => `KeyedOk_G(${k}, ${a}, ${r})`);
-  s = rewriteGraphPred(s, "CoveredCallUsing G images", 2, ([q, c]) => `CoveredCall_G(${q}, ${c})`);
-  s = rewriteGraphPred(s, "CoveredRestUsing G images", 2, ([q, c]) => `CoveredRest_G(${q}, ${c})`);
-  s = rewriteGraphPred(s, "checkUsing G images", 3, ([o, t, p]) => `check_G(${o}, ${t}, ${p})`);
-  s = rewriteGraphPred(s, "Domains R", 2, ([as, bs]) => `Domains_R(${as}, ${bs})`);
-  s = rewriteGraphPred(s, "RestFixed elem R", 2, ([st, q]) => `RestFixed_R(${st}, ${q})`);
-  // Clean up clause atoms inside `∈ expand_G(B)`
-  s = s.replace(/\b(boolLit|numLit|strLit|bigintLit)\s+([^\s,.)∈]+)/g, "$1($2)");
-  return s;
-}
-
-function formatTermReadable(tm: string): string {
-  const t = tm.trim();
-  if (t === "nul") return "null";
-  if (t === "undef") return "undefined";
-  if (t === "tru") return "true";
-  if (t === "fls") return "false";
-  const single = /^(var|num|str|bigint)\s+(.+)$/.exec(t);
-  if (single && single[1] !== undefined && single[2] !== undefined) {
-    return `${single[1]}(${stripOuterParens(single[2])})`;
-  }
-  const splitDot = (): [string, string] | null => {
-    if (t.startsWith("(")) {
-      const head = readLeanArg(t, 0);
-      if (head !== null && t[head[1]] === ".") {
-        return [stripOuterParens(head[0]), t.slice(head[1] + 1)];
-      }
-      return null;
-    }
-    const m = /^([A-Za-z0-9_]+)\.(.+)$/.exec(t);
-    return m && m[1] !== undefined && m[2] !== undefined ? [m[1], m[2]] : null;
-  };
-  const dotted = splitDot();
-  if (dotted !== null) {
-    const [recv, rest] = dotted;
-    const fmtRecv = formatTermReadable(recv);
-    if (rest === "throw") return `throw ${fmtRecv}`;
-    if (rest === "lenOf") return `len(${fmtRecv})`;
-    if (rest.startsWith("elemAt ")) {
-      return `${fmtRecv}[${formatTermReadable(stripOuterParens(rest.slice("elemAt ".length)))}]`;
-    }
-    if (rest.startsWith("setElem ")) {
-      const a1 = readLeanArg(rest, "setElem ".length);
-      const a2 = a1 ? readLeanArg(rest, a1[1]) : null;
-      if (a1 && a2 && a2[1] === rest.length) {
-        return `${fmtRecv}[${formatTermReadable(stripOuterParens(a1[0]))}] := ${formatTermReadable(stripOuterParens(a2[0]))}`;
-      }
-    }
-    if (rest.startsWith("indexAt ")) {
-      return `${fmtRecv}[${formatTermReadable(stripOuterParens(rest.slice("indexAt ".length)))}]`;
-    }
-    if (rest.startsWith("letE ")) {
-      return `let ${fmtRecv} in ${formatTermReadable(stripOuterParens(rest.slice("letE ".length)))}`;
-    }
-    if (rest.startsWith("invoke ")) {
-      const a1 = readLeanArg(rest, "invoke ".length);
-      const a2 = a1 ? readLeanArg(rest, a1[1]) : null;
-      if (a1 && a2 && a2[1] === rest.length) {
-        return `${fmtRecv}.call(${formatTermReadable(stripOuterParens(a1[0]))}, ${stripOuterParens(a2[0])})`;
-      }
-    }
-    if (rest.startsWith("construct ")) {
-      return `new ${fmtRecv}(${stripOuterParens(rest.slice("construct ".length))})`;
-    }
-    if (rest.startsWith("ite ")) {
-      const a1 = readLeanArg(rest, "ite ".length);
-      const a2 = a1 ? readLeanArg(rest, a1[1]) : null;
-      if (a1 && a2 && a2[1] === rest.length) {
-        return `if ${fmtRecv} then ${formatTermReadable(stripOuterParens(a1[0]))} else ${formatTermReadable(stripOuterParens(a2[0]))}`;
-      }
-    }
-  }
-  if (t.startsWith("test ")) {
-    const r1 = readLeanArg(t, "test ".length);
-    const r2 = r1 ? readLeanArg(t, r1[1]) : null;
-    if (r1 && r2 && r2[1] === t.length) {
-      return `test(${stripOuterParens(r1[0])}, ${formatTermReadable(stripOuterParens(r2[0]))})`;
-    }
-  }
-  if (t.startsWith("arith ")) {
-    const r1 = readLeanArg(t, "arith ".length);
-    const r2 = r1 ? readLeanArg(t, r1[1]) : null;
-    const r3 = r2 ? readLeanArg(t, r2[1]) : null;
-    if (r1 && r2 && r3 && r3[1] === t.length) {
-      return `arith(${stripOuterParens(r1[0])}, ${formatTermReadable(stripOuterParens(r2[0]))}, ${formatTermReadable(stripOuterParens(r3[0]))})`;
-    }
-  }
-  if (t.startsWith("setElem ")) {
-    const r1 = readLeanArg(t, "setElem ".length);
-    const r2 = r1 ? readLeanArg(t, r1[1]) : null;
-    const r3 = r2 ? readLeanArg(t, r2[1]) : null;
-    if (r1 && r2 && r3 && r3[1] === t.length) {
-      return `${formatTermReadable(stripOuterParens(r1[0]))}[${formatTermReadable(stripOuterParens(r2[0]))}] := ${formatTermReadable(stripOuterParens(r3[0]))}`;
-    }
-  }
-  if (t.startsWith("readAt ")) {
-    const r1 = readLeanArg(t, "readAt ".length);
-    const r2 = r1 ? readLeanArg(t, r1[1]) : null;
-    if (r1 && r2 && r2[1] === t.length) return `${formatTermReadable(stripOuterParens(r2[0]))}.${stripOuterParens(r1[0])}`;
-  }
-  if (t.startsWith("writeAt ")) {
-    const r1 = readLeanArg(t, "writeAt ".length);
-    const r2 = r1 ? readLeanArg(t, r1[1]) : null;
-    const r3 = r2 ? readLeanArg(t, r2[1]) : null;
-    if (r1 && r2 && r3 && r3[1] === t.length) {
-      return `${formatTermReadable(stripOuterParens(r2[0]))}.${stripOuterParens(r1[0])} := ${formatTermReadable(stripOuterParens(r3[0]))}`;
-    }
-  }
-  if (t.startsWith("lenOf ")) {
-    const r1 = readLeanArg(t, "lenOf ".length);
-    if (r1 && r1[1] === t.length) return `len(${formatTermReadable(stripOuterParens(r1[0]))})`;
-  }
-  if (t.startsWith("makeKey ")) {
-    const r1 = readLeanArg(t, "makeKey ".length);
-    const r2 = r1 ? readLeanArg(t, r1[1]) : null;
-    if (r1 && r2 && r2[1] === t.length) {
-      return `makeKey(${formatTermReadable(stripOuterParens(r1[0]))}, ${formatTermReadable(stripOuterParens(r2[0]))})`;
-    }
-  }
-  if (t.startsWith("merge ")) {
-    const r1 = readLeanArg(t, "merge ".length);
-    const r2 = r1 ? readLeanArg(t, r1[1]) : null;
-    const r3 = r2 ? readLeanArg(t, r2[1]) : null;
-    if (r1 && r2 && r3 && r3[1] === t.length) {
-      return `merge(${stripOuterParens(r1[0])}, ${formatTermReadable(stripOuterParens(r2[0]))}, ${formatTermReadable(stripOuterParens(r3[0]))})`;
-    }
-  }
-  return t;
-}
-
-const KATEX_SYMBOLS: Readonly<Record<string, string>> = {
-  "Γ": "\\Gamma",
-  "Δ": "\\Delta",
-  "ι": "\\iota",
-  "η": "\\eta",
-  "⊢": "\\vdash",
-  "≡": "\\equiv",
-  "∀": "\\forall",
-  "∃": "\\exists",
-  "∈": "\\in",
-  "∉": "\\notin",
-  "→": "\\to",
-  "⇒": "\\Rightarrow",
-  "↦": "\\mapsto",
-  "∨": "\\lor",
-  "∧": "\\land",
-  "≠": "\\ne",
-  "≤": "\\le",
-  "≥": "\\ge",
-  "×": "\\times",
-  "⟨": "\\langle",
-  "⟩": "\\rangle",
-  "·": "\\cdot",
-  "∅": "\\varnothing",
-  "≐": "\\doteq",
-  "…": "\\ldots",
-  "¬": "\\neg",
-  "|": "\\mid",
-};
-
-function escapeKatexText(word: string): string {
-  return word.replace(/([_{}%#&$])/g, "\\$1");
-}
-
-/** Convert a readable calculus proposition into strict KaTeX-valid LaTeX. */
-export function leanPropToKatex(readable: string): string {
-  const tokens: { text: string; kind: "atom" | "op" | "space" }[] = [];
-  let i = 0;
-  while (i < readable.length) {
-    if (readable.startsWith("≡_G", i)) {
-      tokens.push({ text: "\\equiv_G", kind: "op" });
-      i += 3;
-      continue;
-    }
-    if (readable.startsWith("⊢_R", i)) {
-      tokens.push({ text: "\\vdash_R", kind: "op" });
-      i += 3;
-      continue;
-    }
-    if (readable.startsWith("<:", i)) {
-      tokens.push({ text: "\\mathrel{<:}", kind: "op" });
-      i += 2;
-      continue;
-    }
-    if (readable.startsWith("++", i)) {
-      tokens.push({ text: "\\mathbin{+\\!+}", kind: "op" });
-      i += 2;
-      continue;
-    }
-    if (readable.startsWith(":=", i)) {
-      tokens.push({ text: "\\mathrel{:=}", kind: "op" });
-      i += 2;
-      continue;
-    }
-    if (readable.startsWith("::", i)) {
-      tokens.push({ text: "\\mathbin{::}", kind: "op" });
-      i += 2;
-      continue;
-    }
-    if (readable.startsWith("=>", i)) {
-      tokens.push({ text: "\\Rightarrow", kind: "op" });
-      i += 2;
-      continue;
-    }
-    const ch = readable[i] ?? "";
-    const sym = KATEX_SYMBOLS[ch];
-    if (sym !== undefined) {
-      const isAtom = ch === "Γ" || ch === "Δ" || ch === "ι" || ch === "η" || ch === "∅" || ch === "⟨" || ch === "⟩";
-      tokens.push({ text: sym, kind: isAtom ? "atom" : "op" });
-      i++;
-      continue;
-    }
-    if (ch === "{") {
-      tokens.push({ text: "\\{", kind: "atom" });
-      i++;
-      continue;
-    }
-    if (ch === "}") {
-      tokens.push({ text: "\\}", kind: "atom" });
-      i++;
-      continue;
-    }
-    if (ch === "_" || ch === "%" || ch === "#" || ch === "&" || ch === "$") {
-      tokens.push({ text: "\\" + ch, kind: "atom" });
-      i++;
-      continue;
-    }
-    if (/[A-Za-z]/.test(ch)) {
-      let end = i + 1;
-      while (end < readable.length && /[A-Za-z0-9_']/.test(readable[end] ?? "")) end++;
-      const word = readable.slice(i, end);
-      const subM = /^([A-Za-z][A-Za-z0-9]+)_([GR])$/.exec(word);
-      const tex =
-        subM && subM[1] !== undefined && subM[2] !== undefined
-          ? `\\mathsf{${escapeKatexText(subM[1])}}_${subM[2]}`
-          : word.length === 1 || (word.length === 2 && word.endsWith("'"))
-            ? word
-            : `\\mathsf{${escapeKatexText(word)}}`;
-      tokens.push({ text: tex, kind: "atom" });
-      i = end;
-      continue;
-    }
-    if (/[0-9]/.test(ch)) {
-      let end = i + 1;
-      while (end < readable.length && /[0-9]/.test(readable[end] ?? "")) end++;
-      tokens.push({ text: readable.slice(i, end), kind: "atom" });
-      i = end;
-      continue;
-    }
-    if (/\s/.test(ch)) {
-      while (i < readable.length && /\s/.test(readable[i] ?? "")) i++;
-      tokens.push({ text: " ", kind: "space" });
-      continue;
-    }
-    const isAtomPunct = ch === "(" || ch === ")" || ch === "[" || ch === "]" || ch === "." || ch === "?" || ch === "!";
-    tokens.push({ text: ch, kind: isAtomPunct ? "atom" : "op" });
-    i++;
-  }
-  const out: string[] = [];
-  for (let k = 0; k < tokens.length; k++) {
-    const tok = tokens[k];
-    if (tok === undefined) continue;
-    if (tok.kind === "space") {
-      const prev = k > 0 ? tokens[k - 1] : undefined;
-      const next = k + 1 < tokens.length ? tokens[k + 1] : undefined;
-      if (prev !== undefined && next !== undefined && prev.kind === "atom" && next.kind === "atom") {
-        out.push("\\, ");
-      } else {
-        out.push(" ");
-      }
-    } else {
-      const prev = k > 0 ? tokens[k - 1] : undefined;
-      if (prev !== undefined && prev.kind === "op" && prev.text.startsWith("\\") && /^[A-Za-z]/.test(tok.text)) {
-        out.push(" ");
-      }
-      out.push(tok.text);
-    }
-  }
-  return out.join("").replace(/\s+/g, " ").trim();
-}
-
-/** Group premises into balanced rows so paired premises stay together and single
- * orphan premises do not dangle on a trailing line. */
-function packBalancedRows(readablePrems: readonly string[], katexPrems: readonly string[], maxRowChars: number): string[] {
-  const n = readablePrems.length;
-  if (n === 0) return [];
-  const totalLen = readablePrems.reduce((acc, p) => acc + p.length, 0) + 4 * (n - 1);
-  if (totalLen <= maxRowChars) return [katexPrems.join(" \\quad ")];
-
-  // Pair each typing premise `Γ ⊢ x : T` with an immediately following `Answers_G(T, ...)`
-  // or `T ≡_G ...` constraint into an atomic visual unit when it fits in a row.
-  const units: { katex: string; len: number }[] = [];
-  for (let i = 0; i < n; i++) {
-    const curR = readablePrems[i] ?? "";
-    const curK = katexPrems[i] ?? "";
-    const nextR = readablePrems[i + 1];
-    const nextK = katexPrems[i + 1];
-    const isTyping = curR.includes(" ⊢ ");
-    const nextConstrains =
-      nextR !== undefined &&
-      (nextR.startsWith("Answers_G(") || nextR.includes(" ≡_G ")) &&
-      curR.length + 4 + nextR.length <= maxRowChars;
-    if (isTyping && nextConstrains && nextK !== undefined) {
-      units.push({ katex: `${curK} \\quad ${nextK}`, len: curR.length + 4 + nextR.length });
-      i++;
-    } else {
-      units.push({ katex: curK, len: curR.length });
-    }
-  }
-
-  const packWith = (limit: number): string[] => {
-    const out: string[] = [];
-    let items: string[] = [];
-    let len = 0;
-    for (const u of units) {
-      if (items.length > 0 && len + 4 + u.len > limit) {
-        out.push(items.join(" \\qquad "));
-        items = [u.katex];
-        len = u.len;
-      } else {
-        items.push(u.katex);
-        len = items.length === 1 ? u.len : len + 4 + u.len;
-      }
-    }
-    if (items.length > 0) out.push(items.join(" \\qquad "));
-    return out;
-  };
-
-  const greedy = packWith(maxRowChars);
-  const minRows = greedy.length;
-  let lo = Math.max(...units.map((u) => u.len));
-  let hi = maxRowChars;
-  let best = greedy;
-  while (lo <= hi) {
-    const mid = Math.floor((lo + hi) / 2);
-    const attempt = packWith(mid);
-    if (attempt.length <= minRows) {
-      best = attempt;
-      hi = mid - 1;
-    } else {
-      lo = mid + 1;
-    }
-  }
-  return best;
-}
-
-/** Render an inductive inference rule (`HasTyWith` or `CallArrow`) as a KaTeX /
- * LaTeX `\frac{...}{...}` math expression (wrapping long premise lists cleanly). */
-export function renderRuleMathBlock(rule: CatalogInductiveRule, maxRowChars: number = 88): string {
-  const readablePrems = rule.premises.map(formatLeanPropReadable);
-  const katexPrems = readablePrems.map(leanPropToKatex);
-  const concl = leanPropToKatex(formatLeanPropReadable(rule.conclusion));
-  const rows = packBalancedRows(readablePrems, katexPrems, maxRowChars);
-  const num =
-    rows.length === 0
-      ? ""
-      : rows.length === 1
-        ? rows[0] ?? ""
-        : `\\begin{gathered} ${rows.join(" \\\\ ")} \\end{gathered}`;
-  return `\\frac{${num}}{${concl}}\\ (\\textsf{${escapeKatexText(rule.name)}})`;
-}
+// ── Programmatic rule catalog CLI (`--rule`, `--rules`) ─────────────────────
 
 function normalizeRuleKey(name: string): string {
   return name.toLowerCase().replace(/[-_\s]/g, "");
@@ -3370,7 +2646,8 @@ function wrapPremisesText(prems: readonly string[], width: number): string[] {
 
 function formatInductiveRuleTerminal(
   rule: CatalogInductiveRule,
-  pairedEvidence: CatalogInductiveRule | undefined,
+  paired: readonly { cert: CatalogInductiveRule; note?: string }[],
+  derivedNote: { theorem: string; note: string } | undefined,
   useColor: boolean,
 ): string {
   const paint = (fn: (s: string) => string, s: string): string => (useColor ? fn(s) : s);
@@ -3385,28 +2662,32 @@ function formatInductiveRuleTerminal(
   }
   if (rule.conclusion !== "") {
     lines.push("");
-    const readablePrems = rule.premises.map(formatLeanPropReadable);
-    const readableConcl = formatLeanPropReadable(rule.conclusion);
-    const premRows = wrapPremisesText(readablePrems, 86);
-    const maxW = Math.max(24, readableConcl.length, ...premRows.map((r) => r.length));
+    const premRows = wrapPremisesText(rule.premises, 86);
+    const maxW = Math.max(24, rule.conclusion.length, ...premRows.map((r) => r.length));
     for (const row of premRows) {
       lines.push(`  ${paint(magenta, row)}`);
     }
     lines.push(`  ${paint(dim, "─".repeat(Math.min(maxW, 96)))} ${paint(yellow, `(${rule.name})`)}`);
-    lines.push(`  ${paint(boldGreen, readableConcl)}`);
+    lines.push(`  ${paint(boldGreen, rule.conclusion)}`);
   }
   if (rule.fields.length > 0) {
     lines.push("");
-    const fs = rule.fields.map((f) => `(${f.name} : ${f.type})`).join(" ");
-    lines.push(`  ${paint(dim, "fields:")} ${paint(cyan, fs)}`);
+    const fsStr = rule.fields.map((f) => `(${f.name} : ${f.type})`).join(" ");
+    lines.push(`  ${paint(dim, "fields:")} ${paint(cyan, fsStr)}`);
   }
-  if (pairedEvidence !== undefined) {
-    const fs =
-      pairedEvidence.fields.length === 0
-        ? "(no extra fields)"
-        : pairedEvidence.fields.map((f) => `(${f.name} : ${f.type})`).join(" ");
+  if (paired.length > 0) {
     lines.push("");
-    lines.push(`  ${paint(dim, "evidence:")} ${paint(cyan, `${pairedEvidence.declaration}`)} ${paint(dim, fs)}`);
+    for (const { cert, note } of paired) {
+      const fsStr =
+        cert.fields.length === 0
+          ? "(no extra fields)"
+          : cert.fields.map((f) => `(${f.name} : ${f.type})`).join(" ");
+      const suffix = note !== undefined && note !== "" ? ` [${note}]` : "";
+      lines.push(`  ${paint(dim, "evidence:")} ${paint(cyan, cert.declaration)} ${paint(dim, `${fsStr}${suffix}`)}`);
+    }
+  }
+  if (derivedNote !== undefined) {
+    lines.push(`  ${paint(dim, "justification:")} ${paint(green, derivedNote.theorem)} ${paint(dim, `(${derivedNote.note})`)}`);
   }
   lines.push(`  ${paint(dim, "proved by:")} ${paint(green, rule.soundness)}`);
   return lines.join("\n") + "\n";
@@ -3428,7 +2709,7 @@ function formatArithRuleTerminal(rule: CatalogArithRule, useColor: boolean): str
   }
   lines.push("");
   const premRows = rule.premises.length === 0 ? ["(no linear premises)"] : wrapPremisesText(rule.premises, 86);
-  const conclParts = [...rule.conclusion, ...rule.atoms.map((a) => a.replace(/`/g, ""))];
+  const conclParts = [...rule.conclusion, ...rule.atoms];
   const conclLine = conclParts.length === 0 ? "(none)" : conclParts.join(",  ");
   const maxW = Math.max(24, conclLine.length, ...premRows.map((r) => r.length));
   for (const row of premRows) {
@@ -3454,11 +2735,19 @@ function formatArithRuleTerminal(rule: CatalogArithRule, useColor: boolean): str
 }
 
 function firstSentence(doc: string): string {
-  const clean = doc.replace(/\s+/g, " ").trim();
+  const clean = doc
+    .replace(/\*\*([^*]+)\*\*/g, "$1")
+    .replace(/`([^`]+)`/g, "$1")
+    .replace(/\s+/g, " ")
+    .trim();
   if (clean === "") return "";
   const dot = clean.indexOf(". ");
-  const cut = dot !== -1 && dot < 110 ? clean.slice(0, dot + 1) : clean.slice(0, 110);
-  return cut.length < clean.length && !cut.endsWith(".") ? cut + "…" : cut;
+  if (dot !== -1 && dot < 110) return clean.slice(0, dot + 1);
+  if (clean.length <= 110) return clean;
+  const slice = clean.slice(0, 110);
+  const space = slice.lastIndexOf(" ");
+  const cut = space > 40 ? slice.slice(0, space) : slice;
+  return cut.replace(/[,;:\s]+$/, "") + "…";
 }
 
 /** Run `--rule <name>` or `--rules [filter]` against the verifier's exported catalog. */
@@ -3469,35 +2758,53 @@ export function runRuleQuery(
   asJson: boolean,
   useColor: boolean,
 ): { ok: boolean; text: string } {
+  if (ruleName !== null && normalizeRuleKey(ruleName) === "") {
+    return { ok: false, text: "error: --rule requires a non-empty rule name\n" };
+  }
   const catalog = loadRuleCatalog(verifierPath);
   const paint = (fn: (s: string) => string, s: string): string => (useColor ? fn(s) : s);
 
   if (ruleName !== null) {
     const target = normalizeRuleKey(ruleName);
-    const evByName = new Map(catalog.evidence.map((e) => [e.name, e]));
-    const certByName = new Map(catalog.arrowCert.map((e) => [e.name, e]));
-    const matchesInductive: { rule: CatalogInductiveRule; paired: CatalogInductiveRule | undefined }[] = [];
+    const derivedByEv = new Map(
+      catalog.certLinks
+        .filter((l): l is { evidence: string; derived: string; note: string } => l.derived !== undefined)
+        .map((l) => [l.evidence, { theorem: l.derived, note: l.note }]),
+    );
+    const matchesInductive: {
+      rule: CatalogInductiveRule;
+      paired: { cert: CatalogInductiveRule; note?: string }[];
+      derived: { theorem: string; note: string } | undefined;
+    }[] = [];
     const seenPrimary = new Set<string>();
+    const matchesName = (r: CatalogInductiveRule): boolean =>
+      normalizeRuleKey(r.name) === target || normalizeRuleKey(r.declaration) === target;
+
     for (const r of catalog.typing) {
-      if (normalizeRuleKey(r.name) === target || normalizeRuleKey(r.declaration) === target) {
-        matchesInductive.push({ rule: r, paired: evByName.get(r.name) });
+      if (matchesName(r)) {
+        matchesInductive.push({ rule: r, paired: pairedCertificatesFor(catalog, r), derived: undefined });
         seenPrimary.add(`typing:${r.name}`);
       }
     }
     for (const r of catalog.arrow) {
-      if (normalizeRuleKey(r.name) === target || normalizeRuleKey(r.declaration) === target) {
-        matchesInductive.push({ rule: r, paired: certByName.get(r.name) });
+      if (matchesName(r)) {
+        matchesInductive.push({ rule: r, paired: pairedCertificatesFor(catalog, r), derived: undefined });
         seenPrimary.add(`arrow:${r.name}`);
       }
     }
     for (const r of catalog.step) {
-      if (normalizeRuleKey(r.name) === target || normalizeRuleKey(r.declaration) === target) {
-        matchesInductive.push({ rule: r, paired: undefined });
+      if (matchesName(r)) {
+        matchesInductive.push({ rule: r, paired: [], derived: undefined });
       }
     }
     for (const r of catalog.evidence) {
-      if (!seenPrimary.has(`typing:${r.name}`) && (normalizeRuleKey(r.name) === target || normalizeRuleKey(r.declaration) === target)) {
-        matchesInductive.push({ rule: r, paired: undefined });
+      if (!seenPrimary.has(`typing:${r.name}`) && matchesName(r)) {
+        matchesInductive.push({ rule: r, paired: [], derived: derivedByEv.get(r.name) });
+      }
+    }
+    for (const r of catalog.arrowCert) {
+      if (!seenPrimary.has(`arrow:${r.name}`) && matchesName(r)) {
+        matchesInductive.push({ rule: r, paired: [], derived: undefined });
       }
     }
     const matchesArith = catalog.arithmetic.filter(
@@ -3512,11 +2819,14 @@ export function runRuleQuery(
         ...catalog.typing.map((r) => r.name),
         ...catalog.evidence.map((r) => r.name),
         ...catalog.arrow.map((r) => r.name),
+        ...catalog.arrowCert.map((r) => r.name),
         ...catalog.step.map((r) => r.name),
         ...catalog.arithmetic.map((r) => r.name),
       ];
       const unique = [...new Set(allNames)];
-      const near = unique.filter((n) => normalizeRuleKey(n).includes(target) || target.includes(normalizeRuleKey(n))).slice(0, 12);
+      const near = unique
+        .filter((n) => normalizeRuleKey(n).includes(target) || target.includes(normalizeRuleKey(n)))
+        .slice(0, 12);
       const hint = near.length > 0 ? `\nDid you mean: ${near.join(", ")}?` : "\nRun `--rules` to list all rules.";
       return { ok: false, text: `error: unknown rule '${ruleName}'${hint}\n` };
     }
@@ -3529,7 +2839,11 @@ export function runRuleQuery(
             {
               query: ruleName,
               rules: [
-                ...matchesInductive.map(({ rule, paired }) => ({ ...rule, ...(paired !== undefined ? { evidence: paired } : {}) })),
+                ...matchesInductive.map(({ rule, paired, derived }) => ({
+                  ...rule,
+                  ...(paired.length > 0 ? { evidence: paired.map((p) => p.cert) } : {}),
+                  ...(derived !== undefined ? { justification: derived } : {}),
+                })),
                 ...matchesArith,
               ],
             },
@@ -3540,7 +2854,7 @@ export function runRuleQuery(
     }
 
     const blocks = [
-      ...matchesInductive.map(({ rule, paired }) => formatInductiveRuleTerminal(rule, paired, useColor)),
+      ...matchesInductive.map(({ rule, paired, derived }) => formatInductiveRuleTerminal(rule, paired, derived, useColor)),
       ...matchesArith.map((r) => formatArithRuleTerminal(r, useColor)),
     ];
     return { ok: true, text: blocks.join("\n") };
@@ -3548,7 +2862,7 @@ export function runRuleQuery(
 
   // `--rules [filter]` listing
   const filter = (rulesFilter ?? "").trim().toLowerCase();
-  const isFamilyFilter = ["typing", "evidence", "arrow", "step", "arithmetic"].includes(filter);
+  const isFamilyFilter = ["typing", "evidence", "arrow", "arrowcert", "step", "arithmetic"].includes(filter);
   const keepFamily = (fam: string): boolean => !isFamilyFilter || fam === filter;
   const keepName = (name: string, doc: string): boolean =>
     filter === "" || isFamilyFilter || name.toLowerCase().includes(filter) || doc.toLowerCase().includes(filter);
@@ -3557,6 +2871,7 @@ export function runRuleQuery(
     typing: keepFamily("typing") ? catalog.typing.filter((r) => keepName(r.name, r.doc)) : [],
     evidence: keepFamily("evidence") ? catalog.evidence.filter((r) => keepName(r.name, r.doc)) : [],
     arrow: keepFamily("arrow") ? catalog.arrow.filter((r) => keepName(r.name, r.doc)) : [],
+    arrowCert: keepFamily("arrowcert") ? catalog.arrowCert.filter((r) => keepName(r.name, r.doc)) : [],
     step: keepFamily("step") ? catalog.step.filter((r) => keepName(r.name, r.doc)) : [],
     arithmetic: keepFamily("arithmetic") ? catalog.arithmetic.filter((r) => keepName(r.name, r.operation)) : [],
   };
@@ -3568,16 +2883,29 @@ export function runRuleQuery(
   const shownEvidence = filtered.evidence.filter(
     (e) => !filtered.typing.some((t) => t.name === e.name) || filter === "evidence",
   );
-  const lines: string[] = [];
-  const total =
+  const shownArrowCert = filtered.arrowCert.filter(
+    (c) => !filtered.arrow.some((a) => a.name === c.name) || filter === "arrowcert",
+  );
+  const shownCount =
     filtered.typing.length +
     shownEvidence.length +
     filtered.arrow.length +
+    shownArrowCert.length +
     filtered.step.length +
     filtered.arithmetic.length;
+  const declTotal =
+    filtered.typing.length +
+    filtered.evidence.length +
+    filtered.arrow.length +
+    filtered.arrowCert.length +
+    filtered.step.length +
+    filtered.arithmetic.length;
+  const lines: string[] = [];
+  const countLabel =
+    shownCount === declTotal ? `${shownCount}` : `${shownCount} rules · ${declTotal} declarations`;
   const headerSuffix = filter === "" ? "" : ` matching '${filter}'`;
   lines.push(
-    `${paint(boldYellow, `── TScert rules (${total}${headerSuffix}) ──`)}  ${paint(dim, "(run `--rule <name>` for full premises and proof)")}`,
+    `${paint(boldYellow, `── TScert rules (${countLabel}${headerSuffix}) ──`)}  ${paint(dim, "(run `--rule <name>` for full premises and proof)")}`,
   );
   const addSection = (title: string, items: readonly { name: string; summary: string }[]): void => {
     if (items.length === 0) return;
@@ -3590,7 +2918,7 @@ export function runRuleQuery(
   };
   addSection(
     "Expression typing (HasTyWith)",
-    filtered.typing.map((r) => ({ name: r.name, summary: firstSentence(r.doc) || formatLeanPropReadable(r.conclusion) })),
+    filtered.typing.map((r) => ({ name: r.name, summary: firstSentence(r.doc) || r.conclusion })),
   );
   addSection(
     "Derivation certificates (Rule)",
@@ -3601,7 +2929,14 @@ export function runRuleQuery(
   );
   addSection(
     "Arrow subtyping (CallArrow / ArrowCert)",
-    filtered.arrow.map((r) => ({ name: r.name, summary: firstSentence(r.doc) || formatLeanPropReadable(r.conclusion) })),
+    filtered.arrow.map((r) => ({ name: r.name, summary: firstSentence(r.doc) || r.conclusion })),
+  );
+  addSection(
+    "Arrow certificates (ArrowCert)",
+    shownArrowCert.map((r) => ({
+      name: r.name,
+      summary: firstSentence(r.doc) || (r.fields.length === 0 ? "(unit tag)" : r.fields.map((f) => `${f.name}: ${f.type}`).join(", ")),
+    })),
   );
   addSection(
     "Heap step evidence (StepEvidence)",

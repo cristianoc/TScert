@@ -367,6 +367,7 @@ import all Verification.Source.RequestJson
 import all Verification.Source.ResolutionCapabilities
 import all Verification.Source.ResolutionWire
 import all Verification.Source.RuleExport
+import all Verification.Source.RuleExportMeta
 import all Verification.Source.SliceWire
 import all Verification.Source.SourceClaims
 import all Verification.Source.SourceFacts

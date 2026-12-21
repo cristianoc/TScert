@@ -65,15 +65,17 @@ Excluded from every key (`unkeyed`), by role:
 - `pipeline/verify-source.mts`: the orchestration of file checks, passing
   values to the stages' calls, and their outcomes;
 - `pipeline/inspect-cli.mts`: presentation of progressive CLI inspection
-  views (`--explain`, `--lang`, `-dlowering`, `-dcalculus`, `-dfacts`,
-  `-deffects`, `-dwork`, `-dcontracts`) from run artifacts and read-only
-  `inspect-unit` outputs;
+  views (`--explain`, `--lang`, `--rule`, `--rules`, `-dlowering`,
+  `-dcalculus`, `-dfacts`, `-dsubtypes`, `-deffects`, `-dwork`, `-dcontracts`)
+  from run artifacts, read-only `inspect-unit` outputs, and
+  `verifier --export rules catalog`;
 - `pipeline/run-cases.mts`, `pipeline/cases.mts`: the case runner and the
   case inventory;
 - `pipeline/run-example.mts`, `pipeline/fixture-links.mts`: running an
   example under Node, and creating the fixture projects' links;
 - `tools/diagnostic.mts`, `tools/diagnostic-view.mts`, `tools/claim-text.mts`,
-  `tools/fact-text.mts`: decoding and rendering diagnostics after the stages;
+  `tools/fact-text.mts`, `tools/rule-catalog.mts`: decoding and rendering
+  diagnostics and exported rule catalogs after the stages;
 - `tools/unchecked.mts`, `tools/shadow-contracts.mts`, `tools/child-output.mts`:
   the `any` audit of the node side's sources, a suite, and the child
   processes it runs its parts in;
