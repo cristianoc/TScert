@@ -2,13 +2,14 @@
 
 Complete, programmatically exported catalog of every rule in TScert. Every section below is generated directly from the Lean kernel declarations (`verifier --export rules catalog` and `verifier --export rules arithmetic`) by [`dev/generated-sections.mts`](../dev/generated-sections.mts) and checked on every test run (`make generate-sections` rewrites it; see [GENERATED-SECTIONS.md](GENERATED-SECTIONS.md)).
 
-To inspect any rule from the command line:
+To inspect any rule from the command line, or export the full catalog to LaTeX/PDF:
 
 ```sh
 node pipeline/verify-source.mts --rules              # list all rules
 node pipeline/verify-source.mts --rules typing       # filter by family or substring
 node pipeline/verify-source.mts --rule elemStr       # print one rule with premises & proof
 node pipeline/verify-source.mts --rule elemStr --json
+make rules-pdf RULES_PDF=/tmp/tscert-rules.pdf       # export TeX and compile all rules to PDF
 ```
 
 Conceptual overviews live in [EXPRESSION-TYPING.md](EXPRESSION-TYPING.md), [POSITIVE-TYPES.md](POSITIVE-TYPES.md), [ARITHMETIC.md](ARITHMETIC.md), [FOOTPRINTS.md](FOOTPRINTS.md), and [REQUEST-PROTOCOL.md](REQUEST-PROTOCOL.md).
@@ -494,7 +495,7 @@ Declared by `Verification.ProgramTyping.HasTyWith.ifKnown`; proved by `Verificat
 ### `ifBoolVar`
 
 ```math
-\frac{\begin{gathered} \Gamma[i]? = \mathsf{some}\, C \quad \mathsf{Answers}\, G\, C\, \mathsf{isBool}\, \mathsf{true} \quad T \equiv_G \mathsf{boolLit}\, \mathsf{true} \quad F \equiv_G \mathsf{boolLit}\, \mathsf{false} \\ \Gamma.\mathsf{set}\, i\, T \vdash t : A \quad \Gamma.\mathsf{set}\, i\, F \vdash e : A \end{gathered}}{\Gamma \vdash \mathsf{if}\, (\mathsf{var}\, i)\, \mathsf{then}\, t\, \mathsf{else}\, e : A}\ (\textsf{ifBoolVar})
+\frac{\begin{gathered} \Gamma[i]? = \mathsf{some}\, C \quad \mathsf{Answers}\, G\, C\, \mathsf{isBool}\, \mathsf{true} \quad T \equiv_G \mathsf{boolLit}\, \mathsf{true} \quad F \equiv_G \mathsf{boolLit}\, \mathsf{false} \\ \Gamma.\mathsf{set}\, i\, T \vdash t : A \quad \Gamma.\mathsf{set}\, i\, F \vdash e : A \end{gathered}}{\Gamma \vdash \mathsf{if}\, \mathsf{var}\, i\, \mathsf{then}\, t\, \mathsf{else}\, e : A}\ (\textsf{ifBoolVar})
 ```
 
 Declared by `Verification.ProgramTyping.HasTyWith.ifBoolVar`; proved by `Verification.ProgramTyping.HasTyUsing.sound`. Certificate: `Verification.ProgramCertificates.Rule.ifBoolVar` (fields: `trueType: ProgramTyping.Ty ι`, `falseType: ProgramTyping.Ty ι`).
@@ -502,7 +503,7 @@ Declared by `Verification.ProgramTyping.HasTyWith.ifBoolVar`; proved by `Verific
 ### `ifTag`
 
 ```math
-\frac{\Gamma[i]? = \mathsf{some}\, A \quad \mathsf{Answers}\, G\, A\, \mathsf{tag}\, q \quad q = \mathsf{true} \to \Gamma \vdash u : B \quad q = \mathsf{false} \to \Gamma \vdash e : B}{\Gamma \vdash (\mathsf{test}\, \mathsf{tag}\, (\mathsf{var}\, i)).\mathsf{ite}\, u\, e : B}\ (\textsf{ifTag})
+\frac{\Gamma[i]? = \mathsf{some}\, A \quad \mathsf{Answers}\, G\, A\, \mathsf{tag}\, q \quad q = \mathsf{true} \to \Gamma \vdash u : B \quad q = \mathsf{false} \to \Gamma \vdash e : B}{\Gamma \vdash \mathsf{if}\, \mathsf{test}\, \mathsf{tag}\, (\mathsf{var}\, i)\, \mathsf{then}\, u\, \mathsf{else}\, e : B}\ (\textsf{ifTag})
 ```
 
 Declared by `Verification.ProgramTyping.HasTyWith.ifTag`; proved by `Verification.ProgramTyping.HasTyUsing.sound`. Certificate: `ProgramCertificates.Rule.ifTrue` / `Rule.ifFalse`.
@@ -572,7 +573,7 @@ Declared by `Verification.ProgramTyping.HasTyWith.bindRestE`; proved by `Verific
 **A member bound to its host.** The member is read from the object in a slot, before anything else runs, and bound to that same object: the bound function meets the member's signatures whatever receiver it is later given, and each fixed or variadic signature one of them covers. The host's type is within each type the member's host must meet, by checked proofs. This is how a method call `o.m(args)` keeps JavaScript's order, reading the member before the actuals, while the member's contract stays host-relative.
 
 ```math
-\frac{\begin{gathered} \Gamma[i]? = \mathsf{some}\, O \quad \mathsf{memberOf}\, G\, O\, k = \mathsf{some}\, m \quad F \equiv_G \mathsf{arrs}\, L\, S \\ \forall (q : \mathsf{Arrow}\, (\mathsf{Ty}\, \iota)), q \in L \to \exists c, c \in m.\mathsf{calls} \land \mathsf{CoveredCallUsing}\, G\, \mathsf{images}\, q\, c \\ \forall (s : \mathsf{RestArrow}\, (\mathsf{Ty}\, \iota)), s \in S \to \exists c, c \in m.\mathsf{rests} \land \mathsf{CoveredRestUsing}\, G\, \mathsf{images}\, s\, c \\ \forall (T : \mathsf{Ty}\, \iota), T \in m.\mathsf{receivers} \to \exists p, \mathsf{checkUsing}\, G\, \mathsf{images}\, O\, T\, p = \mathsf{true} \end{gathered}}{\Gamma \vdash (\mathsf{readAt}\, k\, (\mathsf{var}\, i)).\mathsf{letE}\, (\mathsf{makeAt}\, (\mathsf{CallCode}.\mathsf{bound}\, (\mathsf{var}\, 0)\, (\mathsf{var}\, (i + 1))\, [])\, []\, []) : F}\ (\textsf{bindMember})
+\frac{\begin{gathered} \Gamma[i]? = \mathsf{some}\, O \quad \mathsf{memberOf}\, G\, O\, k = \mathsf{some}\, m \quad F \equiv_G \mathsf{arrs}\, L\, S \\ \forall (q : \mathsf{Arrow}\, (\mathsf{Ty}\, \iota)), q \in L \to \exists c, c \in m.\mathsf{calls} \land \mathsf{CoveredCallUsing}\, G\, \mathsf{images}\, q\, c \\ \forall (s : \mathsf{RestArrow}\, (\mathsf{Ty}\, \iota)), s \in S \to \exists c, c \in m.\mathsf{rests} \land \mathsf{CoveredRestUsing}\, G\, \mathsf{images}\, s\, c \\ \forall (T : \mathsf{Ty}\, \iota), T \in m.\mathsf{receivers} \to \exists p, \mathsf{checkUsing}\, G\, \mathsf{images}\, O\, T\, p = \mathsf{true} \end{gathered}}{\Gamma \vdash \mathsf{let}\, \mathsf{readAt}\, k\, (\mathsf{var}\, i)\, \mathsf{in}\, \mathsf{makeAt}\, (\mathsf{CallCode}.\mathsf{bound}\, (\mathsf{var}\, 0)\, (\mathsf{var}\, (i + 1))\, [])\, []\, [] : F}\ (\textsf{bindMember})
 ```
 
 Declared by `Verification.ProgramTyping.HasTyWith.bindMember`; proved by `Verification.ProgramTyping.HasTyUsing.sound`. Certificate: `Verification.ProgramCertificates.Rule.bindMember` (fields: `proofs: List (List (PositiveCertificates.SubtypeChoices ι) × PositiveCertificates.SubtypeChoices ι)`, `rests: List (List (PositiveCertificates.SubtypeChoices ι) × PositiveCertificates.SubtypeChoices ι × PositiveCertificates.SubtypeChoices ι)`, `receivers: List (PositiveCertificates.SubtypeChoices ι)`).
@@ -582,7 +583,7 @@ Declared by `Verification.ProgramTyping.HasTyWith.bindMember`; proved by `Verifi
 **A member bound to its host, at its quantified signatures.** As `bindMember`, the member is read from the object in a slot and bound to that same object; a generic method's signatures are a scheme the bound function meets, whatever receiver it is later given. A call names its instance below the scheme.
 
 ```math
-\frac{\Gamma[i]? = \mathsf{some}\, O \quad \mathsf{memberOf}\, G\, O\, k = \mathsf{some}\, m \quad F \in m.\mathsf{schemes} \quad \mathsf{expand}\, G\, F = []}{\Gamma \vdash (\mathsf{readAt}\, k\, (\mathsf{var}\, i)).\mathsf{letE}\, (\mathsf{makeAt}\, (\mathsf{CallCode}.\mathsf{bound}\, (\mathsf{var}\, 0)\, (\mathsf{var}\, (i + 1))\, [])\, []\, []) : F}\ (\textsf{bindScheme})
+\frac{\Gamma[i]? = \mathsf{some}\, O \quad \mathsf{memberOf}\, G\, O\, k = \mathsf{some}\, m \quad F \in m.\mathsf{schemes} \quad \mathsf{expand}\, G\, F = []}{\Gamma \vdash \mathsf{let}\, \mathsf{readAt}\, k\, (\mathsf{var}\, i)\, \mathsf{in}\, \mathsf{makeAt}\, (\mathsf{CallCode}.\mathsf{bound}\, (\mathsf{var}\, 0)\, (\mathsf{var}\, (i + 1))\, [])\, []\, [] : F}\ (\textsf{bindScheme})
 ```
 
 Declared by `Verification.ProgramTyping.HasTyWith.bindScheme`; proved by `Verification.ProgramTyping.HasTyUsing.sound`. Certificate: `ProgramCertificates.Rule.bindMember`.

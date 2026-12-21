@@ -5,7 +5,7 @@ OUT ?= $(or $(TMPDIR),/tmp)/semantic-diff.html
 REV ?= HEAD
 
 .PHONY: help setup build build-lean test test-checks test-infra test-cases cases check lowering compiler-api-shapes semantic-diff deck fmt \
-  check-fmt setup-git-hooks clean-store census build-runner test-pretext generate-sections rules-page
+  check-fmt setup-git-hooks clean-store census build-runner test-pretext generate-sections rules-page rules-tex rules-pdf
 
 help: ## list the targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | sed -E 's/:.*## /\t/' | expand -t 16
@@ -88,6 +88,21 @@ rules-page: build-lean ## write the step rules' page to RULES_PAGE (default $$TM
 	node dev/generated-sections.mts --page $(RULES_PAGE)
 	@if command -v open >/dev/null; then open $(RULES_PAGE); \
 	elif command -v xdg-open >/dev/null; then xdg-open $(RULES_PAGE); fi
+
+RULES_TEX ?= $(or $(TMPDIR),/tmp)/tscert-rules.tex
+RULES_PDF ?= $(or $(TMPDIR),/tmp)/tscert-rules.pdf
+
+rules-tex: build-lean ## export all verifier rules as standalone LaTeX to RULES_TEX (default $$TMPDIR/tscert-rules.tex)
+	node dev/generated-sections.mts --tex $(RULES_TEX)
+
+rules-pdf: build-lean ## export all verifier rules to LaTeX and compile a PDF at RULES_PDF (default $$TMPDIR/tscert-rules.pdf)
+	@workdir=$$(mktemp -d); trap 'rm -rf "$$workdir"' EXIT; \
+	node dev/generated-sections.mts --tex "$$workdir/tscert-rules.tex" >/dev/null; \
+	pdflatex -interaction=nonstopmode -halt-on-error -output-directory "$$workdir" "$$workdir/tscert-rules.tex" >/dev/null; \
+	pdflatex -interaction=nonstopmode -halt-on-error -output-directory "$$workdir" "$$workdir/tscert-rules.tex" >/dev/null; \
+	mkdir -p "$$(dirname "$(RULES_PDF)")"; \
+	cp "$$workdir/tscert-rules.pdf" "$(RULES_PDF)"; \
+	echo "$(RULES_PDF)"
 
 fmt: ## format with Prettier
 	npx prettier --write .
