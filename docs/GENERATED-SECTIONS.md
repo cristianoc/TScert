@@ -146,6 +146,11 @@ side from below.
 - `make rules-page` writes the rules' page to `$TMPDIR/arithmetic-rules.html`
   (`RULES_PAGE=F` to `F`) and opens it; it runs
   `node dev/generated-sections.mts --page F`.
+- `make rules-tex` exports all verifier rules as a standalone LaTeX document
+  to `$TMPDIR/tscert-rules.tex` (`RULES_TEX=F` to `F`, running
+  `node dev/generated-sections.mts --tex F`).
+- `make rules-pdf` exports that LaTeX document and compiles it with `pdflatex`
+  to `$TMPDIR/tscert-rules.pdf` (`RULES_PDF=F` to `F`).
 
 ## Adding a section
 

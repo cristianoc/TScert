@@ -2860,20 +2860,39 @@ export function formatLeanPropReadable(raw: string): string {
 }
 
 function formatTermReadable(tm: string): string {
-  let t = tm.trim();
-  // Common dot-notation terms from Lean's pretty-printer: `a.elemAt i`, `a.indexAt k`, `a.letE b`, `c.ite t e`, `a.throw`
-  const elemM = /^([A-Za-z0-9_]+|\([^)]+\))\.elemAt\s+(.+)$/.exec(t);
-  if (elemM && elemM[1] !== undefined && elemM[2] !== undefined) return `${elemM[1]}[${elemM[2]}]`;
-  const idxM = /^([A-Za-z0-9_]+|\([^)]+\))\.indexAt\s+(.+)$/.exec(t);
-  if (idxM && idxM[1] !== undefined && idxM[2] !== undefined) return `${idxM[1]}[${idxM[2]}]`;
-  const letM = /^([A-Za-z0-9_]+|\([^)]+\))\.letE\s+(.+)$/.exec(t);
-  if (letM && letM[1] !== undefined && letM[2] !== undefined) return `let ${letM[1]} in ${letM[2]}`;
-  const iteM = /^([A-Za-z0-9_]+|\([^)]+\))\.ite\s+(\S+)\s+(.+)$/.exec(t);
-  if (iteM && iteM[1] !== undefined && iteM[2] !== undefined && iteM[3] !== undefined) {
-    return `if ${iteM[1]} then ${iteM[2]} else ${iteM[3]}`;
+  const t = tm.trim();
+  const splitDot = (): [string, string] | null => {
+    if (t.startsWith("(")) {
+      const head = readLeanArg(t, 0);
+      if (head !== null && t[head[1]] === ".") {
+        return [stripOuterParens(head[0]), t.slice(head[1] + 1)];
+      }
+      return null;
+    }
+    const m = /^([A-Za-z0-9_]+)\.(.+)$/.exec(t);
+    return m && m[1] !== undefined && m[2] !== undefined ? [m[1], m[2]] : null;
+  };
+  const dotted = splitDot();
+  if (dotted !== null) {
+    const [recv, rest] = dotted;
+    if (rest === "throw") return `throw ${recv}`;
+    if (rest.startsWith("elemAt ")) {
+      return `${recv}[${stripOuterParens(rest.slice("elemAt ".length))}]`;
+    }
+    if (rest.startsWith("indexAt ")) {
+      return `${recv}[${stripOuterParens(rest.slice("indexAt ".length))}]`;
+    }
+    if (rest.startsWith("letE ")) {
+      return `let ${recv} in ${stripOuterParens(rest.slice("letE ".length))}`;
+    }
+    if (rest.startsWith("ite ")) {
+      const a1 = readLeanArg(rest, "ite ".length);
+      const a2 = a1 ? readLeanArg(rest, a1[1]) : null;
+      if (a1 && a2 && a2[1] === rest.length) {
+        return `if ${recv} then ${stripOuterParens(a1[0])} else ${stripOuterParens(a2[0])}`;
+      }
+    }
   }
-  const thrM = /^([A-Za-z0-9_]+)\.throw$/.exec(t);
-  if (thrM && thrM[1] !== undefined) return `throw ${thrM[1]}`;
   if (t.startsWith("readAt ")) {
     const r1 = readLeanArg(t, "readAt ".length);
     const r2 = r1 ? readLeanArg(t, r1[1]) : null;
@@ -3032,9 +3051,9 @@ export function leanPropToKatex(readable: string): string {
   return out.join("").replace(/\s+/g, " ").trim();
 }
 
-/** Render an inductive inference rule (`HasTyWith` or `CallArrow`) as a KaTeX
- * `\frac{...}{...}` math expression (wrapping long premise lists cleanly). */
-export function renderRuleMathBlock(rule: CatalogInductiveRule): string {
+/** Render an inductive inference rule (`HasTyWith` or `CallArrow`) as a KaTeX /
+ * LaTeX `\frac{...}{...}` math expression (wrapping long premise lists cleanly). */
+export function renderRuleMathBlock(rule: CatalogInductiveRule, maxRowChars: number = 88): string {
   const readablePrems = rule.premises.map(formatLeanPropReadable);
   const katexPrems = readablePrems.map(leanPropToKatex);
   const concl = leanPropToKatex(formatLeanPropReadable(rule.conclusion));
@@ -3044,7 +3063,7 @@ export function renderRuleMathBlock(rule: CatalogInductiveRule): string {
   for (let i = 0; i < katexPrems.length; i++) {
     const kp = katexPrems[i] ?? "";
     const rLen = (readablePrems[i] ?? "").length;
-    if (rowItems.length > 0 && rowLen + rLen > 88) {
+    if (rowItems.length > 0 && rowLen + rLen > maxRowChars) {
       rows.push(rowItems.join(" \\quad "));
       rowItems = [kp];
       rowLen = rLen;
