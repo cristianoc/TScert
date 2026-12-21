@@ -128,10 +128,12 @@ function locate(from: string): Installation {
 /** The sandbox profile of the compiler installed in `executablePackage`,
  * launched by `launcher` in the empty directory `directory`: any read or
  * existence test of a path outside the system volume, the installation, the
- * launcher and the directory kills it, but three probes of system libraries,
- * which are denied. The sandbox matches a path as it is named: each of the
- * three is allowed under its real path and under the system's own link to
- * it (`/var`, `/tmp` and `/etc` link into `/private`). */
+ * launcher and the directory kills it, except known probes of system libraries
+ * (encoding, AppleInternal, logging preferences, and timezone files reached
+ * when `_os_log` formats an error timestamp), which are denied without killing
+ * the process. The sandbox matches a path as it is named: each path is matched
+ * under its real path and under the system's own link to it (`/var`, `/tmp`
+ * and `/etc` link into `/private`). */
 function quote(path: string): string {
   return `"${path.replace(/[\\"]/g, (c) => `\\${c}`)}"`;
 }
@@ -139,8 +141,14 @@ function named(path: string): string[] {
   return [...new Set([path, path.replace(/^\/private\/(var|tmp|etc)\//, "/$1/")])];
 }
 function profile(executablePackage: string, launcher: string, directory: string, home: string): string {
-  const probes = `(literal ${quote(join(home, ".CFUserTextEncoding"))}) (subpath "/AppleInternal") ` +
-    `(subpath "/Library/Preferences/Logging")`;
+  const probes = [
+    `(literal ${quote(join(home, ".CFUserTextEncoding"))})`,
+    `(subpath "/AppleInternal")`,
+    `(subpath "/Library/Preferences/Logging")`,
+    ...named("/private/etc/localtime").map((p) => `(literal ${quote(p)})`),
+    ...named("/private/var/db/timezone").map((p) => `(subpath ${quote(p)})`),
+    `(subpath "/usr/share/zoneinfo")`,
+  ].join(" ");
   const own = [...named(executablePackage).map((p) => `(subpath ${quote(p)})`),
     ...[launcher, directory].flatMap(named).map((p) => `(literal ${quote(p)})`)].join(" ");
   return [
