@@ -37,6 +37,17 @@ section's text. Each producer's export is computed once per run.
 | `string-rules` | [ARITHMETIC.md](ARITHMETIC.md#linear-facts), "The steps stating them" | the rules of the display `strings`, alike |
 | `view-rules` | [SOURCE-CONTRACTS.md](SOURCE-CONTRACTS.md#the-standard-librarys-typed-arrays), "The three steps' rules" | the rules of the display `views`, alike, with their effects |
 | `library-rules` | [SOURCE-CONTRACTS.md](SOURCE-CONTRACTS.md#the-notes-library-functions), "The note's library functions" | the rules of the display `library`, alike |
+| `protocol-rule-list` | [REQUEST-PROTOCOL.md](REQUEST-PROTOCOL.md#rules), "Rules" | the enumerative list of `ProgramCertificates.Rule` constructors from `verifier --export rules catalog` |
+| `rules-overview` | [RULES.md](RULES.md#overview), "Overview" | family counts, Lean declarations, soundness theorems, and CLI filters from `verifier --export rules catalog` |
+| `typing-rules` | [RULES.md](RULES.md#expression-typing-rules), "Expression typing rules" | all `ProgramTyping.HasTyWith` constructors as KaTeX inference rules with docstrings and paired `Rule` certificates |
+| `evidence-rules` | [RULES.md](RULES.md#derivation-certificate-rules), "Derivation certificate rules" | all `ProgramCertificates.Rule` constructors, their fields, and their typing rules |
+| `arrow-rules` | [RULES.md](RULES.md#arrow-subtyping-rules), "Arrow subtyping rules" | all `PositiveRules.CallArrow` constructors as KaTeX inference rules with paired `ArrowCert` certificates |
+| `step-evidence-rules` | [RULES.md](RULES.md#heap-step-evidence-rules), "Heap step evidence rules" | all `HeapExpressionRules.StepEvidence` constructors with docstrings and fields |
+| `arithmetic-rules-all` | [RULES.md](RULES.md#step-rules-arithmetic-strings-views-library), "Step rules" | all four displays of `ArithmeticRules.rules` |
+
+## The inductive rule catalog export
+
+`verifier --export rules catalog` prints a JSON document of every rule-bearing inductive (`HasTyWith`, `Rule`, `CallArrow`, `ArrowCert`, `StepEvidence`) extracted at compile time from the Lean environment (`RuleExport.inductiveRules%`), together with `ArithmeticRules.rules`. Both `dev/generated-sections.mts` (for [RULES.md](RULES.md) and [REQUEST-PROTOCOL.md](REQUEST-PROTOCOL.md)) and the CLI (`--rule <name>`, `--rules [filter]`) read from this single export.
 
 ## The step rules' export
 

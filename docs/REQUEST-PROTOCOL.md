@@ -658,20 +658,15 @@ evidence is bounds checked.
 
 ### Rules
 
+<!-- generated: protocol-rule-list -->
 A derivation node names the
-[typing rule](EXPRESSION-TYPING.md#judgments-and-constructor-views) it applies:
-`var`, `nul`, `undef`, `tru`, `fls`, `truLit`, `flsLit`, `numLit`, `num`,
-`strLit`, `str`, `bigintLit`, `bigint`, `funGraph`, `funGraphSelf`,
-`ctorScheme`, `ctorGraph`, `callableGraph`, `app`, `letE`, `alloc`, `read`, `readView`,
-`write`, `arith`, `test`, `readDict`, `indexDict`, `readOptional`,
-`readProto`, `arrLit`, `elem`, `setElem`, `len`, `lenStr`, `elemStr`,
-`elemOpt`, `elemAny`, `ifBool`, `ifTrue`, `ifFalse`, `ifKnown`, `ifBoolVar`,
-`unionVar`, `callCallable`, `readCallable`, `readBagView`, `writeCallable`,
-`arrParts`, `callRest`, `callPacked`, `bindE`, `bindRestE`, `bindMember`,
-`construct`, `constructRest`, `sub`, `throw`, `merge`, `makeKey`,
-`lenView` or `readSummary`. `RequestJson.lean` derives the codec of `Rule`, so the rules are the
+[typing rule](RULES.md#expression-typing-rules) it applies:
+`var`, `nul`, `undef`, `tru`, `fls`, `truLit`, `flsLit`, `numLit`, `num`, `strLit`, `str`, `bigintLit`, `bigint`, `funGraph`, `funGraphSelf`, `ctorScheme`, `ctorGraph`, `callableGraph`, `app`, `letE`, `alloc`, `read`, `readView`, `write`, `arith`, `test`, `readDict`, `indexDict`, `readOptional`, `readProto`, `arrLit`, `elem`, `setElem`, `len`, `lenStr`, `elemStr`, `elemOpt`, `elemAny`, `ifBool`, `ifTrue`, `ifFalse`, `ifKnown`, `ifBoolVar`, `unionVar`, `callCallable`, `readCallable`, `readBagView`, `writeCallable`, `arrParts`, `callRest`, `callPacked`, `bindE`, `bindRestE`, `bindMember`, `construct`, `constructRest`, `sub`, `throw`, `merge`, `makeKey`, `lenView` or `readSummary`.
+<!-- end generated: protocol-rule-list -->
+`RequestJson.lean` derives the codec of `Rule`, so the rules are the
 inductive's constructors and a rule added there extends the protocol;
-`tests/rule-inventory.mts` holds the two to the same set. By kind:
+`tests/rule-inventory.mts` and `dev/generated-sections.mts --check` hold the
+documentation to the same set. By kind:
 
 - **Values.** `var`, `nul`, `undef`, `tru`, `fls`; `truLit` and `flsLit`, the
   Boolean singleton introductions; `numLit` and `num`, a literal at its own

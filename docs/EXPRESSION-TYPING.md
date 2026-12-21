@@ -2,6 +2,8 @@
 
 [`ProgramTyping.lean`](../lean/Verification/Programs/ProgramTyping.lean) defines the syntactic expression-typing judgment $`\Gamma\vdash_G t:A`$ (`HasTyWith`) over positive recursive type graphs ([POSITIVE-TYPES.md](POSITIVE-TYPES.md), [RECURSIVE-EQUATIONS.md](RECURSIVE-EQUATIONS.md)) and proves its fundamental soundness theorem (`HasTyUsing.sound`) against the operational semantics ([SEMANTICS.md](SEMANTICS.md)). [`ProgramCertificates.lean`](../lean/Verification/Programs/ProgramCertificates.lean) checks finite derivation trees (`checkTreeUsing_sound`).
 
+This document explains the conceptual structure of the rules. The **complete, programmatically exported catalog** of every `HasTyWith`, `Rule`, `CallArrow`, `StepEvidence`, and `ArithmeticRules` rule — generated directly from the Lean declarations — lives in [RULES.md](RULES.md) (and via `node pipeline/verify-source.mts --rules` / `--rule <name>`).
+
 Mutable-heap Hoare assertions, branch refinement, and control-flow edge checking live in [STATE-AND-REFINEMENT.md](STATE-AND-REFINEMENT.md); tolerant-frame preservation in [FOOTPRINTS.md](FOOTPRINTS.md); integer/relational facts in [ARITHMETIC.md](ARITHMETIC.md); and the single-pass CFG verifier in [SINGLE-PASS.md](SINGLE-PASS.md).
 
 ## Notation
@@ -57,11 +59,11 @@ Every function value is an object with `CallCode.graph` (graph code) or `CallCod
 **Calls (`app`, `callCallable`).** A plain call $`f(\vec a)`$ is $`\mathsf{invoke}(f,\mathsf{undefined},\vec a)`$; `f.call(r, a⃗)` and `f.apply(r, [a⃗])` pass $`r`$ as receiver. Trailing parameters $`\vec U`$ may be omitted when each admits `undefined` (`CallArguments.parameters_pad`):
 
 ```math
-\frac{\Gamma\vdash_G f:\bigwedge_{(Q,\vec C,D)\in L}(Q;\vec C\to D)\quad (R,\vec A\,\vec U,B)\in L\quad \Gamma\vdash_G r:R\quad \forall i.\;\Gamma\vdash_G a_i:A_i\quad \forall U\in\vec U.\;\Gamma\vdash_G\mathsf{undefined}:U}
+\frac{\Gamma\vdash_G f:F\quad F\equiv_G\mathsf{arrs}(L;S)\quad (R,\vec A\,\vec U,B,\varepsilon)\in L\quad \varepsilon.\mathsf{plain}=\mathsf{true}\quad \Gamma\vdash_G r:R\quad \forall i.\;\Gamma\vdash_G a_i:A_i\quad \forall U\in\vec U.\;\Gamma\vdash_G\mathsf{undefined}:U}
      {\Gamma\vdash_G\mathsf{invoke}(f,r,\vec a):B}\ \textsf{app}.
 ```
 
-`app` requires `Effect.plain` (no type-guard promise or precondition); guard/precondition calls are checked by [Reads below the length](#reads-below-the-length) and [STATE-AND-REFINEMENT.md](STATE-AND-REFINEMENT.md).
+`app` requires `effect.plain = true` (no type-guard promise or precondition; full kernel premises in [RULES.md](RULES.md#app)); guard/precondition calls are checked by [Reads below the length](#reads-below-the-length) and [STATE-AND-REFINEMENT.md](STATE-AND-REFINEMENT.md).
 
 **Graph-code closures (`funGraph`, `funGraphSelf`).** Code $`\kappa`$ of arity $`m`$ with captures at $`\vec C`$ satisfies $`\vec C\vdash_G\kappa:(R;\vec A\to B)`$ (`GraphCodeSpec`) when every run entered with frame $`[R, \vec A_{<m}, \vec C]`$ is safe at $`B`$ (for rest code, $`[Q_\sigma, R, \vec A_{<m}, \vec C]`$). `CodeOffers` checks every fixed and variadic signature against the unit's checked code table (`CodesSound`, `PassUnitCodes.codesAccepted_sound`); `KindOffers` ensures `sloppy` code only offers object-receiver signatures (`kindOffers_binds`):
 
@@ -288,16 +290,16 @@ Safety establishes progress and partial correctness (never stuck; normal returns
 ## Lean files and adding a rule
 
 Core expression-typing modules under `lean/Verification/`:
-- [`Programs/ProgramTyping.lean`](../lean/Verification/Programs/ProgramTyping.lean): `HasTyWith` (63 constructors), `HasTyUsing`, `HasTyUsing.sound`.
-- [`Programs/ProgramCertificates.lean`](../lean/Verification/Programs/ProgramCertificates.lean): `Evidence`, `Rule`, `LocalUsing`, `localCheckUsing`, `local_sound`, `checkTreeUsing_sound`.
+- [`Programs/ProgramTyping.lean`](../lean/Verification/Programs/ProgramTyping.lean): `HasTyWith` (all constructors exported in [RULES.md](RULES.md#expression-typing-rules)), `HasTyUsing`, `HasTyUsing.sound`.
+- [`Programs/ProgramCertificates.lean`](../lean/Verification/Programs/ProgramCertificates.lean): `Evidence`, `Rule` ([RULES.md](RULES.md#derivation-certificate-rules)), `LocalUsing`, `localCheckUsing`, `local_sound`, `checkTreeUsing_sound`.
 - [`Programs/TypingBasics.lean`](../lean/Verification/Programs/TypingBasics.lean), [`Programs/OperatorTyping.lean`](../lean/Verification/Programs/OperatorTyping.lean), [`Programs/VariadicTyping.lean`](../lean/Verification/Programs/VariadicTyping.lean), [`Programs/RestCalls.lean`](../lean/Verification/Programs/RestCalls.lean), [`Programs/GraphCode.lean`](../lean/Verification/Programs/GraphCode.lean), [`Programs/CallableObjects.lean`](../lean/Verification/Programs/CallableObjects.lean), [`Programs/ObjectMerge.lean`](../lean/Verification/Programs/ObjectMerge.lean), [`Programs/ComputedKey.lean`](../lean/Verification/Programs/ComputedKey.lean).
 - [`Programs/CellClaims.lean`](../lean/Verification/Programs/CellClaims.lean), [`Programs/CertificateProducer.lean`](../lean/Verification/Programs/CertificateProducer.lean), [`Programs/DirectProof.lean`](../lean/Verification/Programs/DirectProof.lean) (untrusted proof search).
 - [`Semantics/Calculus/Bindings.lean`](../lean/Verification/Semantics/Calculus/Bindings.lean), [`Semantics/Safety/Rules.lean`](../lean/Verification/Semantics/Safety/Rules.lean).
 
 Adding a new expression rule touches six places:
-1. State the inference rule and side conditions in this document.
-2. Add the constructor to `HasTyWith` (and `export HasTyWith`) and prove its case in `HasTyUsing.sound`.
-3. Add the corresponding `Rule` constructor, `LocalUsing`/`localCheckUsing` check, `local_sound` case, and `validEvidence` case (`Source/RequestJson.lean`).
+1. Add the constructor to `HasTyWith` (with a `/-- ... -/` docstring and `export HasTyWith`) and prove its case in `HasTyUsing.sound`.
+2. Add the corresponding `Rule` constructor, `LocalUsing`/`localCheckUsing` check, `local_sound` case, and `validEvidence` case (`Source/RequestJson.lean`).
+3. Run `make generate-sections` to regenerate [RULES.md](RULES.md) and [REQUEST-PROTOCOL.md](REQUEST-PROTOCOL.md), and `UPDATE_EXPECT=1 node tests/rule-inventory.mts` to update the signature snapshot.
 4. Emit the tree in `CertificateProducer` (or `DirectProof`) and lower any new term in `Source/Lowering/`.
 5. Synthesize the required types in `Source/Synthesis.lean`.
 6. Add positive/negative pipeline cases (`pipeline/cases.mts`, `tests/node-runs.mts`) and forged/forced controls (`tests/single-pass-controls.mts`) where applicable.

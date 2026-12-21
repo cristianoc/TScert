@@ -43,6 +43,7 @@ import {
   needsUnitInspection,
   parseInspectArgs,
   readArtifactSource,
+  runRuleQuery,
   shouldColorize,
   wantsHumanOutput,
 } from "./inspect-cli.mts";
@@ -1558,6 +1559,16 @@ export async function runCli(rawArgs: readonly string[]): Promise<void> {
     process.stdout.write(colorizeInspection(calculusLanguageReference(), useColor));
     return;
   }
+  if (inspectParsed.rule !== null || inspectParsed.rulesFilter !== null) {
+    const out = runRuleQuery(verifier, inspectParsed.rule, inspectParsed.rulesFilter, inspectParsed.json, useColor);
+    if (!out.ok) {
+      process.stderr.write(out.text);
+      process.exitCode = 1;
+      return;
+    }
+    process.stdout.write(out.text);
+    return;
+  }
   const all = [...inspectParsed.rest];
   const budgetAt = all.indexOf("--subtype-rounds");
   const subtypeRounds = budgetAt < 0 ? undefined : Number(all.splice(budgetAt, 2)[1]);
@@ -1578,7 +1589,7 @@ export async function runCli(rawArgs: readonly string[]): Promise<void> {
   // declaration file (`contractsDeclarations`).
   const contracts = inspectParsed.contractsFormat;
   const usage = "tscert [--batch] file.ts [more-files.ts ...] [--project tsconfig-or-directory]" +
-    " [--fn f,g] [--explain] [-dlowering] [-dcalculus] [-dfacts] [-dsubtypes] [-deffects] [-dwork] [-dcontracts] [-dall] [--raw-slots] [--color|--no-color] [--json] [--lang]" +
+    " [--fn f,g] [--explain] [-dlowering] [-dcalculus] [-dfacts] [-dsubtypes] [-deffects] [-dwork] [-dcontracts] [-dall] [--raw-slots] [--color|--no-color] [--json] [--lang] [--rule name] [--rules [filter]]" +
     " [--typescript-errors] [--subtype-rounds n] [--omit f,g] [--contracts[=ts]]";
   const batch = all.includes("--batch");
   const human = !batch && wantsHumanOutput(inspectParsed);
@@ -1592,6 +1603,8 @@ export async function runCli(rawArgs: readonly string[]): Promise<void> {
       "  --explain / --human    Human-readable summary of units, effects, work, and refusals\n" +
       "  --fn f,g               Focus verification and dumps on specific function(s)\n" +
       "  --lang                 Print the lowered core calculus reference card and exit\n" +
+      "  --rule <name>          Print a typing, certificate, step, or arithmetic rule and exit\n" +
+      "  --rules [filter]       List all verifier rules (optionally filtered by family or substring)\n" +
       "  -dlowering             Source execution CFG & operand evaluation plans\n" +
       "  -dcalculus             Lowered core calculus as SSA assembly (vK registers + phi args + TS spans)\n" +
       "  -dfacts                Per-node facts gained/dropped, implications, dead edges, refusal node\n" +
