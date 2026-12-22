@@ -91,14 +91,12 @@ export function expectOutcome(test: Case, result: Outcome): Outcome {
     test.expected,
     `${test.file}: expected ${JSON.stringify(test.expected)}, got ${JSON.stringify(result)}`,
   );
-  if (result.status !== "verified") recordsDecode(result.detail, test.file);
-  if (test.diagnostic) {
-    assert.notEqual(result.status, "verified");
-    if (result.status !== "verified")
-      assert.match(result.detail, test.diagnostic, `${test.file}: wrong failure`);
+  if (result.status !== "verified") {
+    recordsDecode(result.detail, test.file);
+    if (test.diagnostic) assert.match(result.detail, test.diagnostic, `${test.file}: wrong failure`);
+    if (test.kind === "negative" && result.phase === "search")
+      assert.match(result.detail, /at \[\d+,\d+\)|obligation at \d+/, `${test.file}: a control failing at no located obligation`);
   }
-  if (result.status !== "verified" && test.kind === "negative" && (result.phase === "search" || result.phase === "check"))
-    assert.match(result.detail, /at \[\d+,\d+\)|obligation at \d+/, `${test.file}: a control failing at no located obligation`);
   return result;
 }
 

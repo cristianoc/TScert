@@ -10,11 +10,28 @@
 // imports-project/relay.ts re-exports one of its values under another name;
 // imports-project/tsconfig.json resolves `@fixture/lib` and `@fixture/relay` to them through `paths`;
 // imports-project/package.json makes it an ES module, as that project's Node16 resolution requires.
-import type { Outcome, Phase } from "./verify-source.mts";
+import type {
+  ErrorVerdict,
+  Phase,
+  SearchFailureVerdict,
+  UnsupportedVerdict,
+  VerifiedVerdict,
+} from "./verify-source.mts";
+import type { UnsupportedClassification } from "../tools/refusal-classification.mts";
 
-/** A typed projection of one `Outcome` variant, always pinning `status` and `phase`. */
-export type ExpectedOutcome<T extends Outcome = Outcome> =
-  T extends Outcome ? Pick<T, "status" | "phase"> & Partial<T> : never;
+/** Expected deterministic verdict for a test case: matches `Verdict`, except
+ * that an `unsupported` case may omit `classification` when it does not pin
+ * a specific refusal classification. */
+export type RefusedExpectedVerdict =
+  | {
+      readonly status: "unsupported";
+      readonly phase: UnsupportedVerdict["phase"];
+      readonly classification?: UnsupportedClassification;
+    }
+  | SearchFailureVerdict
+  | ErrorVerdict;
+
+export type ExpectedVerdict = VerifiedVerdict | RefusedExpectedVerdict;
 
 const sourceRefusal: { readonly status: "unsupported"; readonly phase: "source" } = {
   status: "unsupported",
@@ -29,19 +46,30 @@ const searchFailure: { readonly status: "unverified"; readonly phase: "search" }
   phase: "search",
 };
 
-export interface Case {
+type CaseBase = {
   file: string;
   area: string;
   kind: "positive" | "negative" | "gap";
-  expected: ExpectedOutcome;
-  diagnostic?: RegExp;
   /** Source tree supplying named imports. */
   project?: string;
   /** Whether a failed search is named by TypeScript's errors
    * (`verify-source.mts --typescript-errors`). */
   typescriptErrors?: boolean;
-}
-const positive = (file: string, area: string): Case => ({
+};
+
+type VerifiedCase = CaseBase & {
+  expected: VerifiedVerdict;
+  diagnostic?: never;
+};
+
+type RefusedCase = CaseBase & {
+  expected: RefusedExpectedVerdict;
+  diagnostic?: RegExp;
+};
+
+export type Case = VerifiedCase | RefusedCase;
+
+const positive = (file: string, area: string): VerifiedCase => ({
   file,
   area,
   kind: "positive",
@@ -51,7 +79,7 @@ const negative = (
   file: string,
   area: string,
   diagnostic: RegExp = /evidence search failed/,
-): Case => ({
+): RefusedCase => ({
   file,
   area,
   kind: "negative",
@@ -61,10 +89,17 @@ const negative = (
 const gap = (
   file: string,
   area: string,
-  status: Exclude<Outcome["status"], "verified">,
-  phase: Phase,
-  diagnostic: RegExp,
-): Case => ({ file, area, kind: "gap", expected: { status, phase }, diagnostic });
+  ...[status, phase, diagnostic]:
+    | ["unsupported", UnsupportedVerdict["phase"], RegExp]
+    | ["unverified" | "exhausted", "search", RegExp]
+    | ["error", Phase, RegExp]
+): RefusedCase => ({
+  file,
+  area,
+  kind: "gap",
+  expected: status === "unsupported" ? { status, phase } : status === "error" ? { status, phase } : { status, phase },
+  diagnostic,
+});
 export const cases: Case[] = [
   positive("pretext-clause-locals", "Pretext getTerminalLetterSpacing/normalizePreparedLineStart: aliases and loop cells"),
   negative("invalid-pretext-clause-locals", "An inclusive bound fails the strict loop-cell invariant (NaN under Node)", /no derivation|does not establish/),

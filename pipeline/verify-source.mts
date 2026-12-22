@@ -86,43 +86,52 @@ function refusalStatus(detail: string): "exhausted" | "unverified" {
   }
 }
 export type Phase = "source" | "proposal" | "search" | "check";
+
+export type VerifiedVerdict = {
+  readonly status: "verified";
+  readonly phase: "check";
+};
+export type UnsupportedVerdict = {
+  readonly status: "unsupported";
+  readonly phase: "source" | "proposal";
+  readonly classification: UnsupportedClassification;
+};
+export type SearchFailureVerdict = {
+  readonly status: "unverified" | "exhausted";
+  readonly phase: "search";
+};
+export type ErrorVerdict = {
+  readonly status: "error";
+  readonly phase: Phase;
+};
+export type RefusedVerdict = UnsupportedVerdict | SearchFailureVerdict | ErrorVerdict;
+/** The deterministic semantic verdict of checking a file, separate from run
+ * artifacts and diagnostic text. */
+export type Verdict = VerifiedVerdict | RefusedVerdict;
+
+type RunMetadata = {
+  artifacts: string;
+  contractReads?: UnitContracts[];
+  inspections?: readonly unknown[];
+};
+
 export type Outcome =
-  | {
-      status: "verified";
-      artifacts: string;
-      functions: string[];
-      /** The source spans of the module initialization's top-level
-       * statements, which Lean checked as one unit; empty when the module
-       * has no initialization code. */
-      initialization: [number, number][];
-      phase: "check";
-      units?: UnitResult[];
-      contractReads?: UnitContracts[];
-      inspections?: readonly unknown[];
-    }
-  | {
-      status: "unsupported";
-      artifacts: string;
-      detail: string;
-      phase: Phase;
-      classification: UnsupportedClassification;
-      /** A check of each unit's own (`checkUnits`): each unit's result, or
-       * null where the file's front refused every unit. */
-      units?: UnitResult[] | null;
-      contractReads?: UnitContracts[];
-      inspections?: readonly unknown[];
-    }
-  | {
-      status: "unverified" | "exhausted" | "error";
-      artifacts: string;
-      detail: string;
-      phase: Phase;
-      /** A check of each unit's own (`checkUnits`): each unit's result, or
-       * null where the file's front refused every unit. */
-      units?: UnitResult[] | null;
-      contractReads?: UnitContracts[];
-      inspections?: readonly unknown[];
-    };
+  | (VerifiedVerdict &
+      RunMetadata & {
+        functions: string[];
+        /** The source spans of the module initialization's top-level
+         * statements, which Lean checked as one unit; empty when the module
+         * has no initialization code. */
+        initialization: [number, number][];
+        units?: UnitResult[];
+      })
+  | (RefusedVerdict &
+      RunMetadata & {
+        detail: string;
+        /** A check of each unit's own (`checkUnits`): each unit's result, or
+         * null where the file's front refused every unit. */
+        units?: UnitResult[] | null;
+      });
 /** The contracts a unit's check read, as its verdict line records them
  * (`VerdictLine`'s `contracts`): reported beside the verdict, read by none. */
 export type UnitContracts = { unit: string; reads: ContractRead[] };
@@ -329,11 +338,11 @@ function checkUnowned(artifacts: string, source: string, tsconfigPath?: string, 
         ? {
             status: "unsupported",
             artifacts,
-            phase,
+            phase: "source",
             classification: parsed.classification ?? unknownClassification,
             detail: refusedByTypeScript(parsed.detail, refusedErrors),
           }
-        : { status: "error", artifacts, phase, detail: parsed.detail };
+        : { status: "error", artifacts, phase: "source", detail: parsed.detail };
     const ast = join(artifacts, "fragment.json");
     writeFileSync(ast, parsed.out);
     const parsedData: unknown = JSON.parse(parsed.out);
@@ -545,18 +554,19 @@ export function readOutcome(value: unknown): Outcome {
       Array.isArray(value.initialization) && value.initialization.every(isSpan))
     return { status, artifacts, phase, functions: value.functions, initialization: value.initialization,
       ...(units === undefined ? {} : { units: readUnitResults(units) }), ...reads };
-  if ((status === "unsupported" || status === "unverified" || status === "exhausted" || status === "error") &&
-      "detail" in value && typeof value.detail === "string") {
+  if ("detail" in value && typeof value.detail === "string") {
     const common = {
       artifacts,
-      phase,
       detail: value.detail,
       ...(units === undefined ? {} : { units: units === null ? null : readUnitResults(units) }),
       ...reads,
     };
-    if (status === "unsupported")
-      return { status, ...common, classification: readClassification(field(value, "classification")) };
-    return { status, ...common };
+    if (status === "unsupported" && (phase === "source" || phase === "proposal"))
+      return { status, phase, ...common, classification: readClassification(field(value, "classification")) };
+    if ((status === "unverified" || status === "exhausted") && phase === "search")
+      return { status, phase, ...common };
+    if (status === "error")
+      return { status, phase, ...common };
   }
   throw Error("not an outcome");
 }
