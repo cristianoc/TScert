@@ -86,15 +86,18 @@ export function recordsDecode(detail: string, what: string): void {
 }
 
 export function expectOutcome(test: Case, result: Outcome): Outcome {
-  assert.equal(result.status, test.status, `${test.file}: ${JSON.stringify(result)}`);
+  assert.partialDeepStrictEqual(
+    result,
+    test.expected,
+    `${test.file}: expected ${JSON.stringify(test.expected)}, got ${JSON.stringify(result)}`,
+  );
   if (result.status !== "verified") recordsDecode(result.detail, test.file);
-  assert.equal(result.phase, test.phase, `${test.file}: wrong boundary`);
   if (test.diagnostic) {
     assert.notEqual(result.status, "verified");
     if (result.status !== "verified")
       assert.match(result.detail, test.diagnostic, `${test.file}: wrong failure`);
   }
-  if (result.status !== "verified" && test.kind === "negative" && (test.phase === "search" || test.phase === "check"))
+  if (result.status !== "verified" && test.kind === "negative" && (result.phase === "search" || result.phase === "check"))
     assert.match(result.detail, /at \[\d+,\d+\)|obligation at \d+/, `${test.file}: a control failing at no located obligation`);
   return result;
 }
