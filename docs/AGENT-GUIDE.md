@@ -81,6 +81,9 @@ Environment variables:
     a unit (`expression`, `return-contract`, `incoming edge`, `effect refusal`,
     or `direct-obligation`).
   - `"check"` (`error`) — a timeout, memory limit, or module-interface failure.
+- `classification` (present iff `status === "unsupported"`): structured refusal
+  metadata — `{ "reason": "unknown" }` or
+  `{ "reason": "discouraged", "code": "...", "alternative": "..." }`.
 - `units`: per-unit verdicts (`unit`, `members`, `status`, `phase`, `detail`,
   `depends`). Module top-level code appears as `:init`.
 - `artifacts`: path to the run directory holding `fragment.json`, `pass.log`,

@@ -98,8 +98,9 @@ function parseStage(file: string, tsconfigPath: string | undefined, resolution: 
     // A tool failure is no result: the stage fails, and nothing is stored.
     passToolFailure(error);
     if (messageOf(error).startsWith("tool failure:")) throw error;
-    const classification = classificationOf(error);
-    return { code: 1, out: "", detail: messageOf(error), seen, ...(classification ? { classification } : {}) };
+    const detail = messageOf(error);
+    const classification = detail.startsWith("gate:") ? classificationOf(error) : undefined;
+    return { code: 1, out: "", detail, seen, ...(classification ? { classification } : {}) };
   } finally {
     closeParser();
   }
@@ -176,7 +177,7 @@ export const parsedCodec: { encode: (value: Parsed) => Buffer; decode: (bytes: B
     const classification = field(value, "classification");
     const keys = classification === undefined ? ["code", "out", "detail", "seen"] : ["code", "out", "detail", "seen", "classification"];
     if (!exactly(value, keys) || typeof code !== "number" || typeof out !== "string" ||
-        typeof detail !== "string")
+        typeof detail !== "string" || (code === 0 && classification !== undefined))
       throw Error("a stored parse is malformed");
     return {
       code,

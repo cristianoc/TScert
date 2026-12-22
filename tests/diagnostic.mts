@@ -2,6 +2,13 @@
 import assert from "node:assert/strict";
 import { readDiagnostic, type ObligationDiagnostic } from "../tools/diagnostic.mts";
 import type { Json } from "../tools/calculus.mts";
+import {
+  discouraged,
+  readClassification,
+  unknownClassification,
+} from "../tools/refusal-classification.mts";
+import { parsedCodec } from "../pipeline/parse-stage.mts";
+import { readOutcome } from "../pipeline/verify-source.mts";
 
 const common: { [key: string]: Json } = {
   phase: "proof-search", outcome: { kind: "not-established" }, fuel: 12,
@@ -131,4 +138,50 @@ assert.deepEqual(knowledge?.elems, [{ slot: 1, pred: ["num", "str"], negated: fa
 assert.deepEqual(knowledge?.indices, [{ fact: { bound: { array: 1, index: 2, strict: false } }, negated: false },
   { fact: { index: { slot: 2 } }, cond: 0, negated: true }]);
 
-console.log("Diagnostic decoder: all variants, heap data and malformed required fields");
+// Refusal classification, parsedCodec, and readOutcome decoder boundaries.
+const legacyClass = discouraged("prefer-object-has-own");
+assert.deepEqual(readClassification({ reason: "unknown" }), unknownClassification);
+assert.deepEqual(readClassification(legacyClass), legacyClass);
+for (const bad of [
+  null,
+  [],
+  {},
+  { reason: "unknown", extra: 1 },
+  { reason: "discouraged" },
+  { reason: "discouraged", code: "prefer-object-has-own" },
+  { reason: "discouraged", code: "prefer-object-has-own", alternative: "wrong" },
+  { reason: "discouraged", code: "unknown-code", alternative: "Object.hasOwn(obj, key)" },
+  { reason: "discouraged", code: "prefer-object-has-own", alternative: "Object.hasOwn(obj, key)", extra: true },
+  { reason: "other" },
+]) {
+  assert.throws(() => readClassification(bad), /invalid unsupported classification/);
+}
+
+const okParsed = { code: 0, out: "{}", detail: "", seen: [] };
+const refusedParsed = { code: 1, out: "", detail: "gate: nope", seen: [], classification: legacyClass };
+assert.deepEqual(parsedCodec.decode(parsedCodec.encode(okParsed)), okParsed);
+assert.deepEqual(parsedCodec.decode(parsedCodec.encode(refusedParsed)), refusedParsed);
+assert.throws(
+  () => parsedCodec.decode(Buffer.from(JSON.stringify({ ...okParsed, classification: legacyClass }), "utf8")),
+  /stored parse is malformed/,
+);
+
+const unsupportedOutcome = {
+  status: "unsupported",
+  phase: "source",
+  artifacts: "/tmp/a",
+  detail: "gate: nope",
+  classification: legacyClass,
+};
+assert.deepEqual(readOutcome(unsupportedOutcome), unsupportedOutcome);
+for (const badOutcome of [
+  { status: "unsupported", phase: "source", artifacts: "/tmp/a", detail: "gate: nope" },
+  { status: "unsupported", phase: "search", artifacts: "/tmp/a", detail: "nope", classification: unknownClassification },
+  { status: "unsupported", phase: "check", artifacts: "/tmp/a", detail: "nope", classification: unknownClassification },
+  { status: "unverified", phase: "source", artifacts: "/tmp/a", detail: "nope" },
+  { status: "verified", phase: "search", artifacts: "/tmp/a", functions: [], initialization: [] },
+]) {
+  assert.throws(() => readOutcome(badOutcome), /not an outcome|invalid unsupported classification/);
+}
+
+console.log("Diagnostic decoder: all variants, heap data, refusal classification, and malformed required fields");

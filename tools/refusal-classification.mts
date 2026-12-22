@@ -2,15 +2,22 @@
  * metadata: it never decides whether a program is accepted or refused. */
 import { errorCause, ownDataProperty } from "./extern-runtime.mts";
 
+export type DiscouragedCode = "prefer-object-has-own";
+
+type DiscouragedEntry = {
+  readonly code: DiscouragedCode;
+  readonly alternative: string;
+  readonly message: string;
+};
+
 /** Catalog of discouraged idioms and their preferred alternatives. */
-const discouragedIdioms = {
-  "prefer-object-has-own": {
+const discouragedCatalog: readonly DiscouragedEntry[] = [
+  {
+    code: "prefer-object-has-own",
     alternative: "Object.hasOwn(obj, key)",
     message: "Object.prototype.hasOwnProperty.call is discouraged; use Object.hasOwn(obj, key)",
   },
-} as const;
-
-export type DiscouragedCode = keyof typeof discouragedIdioms;
+];
 
 export type UnsupportedClassification =
   | { readonly reason: "unknown" }
@@ -22,11 +29,17 @@ export type UnsupportedClassification =
 
 export const unknownClassification: { readonly reason: "unknown" } = { reason: "unknown" };
 
-function discouragedEntry(code: DiscouragedCode): { readonly alternative: string; readonly message: string } {
-  switch (code) {
-    case "prefer-object-has-own":
-      return discouragedIdioms["prefer-object-has-own"];
+function findDiscouragedEntry(value: unknown): DiscouragedEntry | undefined {
+  for (const entry of discouragedCatalog) {
+    if (entry.code === value) return entry;
   }
+  return undefined;
+}
+
+function discouragedEntry(code: DiscouragedCode): DiscouragedEntry {
+  const entry = findDiscouragedEntry(code);
+  if (entry === undefined) throw Error(`unknown discouraged code: ${code}`);
+  return entry;
 }
 
 /** Human-readable refusal message for a catalogued discouraged idiom. */
@@ -59,15 +72,6 @@ export function classificationOf(thrown: unknown): UnsupportedClassification | u
   return classifications.get(thrown) ?? classificationOf(errorCause(thrown));
 }
 
-function parseDiscouragedCode(value: unknown): DiscouragedCode | undefined {
-  switch (value) {
-    case "prefer-object-has-own":
-      return value;
-    default:
-      return undefined;
-  }
-}
-
 /** Decode a serialized `UnsupportedClassification` field by field. */
 export function readClassification(value: unknown): UnsupportedClassification {
   if (typeof value !== "object" || value === null || Array.isArray(value))
@@ -83,11 +87,11 @@ export function readClassification(value: unknown): UnsupportedClassification {
     if (keys !== "alternative,code,reason") throw Error("invalid unsupported classification");
     const code = ownDataProperty(value, "code");
     const alternative = ownDataProperty(value, "alternative");
-    const parsedCode = code.present ? parseDiscouragedCode(code.value) : undefined;
-    if (parsedCode === undefined) throw Error("invalid unsupported classification");
-    if (!alternative.present || alternative.value !== discouragedEntry(parsedCode).alternative)
+    const entry = code.present ? findDiscouragedEntry(code.value) : undefined;
+    if (entry === undefined) throw Error("invalid unsupported classification");
+    if (!alternative.present || alternative.value !== entry.alternative)
       throw Error("invalid unsupported classification");
-    return discouraged(parsedCode);
+    return discouraged(entry.code);
   }
   throw Error("invalid unsupported classification");
 }

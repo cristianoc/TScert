@@ -14,8 +14,7 @@ import type { DeclarationIdentity, TypeDefinition, TypeTerm, ValueRoot } from ".
 import { footprintEffect, emptyFootprint, ordinaryEffect, type CallEffect } from "./type-graph.mts";
 import { termText } from "./named-record.mts";
 import { declarationError, declarationOrigin, reviewedText, type FunctionTerm, type TypeDeclaration } from "./declaration-core.mts";
-import { attachClassification, discouraged, discouragedMessage } from "./refusal-classification.mts";
-import { toolFailureOf } from "./thrown.mts";
+import { attachClassification, discouraged, discouragedMessage, type DiscouragedCode } from "./refusal-classification.mts";
 
 export type SelectionContext = {
   lookup: (identifier: Identifier, what: string) => TypeDeclaration;
@@ -437,12 +436,18 @@ function globalSpanOf(node: Node): Span {
   return [node.getStart(node.getSourceFile()), node.end];
 }
 
+const missingGlobalEntryErrors = new WeakMap<object, boolean>();
+
 function reviewedGlobalForms(context: SelectionContext, name: string, member: string | undefined,
     node: Node, what: string): ReviewedGlobalForms {
   const text = node.getText(node.getSourceFile()).trim();
   const entry = globalEntry(context.spec, name, member, signature => signature === text,
     declarationOrigin(node.getSourceFile(), context.libraryFile));
-  if (!entry) throw Error(`${what} is not in the audited library-globals spec: ${text}`);
+  if (!entry) {
+    const missing = Error(`${what} is not in the audited library-globals spec: ${text}`);
+    missingGlobalEntryErrors.set(missing, true);
+    throw missing;
+  }
   for (const definition of entry.definitions ?? []) context.define(definition);
   const written = entry.stated;
   const listed = entry.forms;
@@ -608,22 +613,46 @@ function isLegacyOwnPropertyCall(access: ts.PropertyAccessExpression): boolean {
     call.arguments.length === 2 && !call.arguments.some(ts.isSpreadElement);
 }
 
-/** Attach a known refusal classification after a global property lookup fails,
- * without changing which programs are refused. */
+type GlobalMemberRefusalRule = {
+  readonly global: string;
+  readonly member: string;
+  readonly code: DiscouragedCode;
+  readonly match: (access: ts.PropertyAccessExpression) => boolean;
+};
+
+/** Declarative rules mapping unreviewed global-member accesses to discouraged
+ * refusal classifications. */
+const globalMemberRefusalRules: readonly GlobalMemberRefusalRule[] = [
+  {
+    global: "Object",
+    member: "prototype",
+    code: "prefer-object-has-own",
+    match: isLegacyOwnPropertyCall,
+  },
+];
+
+/** Attach a known refusal classification after a missing-spec global property
+ * lookup fails, without changing which programs are refused. Because
+ * `selectGlobalFields` groups all reads of a global member across the file, a
+ * matched rule reports the matched site even if another unclassified access to
+ * the same member appears earlier in the file. */
 function rethrowClassifiedGlobalMemberRefusal(
     name: string,
     key: string,
     accesses: readonly ts.PropertyAccessExpression[],
     error: unknown,
 ): never {
-  if (!toolFailureOf(error) && name === "Object" && key === "prototype") {
-    const legacy = accesses.find(isLegacyOwnPropertyCall);
-    if (legacy) {
-      const code = "prefer-object-has-own";
-      throw attachClassification(
-        declarationError(globalSpanOf(legacy.expression), discouragedMessage(code), error),
-        discouraged(code),
-      );
+  if (error !== null && typeof error === "object" && missingGlobalEntryErrors.get(error) === true) {
+    for (const rule of globalMemberRefusalRules) {
+      if (rule.global !== name || rule.member !== key) continue;
+      for (const access of accesses) {
+        if (rule.match(access)) {
+          throw attachClassification(
+            declarationError(globalSpanOf(access.expression), discouragedMessage(rule.code), error),
+            discouraged(rule.code),
+          );
+        }
+      }
     }
   }
   throw error;

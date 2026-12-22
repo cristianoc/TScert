@@ -528,8 +528,17 @@ function main(): void {
     const emptyRule = runCliProc(["--rule", "   "], 1, env);
     assert.match(emptyRule.stderr, /requires a non-empty rule name/);
 
+    const legacyExplain = runCliProc(["pipeline/examples/object-has-own-legacy-refused.ts", "--explain"], 1, env);
+    assert.match(legacyExplain.stdout, /✗ unsupported/);
+    assert.match(legacyExplain.stdout, /\[source\] gate: Object\.prototype\.hasOwnProperty\.call is discouraged/);
+    assert.match(legacyExplain.stdout, /reason: discouraged \(prefer-object-has-own; use Object\.hasOwn\(obj, key\)\)/);
+
+    const otherExplain = runCliProc(["pipeline/examples/object-has-own-other-refused.ts", "--explain"], 1, env);
+    assert.match(otherExplain.stdout, /✗ unsupported/);
+    assert.match(otherExplain.stdout, /reason: unknown/);
+
     process.stdout.write(
-      "cli-inspection: --lang, --rule, --rules, --help, --explain, --fn, -dlowering/-dcalculus/-dfacts/-dsubtypes/-deffects/-dwork/-dcontracts/-dall, --raw-slots, --json, refused-unit STOPPED trace, and edge fact projection all passed\n",
+      "cli-inspection: --lang, --rule, --rules, --help, --explain, --fn, -dlowering/-dcalculus/-dfacts/-dsubtypes/-deffects/-dwork/-dcontracts/-dall, --raw-slots, --json, refused-unit STOPPED trace, edge fact projection, and refusal classifications all passed\n",
     );
   } finally {
     rmSync(workDir, { recursive: true, force: true });

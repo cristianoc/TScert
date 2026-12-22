@@ -978,7 +978,7 @@ export function formatExplainSummary(
   const inspectByUnit = new Map<string, UnitInspectionData>();
   for (const ins of inspections) inspectByUnit.set(ins.unit, ins);
 
-  if (units.length === 0 && outcome.detail !== undefined && outcome.detail !== "") {
+  if ((units.length === 0 || outcome.status === "unsupported") && outcome.detail !== undefined && outcome.detail !== "") {
     lines.push(`  [${outcome.phase}] ${outcome.detail.split("\n")[0] ?? outcome.detail}`);
   }
   if (outcome.classification !== undefined) {
