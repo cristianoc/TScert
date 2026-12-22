@@ -142,6 +142,27 @@ contracts. `any` is refused, and `e as T` / `e!` generate checked obligations.
 Excluded constructs are listed in
 [SOURCE-FRAGMENT.md](docs/SOURCE-FRAGMENT.md#fragment-boundary).
 
+An `unsupported` result carries a `classification` object with one of two
+`reason` values: `unknown` when the refusal has not been classified, or
+`discouraged` for an idiom with a preferred alternative (`code` and
+`alternative`). Classification is explanatory metadata and does not affect
+acceptance. For example, `Object.prototype.hasOwnProperty.call(obj, key)`
+reports (abridged):
+
+```json
+{
+  "status": "unsupported",
+  "phase": "source",
+  "classification": {
+    "reason": "discouraged",
+    "code": "prefer-object-has-own",
+    "alternative": "Object.hasOwn(obj, key)"
+  }
+}
+```
+
+Other `Object.prototype` reads report `{ "reason": "unknown" }`.
+
 ## Verified codebases
 
 At [v2.0.0](https://github.com/cristianoc/TScert/releases/tag/v2.0.0), TScert

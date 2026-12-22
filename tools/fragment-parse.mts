@@ -736,8 +736,8 @@ export class Gate {
     throw new Error(toolFailureText(failure, `(line ${at.line + 1}, col ${at.character + 1})`), { cause });
   }
 
-  fail(node: Node | null, message: string): never {
-    throw new Error(this.refusal(node, message));
+  fail(node: Node | null, message: string, cause?: unknown): never {
+    throw new Error(this.refusal(node, message), cause === undefined ? undefined : { cause });
   }
 
   /** The gate's refusal `message`, located at `node`. */
@@ -3257,7 +3257,7 @@ function collectAndRegisterDeclarations(source: SourceFile, project: Project, ga
         : first;
       const failure = toolFailureOf(error);
       if (failure) gate.toolFailure(at, failure, error);
-      gate.fail(at, messageOf(error));
+      gate.fail(at, messageOf(error), error);
     }
     declarations = applyCollectedDeclarations(source, gate, partitioned, bv, first, declarations, early, written);
   }

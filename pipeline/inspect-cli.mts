@@ -14,6 +14,7 @@
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import type { Json } from "../tools/calculus.mts";
+import type { UnsupportedClassification } from "../tools/refusal-classification.mts";
 import { decodeFlowDocument, type BindingPlan, type ExecutionOperation, type ExecutionPlan } from "../tools/source-flow.mts";
 import {
   loadRuleCatalog,
@@ -918,6 +919,7 @@ export type ExplainOutcomeInput = {
   status: string;
   phase: string;
   detail?: string;
+  classification?: UnsupportedClassification;
   functions?: readonly string[];
   units?: readonly {
     unit: string;
@@ -978,6 +980,11 @@ export function formatExplainSummary(
 
   if (units.length === 0 && outcome.detail !== undefined && outcome.detail !== "") {
     lines.push(`  [${outcome.phase}] ${outcome.detail.split("\n")[0] ?? outcome.detail}`);
+  }
+  if (outcome.classification !== undefined) {
+    const c = outcome.classification;
+    const suffix = c.reason === "discouraged" ? ` (${c.code}; use ${c.alternative})` : "";
+    lines.push(`  reason: ${c.reason}${suffix}`);
   }
 
   for (const u of units) {

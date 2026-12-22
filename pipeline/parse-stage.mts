@@ -9,6 +9,7 @@ import { close as closeParser, lowerModuleText, parseFragment, selectionMarker, 
 import type { TagValue } from "../tools/host-families.mts";
 import { clientErrors, type SeenDiagnostic } from "../tools/declaration-graph.mts";
 import { inDeclarationAttempt } from "../tools/declaration-session.mts";
+import { classificationOf, readClassification, type UnsupportedClassification } from "../tools/refusal-classification.mts";
 import { messageOf, passToolFailure } from "../tools/thrown.mts";
 import { activeFamilies } from "../tools/family-activation.mts";
 import { compilerImplementation } from "../tools/compiler-channel.mts";
@@ -74,7 +75,13 @@ export function moduleCall(request: ModuleRequest): InProcessCall<LoweredModule<
 
 /** A parse's value: its Fragment as text, or its refusal, and the TypeScript
  * errors its gate read. */
-export type Parsed = { code: number; out: string; detail: string; seen: SeenDiagnostic[] };
+export type Parsed = {
+  code: number;
+  out: string;
+  detail: string;
+  seen: SeenDiagnostic[];
+  classification?: UnsupportedClassification;
+};
 
 /** The parser run on `file`, read in the project `tsconfigPath` (or its own)
  * with imports resolved as `resolution`'s, by a compiler opened for it and
@@ -91,7 +98,8 @@ function parseStage(file: string, tsconfigPath: string | undefined, resolution: 
     // A tool failure is no result: the stage fails, and nothing is stored.
     passToolFailure(error);
     if (messageOf(error).startsWith("tool failure:")) throw error;
-    return { code: 1, out: "", detail: messageOf(error), seen };
+    const classification = classificationOf(error);
+    return { code: 1, out: "", detail: messageOf(error), seen, ...(classification ? { classification } : {}) };
   } finally {
     closeParser();
   }
@@ -165,10 +173,18 @@ export const parsedCodec: { encode: (value: Parsed) => Buffer; decode: (bytes: B
   decode: (bytes: Buffer): Parsed => {
     const value: unknown = JSON.parse(bytes.toString("utf8"));
     const code = field(value, "code"), out = field(value, "out"), detail = field(value, "detail");
-    if (!exactly(value, ["code", "out", "detail", "seen"]) || typeof code !== "number" || typeof out !== "string" ||
+    const classification = field(value, "classification");
+    const keys = classification === undefined ? ["code", "out", "detail", "seen"] : ["code", "out", "detail", "seen", "classification"];
+    if (!exactly(value, keys) || typeof code !== "number" || typeof out !== "string" ||
         typeof detail !== "string")
       throw Error("a stored parse is malformed");
-    return { code, out, detail, seen: readSeenList(field(value, "seen")) };
+    return {
+      code,
+      out,
+      detail,
+      seen: readSeenList(field(value, "seen")),
+      ...(classification === undefined ? {} : { classification: readClassification(classification) }),
+    };
   },
 };
 /** The diagnostics' value as stored, and back. */

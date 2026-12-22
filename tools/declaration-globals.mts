@@ -14,6 +14,8 @@ import type { DeclarationIdentity, TypeDefinition, TypeTerm, ValueRoot } from ".
 import { footprintEffect, emptyFootprint, ordinaryEffect, type CallEffect } from "./type-graph.mts";
 import { termText } from "./named-record.mts";
 import { declarationError, declarationOrigin, reviewedText, type FunctionTerm, type TypeDeclaration } from "./declaration-core.mts";
+import { attachClassification, discouraged, discouragedMessage } from "./refusal-classification.mts";
+import { toolFailureOf } from "./thrown.mts";
 
 export type SelectionContext = {
   lookup: (identifier: Identifier, what: string) => TypeDeclaration;
@@ -591,6 +593,42 @@ function selectGlobalSignatureForms(signature: ts.MethodSignatureDeclaration | t
   return out;
 }
 
+/** Whether `access` (`Object.prototype`) is the direct two-argument idiom
+ * `Object.prototype.hasOwnProperty.call(obj, key)` without spreads or optional
+ * chaining. */
+function isLegacyOwnPropertyCall(access: ts.PropertyAccessExpression): boolean {
+  const method = access.parent;
+  if (!ts.isPropertyAccessExpression(method) || method.expression !== access || method.questionDotToken ||
+      method.name.text !== "hasOwnProperty") return false;
+  const apply = method.parent;
+  if (!ts.isPropertyAccessExpression(apply) || apply.expression !== method || apply.questionDotToken ||
+      apply.name.text !== "call") return false;
+  const call = apply.parent;
+  return ts.isCallExpression(call) && call.expression === apply && !call.questionDotToken &&
+    call.arguments.length === 2 && !call.arguments.some(ts.isSpreadElement);
+}
+
+/** Attach a known refusal classification after a global property lookup fails,
+ * without changing which programs are refused. */
+function rethrowClassifiedGlobalMemberRefusal(
+    name: string,
+    key: string,
+    accesses: readonly ts.PropertyAccessExpression[],
+    error: unknown,
+): never {
+  if (!toolFailureOf(error) && name === "Object" && key === "prototype") {
+    const legacy = accesses.find(isLegacyOwnPropertyCall);
+    if (legacy) {
+      const code = "prefer-object-has-own";
+      throw attachClassification(
+        declarationError(globalSpanOf(legacy.expression), discouragedMessage(code), error),
+        discouraged(code),
+      );
+    }
+  }
+  throw error;
+}
+
 function selectGlobalFields(checker: Checker, name: string, first: Identifier,
     type: Type, keys: Map<string, ts.PropertyAccessExpression[]>,
     context: SelectionContext, scopeOf: (member: Node, what: string) => TermScope):
@@ -734,7 +772,13 @@ function selectGlobalFields(checker: Checker, name: string, first: Identifier,
       fields.push({ name: key, optional: false, readonly: true, span, type: overloadTerm(selected, span, what) });
     } else if (nodes.length === 1 && property && ts.isPropertySignatureDeclaration(property) && property.type &&
         !property.modifiers?.some(m => m.kind !== ts.SyntaxKind.ReadonlyKeyword)) {
-      const { stated: entryStated } = reviewedGlobalEntry(context, name, key, property, what);
+      let reviewed: ReviewedGlobalSingle;
+      try {
+        reviewed = reviewedGlobalEntry(context, name, key, property, what);
+      } catch (error) {
+        rethrowClassifiedGlobalMemberRefusal(name, key, accesses, error);
+      }
+      const { stated: entryStated } = reviewed;
       context.clean(property, `${context.identityOf(property.getSourceFile())}#${key}`);
       // A member read at a stated contract is a readonly view: no write of
       // it is admitted.

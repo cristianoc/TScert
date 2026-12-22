@@ -8,6 +8,7 @@ import { createHash } from "node:crypto";
 // ../tools/fragment-parse.mts is the trusted parser and syntactic gate: without it no source becomes the Fragment Lean reads.
 import { close as closeParser } from "../tools/fragment-parse.mts";
 import { diagnosticsCall, parseCall, type Parsed } from "./parse-stage.mts";
+import { readClassification, unknownClassification, type UnsupportedClassification } from "../tools/refusal-classification.mts";
 import { processInconsistency, processRetirement } from "../tools/files.mts";
 import { retainDeclarationSessions } from "../tools/declaration-session.mts";
 import { tsconfigOf, type SeenDiagnostic } from "../tools/declaration-graph.mts";
@@ -100,7 +101,19 @@ export type Outcome =
       inspections?: readonly unknown[];
     }
   | {
-      status: "unsupported" | "unverified" | "exhausted" | "error";
+      status: "unsupported";
+      artifacts: string;
+      detail: string;
+      phase: Phase;
+      classification: UnsupportedClassification;
+      /** A check of each unit's own (`checkUnits`): each unit's result, or
+       * null where the file's front refused every unit. */
+      units?: UnitResult[] | null;
+      contractReads?: UnitContracts[];
+      inspections?: readonly unknown[];
+    }
+  | {
+      status: "unverified" | "exhausted" | "error";
       artifacts: string;
       detail: string;
       phase: Phase;
@@ -313,7 +326,13 @@ function checkUnowned(artifacts: string, source: string, tsconfigPath?: string, 
         : [];
     if (parsed.code !== 0)
       return parsed.detail.startsWith("gate:")
-        ? { status: "unsupported", artifacts, phase, detail: refusedByTypeScript(parsed.detail, refusedErrors) }
+        ? {
+            status: "unsupported",
+            artifacts,
+            phase,
+            classification: parsed.classification ?? unknownClassification,
+            detail: refusedByTypeScript(parsed.detail, refusedErrors),
+          }
         : { status: "error", artifacts, phase, detail: parsed.detail };
     const ast = join(artifacts, "fragment.json");
     writeFileSync(ast, parsed.out);
@@ -410,7 +429,7 @@ function singlePass(recorder: Recorder, artifacts: string, ast: string, fileKey:
   if (scheduled.kind === "front-refusal") {
     return readDiagnostic(scheduled.detail)?.kind === "direct-obligation"
       ? { status: refusalStatus(scheduled.detail), artifacts, phase: "search", detail: named(scheduled.detail), units: null }
-      : { status: "unsupported", artifacts, phase: "proposal", detail: named(scheduled.detail), units: null };
+      : { status: "unsupported", artifacts, phase: "proposal", classification: unknownClassification, detail: named(scheduled.detail), units: null };
   }
   if (scheduled.kind === "tool-failure") {
     return { status: "error", artifacts, phase: "check", units: null, detail: scheduled.detail };
@@ -498,11 +517,11 @@ function singlePass(recorder: Recorder, artifacts: string, ast: string, fileKey:
   if (first === undefined && refusal === null)
     return { status: "verified", artifacts, phase: "check", functions, initialization, units: results, contractReads, ...inspectionsField };
   if (first === undefined)
-    return { status: "unsupported", artifacts, phase: "proposal", detail: named(refusal ?? ""), units: results,
+    return { status: "unsupported", artifacts, phase: "proposal", classification: unknownClassification, detail: named(refusal ?? ""), units: results,
       contractReads, ...inspectionsField };
   if (first.detail.includes("the declarations required by this unit cannot be interpreted:") &&
       readDiagnostic(first.detail)?.kind !== "direct-obligation")
-    return { status: "unsupported", artifacts, phase: "proposal", detail: named(first.detail), units: results,
+    return { status: "unsupported", artifacts, phase: "proposal", classification: unknownClassification, detail: named(first.detail), units: results,
       contractReads, ...inspectionsField };
   return { status: first.status === "verified" ? "error" : first.status, artifacts, phase: "search", detail: first.detail,
     units: results, contractReads, ...inspectionsField };
@@ -527,9 +546,18 @@ export function readOutcome(value: unknown): Outcome {
     return { status, artifacts, phase, functions: value.functions, initialization: value.initialization,
       ...(units === undefined ? {} : { units: readUnitResults(units) }), ...reads };
   if ((status === "unsupported" || status === "unverified" || status === "exhausted" || status === "error") &&
-      "detail" in value && typeof value.detail === "string")
-    return { status, artifacts, phase, detail: value.detail,
-      ...(units === undefined ? {} : { units: units === null ? null : readUnitResults(units) }), ...reads };
+      "detail" in value && typeof value.detail === "string") {
+    const common = {
+      artifacts,
+      phase,
+      detail: value.detail,
+      ...(units === undefined ? {} : { units: units === null ? null : readUnitResults(units) }),
+      ...reads,
+    };
+    if (status === "unsupported")
+      return { status, ...common, classification: readClassification(field(value, "classification")) };
+    return { status, ...common };
+  }
   throw Error("not an outcome");
 }
 /** Each unit's contract reads (`UnitContracts`), read field by field. */
@@ -1657,7 +1685,13 @@ export async function runCli(rawArgs: readonly string[]): Promise<void> {
             const srcText = readArtifactSource(source) || readArtifactSource(join(result.artifacts, "source.ts"));
             const explainInput = result.status === "verified"
               ? { status: result.status, phase: result.phase, functions: result.functions, units: result.units ?? [] }
-              : { status: result.status, phase: result.phase, detail: result.detail, units: result.units ?? [] };
+              : {
+                  status: result.status,
+                  phase: result.phase,
+                  detail: result.detail,
+                  ...(result.status === "unsupported" ? { classification: result.classification } : {}),
+                  units: result.units ?? [],
+                };
             const showSubtypes = inspectParsed.dumps.has("subtypes");
             const chunks: string[] = [formatExplainSummary(source, explainInput, invPath, inspections, showSubtypes)];
             if (inspectParsed.dumps.has("lowering")) {
