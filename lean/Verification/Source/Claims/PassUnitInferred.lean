@@ -243,9 +243,9 @@ theorem applyProposalDropped_recandidated (f : FilePlans)
         match acc.fr.units[j]? with
         | some (fn, _, none) =>
           match acc.proposalDropped.get? fn.name with
-          | some (candDrops, _) =>
+          | some drops =>
             let protect := keep j
-            let filtered := candDrops.filterMap fun (l, ds) =>
+            let filtered := drops.cands.filterMap fun (l, ds) =>
               let kept := (protect.filter (·.1 == l)).flatMap (·.2)
               let ds := ds.filter (!kept.contains ·)
               if ds.isEmpty then none else some (l, ds)

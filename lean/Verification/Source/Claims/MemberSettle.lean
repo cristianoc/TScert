@@ -957,9 +957,9 @@ def FilePlans.applyProposalDropped (f : FilePlans) (keep : Nat → List (Nat × 
     match acc.fr.units[j]? with
     | some (fn, _, none) =>
       match acc.proposalDropped.get? fn.name with
-      | some (candDrops, _) =>
+      | some drops =>
         let protect := keep j
-        let filtered := candDrops.filterMap fun (l, ds) =>
+        let filtered := drops.cands.filterMap fun (l, ds) =>
           let kept := (protect.filter (·.1 == l)).flatMap (·.2)
           let ds := ds.filter (!kept.contains ·)
           if ds.isEmpty then none else some (l, ds)
@@ -975,8 +975,8 @@ def FilePlans.withoutProposalImplications (f : FilePlans) («given» : Std.HashM
     match f.fr.units[j]? with
     | some (fn, _, none) =>
       match f.proposalDropped.get? fn.name with
-      | some (_, implDrops) =>
-        implDrops.foldl (init := g) fun acc (l, a, b) =>
+      | some drops =>
+        drops.impls.foldl (init := g) fun acc (l, a, b) =>
           (withoutImplications acc (f.fr.unitId j) l (some (a, b))).getD acc
       | none => g
     | _ => g

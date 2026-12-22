@@ -392,6 +392,16 @@ def freshApartAt (r : SourceElaboration.SourceRequest σ ι) (force : Bool := fa
     !(IndexWrites.regionAtoms G Γ {} node.expression).isEmpty || freshSpineCall G Γ node.expression).getD false
   let heldSpine := if grows.all (·.2.isEmpty) then #[] else
     carryForward P r.start width (fun l => if isFreshSpine l then [(0, 0, l)] else []) true
+  -- Bare-slot `elemSpineApart` pairs emitted at `freshSpineCall` sites
+  -- (`PromiseCalls.freshCallSpineApart`); array literals (`IndexWrites.freshSpineApart`)
+  -- emit `elemSpineApart` only for non-empty field paths.
+  let freshCallSpineTable : Array (Option (List (Nat × Nat × Nat))) :=
+    if grows.all (·.2.isEmpty) then #[] else
+    carryForward P r.start width (fun l => ((A[l]?).map fun node =>
+      let Γ := ctxOf l
+      if freshSpineCall G Γ node.expression then
+        ((List.range Γ.length).filter (IndexWrites.arraySlot G Γ)).map fun y => (0, y + 1, l)
+      else []).getD []) false
   let grownOrigsAt := fun (h : Nat) => ((grows.find? (·.1 == h)).map (·.2)).getD [] |>.flatMap fun (l, w) =>
     ((heldSpine.getD l none).getD []).filterMap fun (a, _, o) => if a == w then some o else none
   -- Loops that call a function stating a fresh array region (`freshRegionResult`,
@@ -437,6 +447,8 @@ def freshApartAt (r : SourceElaboration.SourceRequest σ ι) (force : Bool := fa
             some (HeapKnowledge.Candidate.index { fact := .apart x px y py })
           else none
         | _ => none
+    let elemBarePairs : List (Nat × Nat) :=
+      ((freshCallSpineTable.getD h none).getD []).map fun (a, b, _) => (a, b)
     let elemCands : List HeapKnowledge.Candidate :=
       let grownOrigs := grownOrigsAt h
       if grownOrigs.isEmpty then [] else
@@ -444,8 +456,10 @@ def freshApartAt (r : SourceElaboration.SourceRequest σ ι) (force : Bool := fa
         if grownOrigs.contains o then some a else none
       ((r.candidates.filter (·.1 == h)).flatMap (·.2)).flatMap fun
         | .index ⟨.spineApart x px y py, none, false⟩ =>
-          (if grownSlots.contains x && px.isEmpty then [HeapKnowledge.Candidate.index { fact := .elemSpineApart x [] y py }] else []) ++
-          (if grownSlots.contains y && py.isEmpty then [HeapKnowledge.Candidate.index { fact := .elemSpineApart y [] x px }] else [])
+          (if grownSlots.contains x && px.isEmpty && (!py.isEmpty || elemBarePairs.contains (x, y)) then
+            [HeapKnowledge.Candidate.index { fact := .elemSpineApart x [] y py }] else []) ++
+          (if grownSlots.contains y && py.isEmpty && (!px.isEmpty || elemBarePairs.contains (y, x)) then
+            [HeapKnowledge.Candidate.index { fact := .elemSpineApart y [] x px }] else [])
         | _ => []
     let bodyHasFresh := match bodies.find? (·.1 == h) with
       | some (_, body) => (List.range A.size).any fun l => body.getD l false && hasFreshRegionCall l
