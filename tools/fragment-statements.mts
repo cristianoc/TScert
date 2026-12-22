@@ -1469,7 +1469,11 @@ export function switchStmt(this: Gate, node: ts.SwitchStatement): Stmt {
   const discriminant = typeofOf ? unwrap(typeofOf.expression) : outer;
   const bound: Stmt[] = [];
   let name: string;
-  const fieldOf = ts.isPropertyAccessExpression(discriminant) && !discriminant.questionDotToken &&
+  // For `switch (typeof x.f)`, each case re-reads `x.f` so `typeofTest` narrows
+  // the field directly; for `switch (x.f)`, the discriminant is hoisted once
+  // into a `const` (matching JS evaluation) and narrowed via aliased-field
+  // narrowing (`Synthesis.Env.fieldAliases`).
+  const fieldOf = typeofOf !== null && ts.isPropertyAccessExpression(discriminant) && !discriminant.questionDotToken &&
     ts.isIdentifier(discriminant.expression) &&
     !gate.staticReads.has(gate.span(discriminant.name).join(":"))
     ? { object: gate.local(discriminant.expression), field: discriminant.name.text } : null;

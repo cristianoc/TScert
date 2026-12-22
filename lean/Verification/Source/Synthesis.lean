@@ -48,6 +48,10 @@ structure Env where
   immutable binding's object alone (`refine_field`'s `Value` root); what one
   holds is a current-content fact (`cellsDeclared`). -/
   cells : List String := []
+  /-- Immutable `const k = x.f` field-read aliases in scope (cleared on writes,
+  assignments, calls, and loops): narrowing `k` also narrows `x` by field `f`
+  (checked independently by `SinglePass` via `BranchRefinement.fieldSlice`). -/
+  fieldAliases : List (String × (String × PropKey)) := []
 
 /-- What ends a narrowed member path: anything (a call of an unknown
 callee, a write of an unknown key), a write of a field the path reads, an
@@ -921,10 +925,25 @@ def pathDisjoint (P : Option PathDisjoint) (B : Ty Tree) : Compiler Bool := do
 member path `target` reads, and, for a test of a member `x.f`, of `x` itself:
 the members of `x`'s type whose `f` can answer so (a discriminant). -/
 def narrowTargetWith (env : Env) (target : Expr) (slice : Ty Tree → Compiler (Ty Tree)) : Compiler Env := do
+  let narrowArmsByField (vars : List (String × Ty Tree)) (arms : Ty Tree) (f : PropKey)
+      (keepField : Ty Tree → Compiler Bool) : Compiler (Ty Tree) := do
+    let mut kept : Array Tree := #[]
+    for l in arms do
+      let keep ← tryCatch (do
+          let B ← readField vars [l] f
+          let B ← slice B
+          keepField B) fun _ => pure true
+      if keep then kept := kept.push l
+    return kept.toList
   match memberPath target with
   | some (root, []) =>
     let some A := env.vars.lookup root | return env
-    return { env with vars := upd env.vars root (← slice A) }
+    let mut env := { env with vars := upd env.vars root (← slice A) }
+    if let some (obj, f) := env.fieldAliases.lookup root then
+      if let some objA := env.vars.lookup obj then
+        let kept ← narrowArmsByField env.vars objA f fun B => pure (!B.isEmpty)
+        env := { env with vars := upd env.vars obj kept }
+    return env
   | some (root, path) =>
     let some A := env.vars.lookup root | return env
     let mut env ← narrowPath env root path fun P => slice P
@@ -932,31 +951,18 @@ def narrowTargetWith (env : Env) (target : Expr) (slice : Ty Tree → Compiler (
     -- rebuild them when each receiver arm runs its Compiler action.
     let prepared ← pure (preparePathDisjoint (← graphNow) (env.paths.lookup (root, path)))
     let disjoint := pathDisjoint prepared
+    let keepField (B : Ty Tree) : Compiler Bool := return !B.isEmpty && !(← disjoint B)
     -- A discriminant of a member path (`o.key.kind`): the path `o.key` to
     -- its arms whose field can answer so, as the root below.
     if let some f := path.getLast? then
       if path.length > 1 then
-        env ← narrowPath env root path.dropLast fun P => do
-          let mut kept : Array Tree := #[]
-          for l in P do
-            let keep ← tryCatch (do
-                let B ← readField env.vars [l] f
-                let B ← slice B
-                return !B.isEmpty && !(← disjoint B)) fun _ => pure true
-            if keep then kept := kept.push l
-          return kept.toList
+        env ← narrowPath env root path.dropLast fun P => narrowArmsByField env.vars P f keepField
     -- Successive tests share the path's accumulated contents: an arm
     -- disjoint from them is impossible (`contents_meet`).
     if let [f] := path then
-      let mut kept : Array Tree := #[]
-      for l in A do
-        let keep ← tryCatch (do
-            let B ← readField env.vars [l] f
-            let B ← slice B
-            return !B.isEmpty && !(← disjoint B)) fun _ => pure true
-        if keep then kept := kept.push l
+      let kept ← narrowArmsByField env.vars A f keepField
       -- (none of them: the binding holds no value there)
-      env := { env with vars := upd env.vars root kept.toList }
+      env := { env with vars := upd env.vars root kept }
     return env
   | none => return env
 
@@ -1123,7 +1129,8 @@ def join : Option Env → Option Env → Option Env
       cells := a.cells
       vars := a.vars.filterMap fun (n, A) => (b.vars.lookup n).map fun B => (n, if A == B then A else norm (A ++ B))
       decl := a.decl ++ b.decl.filter fun (n, _) => (a.decl.lookup n).isNone
-      paths := a.paths.filterMap fun (p, A) => (b.paths.lookup p).map fun B => (p, norm (A ++ B)) }
+      paths := a.paths.filterMap fun (p, A) => (b.paths.lookup p).map fun B => (p, norm (A ++ B))
+      fieldAliases := a.fieldAliases.filter (fun p => b.fieldAliases.contains p) }
 
 /-- An association list's first entry for each key, as a hash map
 (`lookupTable_get`). -/
@@ -1192,7 +1199,8 @@ def joinFast : Option Env → Option Env → Option Env
       vars := a.vars.filterMap fun (n, A) => bv[n]?.map fun B => (n, if A == B then A else norm (A ++ B))
       decl := if withPtrEq a.decl b.decl (fun _ => decide (a.decl = b.decl)) (fun h => by simp [h]) then a.decl
         else a.decl ++ b.decl.filter fun (n, _) => (a.decl.lookup n).isNone
-      paths := a.paths.filterMap fun (p, A) => (b.paths.lookup p).map fun B => (p, norm (A ++ B)) }
+      paths := a.paths.filterMap fun (p, A) => (b.paths.lookup p).map fun B => (p, norm (A ++ B))
+      fieldAliases := a.fieldAliases.filter (fun p => b.fieldAliases.contains p) }
 
 @[csimp] theorem join_eq_fast : @join = @joinFast := by
   funext a b
@@ -1215,7 +1223,8 @@ def loopHead (env : Env) (ss : List Stmt) : Env :=
   { env with
     vars := env.vars.map fun (n, A) =>
       if changed.any (·.1 == n) then (n, (env.decl.lookup n).getD A) else (n, A)
-    paths := [] }
+    paths := []
+    fieldAliases := [] }
 
 /-- The early `let`s of a body (a function literal created before its
 declaration reads it): each held in a cell the literal shares. -/
@@ -1253,13 +1262,27 @@ def reachesCell (x : PathEnd) (n : String) : Bool := match x with
   | .field k => k == .str n
   | .root _ => false
 
+/-- The field-read aliases (`const k = obj.fld`) that survive the path ends `xs`. -/
+def fieldAliasesSurviving (xs : List PathEnd) (fas : List (String × (String × PropKey))) :
+    List (String × (String × PropKey)) :=
+  if fas.isEmpty then [] else
+  fas.filter fun (_, (obj, fld)) =>
+    !xs.any fun
+      | .all => true
+      | .field k => k == fld
+      | .root n => n == obj
+      | .frame .. => true
+
 /-- Each binding held in a cell that one of the value writes `xs` may change
 (`reachesCell`) at its declared type (`cellsDeclared`'s rule, at the cells
 the writes reach). -/
 def cellsReached (w : Walk) (xs : List PathEnd) (e : Env) : Env :=
-  if w.force.contains "cells" then e else
-  { e with vars := e.vars.map fun (n, A) =>
-      if e.inCell n && xs.any (reachesCell · n) then (n, (e.decl.lookup n).getD A) else (n, A) }
+  let fas := fieldAliasesSurviving xs e.fieldAliases
+  if w.force.contains "cells" then { e with fieldAliases := fas } else
+  { e with
+    vars := e.vars.map fun (n, A) =>
+      if e.inCell n && xs.any (reachesCell · n) then (n, (e.decl.lookup n).getD A) else (n, A)
+    fieldAliases := fas }
 
 /-- The environment at the head of a loop over the statements `ss`
 (`loopHead`), each binding held in a cell at its declared type unless every
@@ -3662,7 +3685,9 @@ partial def refine (env : Env) (c : Expr) (q : Bool) : W Env := do
     -- keeps `stable_path`).
     let after (e : Env) : W Env := do
       if !((← get).endsIn.get? r.span).getD (mayCall r) then return e
-      return { e with paths := ← StateT.lift (e.paths.filterM fun ((root, p), _) => stablePath e root p) }
+      return { e with
+        paths := ← StateT.lift (e.paths.filterM fun ((root, p), _) => stablePath e root p)
+        fieldAliases := [] }
     -- The left test describes the value before the right operand runs.
     -- A binding the right assigns keeps its post-evaluation type here
     -- (execution_analysis.ml:274: separate states for a condition's exits).
@@ -3671,7 +3696,8 @@ partial def refine (env : Env) (c : Expr) (q : Bool) : W Env := do
       let written (n : String) := assignsStmt n (.effect r.span r)
       return { e with
         vars := e.vars.map fun (n, A) => (n, if written n then (env.vars.lookup n).getD A else A)
-        paths := e.paths.filter fun ((n, _), _) => !written n }
+        paths := e.paths.filter fun ((n, _), _) => !written n
+        fieldAliases := e.fieldAliases.filter fun (k, (obj, _)) => !written k && !written obj }
     if andOp == q then refine (← after (← left q)) r q
     else
       let a ← left q
@@ -4144,7 +4170,7 @@ partial def expr (env : Env) (e : Expr) (exp : Option (Ty Tree) := none) : W (Op
         if !element && rhs.freeNames.contains n then
           let saved ← get
           let reset := { env with vars := env.vars.map fun (m, B) =>
-            (m, if m == n || !(w.slots.get.contains m || w.literalSlots.contains m) then (env.decl.lookup m).getD B else B), paths := [] }
+            (m, if m == n || !(w.slots.get.contains m || w.literalSlots.contains m) then (env.decl.lookup m).getD B else B), paths := [], fieldAliases := [] }
           let (B, _) ← expr reset rhs
           set saved
           A := B <|> A
@@ -4678,7 +4704,8 @@ partial def exprAt (env : Env) (e : Expr) (exp : Option (Ty Tree) := none) : W (
     -- default may read an earlier target).
     let reset (env : Env) : Env := { env with
       vars := env.vars.map fun (n, A) => if names.contains n then (n, (env.decl.lookup n).getD A) else (n, A)
-      paths := env.paths.filter fun ((r, _), _) => !names.contains r }
+      paths := env.paths.filter fun ((r, _), _) => !names.contains r
+      fieldAliases := env.fieldAliases.filter fun (k, (obj, _)) => !names.contains k && !names.contains obj }
     for n in names do ends (.root n)
     let mut env := reset e1
     for t in targets do
@@ -4730,7 +4757,8 @@ partial def exprAt (env : Env) (e : Expr) (exp : Option (Ty Tree) := none) : W (
     let e3 ← match target, r with
       | .var _ n, some A => do
         let D := (e2.decl.lookup n).getD A
-        pure { e2 with vars := upd e2.vars n (← StateT.lift (assigned D A)), paths := e2.paths.filter (·.1.1 != n) }
+        let fas := e2.fieldAliases.filter fun (k, (obj, _)) => k != n && obj != n
+        pure { e2 with vars := upd e2.vars n (← StateT.lift (assigned D A)), paths := e2.paths.filter (·.1.1 != n), fieldAliases := fas }
       -- A field's update ends the paths through the field and resets cells its key reaches.
       | .read _ fld _, _ => do
         ends (.field fld)
@@ -4766,7 +4794,9 @@ partial def exprAt (env : Env) (e : Expr) (exp : Option (Ty Tree) := none) : W (
     -- with those before it.
     let e2 := (join (some e1) (some e2)).getD e2
     let e3 ← match target, r with
-      | .var _ n, some A => pure { e2 with vars := upd e2.vars n A, paths := e2.paths.filter (·.1.1 != n) }
+      | .var _ n, some A =>
+        let fas := e2.fieldAliases.filter fun (k, (obj, _)) => k != n && obj != n
+        pure { e2 with vars := upd e2.vars n A, paths := e2.paths.filter (·.1.1 != n), fieldAliases := fas }
       | .read _ fld _, r => do
         ends (.field fld)
         let e3 := cellsReached (← get) [.field fld] { e2 with paths := surviving e2 [.field fld] }
@@ -4803,8 +4833,9 @@ partial def exprAt (env : Env) (e : Expr) (exp : Option (Ty Tree) := none) : W (
       joinTy (← nonNullish L) (← need R "the right operand")
     -- The right operand runs on one path only.
     let e1 := (join (some env) (some e1)).getD e1
+    let fas := e1.fieldAliases.filter fun (k, (obj, _)) => k != n && obj != n
     let e2 := match r with
-      | some A => { e1 with vars := upd e1.vars n A, paths := e1.paths.filter (·.1.1 != n) }
+      | some A => { e1 with vars := upd e1.vars n A, paths := e1.paths.filter (·.1.1 != n), fieldAliases := fas }
       | none => e1
     return (r, e2)
   | .assign _ n _ rhs =>
@@ -4812,6 +4843,7 @@ partial def exprAt (env : Env) (e : Expr) (exp : Option (Ty Tree) := none) : W (
     if let some D := env.decl.lookup n then modify fun w => { w with hints := (rhs.span, D) :: w.hints }
     let (R, e1) ← expr env rhs (env.decl.lookup n)
     let r ← record e (match R with | some R => .ok R | none => .error "the value undetermined")
+    let fas := e1.fieldAliases.filter fun (k, (obj, _)) => k != n && obj != n
     let e2 ← match R with
       | some A => do
         let D := (e1.decl.lookup n).getD A
@@ -4823,10 +4855,10 @@ partial def exprAt (env : Env) (e : Expr) (exp : Option (Ty Tree) := none) : W (
         let fresh := match rhs with | .alloc .. | .build .. => true | _ => false
         let slot := fresh && (w.slots.get.contains n || w.literalSlots.contains n)
         let held ← StateT.lift (if slot then declaredAt D A else assigned D A)
-        pure { e1 with vars := upd e1.vars n held, paths := e1.paths.filter (·.1.1 != n) }
+        pure { e1 with vars := upd e1.vars n held, paths := e1.paths.filter (·.1.1 != n), fieldAliases := fas }
       | none => pure (match e1.decl.lookup n with
-        | some D => { e1 with vars := upd e1.vars n D, paths := e1.paths.filter (·.1.1 != n) }
-        | none => { e1 with vars := e1.vars.filter (·.1 != n) })
+        | some D => { e1 with vars := upd e1.vars n D, paths := e1.paths.filter (·.1.1 != n), fieldAliases := fas }
+        | none => { e1 with vars := e1.vars.filter (·.1 != n), fieldAliases := fas })
     return (r, e2)
   | .withValue _ fn initial functionType bagType =>
     -- `Object.assign(fn, { … })` at its two annotations (the lowering's
@@ -6900,6 +6932,29 @@ partial def stmt (env : Env) (s : Stmt) : W (Option Env) := do
           env := { env with vars := upd env.vars b.name held, decl := upd env.decl b.name D }
       | some D, none => env := { env with vars := upd env.vars b.name D, decl := upd env.decl b.name D }
       | none, _ => env := { env with vars := env.vars.filter (·.1 != b.name) }
+      let fas := if env.fieldAliases.isEmpty then [] else
+        env.fieldAliases.filter fun (k, (obj, _)) => k != b.name && obj != b.name
+      -- Record `const k = obj.f` only for multi-arm unions whose read emits a
+      -- `SinglePass` read link (`HeapExpressionRules.fieldOperand` or
+      -- `optionalOperand`, mirroring `WeakUpdate.lean`).
+      let fas ← if !b.early then
+          match b.init with
+          | .read _ f (.var _ obj) =>
+            if !env.cells.contains obj then
+              match env.vars.lookup obj with
+              | some objA =>
+                if objA.length > 1 then
+                  let G ← StateT.lift graphNow
+                  let cs := PositiveRules.expand G objA
+                  if HeapExpressionRules.fieldOperand cs f || HeapExpressionRules.optionalOperand cs f then
+                    pure ((b.name, (obj, f)) :: fas)
+                  else pure fas
+                else pure fas
+              | none => pure fas
+            else pure fas
+          | _ => pure fas
+        else pure fas
+      env := { env with fieldAliases := fas }
     return some env
   | .mutables p bs =>
     let mut env := env
@@ -6949,6 +7004,7 @@ partial def stmt (env : Env) (s : Stmt) : W (Option Env) := do
         env := { env with vars := upd env.vars b.name held, decl := upd env.decl b.name D }
       | some D, none => env := { env with vars := upd env.vars b.name D, decl := upd env.decl b.name D }
       | none, _ => env := { env with vars := env.vars.filter (·.1 != b.name) }
+      env := { env with fieldAliases := env.fieldAliases.filter fun (k, (obj, _)) => k != b.name && obj != b.name }
     return some env
   | .destructure _ target d init =>
     let (A, e1) ← expr env init

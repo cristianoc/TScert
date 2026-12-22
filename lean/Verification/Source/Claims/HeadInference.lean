@@ -1345,8 +1345,18 @@ def headFacts (rules : Rules) (ctx : Ctx) (cond : Expr) (loop : List Stmt) (upda
   -- A candidate the join keeps only where the entry entails it, the
   -- binding's entry value substituted (`linear_facts.ml:join`'s `bound` of
   -- the entry's side).
+  -- Mirror `HeapKnowledge.termDefined`: non-value terms (`.length`, `.view`,
+  -- `.strLength`) are defined at the loop entry only when already mentioned by
+  -- a pre-loop linear fact.
+  let definedInCtx : Key → Bool
+    | (_, _, .value) | (_, _, .bitMask _) => true
+    | k => ctx.any fun
+      | .lin l' => l'.terms.any (·.1 == k)
+      | _ => false
   let atEntry := fun (x : String) (f : Fact) => match f with
-    | .lin l => ctx.entails l || ctx.entails (ctx.substitute x l)
+    | .lin l =>
+      l.terms.all (fun (k, _) => definedInCtx k) &&
+      (ctx.entails l || ctx.entails (ctx.substitute x l))
     | _ => true
   let counterFacts := counters.flatMap fun (x, c) =>
     let others := fun (l : Lin) => l.terms.all fun ((n, p, _), _) => n == x && p.isEmpty || !assigned.contains n
@@ -1677,7 +1687,9 @@ partial def walkStmt (rules : Rules) (ctx : Ctx) : Stmt → StateM (List (Source
       let head := (headFacts rules (ctx.add written) c all update).filter (!written.contains ·)
       -- (forced: each string's or typed array's length named at most `-1`)
       let falseKinds : List Fact := if !rules.falseKinds then [] else
-        ((head.flatMap fun | .lin l => l.terms.map (·.1) | _ => []).filter fun (_, _, k) =>
+        let headTerms := head.flatMap fun | .lin l => l.terms.map (·.1) | _ => []
+        let condTerms := (atomsOf rules.kind c true).flatMap fun l => l.terms.map (·.1)
+        ((headTerms ++ condTerms).filter fun (_, _, k) =>
           k == .strLength || k == .view).eraseDups.map fun t => .lin ⟨[(t, 1)], -1⟩
       let head := head ++ falseKinds.filter (!head.contains ·)
       modify (· ++ [(pos.1, head)])

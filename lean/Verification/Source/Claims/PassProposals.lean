@@ -241,6 +241,7 @@ structure Established where
   preservesPublic : Bool := false
   preservesPublicHeap : Bool := false
   noPrivLeak : Bool := false
+  usedRegional : Bool := false
   visits : Nat
 
 /-- The labels of a file's plans. -/
@@ -423,7 +424,7 @@ def interface (f : FilePlans) (fuel : Nat) (i : Nat) («given» : Option (Std.Ha
   let answers : CertificateProducer.Answered G := {}
   let some (.ok plan) := f.plans[i]? | return none
   let .ok (.graph _ _ r) := plan.certify | return none
-  if r.qualification.isSome || r.async then return some ⟨⟨some .top, some .top⟩, .top, false, none, false, false, false, false, false, false, false, 0⟩
+  if r.qualification.isSome || r.async then return some ⟨⟨some .top, some .top⟩, .top, false, none, false, false, false, false, false, false, false, false, 0⟩
   let (paramCount, receiverless, aliasEligible) := match f.fr.units[i]? with
     | some (fn, tps, none) =>
       (fn.params.length, !r.receiver,
@@ -491,7 +492,7 @@ def interface (f : FilePlans) (fuel : Nat) (i : Nat) («given» : Option (Std.Ha
         (runDigests r line "main" (boundText none rg)) (fun x => match x with | .ok (σ, _) => σ.walk.visited | .error _ => 0) fun _ =>
       SinglePass.runWalk G I pool fuel r.program r.claims r.start r.inputs r.goal r.assertions r.cuts r.candidates
         r.entryIndices [] known codes r.aliases .ordinary sumsAnswers #[] 1000000000 none
-        main.implies main.args r.ensures main.inputs r.entrySeparation none false false rg rg.isNone framed givenFresh, codes)
+        main.implies main.args r.ensures main.inputs r.entrySeparation none false false rg rg.isNone framed givenFresh false, codes)
   -- (prepared once, where a walk needs it; `directWalk` memoizes `walk none`)
   let prepared := Thunk.mk prepared
   let directWalk := Thunk.mk fun _ =>
@@ -788,7 +789,7 @@ def interface (f : FilePlans) (fuel : Nat) (i : Nat) («given» : Option (Std.Ha
                 (ProgramTyping.codeBound q.entry) codeGiven.implies codeGiven.args
                 (framed := cf.framedFull) (confinement := some cf)
               o.asRefusal matches .accepted
-  return some ⟨S, if read.returns then read.result else .top, resultPreservesPublicHeap, read.returnAlias, fresh, freshRegion, freshObj, freshArrFields, preservesPublic, preservesPublicHeap, noPrivLeak, visits + visitsB⟩
+  return some ⟨S, if read.returns then read.result else .top, resultPreservesPublicHeap, read.returnAlias, fresh, freshRegion, freshObj, freshArrFields, preservesPublic, preservesPublicHeap, noPrivLeak, usedRegional || fromRegional, visits + visitsB⟩
 
 /-- A plan's request at `top` with no throw bound: its walk unbounded. -/
 def openAt (f : FilePlans) (i : Nat) : FilePlans :=
@@ -838,7 +839,7 @@ private def settledDropsOf (orig settled : FilePlans) (origGiven settledGiven : 
   let u := orig.fr.unitId i
   let settledImps := implicationsIn settledGiven u
   let implDrops := (implicationsIn origGiven u).filter (!settledImps.contains ·)
-  (candDrops, implDrops)
+  { cands := candDrops, impls := implDrops }
 
 /-- Fast proposal-only direct walk reusing `prep`, returning both the settling
 refusal/grades and the accepted `SinglePass.WalkState` so `interface` never
@@ -1413,7 +1414,7 @@ private def proposeExplicitSpecFast (f : FilePlans) (i : Nat) : Option Establish
         if sp.hasModState && !sp.isModStateOnly && LocalConfinement.proposeNoPrivLeakOk G r.program r.claims r.start nArgs then
           none
         else
-          some ⟨⟨some .top, some .top⟩, .top, false, none, false, freshRegion, freshObj, freshArrFields, preservesPublic, preservesPublicHeap, false, 0⟩
+          some ⟨⟨some .top, some .top⟩, .top, false, none, false, freshRegion, freshObj, freshArrFields, preservesPublic, preservesPublicHeap, false, false, 0⟩
     | none =>
       match r.stated with
       | some st =>
@@ -1437,7 +1438,7 @@ private def proposeExplicitSpecFast (f : FilePlans) (i : Nat) : Option Establish
               let (freshRegion, freshObj, freshArrFields) := staticFreshSpecs G r retNodes retAllInert true
               let needsPreservesPublic := (!retAllInert || st.closed != keepAll) && fn.guard.isNone
               let (preservesPublic, preservesPublicHeap) := staticPreservesPublic G r needsPreservesPublic retAllInert
-              some ⟨⟨some st.closed, some .top⟩, .top, false, none, false, freshRegion, freshObj, freshArrFields, preservesPublic, preservesPublicHeap, false, 0⟩
+              some ⟨⟨some st.closed, some .top⟩, .top, false, none, false, freshRegion, freshObj, freshArrFields, preservesPublic, preservesPublicHeap, false, false, 0⟩
       | none => none
   | _, _ => none
 
@@ -1483,8 +1484,8 @@ then its interface from its steps there: from the last run's, where that
 run walked its graph with no bound. Also returns the proposals dropped
 during settling (`SettledDrops`). -/
 def settledInterface (f : FilePlans) (fuel : Nat) (i : Nat) : Option Established × SettledDrops :=
-  if let some est := proposeExplicitSpecFast f i then (some est, ([], [])) else
-  if staticallyEmptyStandIn f i then (none, ([], [])) else
+  if let some est := proposeExplicitSpecFast f i then (some est, {}) else
+  if staticallyEmptyStandIn f i then (none, {}) else
   let keepFp : Bool := match f.plans[i]? with
     | some (.ok (.graph _ _ r)) => r.footprint == keepAll && !r.onThrow
     | _ => false
@@ -1546,7 +1547,7 @@ def settledInterface (f : FilePlans) (fuel : Nat) (i : Nat) : Option Established
         if tryReg then interface s.state.1 fuel i s.given none 0 (some prepLast) cachedWalkLast else none
       | some (some (gs, v)) => interface s.state.1 fuel i s.given (some gs) v (some prepLast) cachedWalkLast
       | none => interface s.state.1 fuel i s.given none 0 (some prepLast) cachedWalkLast
-    (est, drops)
+    (est, { drops with preferFallback := est.any (·.usedRegional) })
   | none =>
     let s := settleInferred
       (fun (g : FilePlans) gv => SinglePass.work "propose: settling run" (f.fr.workItem i) fun _ =>
@@ -1564,7 +1565,7 @@ def settledInterface (f : FilePlans) (fuel : Nat) (i : Nat) : Option Established
         if tryReg then interface s.state fuel i s.given none 0 none else none
       | some (some (gs, v)) => interface s.state fuel i s.given (some gs) v none
       | none => interface s.state fuel i s.given none 0 none
-    (est, drops)
+    (est, { drops with preferFallback := est.any (·.usedRegional) })
 
 /-- The search depth of a proposal's runs: the pipeline's
 (`pipeline/verify-source.mts`, `searchDepth`), which every check is given. -/
@@ -1717,12 +1718,12 @@ function's footprint keep/keep. -/
     let (planned, planning) := (planOf inputs f.name).run state.planning
     let (answer, drops) : Option Established × SettledDrops := SinglePass.work "propose: establish" (fr.nameItem f.name) fun _ =>
       match planned.toOption with
-      | none => (none, ([], []))
+      | none => (none, {})
       | some fp =>
         match (List.range fp.fr.units.length).find? fun j => match fp.fr.units[j]? with
           | some (g, _, none) => g.name == f.name && g.namePos == f.namePos
           | _ => false with
-        | none => (none, ([], []))
+        | none => (none, {})
         | some j => settledInterface fp proposalDepth j
     set (σ := RoundState σ) { state with answers := state.answers.insert i ((inputs, answer, drops) :: previous), planning }
     return (answer, drops)
@@ -1747,7 +1748,7 @@ function's footprint keep/keep. -/
     -- not stop raises a component of an exit's bound, at most 4 raises
     -- for each of the 3 components of the 2 exits.)
     let mut assumed : SourceElaboration.ClassSummary := .ofFormat keepAll true
-    let mut lastDrops : SettledDrops := ([], [])
+    let mut lastDrops : SettledDrops := {}
     for _ in List.range 25 do
       if let some lim := limit then
         if !assumed.within lim then return (none, lastDrops)
@@ -1802,9 +1803,9 @@ function's footprint keep/keep. -/
       { basePe with callbacks := basePe.callbacks.map fun cb => { cb with nonEscaping := true } }
     let pe1 ← proposePolyOnce initPe
     let pe ← if (fr.mentions i).contains f.name && pe1 != initPe then proposePolyOnce pe1 else pure pe1
-    return (some { name := f.name, poly := some pe }, ([], []))
+    return (some { name := f.name, poly := some pe }, {})
   if (reads none).any fun s => s.poly.isSome && (fr.mentions i).contains s.name then
-    return (none, ([], []))
+    return (none, {})
   let infer : StateM (RoundState σ) (Option Established × SettledDrops) := do
     if let some S := written f then
       if S.normal == some keepAll || hasRegions then do
@@ -1816,12 +1817,12 @@ function's footprint keep/keep. -/
         match got with
         | some got =>
           if tighterWithin got.summary S then return (some got, drops)
-          else if !canReturnFn && !wantsFresh && !got.freshRegion && !got.freshObj && !got.freshArrFields && !got.preservesPublic && !got.preservesPublicHeap && !got.noPrivLeak && !got.resultPreservesPublicHeap then return (some { summary := S, result := .top, visits := 0 }, ([], []))
+          else if !canReturnFn && !wantsFresh && !got.freshRegion && !got.freshObj && !got.freshArrFields && !got.preservesPublic && !got.preservesPublicHeap && !got.noPrivLeak && !got.resultPreservesPublicHeap then return (some { summary := S, result := .top, visits := 0 }, {})
           else
             let (gotS, dropsS) ← establish (some { name := f.name, summary := S })
             return (gotS.map fun g => { g with summary := S }, dropsS)
         | none =>
-          if !canReturnFn && !wantsFresh then return (some { summary := S, result := .top, visits := 0 }, ([], []))
+          if !canReturnFn && !wantsFresh then return (some { summary := S, result := .top, visits := 0 }, {})
           else
             let (gotS, dropsS) ← establish (some { name := f.name, summary := S })
             return (gotS.map fun g => { g with summary := S }, dropsS)
@@ -1905,12 +1906,12 @@ established summary is within its assumption (`ClassSummary.within`). -/
       for (j, g) in missing do
         let (answer, drops) : Option Established × SettledDrops := SinglePass.work "propose: establish" (fr.nameItem g.name) fun _ =>
           match planned.toOption with
-          | none => (none, ([], []))
+          | none => (none, {})
           | some fp =>
             match (List.range fp.fr.units.length).find? fun u => match fp.fr.units[u]? with
               | some (h, _, none) => h.name == g.name && h.namePos == g.namePos
               | _ => false with
-            | none => (none, ([], []))
+            | none => (none, {})
             | some u => settledInterface fp proposalDepth u
         let previous := state.answers.getD j []
         state := { state with answers := state.answers.insert j ((inputs, answer, drops) :: previous) }
@@ -1919,7 +1920,7 @@ established summary is within its assumption (`ClassSummary.within`). -/
     return targets.map fun (j, g) =>
       match cached.find? (·.1 == j) with
       | some (_, ans, drops) => (j, g, ans, drops)
-      | none => (j, g, none, ([], []))
+      | none => (j, g, none, {})
   let toStandIn (g : Fragment.Fn) (summary : SourceElaboration.ClassSummary) (got : Established) : StandIn :=
     let R := if force.contains "results" then keepAll else got.result
     let R := if (resultWithFootprint fr.d.types g.ret R).isOk then R else .top
@@ -1967,9 +1968,9 @@ established summary is within its assumption (`ClassSummary.within`). -/
       active := nextActive
   if !converged then
     for (_, g, _) in active do
-      settled := settled ++ [(g.name, none, lastDrops.getD g.name ([], []))]
+      settled := settled ++ [(g.name, none, lastDrops.getD g.name {})]
   for (_, g) in failed do
-    settled := settled ++ [(g.name, none, lastDrops.getD g.name ([], []))]
+    settled := settled ++ [(g.name, none, lastDrops.getD g.name {})]
   -- Written members keep their written summary; establish returned-function
   -- footprints where their return type admits one.
   let finalOwn : List (String × StandIn) :=
@@ -1983,12 +1984,12 @@ established summary is within its assumption (`ClassSummary.within`). -/
     match fixedGot.find? (·.1 == j) with
     | some (_, _, some est, drops) => fixedOut := fixedOut ++ [(g.name, some (toStandIn g s est), drops)]
     | some (_, _, none, drops) => fixedOut := fixedOut ++ [(g.name, some { name := g.name, summary := s }, drops)]
-    | none => fixedOut := fixedOut ++ [(g.name, some { name := g.name, summary := s }, ([], []))]
+    | none => fixedOut := fixedOut ++ [(g.name, some { name := g.name, summary := s }, { cands := {} })]
   let allOut := fixedOut ++ settled
   return members.map fun (_, g) =>
     match allOut.find? (·.1 == g.name) with
     | some entry => entry
-    | none => (g.name, none, ([], []))
+    | none => (g.name, none, { cands := {} })
 
 /-- **The declarations' proposals by the pass**: each function a wanted
 unit reaches, callees first (`calleesFirst`; async functions `top` by the
@@ -2029,13 +2030,13 @@ the settled drops recorded during proposal. -/
       let found := out.filterMap (·.2)
       let results ← proposeGroup fr controls force prior found planOf grp members
       for (nm, got, drops) in results do
-        if !drops.1.isEmpty || !drops.2.isEmpty then
+        if !drops.cands.isEmpty || !drops.impls.isEmpty || drops.preferFallback then
           dropped := dropped.insert nm drops
         out := out ++ [(nm, got)]
     else
       let found := out.filterMap (·.2)
       let (got, drops) ← proposeOne fr controls force prior found planOf i f
-      if !drops.1.isEmpty || !drops.2.isEmpty then
+      if !drops.cands.isEmpty || !drops.impls.isEmpty || drops.preferFallback then
         dropped := dropped.insert f.name drops
       out := out ++ [(f.name, got)]
   return (out, dropped)

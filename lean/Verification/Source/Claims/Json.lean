@@ -146,9 +146,13 @@ def Front.elaborateSome {ω : Type} (fr : Front) (wanted : Std.HashSet Nat) (ret
     | .error reason => (T, plans.push (.error reason))).map id (·.toList)
 
 /-- Proposals dropped while settling a member during `PassProposals`: the
-head candidates dropped, by label, and the implications dropped
-`(label, test, target)`. -/
-abbrev SettledDrops := List (Nat × List HeapKnowledge.Candidate) × List (Nat × Nat × Nat)
+head candidates dropped, by label, the implications dropped
+`(label, test, target)`, and whether `PassProposals` established the member's
+footprint regionally (`preferFallback`). -/
+structure SettledDrops where
+  cands : List (Nat × List HeapKnowledge.Candidate) := []
+  impls : List (Nat × Nat × Nat) := []
+  preferFallback : Bool := false
 /-- A file's plans over one frozen store: the import plan, the front, the
 frozen store, and each unit's plan or refusal, in the front's order. -/
 structure FilePlans where
@@ -1692,27 +1696,42 @@ def FilePlans.passMemberGraph (f : FilePlans) (fuel : Nat) (i : Nat) (compare : 
             givenImplies givenArgs r.ensures givenInputs r.entrySeparation ob false false regional false fr none givenFresh specG none [] fc).1
         framedProbeReport runAt framedAt r.candidates L observed)
       confProp (r.preservesPublic || r.preservesPublicHeap || r.noPrivLeak)
-  let (o, counts, after, trace) := CertificateProducer.timed SinglePass.passNanos fun _ => walk .footprint bound regional (buildSpecGoal G r confOwned freshPair.1 true) freshPair.1 freshPair.2
   -- A footprint the walk refuses node by node, checked regionally with no
   -- regions where the result is not fresh; then the unit's own regions,
   -- the fallback's answers kept for their read summaries' check.
-  let mainRun : MainRun _ _ := match o with
-    | .outsideBound l => if !r.fresh && fallback then
-        let fallback := regionalOf "footprintRegional" r.footprint [] r.onThrow
-        match walk .fallback none (some fallback) (buildSpecGoal G r confOwned freshPair.1 true) freshPair.1 freshPair.2 with
-        | (.accepted, c, a, t) => match regional with
-          | some rg => let (o', c', a', t') := walk .regions none (some rg) (buildSpecGoal G r confOwned freshPair.1 true) freshPair.1 freshPair.2
-            { route := .fallbackThenRegions, outcome := o'.asRefusal, counts := c', after := a', trace := t', fallbackAfter := some a }
-          | none => { route := .fallback, outcome := .accepted, counts := c, after := a, trace := t, fallbackAfter := none }
-        | (.refused w' lacks pre, c, a, t) =>
-          tryClosedSpecLazy G r true
-            { route := .fallback, outcome := .refused s!"footprint by spine regions: {w'} (after footprint at node {l})" lacks pre,
-              counts := c, after := a, trace := t, fallbackAfter := none }
-            (fun _ => computeFreshCodes G I r vocabBase fuel (e ++ rendered) codes sumsAnswers true)
-            (fun sg fc fa => walk .fallback none none (some sg) fc fa) confOwned true
-        | (o', c, a, t) => { route := .fallback, outcome := o'.asRefusal, counts := c, after := a, trace := t, fallbackAfter := none }
-      else { route := .direct, outcome := o.asRefusal, counts, after, trace, fallbackAfter := none }
-    | _ => { route := .direct, outcome := o.asRefusal, counts, after, trace, fallbackAfter := none }
+  -- When `PassProposals` already established the footprint regionally
+  -- (`preferFallback`), skip the aborted direct walk and enter regional fallback directly.
+  let mainRun : MainRun _ _ :=
+    if !r.fresh && fallback && regional.isNone && (f.proposalDropped.get? name).any (·.preferFallback) then
+      let fb := regionalOf "footprintRegional" r.footprint [] r.onThrow
+      match walk .fallback none (some fb) (buildSpecGoal G r confOwned freshPair.1 true) freshPair.1 freshPair.2 with
+      | (.accepted, c, a, t) => { route := .fallback, outcome := .accepted, counts := c, after := a, trace := t, fallbackAfter := none }
+      | (.refused w' lacks pre, c, a, t) =>
+        tryClosedSpecLazy G r true
+          { route := .fallback, outcome := .refused s!"footprint by spine regions: {w'} (preferred regional fallback)" lacks pre,
+            counts := c, after := a, trace := t, fallbackAfter := none }
+          (fun _ => computeFreshCodes G I r vocabBase fuel (e ++ rendered) codes sumsAnswers true)
+          (fun sg fc fa => walk .fallback none none (some sg) fc fa) confOwned true
+      | (o', c, a, t) => { route := .fallback, outcome := o'.asRefusal, counts := c, after := a, trace := t, fallbackAfter := none }
+    else
+      let (o, counts, after, trace) := CertificateProducer.timed SinglePass.passNanos fun _ => walk .footprint bound regional (buildSpecGoal G r confOwned freshPair.1 true) freshPair.1 freshPair.2
+      match o with
+      | .outsideBound l => if !r.fresh && fallback then
+          let fb := regionalOf "footprintRegional" r.footprint [] r.onThrow
+          match walk .fallback none (some fb) (buildSpecGoal G r confOwned freshPair.1 true) freshPair.1 freshPair.2 with
+          | (.accepted, c, a, t) => match regional with
+            | some rg => let (o', c', a', t') := walk .regions none (some rg) (buildSpecGoal G r confOwned freshPair.1 true) freshPair.1 freshPair.2
+              { route := .fallbackThenRegions, outcome := o'.asRefusal, counts := c', after := a', trace := t', fallbackAfter := some a }
+            | none => { route := .fallback, outcome := .accepted, counts := c, after := a, trace := t, fallbackAfter := none }
+          | (.refused w' lacks pre, c, a, t) =>
+            tryClosedSpecLazy G r true
+              { route := .fallback, outcome := .refused s!"footprint by spine regions: {w'} (after footprint at node {l})" lacks pre,
+                counts := c, after := a, trace := t, fallbackAfter := none }
+              (fun _ => computeFreshCodes G I r vocabBase fuel (e ++ rendered) codes sumsAnswers true)
+              (fun sg fc fa => walk .fallback none none (some sg) fc fa) confOwned true
+          | (o', c, a, t) => { route := .fallback, outcome := o'.asRefusal, counts := c, after := a, trace := t, fallbackAfter := none }
+        else { route := .direct, outcome := o.asRefusal, counts, after, trace, fallbackAfter := none }
+      | _ => { route := .direct, outcome := o.asRefusal, counts, after, trace, fallbackAfter := none }
   let counts := mainRun.counts
   let trace := mainRun.trace
   -- The unit's own expression claims, as the check reads them.
@@ -1986,24 +2005,37 @@ def FilePlans.passMemberGraphPrepared (f : FilePlans) (fuel : Nat) (i : Nat)
                   main.implies main.args r.ensures main.inputs r.entrySeparation none false false regional grading
                   fr conf prep.givenFresh specG none [] fc)
               [] [] prep.confinement (r.preservesPublic || r.preservesPublicHeap || r.noPrivLeak)
-          let (o, counts, after, trace) := CertificateProducer.timed SinglePass.passNanos fun _ => walk .footprint bound regional (buildSpecGoal G r (confOwnedOf prep.confinement) prep.freshCodes true) prep.freshCodes prep.freshAnswers
-          let mainRun : MainRun _ _ := match o with
-            | .outsideBound l => if !r.fresh then
-                let fallback := regionalOf "footprintRegional" r.footprint [] r.onThrow
-                match walk .fallback none (some fallback) (buildSpecGoal G r (confOwnedOf prep.confinement) prep.freshCodes true) prep.freshCodes prep.freshAnswers with
-                | (.accepted, c, a, t) => match regional with
-                  | some rg => let (o', c', a', t') := walk .regions none (some rg) (buildSpecGoal G r (confOwnedOf prep.confinement) prep.freshCodes true) prep.freshCodes prep.freshAnswers
-                    { route := .fallbackThenRegions, outcome := o'.asRefusal, counts := c', after := a', trace := t', fallbackAfter := some a }
-                  | none => { route := .fallback, outcome := .accepted, counts := c, after := a, trace := t, fallbackAfter := none }
-                | (.refused w' lacks pre, c, a, t) =>
-                  tryClosedSpecLazy G r true
-                    { route := .fallback, outcome := .refused s!"footprint by spine regions: {w'} (after footprint at node {l})" lacks pre,
-                      counts := c, after := a, trace := t, fallbackAfter := none }
-                    (fun _ => computeFreshCodes G I r prep.vocabBase fuel (prep.e ++ prep.rendered) codes prep.sumsAnswers true)
-                    (fun sg fc fa => walk .fallback none none (some sg) fc fa) (confOwnedOf prep.confinement) true
-                | (o', c, a, t) => { route := .fallback, outcome := o'.asRefusal, counts := c, after := a, trace := t, fallbackAfter := none }
-              else { route := .direct, outcome := o.asRefusal, counts, after, trace, fallbackAfter := none }
-            | _ => { route := .direct, outcome := o.asRefusal, counts, after, trace, fallbackAfter := none }
+          let mainRun : MainRun _ _ :=
+            if !r.fresh && regional.isNone && (f.proposalDropped.get? name).any (·.preferFallback) then
+              let fb := regionalOf "footprintRegional" r.footprint [] r.onThrow
+              match walk .fallback none (some fb) (buildSpecGoal G r (confOwnedOf prep.confinement) prep.freshCodes true) prep.freshCodes prep.freshAnswers with
+              | (.accepted, c, a, t) => { route := .fallback, outcome := .accepted, counts := c, after := a, trace := t, fallbackAfter := none }
+              | (.refused w' lacks pre, c, a, t) =>
+                tryClosedSpecLazy G r true
+                  { route := .fallback, outcome := .refused s!"footprint by spine regions: {w'} (preferred regional fallback)" lacks pre,
+                    counts := c, after := a, trace := t, fallbackAfter := none }
+                  (fun _ => computeFreshCodes G I r prep.vocabBase fuel (prep.e ++ prep.rendered) codes prep.sumsAnswers true)
+                  (fun sg fc fa => walk .fallback none none (some sg) fc fa) (confOwnedOf prep.confinement) true
+              | (o', c, a, t) => { route := .fallback, outcome := o'.asRefusal, counts := c, after := a, trace := t, fallbackAfter := none }
+            else
+              let (o, counts, after, trace) := CertificateProducer.timed SinglePass.passNanos fun _ => walk .footprint bound regional (buildSpecGoal G r (confOwnedOf prep.confinement) prep.freshCodes true) prep.freshCodes prep.freshAnswers
+              match o with
+              | .outsideBound l => if !r.fresh then
+                  let fb := regionalOf "footprintRegional" r.footprint [] r.onThrow
+                  match walk .fallback none (some fb) (buildSpecGoal G r (confOwnedOf prep.confinement) prep.freshCodes true) prep.freshCodes prep.freshAnswers with
+                  | (.accepted, c, a, t) => match regional with
+                    | some rg => let (o', c', a', t') := walk .regions none (some rg) (buildSpecGoal G r (confOwnedOf prep.confinement) prep.freshCodes true) prep.freshCodes prep.freshAnswers
+                      { route := .fallbackThenRegions, outcome := o'.asRefusal, counts := c', after := a', trace := t', fallbackAfter := some a }
+                    | none => { route := .fallback, outcome := .accepted, counts := c, after := a, trace := t, fallbackAfter := none }
+                  | (.refused w' lacks pre, c, a, t) =>
+                    tryClosedSpecLazy G r true
+                      { route := .fallback, outcome := .refused s!"footprint by spine regions: {w'} (after footprint at node {l})" lacks pre,
+                        counts := c, after := a, trace := t, fallbackAfter := none }
+                      (fun _ => computeFreshCodes G I r prep.vocabBase fuel (prep.e ++ prep.rendered) codes prep.sumsAnswers true)
+                      (fun sg fc fa => walk .fallback none none (some sg) fc fa) (confOwnedOf prep.confinement) true
+                  | (o', c, a, t) => { route := .fallback, outcome := o'.asRefusal, counts := c, after := a, trace := t, fallbackAfter := none }
+                else { route := .direct, outcome := o.asRefusal, counts, after, trace, fallbackAfter := none }
+              | _ => { route := .direct, outcome := o.asRefusal, counts, after, trace, fallbackAfter := none }
           let counts := mainRun.counts
           let obligations := SinglePass.timedKind "outside: expression claims checked" fun _ => ExpressionClaims.checkAllResult (RequestJson.graph r.toRequest) (StoreView.images r.types)
             (StoreView.valid r.types) r.obligations prep.e codes mainRun.after.summaries.toList
@@ -2048,24 +2080,37 @@ def FilePlans.passMemberGraphPrepared (f : FilePlans) (fuel : Nat) (i : Nat)
                 main.implies main.args r.ensures main.inputs r.entrySeparation none false false regional grading
                 fr conf prep.givenFresh specG none [] fc)
             [] [] prep.confinement (r.preservesPublic || r.preservesPublicHeap || r.noPrivLeak)
-        let (o, counts, after, trace) := CertificateProducer.timed SinglePass.passNanos fun _ => walk .footprint bound regional (buildSpecGoal G r (confOwnedOf prep.confinement) prep.freshCodes true) prep.freshCodes prep.freshAnswers
-        let mainRun : MainRun _ _ := match o with
-          | .outsideBound l => if !r.fresh then
-              let fallback := regionalOf "footprintRegional" r.footprint [] r.onThrow
-              match walk .fallback none (some fallback) (buildSpecGoal G r (confOwnedOf prep.confinement) prep.freshCodes true) prep.freshCodes prep.freshAnswers with
-              | (.accepted, c, a, t) => match regional with
-                | some rg => let (o', c', a', t') := walk .regions none (some rg) (buildSpecGoal G r (confOwnedOf prep.confinement) prep.freshCodes true) prep.freshCodes prep.freshAnswers
-                  { route := .fallbackThenRegions, outcome := o'.asRefusal, counts := c', after := a', trace := t', fallbackAfter := some a }
-                | none => { route := .fallback, outcome := .accepted, counts := c, after := a, trace := t, fallbackAfter := none }
-              | (.refused w' lacks pre, c, a, t) =>
-                tryClosedSpecLazy G r true
-                  { route := .fallback, outcome := .refused s!"footprint by spine regions: {w'} (after footprint at node {l})" lacks pre,
-                    counts := c, after := a, trace := t, fallbackAfter := none }
-                  (fun _ => computeFreshCodes G I r prep.vocabBase fuel (prep.e ++ prep.rendered) codes prep.sumsAnswers true)
-                  (fun sg fc fa => walk .fallback none none (some sg) fc fa) (confOwnedOf prep.confinement) true
-              | (o', c, a, t) => { route := .fallback, outcome := o'.asRefusal, counts := c, after := a, trace := t, fallbackAfter := none }
-            else { route := .direct, outcome := o.asRefusal, counts, after, trace, fallbackAfter := none }
-          | _ => { route := .direct, outcome := o.asRefusal, counts, after, trace, fallbackAfter := none }
+        let mainRun : MainRun _ _ :=
+          if !r.fresh && regional.isNone && (f.proposalDropped.get? name).any (·.preferFallback) then
+            let fb := regionalOf "footprintRegional" r.footprint [] r.onThrow
+            match walk .fallback none (some fb) (buildSpecGoal G r (confOwnedOf prep.confinement) prep.freshCodes true) prep.freshCodes prep.freshAnswers with
+            | (.accepted, c, a, t) => { route := .fallback, outcome := .accepted, counts := c, after := a, trace := t, fallbackAfter := none }
+            | (.refused w' lacks pre, c, a, t) =>
+              tryClosedSpecLazy G r true
+                { route := .fallback, outcome := .refused s!"footprint by spine regions: {w'} (preferred regional fallback)" lacks pre,
+                  counts := c, after := a, trace := t, fallbackAfter := none }
+                (fun _ => computeFreshCodes G I r prep.vocabBase fuel (prep.e ++ prep.rendered) codes prep.sumsAnswers true)
+                (fun sg fc fa => walk .fallback none none (some sg) fc fa) (confOwnedOf prep.confinement) true
+            | (o', c, a, t) => { route := .fallback, outcome := o'.asRefusal, counts := c, after := a, trace := t, fallbackAfter := none }
+          else
+            let (o, counts, after, trace) := CertificateProducer.timed SinglePass.passNanos fun _ => walk .footprint bound regional (buildSpecGoal G r (confOwnedOf prep.confinement) prep.freshCodes true) prep.freshCodes prep.freshAnswers
+            match o with
+            | .outsideBound l => if !r.fresh then
+                let fb := regionalOf "footprintRegional" r.footprint [] r.onThrow
+                match walk .fallback none (some fb) (buildSpecGoal G r (confOwnedOf prep.confinement) prep.freshCodes true) prep.freshCodes prep.freshAnswers with
+                | (.accepted, c, a, t) => match regional with
+                  | some rg => let (o', c', a', t') := walk .regions none (some rg) (buildSpecGoal G r (confOwnedOf prep.confinement) prep.freshCodes true) prep.freshCodes prep.freshAnswers
+                    { route := .fallbackThenRegions, outcome := o'.asRefusal, counts := c', after := a', trace := t', fallbackAfter := some a }
+                  | none => { route := .fallback, outcome := .accepted, counts := c, after := a, trace := t, fallbackAfter := none }
+                | (.refused w' lacks pre, c, a, t) =>
+                  tryClosedSpecLazy G r true
+                    { route := .fallback, outcome := .refused s!"footprint by spine regions: {w'} (after footprint at node {l})" lacks pre,
+                      counts := c, after := a, trace := t, fallbackAfter := none }
+                    (fun _ => computeFreshCodes G I r prep.vocabBase fuel (prep.e ++ prep.rendered) codes prep.sumsAnswers true)
+                    (fun sg fc fa => walk .fallback none none (some sg) fc fa) (confOwnedOf prep.confinement) true
+                | (o', c, a, t) => { route := .fallback, outcome := o'.asRefusal, counts := c, after := a, trace := t, fallbackAfter := none }
+              else { route := .direct, outcome := o.asRefusal, counts, after, trace, fallbackAfter := none }
+            | _ => { route := .direct, outcome := o.asRefusal, counts, after, trace, fallbackAfter := none }
         let counts := mainRun.counts
         let obligations := SinglePass.timedKind "outside: expression claims checked" fun _ => ExpressionClaims.checkAllResult (RequestJson.graph r.toRequest) (StoreView.images r.types)
           (StoreView.valid r.types) r.obligations prep.e codes mainRun.after.summaries.toList
@@ -2641,7 +2686,7 @@ def FilePlans.locatedRefusal (f : FilePlans) (i : Nat) (w : String) : Option Loc
     let o ← at_ t
     return ⟨"source incoming edge obligation", o.pos, s!"evidence search failed: the edge from node {l} does not establish the claims at this point"⟩
   if w.startsWith "footprint at node " || w.startsWith "footprint by spine regions: " then
-    let l ← refusalLabel w "footprint at node "
+    let l ← refusalLabel w "footprint at node " <|> refusalLabel w "spine regions at node "
     let o := at_ l
     let pos := (o.map (·.pos)).getD (f.fr.units[i]?.map (·.1.namePos) |>.getD (0, 0))
     return ⟨"source effect refusal", pos, s!"the footprint claimed for {what} is not established by its body"⟩
