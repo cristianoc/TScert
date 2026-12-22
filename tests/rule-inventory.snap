@@ -1,67 +1,67 @@
 HasTyWith
-  var : Γ[i] = A → Γ ⊢ var(i) : A
-  nul : A ≡_G null → Γ ⊢ null : A
-  undef : A ≡_G undefined → Γ ⊢ undefined : A
-  tru : A ≡_G boolean → Γ ⊢ true : A
-  fls : A ≡_G boolean → Γ ⊢ false : A
-  truLit : A ≡_G boolLit(true) → Γ ⊢ true : A
-  flsLit : A ≡_G boolLit(false) → Γ ⊢ false : A
-  numLit : A ≡_G numLit(b) → Γ ⊢ num(b) : A
-  num : A ≡_G number → Γ ⊢ num(b) : A
-  bigintLit : A ≡_G bigintLit(i) → Γ ⊢ bigint(i) : A
-  bigint : A ≡_G bigint → Γ ⊢ bigint(i) : A
-  strLit : A ≡_G strLit(s) → Γ ⊢ str(s) : A
-  str : A ≡_G string → Γ ⊢ str(s) : A
-  funGraph : F ≡_G arrs(L, S) → KindOffers_G(kind, L, S) → CodeOffers_G(arity, E, K, start, caps.map(fst), rest, L, S, As) → ∀ c ∈ caps, c.2 < Γ.length → ∀ c ∈ caps, Γ ⊢ var(c.2) : c.1 → Γ ⊢ fn(graph(arity, start, caps.map(fun c => var(c.2)))) : F
-  funGraphSelf : F ≡_G arrs(L, S) → KindOffers_G(kind, L, S) → CodeOffers_G(arity, E, K, start, caps.map(fst) ++ [F], false, L, S, []) → ∀ c ∈ caps, c.2 < Γ.length → ∀ c ∈ caps, Γ ⊢ var(c.2) : c.1 → Γ ⊢ fn(graph(arity, start, caps.map(fun c => var(c.2)))) : F
-  funScheme : params_G(j) = false → G.schemes(j) = some(s) → s.construct = false → KindOffers_G(kind, s.signatures, s.variadic) → ∀ η Bs, Bs.length = s.binders.length → G.domain.allowed(s, Bs) → CodeOffers_{reassign_G(assign(η, s.binders, Bs))}(arity, E, K, start, caps.map(fst), rest, s.signatures, s.variadic, As) → CodeOffersShape_G(arity, rest, s.signatures, s.variadic, As) → capturesFree_G(s, caps.map(fst)) = true → ∀ c ∈ caps, c.2 < Γ.length → ∀ c ∈ caps, Γ ⊢ var(c.2) : c.1 → Γ ⊢ fn(graph(arity, start, caps.map(fun c => var(c.2)))) : [j]
-  ctorScheme : params_G(j) = false → G.schemes(j) = some(s) → s.construct = true → s.variadic = [] → U ≡_G undefined → ∀ η Bs, Bs.length = s.binders.length → G.domain.allowed(s, Bs) → ∀ p ∈ s.signatures, GraphCodeSpec_{reassign_G(assign(η, s.binders, Bs))}(arity, E, K, start, caps.map(fst), ⟨U, p.arguments, p.result, p.effect⟩, none) → capturesFree_G(s, caps.map(fst)) = true → ∀ c ∈ caps, c.2 < Γ.length → ∀ c ∈ caps, Γ ⊢ var(c.2) : c.1 → Γ ⊢ fn(graph(arity, start, caps.map(fun c => var(c.2)))) : [j]
-  ctorGraph : F ≡_G ctors(L, S, withRole(field, parts.map(fun p => (p.1, p.2.1))), [], []) → U ≡_G undefined → (codeField :: parts.map(fst)).Nodup → ∀ p ∈ parts, Γ ⊢ p.2.2 : p.2.1 → ∀ p ∈ L, GraphCodeSpec_G(arity, E, K, start, caps.map(fst), ⟨U, p.arguments, p.result, p.effect⟩, none) → ∀ s ∈ S, s.effect.plain = true ∧ (∃ El, restElem_G(s.arguments.2) = some(El) ∧ GraphCodeSpec_G(arity, E, K, start, caps.map(fst), ⟨U, ctorRestParams(arity, s.arguments.1, El, U), s.result, s.effect⟩, none)) → ∀ c ∈ caps, c.2 < Γ.length → ∀ c ∈ caps, Γ ⊢ var(c.2) : c.1 → ∀ p ∈ parts, Payload_G(stored(field), p.2.1) → ∀ p ∈ parts, field.fitsKey(p.1) = true → Γ ⊢ alloc(graph(arity, start, caps.map(fun c => var(c.2))), codeField :: parts.map(fst), null :: parts.map(fun p => p.2.2)) : F
-  callableGraph : F ≡_G callable(withRole(field, parts.map(fun p => (p.1, p.2.1))), [], L, S, []) → parts.map(fst).Nodup → ∀ p ∈ parts, Γ ⊢ p.2.2 : p.2.1 → KindOffers_G(kind, L, S) → CodeOffers_G(arity, E, K, start, caps.map(fst), rest, L, S, As) → ∀ c ∈ caps, c.2 < Γ.length → ∀ c ∈ caps, Γ ⊢ var(c.2) : c.1 → ∀ p ∈ parts, Payload_G(stored(field), p.2.1) → ∀ p ∈ parts, field.fitsKey(p.1) = true → Γ ⊢ alloc(graph(arity, start, caps.map(fun c => var(c.2))), parts.map(fst), parts.map(fun p => p.2.2)) : F
-  construct : Γ ⊢ f : F → F ≡_G ctors(L, S, a, bs, vs) → ⟨(), xs.map(fst) ++ Us, B, e⟩ ∈ L → e.plain = true → ∀ p ∈ xs, Γ ⊢ p.2 : p.1 → ∀ A ∈ Us, Γ ⊢ undefined : A → Γ ⊢ new f(xs.map(snd)) : B
-  constructRest : Γ ⊢ f : F → F ≡_G ctors(L, S, a, bs, vs) → ⟨(), (xs.map(fst), P), B, e⟩ ∈ S → e.plain = true → ∀ p ∈ xs, Γ ⊢ p.2 : p.1 → ∀ p ∈ parts, Γ ⊢ p.2.2 : p.2.1 → RestParts_G(P, parts.map(fun p => (p.1, p.2.1))) → Γ ⊢ new f(xs.map(snd) ++ parts.map(fun p => spreadTerm((p.1, p.2.2)))) : B
-  callCallable : Γ ⊢ f : F → F ≡_G callable(P, Ps, L, S, ms) → ⟨Rt, xs.map(fst) ++ Us, B, effect⟩ ∈ L → Γ ⊢ r : Rt → ∀ p ∈ xs, Γ ⊢ p.2 : p.1 → ∀ A ∈ Us, Γ ⊢ undefined : A → effect.plain = true → Γ ⊢ f.call(r, xs.map(snd)) : B
-  readCallable : Γ ⊢ a : F → F ≡_G c → c.bag = some((P, Ps)) → (f, (s, A)) ∈ P → Γ ⊢ a.f : A
-  readBagView : Γ ⊢ a : F → F ≡_G c → (f, A) ∈ c.bagViews → Γ ⊢ a.f : A
-  writeCallable : Γ ⊢ a : F → F ≡_G c → c.bag = some((P, Ps)) → (f, (s, A)) ∈ P → Γ ⊢ b : A → N ≡_G null → Payload_G(stored(s), A) → Γ ⊢ a.f := b : N
-  app : Γ ⊢ f : F → F ≡_G arrs(L, S) → ⟨Rt, xs.map(fst) ++ Us, B, effect⟩ ∈ L → Γ ⊢ r : Rt → ∀ p ∈ xs, Γ ⊢ p.2 : p.1 → ∀ A ∈ Us, Γ ⊢ undefined : A → effect.plain = true → Γ ⊢ f.call(r, xs.map(snd)) : B
-  letE : Γ ⊢ a : A → A :: Γ ⊢ b : B → Γ ⊢ let a in b : B
-  alloc : parts.map(fst).Nodup → hostKey ∉ parts.map(fst) → ∀ p ∈ parts, Γ ⊢ p.2.2 : p.2.1 → views(fs) = stablePart(st, false, parts.map(fun p => (p.1, p.2.1))) → RefT ≡_G refs(fs, [], stablePart(st, true, parts.map(fun p => (p.1, p.2.1))), [], [], ks, st) → ∀ K ∈ ks, ∀ p ∈ parts, K.admits(p.1) = true → allocBuiltins_G(parts.map(fun p => (p.1, p.2.1))) = true → st = [] ∨ arraySpineField ∉ parts.map(fst) → ∀ k ∈ st, k ∈ parts.map(fst) → ∀ p ∈ parts, Payload_G(stored(allocRole(fs, p.1)), p.2.1) → ∀ p ∈ parts, allocRole(fs, p.1).fitsKey(p.1) = true → Γ ⊢ obj(parts.map(fst), parts.map(fun p => p.2.2)) : RefT
-  allocDict : parts.map(fst).Nodup → protoField ∉ parts.map(fst) → arraySpineField ∉ parts.map(fst) → hostKey ∉ parts.map(fst) → ∀ p ∈ parts, Γ ⊢ p.2.2 : p.2.1 → views(fs) = parts.map(fun p => (p.1, p.2.1)) → RefT ≡_G dict(fs, [], [], ix, os, [], [], cs, []) → ∀ p ∈ parts, ∀ y ∈ ix ++ cellViews(cs), y.1.may(p.1) = true → p.2.1 = y.2 → ∀ o ∈ os, o.key ∉ parts.map(fst) → ∀ o ∈ os, ∀ y ∈ cs, y.1.may(o.key) = true → o.type = y.2.2 ∨ Uninhabited_G(y.2.2) → ∀ f ∈ fs, ∀ y ∈ cs, y.1.may(f.1) = true → f.2.1 = y.2.1 → ∀ o ∈ os, o.readonly = false → ∀ y ∈ cs, y.1.may(o.key) = true → o.role = y.2.1 → ∀ p ∈ parts, Payload_G(stored(allocRole(fs, p.1)), p.2.1) → ∀ f ∈ fs, f.2.1.fitsKey(f.1) = true → Γ ⊢ obj(parts.map(fst), parts.map(fun p => p.2.2)) : RefT
-  read : Γ ⊢ a : RefT → RefT ≡_G c → namedMembers(c) = some((fs, vs)) → (f, (s, A)) ∈ fs → Γ ⊢ a.f : A
-  readView : Γ ⊢ a : RefT → RefT ≡_G c → namedMembers(c) = some((fs, vs)) → (f, A) ∈ vs → f ≠ lengthKey ∨ lengthExcluded_G(A) = true → Γ ⊢ a.f : A
-  lenView : Γ[i] = Ref → Ref ≡_G c → namedMembers(c) = some((fs, vs)) → (lengthKey, A) ∈ vs → numIn_G(A) = true → Γ ⊢ lengthRead(i) : A
-  readProto : Γ ⊢ a : Ref → Ref ≡_G refs(fs, [], vs, os, ms, ks, st) → K ∈ ks → K.admits(f) = false → (protoField, P) ∈ views(fs) ++ vs → viewOf_G(P, f) = some(A) → Γ ⊢ a.f : A
-  readOptional : Γ ⊢ a : Ref → Ref ≡_G refs(fs, [], vs, os, ms, ks, st) → ⟨f, r, s, A⟩ ∈ os → U ≡_G undefined → inheritedKey(f) = false → Γ ⊢ a.f : A | U
-  readDict : Γ ⊢ a : RefT → RefT ≡_G dict(fs, [], vs, ix, os, ms, ks, cs, st) → (K, A) ∈ ix → K.surely(f) = true → U ≡_G undefined → inheritedKey(f) = false → Γ ⊢ a.f : A | U
-  indexDict : Γ ⊢ a : RefT → RefT ≡_G dict(fs, [], vs, ix, os, ms, ks, cs, st) → Γ ⊢ key : Kt → Kt ≡_G keyClause(KK) → KK.within(K) = true → (K, A) ∈ ix → U ≡_G undefined → KK ≠ strings → Γ ⊢ a[key] : A | U
-  write : Γ ⊢ a : RefT → RefT ≡_G refs(fs, [], vs, os, ms, ks, st) → (f, (s, A)) ∈ fs → Γ ⊢ b : A → N ≡_G null → Payload_G(stored(s), A) → Γ ⊢ a.f := b : N
-  arith : Γ ⊢ a : A → Γ ⊢ b : B → OperatorTypes_G(op, A, B, N) → Γ ⊢ arith(op, a, b) : N
-  arrLit : L ≡_G list(T) → T.required.length ≤ xs.length → T.rest = none → xs.length ≤ T.required.length + T.optional.length → ∀ p ∈ xs.zipIdx, positionTy(T, p.2) = some(p.1.1) → ∀ p ∈ xs, Γ ⊢ p.2 : p.1 → ∀ p ∈ xs, Payload_G(element, p.1) → Γ ⊢ [xs.map(snd)] : L
-  elem : Γ ⊢ a : L → L ≡_G list(T) → Γ ⊢ i : I → I ≡_G numLit(b) → indexOfBits(b) = some(k) → T.required[k] = A → Γ ⊢ a[i] : A
-  elemOpt : Γ ⊢ a : L → L ≡_G list(T) → Γ ⊢ i : I → I ≡_G numLit(b) → indexOfBits(b) = some(k) → T.required[k]? = none → positionTy(T, k) = some(A) → U ≡_G undefined → Γ ⊢ a[i] : A | U
-  elemAny : Γ ⊢ a : L → L ≡_G list(⟨[], [], some(E), ro, presence⟩) → Γ ⊢ i : I → Answers_G(I, isNum, true) → U ≡_G undefined → Γ ⊢ a[i] : E | U
-  setElem : Γ ⊢ a : L → L ≡_G list(T) → Γ ⊢ i : I → I ≡_G numLit(b) → indexOfBits(b) = some(k) → positionTy(T, k) = some(A) → k ≤ T.required.length → T.readonly = false → Γ ⊢ v : A → Payload_G(element, A) → Γ ⊢ a[i] := v : L
-  len : Γ ⊢ a : L → L ≡_G list(T) → N ≡_G number → Γ ⊢ len(a) : N
-  lenStr : Γ ⊢ a : S → Answers_G(S, isStr, true) → N ≡_G number → Γ ⊢ len(a) : N
-  elemStr : Γ ⊢ a : S → Answers_G(S, isStr, true) → Γ ⊢ i : I → Answers_G(I, isNum, true) → T ≡_G string → U ≡_G undefined → Γ ⊢ a[i] : T | U
-  test : Γ ⊢ a : A → boolLit(true) ∈ expand_G(B) → boolLit(false) ∈ expand_G(B) → Γ ⊢ test(k, a) : B
-  ifBool : Γ ⊢ c : C → Answers_G(C, isBool, true) → Γ ⊢ t : A → Γ ⊢ e : A → Γ ⊢ if c then t else e : A
-  ifKnown : Γ ⊢ c : C → C ≡_G boolLit(q) → Γ ⊢ if q = true then t else e : A → Γ ⊢ if c then t else e : A
-  ifBoolVar : Γ[i] = C → Answers_G(C, isBool, true) → T ≡_G boolLit(true) → F ≡_G boolLit(false) → Γ.set(i, T) ⊢ t : A → Γ.set(i, F) ⊢ e : A → Γ ⊢ if var(i) then t else e : A
-  ifTag : Γ[i] = A → Answers_G(A, tag, q) → q = true → Γ ⊢ u : B → q = false → Γ ⊢ e : B → Γ ⊢ if test(tag, var(i)) then u else e : B
-  unionVar : Γ[i] = C → ∀ a ∈ members_G(C), Γ.set(i, [a]) ⊢ t : A → Γ ⊢ t : A
-  arrParts : ∀ p ∈ parts, Γ ⊢ p.2.2 : p.2.1 → ∀ p ∈ parts, if p.1 = true then SpreadsInto_G(p.2.1, E) else p.2.1 = E → T ≡_G list(⟨[], [], some(E), ro, presence⟩) → Payload_G(element, E) → Γ ⊢ [parts.map(fun p => spreadTerm((p.1, p.2.2)))] : T
-  callRest : Γ ⊢ f : F → ⟨Rt, (xs.map(fst) ++ Us, P), B, effect⟩ ∈ restSigs_G(F) → Γ ⊢ r : Rt → ∀ p ∈ xs, Γ ⊢ p.2 : p.1 → ∀ A ∈ Us, Γ ⊢ undefined : A → Us = [] ∨ parts = [] → ∀ p ∈ parts, Γ ⊢ p.2.2 : p.2.1 → RestParts_G(P, parts.map(fun p => (p.1, p.2.1))) → effect.plain = true → Γ ⊢ f.call(r, xs.map(snd) ++ parts.map(fun p => spreadTerm((p.1, p.2.2)))) : B
-  callPacked : Γ ⊢ f : F → ⟨Rt, (xs.map(fst), P), B, effect⟩ ∈ restSigs_G(F) → t ∈ P → Γ ⊢ r : Rt → ∀ p ∈ xs, Γ ⊢ p.2 : p.1 → Γ ⊢ a : A → PackedBy_G(A, t) → effect.plain = true → Γ ⊢ f.call(r, xs.map(snd) ++ [...a.arraySpineField]) : B
-  bindE : Γ[t] = T → Γ[r] = Rt → slots.map(fun x => Γ[x]?) = Ps.map(some) → L ≠ [] → ∀ a ∈ L, ∃ s ∈ callSigs_G(T), s.receiver = Rt ∧ s.arguments = Ps ++ a.arguments ∧ s.result = a.result ∧ keeps(slots.length, s.effect) = true ∧ drop(slots.length, s.effect) = a.effect → F ≡_G arrs(L, []) → Γ ⊢ bind(var(t), var(r), slots.map(var)) : F
-  bindRestE : Γ[t] = T → ⟨Rt, (Ps, E), R, effect⟩ ∈ restSigs_G(T) → restElem_G(E) = some(El) → Γ[r] = Rt → slots.map(fun x => Γ[x]?) = Qs.map(some) → Qs = Ps.take(slots.length) ++ replicate(slots.length - Ps.length, El) → keeps(slots.length, effect) = true → F ≡_G arrs([], [⟨Rc, (Ps.drop(slots.length), E), R, drop(slots.length, effect)⟩]) → Γ ⊢ bind(var(t), var(r), slots.map(var)) : F
-  bindMember : Γ[i] = O → memberOf_G(O, k) = some(m) → F ≡_G arrs(L, S) → ∀ q ∈ L, ∃ c ∈ m.calls, CoveredCallUsing_G(q, c) → ∀ s ∈ S, ∃ c ∈ m.rests, CoveredRestUsing_G(s, c) → ∀ T ∈ m.receivers, ∃ p, O <: T → Γ ⊢ let var(i).k in bind(var(0), var(i + 1), []) : F
-  bindScheme : Γ[i] = O → memberOf_G(O, k) = some(m) → F ∈ m.schemes → expand_G(F) = [] → Γ ⊢ let var(i).k in bind(var(0), var(i + 1), []) : F
-  throw : SourceValues_G(A) → Γ ⊢ a : A → Γ ⊢ throw a : B
-  merge : Γ ⊢ a : A → Γ ⊢ b : B → ∀ e ∈ subs, e.1 <: e.2.1 → MergeOkWith_G(subIn(subs.map(fun e => (e.1, e.2.1))), d, A, B, R) = true → Γ ⊢ merge(d, a, b) : R
-  makeKey : Γ ⊢ k : K → Γ ⊢ a : A → KeyedOk_G(K, A, R) = true → Payload_G(stored(field), A) → Γ ⊢ makeKey(k, a) : R
-  sub : Γ ⊢ t : A → A <: B → Γ ⊢ t : B
+  var : Γ[i] = A → Γ ⊢_G var(i) : A
+  nul : A ≡_G null → Γ ⊢_G null : A
+  undef : A ≡_G undefined → Γ ⊢_G undefined : A
+  tru : A ≡_G boolean → Γ ⊢_G true : A
+  fls : A ≡_G boolean → Γ ⊢_G false : A
+  truLit : A ≡_G boolLit(true) → Γ ⊢_G true : A
+  flsLit : A ≡_G boolLit(false) → Γ ⊢_G false : A
+  numLit : A ≡_G numLit(b) → Γ ⊢_G num(b) : A
+  num : A ≡_G number → Γ ⊢_G num(b) : A
+  bigintLit : A ≡_G bigintLit(i) → Γ ⊢_G bigint(i) : A
+  bigint : A ≡_G bigint → Γ ⊢_G bigint(i) : A
+  strLit : A ≡_G strLit(s) → Γ ⊢_G str(s) : A
+  str : A ≡_G string → Γ ⊢_G str(s) : A
+  funGraph : F ≡_G arrs(L, S) → KindOffers_G(kind, L, S) → CodeOffers_G(arity, E, K, start, caps.map(fst), rest, L, S, As) → ∀ c ∈ caps, c.2 < Γ.length → ∀ c ∈ caps, Γ ⊢_G var(c.2) : c.1 → Γ ⊢_G fn(graph(arity, start, caps.map(fun c => var(c.2)))) : F
+  funGraphSelf : F ≡_G arrs(L, S) → KindOffers_G(kind, L, S) → CodeOffers_G(arity, E, K, start, caps.map(fst) ++ [F], false, L, S, []) → ∀ c ∈ caps, c.2 < Γ.length → ∀ c ∈ caps, Γ ⊢_G var(c.2) : c.1 → Γ ⊢_G fn(graph(arity, start, caps.map(fun c => var(c.2)))) : F
+  funScheme : params_G(j) = false → G.schemes(j) = some(s) → s.construct = false → KindOffers_G(kind, s.signatures, s.variadic) → ∀ η Bs, Bs.length = s.binders.length → G.domain.allowed(s, Bs) → CodeOffers_{reassign_G(assign(η, s.binders, Bs))}(arity, E, K, start, caps.map(fst), rest, s.signatures, s.variadic, As) → CodeOffersShape_G(arity, rest, s.signatures, s.variadic, As) → capturesFree_G(s, caps.map(fst)) = true → ∀ c ∈ caps, c.2 < Γ.length → ∀ c ∈ caps, Γ ⊢_G var(c.2) : c.1 → Γ ⊢_G fn(graph(arity, start, caps.map(fun c => var(c.2)))) : [j]
+  ctorScheme : params_G(j) = false → G.schemes(j) = some(s) → s.construct = true → s.variadic = [] → U ≡_G undefined → ∀ η Bs, Bs.length = s.binders.length → G.domain.allowed(s, Bs) → ∀ p ∈ s.signatures, GraphCodeSpec_{reassign_G(assign(η, s.binders, Bs))}(arity, E, K, start, caps.map(fst), ⟨U, p.arguments, p.result, p.effect⟩, none) → capturesFree_G(s, caps.map(fst)) = true → ∀ c ∈ caps, c.2 < Γ.length → ∀ c ∈ caps, Γ ⊢_G var(c.2) : c.1 → Γ ⊢_G fn(graph(arity, start, caps.map(fun c => var(c.2)))) : [j]
+  ctorGraph : F ≡_G ctors(L, S, withRole(field, parts.map(fun p => (p.1, p.2.1))), [], []) → U ≡_G undefined → (codeField :: parts.map(fst)).Nodup → ∀ p ∈ parts, Γ ⊢_G p.2.2 : p.2.1 → ∀ p ∈ L, GraphCodeSpec_G(arity, E, K, start, caps.map(fst), ⟨U, p.arguments, p.result, p.effect⟩, none) → ∀ s ∈ S, s.effect.plain = true ∧ (∃ El, restElem_G(s.arguments.2) = some(El) ∧ GraphCodeSpec_G(arity, E, K, start, caps.map(fst), ⟨U, ctorRestParams(arity, s.arguments.1, El, U), s.result, s.effect⟩, none)) → ∀ c ∈ caps, c.2 < Γ.length → ∀ c ∈ caps, Γ ⊢_G var(c.2) : c.1 → ∀ p ∈ parts, Payload_G(stored(field), p.2.1) → ∀ p ∈ parts, field.fitsKey(p.1) = true → Γ ⊢_G alloc(graph(arity, start, caps.map(fun c => var(c.2))), codeField :: parts.map(fst), null :: parts.map(fun p => p.2.2)) : F
+  callableGraph : F ≡_G callable(withRole(field, parts.map(fun p => (p.1, p.2.1))), [], L, S, []) → parts.map(fst).Nodup → ∀ p ∈ parts, Γ ⊢_G p.2.2 : p.2.1 → KindOffers_G(kind, L, S) → CodeOffers_G(arity, E, K, start, caps.map(fst), rest, L, S, As) → ∀ c ∈ caps, c.2 < Γ.length → ∀ c ∈ caps, Γ ⊢_G var(c.2) : c.1 → ∀ p ∈ parts, Payload_G(stored(field), p.2.1) → ∀ p ∈ parts, field.fitsKey(p.1) = true → Γ ⊢_G alloc(graph(arity, start, caps.map(fun c => var(c.2))), parts.map(fst), parts.map(fun p => p.2.2)) : F
+  construct : Γ ⊢_G f : F → F ≡_G ctors(L, S, a, bs, vs) → ⟨(), xs.map(fst) ++ Us, B, e⟩ ∈ L → e.plain = true → ∀ p ∈ xs, Γ ⊢_G p.2 : p.1 → ∀ A ∈ Us, Γ ⊢_G undefined : A → Γ ⊢_G new f(xs.map(snd)) : B
+  constructRest : Γ ⊢_G f : F → F ≡_G ctors(L, S, a, bs, vs) → ⟨(), (xs.map(fst), P), B, e⟩ ∈ S → e.plain = true → ∀ p ∈ xs, Γ ⊢_G p.2 : p.1 → ∀ p ∈ parts, Γ ⊢_G p.2.2 : p.2.1 → RestParts_G(P, parts.map(fun p => (p.1, p.2.1))) → Γ ⊢_G new f(xs.map(snd) ++ parts.map(fun p => spreadTerm((p.1, p.2.2)))) : B
+  callCallable : Γ ⊢_G f : F → F ≡_G callable(P, Ps, L, S, ms) → ⟨Rt, xs.map(fst) ++ Us, B, effect⟩ ∈ L → Γ ⊢_G r : Rt → ∀ p ∈ xs, Γ ⊢_G p.2 : p.1 → ∀ A ∈ Us, Γ ⊢_G undefined : A → effect.plain = true → Γ ⊢_G f.call(r, xs.map(snd)) : B
+  readCallable : Γ ⊢_G a : F → F ≡_G c → c.bag = some((P, Ps)) → (f, (s, A)) ∈ P → Γ ⊢_G a.f : A
+  readBagView : Γ ⊢_G a : F → F ≡_G c → (f, A) ∈ c.bagViews → Γ ⊢_G a.f : A
+  writeCallable : Γ ⊢_G a : F → F ≡_G c → c.bag = some((P, Ps)) → (f, (s, A)) ∈ P → Γ ⊢_G b : A → N ≡_G null → Payload_G(stored(s), A) → Γ ⊢_G a.f := b : N
+  app : Γ ⊢_G f : F → F ≡_G arrs(L, S) → ⟨Rt, xs.map(fst) ++ Us, B, effect⟩ ∈ L → Γ ⊢_G r : Rt → ∀ p ∈ xs, Γ ⊢_G p.2 : p.1 → ∀ A ∈ Us, Γ ⊢_G undefined : A → effect.plain = true → Γ ⊢_G f.call(r, xs.map(snd)) : B
+  letE : Γ ⊢_G a : A → A :: Γ ⊢_G b : B → Γ ⊢_G let a in b : B
+  alloc : parts.map(fst).Nodup → hostKey ∉ parts.map(fst) → ∀ p ∈ parts, Γ ⊢_G p.2.2 : p.2.1 → views(fs) = stablePart(st, false, parts.map(fun p => (p.1, p.2.1))) → RefT ≡_G refs(fs, [], stablePart(st, true, parts.map(fun p => (p.1, p.2.1))), [], [], ks, st) → ∀ K ∈ ks, ∀ p ∈ parts, K.admits(p.1) = true → allocBuiltins_G(parts.map(fun p => (p.1, p.2.1))) = true → st = [] ∨ arraySpineField ∉ parts.map(fst) → ∀ k ∈ st, k ∈ parts.map(fst) → ∀ p ∈ parts, Payload_G(stored(allocRole(fs, p.1)), p.2.1) → ∀ p ∈ parts, allocRole(fs, p.1).fitsKey(p.1) = true → Γ ⊢_G obj(parts.map(fst), parts.map(fun p => p.2.2)) : RefT
+  allocDict : parts.map(fst).Nodup → protoField ∉ parts.map(fst) → arraySpineField ∉ parts.map(fst) → hostKey ∉ parts.map(fst) → ∀ p ∈ parts, Γ ⊢_G p.2.2 : p.2.1 → views(fs) = parts.map(fun p => (p.1, p.2.1)) → RefT ≡_G dict(fs, [], [], ix, os, [], [], cs, []) → ∀ p ∈ parts, ∀ y ∈ ix ++ cellViews(cs), y.1.may(p.1) = true → p.2.1 = y.2 → ∀ o ∈ os, o.key ∉ parts.map(fst) → ∀ o ∈ os, ∀ y ∈ cs, y.1.may(o.key) = true → o.type = y.2.2 ∨ Uninhabited_G(y.2.2) → ∀ f ∈ fs, ∀ y ∈ cs, y.1.may(f.1) = true → f.2.1 = y.2.1 → ∀ o ∈ os, o.readonly = false → ∀ y ∈ cs, y.1.may(o.key) = true → o.role = y.2.1 → ∀ p ∈ parts, Payload_G(stored(allocRole(fs, p.1)), p.2.1) → ∀ f ∈ fs, f.2.1.fitsKey(f.1) = true → Γ ⊢_G obj(parts.map(fst), parts.map(fun p => p.2.2)) : RefT
+  read : Γ ⊢_G a : RefT → RefT ≡_G c → namedMembers(c) = some((fs, vs)) → (f, (s, A)) ∈ fs → Γ ⊢_G a.f : A
+  readView : Γ ⊢_G a : RefT → RefT ≡_G c → namedMembers(c) = some((fs, vs)) → (f, A) ∈ vs → f ≠ lengthKey ∨ lengthExcluded_G(A) = true → Γ ⊢_G a.f : A
+  lenView : Γ[i] = Ref → Ref ≡_G c → namedMembers(c) = some((fs, vs)) → (lengthKey, A) ∈ vs → numIn_G(A) = true → Γ ⊢_G lengthRead(i) : A
+  readProto : Γ ⊢_G a : Ref → Ref ≡_G refs(fs, [], vs, os, ms, ks, st) → K ∈ ks → K.admits(f) = false → (protoField, P) ∈ views(fs) ++ vs → viewOf_G(P, f) = some(A) → Γ ⊢_G a.f : A
+  readOptional : Γ ⊢_G a : Ref → Ref ≡_G refs(fs, [], vs, os, ms, ks, st) → ⟨f, r, s, A⟩ ∈ os → U ≡_G undefined → inheritedKey(f) = false → Γ ⊢_G a.f : A | U
+  readDict : Γ ⊢_G a : RefT → RefT ≡_G dict(fs, [], vs, ix, os, ms, ks, cs, st) → (K, A) ∈ ix → K.surely(f) = true → U ≡_G undefined → inheritedKey(f) = false → Γ ⊢_G a.f : A | U
+  indexDict : Γ ⊢_G a : RefT → RefT ≡_G dict(fs, [], vs, ix, os, ms, ks, cs, st) → Γ ⊢_G key : Kt → Kt ≡_G keyClause(KK) → KK.within(K) = true → (K, A) ∈ ix → U ≡_G undefined → KK ≠ strings → Γ ⊢_G a[key] : A | U
+  write : Γ ⊢_G a : RefT → RefT ≡_G refs(fs, [], vs, os, ms, ks, st) → (f, (s, A)) ∈ fs → Γ ⊢_G b : A → N ≡_G null → Payload_G(stored(s), A) → Γ ⊢_G a.f := b : N
+  arith : Γ ⊢_G a : A → Γ ⊢_G b : B → OperatorTypes_G(op, A, B, N) → Γ ⊢_G arith(op, a, b) : N
+  arrLit : L ≡_G list(T) → T.required.length ≤ xs.length → T.rest = none → xs.length ≤ T.required.length + T.optional.length → ∀ p ∈ xs.zipIdx, positionTy(T, p.2) = some(p.1.1) → ∀ p ∈ xs, Γ ⊢_G p.2 : p.1 → ∀ p ∈ xs, Payload_G(element, p.1) → Γ ⊢_G [xs.map(snd)] : L
+  elem : Γ ⊢_G a : L → L ≡_G list(T) → Γ ⊢_G i : I → I ≡_G numLit(b) → indexOfBits(b) = some(k) → T.required[k] = A → Γ ⊢_G a[i] : A
+  elemOpt : Γ ⊢_G a : L → L ≡_G list(T) → Γ ⊢_G i : I → I ≡_G numLit(b) → indexOfBits(b) = some(k) → T.required[k]? = none → positionTy(T, k) = some(A) → U ≡_G undefined → Γ ⊢_G a[i] : A | U
+  elemAny : Γ ⊢_G a : L → L ≡_G list(⟨[], [], some(E), ro, presence⟩) → Γ ⊢_G i : I → Answers_G(I, isNum, true) → U ≡_G undefined → Γ ⊢_G a[i] : E | U
+  setElem : Γ ⊢_G a : L → L ≡_G list(T) → Γ ⊢_G i : I → I ≡_G numLit(b) → indexOfBits(b) = some(k) → positionTy(T, k) = some(A) → k ≤ T.required.length → T.readonly = false → Γ ⊢_G v : A → Payload_G(element, A) → Γ ⊢_G a[i] := v : L
+  len : Γ ⊢_G a : L → L ≡_G list(T) → N ≡_G number → Γ ⊢_G len(a) : N
+  lenStr : Γ ⊢_G a : S → Answers_G(S, isStr, true) → N ≡_G number → Γ ⊢_G len(a) : N
+  elemStr : Γ ⊢_G a : S → Answers_G(S, isStr, true) → Γ ⊢_G i : I → Answers_G(I, isNum, true) → T ≡_G string → U ≡_G undefined → Γ ⊢_G a[i] : T | U
+  test : Γ ⊢_G a : A → boolLit(true) ∈ expand_G(B) → boolLit(false) ∈ expand_G(B) → Γ ⊢_G test(k, a) : B
+  ifBool : Γ ⊢_G c : C → Answers_G(C, isBool, true) → Γ ⊢_G t : A → Γ ⊢_G e : A → Γ ⊢_G if c then t else e : A
+  ifKnown : Γ ⊢_G c : C → C ≡_G boolLit(q) → Γ ⊢_G if q = true then t else e : A → Γ ⊢_G if c then t else e : A
+  ifBoolVar : Γ[i] = C → Answers_G(C, isBool, true) → T ≡_G boolLit(true) → F ≡_G boolLit(false) → Γ.set(i, T) ⊢_G t : A → Γ.set(i, F) ⊢_G e : A → Γ ⊢_G if var(i) then t else e : A
+  ifTag : Γ[i] = A → Answers_G(A, tag, q) → q = true → Γ ⊢_G u : B → q = false → Γ ⊢_G e : B → Γ ⊢_G if test(tag, var(i)) then u else e : B
+  unionVar : Γ[i] = C → ∀ a ∈ members_G(C), Γ.set(i, [a]) ⊢_G t : A → Γ ⊢_G t : A
+  arrParts : ∀ p ∈ parts, Γ ⊢_G p.2.2 : p.2.1 → ∀ p ∈ parts, if p.1 = true then SpreadsInto_G(p.2.1, E) else p.2.1 = E → T ≡_G list(⟨[], [], some(E), ro, presence⟩) → Payload_G(element, E) → Γ ⊢_G [parts.map(fun p => spreadTerm((p.1, p.2.2)))] : T
+  callRest : Γ ⊢_G f : F → ⟨Rt, (xs.map(fst) ++ Us, P), B, effect⟩ ∈ restSigs_G(F) → Γ ⊢_G r : Rt → ∀ p ∈ xs, Γ ⊢_G p.2 : p.1 → ∀ A ∈ Us, Γ ⊢_G undefined : A → Us = [] ∨ parts = [] → ∀ p ∈ parts, Γ ⊢_G p.2.2 : p.2.1 → RestParts_G(P, parts.map(fun p => (p.1, p.2.1))) → effect.plain = true → Γ ⊢_G f.call(r, xs.map(snd) ++ parts.map(fun p => spreadTerm((p.1, p.2.2)))) : B
+  callPacked : Γ ⊢_G f : F → ⟨Rt, (xs.map(fst), P), B, effect⟩ ∈ restSigs_G(F) → t ∈ P → Γ ⊢_G r : Rt → ∀ p ∈ xs, Γ ⊢_G p.2 : p.1 → Γ ⊢_G a : A → PackedBy_G(A, t) → effect.plain = true → Γ ⊢_G f.call(r, xs.map(snd) ++ [...a.arraySpineField]) : B
+  bindE : Γ[t] = T → Γ[r] = Rt → slots.map(fun x => Γ[x]?) = Ps.map(some) → L ≠ [] → ∀ a ∈ L, ∃ s ∈ callSigs_G(T), s.receiver = Rt ∧ s.arguments = Ps ++ a.arguments ∧ s.result = a.result ∧ keeps(slots.length, s.effect) = true ∧ drop(slots.length, s.effect) = a.effect → F ≡_G arrs(L, []) → Γ ⊢_G bind(var(t), var(r), slots.map(var)) : F
+  bindRestE : Γ[t] = T → ⟨Rt, (Ps, E), R, effect⟩ ∈ restSigs_G(T) → restElem_G(E) = some(El) → Γ[r] = Rt → slots.map(fun x => Γ[x]?) = Qs.map(some) → Qs = Ps.take(slots.length) ++ replicate(slots.length - Ps.length, El) → keeps(slots.length, effect) = true → F ≡_G arrs([], [⟨Rc, (Ps.drop(slots.length), E), R, drop(slots.length, effect)⟩]) → Γ ⊢_G bind(var(t), var(r), slots.map(var)) : F
+  bindMember : Γ[i] = O → memberOf_G(O, k) = some(m) → F ≡_G arrs(L, S) → ∀ q ∈ L, ∃ c ∈ m.calls, CoveredCallUsing_G(q, c) → ∀ s ∈ S, ∃ c ∈ m.rests, CoveredRestUsing_G(s, c) → ∀ T ∈ m.receivers, ∃ p, O <:_G T → Γ ⊢_G let var(i).k in bind(var(0), var(i + 1), []) : F
+  bindScheme : Γ[i] = O → memberOf_G(O, k) = some(m) → F ∈ m.schemes → expand_G(F) = [] → Γ ⊢_G let var(i).k in bind(var(0), var(i + 1), []) : F
+  throw : SourceValues_G(A) → Γ ⊢_G a : A → Γ ⊢_G throw a : B
+  merge : Γ ⊢_G a : A → Γ ⊢_G b : B → ∀ e ∈ subs, e.1 <:_G e.2.1 → MergeOkWith_G(subIn(subs.map(fun e => (e.1, e.2.1))), d, A, B, R) = true → Γ ⊢_G merge(d, a, b) : R
+  makeKey : Γ ⊢_G k : K → Γ ⊢_G a : A → KeyedOk_G(K, A, R) = true → Payload_G(stored(field), A) → Γ ⊢_G makeKey(k, a) : R
+  sub : Γ ⊢_G t : A → A <:_G B → Γ ⊢_G t : B
 
 Rule
   var

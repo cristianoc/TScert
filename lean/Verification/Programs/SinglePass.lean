@@ -1318,10 +1318,11 @@ def directCall (G : NormalGraph ι) (images : InstanceImageCheck G) (Γ : List (
         continue
       let _ := argSlots
       let ef := leaf f F
-      let (res, a') := if same p.result A then
+      let (res, a') := withInspectRuleOrigin "call result" (DebugText.ruleCatalogName (r p.effect)) fun _ =>
+        if same p.result A then
           CertificateProducer.observeReflexiveSubtype "call result" G p.result
             (CheckResult.ofBool true |>.map fun _ => ({} : PositiveCertificates.SubtypeChoices ι), answers)
-        else withInspectOrigin "call result" fun _ => subtypeUsing G images p.result A answers
+        else subtypeUsing G images p.result A answers
       answers := a'
       let some sub := res.value | answers := inspectRollbackStep answers; continue
       return inspectPopScope true (some (coerceBy sub (.node ⟨Γ, t, p.result⟩ (r p.effect) (ef :: parts.toList)) A, phase), answers)

@@ -5,7 +5,7 @@
 //   -dlowering                    source-level execution CFG & operand evaluation plans
 //   -dcalculus                    lowered core calculus (Tm + Continuation + live slots + TS spans)
 //   -dfacts                       per-node facts gained/dropped, implications, dead edges, refusal node
-//   -dsubtypes                    per-node subtype checks (both succeeding ✓ and failing ✗)
+//   -dsubtypes                    per-node subtype checks (✓ and ✗) and appended rules used
 //   -deffects                     published interfaces, frames/effects, ensures, guards, callee assumptions
 //   -dwork                        deterministic UnitWork operation counts alongside CPU time
 //   -dcontracts                   external/library/host contracts relied on by the verdict
@@ -21,6 +21,7 @@ import {
   pairedCertificatesFor,
   type CatalogArithRule,
   type CatalogInductiveRule,
+  type RuleCatalog,
 } from "../tools/rule-catalog.mts";
 import { readInvocationLog, type AttemptRecord, type UnitWork } from "./stages.mts";
 
@@ -30,6 +31,7 @@ export const allDumpSections: readonly DumpSection[] = [
   "lowering",
   "calculus",
   "facts",
+  "subtypes",
   "effects",
   "work",
   "contracts",
@@ -402,6 +404,7 @@ type InspectSubtypeCheckData = {
   ok: boolean;
   witness: string | null;
   origin: string | null;
+  rule: string | null;
   speculative: boolean;
 };
 type InspectPremiseCheckData = {
@@ -673,6 +676,7 @@ export function decodeUnitInspections(rawList: readonly unknown[] | undefined): 
           ok: boolField(s, "ok"),
           witness: optStrField(s, "witness"),
           origin: optStrField(s, "origin"),
+          rule: optStrField(s, "rule"),
           speculative: boolField(s, "speculative"),
         });
       }
@@ -1043,6 +1047,7 @@ function formatNodeSubtypesLines(
   rewrite: (s: string) => string,
   indent: string,
   out: string[],
+  usedRules?: Set<string>,
 ): void {
   if (subtypes.length === 0) return;
   const passed = subtypes.filter((s) => s.ok).length;
@@ -1050,6 +1055,7 @@ function formatNodeSubtypesLines(
   const counts = passed > 0 && failed > 0 ? `${passed} ✓, ${failed} ✗` : passed > 0 ? `${passed} ✓` : `${failed} ✗`;
   out.push(`${indent}subtypes:  ${counts}`);
   for (const sub of subtypes) {
+    if (usedRules !== undefined && sub.rule !== null) usedRules.add(sub.rule);
     out.push(`${indent}  ${formatSubtypeLine(sub, rewrite)}`);
   }
 }
@@ -1060,6 +1066,7 @@ function formatStopDetailLines(
   indent: string,
   showPassingSubtypes: boolean,
   out: string[],
+  usedRules?: Set<string>,
 ): void {
   if (detail.expected !== null) {
     out.push(`${indent}expected: ${detail.expected}`);
@@ -1069,6 +1076,7 @@ function formatStopDetailLines(
   const shownFailing = primaryFailing.length > 0 ? primaryFailing : failing;
   const passing = showPassingSubtypes ? detail.subtypes.filter((s) => s.ok && !s.speculative) : [];
   for (const sub of [...passing, ...shownFailing]) {
+    if (usedRules !== undefined && sub.rule !== null) usedRules.add(sub.rule);
     out.push(`${indent}${formatSubtypeLine(sub, rewrite)}`);
   }
   for (const prem of detail.premises) {
@@ -1579,6 +1587,7 @@ function formatGraphNodesSsa(
   showSubtypes: boolean,
   assertions: ReadonlyMap<number, readonly string[]>,
   out: string[],
+  usedRules?: Set<string>,
 ): void {
   const ordered = orderNodesFromEntry(entry, staticNodes);
   const { fmtVal } = buildSsaNames(ordered, walk);
@@ -1789,6 +1798,7 @@ function formatGraphNodesSsa(
       (e) => `n${e.targetLabel}`,
       null,
       out,
+      usedRules,
     );
   }
 }
@@ -1807,6 +1817,7 @@ function formatNodeTraceTail(
   fmtEdgeTarget: (e: InspectEdgeData) => string,
   beforeImplies: (() => void) | null,
   out: string[],
+  usedRules?: Set<string>,
 ): void {
   if (showFacts && wn !== null) {
     if (!wn.visited && !isStopped) {
@@ -1862,13 +1873,13 @@ function formatNodeTraceTail(
   const stopRendersSubtypes =
     isStopped && walk !== null && walk.stopDetail !== null && walk.stopDetail.subtypes.length > 0;
   if (showSubtypes && !stopRendersSubtypes && wn !== null && (wn.visited || isStopped) && wn.subtypes.length > 0) {
-    formatNodeSubtypesLines(wn.subtypes, rewrite, "        ", out);
+    formatNodeSubtypesLines(wn.subtypes, rewrite, "        ", out, usedRules);
   }
 
   if (isStopped && walk?.stopReason !== null && walk?.stopReason !== undefined) {
     out.push(`        ✗ STOPPED AT n${sn.id}: ${rewrite(walk.stopReason)}`);
     if (walk.stopDetail !== null) {
-      formatStopDetailLines(walk.stopDetail, rewrite, "          ", showSubtypes, out);
+      formatStopDetailLines(walk.stopDetail, rewrite, "          ", showSubtypes, out, usedRules);
     }
   }
 }
@@ -1884,6 +1895,7 @@ function formatGraphNodesRaw(
   showSubtypes: boolean,
   assertions: ReadonlyMap<number, readonly string[]>,
   out: string[],
+  usedRules?: Set<string>,
 ): void {
   const walkInfo = walk === null
     ? "(no walk trace)"
@@ -1950,6 +1962,7 @@ function formatGraphNodesRaw(
           }
         : null,
       out,
+      usedRules,
     );
   }
 }
@@ -1966,11 +1979,12 @@ function formatGraphNodes(
   assertions: ReadonlyMap<number, readonly string[]>,
   rawSlots: boolean,
   out: string[],
+  usedRules?: Set<string>,
 ): void {
   if (!rawSlots && walk !== null) {
-    formatGraphNodesSsa(title, entry, staticNodes, walk, idx, showCalculus, showFacts, showSubtypes, assertions, out);
+    formatGraphNodesSsa(title, entry, staticNodes, walk, idx, showCalculus, showFacts, showSubtypes, assertions, out, usedRules);
   } else {
-    formatGraphNodesRaw(title, entry, staticNodes, walk, idx, showCalculus, showFacts, showSubtypes, assertions, out);
+    formatGraphNodesRaw(title, entry, staticNodes, walk, idx, showCalculus, showFacts, showSubtypes, assertions, out, usedRules);
   }
 }
 
@@ -1982,6 +1996,7 @@ export function formatCalculusAndFactsSection(
   select: readonly string[] | null,
   rawSlots: boolean = false,
   showSubtypes: boolean = false,
+  usedRules?: Set<string>,
 ): string {
   const idx = new SourceIndex(source);
   const parts: string[] = [];
@@ -2049,6 +2064,7 @@ export function formatCalculusAndFactsSection(
         assertMap,
         rawSlots,
         out,
+        usedRules,
       );
 
       for (const code of m.codes) {
@@ -2065,6 +2081,7 @@ export function formatCalculusAndFactsSection(
           new Map(),
           rawSlots,
           out,
+          usedRules,
         );
       }
     }
@@ -2757,6 +2774,109 @@ function firstSentence(doc: string): string {
   return cut.replace(/[,;:\s]+$/, "") + "…";
 }
 
+type MatchedInductiveRule = {
+  rule: CatalogInductiveRule;
+  paired: { cert: CatalogInductiveRule; note?: string }[];
+  derived: { theorem: string; note: string } | undefined;
+};
+
+type CatalogRuleMatches = {
+  inductive: MatchedInductiveRule[];
+  arithmetic: CatalogArithRule[];
+};
+
+function derivedEvidenceMap(catalog: RuleCatalog): Map<string, { theorem: string; note: string }> {
+  return new Map(
+    catalog.certLinks
+      .filter((l): l is { evidence: string; derived: string; note: string } => l.derived !== undefined)
+      .map((l) => [l.evidence, { theorem: l.derived, note: l.note }]),
+  );
+}
+
+/** Shared lookup across all 6 rule families used by both `--rule` and `── rules used ──`. */
+function lookupCatalogRuleMatches(
+  catalog: RuleCatalog,
+  derivedByEv: ReadonlyMap<string, { theorem: string; note: string }>,
+  query: string,
+  exactNameOnly: boolean,
+): CatalogRuleMatches {
+  const target = exactNameOnly ? query : normalizeRuleKey(query);
+  const matchesInd = (r: CatalogInductiveRule): boolean =>
+    exactNameOnly
+      ? r.name === target
+      : normalizeRuleKey(r.name) === target || normalizeRuleKey(r.declaration) === target;
+  const inductive: MatchedInductiveRule[] = [];
+  const seenPrimary = new Set<string>();
+
+  for (const r of catalog.typing) {
+    if (matchesInd(r)) {
+      inductive.push({ rule: r, paired: pairedCertificatesFor(catalog, r), derived: undefined });
+      seenPrimary.add(`typing:${r.name}`);
+    }
+  }
+  for (const r of catalog.arrow) {
+    if (matchesInd(r)) {
+      inductive.push({ rule: r, paired: pairedCertificatesFor(catalog, r), derived: undefined });
+      seenPrimary.add(`arrow:${r.name}`);
+    }
+  }
+  for (const r of catalog.step) {
+    if (matchesInd(r)) {
+      inductive.push({ rule: r, paired: [], derived: undefined });
+    }
+  }
+  for (const r of catalog.evidence) {
+    if (!seenPrimary.has(`typing:${r.name}`) && matchesInd(r)) {
+      inductive.push({ rule: r, paired: [], derived: derivedByEv.get(r.name) });
+    }
+  }
+  for (const r of catalog.arrowCert) {
+    if (!seenPrimary.has(`arrow:${r.name}`) && matchesInd(r)) {
+      inductive.push({ rule: r, paired: [], derived: undefined });
+    }
+  }
+  const arithmetic = catalog.arithmetic.filter((r) =>
+    exactNameOnly
+      ? r.name === target
+      : normalizeRuleKey(r.name) === target ||
+        normalizeRuleKey(r.declaration) === target ||
+        normalizeRuleKey(r.declaration.split(".").at(-1) ?? "") === target,
+  );
+  return { inductive, arithmetic };
+}
+
+function formatCatalogMatchesTerminal(matches: CatalogRuleMatches, useColor: boolean): string[] {
+  return [
+    ...matches.inductive.map(({ rule, paired, derived }) => formatInductiveRuleTerminal(rule, paired, derived, useColor)),
+    ...matches.arithmetic.map((r) => formatArithRuleTerminal(r, useColor)),
+  ];
+}
+
+/** Format a `── rules used ──` section at the bottom of `-dsubtypes` / `-dall`
+ * output listing the catalog definition of every rule referenced in the trace. */
+export function formatRulesUsedSection(
+  ruleNames: readonly string[],
+  verifierPath: string,
+  useColor: boolean,
+): string {
+  if (ruleNames.length === 0) return "";
+  const heading = useColor ? boldYellow("── rules used ──") : "── rules used ──";
+  let catalog: RuleCatalog;
+  try {
+    catalog = loadRuleCatalog(verifierPath);
+  } catch (error) {
+    const msg = error instanceof Error ? error.message : String(error);
+    return `\n${heading}\n  (unavailable: ${msg})\n`;
+  }
+  const derivedByEv = derivedEvidenceMap(catalog);
+  const blocks: string[] = [];
+  for (const name of ruleNames) {
+    blocks.push(...formatCatalogMatchesTerminal(lookupCatalogRuleMatches(catalog, derivedByEv, name, true), useColor));
+  }
+  if (blocks.length === 0) return "";
+  return `\n${heading}\n\n${blocks.join("\n")}`;
+}
+
 /** Run `--rule <name>` or `--rules [filter]` against the verifier's exported catalog. */
 export function runRuleQuery(
   verifierPath: string,
@@ -2773,55 +2893,10 @@ export function runRuleQuery(
 
   if (ruleName !== null) {
     const target = normalizeRuleKey(ruleName);
-    const derivedByEv = new Map(
-      catalog.certLinks
-        .filter((l): l is { evidence: string; derived: string; note: string } => l.derived !== undefined)
-        .map((l) => [l.evidence, { theorem: l.derived, note: l.note }]),
-    );
-    const matchesInductive: {
-      rule: CatalogInductiveRule;
-      paired: { cert: CatalogInductiveRule; note?: string }[];
-      derived: { theorem: string; note: string } | undefined;
-    }[] = [];
-    const seenPrimary = new Set<string>();
-    const matchesName = (r: CatalogInductiveRule): boolean =>
-      normalizeRuleKey(r.name) === target || normalizeRuleKey(r.declaration) === target;
+    const derivedByEv = derivedEvidenceMap(catalog);
+    const matches = lookupCatalogRuleMatches(catalog, derivedByEv, ruleName, false);
 
-    for (const r of catalog.typing) {
-      if (matchesName(r)) {
-        matchesInductive.push({ rule: r, paired: pairedCertificatesFor(catalog, r), derived: undefined });
-        seenPrimary.add(`typing:${r.name}`);
-      }
-    }
-    for (const r of catalog.arrow) {
-      if (matchesName(r)) {
-        matchesInductive.push({ rule: r, paired: pairedCertificatesFor(catalog, r), derived: undefined });
-        seenPrimary.add(`arrow:${r.name}`);
-      }
-    }
-    for (const r of catalog.step) {
-      if (matchesName(r)) {
-        matchesInductive.push({ rule: r, paired: [], derived: undefined });
-      }
-    }
-    for (const r of catalog.evidence) {
-      if (!seenPrimary.has(`typing:${r.name}`) && matchesName(r)) {
-        matchesInductive.push({ rule: r, paired: [], derived: derivedByEv.get(r.name) });
-      }
-    }
-    for (const r of catalog.arrowCert) {
-      if (!seenPrimary.has(`arrow:${r.name}`) && matchesName(r)) {
-        matchesInductive.push({ rule: r, paired: [], derived: undefined });
-      }
-    }
-    const matchesArith = catalog.arithmetic.filter(
-      (r) =>
-        normalizeRuleKey(r.name) === target ||
-        normalizeRuleKey(r.declaration) === target ||
-        normalizeRuleKey(r.declaration.split(".").at(-1) ?? "") === target,
-    );
-
-    if (matchesInductive.length === 0 && matchesArith.length === 0) {
+    if (matches.inductive.length === 0 && matches.arithmetic.length === 0) {
       const allNames = [
         ...catalog.typing.map((r) => r.name),
         ...catalog.evidence.map((r) => r.name),
@@ -2846,12 +2921,12 @@ export function runRuleQuery(
             {
               query: ruleName,
               rules: [
-                ...matchesInductive.map(({ rule, paired, derived }) => ({
+                ...matches.inductive.map(({ rule, paired, derived }) => ({
                   ...rule,
                   ...(paired.length > 0 ? { evidence: paired.map((p) => p.cert) } : {}),
                   ...(derived !== undefined ? { justification: derived } : {}),
                 })),
-                ...matchesArith,
+                ...matches.arithmetic,
               ],
             },
             null,
@@ -2860,11 +2935,7 @@ export function runRuleQuery(
       };
     }
 
-    const blocks = [
-      ...matchesInductive.map(({ rule, paired, derived }) => formatInductiveRuleTerminal(rule, paired, derived, useColor)),
-      ...matchesArith.map((r) => formatArithRuleTerminal(r, useColor)),
-    ];
-    return { ok: true, text: blocks.join("\n") };
+    return { ok: true, text: formatCatalogMatchesTerminal(matches, useColor).join("\n") };
   }
 
   // `--rules [filter]` listing

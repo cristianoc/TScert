@@ -460,12 +460,20 @@ where
 
     let exp ← explicitArgsOf fn args
 
+    let fmtGraphSub (g : Expr) : MetaM String := do
+      let gC := g.consumeMData
+      let gSub ←
+        if gC.fvarId? == ctx.graphVar? then pure "G"
+        else fmtExpr ctx 0 gC
+      return if gSub.length == 1 then s!"_{gSub}" else "_{" ++ gSub ++ "}"
+
     -- 1. Core calculus judgments
     if fnName == ``Verification.ProgramTyping.HasTyWith && exp.size == 6 then
+      let subFmt ← fmtGraphSub exp[0]!
       let γ ← fmtExpr ctx 0 exp[3]!
       let t ← fmtExpr ctx 0 exp[4]!
       let a ← fmtExpr ctx 0 exp[5]!
-      return wrapPrec prec 30 s!"{γ} ⊢ {t} : {a}"
+      return wrapPrec prec 30 s!"{γ} ⊢{subFmt} {t} : {a}"
 
     if fnName == ``Verification.PositiveRules.CallArrow && exp.size == 6 then
       let l ← fmtExpr ctx 0 exp[3]!
@@ -474,9 +482,10 @@ where
       return wrapPrec prec 30 s!"{l}; {s} ⊢_R {q}"
 
     if fnName == ``Verification.ProgramTyping.Represents && exp.size == 3 then
+      let subFmt ← fmtGraphSub exp[0]!
       let a ← fmtExpr ctx 45 exp[1]!
       let c ← fmtExpr ctx 45 exp[2]!
-      return wrapPrec prec 40 s!"{a} ≡_G {c}"
+      return wrapPrec prec 40 s!"{a} ≡{subFmt} {c}"
 
     -- 2. Standard logic & equality connectives
     if fnName == ``Eq && exp.size == 2 then
@@ -487,11 +496,19 @@ where
         | some ``Verification.ProgramTyping.BodySubtyping.check =>
           let lExp ← explicitArgsOf lhs.getAppFn lhs.getAppArgs
           if lExp.size >= 3 then
-            return wrapPrec prec 40 s!"{← fmtExpr ctx 45 lExp[1]!} <: {← fmtExpr ctx 45 lExp[2]!}"
+            let bsTy ← whnf (← inferType lExp[0]!)
+            let bsArgs := bsTy.getAppArgs
+            let subFmt ←
+              if bsTy.getAppFn.constName? == some ``Verification.ProgramTyping.BodySubtyping && bsArgs.size >= 2 then
+                fmtGraphSub bsArgs[bsArgs.size - 1]!
+              else
+                pure "_G"
+            return wrapPrec prec 40 s!"{← fmtExpr ctx 45 lExp[1]!} <:{subFmt} {← fmtExpr ctx 45 lExp[2]!}"
         | some ``Verification.PositiveCertificates.checkUsing =>
           let lExp ← explicitArgsOf lhs.getAppFn lhs.getAppArgs
           if lExp.size >= 4 then
-            return wrapPrec prec 40 s!"{← fmtExpr ctx 45 lExp[2]!} <: {← fmtExpr ctx 45 lExp[3]!}"
+            let subFmt ← fmtGraphSub lExp[0]!
+            return wrapPrec prec 40 s!"{← fmtExpr ctx 45 lExp[2]!} <:{subFmt} {← fmtExpr ctx 45 lExp[3]!}"
         | _ => pure ()
       if lhs.getAppFn.constName? == some ``GetElem?.getElem? &&
          rhs.getAppFn.constName? == some ``Option.some then
@@ -619,10 +636,7 @@ where
         let mut consumed := false
         if graphSub?.isNone then
           if ← isNormalGraphExpr aC then
-            if aC.fvarId? == ctx.graphVar? then
-              graphSub? := some "G"
-            else
-              graphSub? := some (← fmtExpr ctx 0 aC)
+            graphSub? := some (← fmtGraphSub aC)
             consumed := true
         if !consumed && graphSub?.isSome then
           if ← isImagesExpr aC then
@@ -635,9 +649,8 @@ where
             consumed := true
         if !consumed then
           kept := kept.push a
-      if let some sub := graphSub? then
+      if let some subFmt := graphSub? then
         let kStrs ← kept.mapM (fmtExpr ctx 0)
-        let subFmt := if sub.length == 1 then s!"_{sub}" else "_{" ++ sub ++ "}"
         return s!"{fnName.getString!}{subFmt}({", ".intercalate kStrs.toList})"
       if hasRel then
         let kStrs ← kept.mapM (fmtExpr ctx 0)

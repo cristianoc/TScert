@@ -40,6 +40,7 @@ import {
   formatEffectsSection,
   formatExplainSummary,
   formatLoweringSection,
+  formatRulesUsedSection,
   formatWorkSection,
   needsUnitInspection,
   parseInspectArgs,
@@ -1646,7 +1647,7 @@ export async function runCli(rawArgs: readonly string[]): Promise<void> {
       "  -dlowering             Source execution CFG & operand evaluation plans\n" +
       "  -dcalculus             Lowered core calculus as SSA assembly (vK registers + phi args + TS spans)\n" +
       "  -dfacts                Per-node facts gained/dropped, implications, dead edges, refusal node\n" +
-      "  -dsubtypes             Per-node subtype checks (both succeeding ✓ and failing ✗)\n" +
+      "  -dsubtypes             Per-node subtype checks (✓ and ✗) and appended rules used\n" +
       "  -deffects              Published interfaces, frames/effects, ensures, guards, callee assumptions\n" +
       "  -dwork                 Deterministic UnitWork operation counts alongside CPU time\n" +
       "  -dcontracts            External/library/host contracts relied on by the verdict\n" +
@@ -1703,6 +1704,7 @@ export async function runCli(rawArgs: readonly string[]): Promise<void> {
                   units: result.units ?? [],
                 };
             const showSubtypes = inspectParsed.dumps.has("subtypes");
+            const usedRules = showSubtypes ? new Set<string>() : undefined;
             const chunks: string[] = [formatExplainSummary(source, explainInput, invPath, inspections, showSubtypes)];
             if (inspectParsed.dumps.has("lowering")) {
               chunks.push(formatLoweringSection(srcText, join(result.artifacts, "fragment.json"), verifier, inspectParsed.select));
@@ -1717,6 +1719,7 @@ export async function runCli(rawArgs: readonly string[]): Promise<void> {
                   inspectParsed.select,
                   inspectParsed.rawSlots,
                   showSubtypes,
+                  usedRules,
                 ),
               );
             }
@@ -1735,7 +1738,11 @@ export async function runCli(rawArgs: readonly string[]): Promise<void> {
                 : contracts === "ts" ? contractsDeclarations(reads, document) : contractsText(relied);
               chunks.push(`\n── external contracts relied on ──\n${report}`);
             }
-            process.stdout.write(colorizeInspection(chunks.join(""), useColor));
+            let rendered = colorizeInspection(chunks.join(""), useColor);
+            if (usedRules !== undefined && usedRules.size > 0) {
+              rendered += formatRulesUsedSection([...usedRules], verifier, useColor);
+            }
+            process.stdout.write(rendered);
           } else {
             const output = batch ? { source, ...result } : result;
             const print = (value: object): void => {

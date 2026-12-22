@@ -162,8 +162,13 @@ function decodeArithRules(raw: readonly unknown[]): CatalogArithRule[] {
   return out;
 }
 
-/** Invoke `verifier --export rules catalog` and decode the complete rule catalog. */
+const ruleCatalogCache = new Map<string, RuleCatalog>();
+
+/** Invoke `verifier --export rules catalog` and decode the complete rule catalog
+ * (memoized by `verifierPath` for the lifetime of the process). */
 export function loadRuleCatalog(verifierPath: string): RuleCatalog {
+  const cached = ruleCatalogCache.get(verifierPath);
+  if (cached !== undefined) return cached;
   const res = spawnSync(verifierPath, ["--export", "rules", "catalog"], {
     encoding: "utf8",
     maxBuffer: 16 * 1024 * 1024,
@@ -173,7 +178,7 @@ export function loadRuleCatalog(verifierPath: string): RuleCatalog {
   }
   const parsed: unknown = JSON.parse(res.stdout);
   if (!isObj(parsed)) throw new Error("verifier --export rules catalog did not return a JSON object");
-  return {
+  const catalog: RuleCatalog = {
     typing: decodeInductiveRules(arrField(parsed, "typing")),
     evidence: decodeInductiveRules(arrField(parsed, "evidence")),
     arrow: decodeInductiveRules(arrField(parsed, "arrow")),
@@ -183,6 +188,8 @@ export function loadRuleCatalog(verifierPath: string): RuleCatalog {
     arithmetic: decodeArithRules(arrField(parsed, "arithmetic")),
     arithmeticMarkdown: strField(parsed, "arithmeticMarkdown"),
   };
+  ruleCatalogCache.set(verifierPath, catalog);
+  return catalog;
 }
 
 /** Paired certificate constructors for a `HasTyWith` or `CallArrow` rule, using

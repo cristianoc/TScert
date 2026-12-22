@@ -30,13 +30,13 @@ Conceptual overviews live in [EXPRESSION-TYPING.md](EXPRESSION-TYPING.md), [POSI
 
 ## Expression typing rules
 
-All constructors of `Verification.ProgramTyping.HasTyWith`, in declaration order. Write $`\Gamma \vdash t : A`$ for `HasTyWith G images subtyping Γ t A` and $`T \equiv_G c`$ for `Represents G T c`.
+All constructors of `Verification.ProgramTyping.HasTyWith`, in declaration order. Write $`\Gamma \vdash_G t : A`$ for `HasTyWith G images subtyping Γ t A`, $`T \equiv_G c`$ for `Represents G T c`, and $`A \mathrel{<:_G} B`$ for subtyping in $`G`$.
 
 <!-- generated: typing-rules -->
 ### `var`
 
 ```math
-\frac{\Gamma[i] = A}{\Gamma \vdash \mathrm{var}(i) \mathrel{:} A}\ (\textsf{var})
+\frac{\Gamma[i] = A}{\Gamma \vdash_G \mathrm{var}(i) \mathrel{:} A}\ (\textsf{var})
 ```
 
 Declared by `Verification.ProgramTyping.HasTyWith.var`; proved by `Verification.ProgramTyping.HasTyUsing.sound`. Certificate: `Verification.ProgramCertificates.Rule.var` (fields: none).
@@ -44,7 +44,7 @@ Declared by `Verification.ProgramTyping.HasTyWith.var`; proved by `Verification.
 ### `nul`
 
 ```math
-\frac{A \equiv_G \mathrm{null}}{\Gamma \vdash \mathrm{null} \mathrel{:} A}\ (\textsf{nul})
+\frac{A \equiv_G \mathrm{null}}{\Gamma \vdash_G \mathrm{null} \mathrel{:} A}\ (\textsf{nul})
 ```
 
 Declared by `Verification.ProgramTyping.HasTyWith.nul`; proved by `Verification.ProgramTyping.HasTyUsing.sound`. Certificate: `Verification.ProgramCertificates.Rule.nul` (fields: none).
@@ -52,7 +52,7 @@ Declared by `Verification.ProgramTyping.HasTyWith.nul`; proved by `Verification.
 ### `undef`
 
 ```math
-\frac{A \equiv_G \mathrm{undefined}}{\Gamma \vdash \mathrm{undefined} \mathrel{:} A}\ (\textsf{undef})
+\frac{A \equiv_G \mathrm{undefined}}{\Gamma \vdash_G \mathrm{undefined} \mathrel{:} A}\ (\textsf{undef})
 ```
 
 Declared by `Verification.ProgramTyping.HasTyWith.undef`; proved by `Verification.ProgramTyping.HasTyUsing.sound`. Certificate: `Verification.ProgramCertificates.Rule.undef` (fields: none).
@@ -60,7 +60,7 @@ Declared by `Verification.ProgramTyping.HasTyWith.undef`; proved by `Verificatio
 ### `tru`
 
 ```math
-\frac{A \equiv_G \mathrm{boolean}}{\Gamma \vdash \mathrm{true} \mathrel{:} A}\ (\textsf{tru})
+\frac{A \equiv_G \mathrm{boolean}}{\Gamma \vdash_G \mathrm{true} \mathrel{:} A}\ (\textsf{tru})
 ```
 
 Declared by `Verification.ProgramTyping.HasTyWith.tru`; proved by `Verification.ProgramTyping.HasTyUsing.sound`. Certificate: `Verification.ProgramCertificates.Rule.tru` (fields: none).
@@ -68,7 +68,7 @@ Declared by `Verification.ProgramTyping.HasTyWith.tru`; proved by `Verification.
 ### `fls`
 
 ```math
-\frac{A \equiv_G \mathrm{boolean}}{\Gamma \vdash \mathrm{false} \mathrel{:} A}\ (\textsf{fls})
+\frac{A \equiv_G \mathrm{boolean}}{\Gamma \vdash_G \mathrm{false} \mathrel{:} A}\ (\textsf{fls})
 ```
 
 Declared by `Verification.ProgramTyping.HasTyWith.fls`; proved by `Verification.ProgramTyping.HasTyUsing.sound`. Certificate: `Verification.ProgramCertificates.Rule.fls` (fields: none).
@@ -76,7 +76,7 @@ Declared by `Verification.ProgramTyping.HasTyWith.fls`; proved by `Verification.
 ### `truLit`
 
 ```math
-\frac{A \equiv_G \mathrm{boolLit}(\mathrm{true})}{\Gamma \vdash \mathrm{true} \mathrel{:} A}\ (\textsf{truLit})
+\frac{A \equiv_G \mathrm{boolLit}(\mathrm{true})}{\Gamma \vdash_G \mathrm{true} \mathrel{:} A}\ (\textsf{truLit})
 ```
 
 Declared by `Verification.ProgramTyping.HasTyWith.truLit`; proved by `Verification.ProgramTyping.HasTyUsing.sound`. Certificate: `Verification.ProgramCertificates.Rule.truLit` (fields: none).
@@ -84,7 +84,7 @@ Declared by `Verification.ProgramTyping.HasTyWith.truLit`; proved by `Verificati
 ### `flsLit`
 
 ```math
-\frac{A \equiv_G \mathrm{boolLit}(\mathrm{false})}{\Gamma \vdash \mathrm{false} \mathrel{:} A}\ (\textsf{flsLit})
+\frac{A \equiv_G \mathrm{boolLit}(\mathrm{false})}{\Gamma \vdash_G \mathrm{false} \mathrel{:} A}\ (\textsf{flsLit})
 ```
 
 Declared by `Verification.ProgramTyping.HasTyWith.flsLit`; proved by `Verification.ProgramTyping.HasTyUsing.sound`. Certificate: `Verification.ProgramCertificates.Rule.flsLit` (fields: none).
@@ -92,7 +92,7 @@ Declared by `Verification.ProgramTyping.HasTyWith.flsLit`; proved by `Verificati
 ### `numLit`
 
 ```math
-\frac{A \equiv_G \mathrm{numLit}(b)}{\Gamma \vdash \mathrm{num}(b) \mathrel{:} A}\ (\textsf{numLit})
+\frac{A \equiv_G \mathrm{numLit}(b)}{\Gamma \vdash_G \mathrm{num}(b) \mathrel{:} A}\ (\textsf{numLit})
 ```
 
 Declared by `Verification.ProgramTyping.HasTyWith.numLit`; proved by `Verification.ProgramTyping.HasTyUsing.sound`. Certificate: `Verification.ProgramCertificates.Rule.numLit` (fields: none).
@@ -102,7 +102,7 @@ Declared by `Verification.ProgramTyping.HasTyWith.numLit`; proved by `Verificati
 Every number is a number, as every Boolean is a Boolean. Without this a literal claimed at the family rather than at its own singleton has no rule.
 
 ```math
-\frac{A \equiv_G \mathrm{number}}{\Gamma \vdash \mathrm{num}(b) \mathrel{:} A}\ (\textsf{num})
+\frac{A \equiv_G \mathrm{number}}{\Gamma \vdash_G \mathrm{num}(b) \mathrel{:} A}\ (\textsf{num})
 ```
 
 Declared by `Verification.ProgramTyping.HasTyWith.num`; proved by `Verification.ProgramTyping.HasTyUsing.sound`. Certificate: `Verification.ProgramCertificates.Rule.num` (fields: none).
@@ -112,7 +112,7 @@ Declared by `Verification.ProgramTyping.HasTyWith.num`; proved by `Verification.
 A bigint, at its own singleton or at the family, as a number is.
 
 ```math
-\frac{A \equiv_G \mathrm{bigintLit}(i)}{\Gamma \vdash \mathrm{bigint}(i) \mathrel{:} A}\ (\textsf{bigintLit})
+\frac{A \equiv_G \mathrm{bigintLit}(i)}{\Gamma \vdash_G \mathrm{bigint}(i) \mathrel{:} A}\ (\textsf{bigintLit})
 ```
 
 Declared by `Verification.ProgramTyping.HasTyWith.bigintLit`; proved by `Verification.ProgramTyping.HasTyUsing.sound`. Certificate: `Verification.ProgramCertificates.Rule.bigintLit` (fields: none).
@@ -120,7 +120,7 @@ Declared by `Verification.ProgramTyping.HasTyWith.bigintLit`; proved by `Verific
 ### `bigint`
 
 ```math
-\frac{A \equiv_G \mathrm{bigint}}{\Gamma \vdash \mathrm{bigint}(i) \mathrel{:} A}\ (\textsf{bigint})
+\frac{A \equiv_G \mathrm{bigint}}{\Gamma \vdash_G \mathrm{bigint}(i) \mathrel{:} A}\ (\textsf{bigint})
 ```
 
 Declared by `Verification.ProgramTyping.HasTyWith.bigint`; proved by `Verification.ProgramTyping.HasTyUsing.sound`. Certificate: `Verification.ProgramCertificates.Rule.bigint` (fields: none).
@@ -128,7 +128,7 @@ Declared by `Verification.ProgramTyping.HasTyWith.bigint`; proved by `Verificati
 ### `strLit`
 
 ```math
-\frac{A \equiv_G \mathrm{strLit}(s)}{\Gamma \vdash \mathrm{str}(s) \mathrel{:} A}\ (\textsf{strLit})
+\frac{A \equiv_G \mathrm{strLit}(s)}{\Gamma \vdash_G \mathrm{str}(s) \mathrel{:} A}\ (\textsf{strLit})
 ```
 
 Declared by `Verification.ProgramTyping.HasTyWith.strLit`; proved by `Verification.ProgramTyping.HasTyUsing.sound`. Certificate: `Verification.ProgramCertificates.Rule.strLit` (fields: none).
@@ -136,7 +136,7 @@ Declared by `Verification.ProgramTyping.HasTyWith.strLit`; proved by `Verificati
 ### `str`
 
 ```math
-\frac{A \equiv_G \mathrm{string}}{\Gamma \vdash \mathrm{str}(s) \mathrel{:} A}\ (\textsf{str})
+\frac{A \equiv_G \mathrm{string}}{\Gamma \vdash_G \mathrm{str}(s) \mathrel{:} A}\ (\textsf{str})
 ```
 
 Declared by `Verification.ProgramTyping.HasTyWith.str`; proved by `Verification.ProgramTyping.HasTyUsing.sound`. Certificate: `Verification.ProgramCertificates.Rule.str` (fields: none).
@@ -146,7 +146,7 @@ Declared by `Verification.ProgramTyping.HasTyWith.str`; proved by `Verification.
 **Graph code.** A function whose body is a control-flow graph, as a function body is: the code meets each signature it offers (`CodeOffers`: each checked by the graph checker, `GraphCodeSpec`; with a rest, from the frame holding the spine of the further actuals), with its captures, slots of this context, at the types the code was checked with. Its kind binds the receivers of every signature it offers (`KindOffers`): sloppy code offers signatures whose receivers are objects.
 
 ```math
-\frac{\begin{gathered} F \equiv_G \mathrm{arrs}(L,\ S) \qquad \mathrm{KindOffers}_G(\mathrm{kind},\ L,\ S) \\ \mathrm{CodeOffers}_G(\mathrm{arity},\ E,\ K,\ \mathrm{start},\ \mathrm{caps}.\mathrm{map}(\mathrm{fst}),\ \mathrm{rest},\ L,\ S,\ \mathrm{As}) \\ \forall c \in \mathrm{caps},\ c.2 < \Gamma.\mathrm{length} \qquad \forall c \in \mathrm{caps},\ \Gamma \vdash \mathrm{var}(c.2) \mathrel{:} c.1 \end{gathered}}{\Gamma \vdash \mathrm{fn}(\mathrm{graph}(\mathrm{arity},\ \mathrm{start},\ \mathrm{caps}.\mathrm{map}(\mathrm{fun}\ c \Rightarrow \mathrm{var}(c.2)))) \mathrel{:} F}\ (\textsf{funGraph})
+\frac{\begin{gathered} F \equiv_G \mathrm{arrs}(L,\ S) \qquad \mathrm{KindOffers}_G(\mathrm{kind},\ L,\ S) \\ \mathrm{CodeOffers}_G(\mathrm{arity},\ E,\ K,\ \mathrm{start},\ \mathrm{caps}.\mathrm{map}(\mathrm{fst}),\ \mathrm{rest},\ L,\ S,\ \mathrm{As}) \\ \forall c \in \mathrm{caps},\ c.2 < \Gamma.\mathrm{length} \qquad \forall c \in \mathrm{caps},\ \Gamma \vdash_G \mathrm{var}(c.2) \mathrel{:} c.1 \end{gathered}}{\Gamma \vdash_G \mathrm{fn}(\mathrm{graph}(\mathrm{arity},\ \mathrm{start},\ \mathrm{caps}.\mathrm{map}(\mathrm{fun}\ c \Rightarrow \mathrm{var}(c.2)))) \mathrel{:} F}\ (\textsf{funGraph})
 ```
 
 Declared by `Verification.ProgramTyping.HasTyWith.funGraph`; proved by `Verification.ProgramTyping.HasTyUsing.sound`. Certificate: `Verification.ProgramCertificates.Rule.funGraph` (fields: `arrays: List (ProgramTyping.Ty ι)`).
@@ -156,7 +156,7 @@ Declared by `Verification.ProgramTyping.HasTyWith.funGraph`; proved by `Verifica
 **A recursive closure.** Graph code of fixed arity checked from the frame whose slot after its captures is its self entry, the invoked object, at the closure's own type `F` (`graphEntry`): the closure meets `F`, by induction on the level (`offers_self`).
 
 ```math
-\frac{\begin{gathered} F \equiv_G \mathrm{arrs}(L,\ S) \qquad \mathrm{KindOffers}_G(\mathrm{kind},\ L,\ S) \\ \mathrm{CodeOffers}_G(\mathrm{arity},\ E,\ K,\ \mathrm{start},\ \mathrm{caps}.\mathrm{map}(\mathrm{fst}) \mathbin{+\!+} [F],\ \mathrm{false},\ L,\ S,\ []) \\ \forall c \in \mathrm{caps},\ c.2 < \Gamma.\mathrm{length} \qquad \forall c \in \mathrm{caps},\ \Gamma \vdash \mathrm{var}(c.2) \mathrel{:} c.1 \end{gathered}}{\Gamma \vdash \mathrm{fn}(\mathrm{graph}(\mathrm{arity},\ \mathrm{start},\ \mathrm{caps}.\mathrm{map}(\mathrm{fun}\ c \Rightarrow \mathrm{var}(c.2)))) \mathrel{:} F}\ (\textsf{funGraphSelf})
+\frac{\begin{gathered} F \equiv_G \mathrm{arrs}(L,\ S) \qquad \mathrm{KindOffers}_G(\mathrm{kind},\ L,\ S) \\ \mathrm{CodeOffers}_G(\mathrm{arity},\ E,\ K,\ \mathrm{start},\ \mathrm{caps}.\mathrm{map}(\mathrm{fst}) \mathbin{+\!+} [F],\ \mathrm{false},\ L,\ S,\ []) \\ \forall c \in \mathrm{caps},\ c.2 < \Gamma.\mathrm{length} \qquad \forall c \in \mathrm{caps},\ \Gamma \vdash_G \mathrm{var}(c.2) \mathrel{:} c.1 \end{gathered}}{\Gamma \vdash_G \mathrm{fn}(\mathrm{graph}(\mathrm{arity},\ \mathrm{start},\ \mathrm{caps}.\mathrm{map}(\mathrm{fun}\ c \Rightarrow \mathrm{var}(c.2)))) \mathrel{:} F}\ (\textsf{funGraphSelf})
 ```
 
 Declared by `Verification.ProgramTyping.HasTyWith.funGraphSelf`; proved by `Verification.ProgramTyping.HasTyUsing.sound`. Certificate: `Verification.ProgramCertificates.Rule.funGraphSelf` (fields: none).
@@ -166,7 +166,7 @@ Declared by `Verification.ProgramTyping.HasTyWith.funGraphSelf`; proved by `Veri
 **A generic closure.** The code meets each signature at every permitted assignment of the scheme's binders. Its captures are slots whose types read none of those binders (`FreeOk`), so they mean the same at every instantiation. Arity and rest-spine formation are checked independently of the assignment.
 
 ```math
-\frac{\begin{gathered} \mathrm{params}_G(j) = \mathrm{false} \qquad G.\mathrm{schemes}(j) = \mathrm{some}(s) \\ s.\mathrm{construct} = \mathrm{false} \qquad \mathrm{KindOffers}_G(\mathrm{kind},\ s.\mathrm{signatures},\ s.\mathrm{variadic}) \\ \forall \eta\ \mathrm{Bs},\ \mathrm{Bs}.\mathrm{length} = s.\mathrm{binders}.\mathrm{length} \to G.\mathrm{domain}.\mathrm{allowed}(s,\ \mathrm{Bs}) \to \mathrm{CodeOffers}_{\mathrm{reassign}_G(\mathrm{assign}(\eta,\ s.\mathrm{binders},\ \mathrm{Bs}))}(\mathrm{arity},\ E,\ K,\ \mathrm{start},\ \mathrm{caps}.\mathrm{map}(\mathrm{fst}),\ \mathrm{rest},\ s.\mathrm{signatures},\ s.\mathrm{variadic},\ \mathrm{As}) \\ \mathrm{CodeOffersShape}_G(\mathrm{arity},\ \mathrm{rest},\ s.\mathrm{signatures},\ s.\mathrm{variadic},\ \mathrm{As}) \\ \mathrm{capturesFree}_G(s,\ \mathrm{caps}.\mathrm{map}(\mathrm{fst})) = \mathrm{true} \\ \forall c \in \mathrm{caps},\ c.2 < \Gamma.\mathrm{length} \qquad \forall c \in \mathrm{caps},\ \Gamma \vdash \mathrm{var}(c.2) \mathrel{:} c.1 \end{gathered}}{\Gamma \vdash \mathrm{fn}(\mathrm{graph}(\mathrm{arity},\ \mathrm{start},\ \mathrm{caps}.\mathrm{map}(\mathrm{fun}\ c \Rightarrow \mathrm{var}(c.2)))) \mathrel{:} [j]}\ (\textsf{funScheme})
+\frac{\begin{gathered} \mathrm{params}_G(j) = \mathrm{false} \qquad G.\mathrm{schemes}(j) = \mathrm{some}(s) \\ s.\mathrm{construct} = \mathrm{false} \qquad \mathrm{KindOffers}_G(\mathrm{kind},\ s.\mathrm{signatures},\ s.\mathrm{variadic}) \\ \forall \eta\ \mathrm{Bs},\ \mathrm{Bs}.\mathrm{length} = s.\mathrm{binders}.\mathrm{length} \to G.\mathrm{domain}.\mathrm{allowed}(s,\ \mathrm{Bs}) \to \mathrm{CodeOffers}_{\mathrm{reassign}_G(\mathrm{assign}(\eta,\ s.\mathrm{binders},\ \mathrm{Bs}))}(\mathrm{arity},\ E,\ K,\ \mathrm{start},\ \mathrm{caps}.\mathrm{map}(\mathrm{fst}),\ \mathrm{rest},\ s.\mathrm{signatures},\ s.\mathrm{variadic},\ \mathrm{As}) \\ \mathrm{CodeOffersShape}_G(\mathrm{arity},\ \mathrm{rest},\ s.\mathrm{signatures},\ s.\mathrm{variadic},\ \mathrm{As}) \\ \mathrm{capturesFree}_G(s,\ \mathrm{caps}.\mathrm{map}(\mathrm{fst})) = \mathrm{true} \\ \forall c \in \mathrm{caps},\ c.2 < \Gamma.\mathrm{length} \qquad \forall c \in \mathrm{caps},\ \Gamma \vdash_G \mathrm{var}(c.2) \mathrel{:} c.1 \end{gathered}}{\Gamma \vdash_G \mathrm{fn}(\mathrm{graph}(\mathrm{arity},\ \mathrm{start},\ \mathrm{caps}.\mathrm{map}(\mathrm{fun}\ c \Rightarrow \mathrm{var}(c.2)))) \mathrel{:} [j]}\ (\textsf{funScheme})
 ```
 
 Declared by `Verification.ProgramTyping.HasTyWith.funScheme`; proved by `Verification.ProgramTyping.HasTyUsing.sound`. Certificate: `Verification.ProgramCertificates.Rule.funGraph` (fields: `arrays: List (ProgramTyping.Ty ι)`, generic closure).
@@ -176,7 +176,7 @@ Declared by `Verification.ProgramTyping.HasTyWith.funScheme`; proved by `Verific
 A constructor scheme with its graph checked under every allowed assignment.
 
 ```math
-\frac{\begin{gathered} \mathrm{params}_G(j) = \mathrm{false} \qquad G.\mathrm{schemes}(j) = \mathrm{some}(s) \\ s.\mathrm{construct} = \mathrm{true} \qquad s.\mathrm{variadic} = [] \qquad U \equiv_G \mathrm{undefined} \\ \forall \eta\ \mathrm{Bs},\ \mathrm{Bs}.\mathrm{length} = s.\mathrm{binders}.\mathrm{length} \to G.\mathrm{domain}.\mathrm{allowed}(s,\ \mathrm{Bs}) \to \forall p \in s.\mathrm{signatures},\ \mathrm{GraphCodeSpec}_{\mathrm{reassign}_G(\mathrm{assign}(\eta,\ s.\mathrm{binders},\ \mathrm{Bs}))}(\mathrm{arity},\ E,\ K,\ \mathrm{start},\ \mathrm{caps}.\mathrm{map}(\mathrm{fst}),\ \langle U,\ p.\mathrm{arguments},\ p.\mathrm{result},\ p.\mathrm{effect}\rangle,\ \mathrm{none}) \\ \mathrm{capturesFree}_G(s,\ \mathrm{caps}.\mathrm{map}(\mathrm{fst})) = \mathrm{true} \\ \forall c \in \mathrm{caps},\ c.2 < \Gamma.\mathrm{length} \qquad \forall c \in \mathrm{caps},\ \Gamma \vdash \mathrm{var}(c.2) \mathrel{:} c.1 \end{gathered}}{\Gamma \vdash \mathrm{fn}(\mathrm{graph}(\mathrm{arity},\ \mathrm{start},\ \mathrm{caps}.\mathrm{map}(\mathrm{fun}\ c \Rightarrow \mathrm{var}(c.2)))) \mathrel{:} [j]}\ (\textsf{ctorScheme})
+\frac{\begin{gathered} \mathrm{params}_G(j) = \mathrm{false} \qquad G.\mathrm{schemes}(j) = \mathrm{some}(s) \\ s.\mathrm{construct} = \mathrm{true} \qquad s.\mathrm{variadic} = [] \qquad U \equiv_G \mathrm{undefined} \\ \forall \eta\ \mathrm{Bs},\ \mathrm{Bs}.\mathrm{length} = s.\mathrm{binders}.\mathrm{length} \to G.\mathrm{domain}.\mathrm{allowed}(s,\ \mathrm{Bs}) \to \forall p \in s.\mathrm{signatures},\ \mathrm{GraphCodeSpec}_{\mathrm{reassign}_G(\mathrm{assign}(\eta,\ s.\mathrm{binders},\ \mathrm{Bs}))}(\mathrm{arity},\ E,\ K,\ \mathrm{start},\ \mathrm{caps}.\mathrm{map}(\mathrm{fst}),\ \langle U,\ p.\mathrm{arguments},\ p.\mathrm{result},\ p.\mathrm{effect}\rangle,\ \mathrm{none}) \\ \mathrm{capturesFree}_G(s,\ \mathrm{caps}.\mathrm{map}(\mathrm{fst})) = \mathrm{true} \\ \forall c \in \mathrm{caps},\ c.2 < \Gamma.\mathrm{length} \qquad \forall c \in \mathrm{caps},\ \Gamma \vdash_G \mathrm{var}(c.2) \mathrel{:} c.1 \end{gathered}}{\Gamma \vdash_G \mathrm{fn}(\mathrm{graph}(\mathrm{arity},\ \mathrm{start},\ \mathrm{caps}.\mathrm{map}(\mathrm{fun}\ c \Rightarrow \mathrm{var}(c.2)))) \mathrel{:} [j]}\ (\textsf{ctorScheme})
 ```
 
 Declared by `Verification.ProgramTyping.HasTyWith.ctorScheme`; proved by `Verification.ProgramTyping.HasTyUsing.sound`. Certificate: `Verification.ProgramCertificates.Rule.ctorScheme` (fields: `undef: ProgramTyping.Ty ι`).
@@ -186,7 +186,7 @@ Declared by `Verification.ProgramTyping.HasTyWith.ctorScheme`; proved by `Verifi
 **A class value.** Construct-only graph code, checked at each construct signature, with its effect, from the frame with `undefined` for the receiver `new` passes, and at each variadic one, whose effect is plain, with an element rest `El` at the row `ctorRestParams` gives: the further positions it binds at `El` or `undefined`; allocated with its code field and its static fields, named by the program, as a callable object's bag is. Each static field's key fits an ordinary property (`StorageRole.fitsKey`).
 
 ```math
-\frac{\begin{gathered} F \equiv_G \mathrm{ctors}(L,\ S,\ \mathrm{withRole}(\mathrm{field},\ \mathrm{parts}.\mathrm{map}(\mathrm{fun}\ p \Rightarrow (p.1,\ p.2.1))),\ [],\ []) \\ U \equiv_G \mathrm{undefined} \qquad (\mathrm{codeField} \mathbin{::} \mathrm{parts}.\mathrm{map}(\mathrm{fst})).\mathrm{Nodup} \qquad \forall p \in \mathrm{parts},\ \Gamma \vdash p.2.2 \mathrel{:} p.2.1 \\ \forall p \in L,\ \mathrm{GraphCodeSpec}_G(\mathrm{arity},\ E,\ K,\ \mathrm{start},\ \mathrm{caps}.\mathrm{map}(\mathrm{fst}),\ \langle U,\ p.\mathrm{arguments},\ p.\mathrm{result},\ p.\mathrm{effect}\rangle,\ \mathrm{none}) \\ \forall s \in S,\ s.\mathrm{effect}.\mathrm{plain} = \mathrm{true} \land (\exists \mathrm{El},\ \mathrm{restElem}_G(s.\mathrm{arguments}.2) = \mathrm{some}(\mathrm{El}) \land \mathrm{GraphCodeSpec}_G(\mathrm{arity},\ E,\ K,\ \mathrm{start},\ \mathrm{caps}.\mathrm{map}(\mathrm{fst}),\ \langle U,\ \mathrm{ctorRestParams}(\mathrm{arity},\ s.\mathrm{arguments}.1,\ \mathrm{El},\ U),\ s.\mathrm{result},\ s.\mathrm{effect}\rangle,\ \mathrm{none})) \\ \forall c \in \mathrm{caps},\ c.2 < \Gamma.\mathrm{length} \qquad \forall c \in \mathrm{caps},\ \Gamma \vdash \mathrm{var}(c.2) \mathrel{:} c.1 \\ \forall p \in \mathrm{parts},\ \mathrm{Payload}_G(\mathrm{stored}(\mathrm{field}),\ p.2.1) \qquad \forall p \in \mathrm{parts},\ \mathrm{field}.\mathrm{fitsKey}(p.1) = \mathrm{true} \end{gathered}}{\Gamma \vdash \mathrm{alloc}(\mathrm{graph}(\mathrm{arity},\ \mathrm{start},\ \mathrm{caps}.\mathrm{map}(\mathrm{fun}\ c \Rightarrow \mathrm{var}(c.2))),\ \mathrm{codeField} \mathbin{::} \mathrm{parts}.\mathrm{map}(\mathrm{fst}),\ \mathrm{null} \mathbin{::} \mathrm{parts}.\mathrm{map}(\mathrm{fun}\ p \Rightarrow p.2.2)) \mathrel{:} F}\ (\textsf{ctorGraph})
+\frac{\begin{gathered} F \equiv_G \mathrm{ctors}(L,\ S,\ \mathrm{withRole}(\mathrm{field},\ \mathrm{parts}.\mathrm{map}(\mathrm{fun}\ p \Rightarrow (p.1,\ p.2.1))),\ [],\ []) \\ U \equiv_G \mathrm{undefined} \qquad (\mathrm{codeField} \mathbin{::} \mathrm{parts}.\mathrm{map}(\mathrm{fst})).\mathrm{Nodup} \\ \forall p \in \mathrm{parts},\ \Gamma \vdash_G p.2.2 \mathrel{:} p.2.1 \\ \forall p \in L,\ \mathrm{GraphCodeSpec}_G(\mathrm{arity},\ E,\ K,\ \mathrm{start},\ \mathrm{caps}.\mathrm{map}(\mathrm{fst}),\ \langle U,\ p.\mathrm{arguments},\ p.\mathrm{result},\ p.\mathrm{effect}\rangle,\ \mathrm{none}) \\ \forall s \in S,\ s.\mathrm{effect}.\mathrm{plain} = \mathrm{true} \land (\exists \mathrm{El},\ \mathrm{restElem}_G(s.\mathrm{arguments}.2) = \mathrm{some}(\mathrm{El}) \land \mathrm{GraphCodeSpec}_G(\mathrm{arity},\ E,\ K,\ \mathrm{start},\ \mathrm{caps}.\mathrm{map}(\mathrm{fst}),\ \langle U,\ \mathrm{ctorRestParams}(\mathrm{arity},\ s.\mathrm{arguments}.1,\ \mathrm{El},\ U),\ s.\mathrm{result},\ s.\mathrm{effect}\rangle,\ \mathrm{none})) \\ \forall c \in \mathrm{caps},\ c.2 < \Gamma.\mathrm{length} \qquad \forall c \in \mathrm{caps},\ \Gamma \vdash_G \mathrm{var}(c.2) \mathrel{:} c.1 \\ \forall p \in \mathrm{parts},\ \mathrm{Payload}_G(\mathrm{stored}(\mathrm{field}),\ p.2.1) \qquad \forall p \in \mathrm{parts},\ \mathrm{field}.\mathrm{fitsKey}(p.1) = \mathrm{true} \end{gathered}}{\Gamma \vdash_G \mathrm{alloc}(\mathrm{graph}(\mathrm{arity},\ \mathrm{start},\ \mathrm{caps}.\mathrm{map}(\mathrm{fun}\ c \Rightarrow \mathrm{var}(c.2))),\ \mathrm{codeField} \mathbin{::} \mathrm{parts}.\mathrm{map}(\mathrm{fst}),\ \mathrm{null} \mathbin{::} \mathrm{parts}.\mathrm{map}(\mathrm{fun}\ p \Rightarrow p.2.2)) \mathrel{:} F}\ (\textsf{ctorGraph})
 ```
 
 Declared by `Verification.ProgramTyping.HasTyWith.ctorGraph`; proved by `Verification.ProgramTyping.HasTyUsing.sound`. Certificate: `Verification.ProgramCertificates.Rule.ctorGraph` (fields: `undef: ProgramTyping.Ty ι`).
@@ -196,7 +196,7 @@ Declared by `Verification.ProgramTyping.HasTyWith.ctorGraph`; proved by `Verific
 **A callable object.** The bag is allocated as a record's is, its fields named by the program, with graph code that meets the signatures it offers, as a function's does. Each field's key fits an ordinary property (`StorageRole.fitsKey`).
 
 ```math
-\frac{\begin{gathered} F \equiv_G \mathrm{callable}(\mathrm{withRole}(\mathrm{field},\ \mathrm{parts}.\mathrm{map}(\mathrm{fun}\ p \Rightarrow (p.1,\ p.2.1))),\ [],\ L,\ S,\ []) \\ \mathrm{parts}.\mathrm{map}(\mathrm{fst}).\mathrm{Nodup} \qquad \forall p \in \mathrm{parts},\ \Gamma \vdash p.2.2 \mathrel{:} p.2.1 \qquad \mathrm{KindOffers}_G(\mathrm{kind},\ L,\ S) \\ \mathrm{CodeOffers}_G(\mathrm{arity},\ E,\ K,\ \mathrm{start},\ \mathrm{caps}.\mathrm{map}(\mathrm{fst}),\ \mathrm{rest},\ L,\ S,\ \mathrm{As}) \\ \forall c \in \mathrm{caps},\ c.2 < \Gamma.\mathrm{length} \qquad \forall c \in \mathrm{caps},\ \Gamma \vdash \mathrm{var}(c.2) \mathrel{:} c.1 \\ \forall p \in \mathrm{parts},\ \mathrm{Payload}_G(\mathrm{stored}(\mathrm{field}),\ p.2.1) \qquad \forall p \in \mathrm{parts},\ \mathrm{field}.\mathrm{fitsKey}(p.1) = \mathrm{true} \end{gathered}}{\Gamma \vdash \mathrm{alloc}(\mathrm{graph}(\mathrm{arity},\ \mathrm{start},\ \mathrm{caps}.\mathrm{map}(\mathrm{fun}\ c \Rightarrow \mathrm{var}(c.2))),\ \mathrm{parts}.\mathrm{map}(\mathrm{fst}),\ \mathrm{parts}.\mathrm{map}(\mathrm{fun}\ p \Rightarrow p.2.2)) \mathrel{:} F}\ (\textsf{callableGraph})
+\frac{\begin{gathered} F \equiv_G \mathrm{callable}(\mathrm{withRole}(\mathrm{field},\ \mathrm{parts}.\mathrm{map}(\mathrm{fun}\ p \Rightarrow (p.1,\ p.2.1))),\ [],\ L,\ S,\ []) \\ \mathrm{parts}.\mathrm{map}(\mathrm{fst}).\mathrm{Nodup} \qquad \forall p \in \mathrm{parts},\ \Gamma \vdash_G p.2.2 \mathrel{:} p.2.1 \qquad \mathrm{KindOffers}_G(\mathrm{kind},\ L,\ S) \\ \mathrm{CodeOffers}_G(\mathrm{arity},\ E,\ K,\ \mathrm{start},\ \mathrm{caps}.\mathrm{map}(\mathrm{fst}),\ \mathrm{rest},\ L,\ S,\ \mathrm{As}) \\ \forall c \in \mathrm{caps},\ c.2 < \Gamma.\mathrm{length} \qquad \forall c \in \mathrm{caps},\ \Gamma \vdash_G \mathrm{var}(c.2) \mathrel{:} c.1 \\ \forall p \in \mathrm{parts},\ \mathrm{Payload}_G(\mathrm{stored}(\mathrm{field}),\ p.2.1) \qquad \forall p \in \mathrm{parts},\ \mathrm{field}.\mathrm{fitsKey}(p.1) = \mathrm{true} \end{gathered}}{\Gamma \vdash_G \mathrm{alloc}(\mathrm{graph}(\mathrm{arity},\ \mathrm{start},\ \mathrm{caps}.\mathrm{map}(\mathrm{fun}\ c \Rightarrow \mathrm{var}(c.2))),\ \mathrm{parts}.\mathrm{map}(\mathrm{fst}),\ \mathrm{parts}.\mathrm{map}(\mathrm{fun}\ p \Rightarrow p.2.2)) \mathrel{:} F}\ (\textsf{callableGraph})
 ```
 
 Declared by `Verification.ProgramTyping.HasTyWith.callableGraph`; proved by `Verification.ProgramTyping.HasTyUsing.sound`. Certificate: `Verification.ProgramCertificates.Rule.callableGraph` (fields: `arrays: List (ProgramTyping.Ty ι)`).
@@ -206,7 +206,7 @@ Declared by `Verification.ProgramTyping.HasTyWith.callableGraph`; proved by `Ver
 `new f(args)`: `f` at a construct signature with a plain effect, each actual at its parameter, whatever static fields its class states. As a call may, `new` may omit trailing positions whose contracts admit `undefined`, the value the machine binds there.
 
 ```math
-\frac{\begin{gathered} \Gamma \vdash f \mathrel{:} F \quad F \equiv_G \mathrm{ctors}(L,\ S,\ a,\ \mathrm{bs},\ \mathrm{vs}) \qquad \langle(),\ \mathrm{xs}.\mathrm{map}(\mathrm{fst}) \mathbin{+\!+} \mathrm{Us},\ B,\ e\rangle \in L \\ e.\mathrm{plain} = \mathrm{true} \qquad \forall p \in \mathrm{xs},\ \Gamma \vdash p.2 \mathrel{:} p.1 \qquad \forall A \in \mathrm{Us},\ \Gamma \vdash \mathrm{undefined} \mathrel{:} A \end{gathered}}{\Gamma \vdash \mathrm{new}\ f(\mathrm{xs}.\mathrm{map}(\mathrm{snd})) \mathrel{:} B}\ (\textsf{construct})
+\frac{\begin{gathered} \Gamma \vdash_G f \mathrel{:} F \quad F \equiv_G \mathrm{ctors}(L,\ S,\ a,\ \mathrm{bs},\ \mathrm{vs}) \qquad \langle(),\ \mathrm{xs}.\mathrm{map}(\mathrm{fst}) \mathbin{+\!+} \mathrm{Us},\ B,\ e\rangle \in L \\ e.\mathrm{plain} = \mathrm{true} \qquad \forall p \in \mathrm{xs},\ \Gamma \vdash_G p.2 \mathrel{:} p.1 \qquad \forall A \in \mathrm{Us},\ \Gamma \vdash_G \mathrm{undefined} \mathrel{:} A \end{gathered}}{\Gamma \vdash_G \mathrm{new}\ f(\mathrm{xs}.\mathrm{map}(\mathrm{snd})) \mathrel{:} B}\ (\textsf{construct})
 ```
 
 Declared by `Verification.ProgramTyping.HasTyWith.construct`; proved by `Verification.ProgramTyping.HasTyUsing.sound`. Certificate: `Verification.ProgramCertificates.Rule.construct` (fields: `effect: CallEffects.Effect`).
@@ -216,7 +216,7 @@ Declared by `Verification.ProgramTyping.HasTyWith.construct`; proved by `Verific
 **A variadic construction.** `new f(args)` at a variadic construct signature with a plain effect: the fixed actuals at its parameters, then parts that fit its rest (`RestParts`), as a variadic call's do.
 
 ```math
-\frac{\begin{gathered} \Gamma \vdash f \mathrel{:} F \quad F \equiv_G \mathrm{ctors}(L,\ S,\ a,\ \mathrm{bs},\ \mathrm{vs}) \qquad \langle(),\ (\mathrm{xs}.\mathrm{map}(\mathrm{fst}),\ P),\ B,\ e\rangle \in S \\ e.\mathrm{plain} = \mathrm{true} \qquad \forall p \in \mathrm{xs},\ \Gamma \vdash p.2 \mathrel{:} p.1 \qquad \forall p \in \mathrm{parts},\ \Gamma \vdash p.2.2 \mathrel{:} p.2.1 \\ \mathrm{RestParts}_G(P,\ \mathrm{parts}.\mathrm{map}(\mathrm{fun}\ p \Rightarrow (p.1,\ p.2.1))) \end{gathered}}{\Gamma \vdash \mathrm{new}\ f(\mathrm{xs}.\mathrm{map}(\mathrm{snd}) \mathbin{+\!+} \mathrm{parts}.\mathrm{map}(\mathrm{fun}\ p \Rightarrow \mathrm{spreadTerm}((p.1,\ p.2.2)))) \mathrel{:} B}\ (\textsf{constructRest})
+\frac{\begin{gathered} \Gamma \vdash_G f \mathrel{:} F \quad F \equiv_G \mathrm{ctors}(L,\ S,\ a,\ \mathrm{bs},\ \mathrm{vs}) \qquad \langle(),\ (\mathrm{xs}.\mathrm{map}(\mathrm{fst}),\ P),\ B,\ e\rangle \in S \\ e.\mathrm{plain} = \mathrm{true} \qquad \forall p \in \mathrm{xs},\ \Gamma \vdash_G p.2 \mathrel{:} p.1 \qquad \forall p \in \mathrm{parts},\ \Gamma \vdash_G p.2.2 \mathrel{:} p.2.1 \\ \mathrm{RestParts}_G(P,\ \mathrm{parts}.\mathrm{map}(\mathrm{fun}\ p \Rightarrow (p.1,\ p.2.1))) \end{gathered}}{\Gamma \vdash_G \mathrm{new}\ f(\mathrm{xs}.\mathrm{map}(\mathrm{snd}) \mathbin{+\!+} \mathrm{parts}.\mathrm{map}(\mathrm{fun}\ p \Rightarrow \mathrm{spreadTerm}((p.1,\ p.2.2)))) \mathrel{:} B}\ (\textsf{constructRest})
 ```
 
 Declared by `Verification.ProgramTyping.HasTyWith.constructRest`; proved by `Verification.ProgramTyping.HasTyUsing.sound`. Certificate: `Verification.ProgramCertificates.Rule.constructRest` (fields: `fixed: Nat`, `spreads: List Bool`, `rest: ProgramTyping.Ty ι`).
@@ -226,7 +226,7 @@ Declared by `Verification.ProgramTyping.HasTyWith.constructRest`; proved by `Ver
 A call writes the actuals it writes, and passes the receiver `r`, typed at the selected signature's receiver. `Us` are the trailing positions the signature declares and this call omits; each admits `undefined`, which is the value the machine binds there. `Us = []` is the exact-arity call.
 
 ```math
-\frac{\begin{gathered} \Gamma \vdash f \mathrel{:} F \quad F \equiv_G \mathrm{callable}(P,\ \mathrm{Ps},\ L,\ S,\ \mathrm{ms}) \\ \langle\mathrm{Rt},\ \mathrm{xs}.\mathrm{map}(\mathrm{fst}) \mathbin{+\!+} \mathrm{Us},\ B,\ \mathrm{effect}\rangle \in L \qquad \Gamma \vdash r \mathrel{:} \mathrm{Rt} \\ \forall p \in \mathrm{xs},\ \Gamma \vdash p.2 \mathrel{:} p.1 \qquad \forall A \in \mathrm{Us},\ \Gamma \vdash \mathrm{undefined} \mathrel{:} A \qquad \mathrm{effect}.\mathrm{plain} = \mathrm{true} \end{gathered}}{\Gamma \vdash f.\mathrm{call}(r,\ \mathrm{xs}.\mathrm{map}(\mathrm{snd})) \mathrel{:} B}\ (\textsf{callCallable})
+\frac{\begin{gathered} \Gamma \vdash_G f \mathrel{:} F \quad F \equiv_G \mathrm{callable}(P,\ \mathrm{Ps},\ L,\ S,\ \mathrm{ms}) \\ \langle\mathrm{Rt},\ \mathrm{xs}.\mathrm{map}(\mathrm{fst}) \mathbin{+\!+} \mathrm{Us},\ B,\ \mathrm{effect}\rangle \in L \qquad \Gamma \vdash_G r \mathrel{:} \mathrm{Rt} \\ \forall p \in \mathrm{xs},\ \Gamma \vdash_G p.2 \mathrel{:} p.1 \qquad \forall A \in \mathrm{Us},\ \Gamma \vdash_G \mathrm{undefined} \mathrel{:} A \qquad \mathrm{effect}.\mathrm{plain} = \mathrm{true} \end{gathered}}{\Gamma \vdash_G f.\mathrm{call}(r,\ \mathrm{xs}.\mathrm{map}(\mathrm{snd})) \mathrel{:} B}\ (\textsf{callCallable})
 ```
 
 Declared by `Verification.ProgramTyping.HasTyWith.callCallable`; proved by `Verification.ProgramTyping.HasTyUsing.sound`. Certificate: `Verification.ProgramCertificates.Rule.callCallable` (fields: `effect: CallEffects.Effect`).
@@ -236,7 +236,7 @@ Declared by `Verification.ProgramTyping.HasTyWith.callCallable`; proved by `Veri
 A field of a value with code: a callable object's bag field, or a class value's static field.
 
 ```math
-\frac{\Gamma \vdash a \mathrel{:} F \quad F \equiv_G c \qquad c.\mathrm{bag} = \mathrm{some}((P,\ \mathrm{Ps})) \qquad (f,\ (s,\ A)) \in P}{\Gamma \vdash a.f \mathrel{:} A}\ (\textsf{readCallable})
+\frac{\Gamma \vdash_G a \mathrel{:} F \quad F \equiv_G c \qquad c.\mathrm{bag} = \mathrm{some}((P,\ \mathrm{Ps})) \qquad (f,\ (s,\ A)) \in P}{\Gamma \vdash_G a.f \mathrel{:} A}\ (\textsf{readCallable})
 ```
 
 Declared by `Verification.ProgramTyping.HasTyWith.readCallable`; proved by `Verification.ProgramTyping.HasTyUsing.sound`. Certificate: `Verification.ProgramCertificates.Rule.readCallable` (fields: none).
@@ -246,7 +246,7 @@ Declared by `Verification.ProgramTyping.HasTyWith.readCallable`; proved by `Veri
 A readonly static field of a class value: a view of its own field.
 
 ```math
-\frac{\Gamma \vdash a \mathrel{:} F \quad F \equiv_G c \qquad (f,\ A) \in c.\mathrm{bagViews}}{\Gamma \vdash a.f \mathrel{:} A}\ (\textsf{readBagView})
+\frac{\Gamma \vdash_G a \mathrel{:} F \quad F \equiv_G c \qquad (f,\ A) \in c.\mathrm{bagViews}}{\Gamma \vdash_G a.f \mathrel{:} A}\ (\textsf{readBagView})
 ```
 
 Declared by `Verification.ProgramTyping.HasTyWith.readBagView`; proved by `Verification.ProgramTyping.HasTyUsing.sound`. Certificate: `Verification.ProgramCertificates.Rule.readBagView` (fields: none).
@@ -256,7 +256,7 @@ Declared by `Verification.ProgramTyping.HasTyWith.readBagView`; proved by `Verif
 A write of a bag field, at its contract.
 
 ```math
-\frac{\begin{gathered} \Gamma \vdash a \mathrel{:} F \quad F \equiv_G c \qquad c.\mathrm{bag} = \mathrm{some}((P,\ \mathrm{Ps})) \qquad (f,\ (s,\ A)) \in P \\ \Gamma \vdash b \mathrel{:} A \quad N \equiv_G \mathrm{null} \qquad \mathrm{Payload}_G(\mathrm{stored}(s),\ A) \end{gathered}}{\Gamma \vdash a.f \mathrel{:=} b \mathrel{:} N}\ (\textsf{writeCallable})
+\frac{\begin{gathered} \Gamma \vdash_G a \mathrel{:} F \quad F \equiv_G c \qquad c.\mathrm{bag} = \mathrm{some}((P,\ \mathrm{Ps})) \qquad (f,\ (s,\ A)) \in P \\ \Gamma \vdash_G b \mathrel{:} A \quad N \equiv_G \mathrm{null} \qquad \mathrm{Payload}_G(\mathrm{stored}(s),\ A) \end{gathered}}{\Gamma \vdash_G a.f \mathrel{:=} b \mathrel{:} N}\ (\textsf{writeCallable})
 ```
 
 Declared by `Verification.ProgramTyping.HasTyWith.writeCallable`; proved by `Verification.ProgramTyping.HasTyUsing.sound`. Certificate: `Verification.ProgramCertificates.Rule.writeCallable` (fields: none).
@@ -264,7 +264,7 @@ Declared by `Verification.ProgramTyping.HasTyWith.writeCallable`; proved by `Ver
 ### `app`
 
 ```math
-\frac{\begin{gathered} \Gamma \vdash f \mathrel{:} F \quad F \equiv_G \mathrm{arrs}(L,\ S) \qquad \langle\mathrm{Rt},\ \mathrm{xs}.\mathrm{map}(\mathrm{fst}) \mathbin{+\!+} \mathrm{Us},\ B,\ \mathrm{effect}\rangle \in L \qquad \Gamma \vdash r \mathrel{:} \mathrm{Rt} \\ \forall p \in \mathrm{xs},\ \Gamma \vdash p.2 \mathrel{:} p.1 \qquad \forall A \in \mathrm{Us},\ \Gamma \vdash \mathrm{undefined} \mathrel{:} A \qquad \mathrm{effect}.\mathrm{plain} = \mathrm{true} \end{gathered}}{\Gamma \vdash f.\mathrm{call}(r,\ \mathrm{xs}.\mathrm{map}(\mathrm{snd})) \mathrel{:} B}\ (\textsf{app})
+\frac{\begin{gathered} \Gamma \vdash_G f \mathrel{:} F \quad F \equiv_G \mathrm{arrs}(L,\ S) \qquad \langle\mathrm{Rt},\ \mathrm{xs}.\mathrm{map}(\mathrm{fst}) \mathbin{+\!+} \mathrm{Us},\ B,\ \mathrm{effect}\rangle \in L \\ \Gamma \vdash_G r \mathrel{:} \mathrm{Rt} \qquad \forall p \in \mathrm{xs},\ \Gamma \vdash_G p.2 \mathrel{:} p.1 \\ \forall A \in \mathrm{Us},\ \Gamma \vdash_G \mathrm{undefined} \mathrel{:} A \qquad \mathrm{effect}.\mathrm{plain} = \mathrm{true} \end{gathered}}{\Gamma \vdash_G f.\mathrm{call}(r,\ \mathrm{xs}.\mathrm{map}(\mathrm{snd})) \mathrel{:} B}\ (\textsf{app})
 ```
 
 Declared by `Verification.ProgramTyping.HasTyWith.app`; proved by `Verification.ProgramTyping.HasTyUsing.sound`. Certificate: `Verification.ProgramCertificates.Rule.app` (fields: `effect: CallEffects.Effect`).
@@ -272,7 +272,7 @@ Declared by `Verification.ProgramTyping.HasTyWith.app`; proved by `Verification.
 ### `letE`
 
 ```math
-\frac{\Gamma \vdash a \mathrel{:} A \qquad A \mathbin{::} \Gamma \vdash b \mathrel{:} B}{\Gamma \vdash \mathrm{let}\ a\ \mathrm{in}\ b \mathrel{:} B}\ (\textsf{letE})
+\frac{\Gamma \vdash_G a \mathrel{:} A \qquad A \mathbin{::} \Gamma \vdash_G b \mathrel{:} B}{\Gamma \vdash_G \mathrm{let}\ a\ \mathrm{in}\ b \mathrel{:} B}\ (\textsf{letE})
 ```
 
 Declared by `Verification.ProgramTyping.HasTyWith.letE`; proved by `Verification.ProgramTyping.HasTyUsing.sound`. Certificate: `Verification.ProgramCertificates.Rule.letE` (fields: none).
@@ -282,7 +282,7 @@ Declared by `Verification.ProgramTyping.HasTyWith.letE`; proved by `Verification
 **Allocation.** One object, one fresh location per named field. The field names are distinct, which is what makes the object a map from them. Its own keys are exactly those names, so any bound admitting them holds of it. A field among the stable keys `st` is allocated with a contract admitting only its initial value: the clause states it a view and a stable key (POSITIVE-TYPES.md, "Records"). Such an object holds no array spine. Every allocation of named locations is this one rule: an object literal, a binding's cell and its uninitialized marker, an array object with its spine slot. The clause states each field's storage position (`fs`), the key and contract of a part with the role the claim gives its location, which fits the part's key (`StorageRole.fitsKey`: the array spine's role under `[]`, a field's or a cell's under any other key).
 
 ```math
-\frac{\begin{gathered} \mathrm{parts}.\mathrm{map}(\mathrm{fst}).\mathrm{Nodup} \qquad \mathrm{hostKey} \notin \mathrm{parts}.\mathrm{map}(\mathrm{fst}) \qquad \forall p \in \mathrm{parts},\ \Gamma \vdash p.2.2 \mathrel{:} p.2.1 \\ \mathrm{views}(\mathrm{fs}) = \mathrm{stablePart}(\mathrm{st},\ \mathrm{false},\ \mathrm{parts}.\mathrm{map}(\mathrm{fun}\ p \Rightarrow (p.1,\ p.2.1))) \\ \mathrm{RefT} \equiv_G \mathrm{refs}(\mathrm{fs},\ [],\ \mathrm{stablePart}(\mathrm{st},\ \mathrm{true},\ \mathrm{parts}.\mathrm{map}(\mathrm{fun}\ p \Rightarrow (p.1,\ p.2.1))),\ [],\ [],\ \mathrm{ks},\ \mathrm{st}) \\ \forall K \in \mathrm{ks}, \forall p \in \mathrm{parts},\ K.\mathrm{admits}(p.1) = \mathrm{true} \\ \mathrm{allocBuiltins}_G(\mathrm{parts}.\mathrm{map}(\mathrm{fun}\ p \Rightarrow (p.1,\ p.2.1))) = \mathrm{true} \\ \mathrm{st} = [] \lor \mathrm{arraySpineField} \notin \mathrm{parts}.\mathrm{map}(\mathrm{fst}) \qquad \forall k \in \mathrm{st},\ k \in \mathrm{parts}.\mathrm{map}(\mathrm{fst}) \\ \forall p \in \mathrm{parts},\ \mathrm{Payload}_G(\mathrm{stored}(\mathrm{allocRole}(\mathrm{fs},\ p.1)),\ p.2.1) \\ \forall p \in \mathrm{parts},\ \mathrm{allocRole}(\mathrm{fs},\ p.1).\mathrm{fitsKey}(p.1) = \mathrm{true} \end{gathered}}{\Gamma \vdash \mathrm{obj}(\mathrm{parts}.\mathrm{map}(\mathrm{fst}),\ \mathrm{parts}.\mathrm{map}(\mathrm{fun}\ p \Rightarrow p.2.2)) \mathrel{:} \mathrm{RefT}}\ (\textsf{alloc})
+\frac{\begin{gathered} \mathrm{parts}.\mathrm{map}(\mathrm{fst}).\mathrm{Nodup} \qquad \mathrm{hostKey} \notin \mathrm{parts}.\mathrm{map}(\mathrm{fst}) \qquad \forall p \in \mathrm{parts},\ \Gamma \vdash_G p.2.2 \mathrel{:} p.2.1 \\ \mathrm{views}(\mathrm{fs}) = \mathrm{stablePart}(\mathrm{st},\ \mathrm{false},\ \mathrm{parts}.\mathrm{map}(\mathrm{fun}\ p \Rightarrow (p.1,\ p.2.1))) \\ \mathrm{RefT} \equiv_G \mathrm{refs}(\mathrm{fs},\ [],\ \mathrm{stablePart}(\mathrm{st},\ \mathrm{true},\ \mathrm{parts}.\mathrm{map}(\mathrm{fun}\ p \Rightarrow (p.1,\ p.2.1))),\ [],\ [],\ \mathrm{ks},\ \mathrm{st}) \\ \forall K \in \mathrm{ks}, \forall p \in \mathrm{parts},\ K.\mathrm{admits}(p.1) = \mathrm{true} \\ \mathrm{allocBuiltins}_G(\mathrm{parts}.\mathrm{map}(\mathrm{fun}\ p \Rightarrow (p.1,\ p.2.1))) = \mathrm{true} \\ \mathrm{st} = [] \lor \mathrm{arraySpineField} \notin \mathrm{parts}.\mathrm{map}(\mathrm{fst}) \qquad \forall k \in \mathrm{st},\ k \in \mathrm{parts}.\mathrm{map}(\mathrm{fst}) \\ \forall p \in \mathrm{parts},\ \mathrm{Payload}_G(\mathrm{stored}(\mathrm{allocRole}(\mathrm{fs},\ p.1)),\ p.2.1) \\ \forall p \in \mathrm{parts},\ \mathrm{allocRole}(\mathrm{fs},\ p.1).\mathrm{fitsKey}(p.1) = \mathrm{true} \end{gathered}}{\Gamma \vdash_G \mathrm{obj}(\mathrm{parts}.\mathrm{map}(\mathrm{fst}),\ \mathrm{parts}.\mathrm{map}(\mathrm{fun}\ p \Rightarrow p.2.2)) \mathrel{:} \mathrm{RefT}}\ (\textsf{alloc})
 ```
 
 Declared by `Verification.ProgramTyping.HasTyWith.alloc`; proved by `Verification.ProgramTyping.HasTyUsing.sound`. Certificate: `Verification.ProgramCertificates.Rule.alloc` (fields: none).
@@ -292,7 +292,7 @@ Declared by `Verification.ProgramTyping.HasTyWith.alloc`; proved by `Verificatio
 **Allocation at a dictionary.** A literal allocated directly at a dictionary type: its fields are the clause's first operand, with no key the model keeps for its prototype, and each field whose key an index's class may admit is at exactly that index's type. The object owns no other key, so each index holds of it, writable ones included, and it lacks each optional field the clause states, which a key added at a writable index's contract keeps (the field at that contract, or none meets it). No own-key bound is stated, since code holding the dictionary may add keys. The clause states each field's and each writable index's role: a named field and a writable optional field state the role of every writable index whose class may admit their key, since one location is granted by both. Each field's stated role fits its key (`StorageRole.fitsKey`).
 
 ```math
-\frac{\begin{gathered} \mathrm{parts}.\mathrm{map}(\mathrm{fst}).\mathrm{Nodup} \qquad \mathrm{protoField} \notin \mathrm{parts}.\mathrm{map}(\mathrm{fst}) \\ \mathrm{arraySpineField} \notin \mathrm{parts}.\mathrm{map}(\mathrm{fst}) \qquad \mathrm{hostKey} \notin \mathrm{parts}.\mathrm{map}(\mathrm{fst}) \\ \forall p \in \mathrm{parts},\ \Gamma \vdash p.2.2 \mathrel{:} p.2.1 \qquad \mathrm{views}(\mathrm{fs}) = \mathrm{parts}.\mathrm{map}(\mathrm{fun}\ p \Rightarrow (p.1,\ p.2.1)) \\ \mathrm{RefT} \equiv_G \mathrm{dict}(\mathrm{fs},\ [],\ [],\ \mathrm{ix},\ \mathrm{os},\ [],\ [],\ \mathrm{cs},\ []) \\ \forall p \in \mathrm{parts}, \forall y \in \mathrm{ix} \mathbin{+\!+} \mathrm{cellViews}(\mathrm{cs}),\ y.1.\mathrm{may}(p.1) = \mathrm{true} \to p.2.1 = y.2 \\ \forall o \in \mathrm{os},\ o.\mathrm{key} \notin \mathrm{parts}.\mathrm{map}(\mathrm{fst}) \\ \forall o \in \mathrm{os}, \forall y \in \mathrm{cs},\ y.1.\mathrm{may}(o.\mathrm{key}) = \mathrm{true} \to o.\mathrm{type} = y.2.2 \lor \mathrm{Uninhabited}_G(y.2.2) \\ \forall f \in \mathrm{fs}, \forall y \in \mathrm{cs},\ y.1.\mathrm{may}(f.1) = \mathrm{true} \to f.2.1 = y.2.1 \\ \forall o \in \mathrm{os},\ o.\mathrm{readonly} = \mathrm{false} \to \forall y \in \mathrm{cs},\ y.1.\mathrm{may}(o.\mathrm{key}) = \mathrm{true} \to o.\mathrm{role} = y.2.1 \\ \forall p \in \mathrm{parts},\ \mathrm{Payload}_G(\mathrm{stored}(\mathrm{allocRole}(\mathrm{fs},\ p.1)),\ p.2.1) \\ \forall f \in \mathrm{fs},\ f.2.1.\mathrm{fitsKey}(f.1) = \mathrm{true} \end{gathered}}{\Gamma \vdash \mathrm{obj}(\mathrm{parts}.\mathrm{map}(\mathrm{fst}),\ \mathrm{parts}.\mathrm{map}(\mathrm{fun}\ p \Rightarrow p.2.2)) \mathrel{:} \mathrm{RefT}}\ (\textsf{allocDict})
+\frac{\begin{gathered} \mathrm{parts}.\mathrm{map}(\mathrm{fst}).\mathrm{Nodup} \qquad \mathrm{protoField} \notin \mathrm{parts}.\mathrm{map}(\mathrm{fst}) \\ \mathrm{arraySpineField} \notin \mathrm{parts}.\mathrm{map}(\mathrm{fst}) \qquad \mathrm{hostKey} \notin \mathrm{parts}.\mathrm{map}(\mathrm{fst}) \\ \forall p \in \mathrm{parts},\ \Gamma \vdash_G p.2.2 \mathrel{:} p.2.1 \qquad \mathrm{views}(\mathrm{fs}) = \mathrm{parts}.\mathrm{map}(\mathrm{fun}\ p \Rightarrow (p.1,\ p.2.1)) \\ \mathrm{RefT} \equiv_G \mathrm{dict}(\mathrm{fs},\ [],\ [],\ \mathrm{ix},\ \mathrm{os},\ [],\ [],\ \mathrm{cs},\ []) \\ \forall p \in \mathrm{parts}, \forall y \in \mathrm{ix} \mathbin{+\!+} \mathrm{cellViews}(\mathrm{cs}),\ y.1.\mathrm{may}(p.1) = \mathrm{true} \to p.2.1 = y.2 \\ \forall o \in \mathrm{os},\ o.\mathrm{key} \notin \mathrm{parts}.\mathrm{map}(\mathrm{fst}) \\ \forall o \in \mathrm{os}, \forall y \in \mathrm{cs},\ y.1.\mathrm{may}(o.\mathrm{key}) = \mathrm{true} \to o.\mathrm{type} = y.2.2 \lor \mathrm{Uninhabited}_G(y.2.2) \\ \forall f \in \mathrm{fs}, \forall y \in \mathrm{cs},\ y.1.\mathrm{may}(f.1) = \mathrm{true} \to f.2.1 = y.2.1 \\ \forall o \in \mathrm{os},\ o.\mathrm{readonly} = \mathrm{false} \to \forall y \in \mathrm{cs},\ y.1.\mathrm{may}(o.\mathrm{key}) = \mathrm{true} \to o.\mathrm{role} = y.2.1 \\ \forall p \in \mathrm{parts},\ \mathrm{Payload}_G(\mathrm{stored}(\mathrm{allocRole}(\mathrm{fs},\ p.1)),\ p.2.1) \\ \forall f \in \mathrm{fs},\ f.2.1.\mathrm{fitsKey}(f.1) = \mathrm{true} \end{gathered}}{\Gamma \vdash_G \mathrm{obj}(\mathrm{parts}.\mathrm{map}(\mathrm{fst}),\ \mathrm{parts}.\mathrm{map}(\mathrm{fun}\ p \Rightarrow p.2.2)) \mathrel{:} \mathrm{RefT}}\ (\textsf{allocDict})
 ```
 
 Declared by `Verification.ProgramTyping.HasTyWith.allocDict`; proved by `Verification.ProgramTyping.HasTyUsing.sound`. Certificate: `Verification.ProgramCertificates.Rule.alloc` (fields: none, dictionary allocation).
@@ -302,7 +302,7 @@ Declared by `Verification.ProgramTyping.HasTyWith.allocDict`; proved by `Verific
 A named field, of a record or of a dictionary, reads at its contract.
 
 ```math
-\frac{\Gamma \vdash a \mathrel{:} \mathrm{RefT} \quad \mathrm{RefT} \equiv_G c \qquad \mathrm{namedMembers}(c) = \mathrm{some}((\mathrm{fs},\ \mathrm{vs})) \qquad (f,\ (s,\ A)) \in \mathrm{fs}}{\Gamma \vdash a.f \mathrel{:} A}\ (\textsf{read})
+\frac{\Gamma \vdash_G a \mathrel{:} \mathrm{RefT} \quad \mathrm{RefT} \equiv_G c \qquad \mathrm{namedMembers}(c) = \mathrm{some}((\mathrm{fs},\ \mathrm{vs})) \qquad (f,\ (s,\ A)) \in \mathrm{fs}}{\Gamma \vdash_G a.f \mathrel{:} A}\ (\textsf{read})
 ```
 
 Declared by `Verification.ProgramTyping.HasTyWith.read`; proved by `Verification.ProgramTyping.HasTyUsing.sound`. Certificate: `Verification.ProgramCertificates.Rule.read` (fields: none).
@@ -312,7 +312,7 @@ Declared by `Verification.ProgramTyping.HasTyWith.read`; proved by `Verification
 A view field reads at its bound: a capability, never a write permission. A view of `length` is read so where its type excludes a number, so that no array meets it (`lengthExcluded`).
 
 ```math
-\frac{\begin{gathered} \Gamma \vdash a \mathrel{:} \mathrm{RefT} \quad \mathrm{RefT} \equiv_G c \qquad \mathrm{namedMembers}(c) = \mathrm{some}((\mathrm{fs},\ \mathrm{vs})) \\ (f,\ A) \in \mathrm{vs} \qquad f \ne \mathrm{lengthKey} \lor \mathrm{lengthExcluded}_G(A) = \mathrm{true} \end{gathered}}{\Gamma \vdash a.f \mathrel{:} A}\ (\textsf{readView})
+\frac{\begin{gathered} \Gamma \vdash_G a \mathrel{:} \mathrm{RefT} \quad \mathrm{RefT} \equiv_G c \qquad \mathrm{namedMembers}(c) = \mathrm{some}((\mathrm{fs},\ \mathrm{vs})) \\ (f,\ A) \in \mathrm{vs} \qquad f \ne \mathrm{lengthKey} \lor \mathrm{lengthExcluded}_G(A) = \mathrm{true} \end{gathered}}{\Gamma \vdash_G a.f \mathrel{:} A}\ (\textsf{readView})
 ```
 
 Declared by `Verification.ProgramTyping.HasTyWith.readView`; proved by `Verification.ProgramTyping.HasTyUsing.sound`. Certificate: `Verification.ProgramCertificates.Rule.readView` (fields: none).
@@ -322,7 +322,7 @@ Declared by `Verification.ProgramTyping.HasTyWith.readView`; proved by `Verifica
 **`length` through a view.** A view of `length` admits an array, whose `length` is its spine's: the read tests the slot's value, and reads an array's spine length, a number the view's type holds, or any other object's own `length` location.
 
 ```math
-\frac{\begin{gathered} \Gamma[i] = \mathrm{Ref} \qquad \mathrm{Ref} \equiv_G c \qquad \mathrm{namedMembers}(c) = \mathrm{some}((\mathrm{fs},\ \mathrm{vs})) \\ (\mathrm{lengthKey},\ A) \in \mathrm{vs} \qquad \mathrm{numIn}_G(A) = \mathrm{true} \end{gathered}}{\Gamma \vdash \mathrm{lengthRead}(i) \mathrel{:} A}\ (\textsf{lenView})
+\frac{\begin{gathered} \Gamma[i] = \mathrm{Ref} \qquad \mathrm{Ref} \equiv_G c \qquad \mathrm{namedMembers}(c) = \mathrm{some}((\mathrm{fs},\ \mathrm{vs})) \\ (\mathrm{lengthKey},\ A) \in \mathrm{vs} \qquad \mathrm{numIn}_G(A) = \mathrm{true} \end{gathered}}{\Gamma \vdash_G \mathrm{lengthRead}(i) \mathrel{:} A}\ (\textsf{lenView})
 ```
 
 Declared by `Verification.ProgramTyping.HasTyWith.lenView`; proved by `Verification.ProgramTyping.HasTyUsing.sound`. Certificate: `Verification.ProgramCertificates.Rule.lenView` (fields: `slot: Nat`).
@@ -332,7 +332,7 @@ Declared by `Verification.ProgramTyping.HasTyWith.lenView`; proved by `Verificat
 **A read through the prototype.** A key one of the object's key bounds does not admit is not its own, so the read continues at the prototype, which the object holds under the reserved key at `P`; the prototype's field or view for the key gives the type.
 
 ```math
-\frac{\begin{gathered} \Gamma \vdash a \mathrel{:} \mathrm{Ref} \quad \mathrm{Ref} \equiv_G \mathrm{refs}(\mathrm{fs},\ [],\ \mathrm{vs},\ \mathrm{os},\ \mathrm{ms},\ \mathrm{ks},\ \mathrm{st}) \qquad K \in \mathrm{ks} \\ K.\mathrm{admits}(f) = \mathrm{false} \qquad (\mathrm{protoField},\ P) \in \mathrm{views}(\mathrm{fs}) \mathbin{+\!+} \mathrm{vs} \qquad \mathrm{viewOf}_G(P,\ f) = \mathrm{some}(A) \end{gathered}}{\Gamma \vdash a.f \mathrel{:} A}\ (\textsf{readProto})
+\frac{\begin{gathered} \Gamma \vdash_G a \mathrel{:} \mathrm{Ref} \quad \mathrm{Ref} \equiv_G \mathrm{refs}(\mathrm{fs},\ [],\ \mathrm{vs},\ \mathrm{os},\ \mathrm{ms},\ \mathrm{ks},\ \mathrm{st}) \qquad K \in \mathrm{ks} \\ K.\mathrm{admits}(f) = \mathrm{false} \qquad (\mathrm{protoField},\ P) \in \mathrm{views}(\mathrm{fs}) \mathbin{+\!+} \mathrm{vs} \qquad \mathrm{viewOf}_G(P,\ f) = \mathrm{some}(A) \end{gathered}}{\Gamma \vdash_G a.f \mathrel{:} A}\ (\textsf{readProto})
 ```
 
 Declared by `Verification.ProgramTyping.HasTyWith.readProto`; proved by `Verification.ProgramTyping.HasTyUsing.sound`. Certificate: `Verification.ProgramCertificates.Rule.readProto` (fields: `proto: ProgramTyping.Ty ι`).
@@ -342,7 +342,7 @@ Declared by `Verification.ProgramTyping.HasTyWith.readProto`; proved by `Verific
 An optional field, writable or readonly, reads at its type or, where the object lacks the key, as `undefined`.
 
 ```math
-\frac{\begin{gathered} \Gamma \vdash a \mathrel{:} \mathrm{Ref} \quad \mathrm{Ref} \equiv_G \mathrm{refs}(\mathrm{fs},\ [],\ \mathrm{vs},\ \mathrm{os},\ \mathrm{ms},\ \mathrm{ks},\ \mathrm{st}) \\ \langle f,\ r,\ s,\ A\rangle \in \mathrm{os} \qquad U \equiv_G \mathrm{undefined} \qquad \mathrm{inheritedKey}(f) = \mathrm{false} \end{gathered}}{\Gamma \vdash a.f \mathrel{:} A \mid U}\ (\textsf{readOptional})
+\frac{\begin{gathered} \Gamma \vdash_G a \mathrel{:} \mathrm{Ref} \quad \mathrm{Ref} \equiv_G \mathrm{refs}(\mathrm{fs},\ [],\ \mathrm{vs},\ \mathrm{os},\ \mathrm{ms},\ \mathrm{ks},\ \mathrm{st}) \\ \langle f,\ r,\ s,\ A\rangle \in \mathrm{os} \qquad U \equiv_G \mathrm{undefined} \qquad \mathrm{inheritedKey}(f) = \mathrm{false} \end{gathered}}{\Gamma \vdash_G a.f \mathrel{:} A \mid U}\ (\textsf{readOptional})
 ```
 
 Declared by `Verification.ProgramTyping.HasTyWith.readOptional`; proved by `Verification.ProgramTyping.HasTyUsing.sound`. Certificate: `Verification.ProgramCertificates.Rule.readOptional` (fields: `element: ProgramTyping.Ty ι`, `undef: ProgramTyping.Ty ι`).
@@ -352,7 +352,7 @@ Declared by `Verification.ProgramTyping.HasTyWith.readOptional`; proved by `Veri
 A dictionary read may miss even when every present value has type `A`. An index says nothing of a key its class does not admit, so a key is read through one only where its class surely admits it: any string key through a string index, a canonical numeric one ("0", "1.5") through a number index, a symbol key through a symbol index.
 
 ```math
-\frac{\begin{gathered} \Gamma \vdash a \mathrel{:} \mathrm{RefT} \quad \mathrm{RefT} \equiv_G \mathrm{dict}(\mathrm{fs},\ [],\ \mathrm{vs},\ \mathrm{ix},\ \mathrm{os},\ \mathrm{ms},\ \mathrm{ks},\ \mathrm{cs},\ \mathrm{st}) \\ (K,\ A) \in \mathrm{ix} \qquad K.\mathrm{surely}(f) = \mathrm{true} \qquad U \equiv_G \mathrm{undefined} \qquad \mathrm{inheritedKey}(f) = \mathrm{false} \end{gathered}}{\Gamma \vdash a.f \mathrel{:} A \mid U}\ (\textsf{readDict})
+\frac{\begin{gathered} \Gamma \vdash_G a \mathrel{:} \mathrm{RefT} \quad \mathrm{RefT} \equiv_G \mathrm{dict}(\mathrm{fs},\ [],\ \mathrm{vs},\ \mathrm{ix},\ \mathrm{os},\ \mathrm{ms},\ \mathrm{ks},\ \mathrm{cs},\ \mathrm{st}) \\ (K,\ A) \in \mathrm{ix} \qquad K.\mathrm{surely}(f) = \mathrm{true} \qquad U \equiv_G \mathrm{undefined} \qquad \mathrm{inheritedKey}(f) = \mathrm{false} \end{gathered}}{\Gamma \vdash_G a.f \mathrel{:} A \mid U}\ (\textsf{readDict})
 ```
 
 Declared by `Verification.ProgramTyping.HasTyWith.readDict`; proved by `Verification.ProgramTyping.HasTyUsing.sound`. Certificate: `Verification.ProgramCertificates.Rule.readDict` (fields: `keys: IndexKeys`, `element: ProgramTyping.Ty ι`, `undef: ProgramTyping.Ty ι`).
@@ -362,7 +362,7 @@ Declared by `Verification.ProgramTyping.HasTyWith.readDict`; proved by `Verifica
 A computed key of the key clause of a class within the index's reads through it: a string through a string index, a number through a number index or a string one, a symbol through a symbol index.
 
 ```math
-\frac{\begin{gathered} \Gamma \vdash a \mathrel{:} \mathrm{RefT} \quad \mathrm{RefT} \equiv_G \mathrm{dict}(\mathrm{fs},\ [],\ \mathrm{vs},\ \mathrm{ix},\ \mathrm{os},\ \mathrm{ms},\ \mathrm{ks},\ \mathrm{cs},\ \mathrm{st}) \\ \Gamma \vdash \mathrm{key} \mathrel{:} \mathrm{Kt} \quad \mathrm{Kt} \equiv_G \mathrm{keyClause}(\mathrm{KK}) \qquad \mathrm{KK}.\mathrm{within}(K) = \mathrm{true} \\ (K,\ A) \in \mathrm{ix} \qquad U \equiv_G \mathrm{undefined} \qquad \mathrm{KK} \ne \mathrm{strings} \end{gathered}}{\Gamma \vdash a[\mathrm{key}] \mathrel{:} A \mid U}\ (\textsf{indexDict})
+\frac{\begin{gathered} \Gamma \vdash_G a \mathrel{:} \mathrm{RefT} \quad \mathrm{RefT} \equiv_G \mathrm{dict}(\mathrm{fs},\ [],\ \mathrm{vs},\ \mathrm{ix},\ \mathrm{os},\ \mathrm{ms},\ \mathrm{ks},\ \mathrm{cs},\ \mathrm{st}) \\ \Gamma \vdash_G \mathrm{key} \mathrel{:} \mathrm{Kt} \quad \mathrm{Kt} \equiv_G \mathrm{keyClause}(\mathrm{KK}) \qquad \mathrm{KK}.\mathrm{within}(K) = \mathrm{true} \\ (K,\ A) \in \mathrm{ix} \qquad U \equiv_G \mathrm{undefined} \qquad \mathrm{KK} \ne \mathrm{strings} \end{gathered}}{\Gamma \vdash_G a[\mathrm{key}] \mathrel{:} A \mid U}\ (\textsf{indexDict})
 ```
 
 Declared by `Verification.ProgramTyping.HasTyWith.indexDict`; proved by `Verification.ProgramTyping.HasTyUsing.sound`. Certificate: `Verification.ProgramCertificates.Rule.indexDict` (fields: `keys: IndexKeys`, `keyKeys: IndexKeys`, `element: ProgramTyping.Ty ι`, `undef: ProgramTyping.Ty ι`).
@@ -372,7 +372,7 @@ Declared by `Verification.ProgramTyping.HasTyWith.indexDict`; proved by `Verific
 A write of a named field, at its contract.
 
 ```math
-\frac{\begin{gathered} \Gamma \vdash a \mathrel{:} \mathrm{RefT} \quad \mathrm{RefT} \equiv_G \mathrm{refs}(\mathrm{fs},\ [],\ \mathrm{vs},\ \mathrm{os},\ \mathrm{ms},\ \mathrm{ks},\ \mathrm{st}) \\ (f,\ (s,\ A)) \in \mathrm{fs} \qquad \Gamma \vdash b \mathrel{:} A \quad N \equiv_G \mathrm{null} \qquad \mathrm{Payload}_G(\mathrm{stored}(s),\ A) \end{gathered}}{\Gamma \vdash a.f \mathrel{:=} b \mathrel{:} N}\ (\textsf{write})
+\frac{\begin{gathered} \Gamma \vdash_G a \mathrel{:} \mathrm{RefT} \quad \mathrm{RefT} \equiv_G \mathrm{refs}(\mathrm{fs},\ [],\ \mathrm{vs},\ \mathrm{os},\ \mathrm{ms},\ \mathrm{ks},\ \mathrm{st}) \\ (f,\ (s,\ A)) \in \mathrm{fs} \qquad \Gamma \vdash_G b \mathrel{:} A \quad N \equiv_G \mathrm{null} \qquad \mathrm{Payload}_G(\mathrm{stored}(s),\ A) \end{gathered}}{\Gamma \vdash_G a.f \mathrel{:=} b \mathrel{:} N}\ (\textsf{write})
 ```
 
 Declared by `Verification.ProgramTyping.HasTyWith.write`; proved by `Verification.ProgramTyping.HasTyUsing.sound`. Certificate: `Verification.ProgramCertificates.Rule.write` (fields: none).
@@ -382,7 +382,7 @@ Declared by `Verification.ProgramTyping.HasTyWith.write`; proved by `Verificatio
 A binary operator needs operand types it answers for, pair by pair (`Operands`), and yields the family of its result kind: no singleton, since the result's value is not typed.
 
 ```math
-\frac{\Gamma \vdash a \mathrel{:} A \qquad \Gamma \vdash b \mathrel{:} B \qquad \mathrm{OperatorTypes}_G(\mathrm{op},\ A,\ B,\ N)}{\Gamma \vdash \mathrm{arith}(\mathrm{op},\ a,\ b) \mathrel{:} N}\ (\textsf{arith})
+\frac{\Gamma \vdash_G a \mathrel{:} A \qquad \Gamma \vdash_G b \mathrel{:} B \qquad \mathrm{OperatorTypes}_G(\mathrm{op},\ A,\ B,\ N)}{\Gamma \vdash_G \mathrm{arith}(\mathrm{op},\ a,\ b) \mathrel{:} N}\ (\textsf{arith})
 ```
 
 Declared by `Verification.ProgramTyping.HasTyWith.arith`; proved by `Verification.ProgramTyping.HasTyUsing.sound`. Certificate: `Verification.ProgramCertificates.Rule.arith` (fields: none).
@@ -392,7 +392,7 @@ Declared by `Verification.ProgramTyping.HasTyWith.arith`; proved by `Verificatio
 A literal allocates a spine: one fresh location per element, each under the position's contract of the tuple the spine is claimed at, whose bounds the typed-array length respects.
 
 ```math
-\frac{\begin{gathered} L \equiv_G \mathrm{list}(T) \qquad T.\mathrm{required}.\mathrm{length} \le \mathrm{xs}.\mathrm{length} \\ T.\mathrm{rest} = \mathrm{none} \to \mathrm{xs}.\mathrm{length} \le T.\mathrm{required}.\mathrm{length} + T.\mathrm{optional}.\mathrm{length} \\ \forall p \in \mathrm{xs}.\mathrm{zipIdx},\ \mathrm{positionTy}(T,\ p.2) = \mathrm{some}(p.1.1) \\ \forall p \in \mathrm{xs},\ \Gamma \vdash p.2 \mathrel{:} p.1 \qquad \forall p \in \mathrm{xs},\ \mathrm{Payload}_G(\mathrm{element},\ p.1) \end{gathered}}{\Gamma \vdash [\mathrm{xs}.\mathrm{map}(\mathrm{snd})] \mathrel{:} L}\ (\textsf{arrLit})
+\frac{\begin{gathered} L \equiv_G \mathrm{list}(T) \qquad T.\mathrm{required}.\mathrm{length} \le \mathrm{xs}.\mathrm{length} \\ T.\mathrm{rest} = \mathrm{none} \to \mathrm{xs}.\mathrm{length} \le T.\mathrm{required}.\mathrm{length} + T.\mathrm{optional}.\mathrm{length} \\ \forall p \in \mathrm{xs}.\mathrm{zipIdx},\ \mathrm{positionTy}(T,\ p.2) = \mathrm{some}(p.1.1) \\ \forall p \in \mathrm{xs},\ \Gamma \vdash_G p.2 \mathrel{:} p.1 \qquad \forall p \in \mathrm{xs},\ \mathrm{Payload}_G(\mathrm{element},\ p.1) \end{gathered}}{\Gamma \vdash_G [\mathrm{xs}.\mathrm{map}(\mathrm{snd})] \mathrel{:} L}\ (\textsf{arrLit})
 ```
 
 Declared by `Verification.ProgramTyping.HasTyWith.arrLit`; proved by `Verification.ProgramTyping.HasTyUsing.sound`. Certificate: `Verification.ProgramCertificates.Rule.arrLit` (fields: none).
@@ -402,7 +402,7 @@ Declared by `Verification.ProgramTyping.HasTyWith.arrLit`; proved by `Verificati
 A required position, named by a literal index, reads at its contract.
 
 ```math
-\frac{\begin{gathered} \Gamma \vdash a \mathrel{:} L \quad L \equiv_G \mathrm{list}(T) \qquad \Gamma \vdash i \mathrel{:} I \quad I \equiv_G \mathrm{numLit}(b) \\ \mathrm{indexOfBits}(b) = \mathrm{some}(k) \qquad T.\mathrm{required}[k] = A \end{gathered}}{\Gamma \vdash a[i] \mathrel{:} A}\ (\textsf{elem})
+\frac{\begin{gathered} \Gamma \vdash_G a \mathrel{:} L \quad L \equiv_G \mathrm{list}(T) \qquad \Gamma \vdash_G i \mathrel{:} I \quad I \equiv_G \mathrm{numLit}(b) \\ \mathrm{indexOfBits}(b) = \mathrm{some}(k) \qquad T.\mathrm{required}[k] = A \end{gathered}}{\Gamma \vdash_G a[i] \mathrel{:} A}\ (\textsf{elem})
 ```
 
 Declared by `Verification.ProgramTyping.HasTyWith.elem`; proved by `Verification.ProgramTyping.HasTyUsing.sound`. Certificate: `Verification.ProgramCertificates.Rule.elem` (fields: none).
@@ -412,7 +412,7 @@ Declared by `Verification.ProgramTyping.HasTyWith.elem`; proved by `Verification
 An optional or rest position, named by a literal index, reads at its contract or `undefined`: it may be a hole or past the end.
 
 ```math
-\frac{\begin{gathered} \Gamma \vdash a \mathrel{:} L \quad L \equiv_G \mathrm{list}(T) \qquad \Gamma \vdash i \mathrel{:} I \quad I \equiv_G \mathrm{numLit}(b) \qquad \mathrm{indexOfBits}(b) = \mathrm{some}(k) \\ T.\mathrm{required}[k]? = \mathrm{none} \qquad \mathrm{positionTy}(T,\ k) = \mathrm{some}(A) \qquad U \equiv_G \mathrm{undefined} \end{gathered}}{\Gamma \vdash a[i] \mathrel{:} A \mid U}\ (\textsf{elemOpt})
+\frac{\begin{gathered} \Gamma \vdash_G a \mathrel{:} L \quad L \equiv_G \mathrm{list}(T) \qquad \Gamma \vdash_G i \mathrel{:} I \quad I \equiv_G \mathrm{numLit}(b) \\ \mathrm{indexOfBits}(b) = \mathrm{some}(k) \qquad T.\mathrm{required}[k]? = \mathrm{none} \\ \mathrm{positionTy}(T,\ k) = \mathrm{some}(A) \qquad U \equiv_G \mathrm{undefined} \end{gathered}}{\Gamma \vdash_G a[i] \mathrel{:} A \mid U}\ (\textsf{elemOpt})
 ```
 
 Declared by `Verification.ProgramTyping.HasTyWith.elemOpt`; proved by `Verification.ProgramTyping.HasTyUsing.sound`. Certificate: `Verification.ProgramCertificates.Rule.elemOpt` (fields: `undef: ProgramTyping.Ty ι`).
@@ -422,7 +422,7 @@ Declared by `Verification.ProgramTyping.HasTyWith.elemOpt`; proved by `Verificat
 Any numeric index into a homogeneous array reads an element or `undefined`; no index is in bounds by type alone.
 
 ```math
-\frac{\begin{gathered} \Gamma \vdash a \mathrel{:} L \quad L \equiv_G \mathrm{list}(\langle[],\ [],\ \mathrm{some}(E),\ \mathrm{ro},\ \mathrm{presence}\rangle) \\ \Gamma \vdash i \mathrel{:} I \quad \mathrm{Answers}_G(I,\ \mathrm{isNum},\ \mathrm{true}) \qquad U \equiv_G \mathrm{undefined} \end{gathered}}{\Gamma \vdash a[i] \mathrel{:} E \mid U}\ (\textsf{elemAny})
+\frac{\begin{gathered} \Gamma \vdash_G a \mathrel{:} L \quad L \equiv_G \mathrm{list}(\langle[],\ [],\ \mathrm{some}(E),\ \mathrm{ro},\ \mathrm{presence}\rangle) \\ \Gamma \vdash_G i \mathrel{:} I \quad \mathrm{Answers}_G(I,\ \mathrm{isNum},\ \mathrm{true}) \qquad U \equiv_G \mathrm{undefined} \end{gathered}}{\Gamma \vdash_G a[i] \mathrel{:} E \mid U}\ (\textsf{elemAny})
 ```
 
 Declared by `Verification.ProgramTyping.HasTyWith.elemAny`; proved by `Verification.ProgramTyping.HasTyUsing.sound`. Certificate: `Verification.ProgramCertificates.Rule.elemAny` (fields: `undef: ProgramTyping.Ty ι`).
@@ -432,7 +432,7 @@ Declared by `Verification.ProgramTyping.HasTyWith.elemAny`; proved by `Verificat
 A write at a literal index into a position the contract names keeps the contract: into the element's location, or a fresh one the spine records. The index is at most the required length, so the write is in bounds or appends at the end: it never leaves a hole, and the spine stays dense.
 
 ```math
-\frac{\begin{gathered} \Gamma \vdash a \mathrel{:} L \quad L \equiv_G \mathrm{list}(T) \qquad \Gamma \vdash i \mathrel{:} I \quad I \equiv_G \mathrm{numLit}(b) \\ \mathrm{indexOfBits}(b) = \mathrm{some}(k) \qquad \mathrm{positionTy}(T,\ k) = \mathrm{some}(A) \qquad k \le T.\mathrm{required}.\mathrm{length} \\ T.\mathrm{readonly} = \mathrm{false} \qquad \Gamma \vdash v \mathrel{:} A \qquad \mathrm{Payload}_G(\mathrm{element},\ A) \end{gathered}}{\Gamma \vdash a[i] \mathrel{:=} v \mathrel{:} L}\ (\textsf{setElem})
+\frac{\begin{gathered} \Gamma \vdash_G a \mathrel{:} L \quad L \equiv_G \mathrm{list}(T) \qquad \Gamma \vdash_G i \mathrel{:} I \quad I \equiv_G \mathrm{numLit}(b) \\ \mathrm{indexOfBits}(b) = \mathrm{some}(k) \qquad \mathrm{positionTy}(T,\ k) = \mathrm{some}(A) \qquad k \le T.\mathrm{required}.\mathrm{length} \\ T.\mathrm{readonly} = \mathrm{false} \qquad \Gamma \vdash_G v \mathrel{:} A \qquad \mathrm{Payload}_G(\mathrm{element},\ A) \end{gathered}}{\Gamma \vdash_G a[i] \mathrel{:=} v \mathrel{:} L}\ (\textsf{setElem})
 ```
 
 Declared by `Verification.ProgramTyping.HasTyWith.setElem`; proved by `Verification.ProgramTyping.HasTyUsing.sound`. Certificate: `Verification.ProgramCertificates.Rule.setElem` (fields: none).
@@ -440,7 +440,7 @@ Declared by `Verification.ProgramTyping.HasTyWith.setElem`; proved by `Verificat
 ### `len`
 
 ```math
-\frac{\Gamma \vdash a \mathrel{:} L \quad L \equiv_G \mathrm{list}(T) \qquad N \equiv_G \mathrm{number}}{\Gamma \vdash \mathrm{len}(a) \mathrel{:} N}\ (\textsf{len})
+\frac{\Gamma \vdash_G a \mathrel{:} L \quad L \equiv_G \mathrm{list}(T) \qquad N \equiv_G \mathrm{number}}{\Gamma \vdash_G \mathrm{len}(a) \mathrel{:} N}\ (\textsf{len})
 ```
 
 Declared by `Verification.ProgramTyping.HasTyWith.len`; proved by `Verification.ProgramTyping.HasTyUsing.sound`. Certificate: `Verification.ProgramCertificates.Rule.len` (fields: none).
@@ -450,7 +450,7 @@ Declared by `Verification.ProgramTyping.HasTyWith.len`; proved by `Verification.
 A string's own `length` is a number.
 
 ```math
-\frac{\Gamma \vdash a \mathrel{:} S \quad \mathrm{Answers}_G(S,\ \mathrm{isStr},\ \mathrm{true}) \qquad N \equiv_G \mathrm{number}}{\Gamma \vdash \mathrm{len}(a) \mathrel{:} N}\ (\textsf{lenStr})
+\frac{\Gamma \vdash_G a \mathrel{:} S \quad \mathrm{Answers}_G(S,\ \mathrm{isStr},\ \mathrm{true}) \qquad N \equiv_G \mathrm{number}}{\Gamma \vdash_G \mathrm{len}(a) \mathrel{:} N}\ (\textsf{lenStr})
 ```
 
 Declared by `Verification.ProgramTyping.HasTyWith.lenStr`; proved by `Verification.ProgramTyping.HasTyUsing.sound`. Certificate: `Verification.ProgramCertificates.Rule.lenStr` (fields: none).
@@ -460,7 +460,7 @@ Declared by `Verification.ProgramTyping.HasTyWith.lenStr`; proved by `Verificati
 A string read at any numeric index is a string, or `undefined` past its end or at a key that is not an index.
 
 ```math
-\frac{\begin{gathered} \Gamma \vdash a \mathrel{:} S \quad \mathrm{Answers}_G(S,\ \mathrm{isStr},\ \mathrm{true}) \\ \Gamma \vdash i \mathrel{:} I \quad \mathrm{Answers}_G(I,\ \mathrm{isNum},\ \mathrm{true}) \qquad T \equiv_G \mathrm{string} \qquad U \equiv_G \mathrm{undefined} \end{gathered}}{\Gamma \vdash a[i] \mathrel{:} T \mid U}\ (\textsf{elemStr})
+\frac{\begin{gathered} \Gamma \vdash_G a \mathrel{:} S \quad \mathrm{Answers}_G(S,\ \mathrm{isStr},\ \mathrm{true}) \\ \Gamma \vdash_G i \mathrel{:} I \quad \mathrm{Answers}_G(I,\ \mathrm{isNum},\ \mathrm{true}) \qquad T \equiv_G \mathrm{string} \qquad U \equiv_G \mathrm{undefined} \end{gathered}}{\Gamma \vdash_G a[i] \mathrel{:} T \mid U}\ (\textsf{elemStr})
 ```
 
 Declared by `Verification.ProgramTyping.HasTyWith.elemStr`; proved by `Verification.ProgramTyping.HasTyUsing.sound`. Certificate: `Verification.ProgramCertificates.Rule.elemStr` (fields: `str: ProgramTyping.Ty ι`, `undef: ProgramTyping.Ty ι`).
@@ -470,7 +470,7 @@ Declared by `Verification.ProgramTyping.HasTyWith.elemStr`; proved by `Verificat
 A tag test whose answer the operand's type does not settle is still a Boolean: its type holds both literals.
 
 ```math
-\frac{\Gamma \vdash a \mathrel{:} A \qquad \mathrm{boolLit}(\mathrm{true}) \in \mathrm{expand}_G(B) \qquad \mathrm{boolLit}(\mathrm{false}) \in \mathrm{expand}_G(B)}{\Gamma \vdash \mathrm{test}(k,\ a) \mathrel{:} B}\ (\textsf{test})
+\frac{\Gamma \vdash_G a \mathrel{:} A \qquad \mathrm{boolLit}(\mathrm{true}) \in \mathrm{expand}_G(B) \qquad \mathrm{boolLit}(\mathrm{false}) \in \mathrm{expand}_G(B)}{\Gamma \vdash_G \mathrm{test}(k,\ a) \mathrel{:} B}\ (\textsf{test})
 ```
 
 Declared by `Verification.ProgramTyping.HasTyWith.test`; proved by `Verification.ProgramTyping.HasTyUsing.sound`. Certificate: `Verification.ProgramCertificates.Rule.test` (fields: none).
@@ -478,7 +478,7 @@ Declared by `Verification.ProgramTyping.HasTyWith.test`; proved by `Verification
 ### `ifBool`
 
 ```math
-\frac{\Gamma \vdash c \mathrel{:} C \quad \mathrm{Answers}_G(C,\ \mathrm{isBool},\ \mathrm{true}) \qquad \Gamma \vdash t \mathrel{:} A \qquad \Gamma \vdash e \mathrel{:} A}{\Gamma \vdash \mathrm{if}\ c\ \mathrm{then}\ t\ \mathrm{else}\ e \mathrel{:} A}\ (\textsf{ifBool})
+\frac{\Gamma \vdash_G c \mathrel{:} C \quad \mathrm{Answers}_G(C,\ \mathrm{isBool},\ \mathrm{true}) \qquad \Gamma \vdash_G t \mathrel{:} A \qquad \Gamma \vdash_G e \mathrel{:} A}{\Gamma \vdash_G \mathrm{if}\ c\ \mathrm{then}\ t\ \mathrm{else}\ e \mathrel{:} A}\ (\textsf{ifBool})
 ```
 
 Declared by `Verification.ProgramTyping.HasTyWith.ifBool`; proved by `Verification.ProgramTyping.HasTyUsing.sound`. Certificate: `Verification.ProgramCertificates.Rule.ifBool` (fields: none).
@@ -488,7 +488,7 @@ Declared by `Verification.ProgramTyping.HasTyWith.ifBool`; proved by `Verificati
 The condition still evaluates; its singleton type selects the reachable arm.
 
 ```math
-\frac{\Gamma \vdash c \mathrel{:} C \quad C \equiv_G \mathrm{boolLit}(q) \qquad \Gamma \vdash \mathrm{if}\ q = \mathrm{true}\ \mathrm{then}\ t\ \mathrm{else}\ e \mathrel{:} A}{\Gamma \vdash \mathrm{if}\ c\ \mathrm{then}\ t\ \mathrm{else}\ e \mathrel{:} A}\ (\textsf{ifKnown})
+\frac{\Gamma \vdash_G c \mathrel{:} C \quad C \equiv_G \mathrm{boolLit}(q) \qquad \Gamma \vdash_G \mathrm{if}\ q = \mathrm{true}\ \mathrm{then}\ t\ \mathrm{else}\ e \mathrel{:} A}{\Gamma \vdash_G \mathrm{if}\ c\ \mathrm{then}\ t\ \mathrm{else}\ e \mathrel{:} A}\ (\textsf{ifKnown})
 ```
 
 Declared by `Verification.ProgramTyping.HasTyWith.ifKnown`; proved by `Verification.ProgramTyping.HasTyUsing.sound`. Certificate: `Verification.ProgramCertificates.Rule.ifKnown` (fields: `answer: Bool`).
@@ -496,7 +496,7 @@ Declared by `Verification.ProgramTyping.HasTyWith.ifKnown`; proved by `Verificat
 ### `ifBoolVar`
 
 ```math
-\frac{\begin{gathered} \Gamma[i] = C \qquad \mathrm{Answers}_G(C,\ \mathrm{isBool},\ \mathrm{true}) \qquad T \equiv_G \mathrm{boolLit}(\mathrm{true}) \\ F \equiv_G \mathrm{boolLit}(\mathrm{false}) \qquad \Gamma.\mathrm{set}(i,\ T) \vdash t \mathrel{:} A \qquad \Gamma.\mathrm{set}(i,\ F) \vdash e \mathrel{:} A \end{gathered}}{\Gamma \vdash \mathrm{if}\ \mathrm{var}(i)\ \mathrm{then}\ t\ \mathrm{else}\ e \mathrel{:} A}\ (\textsf{ifBoolVar})
+\frac{\begin{gathered} \Gamma[i] = C \qquad \mathrm{Answers}_G(C,\ \mathrm{isBool},\ \mathrm{true}) \qquad T \equiv_G \mathrm{boolLit}(\mathrm{true}) \\ F \equiv_G \mathrm{boolLit}(\mathrm{false}) \qquad \Gamma.\mathrm{set}(i,\ T) \vdash_G t \mathrel{:} A \qquad \Gamma.\mathrm{set}(i,\ F) \vdash_G e \mathrel{:} A \end{gathered}}{\Gamma \vdash_G \mathrm{if}\ \mathrm{var}(i)\ \mathrm{then}\ t\ \mathrm{else}\ e \mathrel{:} A}\ (\textsf{ifBoolVar})
 ```
 
 Declared by `Verification.ProgramTyping.HasTyWith.ifBoolVar`; proved by `Verification.ProgramTyping.HasTyUsing.sound`. Certificate: `Verification.ProgramCertificates.Rule.ifBoolVar` (fields: `trueType: ProgramTyping.Ty ι`, `falseType: ProgramTyping.Ty ι`).
@@ -504,7 +504,7 @@ Declared by `Verification.ProgramTyping.HasTyWith.ifBoolVar`; proved by `Verific
 ### `ifTag`
 
 ```math
-\frac{\Gamma[i] = A \qquad \mathrm{Answers}_G(A,\ \mathrm{tag},\ q) \qquad q = \mathrm{true} \to \Gamma \vdash u \mathrel{:} B \qquad q = \mathrm{false} \to \Gamma \vdash e \mathrel{:} B}{\Gamma \vdash \mathrm{if}\ \mathrm{test}(\mathrm{tag},\ \mathrm{var}(i))\ \mathrm{then}\ u\ \mathrm{else}\ e \mathrel{:} B}\ (\textsf{ifTag})
+\frac{\Gamma[i] = A \qquad \mathrm{Answers}_G(A,\ \mathrm{tag},\ q) \qquad q = \mathrm{true} \to \Gamma \vdash_G u \mathrel{:} B \qquad q = \mathrm{false} \to \Gamma \vdash_G e \mathrel{:} B}{\Gamma \vdash_G \mathrm{if}\ \mathrm{test}(\mathrm{tag},\ \mathrm{var}(i))\ \mathrm{then}\ u\ \mathrm{else}\ e \mathrel{:} B}\ (\textsf{ifTag})
 ```
 
 Declared by `Verification.ProgramTyping.HasTyWith.ifTag`; proved by `Verification.ProgramTyping.HasTyUsing.sound`. Certificate: `Verification.ProgramCertificates.Rule.ifTrue` (fields: none, recorded true answer); `Verification.ProgramCertificates.Rule.ifFalse` (fields: none, recorded false answer).
@@ -514,7 +514,7 @@ Declared by `Verification.ProgramTyping.HasTyWith.ifTag`; proved by `Verificatio
 Eliminate a finite union in one immutable environment slot. Every member must establish the same term and result, without changing other bindings. A tag set's members are its elements' labels (`members`).
 
 ```math
-\frac{\Gamma[i] = C \qquad \forall a \in \mathrm{members}_G(C),\ \Gamma.\mathrm{set}(i,\ [a]) \vdash t \mathrel{:} A}{\Gamma \vdash t \mathrel{:} A}\ (\textsf{unionVar})
+\frac{\Gamma[i] = C \qquad \forall a \in \mathrm{members}_G(C),\ \Gamma.\mathrm{set}(i,\ [a]) \vdash_G t \mathrel{:} A}{\Gamma \vdash_G t \mathrel{:} A}\ (\textsf{unionVar})
 ```
 
 Declared by `Verification.ProgramTyping.HasTyWith.unionVar`; proved by `Verification.ProgramTyping.HasTyUsing.sound`. Certificate: `Verification.ProgramCertificates.Rule.unionVar` (fields: `slot: Nat`).
@@ -524,7 +524,7 @@ Declared by `Verification.ProgramTyping.HasTyWith.unionVar`; proved by `Verifica
 **A literal with spreads.** `[a, ...s, b]` allocates a fresh spine of its parts' values in order: each plain part at the element type `E`, each spread the elements of the spine it evaluates to, read where it is written, which spread into `E`. The spine's length is not known, so its contract is `E` at every position.
 
 ```math
-\frac{\begin{gathered} \forall p \in \mathrm{parts},\ \Gamma \vdash p.2.2 \mathrel{:} p.2.1 \\ \forall p \in \mathrm{parts},\ \mathrm{if}\ p.1 = \mathrm{true}\ \mathrm{then}\ \mathrm{SpreadsInto}_G(p.2.1,\ E)\ \mathrm{else}\ p.2.1 = E \\ T \equiv_G \mathrm{list}(\langle[],\ [],\ \mathrm{some}(E),\ \mathrm{ro},\ \mathrm{presence}\rangle) \qquad \mathrm{Payload}_G(\mathrm{element},\ E) \end{gathered}}{\Gamma \vdash [\mathrm{parts}.\mathrm{map}(\mathrm{fun}\ p \Rightarrow \mathrm{spreadTerm}((p.1,\ p.2.2)))] \mathrel{:} T}\ (\textsf{arrParts})
+\frac{\begin{gathered} \forall p \in \mathrm{parts},\ \Gamma \vdash_G p.2.2 \mathrel{:} p.2.1 \\ \forall p \in \mathrm{parts},\ \mathrm{if}\ p.1 = \mathrm{true}\ \mathrm{then}\ \mathrm{SpreadsInto}_G(p.2.1,\ E)\ \mathrm{else}\ p.2.1 = E \\ T \equiv_G \mathrm{list}(\langle[],\ [],\ \mathrm{some}(E),\ \mathrm{ro},\ \mathrm{presence}\rangle) \qquad \mathrm{Payload}_G(\mathrm{element},\ E) \end{gathered}}{\Gamma \vdash_G [\mathrm{parts}.\mathrm{map}(\mathrm{fun}\ p \Rightarrow \mathrm{spreadTerm}((p.1,\ p.2.2)))] \mathrel{:} T}\ (\textsf{arrParts})
 ```
 
 Declared by `Verification.ProgramTyping.HasTyWith.arrParts`; proved by `Verification.ProgramTyping.HasTyUsing.sound`. Certificate: `Verification.ProgramCertificates.Rule.arrParts` (fields: `elem: ProgramTyping.Ty ι`, `spreads: List Bool`).
@@ -534,7 +534,7 @@ Declared by `Verification.ProgramTyping.HasTyWith.arrParts`; proved by `Verifica
 **A variadic call.** The fixed actuals meet the selected signature's parameters, less trailing ones `Us` the call omits, each admitting `undefined`, and a call that omits a fixed position writes nothing further. The further parts fit the rest (`RestParts`): with a spread, each part is at the element rest's element or spreads into it; without one, the parts are at the positions of the rest's tuple contract. The signature may be a function's or a callable object's.
 
 ```math
-\frac{\begin{gathered} \Gamma \vdash f \mathrel{:} F \qquad \langle\mathrm{Rt},\ (\mathrm{xs}.\mathrm{map}(\mathrm{fst}) \mathbin{+\!+} \mathrm{Us},\ P),\ B,\ \mathrm{effect}\rangle \in \mathrm{restSigs}_G(F) \\ \Gamma \vdash r \mathrel{:} \mathrm{Rt} \qquad \forall p \in \mathrm{xs},\ \Gamma \vdash p.2 \mathrel{:} p.1 \qquad \forall A \in \mathrm{Us},\ \Gamma \vdash \mathrm{undefined} \mathrel{:} A \\ \mathrm{Us} = [] \lor \mathrm{parts} = [] \qquad \forall p \in \mathrm{parts},\ \Gamma \vdash p.2.2 \mathrel{:} p.2.1 \\ \mathrm{RestParts}_G(P,\ \mathrm{parts}.\mathrm{map}(\mathrm{fun}\ p \Rightarrow (p.1,\ p.2.1))) \qquad \mathrm{effect}.\mathrm{plain} = \mathrm{true} \end{gathered}}{\Gamma \vdash f.\mathrm{call}(r,\ \mathrm{xs}.\mathrm{map}(\mathrm{snd}) \mathbin{+\!+} \mathrm{parts}.\mathrm{map}(\mathrm{fun}\ p \Rightarrow \mathrm{spreadTerm}((p.1,\ p.2.2)))) \mathrel{:} B}\ (\textsf{callRest})
+\frac{\begin{gathered} \Gamma \vdash_G f \mathrel{:} F \qquad \langle\mathrm{Rt},\ (\mathrm{xs}.\mathrm{map}(\mathrm{fst}) \mathbin{+\!+} \mathrm{Us},\ P),\ B,\ \mathrm{effect}\rangle \in \mathrm{restSigs}_G(F) \\ \Gamma \vdash_G r \mathrel{:} \mathrm{Rt} \qquad \forall p \in \mathrm{xs},\ \Gamma \vdash_G p.2 \mathrel{:} p.1 \qquad \forall A \in \mathrm{Us},\ \Gamma \vdash_G \mathrm{undefined} \mathrel{:} A \\ \mathrm{Us} = [] \lor \mathrm{parts} = [] \qquad \forall p \in \mathrm{parts},\ \Gamma \vdash_G p.2.2 \mathrel{:} p.2.1 \\ \mathrm{RestParts}_G(P,\ \mathrm{parts}.\mathrm{map}(\mathrm{fun}\ p \Rightarrow (p.1,\ p.2.1))) \qquad \mathrm{effect}.\mathrm{plain} = \mathrm{true} \end{gathered}}{\Gamma \vdash_G f.\mathrm{call}(r,\ \mathrm{xs}.\mathrm{map}(\mathrm{snd}) \mathbin{+\!+} \mathrm{parts}.\mathrm{map}(\mathrm{fun}\ p \Rightarrow \mathrm{spreadTerm}((p.1,\ p.2.2)))) \mathrel{:} B}\ (\textsf{callRest})
 ```
 
 Declared by `Verification.ProgramTyping.HasTyWith.callRest`; proved by `Verification.ProgramTyping.HasTyUsing.sound`. Certificate: `Verification.ProgramCertificates.Rule.callRest` (fields: `effect: CallEffects.Effect`, `fixed: Nat`, `omitted: Nat`, `spreads: List Bool`, `rest: ProgramTyping.Ty ι`).
@@ -544,7 +544,7 @@ Declared by `Verification.ProgramTyping.HasTyWith.callRest`; proved by `Verifica
 **A spread of a packed value.** A call at a variadic signature whose rest admits a packed binder `t`'s argument lists, after its fixed actuals, spreads the spine of a value of `t`, or of a meet row of it: its elements are one of `t`'s lists.
 
 ```math
-\frac{\begin{gathered} \Gamma \vdash f \mathrel{:} F \qquad \langle\mathrm{Rt},\ (\mathrm{xs}.\mathrm{map}(\mathrm{fst}),\ P),\ B,\ \mathrm{effect}\rangle \in \mathrm{restSigs}_G(F) \qquad t \in P \qquad \Gamma \vdash r \mathrel{:} \mathrm{Rt} \\ \forall p \in \mathrm{xs},\ \Gamma \vdash p.2 \mathrel{:} p.1 \qquad \Gamma \vdash a \mathrel{:} A \qquad \mathrm{PackedBy}_G(A,\ t) \qquad \mathrm{effect}.\mathrm{plain} = \mathrm{true} \end{gathered}}{\Gamma \vdash f.\mathrm{call}(r,\ \mathrm{xs}.\mathrm{map}(\mathrm{snd}) \mathbin{+\!+} [\ldots a.\mathrm{arraySpineField}]) \mathrel{:} B}\ (\textsf{callPacked})
+\frac{\begin{gathered} \Gamma \vdash_G f \mathrel{:} F \qquad \langle\mathrm{Rt},\ (\mathrm{xs}.\mathrm{map}(\mathrm{fst}),\ P),\ B,\ \mathrm{effect}\rangle \in \mathrm{restSigs}_G(F) \\ t \in P \qquad \Gamma \vdash_G r \mathrel{:} \mathrm{Rt} \qquad \forall p \in \mathrm{xs},\ \Gamma \vdash_G p.2 \mathrel{:} p.1 \\ \Gamma \vdash_G a \mathrel{:} A \qquad \mathrm{PackedBy}_G(A,\ t) \qquad \mathrm{effect}.\mathrm{plain} = \mathrm{true} \end{gathered}}{\Gamma \vdash_G f.\mathrm{call}(r,\ \mathrm{xs}.\mathrm{map}(\mathrm{snd}) \mathbin{+\!+} [\ldots a.\mathrm{arraySpineField}]) \mathrel{:} B}\ (\textsf{callPacked})
 ```
 
 Declared by `Verification.ProgramTyping.HasTyWith.callPacked`; proved by `Verification.ProgramTyping.HasTyUsing.sound`. Certificate: `Verification.ProgramCertificates.Rule.callPacked` (fields: `effect: CallEffects.Effect`, `fixed: Nat`, `packed: ι`, `rest: ProgramTyping.Ty ι`).
@@ -554,7 +554,7 @@ Declared by `Verification.ProgramTyping.HasTyWith.callPacked`; proved by `Verifi
 **A bound function.** `.bind` saved its target, receiver and prefix in slots; allocation stores those values, as they are, in a forwarding descriptor with no fields. The result takes the positions the target's selected signatures have after the prefix, with any receiver: the one it is later called with is dropped for the saved one. Each keeps its effect, a promise about a parameter past the prefix shifted onto the positions left.
 
 ```math
-\frac{\begin{gathered} \Gamma[t] = T \qquad \Gamma[r] = \mathrm{Rt} \qquad \mathrm{slots}.\mathrm{map}(\mathrm{fun}\ x \Rightarrow \Gamma[x]?) = \mathrm{Ps}.\mathrm{map}(\mathrm{some}) \qquad L \ne [] \\ \forall a \in L, \exists s \in \mathrm{callSigs}_G(T),\ s.\mathrm{receiver} = \mathrm{Rt} \land s.\mathrm{arguments} = \mathrm{Ps} \mathbin{+\!+} a.\mathrm{arguments} \land s.\mathrm{result} = a.\mathrm{result} \land \mathrm{keeps}(\mathrm{slots}.\mathrm{length},\ s.\mathrm{effect}) = \mathrm{true} \land \mathrm{drop}(\mathrm{slots}.\mathrm{length},\ s.\mathrm{effect}) = a.\mathrm{effect} \\ F \equiv_G \mathrm{arrs}(L,\ []) \end{gathered}}{\Gamma \vdash \mathrm{bind}(\mathrm{var}(t),\ \mathrm{var}(r),\ \mathrm{slots}.\mathrm{map}(\mathrm{var})) \mathrel{:} F}\ (\textsf{bindE})
+\frac{\begin{gathered} \Gamma[t] = T \qquad \Gamma[r] = \mathrm{Rt} \qquad \mathrm{slots}.\mathrm{map}(\mathrm{fun}\ x \Rightarrow \Gamma[x]?) = \mathrm{Ps}.\mathrm{map}(\mathrm{some}) \qquad L \ne [] \\ \forall a \in L, \exists s \in \mathrm{callSigs}_G(T),\ s.\mathrm{receiver} = \mathrm{Rt} \land s.\mathrm{arguments} = \mathrm{Ps} \mathbin{+\!+} a.\mathrm{arguments} \land s.\mathrm{result} = a.\mathrm{result} \land \mathrm{keeps}(\mathrm{slots}.\mathrm{length},\ s.\mathrm{effect}) = \mathrm{true} \land \mathrm{drop}(\mathrm{slots}.\mathrm{length},\ s.\mathrm{effect}) = a.\mathrm{effect} \\ F \equiv_G \mathrm{arrs}(L,\ []) \end{gathered}}{\Gamma \vdash_G \mathrm{bind}(\mathrm{var}(t),\ \mathrm{var}(r),\ \mathrm{slots}.\mathrm{map}(\mathrm{var})) \mathrel{:} F}\ (\textsf{bindE})
 ```
 
 Declared by `Verification.ProgramTyping.HasTyWith.bindE`; proved by `Verification.ProgramTyping.HasTyUsing.sound`. Certificate: `Verification.ProgramCertificates.Rule.bindE` (fields: none).
@@ -564,7 +564,7 @@ Declared by `Verification.ProgramTyping.HasTyWith.bindE`; proved by `Verificatio
 **A bound variadic function.** As `bindE`, for a variadic signature of the target whose rest is an element rest: the prefix takes its first fixed positions, and past them the element; the result is the positions left, then the rest, at any receiver.
 
 ```math
-\frac{\begin{gathered} \Gamma[t] = T \qquad \langle\mathrm{Rt},\ (\mathrm{Ps},\ E),\ R,\ \mathrm{effect}\rangle \in \mathrm{restSigs}_G(T) \qquad \mathrm{restElem}_G(E) = \mathrm{some}(\mathrm{El}) \\ \Gamma[r] = \mathrm{Rt} \qquad \mathrm{slots}.\mathrm{map}(\mathrm{fun}\ x \Rightarrow \Gamma[x]?) = \mathrm{Qs}.\mathrm{map}(\mathrm{some}) \\ \mathrm{Qs} = \mathrm{Ps}.\mathrm{take}(\mathrm{slots}.\mathrm{length}) \mathbin{+\!+} \mathrm{replicate}(\mathrm{slots}.\mathrm{length} - \mathrm{Ps}.\mathrm{length},\ \mathrm{El}) \\ \mathrm{keeps}(\mathrm{slots}.\mathrm{length},\ \mathrm{effect}) = \mathrm{true} \\ F \equiv_G \mathrm{arrs}([],\ [\langle\mathrm{Rc},\ (\mathrm{Ps}.\mathrm{drop}(\mathrm{slots}.\mathrm{length}),\ E),\ R,\ \mathrm{drop}(\mathrm{slots}.\mathrm{length},\ \mathrm{effect})\rangle]) \end{gathered}}{\Gamma \vdash \mathrm{bind}(\mathrm{var}(t),\ \mathrm{var}(r),\ \mathrm{slots}.\mathrm{map}(\mathrm{var})) \mathrel{:} F}\ (\textsf{bindRestE})
+\frac{\begin{gathered} \Gamma[t] = T \qquad \langle\mathrm{Rt},\ (\mathrm{Ps},\ E),\ R,\ \mathrm{effect}\rangle \in \mathrm{restSigs}_G(T) \qquad \mathrm{restElem}_G(E) = \mathrm{some}(\mathrm{El}) \\ \Gamma[r] = \mathrm{Rt} \qquad \mathrm{slots}.\mathrm{map}(\mathrm{fun}\ x \Rightarrow \Gamma[x]?) = \mathrm{Qs}.\mathrm{map}(\mathrm{some}) \\ \mathrm{Qs} = \mathrm{Ps}.\mathrm{take}(\mathrm{slots}.\mathrm{length}) \mathbin{+\!+} \mathrm{replicate}(\mathrm{slots}.\mathrm{length} - \mathrm{Ps}.\mathrm{length},\ \mathrm{El}) \\ \mathrm{keeps}(\mathrm{slots}.\mathrm{length},\ \mathrm{effect}) = \mathrm{true} \\ F \equiv_G \mathrm{arrs}([],\ [\langle\mathrm{Rc},\ (\mathrm{Ps}.\mathrm{drop}(\mathrm{slots}.\mathrm{length}),\ E),\ R,\ \mathrm{drop}(\mathrm{slots}.\mathrm{length},\ \mathrm{effect})\rangle]) \end{gathered}}{\Gamma \vdash_G \mathrm{bind}(\mathrm{var}(t),\ \mathrm{var}(r),\ \mathrm{slots}.\mathrm{map}(\mathrm{var})) \mathrel{:} F}\ (\textsf{bindRestE})
 ```
 
 Declared by `Verification.ProgramTyping.HasTyWith.bindRestE`; proved by `Verification.ProgramTyping.HasTyUsing.sound`. Certificate: `Verification.ProgramCertificates.Rule.bindRestE` (fields: none).
@@ -574,7 +574,7 @@ Declared by `Verification.ProgramTyping.HasTyWith.bindRestE`; proved by `Verific
 **A member bound to its host.** The member is read from the object in a slot, before anything else runs, and bound to that same object: the bound function meets the member's signatures whatever receiver it is later given, and each fixed or variadic signature one of them covers. The host's type is within each type the member's host must meet, by checked proofs. This is how a method call `o.m(args)` keeps JavaScript's order, reading the member before the actuals, while the member's contract stays host-relative.
 
 ```math
-\frac{\begin{gathered} \Gamma[i] = O \qquad \mathrm{memberOf}_G(O,\ k) = \mathrm{some}(m) \qquad F \equiv_G \mathrm{arrs}(L,\ S) \\ \forall q \in L, \exists c \in m.\mathrm{calls},\ \mathrm{CoveredCallUsing}_G(q,\ c) \\ \forall s \in S, \exists c \in m.\mathrm{rests},\ \mathrm{CoveredRestUsing}_G(s,\ c) \qquad \forall T \in m.\mathrm{receivers}, \exists p,\ O \mathrel{<:} T \end{gathered}}{\Gamma \vdash \mathrm{let}\ \mathrm{var}(i).k\ \mathrm{in}\ \mathrm{bind}(\mathrm{var}(0),\ \mathrm{var}(i + 1),\ []) \mathrel{:} F}\ (\textsf{bindMember})
+\frac{\begin{gathered} \Gamma[i] = O \qquad \mathrm{memberOf}_G(O,\ k) = \mathrm{some}(m) \qquad F \equiv_G \mathrm{arrs}(L,\ S) \\ \forall q \in L, \exists c \in m.\mathrm{calls},\ \mathrm{CoveredCallUsing}_G(q,\ c) \\ \forall s \in S, \exists c \in m.\mathrm{rests},\ \mathrm{CoveredRestUsing}_G(s,\ c) \qquad \forall T \in m.\mathrm{receivers}, \exists p,\ O \mathrel{<:_G} T \end{gathered}}{\Gamma \vdash_G \mathrm{let}\ \mathrm{var}(i).k\ \mathrm{in}\ \mathrm{bind}(\mathrm{var}(0),\ \mathrm{var}(i + 1),\ []) \mathrel{:} F}\ (\textsf{bindMember})
 ```
 
 Declared by `Verification.ProgramTyping.HasTyWith.bindMember`; proved by `Verification.ProgramTyping.HasTyUsing.sound`. Certificate: `Verification.ProgramCertificates.Rule.bindMember` (fields: `proofs: List (List (PositiveCertificates.SubtypeChoices ι) × PositiveCertificates.SubtypeChoices ι)`, `rests: List (List (PositiveCertificates.SubtypeChoices ι) × PositiveCertificates.SubtypeChoices ι × PositiveCertificates.SubtypeChoices ι)`, `receivers: List (PositiveCertificates.SubtypeChoices ι)`).
@@ -584,7 +584,7 @@ Declared by `Verification.ProgramTyping.HasTyWith.bindMember`; proved by `Verifi
 **A member bound to its host, at its quantified signatures.** As `bindMember`, the member is read from the object in a slot and bound to that same object; a generic method's signatures are a scheme the bound function meets, whatever receiver it is later given. A call names its instance below the scheme.
 
 ```math
-\frac{\Gamma[i] = O \qquad \mathrm{memberOf}_G(O,\ k) = \mathrm{some}(m) \qquad F \in m.\mathrm{schemes} \qquad \mathrm{expand}_G(F) = []}{\Gamma \vdash \mathrm{let}\ \mathrm{var}(i).k\ \mathrm{in}\ \mathrm{bind}(\mathrm{var}(0),\ \mathrm{var}(i + 1),\ []) \mathrel{:} F}\ (\textsf{bindScheme})
+\frac{\Gamma[i] = O \qquad \mathrm{memberOf}_G(O,\ k) = \mathrm{some}(m) \qquad F \in m.\mathrm{schemes} \qquad \mathrm{expand}_G(F) = []}{\Gamma \vdash_G \mathrm{let}\ \mathrm{var}(i).k\ \mathrm{in}\ \mathrm{bind}(\mathrm{var}(0),\ \mathrm{var}(i + 1),\ []) \mathrel{:} F}\ (\textsf{bindScheme})
 ```
 
 Declared by `Verification.ProgramTyping.HasTyWith.bindScheme`; proved by `Verification.ProgramTyping.HasTyUsing.sound`. Certificate: `Verification.ProgramCertificates.Rule.bindMember` (fields: `proofs: List (List (PositiveCertificates.SubtypeChoices ι) × PositiveCertificates.SubtypeChoices ι)`, `rests: List (List (PositiveCertificates.SubtypeChoices ι) × PositiveCertificates.SubtypeChoices ι × PositiveCertificates.SubtypeChoices ι)`, `receivers: List (PositiveCertificates.SubtypeChoices ι)`, quantified member (empty proofs)).
@@ -594,7 +594,7 @@ Declared by `Verification.ProgramTyping.HasTyWith.bindScheme`; proved by `Verifi
 `throw a` has every type: it never produces a value, and a throw is an outcome safety admits. Its operand runs first and must produce a JavaScript value.
 
 ```math
-\frac{\mathrm{SourceValues}_G(A) \qquad \Gamma \vdash a \mathrel{:} A}{\Gamma \vdash \mathrm{throw}\ a \mathrel{:} B}\ (\textsf{throw})
+\frac{\mathrm{SourceValues}_G(A) \qquad \Gamma \vdash_G a \mathrel{:} A}{\Gamma \vdash_G \mathrm{throw}\ a \mathrel{:} B}\ (\textsf{throw})
 ```
 
 Declared by `Verification.ProgramTyping.HasTyWith.throw`; proved by `Verification.ProgramTyping.HasTyUsing.sound`. Certificate: `Verification.ProgramCertificates.Rule.throw` (fields: none).
@@ -604,7 +604,7 @@ Declared by `Verification.ProgramTyping.HasTyWith.throw`; proved by `Verificatio
 **An allocation from parts.** The accumulator, then the source; the result is what `MergeOkWith` states each pair of their clauses gives under certified covariant field subtyping: a fresh plain object holding the accumulator's own fields and, over them, the own enumerable data properties the source has when it is copied, less the dropped keys (`ObjectMerge.merge_values_safe_with`).
 
 ```math
-\frac{\begin{gathered} \Gamma \vdash a \mathrel{:} A \qquad \Gamma \vdash b \mathrel{:} B \qquad \forall e \in \mathrm{subs},\ e.1 \mathrel{<:} e.2.1 \\ \mathrm{MergeOkWith}_G(\mathrm{subIn}(\mathrm{subs}.\mathrm{map}(\mathrm{fun}\ e \Rightarrow (e.1,\ e.2.1))),\ d,\ A,\ B,\ R) = \mathrm{true} \end{gathered}}{\Gamma \vdash \mathrm{merge}(d,\ a,\ b) \mathrel{:} R}\ (\textsf{merge})
+\frac{\begin{gathered} \Gamma \vdash_G a \mathrel{:} A \qquad \Gamma \vdash_G b \mathrel{:} B \qquad \forall e \in \mathrm{subs},\ e.1 \mathrel{<:_G} e.2.1 \\ \mathrm{MergeOkWith}_G(\mathrm{subIn}(\mathrm{subs}.\mathrm{map}(\mathrm{fun}\ e \Rightarrow (e.1,\ e.2.1))),\ d,\ A,\ B,\ R) = \mathrm{true} \end{gathered}}{\Gamma \vdash_G \mathrm{merge}(d,\ a,\ b) \mathrel{:} R}\ (\textsf{merge})
 ```
 
 Declared by `Verification.ProgramTyping.HasTyWith.merge`; proved by `Verification.ProgramTyping.HasTyUsing.sound`. Certificate: `Verification.ProgramCertificates.Rule.merge` (fields: `subs: optParam (List (ProgramTyping.Ty ι × ProgramTyping.Ty ι × PositiveCertificates.SubtypeChoices ι)) []`).
@@ -614,7 +614,7 @@ Declared by `Verification.ProgramTyping.HasTyWith.merge`; proved by `Verificatio
 **An allocation at a computed key.** The key, then the initializer; the result is the one-key object `KeyedOk` states each clause of the key's type gives: the one field a literal key names, or the dictionary over the class of a family's keys, writable at the initializer's type (`ComputedKey.keyed_values_safe`).
 
 ```math
-\frac{\Gamma \vdash k \mathrel{:} K \qquad \Gamma \vdash a \mathrel{:} A \qquad \mathrm{KeyedOk}_G(K,\ A,\ R) = \mathrm{true} \qquad \mathrm{Payload}_G(\mathrm{stored}(\mathrm{field}),\ A)}{\Gamma \vdash \mathrm{makeKey}(k,\ a) \mathrel{:} R}\ (\textsf{makeKey})
+\frac{\Gamma \vdash_G k \mathrel{:} K \qquad \Gamma \vdash_G a \mathrel{:} A \qquad \mathrm{KeyedOk}_G(K,\ A,\ R) = \mathrm{true} \qquad \mathrm{Payload}_G(\mathrm{stored}(\mathrm{field}),\ A)}{\Gamma \vdash_G \mathrm{makeKey}(k,\ a) \mathrel{:} R}\ (\textsf{makeKey})
 ```
 
 Declared by `Verification.ProgramTyping.HasTyWith.makeKey`; proved by `Verification.ProgramTyping.HasTyUsing.sound`. Certificate: `Verification.ProgramCertificates.Rule.makeKey` (fields: none).
@@ -622,7 +622,7 @@ Declared by `Verification.ProgramTyping.HasTyWith.makeKey`; proved by `Verificat
 ### `sub`
 
 ```math
-\frac{\Gamma \vdash t \mathrel{:} A \qquad A \mathrel{<:} B}{\Gamma \vdash t \mathrel{:} B}\ (\textsf{sub})
+\frac{\Gamma \vdash_G t \mathrel{:} A \qquad A \mathrel{<:_G} B}{\Gamma \vdash_G t \mathrel{:} B}\ (\textsf{sub})
 ```
 
 Declared by `Verification.ProgramTyping.HasTyWith.sub`; proved by `Verification.ProgramTyping.HasTyUsing.sound`. Certificate: `Verification.ProgramCertificates.Rule.sub` (fields: `proof: PositiveCertificates.SubtypeChoices ι`).

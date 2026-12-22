@@ -1103,25 +1103,62 @@ function escapeKatexText(word: string): string {
   return word.replace(/([_{}%#&$])/g, "\\$1");
 }
 
+/** Parse a subscript at `pos` (`_{balanced}` or `_X` for a single alphanumeric
+ * subscript char not continuing an identifier), returning its LaTeX suffix and
+ * end offset. */
+function readSubscript(readable: string, pos: number): { tex: string; next: number } | null {
+  if (readable[pos] !== "_") return null;
+  const nextCh = readable[pos + 1] ?? "";
+  if (nextCh === "{") {
+    let depth = 0;
+    let k = pos + 1;
+    while (k < readable.length) {
+      if (readable[k] === "{") depth++;
+      else if (readable[k] === "}") {
+        depth--;
+        if (depth === 0) break;
+      }
+      k++;
+    }
+    if (depth === 0 && k < readable.length) {
+      const inner = readable.slice(pos + 2, k);
+      return { tex: `_{${leanPropToKatex(inner)}}`, next: k + 1 };
+    }
+    return null;
+  }
+  if (/^[A-Za-z0-9]$/.test(nextCh) && !/[A-Za-z0-9_']/.test(readable[pos + 2] ?? "")) {
+    return { tex: `_${nextCh}`, next: pos + 2 };
+  }
+  return null;
+}
+
 /** Convert a structurally formatted calculus proposition into strict KaTeX- and
  * pdflatex-valid math mode LaTeX. */
 export function leanPropToKatex(readable: string): string {
   const tokens: { text: string; kind: "atom" | "op" | "space" }[] = [];
   let i = 0;
   while (i < readable.length) {
-    if (readable.startsWith("≡_G", i)) {
-      tokens.push({ text: "\\equiv_G", kind: "op" });
-      i += 3;
-      continue;
-    }
-    if (readable.startsWith("⊢_R", i)) {
-      tokens.push({ text: "\\vdash_R", kind: "op" });
-      i += 3;
+    if (readable[i] === "≡" || readable[i] === "⊢") {
+      const baseTex = readable[i] === "≡" ? "\\equiv" : "\\vdash";
+      const sub = readSubscript(readable, i + 1);
+      if (sub !== null) {
+        tokens.push({ text: `${baseTex}${sub.tex}`, kind: "op" });
+        i = sub.next;
+      } else {
+        tokens.push({ text: baseTex, kind: "op" });
+        i++;
+      }
       continue;
     }
     if (readable.startsWith("<:", i)) {
-      tokens.push({ text: "\\mathrel{<:}", kind: "op" });
-      i += 2;
+      const sub = readSubscript(readable, i + 2);
+      if (sub !== null) {
+        tokens.push({ text: `\\mathrel{<:${sub.tex}}`, kind: "op" });
+        i = sub.next;
+      } else {
+        tokens.push({ text: "\\mathrel{<:}", kind: "op" });
+        i += 2;
+      }
       continue;
     }
     if (readable.startsWith("++", i)) {
@@ -1178,29 +1215,19 @@ export function leanPropToKatex(readable: string): string {
       const word = readable.slice(i, j);
       i = j;
       // Compound subscript `Ident_{...}` (e.g. `CodeOffers_{reassign(G, ...)}`)
-      if (word.endsWith("_") && readable[i] === "{") {
-        let depth = 0;
-        let k = i;
-        while (k < readable.length) {
-          if (readable[k] === "{") depth++;
-          else if (readable[k] === "}") {
-            depth--;
-            if (depth === 0) break;
-          }
-          k++;
-        }
-        if (depth === 0 && k < readable.length) {
-          const inner = readable.slice(i + 1, k);
-          i = k + 1;
+      if (word.length > 1 && word.endsWith("_")) {
+        const sub = readSubscript(readable, i - 1);
+        if (sub !== null) {
+          i = sub.next;
           const base = word.slice(0, -1);
-          tokens.push({ text: `\\mathrm{${escapeKatexText(base)}}_{${leanPropToKatex(inner)}}`, kind: "atom" });
+          tokens.push({ text: `\\mathrm{${escapeKatexText(base)}}${sub.tex}`, kind: "atom" });
           continue;
         }
       }
-      if (word.endsWith("_G")) {
-        tokens.push({ text: `\\mathrm{${escapeKatexText(word.slice(0, -2))}}_G`, kind: "atom" });
-      } else if (word.endsWith("_R")) {
-        tokens.push({ text: `\\mathrm{${escapeKatexText(word.slice(0, -2))}}_R`, kind: "atom" });
+      // Single-letter index subscript on an identifier (`Answers_G`, `Pred_H`, `Call_R`)
+      const singleSub = /^([A-Za-z][A-Za-z0-9_']*)_([A-Z])$/.exec(word);
+      if (singleSub !== null && singleSub[1] !== undefined && singleSub[2] !== undefined) {
+        tokens.push({ text: `\\mathrm{${escapeKatexText(singleSub[1])}}_${singleSub[2]}`, kind: "atom" });
       } else if (word.length === 1 || /^[A-Za-z][0-9']+$/.test(word)) {
         tokens.push({ text: word, kind: "atom" });
       } else {
@@ -1574,7 +1601,7 @@ This document is generated programmatically from ${escapeLatexCode("verifier --e
 
 \\section{Expression typing rules}\\label{sec:typing}
 
-All ${cat.typing.length} constructors of ${escapeLatexCode("Verification.ProgramTyping.HasTyWith")}, in declaration order. Write $\\Gamma \\vdash t : A$ for ${escapeLatexCode("HasTyWith G images subtyping Γ t A")} and $T \\equiv_G c$ for ${escapeLatexCode("Represents G T c")}.
+All ${cat.typing.length} constructors of ${escapeLatexCode("Verification.ProgramTyping.HasTyWith")}, in declaration order. Write $\\Gamma \\vdash_G t : A$ for ${escapeLatexCode("HasTyWith G images subtyping Γ t A")}, $T \\equiv_G c$ for ${escapeLatexCode("Represents G T c")}, and $A \\mathrel{<:_G} B$ for subtyping in $G$.
 
 ${latexInductiveSection(cat, cat.typing)}
 

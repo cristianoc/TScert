@@ -113,6 +113,7 @@ structure InspectSubtypeCheck where
   ok : Bool
   witness : Option String := none
   origin : Option String := none
+  rule : Option String := none
   speculative : Bool := false
   deriving Repr, BEq, Inhabited
 
@@ -197,6 +198,10 @@ initialize inspectActiveNames : IO.Ref (List Nat) ← IO.mkRef []
 for subtype queries observed during `inspect-unit`. -/
 initialize inspectSubtypeOrigin : IO.Ref (Option String) ← IO.mkRef none
 
+/-- Current exact catalog rule name (e.g. `"elemStr"`, `"app"`, `"boundedRead"`)
+for subtype queries observed during `inspect-unit`. -/
+initialize inspectSubtypeRule : IO.Ref (Option String) ← IO.mkRef none
+
 /-- Whether the active search branch is a speculative `pool` operand retry
 (`inspect-unit` only). -/
 initialize inspectSpeculative : IO.Ref Bool ← IO.mkRef false
@@ -214,6 +219,7 @@ def resetInspectWalks : BaseIO Unit := do
   inspectActiveNode.set none
   inspectActiveNames.set []
   inspectSubtypeOrigin.set none
+  inspectSubtypeRule.set none
   inspectSpeculative.set false
   inspectNodeSubtypes.set {}
   inspectRollbackStack.set #[]
@@ -225,6 +231,7 @@ def takeInspectWalks : BaseIO (Array InspectWalk) := do
   inspectActiveNode.set none
   inspectActiveNames.set []
   inspectSubtypeOrigin.set none
+  inspectSubtypeRule.set none
   inspectSpeculative.set false
   inspectNodeSubtypes.set {}
   inspectRollbackStack.set #[]
@@ -264,17 +271,20 @@ private unsafe def withInspectNodeImpl {α : Type} (l : Nat) (f : Unit → α) :
     let prevNode ← inspectActiveNode.get
     let prevNames ← inspectActiveNames.get
     let prevOrigin ← inspectSubtypeOrigin.get
+    let prevRule ← inspectSubtypeRule.get
     let prevSpec ← inspectSpeculative.get
     let prevStack ← inspectRollbackStack.get
     inspectActiveNode.set (some l)
     inspectActiveNames.set []
     inspectSubtypeOrigin.set none
+    inspectSubtypeRule.set none
     inspectSpeculative.set false
     inspectRollbackStack.set #[]
     let r := f ()
     inspectActiveNode.set prevNode
     inspectActiveNames.set prevNames
     inspectSubtypeOrigin.set prevOrigin
+    inspectSubtypeRule.set prevRule
     inspectSpeculative.set prevSpec
     inspectRollbackStack.set prevStack
     pure r
@@ -302,6 +312,7 @@ private unsafe def setInspectOriginImpl {α : Type} (origin : Option String) (x 
   unsafeBaseIO do
     if (← inspectActiveNode.get).isSome then
       inspectSubtypeOrigin.set origin
+      inspectSubtypeRule.set none
     pure x
 
 /-- Logical identity for `x`; sets or clears `inspectSubtypeOrigin` without
@@ -326,9 +337,12 @@ private unsafe def withInspectOriginImpl {α : Type} (origin : String) (f : Unit
     | none => pure (f ())
     | some _ =>
       let prev ← inspectSubtypeOrigin.get
+      let prevRule ← inspectSubtypeRule.get
       inspectSubtypeOrigin.set (some origin)
+      inspectSubtypeRule.set none
       let r := f ()
       inspectSubtypeOrigin.set prev
+      inspectSubtypeRule.set prevRule
       pure r
 
 /-- Logical identity for `f ()`; attaches a static provenance label to subtype
@@ -337,15 +351,38 @@ queries observed inside `f ()` during `inspect-unit`. -/
 def withInspectOrigin {α : Type} (_origin : String) (f : Unit → α) : α :=
   f ()
 
+private unsafe def withInspectRuleOriginImpl {α : Type} (origin rule : String) (f : Unit → α) : α :=
+  unsafeBaseIO do
+    match ← inspectActiveNode.get with
+    | none => pure (f ())
+    | some _ =>
+      let prev ← inspectSubtypeOrigin.get
+      let prevRule ← inspectSubtypeRule.get
+      inspectSubtypeOrigin.set (some origin)
+      inspectSubtypeRule.set (some rule)
+      let r := f ()
+      inspectSubtypeOrigin.set prev
+      inspectSubtypeRule.set prevRule
+      pure r
+
+/-- Logical identity for `f ()`; attaches a static provenance label and exact
+catalog rule name to subtype queries observed inside `f ()` during `inspect-unit`. -/
+@[implemented_by withInspectRuleOriginImpl]
+def withInspectRuleOrigin {α : Type} (_origin _rule : String) (f : Unit → α) : α :=
+  f ()
+
 private unsafe def withInspectOriginLazyImpl {α : Type} (origin : Unit → String) (f : Unit → α) : α :=
   unsafeBaseIO do
     match ← inspectActiveNode.get with
     | none => pure (f ())
     | some _ =>
       let prev ← inspectSubtypeOrigin.get
+      let prevRule ← inspectSubtypeRule.get
       inspectSubtypeOrigin.set (some (origin ()))
+      inspectSubtypeRule.set none
       let r := f ()
       inspectSubtypeOrigin.set prev
+      inspectSubtypeRule.set prevRule
       pure r
 
 /-- Logical identity for `f ()`; attaches a lazily formatted provenance label
@@ -354,15 +391,39 @@ during `inspect-unit`, with zero string allocation otherwise. -/
 def withInspectOriginLazy {α : Type} (_origin : Unit → String) (f : Unit → α) : α :=
   f ()
 
+private unsafe def withInspectRuleOriginLazyImpl {α : Type} (origin : Unit → String) (rule : String)
+    (f : Unit → α) : α :=
+  unsafeBaseIO do
+    match ← inspectActiveNode.get with
+    | none => pure (f ())
+    | some _ =>
+      let prev ← inspectSubtypeOrigin.get
+      let prevRule ← inspectSubtypeRule.get
+      inspectSubtypeOrigin.set (some (origin ()))
+      inspectSubtypeRule.set (some rule)
+      let r := f ()
+      inspectSubtypeOrigin.set prev
+      inspectSubtypeRule.set prevRule
+      pure r
+
+/-- Logical identity for `f ()`; attaches a lazily formatted provenance label
+and exact catalog rule name during `inspect-unit`, with zero allocation otherwise. -/
+@[implemented_by withInspectRuleOriginLazyImpl]
+def withInspectRuleOriginLazy {α : Type} (_origin : Unit → String) (_rule : String) (f : Unit → α) : α :=
+  f ()
+
 private unsafe def withInspectArgOriginImpl {α : Type} (idx : Nat) (f : Unit → α) : α :=
   unsafeBaseIO do
     match ← inspectActiveNode.get with
     | none => pure (f ())
     | some _ =>
       let prev ← inspectSubtypeOrigin.get
+      let prevRule ← inspectSubtypeRule.get
       inspectSubtypeOrigin.set (some s!"arg #{idx}")
+      inspectSubtypeRule.set none
       let r := f ()
       inspectSubtypeOrigin.set prev
+      inspectSubtypeRule.set prevRule
       pure r
 
 /-- Logical identity for `f ()`; attaches `"arg #{idx}"` provenance during

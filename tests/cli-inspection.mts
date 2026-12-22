@@ -8,6 +8,8 @@ import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { leanPropToKatex } from "../dev/generated-sections.mts";
+import { formatRulesUsedSection } from "../pipeline/inspect-cli.mts";
 
 const root = resolve(import.meta.dirname, "..");
 const cli = join(root, "pipeline/verify-source.mts");
@@ -82,16 +84,17 @@ function main(): void {
     assert.match(explain.stdout, /pairAt@/);
     assert.match(explain.stdout, /heartbeats/);
 
-    // 6. Focused --fn pairAt -dall shows lowering, calculus (SSA assembly), facts, effects, work, contracts
+    // 6. Focused --fn pairAt -dall shows lowering, calculus (SSA assembly), facts, subtypes, effects, work, contracts, rules used
     const allDump = runCliProc([statedFile, "--fn", "pairAt", "-dall"], 0, env);
     assert.match(allDump.stdout, /── lowering \(source execution CFG & operand plans\) ──/);
-    assert.match(allDump.stdout, /── calculus & facts ──/);
+    assert.match(allDump.stdout, /── calculus, facts & subtypes ──/);
     assert.match(allDump.stdout, /%h\b/);
     assert.match(allDump.stdout, /%c\b/);
     assert.match(allDump.stdout, /line \d+:/);
     // Readable numbers (2, 1), never raw IEEE-754 uint64 bits
     assert.doesNotMatch(allDump.stdout, /num\(46\d{17}\)/);
     assert.match(allDump.stdout, /facts:\s+\d+ active/);
+    assert.match(allDump.stdout, /subtypes:\s+\d+ ✓/);
     assert.match(allDump.stdout, /── effects, frames & callee assumptions ──/);
     assert.match(allDump.stdout, /callee assumptions:/);
     assert.match(allDump.stdout, /moveTo/);
@@ -99,6 +102,7 @@ function main(): void {
     assert.match(allDump.stdout, /steps \(runs\)/);
     assert.match(allDump.stdout, /subtype \(core, fast%\)/);
     assert.match(allDump.stdout, /── external contracts relied on ──/);
+    assert.match(allDump.stdout, /── rules used ──/);
 
     // 7. Discriminated union narrowing (-dcalculus -dfacts): SSA tag test and merge phi params
     const unionFile = join(root, "pipeline/examples/field-equality-union.ts");
@@ -177,7 +181,8 @@ function main(): void {
     assert.match(helloOut.stdout, /slen\(%2\) \+ -slen\(%1\) \+ -slen\(%name\) ≤ 0/);
     assert.doesNotMatch(helloOut.stdout, /\bv\d+:/);
     assert.doesNotMatch(helloOut.stdout, /\[push result as #0/);
-    assert.doesNotMatch(allDump.stdout, /Verification\./);
+    const allBeforeRules = allDump.stdout.split("── rules used ──")[0] ?? "";
+    assert.doesNotMatch(allBeforeRules, /Verification\./);
 
     // 10b. --raw-slots preserves the De Bruijn slot view with explicit push & slot args.
     const helloRaw = runCliProc([helloFile, "--project", badProj, "-dcalculus", "-dfacts", "--raw-slots"], 0, env);
@@ -241,7 +246,11 @@ function main(): void {
     assert.match(strIdxAll.stdout, /facts on entry:\s+5 active/);
     assert.match(strIdxAll.stdout, /✗ STOPPED AT n0: refused: expression at node 0: %s\[%6\]/);
     assert.match(strIdxAll.stdout, /expected: string/);
+    assert.match(strIdxAll.stdout, /subtypes:\s+3 ✓/);
     assert.match(strIdxAll.stdout, /subtype \[elemStr on %s\[%6\]\]: string \| undefined <: string ✗ \(undefined\)/);
+    assert.match(strIdxAll.stdout, /── rules used ──/);
+    assert.match(strIdxAll.stdout, /rule elemStr\s+\[typing · Verification\.ProgramTyping\.HasTyWith\.elemStr\]/);
+    assert.match(strIdxAll.stdout, /Γ ⊢_G a\[i\] : T \| U/);
 
     const strIdxRaw = runCliProc([strIdxFile, "--project", badProj, "--fn", "greet", "-dcalculus", "-dfacts", "--raw-slots"], 1, env);
     assert.match(strIdxRaw.stdout, /facts on entry:\s+5 active/);
@@ -473,12 +482,15 @@ function main(): void {
     );
     assert.match(badArgOut.stdout, /subtype \[receiver \(undefined\)\]: undefined <: value ✓/);
     assert.match(badArgOut.stdout, /subtype \[arg #0 \(%x\)\]: undefined \| string <: string ✗ \(undefined\)/);
+    assert.match(badArgOut.stdout, /── rules used ──/);
+    assert.match(badArgOut.stdout, /rule undef\s+\[typing · Verification\.ProgramTyping\.HasTyWith\.undef\]/);
+    assert.match(badArgOut.stdout, /rule var\s+\[typing · Verification\.ProgramTyping\.HasTyWith\.var\]/);
 
     // 19. `--rule` and `--rules` export and inspect rules directly from the verifier catalog.
     const ruleElemStr = runCliProc(["--rule", "elemStr"], 0, env);
     assert.match(ruleElemStr.stdout, /rule elemStr\s+\[typing · Verification\.ProgramTyping\.HasTyWith\.elemStr\]/);
     assert.match(ruleElemStr.stdout, /Answers_G\(S, isStr, true\)/);
-    assert.match(ruleElemStr.stdout, /Γ ⊢ a\[i\] : T \| U/);
+    assert.match(ruleElemStr.stdout, /Γ ⊢_G a\[i\] : T \| U/);
     assert.match(ruleElemStr.stdout, /evidence: Verification\.ProgramCertificates\.Rule\.elemStr/);
     assert.match(ruleElemStr.stdout, /proved by: Verification\.ProgramTyping\.HasTyUsing\.sound/);
 
@@ -487,7 +499,7 @@ function main(): void {
     assert.match(ruleIfTag.stdout, /evidence: Verification\.ProgramCertificates\.Rule\.ifFalse/);
 
     const ruleMakeKey = runCliProc(["--rule", "makeKey"], 0, env);
-    assert.match(ruleMakeKey.stdout, /Γ ⊢ makeKey\(k, a\) : R/);
+    assert.match(ruleMakeKey.stdout, /Γ ⊢_G makeKey\(k, a\) : R/);
 
     const ruleAdd = runCliProc(["--rule", "Add"], 0, env);
     assert.match(ruleAdd.stdout, /-M ≤ left \+ right ≤ M/);
@@ -536,6 +548,19 @@ function main(): void {
     const otherExplain = runCliProc(["pipeline/examples/object-has-own-other-refused.ts", "--explain"], 1, env);
     assert.match(otherExplain.stdout, /✗ unsupported/);
     assert.match(otherExplain.stdout, /reason: unknown/);
+
+    // 20. `formatRulesUsedSection` degrades gracefully if catalog export fails,
+    //     and `leanPropToKatex` formats arbitrary graph subscripts uniformly.
+    const unavailable = formatRulesUsedSection(["elemStr"], "/nonexistent-tscert-verifier", false);
+    assert.match(unavailable, /── rules used ──/);
+    assert.match(unavailable, /\(unavailable:/);
+
+    assert.equal(leanPropToKatex("Γ ⊢_{G'} t : A"), "\\Gamma \\vdash_{G'} t \\mathrel{:} A");
+    assert.equal(leanPropToKatex("Γ ⊢_H t : A"), "\\Gamma \\vdash_H t \\mathrel{:} A");
+    assert.equal(leanPropToKatex("A <:_{G'} B"), "A \\mathrel{<:_{G'}} B");
+    assert.equal(leanPropToKatex("A <:_H B"), "A \\mathrel{<:_H} B");
+    assert.equal(leanPropToKatex("A ≡_{G'} C"), "A \\equiv_{G'} C");
+    assert.equal(leanPropToKatex("Answers_H(x)"), "\\mathrm{Answers}_H(x)");
 
     process.stdout.write(
       "cli-inspection: --lang, --rule, --rules, --help, --explain, --fn, -dlowering/-dcalculus/-dfacts/-dsubtypes/-deffects/-dwork/-dcontracts/-dall, --raw-slots, --json, refused-unit STOPPED trace, edge fact projection, and refusal classifications all passed\n",

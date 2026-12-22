@@ -1759,6 +1759,7 @@ private def encodeInspectSubtypeCheck (s : SinglePass.InspectSubtypeCheck) : Jso
     ("ok", toJson s.ok),
     ("witness", toJson s.witness),
     ("origin", toJson s.origin),
+    ("rule", toJson s.rule),
     ("speculative", toJson s.speculative)
   ]
 
