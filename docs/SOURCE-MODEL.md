@@ -427,11 +427,11 @@ these are not accepted executions of the admitted language. Custom species can
 be modeled later with explicit construction contracts. See
 [`ArraySpeciesCreate`](REFERENCES.md#ecma-262).
 
-**Standard array conversion is an enforced restriction.** Arrays may not own
-`toString`, `join` or `Symbol.toPrimitive`, and their standard prototype chain
+**Standard array conversion and spreadability are enforced restrictions.** Arrays may not own
+`toString`, `join`, `Symbol.toPrimitive` or `Symbol.isConcatSpreadable`, and their standard prototype chain
 must retain those members' behavior. The same rule applies to external code.
 The existing own-key invariant enforces it; `ArrayProto` also states that
-`Symbol.toPrimitive` is absent or undefined. A recursive native contract admits
+`Symbol.toPrimitive` and `Symbol.isConcatSpreadable` are absent or undefined. A recursive native contract admits
 primitives and arrays of convertible values. Default sorting and joining can
 therefore convert numeric tuples and nested arrays without calling client hooks.
 The actual route is `ToPrimitive` → standard `toString` → standard `join` →

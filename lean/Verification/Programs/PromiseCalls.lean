@@ -95,12 +95,12 @@ theorem yieldFacts_holds {G : NormalGraph ι} {ys : List (Yield ι)} {ρ n W u} 
       · exact hfl h
   · cases he
 
-/-- A context with the slots of `facts`, past `shift` slots, refined: each
-at the fact's type filtered by its own (`BranchRefinement.factFilter`). -/
+/-- A context with the slots of `facts`, past `shift` slots, refined by
+`BranchRefinement.factRefine`. -/
 @[nospecialize] def refineBy [DecidableEq ι] (G : NormalGraph ι) (Γ : List (Ty ι)) (facts : List (Nat × Ty ι)) (shift : Nat) :
     List (Ty ι) :=
   facts.foldl (fun Δ f => match Δ[f.1 + shift]? with
-    | some A => Δ.set (f.1 + shift) (BranchRefinement.factFilter G A f.2)
+    | some A => Δ.set (f.1 + shift) (BranchRefinement.factRefine G A f.2)
     | none => Δ) Γ
 
 theorem envOk_set {G : NormalGraph ι} {Γ : List (Ty ι)} {ρ n W i T}
@@ -124,11 +124,11 @@ theorem envOk_refineBy [DecidableEq ι] {G : NormalGraph ι} {ρ n W shift} {h :
   | Γ, f :: fs, he, hf => by
     simp only [PromiseCalls.refineBy, List.foldl_cons]
     have step : EnvOk G (match Γ[f.1 + shift]? with
-        | some A => Γ.set (f.1 + shift) (BranchRefinement.factFilter G A f.2)
+        | some A => Γ.set (f.1 + shift) (BranchRefinement.factRefine G A f.2)
         | none => Γ) ρ (n+1) W := by
       split
       · rename_i A hA
-        exact envOk_set he (BranchRefinement.factFilter_sound (he.2 _ A hA) (hf f (by simp)) hh)
+        exact envOk_set he (BranchRefinement.factRefine_sound (he.2 _ A hA) (hf f (by simp)) hh)
       · exact he
     exact envOk_refineBy hh step (fun g hg => hf g (by simp [hg]))
 

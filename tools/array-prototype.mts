@@ -333,19 +333,24 @@ export function arrayPrototype(checker: Checker, at: Node, library: SpecLibrary,
   if (result.expression?.k !== "object") throw Error("a prototype contract must be an object");
   let hasToPrimitiveHook = false;
   for (const hookSpec of arrayPrototypeHooks) {
+    const required = hookSpec.requiredBy === undefined || entries.some(e => hookSpec.requiredBy?.includes(e.name));
     const hook = library.wellKnownSymbol(hookSpec.symbol);
-    if (hook !== null) {
-      result.excludedKeys?.push({ symbol: hook });
-      if (hookSpec.requiredBy !== undefined && !entries.some(e => hookSpec.requiredBy?.includes(e.name))) continue;
-      if (hookSpec.symbol === "toPrimitive") hasToPrimitiveHook = true;
-      result.expression.fields.push({
-        name: { symbol: hook },
-        optional: hookSpec.optional,
-        readonly: hookSpec.readonly,
-        type: hookSpec.type,
-        span: [0, 0],
-      });
+    if (hook === null) {
+      if (required && hookSpec.symbol !== "toPrimitive") {
+        throw Error(`ArrayProto requires well-known Symbol.${hookSpec.symbol}, which the standard library does not declare`);
+      }
+      continue;
     }
+    result.excludedKeys?.push({ symbol: hook });
+    if (!required) continue;
+    if (hookSpec.symbol === "toPrimitive") hasToPrimitiveHook = true;
+    result.expression.fields.push({
+      name: { symbol: hook },
+      optional: hookSpec.optional,
+      readonly: hookSpec.readonly,
+      type: hookSpec.type,
+      span: [0, 0],
+    });
   }
   if (!mentionsDeclaration(result.expression, stringConvertibleDef.declaration)) return [result];
   const conversion: TypeDefinition = hasToPrimitiveHook

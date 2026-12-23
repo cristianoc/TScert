@@ -34,6 +34,9 @@ type LibraryReference = (name: string, args: TypeTerm[]) => TypeTerm;
 /** A host collection's reading view applied to arguments, `NativeSetView<T>`
  * (`array-prototype.mts`). */
 type CollectionViewReference = (kind: "Set" | "Map", args: TypeTerm[]) => TypeTerm;
+/** A host collection's native iterator applied to its element type,
+ * `NativeCollectionIterator<T>` (`array-prototype.mts`). */
+type CollectionIteratorReference = (element: TypeTerm) => TypeTerm;
 
 export type GlobalEntry = {
   /** The trust fields of the global's call or member (`builtin-trust.mts`),
@@ -79,9 +82,9 @@ export type GlobalEntry = {
   /** Tagged template tag lowering (`String.raw`). */
   templateTag?: "raw";
   /** The signature read instead of the declared one. */
-  stated?: Stated | ((library: LibraryReference, view: CollectionViewReference) => Stated);
+  stated?: Stated | ((library: LibraryReference, view: CollectionViewReference, iterator: CollectionIteratorReference) => Stated);
   /** Several signatures read instead of the declared one. */
-  forms?: Stated[] | ((library: LibraryReference, view: CollectionViewReference) => Stated[]);
+  forms?: Stated[] | ((library: LibraryReference, view: CollectionViewReference, iterator: CollectionIteratorReference) => Stated[]);
   /** Declarations the stated signature names that no library declares. */
   definitions?: TypeDefinition[];
   /** The effect the read signature states, where reviewed. */
@@ -142,8 +145,8 @@ export const globalsSpec: readonly GlobalEntry[] = [
 /** The library spec's trust fields, checked when it is loaded (`checkTrust`). */
 const globalsTrust: void = globalsSpec.forEach(entry => {
   const placeholder = (): TypeTerm => ({ k: "atom", name: "unknown", span: [0, 0] });
-  const stated = typeof entry.stated === "function" ? entry.stated(placeholder, placeholder) : entry.stated;
-  const forms = typeof entry.forms === "function" ? entry.forms(placeholder, placeholder) : entry.forms;
+  const stated = typeof entry.stated === "function" ? entry.stated(placeholder, placeholder, placeholder) : entry.stated;
+  const forms = typeof entry.forms === "function" ? entry.forms(placeholder, placeholder, placeholder) : entry.forms;
   const signatures = [...(stated ? [stated] : []), ...(forms ?? [])];
   checkTrust(`${entry.global}${entry.member === undefined ? "" : `.${entry.member}`}`, entry.trust,
     signatures.length ? signatures.map(s => s.effect ?? entry.effect) : [entry.effect]);

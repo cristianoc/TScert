@@ -987,14 +987,17 @@ partial def narrowTarget (env : Env) (target : Expr) (tag : Tag) (q : Bool) (lit
   narrowTargetWith env target fun A => slice A tag q literalOperand
 
 /-- A binding narrowed to a promised type `R`: its members within
-`R`, else `R` (a type guard's true arm, an assertion's normal return). -/
+`R`, else `BranchRefinement.factRefine G A R` (a type guard's true arm, an
+assertion's normal return). -/
 def narrowTo (env : Env) (target : Expr) (R : Ty Tree) : Compiler Env := do
   let at_ (A : Ty Tree) : Compiler (Ty Tree) := do
     -- (a member `R` holds itself is within `R`, by reflexivity)
     let kept ← A.filterM fun a => do
       if R.contains a then return true
       withinM [a] R
-    return if kept.isEmpty then R else kept
+    if !kept.isEmpty then return kept
+    let G ← graphNow
+    return BranchRefinement.factRefine G A R
   match memberPath target with
   | some (root, []) =>
     let some A := env.vars.lookup root | return env
@@ -2865,113 +2868,132 @@ partial def fit (P : Ty Tree) (x : Expr) (A : Option (Ty Tree)) : W (Option (Ty 
     let some A := A | return none
     if (← get).force.contains "objects" && !P.isEmpty then return ← record x (.ok P)
     let some P ← StateT.lift (recordContext P names es) | return some A
+    -- Whether `B` meets `D` directly, or (on the second pass, when `D` excludes
+    -- `undefined`) after dropping `undefined` from `B` so `SinglePass` can
+    -- discharge non-undefinedness from runtime bounds facts at the allocation.
+    let fitsOrDefined (allowDefined : Bool) (B D : Ty Tree) : W Bool := do
+      if ← withinW B D then return true
+      if !allowDefined then return false
+      if !(BranchRefinement.tagSlice G D .isUndef true).isEmpty then return false
+      let defB ← StateT.lift (slice B .isUndef false)
+      if defB == B || defB.isEmpty then return false
+      withinW defB D
     -- A class instance, which holds its prototype, states its own keys
     -- exactly: the bound says a method is not its own
     -- (`expression_objects.ml`, `Alloc`).
     let exact := (← get).exactAt.contains x.span || names.contains SourceTypes.protoField
-    for l in P do
-      let w ← get
-      -- A dictionary with a writable index: the literal allocated at the
-      -- dictionary itself, each of its keys a field at the dictionary's
-      -- field there or else at the index, the contract's optional fields it
-      -- leaves out absent.
-      if let [.dict first [] vs ix os [] bs cells st] := PositiveRules.expand G [l] then
-        if !cells.isEmpty && first.all (fun (k, _) => names.contains k) then
-          let index := norm (cells.flatMap (·.2.2))
-          let mut ok := true
-          -- A literal at a dictionary allocates an ordinary object: role `field`.
-          let mut fields : List (Stored (Ty Tree)) := []
-          for (k, y) in names.zip es do
-            let D := ((Stored.views first).lookup k).getD index
-            let some B ← fit D y ((w.exprs.get? y.span).bind (·.2.toOption)) | ok := false; break
-            if !(← withinW B D) then ok := false; break
-            fields := fields ++ [(k, .field, D)]
-          if ok then
-            let R ← StateT.lift (prim (.dict fields [] vs ix (os.filter fun o => !names.contains o.key) [] bs cells st))
-            if ← withinW R [l] then return ← record x (.ok R)
-          continue
-      -- An instance's prototype key (`[[proto]]`), which the declared
-      -- instance type does not name, at its walked type.
-      -- (`expression_objects.ml`: a prototype link is built at what it holds)
-      let Ds ← StateT.lift (tryCatch (some <$> (names.zip es).mapM fun (k, y) =>
-          if k == SourceTypes.protoField then
-            match (w.exprs.get? y.span).bind (·.2.toOption) with
-            | some B => pure B
-            | none => throw "the prototype undetermined"
-          else do
-            let some D ← fieldExpected [l] k | throw "no expected field"
-            pure D) fun _ => pure none)
-      let some Ds := Ds | continue
-      let mut fields : List (PropKey × Ty Tree) := []
-      let mut own : List (PropKey × Ty Tree) := []
-      let mut ok := true
-      for ((k, y), D) in (names.zip es).zip Ds do
-        let some B ← fit D y ((w.exprs.get? y.span).bind (·.2.toOption)) | ok := false; break
-        -- A generic function literal at a field the expected record states
-        -- a scheme: allocated at that scheme (the producer's field built at
-        -- its contract's type), the
-        -- allocation's typing checking the literal's scheme within it.
-        let scheme := match y, D with
-          | .lambda _ _ (_ :: _) .., [d] => (G.schemes d).isSome
-          | _, _ => false
-        let fieldTy ← if scheme then pure D else do
-          if ← withinW B D then pure D else pure B
-        fields := fields ++ [(k, fieldTy)]
-        own := own ++ [(k, B)]
-      if !ok then continue
-      -- Each field at the expected one, else at the value's own type (a
-      -- literal kept where the expected member states it).
-      for byField in [fields, own] do
-        let R? ← StateT.lift (tryCatch (do
-            -- The literal's record as written, else stating its own keys
-            -- exactly (`HasTyUsing.alloc`'s bound), which meets optional
-            -- fields.
-            -- Each key a field the allocation writes once (a field is within
-            -- a view of its read type), but a stable key the expected record
-            -- states as a view: a view of its value; its stable keys kept.
-            let (fs, vs, st) := match PositiveRules.expand G [l] with
-              | [.refs _ [] evs _ _ _ est] =>
-                let isView (k : PropKey) : Bool := (evs.lookup k).isSome && est.contains k
-                (withRole .field (byField.filter (fun (k, _) => !isView k)), byField.filter (fun (k, _) => isView k),
-                  est.filter names.contains)
-              | _ => (withRole .field byField, [], [])
-            let R ← prim (.refs fs [] vs [] [] [] st)
-            if !exact && (← withinM R [l]) then return some (R, false)
-            let R ← prim (.refs fs [] vs [] [] [⟨true, names⟩] st)
-            return if ← withinM R [l] then some (R, true) else none) fun _ => pure none)
-        if let some (R, _) := R? then return ← record x (.ok R)
+    for allowDefined in [false, true] do
+      for l in P do
+        let w ← get
+        -- A dictionary with a writable index: the literal allocated at the
+        -- dictionary itself, each of its keys a field at the dictionary's
+        -- field there or else at the index, the contract's optional fields it
+        -- leaves out absent.
+        if let [.dict first [] vs ix os [] bs cells st] := PositiveRules.expand G [l] then
+          if !cells.isEmpty && first.all (fun (k, _) => names.contains k) then
+            let index := norm (cells.flatMap (·.2.2))
+            let mut ok := true
+            -- A literal at a dictionary allocates an ordinary object: role `field`.
+            let mut fields : List (Stored (Ty Tree)) := []
+            for (k, y) in names.zip es do
+              let D := ((Stored.views first).lookup k).getD index
+              let some B ← fit D y ((w.exprs.get? y.span).bind (·.2.toOption)) | ok := false; break
+              if !(← fitsOrDefined allowDefined B D) then ok := false; break
+              fields := fields ++ [(k, .field, D)]
+            if ok then
+              let R ← StateT.lift (prim (.dict fields [] vs ix (os.filter fun o => !names.contains o.key) [] bs cells st))
+              if ← withinW R [l] then return ← record x (.ok R)
+            continue
+        -- An instance's prototype key (`[[proto]]`), which the declared
+        -- instance type does not name, at its walked type.
+        -- (`expression_objects.ml`: a prototype link is built at what it holds)
+        let Ds ← StateT.lift (tryCatch (some <$> (names.zip es).mapM fun (k, y) =>
+            if k == SourceTypes.protoField then
+              match (w.exprs.get? y.span).bind (·.2.toOption) with
+              | some B => pure B
+              | none => throw "the prototype undetermined"
+            else do
+              let some D ← fieldExpected [l] k | throw "no expected field"
+              pure D) fun _ => pure none)
+        let some Ds := Ds | continue
+        let mut fields : List (PropKey × Ty Tree) := []
+        let mut own : List (PropKey × Ty Tree) := []
+        let mut ok := true
+        for ((k, y), D) in (names.zip es).zip Ds do
+          let some B ← fit D y ((w.exprs.get? y.span).bind (·.2.toOption)) | ok := false; break
+          -- A generic function literal at a field the expected record states
+          -- a scheme: allocated at that scheme (the producer's field built at
+          -- its contract's type), the
+          -- allocation's typing checking the literal's scheme within it.
+          let scheme := match y, D with
+            | .lambda _ _ (_ :: _) .., [d] => (G.schemes d).isSome
+            | _, _ => false
+          let fieldTy ← if scheme then pure D else do
+            if ← fitsOrDefined allowDefined B D then pure D else pure B
+          fields := fields ++ [(k, fieldTy)]
+          own := own ++ [(k, B)]
+        if !ok then continue
+        -- Each field at the expected one, else at the value's own type (a
+        -- literal kept where the expected member states it).
+        for byField in [fields, own] do
+          let R? ← StateT.lift (tryCatch (do
+              -- The literal's record as written, else stating its own keys
+              -- exactly (`HasTyUsing.alloc`'s bound), which meets optional
+              -- fields.
+              -- Each key a field the allocation writes once (a field is within
+              -- a view of its read type), but a stable key the expected record
+              -- states as a view: a view of its value; its stable keys kept.
+              let (fs, vs, st) := match PositiveRules.expand G [l] with
+                | [.refs _ [] evs _ _ _ est] =>
+                  let isView (k : PropKey) : Bool := (evs.lookup k).isSome && est.contains k
+                  (withRole .field (byField.filter (fun (k, _) => !isView k)), byField.filter (fun (k, _) => isView k),
+                    est.filter names.contains)
+                | _ => (withRole .field byField, [], [])
+              let R ← prim (.refs fs [] vs [] [] [] st)
+              if !exact && (← withinM R [l]) then return some (R, false)
+              let R ← prim (.refs fs [] vs [] [] [⟨true, names⟩] st)
+              return if ← withinM R [l] then some (R, true) else none) fun _ => pure none)
+          if let some (R, _) := R? then return ← record x (.ok R)
     return some A
   | .arrayLit _ es [] =>
     -- The one array member of `P` whose positions admit the elements, each
     -- element made at its position: the spine's contract (positions, rest,
     -- `readonly`, presence) is that member's.
     let some A := A | return none
-    for l in arrayArms G P do
-      let some S := spineOf G [l] | continue
-      let [.list t []] := PositiveRules.expand G S | continue
-      let n := es.length
-      if !(t.required.length ≤ n && (n ≤ t.required.length + t.optional.length || t.rest.isSome)) then continue
-      let w ← get
-      let mut ok := true
-      for (y, i) in es.zipIdx do
-        let some D := t.position i | ok := false; break
-        let some B ← fit D y ((w.exprs.get? y.span).bind (·.2.toOption)) | ok := false; break
-        if !within (← StateT.lift table) B D then ok := false; break
-      if ok then return ← record x (.ok [l])
-    -- At an iterable other than an array: the readonly array of what it
-    -- yields, holes read as `undefined` where that admits it.
-    if let some E ← StateT.lift (iteratedElement P) then
-      let w ← get
-      let mut ok := true
-      for y in es do
-        let some B ← fit E y ((w.exprs.get? y.span).bind (·.2.toOption)) | ok := false; break
-        if !within (← StateT.lift table) B E then ok := false; break
-      if ok then
-        let R ← StateT.lift (lower do
-          let s ← SourceTypes.use (.list ⟨[], [], some E, true, .readable⟩ [])
-          let T ← get
-          return [← SourceTypes.use (SourceTypes.arrayOf T s true)])
-        if within (← StateT.lift table) R P then return ← record x (.ok R)
+    let fitsOrDefined (allowDefined : Bool) (B D : Ty Tree) : W Bool := do
+      if within (← StateT.lift table) B D then return true
+      if !allowDefined then return false
+      if !(BranchRefinement.tagSlice G D .isUndef true).isEmpty then return false
+      let defB ← StateT.lift (slice B .isUndef false)
+      if defB == B || defB.isEmpty then return false
+      return within (← StateT.lift table) defB D
+    for allowDefined in [false, true] do
+      for l in arrayArms G P do
+        let some S := spineOf G [l] | continue
+        let [.list t []] := PositiveRules.expand G S | continue
+        let n := es.length
+        if !(t.required.length ≤ n && (n ≤ t.required.length + t.optional.length || t.rest.isSome)) then continue
+        let w ← get
+        let mut ok := true
+        for (y, i) in es.zipIdx do
+          let some D := t.position i | ok := false; break
+          let some B ← fit D y ((w.exprs.get? y.span).bind (·.2.toOption)) | ok := false; break
+          if !(← fitsOrDefined allowDefined B D) then ok := false; break
+        if ok then return ← record x (.ok [l])
+      -- At an iterable other than an array: the readonly array of what it
+      -- yields, holes read as `undefined` where that admits it.
+      if let some E ← StateT.lift (iteratedElement P) then
+        let w ← get
+        let mut ok := true
+        for y in es do
+          let some B ← fit E y ((w.exprs.get? y.span).bind (·.2.toOption)) | ok := false; break
+          if !(← fitsOrDefined allowDefined B E) then ok := false; break
+        if ok then
+          let R ← StateT.lift (lower do
+            let s ← SourceTypes.use (.list ⟨[], [], some E, true, .readable⟩ [])
+            let T ← get
+            return [← SourceTypes.use (SourceTypes.arrayOf T s true)])
+          if within (← StateT.lift table) R P then return ← record x (.ok R)
     return some A
   | .arrayLit _ es spreads =>
     -- An array literal containing spreads is a fresh spine. At an array
@@ -3712,10 +3734,16 @@ partial def refine (env : Env) (c : Expr) (q : Bool) : W Env := do
     if testLeft && ((← get).endsIn.get? r.span).getD (mayCall r) then
       if let some (root, path@(_ :: _)) := memberPath l then
         if !(← StateT.lift (stablePath env root path)) then return env
+    let subj := if testLeft then l else r
     let other := if testLeft then r else l
+    let w ← get
+    let G ← StateT.lift graphNow
+    if let .boolEq b := tag then
+      if ((w.exprs.get? subj.span).bind (·.2.toOption)).any (BranchRefinement.onlyBoolean G) then
+        return ← refine env subj ((b == equal) == q)
     let isLitOther := match other with | .lit .. => true | _ => false
-    let locals := (← get).locals
-    StateT.lift (narrowTarget env (if testLeft then l else r) tag (equal == q) isLitOther (if isLitOther then some locals else none))
+    let locals := w.locals
+    StateT.lift (narrowTarget env subj tag (equal == q) isLitOther (if isLitOther then some locals else none))
   -- Strict equality with an operand of one value: the test of that value on
   -- the other operand (`comparisonsExpr`'s choice, `PromiseCalls.singletonTag`).
   | .equality _ equal l r =>
@@ -3728,8 +3756,15 @@ partial def refine (env : Env) (c : Expr) (q : Bool) : W Env := do
       if (w.endsIn.get? r.span).getD (mayCall r) then
         if let some (root, path@(_ :: _)) := memberPath l then
           if !(← StateT.lift (stablePath env root path)) then return env
+      if let .boolEq b := tag then
+        if (typeOf l).any (BranchRefinement.onlyBoolean G) then
+          return ← refine env l ((b == equal) == q)
       StateT.lift (narrowTarget env l tag (equal == q) (isLit r) (if isLit r then some w.locals else none))
-    | _, some tag => StateT.lift (narrowTarget env r tag (equal == q) (isLit l) (if isLit l then some w.locals else none))
+    | _, some tag => do
+      if let .boolEq b := tag then
+        if (typeOf r).any (BranchRefinement.onlyBoolean G) then
+          return ← refine env r ((b == equal) == q)
+      StateT.lift (narrowTarget env r tag (equal == q) (isLit l) (if isLit l then some w.locals else none))
     | _, _ =>
       -- Equal to an operand of any other type: each operand the union of
       -- its slices at the tags of the other's type, as the comparison's

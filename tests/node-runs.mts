@@ -3385,6 +3385,8 @@ for (const [file, call] of [
       record(null, 2, []), shared(2), total(3), 1 in counted(2)]);
   })()`), '[["RangeError","RangeError"],[1,1],[],[null,null,[7]],true,[null,[8]],[],[{"count":2},{"count":2}],3,true]',
     "array-fill: an invalid length throws before the value is computed, the value is computed once, every index holds it");
+  assert.throws(() => runExample(negative("invalid-sparse-new-array"), "allocEmpty(2)[0].toFixed()"), /TypeError/,
+    "an in-bounds hole yields undefined, not a number");
   assert.throws(() => runExample(negative("invalid-array-fill-read-before"), "firstFixed(2)"), /TypeError/,
     "the hole read before the fill is undefined");
   assert.throws(() => runExample(negative("invalid-array-fill-partial"), "digits(2)"), /TypeError/,
@@ -3730,4 +3732,74 @@ for (const [file, call] of [
   assert.equal(runExample(negative("invalid-object-spread-optional-overlap"),
     "optionalOverlap({ a: undefined, b: 1 }).a"),
     undefined, "invalid-object-spread-optional-overlap: inexact optional spread overwrites string with undefined");
+  assert.deepEqual(runPlain(ofKind("array-from-set", ["positive"]),
+    'uniqueItems(["b", "a", "b"])'),
+    ["b", "a"], "array-from-set: collects distinct strings from Set");
+  assert.deepEqual(runPlain(ofKind("array-from-map-values", ["positive"]),
+    'collectValues(["a", "b", "a"])'),
+    [{ key: "a", count: 2 }, { key: "b", count: 1 }], "array-from-map-values: collects entries from Map.values()");
+  assert.equal(runExample(negative("invalid-array-from-map-values-oob"),
+    'collectValuesOob(["a"])[1].key'),
+    undefined, "invalid-array-from-map-values-oob: off-by-one i <= xs.length puts undefined in Entry.key");
+  assert.deepEqual(runPlain(ofKind("array-from-map-values-mapfn", ["positive"]),
+    '[snapshotValues(["x", "x"]), snapshotValuesExplicit(["y"]), mapSet(new Set(["ab", "c"])), mapArray(["a", "bc"]), guardedFirstUse(["hi"], 0), guardedFirstUse(["hi"], 5)]'),
+    [[{ key: "x", count: 2 }], [{ key: "y", count: 1 }], [2, 1], [1, 3], "hi", ""],
+    "array-from-map-values-mapfn: 2-arg Array.from on native iterator, Set, array, and guarded first-use");
+  assert.deepEqual(runPlain(negative("invalid-array-from-non-native-iterator"),
+    `(() => {
+      let ran = 0;
+      const fakeMap = {
+        values() {
+          let done = false;
+          return {
+            [Symbol.iterator]() { return this; },
+            next() {
+              if (done) return { done: true, value: undefined };
+              done = true;
+              ran++;
+              return { done: false, value: "not-a-number" };
+            },
+          };
+        },
+      };
+      const out = collectReadonlyValues(fakeMap);
+      return [ran, out];
+    })()`),
+    [1, ["not-a-number"]], "invalid-array-from-non-native-iterator: spoofed ReadonlyMap.values() runs client code and yields non-number through Array.from");
+  assert.deepEqual(runPlain(ofKind("array-concat", ["positive"]),
+    '[appendTag(["a", "b"], 3), concatArrays([{ key: "a", count: 1 }], [{ key: "b", count: 2 }]), concatMixed(["a"], "b", ["c"])]'),
+    [["A", "B", "3"], [{ key: "a", count: 1 }, { key: "b", count: 2 }], ["a", "b", "c"]],
+    "array-concat: variadic array concat for arbitrary objects and mixed primitives/arrays");
+  assert.deepEqual(runPlain(negative("invalid-array-concat-spreadable"),
+    `(() => {
+      const spreadable = { key: "ok", [Symbol.isConcatSpreadable]: true, length: 1, 0: 42 };
+      const nonSpreadableArray = [{ key: "a" }];
+      nonSpreadableArray[Symbol.isConcatSpreadable] = false;
+      return [appendEntry([{ key: "x" }], spreadable)[1], nonSpreadableArray.concat({ key: "b" }).length, Array.isArray(nonSpreadableArray.concat({ key: "b" })[0])];
+    })()`),
+    [42, 2, true], "invalid-array-concat-spreadable: spreadable object breaks Entry[] element type and own [Symbol.isConcatSpreadable]: false nests receiver");
+  assert.deepEqual(runPlain(ofKind("global-isfinite", ["positive"]),
+    "[isValidPositiveInt(3), isValidPositiveInt(0), isValidPositiveInt(1.5), isValidPositiveInt(Infinity), isValidPositiveInt(NaN)]"),
+    [true, false, false, false, false], "global-isfinite: tests finite positive integers");
+  assert.deepEqual(runPlain(ofKind("guard-conjunction", ["positive"]),
+    '[isFiniteInteger(3), isFiniteInteger(1.5), isFiniteInteger("3"), isNonNegativeInteger(0), isNonNegativeInteger(-1), isNonNegativeInteger(null)]'),
+    [true, false, false, true, false, false], "guard-conjunction: conjunction narrowing in type-guard returns");
+  assert.deepEqual(runPlain(ofKind("guard-equals-false", ["positive"]),
+    "[isJsonObject({ a: 1 }), isJsonObject([1]), isJsonObject(null), isJsonObject(undefined), isJsonObject(3)]"),
+    [true, false, false, false, false], "guard-equals-false: Array.isArray(value) === false refines Json union");
+  assert.equal(runExample(negative("invalid-guard-unknown-record"),
+    "isJsonObject({ a: undefined })"),
+    true, "invalid-guard-unknown-record: accepts object holding non-Json undefined property");
+  assert.deepEqual(runPlain(ofKind("instanceof-map-has-get", ["positive"]),
+    '(() => { const root = new Map([["a", new Map([["b", 42]])]]); return [lookupPath(root, ["a", "b"]), lookupPath(root, ["a", "x"]) === undefined, lookupPath("leaf", ["a"]) === undefined]; })()'),
+    [42, true, true], "instanceof-map-has-get: narrows TreeNode union on instanceof Map");
+  assert.deepEqual(runPlain(ofKind("guard-instanceof-map", ["positive"]),
+    '(() => { const root = new Map([["a", new Map([["b", "ok"]])], ["empty", undefined]]); return [lookupPathGuarded(root, ["a", "b"]), lookupPathGuarded(root, ["missing"]) === undefined, lookupPathGuarded(root, ["a", "b", "c"]) === undefined]; })()'),
+    ["ok", true, true], "guard-instanceof-map: user guard node instanceof Map narrows TreeNode union");
+  assert.equal(runExample(negative("invalid-instanceof-map-object-union"),
+    '(() => { const m = new Map([["k", "not-a-number"]]); m.a = 1; return badMapObjectUnion(m, "k"); })()'),
+    "not-a-number", "invalid-instanceof-map-object-union: Map<string, string> with own a:1 passes instanceof Map and returns string at number | undefined");
+  assert.equal(runExample(negative("invalid-array-read-write-after-pop"),
+    "(() => { const xs = [10]; writeAfterPop(xs); return xs[-1]; })()"),
+    11, "invalid-array-read-write-after-pop: pop() makes xs.length - 1 = -1, writing non-index property -1");
 }

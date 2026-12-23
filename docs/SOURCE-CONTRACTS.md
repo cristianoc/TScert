@@ -199,7 +199,7 @@ passes.
   declaration occurs in inputs, outputs and invariant storage; an
   over-approximation safe for reading is not safe for producing a value.
 - **Array construction is ordinary, also of external code**: no own
-  `constructor`, `toString`, `join` or `Symbol.toPrimitive`, and standard
+  `constructor`, `toString`, `join`, `Symbol.toPrimitive` or `Symbol.isConcatSpreadable`, and standard
   constructor, species and prototype behavior
   ([prototype contracts](#prototype-contracts)). The own-key exclusion is
   preserved through every array and record view, and a source operation
@@ -4131,6 +4131,23 @@ $`-1`$ ([ECMA-262](REFERENCES.md#ecma-262), `Array.prototype.indexOf`; audited).
 The postcondition is consumed by the proved
 [call-ensures rule](ARITHMETIC.md#postconditions).
 
+#### Array concatenation
+
+`Array.prototype.concat(...items)` copies the receiver's present indices and
+appends zero or more readable ordinary arrays (at any element type `T`) or
+primitive elements (`T & PrimitiveElement`, which skip
+`Symbol.isConcatSpreadable` lookup), returning a fresh readable array
+(`array-concat`). Under ordinary array construction, including for external
+arrays, neither the receiver nor any `readonly T[]` argument owns
+`Symbol.isConcatSpreadable`, and the prototype hook is absent (`@absentHook`):
+`IsConcatSpreadable` falls back to `IsArray` and reads only data properties at
+present indices without inspecting or coercing nested element values. A
+primitive argument never consults the hook, while non-array objects (which
+could carry `[Symbol.isConcatSpreadable]: true` or an accessor) are excluded
+(`invalid-array-concat-spreadable`, run under Node). Standard species
+construction gives a fresh array; no existing location changes on normal
+return, and no exceptional guarantee is used.
+
 #### Array slice copy
 
 `Array.prototype.slice()`, called with no arguments, copies its receiver
@@ -4498,6 +4515,9 @@ keeps from running.
   a value too (`xs.map(String)`; `string-value`; `invalid-string-value-object`,
   run under Node). A global whose entries state no value, such as `BigInt`,
   is refused as one (`library-global-value-unreviewed`).
+- Global `isFinite(n)` takes a number, unlike `Number.isFinite` at `unknown`.
+  Its conversion of a number runs no client code, and the Boolean result
+  promises no narrowing (`global-isfinite`).
 - `parseInt(s, r)`, `parseFloat(s)`, `Math.abs(x)`, `Math.ceil(x)`,
   `Math.floor(x)`, `Math.round(x)`, `Math.fround(x)` and `Math.sign(x)`
   convert a string and numbers, primitives no conversion code runs on, and
@@ -4747,6 +4767,18 @@ Node), as is every other function of `Reflect` (`invalid-reflect-unreviewed`,
 
 #### `Array.from`, `RegExp` and `instanceof Error`
 
+- `Array.from(seen)` takes the native Set reading view: its fresh host
+  iterator visits the elements without changing the set (`array-from-set`).
+  `Array.from(map.values())` consumes a marked native collection iterator,
+  advancing its cursor; the two-argument mapping form `Array.from<T, U>(items, f)`
+  calls `f(value, index)` on each element of a readable array, native Set view,
+  string, or marked native collection iterator (or on a length record with
+  `unknown` elements). Neither iterator form nor mapping form claims
+  preservation, including on callback failure or iterator close. On normal
+  return each yield or callback result occupies one index of a new array
+  (`array-from-map-values`, `array-from-map-values-mapfn`). An arbitrary
+  `IterableIterator` or `ReadonlyMap.values()` supplies no such mark
+  (`invalid-array-from-non-native-iterator`, run under Node).
 - `Array.from(xs)` of an array copies it through the host's iterator,
   a hole read as `undefined`: $`\forall T.\ (\mathtt{readonly}\ T[\,])\Rightarrow T[\,]`$
   within the empty footprint (`array-from-copy`). Of a string it steps

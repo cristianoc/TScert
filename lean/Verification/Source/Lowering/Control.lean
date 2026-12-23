@@ -74,6 +74,8 @@ may be replaced by the recovered Boolean witness. -/
 def arrayTested : Fragment.Expr → Bool
   | .not _ e => arrayTested e
   | .logical _ _ l r => arrayTested l || arrayTested r
+  | .singletonTest _ (.boolEq _) _ true l _ | .singletonTest _ (.boolEq _) _ false _ l => arrayTested l
+  | .equality _ _ l (.lit _ (.vbool _)) | .equality _ _ (.lit _ (.vbool _)) l => arrayTested l
   | .shapeTest _ .isArray _ _ => true
   | _ => false
 
@@ -83,7 +85,7 @@ promise signature (a type guard's, `asserts` false; an assertion function's,
 actual that is an immutable name. Of several promise signatures (overloads),
 the first whose parameters hold the types of the actuals that are names. The
 actual's slot and the promise's type filtered by the slot's
-(`BranchRefinement.factFilter`), as the edge's refinement reads it; the graph
+(`BranchRefinement.factRefine`), as the edge's refinement reads it; the graph
 checker proves it from the callee's signature at the call
 (`PromiseCalls.promiseCall_sound`). -/
 @[nospecialize] def promiseNarrowing (G : PositiveGraphs.NormalGraph ι) (scope : List (ScopeBinding ι))
@@ -124,13 +126,28 @@ checker proves it from the callee's signature at the call
   let (_, T, p) ← chosen.head?
   let .var _ name ← args[p]? | none
   let (j, A) ← slotType name
-  return (j, BranchRefinement.factFilter G A T)
+  return (j, BranchRefinement.factRefine G A T)
+
+/-- Whether an expression is guaranteed to produce a Boolean value, so
+comparing it against `true` or `false` is equivalent to testing it directly. -/
+@[nospecialize] def isBooleanCondition (G : PositiveGraphs.NormalGraph ι) (scope : List (ScopeBinding ι))
+    (Γ : List (Ty ι)) (original : String → String) (typed : Fragment.Expr → Option (Ty ι)) :
+    Fragment.Expr → Bool
+  | .not .. | .shapeTest .. | .singletonTest .. | .equality .. | .inKeys .. | .tagMember .. => true
+  | .arith _ op _ _ => op == .lt || op == .le || op == .gt || op == .ge || op == .eq
+  | .logical _ _ a b => isBooleanCondition G scope Γ original typed a && isBooleanCondition G scope Γ original typed b
+  | e@(.var _ name) =>
+      ((valueSlot scope name).bind (Γ[·]?)).any (BranchRefinement.onlyBoolean G) ||
+      (typed e).any (BranchRefinement.onlyBoolean G)
+  | e => (promiseNarrowing G scope Γ false e original).isSome || (typed e).any (BranchRefinement.onlyBoolean G)
 
 /-- The operands of the strict comparisons a condition's answer decides,
-through negations and short-circuit operators. -/
+through negations, boolean-literal comparisons, and short-circuit operators. -/
 def comparisonOperands : Fragment.Expr → List Fragment.Expr
   | .not _ e => comparisonOperands e
   | .logical _ _ a b => comparisonOperands a ++ comparisonOperands b
+  | .singletonTest _ (.boolEq _) _ true l _ | .singletonTest _ (.boolEq _) _ false _ l => comparisonOperands l
+  | .equality _ _ l (.lit _ (.vbool _)) | .equality _ _ (.lit _ (.vbool _)) l => comparisonOperands l
   | .arith _ .eq l r => [l, r]
   | _ => []
 
@@ -154,6 +171,26 @@ the other's type from `Γ` or `typed`), as the comparison's yields state it
     (typed : Fragment.Expr → Option (Ty ι) := fun _ => none) : List (Ty ι) :=
   match cond with
   | .not _ e => conditionContext G scope Γ e (!answer) arrays single original kinds implied typed
+  | .singletonTest _ (.boolEq b) equal true l _ =>
+    if isBooleanCondition G scope Γ original typed l then
+      conditionContext G scope Γ l (answer == (b == equal)) arrays single original kinds implied typed
+    else
+      fallback
+  | .singletonTest _ (.boolEq b) equal false _ r =>
+    if isBooleanCondition G scope Γ original typed r then
+      conditionContext G scope Γ r (answer == (b == equal)) arrays single original kinds implied typed
+    else
+      fallback
+  | .equality _ equal l (.lit _ (.vbool b)) =>
+    if isBooleanCondition G scope Γ original typed l then
+      conditionContext G scope Γ l (answer == (b == equal)) arrays single original kinds implied typed
+    else
+      fallback
+  | .equality _ equal (.lit _ (.vbool b)) r =>
+    if isBooleanCondition G scope Γ original typed r then
+      conditionContext G scope Γ r (answer == (b == equal)) arrays single original kinds implied typed
+    else
+      fallback
   | .logical _ andOp left right =>
     if answer == andOp then
       conditionContext G scope (conditionContext G scope Γ left answer arrays single original kinds implied typed) right answer arrays single original kinds implied typed
@@ -192,7 +229,9 @@ the other's type from `Γ` or `typed`), as the comparison's yields state it
       Γ.set i (match field with
         | none => PromiseCalls.memberSlotSlice G A tags answer
         | some f => PromiseCalls.memberFieldSlice G A f tags answer [])
-  | _ =>
+  | _ => fallback
+where
+  fallback : List (Ty ι) :=
     let refineSlot := fun (A : Ty ι) (tag : Tag) (holds : Bool) =>
       match tag, holds, arrays with
       | .isArray, true, some R => arrayRefine G A R
@@ -232,7 +271,6 @@ the other's type from `Γ` or `typed`), as the comparison's yields state it
         | _, _ => Γ
       else Γ.set i (BranchRefinement.sourceRefine G kinds (Γ[i]?.getD []) .truthy answer)
     else Γ
-where
   /-- Two paths' contexts over the same slots: a slot either path leaves at
   its input type keeps it, and one both refine holds the labels of both. -/
   joinContexts (Γ L R : List (Ty ι)) : List (Ty ι) :=
@@ -277,6 +315,10 @@ or a number other than a zero. -/
     (scope : List (ScopeBinding Tree)) (Γ : List (Ty Tree)) : Fragment.Expr → Compiler (List (Tag × Tree))
   | .not _ e => conditionSingletons G scope Γ e
   | .logical _ _ l r => return (← conditionSingletons G scope Γ l) ++ (← conditionSingletons G scope Γ r)
+  | .singletonTest _ (.boolEq _) _ true l _ | .singletonTest _ (.boolEq _) _ false _ l =>
+    conditionSingletons G scope Γ l
+  | .equality _ _ l (.lit _ (.vbool _)) | .equality _ _ (.lit _ (.vbool _)) l =>
+    conditionSingletons G scope Γ l
   | e =>
     let tag? := (conditionTag G scope Γ e).map (·.2.1) <|> (fieldConditionTag scope e).map (·.2.2.1)
     match tag? with

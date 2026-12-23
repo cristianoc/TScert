@@ -4631,6 +4631,7 @@ function collectGlobalValues(g: GraphState): void {
         rawTemplate: span => operationAnswers.globalRawTemplate?.(span),
         library: (name, args) => graphLibraryReference(g, emptyDeclarationReading, name, args),
         view: (kind, args) => graphCollectionView(g, emptyDeclarationReading, kind, args),
+        iterator: element => graphCollectionIterator(g, emptyDeclarationReading, element),
         define: def => graphDefineSpec(g, def),
       });
       if (!selection) continue;

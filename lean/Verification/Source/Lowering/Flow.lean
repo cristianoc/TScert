@@ -175,11 +175,13 @@ private def reachablePoints (graph : SourceFlow.Graph) (id : Nat) : List String 
       else emitAt node.source .nul (.effect next) Γ [Labels.nul] (scope := scope)
     | .returnValue (.ret pos e) =>
       let A ← exprType fc e
-      let claim ← returnClaim A R
-      -- The return is typed at the frame the expression leaves: a slot its
-      -- evaluation rebound holds the written value there.
-      LoweringExecution.compileExprThen recursive fc scope Γ e fun Δ =>
-        emitAt e.span (.var 0) .ret (A::Δ) claim "return-contract" (some pos.1)
+      -- The return is typed at the frame and value type the expression leaves:
+      -- a branching expression's arm (such as the `false` short-circuit of
+      -- `a && b`) may state a narrower value type than `e`'s overall claim.
+      LoweringExecution.compileExprThenAt recursive fc scope Γ e fun Δ B? => do
+        let B := B?.getD A
+        let claim ← returnClaim B R
+        emitAt e.span (.var 0) .ret (B::Δ) claim "return-contract" (some pos.1)
           (scope := held ⟨"",some e.span⟩ :: scope)
     | .saveReturn (.ret _ e) descriptor next =>
       let A ← exprType fc e

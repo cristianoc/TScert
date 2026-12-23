@@ -739,7 +739,7 @@ record
 so the model's node list is the dense readonly array of the $`v_i`$ that
 also owns these four keys, each holding its value for the list's life.
 None is a key `Array.prototype` provides, so the array's own-key exclusions
-(`constructor`, `toString`, `join`, `Symbol.toPrimitive`) still hold, and
+(`constructor`, `toString`, `join`, `Symbol.toPrimitive`, `Symbol.isConcatSpreadable`) still hold, and
 every other member is `ArrayProto`'s; the members' record adds no element,
 so the list's presence stays dense. Each member is a readonly view, so a
 write to one is refused (R1), `transformFlags` included, which the package

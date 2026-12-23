@@ -104,11 +104,12 @@ state resume afterwards. -/
       let fc := fc.atPoint (SourceFlow.pointId e.span graph.entry)
       let A ← exprType fc e
       -- The expression's nodes, as a `return e` statement's, ending in the
-      -- return of its value.
-      defaultEntry recursive fc pos params defaults (fun scope Γ => do
-          let done ← emitAt e.span (.var 0) .ret (A::Γ) (← returnClaim A R) "return-contract"
-            (scope := held ⟨"",some e.span⟩ :: scope)
-          recursive.compileExpr fc scope Γ e done)
+      -- return of its value (keeping each branch arm's narrowed value type).
+      defaultEntry recursive fc pos params defaults (fun scope Γ =>
+          recursive.compileExprThenAt fc scope Γ e fun Δ B? => do
+            let B := B?.getD A
+            emitAt e.span (.var 0) .ret (B::Δ) (← returnClaim B R) "return-contract"
+              (scope := held ⟨"",some e.span⟩ :: scope))
         order 0 layout inputs
   -- The frame the call enters, and the rest's array bound from it into the
   -- layout: the mapping takes each slot of the layout from the frame's.

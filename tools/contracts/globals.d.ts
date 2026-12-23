@@ -8,6 +8,7 @@
 import type {
   FreshBuffer,
   FreshObject,
+  NativeIterator,
   NativeMapView,
   NativeSetView,
   NonHost,
@@ -511,6 +512,12 @@ declare namespace Math {
 declare function parseInt(string: string, radix?: number): Effects<{}, number>;
 
 /**
+ * @spec ECMA-262 sec-isfinite-number
+ * @reviewed declare function isFinite(number: number): boolean;
+ */
+declare function isFinite(number: number): Effects<{}, boolean>;
+
+/**
  * @spec WHATWG HTML atob
  * @onThrow footprint
  * @reviewed declare function atob(data: string): string;
@@ -703,6 +710,8 @@ declare const Array: {
    */
   from<T>(items: readonly T[]): Effects<{}, T[]>;
   from<T>(items: string): Effects<{}, string[]>;
+  from<T>(items: NativeSetView<T>): Effects<{}, T[]>;
+  from<T>(items: NativeIterator<T>): T[];
 
   /**
    * @spec ECMA-262 sec-array.from
@@ -710,11 +719,14 @@ declare const Array: {
    * @reviewed from<T, U>(arrayLike: ArrayLike<T>, mapfn: (v: T, k: number) => U, thisArg?: any): U[];
    * @reviewed from<T, U>(iterable: Iterable<T> | ArrayLike<T>, mapfn: (v: T, k: number) => U, thisArg?: any): U[];
    */
-  from<U>(
+  from<V, U>(
     items: { readonly length: number },
     mapfn: (v: unknown, k: number) => U,
   ): U[];
-  from<U>(items: string, mapfn: (v: string, k: number) => U): U[];
+  from<V, U>(items: string, mapfn: (v: string, k: number) => U): U[];
+  from<V, U>(items: readonly V[], mapfn: (v: V, k: number) => U): U[];
+  from<V, U>(items: NativeSetView<V>, mapfn: (v: V, k: number) => U): U[];
+  from<V, U>(items: NativeIterator<V>, mapfn: (v: V, k: number) => U): U[];
 };
 
 // ---------------------------------------------------------------------------

@@ -45,6 +45,9 @@ export type SelectionContext = {
   /** A host collection's reading view at `args`, for a statement that
    * takes one (`new Set<T>(s)` of a `Set`). */
   view: (kind: CollectionKind, args: TypeTerm[]) => TypeTerm;
+  /** A host collection's native iterator at `element`, for a statement that
+   * takes one (`Array.from(map.values())`). */
+  iterator: (element: TypeTerm) => TypeTerm;
 };
 
 /** Whether a reference is written: an assignment's target or an update's
@@ -226,7 +229,7 @@ function globalFunction(checker: Checker, name: string, uses: readonly Identifie
       throw Error(`${what} is reviewed in a form a global function does not take`);
     if (entry.forms) throw Error(`${what} states several forms`);
     const written = entry.stated;
-    const stated = typeof written === "function" ? written(context.library, context.view) : written;
+    const stated = typeof written === "function" ? written(context.library, context.view, context.iterator) : written;
     if (stated) {
       if (stated.binders.length) throw Error(`${what} is stated with binders`);
       for (const call of calls) boundedArguments(call, stated, what);
@@ -451,8 +454,8 @@ function reviewedGlobalForms(context: SelectionContext, name: string, member: st
   for (const definition of entry.definitions ?? []) context.define(definition);
   const written = entry.stated;
   const listed = entry.forms;
-  const stated = typeof written === "function" ? written(context.library, context.view) : written;
-  const several = typeof listed === "function" ? listed(context.library, context.view) : listed;
+  const stated = typeof written === "function" ? written(context.library, context.view, context.iterator) : written;
+  const several = typeof listed === "function" ? listed(context.library, context.view, context.iterator) : listed;
   if (stated !== undefined && several !== undefined) throw Error(`${what} states a signature beside its forms`);
   const forms = several ?? (stated === undefined ? undefined : [stated]);
   if (forms === undefined) return { entry };
@@ -479,8 +482,8 @@ function selectConstructedGlobal(checker: Checker, name: string, declaration: ts
     constructed: GlobalEntry, uses: readonly Identifier[], context: SelectionContext): SelectedGlobalResult {
   const constructedStated = constructed.stated;
   const constructedForms = constructed.forms;
-  const written = typeof constructedStated === "function" ? constructedStated(context.library, context.view) : constructedStated;
-  const listed = typeof constructedForms === "function" ? constructedForms(context.library, context.view) : constructedForms;
+  const written = typeof constructedStated === "function" ? constructedStated(context.library, context.view, context.iterator) : constructedStated;
+  const listed = typeof constructedForms === "function" ? constructedForms(context.library, context.view, context.iterator) : constructedForms;
   if (written !== undefined && listed !== undefined) throw Error(`new ${name}(…) states a signature beside its forms`);
   const forms = listed ?? (written === undefined ? [] : [written]);
   if (!forms.length || forms.some(f => f.binders.length || f.rest))
@@ -528,7 +531,7 @@ function selectConstructedGlobal(checker: Checker, name: string, declaration: ts
 function selectConstantGlobal(name: string, declaration: ts.VariableDeclaration,
     constructed: GlobalEntry, uses: readonly Identifier[], context: SelectionContext): SelectedGlobalResult {
   const constantStated = constructed.stated;
-  const written = typeof constantStated === "function" ? constantStated(context.library, context.view) : constantStated;
+  const written = typeof constantStated === "function" ? constantStated(context.library, context.view, context.iterator) : constantStated;
   if (!written || written.binders.length || written.params.length || written.rest || constructed.forms)
     throw Error(`the constant ${name} is reviewed with no one stated type`);
   for (const definition of constructed.definitions ?? []) context.define(definition);
@@ -656,6 +659,46 @@ function rethrowClassifiedGlobalMemberRefusal(
     }
   }
   throw error;
+}
+
+type GlobalConstructRefusalRule = {
+  readonly global: string;
+  readonly code: DiscouragedCode;
+  readonly match: (entry: GlobalEntry, signature: ts.ConstructSignatureDeclaration, expression: ts.NewExpression) => boolean;
+};
+
+/** Declarative rules mapping refused global constructs to discouraged refusal
+ * classifications. */
+const globalConstructRefusalRules: readonly GlobalConstructRefusalRule[] = [
+  {
+    global: "Array",
+    code: "prefer-initialized-array",
+    // Either the length-filled construct lacked `.fill(v)`, or the non-generic
+    // `new Array(length)` overload received a length argument.
+    match: (entry, signature, expression) =>
+      entry.filled !== undefined ||
+      (!signature.typeParameters?.length && expression.arguments?.length === 1 &&
+        !expression.arguments.some(ts.isSpreadElement)),
+  },
+];
+
+function throwClassifiedGlobalConstructRefusal(
+    name: string,
+    entry: GlobalEntry,
+    signature: ts.ConstructSignatureDeclaration,
+    expression: ts.NewExpression,
+    fallback: string,
+): never {
+  for (const rule of globalConstructRefusalRules) {
+    if (rule.global !== name) continue;
+    if (rule.match(entry, signature, expression)) {
+      throw attachClassification(
+        declarationError(globalSpanOf(expression.expression), discouragedMessage(rule.code)),
+        discouraged(rule.code),
+      );
+    }
+  }
+  throw Error(fallback);
 }
 
 function selectGlobalFields(checker: Checker, name: string, first: Identifier,
@@ -937,9 +980,12 @@ function selectGlobalConstructs(checker: Checker, name: string, parts: readonly 
       const reads: { expression: ts.NewExpression; call: ts.CallExpression }[] = [];
       for (const expression of expressions) {
         const call = fillCall(checker, expression, context.libraryFile);
-        if (!call || expression.arguments?.length !== 1 || expression.arguments.some(ts.isSpreadElement))
-          throw Error(`${whatNew} of a length makes holes: it is read only as the receiver of the standard ` +
-            "`fill(v)`, of one argument, called directly on it");
+        if (!call || expression.arguments?.length !== 1 || expression.arguments.some(ts.isSpreadElement)) {
+          throwClassifiedGlobalConstructRefusal(
+            name, entry, signature, expression,
+            `${whatNew} of a length is read only filled directly (\`${whatNew}.fill(v)\`)`,
+          );
+        }
         reads.push({ expression, call });
       }
       for (const { expression, call } of reads) {
@@ -951,9 +997,13 @@ function selectGlobalConstructs(checker: Checker, name: string, parts: readonly 
     if (entryForms) {
       let most = 0;
       for (const f of entryForms) if (f.params.length > most) most = f.params.length;
-      for (const expression of expressions)
-        if ((expression.arguments?.length ?? 0) > most || expression.arguments?.some(ts.isSpreadElement))
-          throw Error(`${whatNew} is read with at most ${most} argument(s)`);
+      for (const expression of expressions) {
+        if ((expression.arguments?.length ?? 0) <= most && !expression.arguments?.some(ts.isSpreadElement)) continue;
+        throwClassifiedGlobalConstructRefusal(
+          name, entry, signature, expression,
+          `${whatNew} is read with at most ${most} argument(s)`,
+        );
+      }
       for (const stated of entryForms) {
         const type: Extract<TypeTerm, { k: "constructor" }> = { k: "constructor", effect: stated.effect ?? entry.effect ?? ordinaryEffect,
           params: stated.params, rest: null, result: stated.result, span };
