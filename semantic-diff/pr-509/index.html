@@ -179,14 +179,25 @@ ul.effect .pipeline { color:var(--muted) } ul.effect .now.unsound { color:#b3261
 .ins-facts-head.ins-diff-add, .ins-facts-head.ins-diff-del { padding-left:12px; margin-left:20px }
 .ins-banner.ins-diff-add, .ins-banner.ins-diff-del, .ins-node.stopped.ins-diff-del, .ins-stop.ins-diff-del, .ins-fact.ins-diff-add, .ins-fact.ins-diff-del { box-shadow:none }
 a { color:var(--accent) } :focus-visible { outline:2px solid var(--accent); outline-offset:2px }
-@media (max-width:520px) { dl.facts { grid-template-columns:minmax(0,1fr) } .card > header { flex-direction:column } }</style></head><body><main><header><h1>Commit Records</h1><p class="lede">2 commits, rendered from their records.</p></header>
-<section><h2>Branches</h2><ul class="summary"><li><a href="#g-pr-509"><code>bfe76a8e7866c4d1139af5ed695454fd534abad6..pr-509</code></a><ul><li>2 commits</li><li>changes: 1 Trust, 1 Proposal, 1 Refusal, 1 Example</li><li>parts: <span class="chip">lean</span> <span class="chip">tools</span> <span class="chip">parser</span> <span class="chip">pipeline</span> <span class="chip">docs</span> <span class="chip">tests</span></li><li>new trust: <span class="trust">Array.from on native collections, primitive concat, ordinary array spreadability, numeric isFinite</span></li><li>wire: none</li></ul></li></ul></section>
-<h2 id="g-pr-509"><code>bfe76a8e7866c4d1139af5ed695454fd534abad6..pr-509</code></h2><article class="card" id="c-7c469f201"><header><div><div class="sha">7c469f201 · cristianocalcagno-m · Dec 23, 06:59</div><h3>Verify native collection copies, primitive concat and isFinite; discourage array holes</h3></div><span class="pill ok">verified</span></header>
-<h4 class="change">Why</h4><div class="prose"><p>Array.from(map.values()) had no contract for the iterator, and the key in map.set(key, { key, count }) kept undefined even under the loop bound. Returning new Array&lt;number&gt;(2) as number[] leaves holes: calling toFixed on its first element throws.</p></div>
-<h4 class="change"><span class="act modified">modified</span>Trust <span class="target">native collection iteration and primitive operations</span></h4><div class="versions"><figure><figcaption>Before</figcaption><div class="prose"><p>No contract covered these collection copies, array concat or global isFinite.</p></div></figure><figure><figcaption>After</figcaption><div class="prose"><p>Array.from reads the Set view or a marked native collection iterator. The iterator forms promise no preservation. The shadow checker reads the iterator at IterableIterator. Concat appends one primitive under ordinary species construction and excludes an own Symbol.isConcatSpreadable on arrays, including external arrays. Global isFinite takes a number.</p></div></figure></div>
-<h4 class="change"><span class="act modified">modified</span>Proposal <span class="target">indexed constant initializer</span></h4><div class="versions"><figure><figcaption>Before</figcaption><div class="prose"><p>The field key kept the possibly absent element type.</p></div></figure><figure><figcaption>After</figcaption><div class="prose"><p>The first use supplies the expected type to expectedElement. The pass checks the index at the read; i &lt;= xs.length does not suffice.</p></div></figure></div>
-<h4 class="change"><span class="act modified">modified</span>Refusal <span class="target">array length construction</span></h4><div class="versions"><figure><figcaption>Before</figcaption><div class="prose"><p>The source refusal gave no classified alternative.</p></div></figure><figure><figcaption>After</figcaption><div class="prose"><p>prefer-initialized-array recommends direct fill or Array.from.</p></div></figure></div>
-<h4 class="change">Inspection <span class="target">array-from-map-values#collectValues -dcalculus</span></h4><details class="ins-src"><summary>Source: <code>pipeline/examples/array-from-map-values.ts</code></summary><pre class="code"><span class="tk-k">export</span> <span class="tk-k">type</span> <span class="tk-t">Entry</span> = { <span class="tk-k">readonly</span> key: string; <span class="tk-k">readonly</span> count: number };
+@media (max-width:520px) { dl.facts { grid-template-columns:minmax(0,1fr) } .card > header { flex-direction:column } }</style></head><body><main><header><h1>Commit Records</h1><p class="lede">1 commit, rendered from their records.</p></header>
+<section><h2>Branches</h2><ul class="summary"><li><a href="#g-pr-509"><code>2d512967c3f853594e085ffc5b44d58736b7b0ee..pr-509</code></a><ul><li>1 commit, units 17 verified</li><li>changes: 1 Trust, 1 Proposal, 2 Lowering, 1 Definition, 1 Theorem, 1 Refusal</li><li>parts: <span class="chip">lean-rules</span> <span class="chip">lean-proofs</span> <span class="chip">lean-lowering</span> <span class="chip">parser</span> <span class="chip strong">trust</span> <span class="chip">docs</span> <span class="chip">tests</span></li><li>new trust: <span class="trust">ordinary arrays own no `Symbol.isConcatSpreadable` and `Array.prototype[Symbol.isConcatSpreadable]` is absent (`@absentHook`); `Array.from` accepts `NativeSetView&lt;T&gt;` and marked `NativeIterator&lt;T&gt;`; global `isFinite` takes `number` within the empty footprint</span></li></ul></li></ul></section>
+<h2 id="g-pr-509"><code>2d512967c3f853594e085ffc5b44d58736b7b0ee..pr-509</code></h2><article class="card" id="c-131e49759"><header><div><div class="sha">131e49759 · Cristiano Calcagno · Dec 23, 11:08</div><h3>Verify collection copies, array concat, isFinite, and guard/instanceof narrowing</h3></div><span class="pill ok">verified</span></header>
+<div class="units"><span>array-from-set.ts#uniqueItems</span><span>array-from-map-values.ts#collectValues</span><span>array-from-map-values-mapfn.ts#snapshotValues</span><span>array-from-map-values-mapfn.ts#snapshotValuesExplicit</span><span>array-from-map-values-mapfn.ts#mapSet</span><span>array-from-map-values-mapfn.ts#mapArray</span><span>array-from-map-values-mapfn.ts#guardedFirstUse</span><span>array-concat.ts#appendTag</span><span>array-concat.ts#concatArrays</span><span>array-concat.ts#concatMixed</span><span>global-isfinite.ts#isValidPositiveInt</span><span>guard-conjunction.ts#isFiniteInteger</span><span>guard-conjunction.ts#isNonNegativeInteger</span><span>guard-equals-false.ts#isJsonObject</span><span>instanceof-map-has-get.ts#lookupPath</span><span>guard-instanceof-map.ts#isMap</span><span>guard-instanceof-map.ts#lookupPathGuarded</span></div>
+<h4 class="change">Why</h4><div class="prose"><p>Several ordinary TypeScript patterns were refused for distinct general reasons: - Native collection copies (<code>Array.from(seen)</code>, <code>Array.from(map.values())</code>, <code>Array.from(map.values(), f)</code>), <code>Array.prototype.concat</code>, and global <code>isFinite(n)</code> lacked reviewed library contracts, and allocating a fresh record <code>{ key, count: ... }</code> from an in-bounds <code>xs[i]</code> widened the record field to <code>string | undefined</code> even though bounds facts proved <code>key</code> defined. - Type-guard returns of conjunctions (<code>typeof x === &quot;number&quot; &amp;&amp; Number.isFinite(x) &amp;&amp; Number.isInteger(x)</code>) widened the <code>false</code> short-circuit arm to <code>boolean</code> at the return node, so the return-promise check failed even though <code>false</code> satisfies every type guard vacuously. - Explicit Boolean comparisons (<code>Array.isArray(v) === false</code>) bypassed the truthiness condition dispatch and dropped negative refinements. - Narrowing a union like <code>string | number | boolean | null | ReadonlyMap&lt;string, TreeNode&gt;</code> by <code>instanceof Map</code> replaced the surviving <code>ReadonlyMap</code> arm with the coarser <code>NativeMapView&lt;unknown, unknown&gt;</code>, dropping <code>has</code> and <code>get</code>. - <code>new Array&lt;number&gt;(capacity)</code> without <code>.fill(v)</code> was refused without a typed <code>discouraged</code> classification pointing callers to initialized forms.</p></div>
+<h4 class="change"><span class="act added">added</span>Trust <span class="target">library contracts: Array.from, Array.prototype.concat, global isFinite</span></h4><div class="prose"><p>- <code>Array.from&lt;T&gt;</code> accepts <code>NativeSetView&lt;T&gt;</code> (empty footprint) and marked <code>NativeIterator&lt;T&gt;</code> (ordinary effect); two-argument <code>Array.from&lt;V, U&gt;</code> accepts <code>{ readonly length: number }</code>, <code>string</code>, <code>readonly V[]</code>, <code>NativeSetView&lt;V&gt;</code>, and <code>NativeIterator&lt;V&gt;</code> in TypeScript's positional input/output binder order. - <code>Array.prototype.concat</code> accepts variadic readable ordinary arrays for any element type <code>T</code>, or mixes primitive items (<code>T &amp; PrimitiveElement</code>, which skip <code>Symbol.isConcatSpreadable</code> lookup) with readable arrays, producing a fresh readable <code>T[]</code> under <code>@absentHook isConcatSpreadable</code> and the ordinary-array own-key invariant. Missing required <code>@absentHook</code> well-known symbols are refused instead of silently dropped. - Global <code>isFinite(n: number): boolean</code> runs within the empty footprint without coercing non-number operands.</p></div>
+<h4 class="change"><span class="act modified">modified</span>Proposal <span class="target">type synthesis: fresh record and array literal fitting</span></h4><div class="versions"><figure><figcaption>Before</figcaption><div class="lowering"><div class="map"><code class="src">{ k: e } against expected { k: <span class="tk-t">D</span> }</code><div class="result"><span class="to">⇒</span><span class="tgt"><span class="m-text">matches only when</span> <span class="m-op">type</span>(<var>e</var>) &lt;<span class="m-rel">:</span> <var>D</var>;</span></div></div><div class="cond"><span class="tgt"><span class="m-text">when</span> <var>e</var> <span class="m-text">has type</span> <var>T</var> | <span class="m-lit">undefined</span> (<var>e</var>.<var>g</var>. <span class="m-text">an in-bounds array read), allocates</span></span></div><div class="cond"><span class="tgt">{ <var>k</var><span class="m-rel">:</span> <var>T</var> | <span class="m-lit">undefined</span> }.</span></div></div></figure><figure><figcaption>After</figcaption><div class="lowering"><div class="map"><code class="src">{ k: e } against expected { k: <span class="tk-t">D</span> }</code><div class="result"><span class="to">⇒</span><span class="tgt"><span class="m-text">first pass matches</span> <span class="m-op">type</span>(<var>e</var>) &lt;<span class="m-rel">:</span> <var>D</var>;</span></div></div><div class="cond"><span class="tgt"><span class="m-kw">if</span> <span class="m-text">no expected arm matches, a second pass admits</span> <span class="m-op">type</span>(<var>e</var>) <span class="m-text">containing</span></span></div><div class="cond"><span class="tgt"><span class="m-lit">undefined</span> <span class="m-text">when</span> (<span class="m-op">type</span>(<var>e</var>) \ {<span class="m-lit">undefined</span>}) &lt;<span class="m-rel">:</span> <var>D</var> <span class="m-text">and</span> <span class="m-lit">undefined</span> <span class="m-rel">∉</span> <var>D</var>, <span class="m-text">leaving the</span></span></div><div class="cond"><span class="tgt"><span class="m-text">single pass to discharge definedness from runtime bounds facts or refuse</span>.</span></div><div class="cond"><span class="tgt"><span class="m-text">The same two-pass rule applies to fresh dictionary and array literals</span>.</span></div></div></figure></div>
+<h4 class="change"><span class="act modified">modified</span>Lowering <span class="target">return lowering: per-path value types</span></h4><div class="versions"><figure><figcaption>Before</figcaption><div class="lowering"><div class="map"><code class="src"><span class="tk-k">return</span> e</code><div class="result"><span class="to">⇝</span><span class="tgt"><span class="m-op">compileExprThen</span>(<var>e</var>) ; <span class="m-text">ret (var</span> 0 <span class="m-rel">:</span> <span class="m-op">overallType</span>(<var>e</var>))</span></div></div></div></figure><figure><figcaption>After</figcaption><div class="lowering"><div class="map"><code class="src"><span class="tk-k">return</span> e</code><div class="result"><span class="to">⇝</span><span class="tgt"><span class="m-op">compileExprThenAt</span>(<var>e</var>) ; <span class="m-text">ret (var</span> 0 <span class="m-rel">:</span> <span class="m-op">pathType</span>(<var>e</var>))</span></div></div><div class="cond"><span class="tgt"><span class="m-text">(For both <code class="m-code"><span class="tk-k">return</span> e;</code> statements and expression-bodied closures, a</span> <code class="m-code"><span class="tk-k">false</span></code></span></div><div class="cond"><span class="tgt"><span class="m-text">short-circuit arm of <code class="m-code">a &amp;&amp; b</code> keeps type <code class="m-code"><span class="tk-k">false</span></code> into the return check</span>.)</span></div></div></figure></div>
+<h4 class="change"><span class="act modified">modified</span>Lowering <span class="target">condition dispatch: Boolean-literal comparisons</span></h4><div class="versions"><figure><figcaption>Before</figcaption><div class="lowering"><div class="map"><code class="src">e === <span class="tk-k">false</span></code><div class="result"><span class="to">⇝</span><span class="tgt"><span class="m-text">tagBind (boolEq</span> <span class="m-lit">false</span>) <span class="m-op">on</span> <var>e</var></span></div></div></div></figure><figure><figcaption>After</figcaption><div class="lowering"><div class="map"><code class="src">e === <span class="tk-k">false</span></code><div class="result"><span class="to">⇝</span><span class="tgt"><span class="m-text">truthy dispatch on</span> <var>e</var> <span class="m-text">with branches swapped</span></span><span class="note">(when e is Boolean)</span></div></div><div class="map"><code class="src">e === <span class="tk-k">true</span> / e !== <span class="tk-k">false</span></code><div class="result"><span class="to">⇝</span><span class="tgt"><span class="m-text">truthy dispatch on</span> <var>e</var></span><span class="note">(when e is Boolean)</span></div></div><div class="cond"><span class="tgt"><span class="m-text">(Both type synthesis and lowering condition contexts unwrap Boolean-literal</span></span></div><div class="cond"><span class="tgt"><span class="m-text">comparisons on Boolean expressions uniformly</span>.)</span></div></div></figure></div>
+<h4 class="change"><span class="act modified">modified</span>Definition <span class="target">branch refinement: symmetric union/fact narrowing</span></h4><div class="versions"><figure><figcaption>Before</figcaption><div class="rules"><div class="formulas"><div class="row"><span><span class="m-op">factFilter</span>(<var>G</var>, <var>A</var>, <var>B</var>) <span class="m-rel">=</span> { <var>b</var> <span class="m-rel">∈</span> <var>B</var> | ¬<span class="m-op">excluded</span>(<var>G</var>, <var>A</var>, <var>b</var>) }</span></div></div></div></figure><figure><figcaption>After</figcaption><div class="rules"><div class="formulas"><div class="row"><span><span class="m-op">factRefine</span>(<var>G</var>, <var>A</var>, <var>B</var>) <span class="m-rel">=</span></span></div><div class="row cont"><span><span class="m-kw">let</span> <var>F</var> <span class="m-rel">=</span> <span class="m-op">factFilter</span>(<var>G</var>, <var>A</var>, <var>B</var>), <var>S</var> <span class="m-rel">=</span> <span class="m-op">factFilter</span>(<var>G</var>, <var>B</var>, <var>A</var>) <span class="m-kw">in</span></span></div><div class="row cont"><span><span class="m-kw">if</span> <var>S</var> <span class="m-rel">≠</span> ∅ ∧ |<var>S</var>| &lt; |<var>A</var>| ∧ ¬(<var>F</var> <span class="m-rel">⊆</span> <var>S</var>) ∧ <span class="m-text">every clause</span> <span class="m-text">in</span> <var>S</var> <span class="m-text">names a key omitted by</span> <var>F</var></span></div><div class="row cont"><span><span class="m-kw">then</span> <var>S</var> <span class="m-kw">else</span> <var>F</var></span></div></div></div></figure></div>
+<h4 class="change"><span class="act added">added</span>Theorem <span class="target">branch refinement: factRefine_sound</span></h4><div class="rules"><div class="formulas"><div class="row"><span><var>v</var> <span class="m-rel">∈</span> ⟦<var>A</var>⟧<sub><var>n</var>+1, <var>W</var></sub></span><span>∧</span><span><var>v</var> <span class="m-rel">∈</span> ⟦<var>B</var>⟧<sub><var>n</var>+1, <var>W</var></sub></span><span>∧</span><span><span class="m-op">HeapOk</span>(<var>n</var>+1, <var>W</var>, <var>h</var>)</span></div><div class="row"><span>⟹</span><span><var>v</var> <span class="m-rel">∈</span> ⟦<span class="m-op">factRefine</span>(<var>G</var>, <var>A</var>, <var>B</var>)⟧<sub><var>n</var>+1, <var>W</var></sub></span></div><div class="row"><span><span class="m-text">Proved directly by splitting on <code class="m-code">factRefine</code> and applying</span> <code class="m-code">factFilter_sound</code></span></div><div class="row"><span><span class="m-text">to <code class="m-code">(hB, hA)</code> or</span> <code class="m-code">(hA, hB)</code>.</span></div></div></div>
+<h4 class="change"><span class="act modified">modified</span>Refusal <span class="target">front-end gate: discouraged array holes classification</span></h4><div class="versions"><figure><figcaption>Before</figcaption><div class="prose"><p><code>new Array&lt;T&gt;(n)</code> without <code>.fill(v)</code> and <code>new Array(n)</code> refused with unclassified error text.</p></div></figure><figure><figcaption>After</figcaption><div class="prose"><p>Declarative <code>globalConstructRefusalRules</code> (mirroring <code>globalMemberRefusalRules</code>) classifies both under <code>discouraged</code> code <code>prefer-initialized-array</code> with alternative <code>new Array&lt;T&gt;(n).fill(v) or Array.from({ length: n }, f)</code>.</p></div></figure></div>
+<h4 class="change">Effect</h4><ul class="effect"><li><details><summary><code>array-from-set</code> <span class="kind positive">positive</span> <span class="was">new</span> <span class="arrow">→</span> <span class="now">verified</span> <span class="why">NativeSetView&lt;T&gt; contract</span></summary><pre class="code"><span class="tk-k">export</span> <span class="tk-k">function</span> uniqueItems(xs: <span class="tk-k">readonly</span> string[]): string[] {
+  <span class="tk-k">const</span> seen = <span class="tk-k">new</span> <span class="tk-t">Set</span>&lt;string&gt;();
+  <span class="tk-k">for</span> (<span class="tk-k">let</span> i = <span class="tk-n">0</span>; i &lt; xs.length; i++) {
+    seen.add(xs[i]);
+  }
+  <span class="tk-k">return</span> <span class="tk-t">Array</span>.<span class="tk-k">from</span>(seen);
+}</pre></details></li><li><details><summary><code>array-from-map-values</code> <span class="kind positive">positive</span> <span class="was">new</span> <span class="arrow">→</span> <span class="now">verified</span> <span class="why">NativeIterator&lt;T&gt; contract and two-pass fresh-literal fitting</span></summary><pre class="code"><span class="tk-k">export</span> <span class="tk-k">type</span> <span class="tk-t">Entry</span> = { <span class="tk-k">readonly</span> key: string; <span class="tk-k">readonly</span> count: number };
 
 <span class="tk-k">export</span> <span class="tk-k">function</span> collectValues(xs: <span class="tk-k">readonly</span> string[]): <span class="tk-t">Entry</span>[] {
   <span class="tk-k">const</span> map = <span class="tk-k">new</span> <span class="tk-t">Map</span>&lt;string, <span class="tk-t">Entry</span>&gt;();
@@ -196,50 +207,326 @@ a { color:var(--accent) } :focus-visible { outline:2px solid var(--accent); outl
     map.<span class="tk-k">set</span>(key, { key, count: existing === <span class="tk-k">undefined</span> ? <span class="tk-n">1</span> : existing.count + <span class="tk-n">1</span> });
   }
   <span class="tk-k">return</span> <span class="tk-t">Array</span>.<span class="tk-k">from</span>(map.values());
-}</pre></details><div class="versions stacked"><figure><figcaption>Before</figcaption><div class="inspection"><div class="ins-panel summary"><div class="ins-node ins-diff-del"><span class="ins-nmark"> </span><span class="ins-nid">n20:</span><span class="ins-term"><span class="ins-slot">%key</span> = <span class="ins-slot">%9</span>.call(<span class="tk-k">undefined</span>, <span class="ins-slot">%xs</span>, <span class="ins-slot">%i</span>) : <span class="tk-k">undefined</span> | string</span><span class="ins-cont">→ n3</span><span class="ins-loc"><span class="ins-line">line 6</span> <code>xs[i]</code></span></div></div></div></figure><figure><figcaption>After</figcaption><div class="inspection"><div class="ins-panel summary"><div class="ins-node ins-diff-add"><span class="ins-nmark"> </span><span class="ins-nid">n20:</span><span class="ins-term"><span class="ins-slot">%key</span> = <span class="ins-slot">%9</span>.call(<span class="tk-k">undefined</span>, <span class="ins-slot">%xs.1</span>, <span class="ins-slot">%i</span>) : string</span><span class="ins-cont">→ n3</span><span class="ins-loc"><span class="ins-line">line 6</span> <code>xs[i]</code></span></div></div></div></figure></div>
-<h4 class="change">Inspection <span class="target">invalid-sparse-new-array#allocEmpty --explain</span></h4><details class="ins-src"><summary>Source: <code>pipeline/examples/invalid-sparse-new-array.ts</code></summary><pre class="code"><span class="tk-k">export</span> <span class="tk-k">function</span> allocEmpty(capacity: number): number[] {
+}</pre></details></li><li><details><summary><code>array-from-map-values-mapfn</code> <span class="kind positive">positive</span> <span class="was">new</span> <span class="arrow">→</span> <span class="now">verified</span> <span class="why">2-arg Array.from&lt;V, U&gt; on native iterator, Set, array; guarded first-use</span></summary><pre class="code"><span class="tk-k">export</span> <span class="tk-k">type</span> <span class="tk-t">Entry</span> = { <span class="tk-k">readonly</span> key: string; <span class="tk-k">readonly</span> count: number };
+<span class="tk-k">type</span> <span class="tk-t">MutableEntry</span> = { <span class="tk-k">readonly</span> key: string; count: number };
+
+<span class="tk-k">export</span> <span class="tk-k">function</span> snapshotValues(xs: <span class="tk-k">readonly</span> string[]): <span class="tk-t">Entry</span>[] {
+  <span class="tk-k">const</span> map = <span class="tk-k">new</span> <span class="tk-t">Map</span>&lt;string, <span class="tk-t">MutableEntry</span>&gt;();
+  <span class="tk-k">for</span> (<span class="tk-k">let</span> i = <span class="tk-n">0</span>; i &lt; xs.length; i++) {
+    <span class="tk-k">const</span> key = xs[i];
+    <span class="tk-k">const</span> existing = map.<span class="tk-k">get</span>(key);
+    <span class="tk-k">if</span> (existing === <span class="tk-k">undefined</span>) {
+      map.<span class="tk-k">set</span>(key, { key, count: <span class="tk-n">1</span> });
+    } <span class="tk-k">else</span> {
+      existing.count = existing.count + <span class="tk-n">1</span>;
+    }
+  }
+  <span class="tk-k">return</span> <span class="tk-t">Array</span>.<span class="tk-k">from</span>(
+    map.values(),
+    (e: <span class="tk-t">MutableEntry</span>): <span class="tk-t">Entry</span> =&gt; ({ key: e.key, count: e.count }),
+  );
+}
+
+<span class="tk-k">export</span> <span class="tk-k">function</span> snapshotValuesExplicit(xs: <span class="tk-k">readonly</span> string[]): <span class="tk-t">Entry</span>[] {
+  <span class="tk-k">const</span> map = <span class="tk-k">new</span> <span class="tk-t">Map</span>&lt;string, <span class="tk-t">MutableEntry</span>&gt;();
+  <span class="tk-k">for</span> (<span class="tk-k">let</span> i = <span class="tk-n">0</span>; i &lt; xs.length; i++) {
+    <span class="tk-k">const</span> key = xs[i];
+    <span class="tk-k">const</span> existing = map.<span class="tk-k">get</span>(key);
+    <span class="tk-k">if</span> (existing === <span class="tk-k">undefined</span>) {
+      map.<span class="tk-k">set</span>(key, { key, count: <span class="tk-n">1</span> });
+    } <span class="tk-k">else</span> {
+      existing.count = existing.count + <span class="tk-n">1</span>;
+    }
+  }
+  <span class="tk-k">return</span> <span class="tk-t">Array</span>.<span class="tk-k">from</span>&lt;<span class="tk-t">MutableEntry</span>, <span class="tk-t">Entry</span>&gt;(
+    map.values(),
+    (e: <span class="tk-t">MutableEntry</span>): <span class="tk-t">Entry</span> =&gt; ({ key: e.key, count: e.count }),
+  );
+}
+
+<span class="tk-k">export</span> <span class="tk-k">function</span> mapSet(seen: <span class="tk-t">Set</span>&lt;string&gt;): number[] {
+  <span class="tk-k">return</span> <span class="tk-t">Array</span>.<span class="tk-k">from</span>(seen, (s: string): number =&gt; s.length);
+}
+
+<span class="tk-k">export</span> <span class="tk-k">function</span> mapArray(xs: <span class="tk-k">readonly</span> string[]): number[] {
+  <span class="tk-k">return</span> <span class="tk-t">Array</span>.<span class="tk-k">from</span>(xs, (s: string, i: number): number =&gt; s.length + i);
+}
+
+<span class="tk-k">export</span> <span class="tk-k">function</span> guardedFirstUse(xs: <span class="tk-k">readonly</span> string[], i: number): string {
+  <span class="tk-k">const</span> key = xs[i];
+  <span class="tk-k">return</span> key !== <span class="tk-k">undefined</span> ? key : <span class="tk-s">&quot;&quot;</span>;
+}</pre></details></li><li><details><summary><code>array-concat</code> <span class="kind positive">positive</span> <span class="was">new</span> <span class="arrow">→</span> <span class="now">verified</span> <span class="why">variadic Array.prototype.concat over arrays of any T and primitives</span></summary><pre class="code"><span class="tk-k">export</span> <span class="tk-k">type</span> <span class="tk-t">Entry</span> = { <span class="tk-k">readonly</span> key: string; <span class="tk-k">readonly</span> count: number };
+
+<span class="tk-k">export</span> <span class="tk-k">function</span> appendTag(xs: <span class="tk-k">readonly</span> string[], tag: number): string[] {
+  <span class="tk-k">const</span> upper: string[] = xs.map((x: string): string =&gt; x.toUpperCase());
+  <span class="tk-k">return</span> upper.concat(<span class="tk-t">String</span>(tag));
+}
+
+<span class="tk-k">export</span> <span class="tk-k">function</span> concatArrays(
+  xs: <span class="tk-k">readonly</span> <span class="tk-t">Entry</span>[],
+  ys: <span class="tk-k">readonly</span> <span class="tk-t">Entry</span>[],
+): <span class="tk-t">Entry</span>[] {
+  <span class="tk-k">return</span> xs.concat(ys);
+}
+
+<span class="tk-k">export</span> <span class="tk-k">function</span> concatMixed(
+  xs: <span class="tk-k">readonly</span> string[],
+  tag: string,
+  extra: <span class="tk-k">readonly</span> string[],
+): string[] {
+  <span class="tk-k">return</span> xs.concat(tag, extra);
+}</pre></details></li><li><details><summary><code>global-isfinite</code> <span class="kind positive">positive</span> <span class="was">new</span> <span class="arrow">→</span> <span class="now">verified</span> <span class="why">global isFinite(number) contract</span></summary><pre class="code"><span class="tk-k">export</span> <span class="tk-k">function</span> isValidPositiveInt(n: number): boolean {
+  <span class="tk-k">return</span> isFinite(n) &amp;&amp; <span class="tk-t">Math</span>.floor(n) === n &amp;&amp; n &gt; <span class="tk-n">0</span>;
+}</pre></details></li><li><details><summary><code>guard-conjunction</code> <span class="kind positive">positive</span> <span class="was">gap</span> <span class="arrow">→</span> <span class="now">verified</span> <span class="why">return lowering preserves false short-circuit arm type</span></summary><pre class="code"><span class="tk-k">export</span> <span class="tk-k">function</span> isFiniteInteger(value: unknown): value is number {
+  <span class="tk-k">return</span> (
+    <span class="tk-k">typeof</span> value === <span class="tk-s">&quot;number&quot;</span> &amp;&amp;
+    <span class="tk-t">Number</span>.isFinite(value) &amp;&amp;
+    <span class="tk-t">Number</span>.isInteger(value)
+  );
+}
+
+<span class="tk-k">export</span> <span class="tk-k">function</span> isNonNegativeInteger(value: unknown): value is number {
+  <span class="tk-k">return</span> isFiniteInteger(value) &amp;&amp; value &gt;= <span class="tk-n">0</span>;
+}</pre></details></li><li><details><summary><code>guard-equals-false</code> <span class="kind positive">positive</span> <span class="was">gap</span> <span class="arrow">→</span> <span class="now">verified</span> <span class="why">Boolean-literal equality normalized to truthy condition dispatch</span></summary><pre class="code"><span class="tk-k">export</span> <span class="tk-k">type</span> <span class="tk-t">Json</span> =
+  | <span class="tk-k">null</span>
+  | boolean
+  | number
+  | string
+  | <span class="tk-t">Json</span>[]
+  | { [key: string]: <span class="tk-t">Json</span> };
+
+<span class="tk-k">export</span> <span class="tk-k">function</span> isJsonObject(
+  value: <span class="tk-t">Json</span> | <span class="tk-k">undefined</span>,
+): value is { [key: string]: <span class="tk-t">Json</span> } {
+  <span class="tk-k">return</span> (
+    value !== <span class="tk-k">null</span> &amp;&amp;
+    value !== <span class="tk-k">undefined</span> &amp;&amp;
+    <span class="tk-k">typeof</span> value === <span class="tk-s">&quot;object&quot;</span> &amp;&amp;
+    <span class="tk-t">Array</span>.isArray(value) === <span class="tk-k">false</span>
+  );
+}</pre></details></li><li><details><summary><code>instanceof-map-has-get</code> <span class="kind positive">positive</span> <span class="was">gap</span> <span class="arrow">→</span> <span class="now">verified</span> <span class="why">symmetric factRefine preserves ReadonlyMap arm members</span></summary><pre class="code"><span class="tk-k">export</span> <span class="tk-k">type</span> <span class="tk-t">TreeNode</span> =
+  | string
+  | number
+  | boolean
+  | <span class="tk-k">null</span>
+  | <span class="tk-t">ReadonlyMap</span>&lt;string, <span class="tk-t">TreeNode</span>&gt;;
+
+<span class="tk-k">export</span> <span class="tk-k">function</span> lookupPath(
+  root: <span class="tk-t">TreeNode</span>,
+  keys: <span class="tk-k">readonly</span> string[],
+): <span class="tk-t">TreeNode</span> | <span class="tk-k">undefined</span> {
+  <span class="tk-k">let</span> current: <span class="tk-t">TreeNode</span> | <span class="tk-k">undefined</span> = root;
+  <span class="tk-k">for</span> (<span class="tk-k">const</span> key <span class="tk-k">of</span> keys) {
+    <span class="tk-k">if</span> (!(current <span class="tk-k">instanceof</span> <span class="tk-t">Map</span>)) {
+      <span class="tk-k">return</span> <span class="tk-k">undefined</span>;
+    }
+    <span class="tk-k">if</span> (!current.has(key)) {
+      <span class="tk-k">return</span> <span class="tk-k">undefined</span>;
+    }
+    current = current.<span class="tk-k">get</span>(key);
+  }
+  <span class="tk-k">return</span> current;
+}</pre></details></li><li><details><summary><code>guard-instanceof-map</code> <span class="kind positive">positive</span> <span class="was">gap</span> <span class="arrow">→</span> <span class="now">verified</span> <span class="why">symmetric factRefine at return promise and call narrowing</span></summary><pre class="code"><span class="tk-k">export</span> <span class="tk-k">type</span> <span class="tk-t">TreeNode</span> =
+  | string
+  | number
+  | boolean
+  | <span class="tk-k">null</span>
+  | <span class="tk-t">ReadonlyMap</span>&lt;string, <span class="tk-t">TreeNode</span>&gt;;
+
+<span class="tk-k">function</span> isMap(node: <span class="tk-t">TreeNode</span>): node is <span class="tk-t">ReadonlyMap</span>&lt;string, <span class="tk-t">TreeNode</span>&gt; {
+  <span class="tk-k">return</span> node <span class="tk-k">instanceof</span> <span class="tk-t">Map</span>;
+}
+
+<span class="tk-k">export</span> <span class="tk-k">function</span> lookupPathGuarded(
+  root: <span class="tk-t">TreeNode</span>,
+  keys: <span class="tk-k">readonly</span> string[],
+): <span class="tk-t">TreeNode</span> | <span class="tk-k">undefined</span> {
+  <span class="tk-k">let</span> current: <span class="tk-t">TreeNode</span> = root;
+  <span class="tk-k">for</span> (<span class="tk-k">const</span> key <span class="tk-k">of</span> keys) {
+    <span class="tk-k">if</span> (!isMap(current)) {
+      <span class="tk-k">return</span> <span class="tk-k">undefined</span>;
+    }
+    <span class="tk-k">if</span> (!current.has(key)) {
+      <span class="tk-k">return</span> <span class="tk-k">undefined</span>;
+    }
+    <span class="tk-k">const</span> next: <span class="tk-t">TreeNode</span> | <span class="tk-k">undefined</span> = current.<span class="tk-k">get</span>(key);
+    <span class="tk-k">if</span> (next === <span class="tk-k">undefined</span>) {
+      <span class="tk-k">return</span> <span class="tk-k">undefined</span>;
+    }
+    current = next;
+  }
+  <span class="tk-k">return</span> current;
+}</pre></details></li><li><details><summary><code>invalid-sparse-new-array</code> <span class="kind negative">negative</span> <span class="was">new</span> <span class="arrow">→</span> <span class="now">refused</span> <span class="why">classified prefer-initialized-array (Node: TypeError on hole)</span></summary><pre class="code"><span class="tk-k">export</span> <span class="tk-k">function</span> allocEmpty(capacity: number): number[] {
   <span class="tk-k">if</span> (capacity &lt; <span class="tk-n">1</span> || !<span class="tk-t">Number</span>.isInteger(capacity)) {
     <span class="tk-k">throw</span> <span class="tk-k">new</span> <span class="tk-t">RangeError</span>(<span class="tk-s">&quot;capacity must be a positive integer&quot;</span>);
   }
   <span class="tk-k">return</span> <span class="tk-k">new</span> <span class="tk-t">Array</span>&lt;number&gt;(capacity);
-}</pre></details><div class="inspection"><div class="ins-panel summary"><div class="ins-sub ins-reason"><span class="ins-k">reason</span><span class="ins-v">discouraged (prefer-initialized-array; use new Array&lt;T&gt;(n).fill(v) or Array.from({ length: n }, f))</span></div></div></div>
-<h4 class="change">Effect</h4><ul class="effect"><li><code>Five examples verify and the sparse return remains a negative control.</code></li><li><code>The Lean build, strict TypeScript checks and 29 focused cases passed.</code></li></ul>
-<dl class="facts"><dt>Parts</dt><dd><span class="chip">lean</span> <span class="chip">tools</span> <span class="chip">parser</span> <span class="chip">pipeline</span> <span class="chip">docs</span> <span class="chip">tests</span></dd><dt>Lean</dt><dd>declarationHint exprCallAt</dd><dt>Wire</dt><dd>none</dd><dt>Trust</dt><dd><span class="trust">Array.from on native collections, primitive concat, ordinary array spreadability, numeric isFinite</span></dd><dt>Tests</dt><dd>array-from array-concat global-isfinite invalid-sparse-new-array invalid-array-length array-fill bounded-element-read object-has-own tests/node-runs.mts tests/trusted-inputs.mts tests/native-contracts.mts Generated by Mistral Vibe.</dd></dl>
-<details><summary>20 files changed, 178 insertions(+), 24 deletions(-)</summary><pre class="code"> docs/SOURCE-CONTRACTS.md                         | 26 +++++++++++++++++++++++-
- docs/SOURCE-FRAGMENT.md                          |  5 +++--
- lean/Verification/Source/Synthesis.lean          | 15 +++++++++++++-
- pipeline/cases.mts                               | 16 ++++++++++++++-
- pipeline/examples/array-concat.ts                |  4 ++++
- pipeline/examples/array-from-map-values-mapfn.ts | 19 +++++++++++++++++
- pipeline/examples/array-from-map-values.ts       | 11 ++++++++++
- pipeline/examples/array-from-set.ts              |  7 +++++++
- pipeline/examples/global-isfinite.ts             |  3 +++
- pipeline/examples/invalid-sparse-new-array.ts    |  6 ++++++
- tests/node-runs.mts                              |  2 ++
- tests/trusted-inputs.mts                         |  9 ++++----
- tools/contracts/README.md                        |  4 ++--
- tools/contracts/arrays.d.ts                      | 17 ++++++++++++++++
- tools/contracts/globals.d.ts                     | 14 +++++++++++--
- tools/declaration-globals.mts                    | 18 +++++++++++-----
- tools/declaration-graph.mts                      |  7 ++++++-
- tools/foreign-contracts.mts                      |  2 +-
- tools/refusal-classification.mts                 |  8 +++++++-
- tools/shadow-contracts.mts                       |  9 ++++++--</pre></details>
-<div class="sha">with Mistral Vibe</div>
-</article>
-<article class="card" id="c-f4b020445"><header><div><div class="sha">f4b020445 · cristianocalcagno-m · Dec 23, 11:00</div><h3>Add gap and negative cases for guards, instanceof Map, and array-read bounds</h3></div><span class="pill neutral">no-behaviour-change</span></header>
-<h4 class="change">Why</h4><div class="prose"><p>Record seven additional test cases on the PR branch for follow-up work: five named gaps (conjunction weakening in guard returns, explicit <code>=== false</code> negation in guard returns, <code>instanceof Map</code> union narrowing directly and through a type guard, and array-read-derived write bounds) plus two negative controls (unsound <code>unknown</code> -&gt; Json record guard and array write after <code>pop</code>).</p></div>
-<h4 class="change"><span class="act added">added</span>Example</h4><div class="versions"><figure><figcaption>Before</figcaption><pre class="code"><span class="ln del"><span class="tk-t">None</span> <span class="tk-k">of</span> these seven programs were registered <span class="tk-k">in</span> <span class="tk-s">`pipeline/cases.mts`</span>.</span></pre></figure><figure><figcaption>After</figcaption><pre class="code"><span class="ln add"><span class="tk-s">`pipeline/cases.mts`</span> registers <span class="tk-s">`guard-conjunction-refused`</span>,</span><span class="ln add"><span class="tk-s">`guard-equals-false-refused`</span>, <span class="tk-s">`instanceof-map-has-get-refused`</span>,</span><span class="ln add"><span class="tk-s">`guard-instanceof-map-refused`</span>, and</span><span class="ln add"><span class="tk-s">`array-read-proves-write-bounds-refused`</span> <span class="tk-k">as</span> named gaps, and</span><span class="ln add"><span class="tk-s">`invalid-guard-unknown-record`</span> and <span class="tk-s">`invalid-array-read-write-after-pop`</span></span><span class="ln add"><span class="tk-k">as</span> negative controls, with their example sources under</span><span class="ln add"><span class="tk-s">`pipeline/examples/`</span>.</span></pre></figure></div>
-<h4 class="change">Effect</h4><ul class="effect"><li><code>All 7 cases pass `pipeline/run-cases.mts` against their current gap and</code></li><li><code>negative expectations; no verifier or front-end behaviour changed.</code></li></ul>
-<dl class="facts"><dt>Parts</dt><dd><span class="chip">pipeline</span> <span class="chip">tests</span></dd><dt>Wire</dt><dd>none</dd><dt>Trust</dt><dd><span class="none">none</span></dd><dt>Tests</dt><dd>guard-conjunction-refused guard-equals-false-refused invalid-guard-unknown-record array-read-proves-write-bounds-refused invalid-array-read-write-after-pop instanceof-map-has-get-refused guard-instanceof-map-refused Generated by Mistral Vibe.</dd></dl>
-<details><summary>8 files changed, 124 insertions(+)</summary><pre class="code"> pipeline/cases.mts                                 |  7 +++++
- .../array-read-proves-write-bounds-refused.ts      | 15 +++++++++++
- pipeline/examples/guard-conjunction-refused.ts     | 11 ++++++++
- pipeline/examples/guard-equals-false-refused.ts    | 18 +++++++++++++
- pipeline/examples/guard-instanceof-map-refused.ts  | 31 ++++++++++++++++++++++
- .../examples/instanceof-map-has-get-refused.ts     | 23 ++++++++++++++++
- .../examples/invalid-array-read-write-after-pop.ts |  8 ++++++
- pipeline/examples/invalid-guard-unknown-record.ts  | 11 ++++++++</pre></details>
-<div class="sha">with Mistral Vibe</div>
+}</pre></details></li><li><details><summary><code>invalid-array-from-map-values-oob</code> <span class="kind negative">negative</span> <span class="was">new</span> <span class="arrow">→</span> <span class="now">refused</span> <span class="why">off-by-one loop leaves undefined unproven (Node: key is undefined)</span></summary><pre class="code"><span class="tk-c">// Off-by-one loop (`i &lt;= xs.length`): `xs[i]` may be `undefined`, so allocating</span>
+<span class="tk-c">// `{ key, count: ... }` as `Entry` is unsound (`key` becomes `undefined`).</span>
+<span class="tk-k">export</span> <span class="tk-k">type</span> <span class="tk-t">Entry</span> = { <span class="tk-k">readonly</span> key: string; <span class="tk-k">readonly</span> count: number };
+
+<span class="tk-k">export</span> <span class="tk-k">function</span> collectValuesOob(xs: <span class="tk-k">readonly</span> string[]): <span class="tk-t">Entry</span>[] {
+  <span class="tk-k">const</span> map = <span class="tk-k">new</span> <span class="tk-t">Map</span>&lt;string, <span class="tk-t">Entry</span>&gt;();
+  <span class="tk-k">for</span> (<span class="tk-k">let</span> i = <span class="tk-n">0</span>; i &lt;= xs.length; i++) {
+    <span class="tk-k">const</span> key = xs[i];
+    <span class="tk-k">const</span> existing = <mark>map.<span class="tk-k">get</span>(key)</mark>;
+    map.<span class="tk-k">set</span>(key, {
+      key,
+      count: existing === <span class="tk-k">undefined</span> ? <span class="tk-n">1</span> : existing.count + <span class="tk-n">1</span>,
+    });
+  }
+  <span class="tk-k">return</span> <span class="tk-t">Array</span>.<span class="tk-k">from</span>(map.values());
+}</pre></details></li><li><details><summary><code>invalid-array-from-non-native-iterator</code> <span class="kind negative">negative</span> <span class="was">new</span> <span class="arrow">→</span> <span class="now">refused</span> <span class="why">ReadonlyMap.values() lacks native iterator mark (Node: spoofed iterator)</span></summary><pre class="code"><span class="tk-c">// `ReadonlyMap&lt;K, V&gt;.values()` returns an ordinary `IterableIterator&lt;V&gt;`, not a</span>
+<span class="tk-c">// marked `NativeIterator&lt;V&gt;`, because a structural `ReadonlyMap` may supply a</span>
+<span class="tk-c">// custom iterator running arbitrary client code or yielding unsound values.</span>
+<span class="tk-k">export</span> <span class="tk-k">function</span> collectReadonlyValues(
+  m: <span class="tk-t">ReadonlyMap</span>&lt;string, number&gt;,
+): number[] {
+  <span class="tk-k">return</span> <mark><span class="tk-t">Array</span>.<span class="tk-k">from</span>(m.values())</mark>;
+}</pre></details></li><li><details><summary><code>invalid-array-concat-spreadable</code> <span class="kind negative">negative</span> <span class="was">new</span> <span class="arrow">→</span> <span class="now">refused</span> <span class="why">non-array object argument excluded (Node: Symbol.isConcatSpreadable)</span></summary><pre class="code"><span class="tk-c">// Non-array objects may carry `[Symbol.isConcatSpreadable]: true` (spreading</span>
+<span class="tk-c">// arbitrary properties into the result, breaking the element type) or a getter</span>
+<span class="tk-c">// for `Symbol.isConcatSpreadable` (running arbitrary client code).</span>
+<span class="tk-k">export</span> <span class="tk-k">type</span> <span class="tk-t">Entry</span> = { <span class="tk-k">readonly</span> key: string };
+
+<span class="tk-k">export</span> <span class="tk-k">function</span> appendEntry(xs: <span class="tk-k">readonly</span> <span class="tk-t">Entry</span>[], item: <span class="tk-t">Entry</span>): <span class="tk-t">Entry</span>[] {
+  <span class="tk-k">return</span> <mark>xs.concat</mark>(item);
+}</pre></details></li><li><details><summary><code>invalid-guard-unknown-record</code> <span class="kind negative">negative</span> <span class="was">new</span> <span class="arrow">→</span> <span class="now">refused</span> <span class="why">unknown object is not { [key: string]: Json } (Node: accepts undefined)</span></summary><pre class="code"><span class="tk-k">export</span> <span class="tk-k">type</span> <span class="tk-t">Json</span> =
+  | <span class="tk-k">null</span>
+  | boolean
+  | number
+  | string
+  | <span class="tk-t">Json</span>[]
+  | { [key: string]: <span class="tk-t">Json</span> };
+
+<span class="tk-k">export</span> <span class="tk-k">function</span> isJsonObject(value: unknown): value is { [key: string]: <span class="tk-t">Json</span> } {
+  <span class="tk-k">return</span> value !== <span class="tk-k">null</span> &amp;&amp; <span class="tk-k">typeof</span> value === <span class="tk-s">&quot;object&quot;</span> &amp;&amp; !<span class="tk-t">Array</span>.isArray(value);
+}</pre></details></li><li><details><summary><code>invalid-instanceof-map-object-union</code> <span class="kind negative">negative</span> <span class="was">new</span> <span class="arrow">→</span> <span class="now">refused</span> <span class="why">open-object union arm is not dropped on instanceof Map (Node: string at number)</span></summary><pre class="code"><span class="tk-c">// Negative control for `factRefine`: `{ readonly a: number }` is an open</span>
+<span class="tk-c">// object type, NOT disjoint from `Map` (a `Map&lt;string, string&gt;` with own</span>
+<span class="tk-c">// property `a: 1` inhabits `{ readonly a: number }` and passes</span>
+<span class="tk-c">// `instanceof Map`, returning a string from `get` at `number | undefined`).</span>
+<span class="tk-k">export</span> <span class="tk-k">function</span> badMapObjectUnion(
+  x: { <span class="tk-k">readonly</span> a: number } | <span class="tk-t">ReadonlyMap</span>&lt;string, number&gt;,
+  key: string,
+): number | <span class="tk-k">undefined</span> {
+  <span class="tk-k">if</span> (x <span class="tk-k">instanceof</span> <span class="tk-t">Map</span>) {
+    <span class="tk-k">return</span> x.<span class="tk-k">get</span>(key);
+  }
+  <span class="tk-k">return</span> <span class="tk-k">undefined</span>;
+}</pre></details></li><li><details><summary><code>invalid-array-read-write-after-pop</code> <span class="kind negative">negative</span> <span class="was">new</span> <span class="arrow">→</span> <span class="now">refused</span> <span class="why">pop() invalidates array length bound (Node: writes property -1)</span></summary><pre class="code"><span class="tk-k">export</span> <span class="tk-k">function</span> writeAfterPop(xs: number[]): number[] {
+  <span class="tk-k">const</span> last: number | <span class="tk-k">undefined</span> = xs[xs.length - <span class="tk-n">1</span>];
+  <span class="tk-k">if</span> (last !== <span class="tk-k">undefined</span>) {
+    xs.pop();
+    xs[xs.length - <span class="tk-n">1</span>] = last + <span class="tk-n">1</span>;
+  }
+  <span class="tk-k">return</span> xs;
+}</pre></details></li><li><details><summary><code>invalid-guard-disjunction-write</code> <span class="kind negative">negative</span> <span class="was">refused</span> <span class="arrow">→</span> <span class="now">refused  now refuses at the unsound true return [330,334) past g(b)</span></summary><pre class="code"><span class="tk-c">// A write between the disjuncts' tests: the right disjunct's call sets the</span>
+<span class="tk-c">// tag the left one read. Run under Node: `written` answers `true` of a box</span>
+<span class="tk-c">// it leaves at &quot;a&quot;.</span>
+<span class="tk-k">type</span> <span class="tk-t">Box</span> = { k: <span class="tk-s">&quot;a&quot;</span> | <span class="tk-s">&quot;b&quot;</span> };
+
+<span class="tk-k">export</span> <span class="tk-k">function</span> written(b: <span class="tk-t">Box</span>, g: (b: <span class="tk-t">Box</span>) =&gt; <span class="tk-k">void</span>): b is { k: <span class="tk-s">&quot;b&quot;</span> } {
+  <span class="tk-k">return</span> b.k === <span class="tk-s">&quot;a&quot;</span> &amp;&amp; <span class="tk-k">false</span> || b.k === <span class="tk-s">&quot;b&quot;</span> &amp;&amp; (g(b), <mark><span class="tk-k">true</span></mark>);
+}</pre></details></li></ul>
+<h4 class="change">Inspection <span class="target">guard-instanceof-map#isMap -dcalculus -dsubtypes</span></h4><details class="ins-src"><summary>Source: <code>pipeline/examples/guard-instanceof-map.ts</code></summary><pre class="code"><span class="tk-k">export</span> <span class="tk-k">type</span> <span class="tk-t">TreeNode</span> =
+  | string
+  | number
+  | boolean
+  | <span class="tk-k">null</span>
+  | <span class="tk-t">ReadonlyMap</span>&lt;string, <span class="tk-t">TreeNode</span>&gt;;
+
+<span class="tk-k">function</span> isMap(node: <span class="tk-t">TreeNode</span>): node is <span class="tk-t">ReadonlyMap</span>&lt;string, <span class="tk-t">TreeNode</span>&gt; {
+  <span class="tk-k">return</span> node <span class="tk-k">instanceof</span> <span class="tk-t">Map</span>;
+}
+
+<span class="tk-k">export</span> <span class="tk-k">function</span> lookupPathGuarded(
+  root: <span class="tk-t">TreeNode</span>,
+  keys: <span class="tk-k">readonly</span> string[],
+): <span class="tk-t">TreeNode</span> | <span class="tk-k">undefined</span> {
+  <span class="tk-k">let</span> current: <span class="tk-t">TreeNode</span> = root;
+  <span class="tk-k">for</span> (<span class="tk-k">const</span> key <span class="tk-k">of</span> keys) {
+    <span class="tk-k">if</span> (!isMap(current)) {
+      <span class="tk-k">return</span> <span class="tk-k">undefined</span>;
+    }
+    <span class="tk-k">if</span> (!current.has(key)) {
+      <span class="tk-k">return</span> <span class="tk-k">undefined</span>;
+    }
+    <span class="tk-k">const</span> next: <span class="tk-t">TreeNode</span> | <span class="tk-k">undefined</span> = current.<span class="tk-k">get</span>(key);
+    <span class="tk-k">if</span> (next === <span class="tk-k">undefined</span>) {
+      <span class="tk-k">return</span> <span class="tk-k">undefined</span>;
+    }
+    current = next;
+  }
+  <span class="tk-k">return</span> current;
+}</pre></details><div class="versions stacked"><figure><figcaption>Before</figcaption><div class="inspection"><div class="ins-panel summary"><div class="ins-node stopped ins-diff-del"><span class="ins-nmark">✗</span><span class="ins-nid">n0:</span><span class="ins-term">return <span class="ins-slot">%1</span>.call(<span class="tk-k">undefined</span>, <span class="ins-slot">%node</span>)</span><span class="ins-loc"><span class="ins-line">line 9</span> <code>node <span class="tk-k">instanceof</span> <span class="tk-t">Map</span></code></span></div><div class="ins-stop ins-diff-del"><span class="ins-stop-badge">✗ STOPPED AT n0</span> <span class="ins-stop-why">refused: return at node 0: the promise</span></div><div class="ins-raw ins-diff-del">expected: { readonly size: number }</div><div class="ins-raw ins-diff-del">subtype [promise]: { readonly [<span class="tk-k">sym</span><span class="ins-slot">#1863489035553</span>]: string; readonly size: number } &lt;: { readonly size: number } ✗</div></div></div></figure><figure><figcaption>After</figcaption><div class="inspection"><div class="ins-panel summary"><div class="ins-node entry ins-diff-add"><span class="ins-nmark">▸</span><span class="ins-nid">n0:</span><span class="ins-term"><span class="ins-slot">%2</span> = <span class="ins-slot">%1</span>.call(<span class="tk-k">undefined</span>, <span class="ins-slot">%node</span>) : <span class="tk-k">true</span> | <span class="tk-k">false</span>;  return <span class="ins-slot">%2</span></span><span class="ins-loc"><span class="ins-line">line 9</span> <code>node <span class="tk-k">instanceof</span> <span class="tk-t">Map</span></code></span></div><div class="ins-raw ins-diff-add">subtypes:  <span class="tk-n">4</span> ✓</div><div class="ins-raw ins-diff-add">subtype [promise]: { readonly size: number } &lt;: { readonly size: number } ✓</div></div></div></figure></div>
+<h4 class="change">Inspection <span class="target">array-concat#concatArrays -dcontracts</span></h4><details class="ins-src"><summary>Source: <code>pipeline/examples/array-concat.ts</code></summary><pre class="code"><span class="tk-k">export</span> <span class="tk-k">type</span> <span class="tk-t">Entry</span> = { <span class="tk-k">readonly</span> key: string; <span class="tk-k">readonly</span> count: number };
+
+<span class="tk-k">export</span> <span class="tk-k">function</span> appendTag(xs: <span class="tk-k">readonly</span> string[], tag: number): string[] {
+  <span class="tk-k">const</span> upper: string[] = xs.map((x: string): string =&gt; x.toUpperCase());
+  <span class="tk-k">return</span> upper.concat(<span class="tk-t">String</span>(tag));
+}
+
+<span class="tk-k">export</span> <span class="tk-k">function</span> concatArrays(
+  xs: <span class="tk-k">readonly</span> <span class="tk-t">Entry</span>[],
+  ys: <span class="tk-k">readonly</span> <span class="tk-t">Entry</span>[],
+): <span class="tk-t">Entry</span>[] {
+  <span class="tk-k">return</span> xs.concat(ys);
+}
+
+<span class="tk-k">export</span> <span class="tk-k">function</span> concatMixed(
+  xs: <span class="tk-k">readonly</span> string[],
+  tag: string,
+  extra: <span class="tk-k">readonly</span> string[],
+): string[] {
+  <span class="tk-k">return</span> xs.concat(tag, extra);
+}</pre></details><div class="versions stacked"><figure><figcaption>After</figcaption><div class="inspection"><div class="ins-panel summary"><div class="ins-raw ins-diff-add">ArrayProto.concat:</div><div class="ins-raw ins-diff-add">&lt;T&gt;(this: readonly T[], ...rest: (readonly T[])[]) =&gt; Fresh&lt;T[]&gt;</div><div class="ins-raw ins-diff-add">&lt;T&gt;(this: readonly T[], ...rest: ((T &amp; (string | number | boolean | <span class="tk-k">null</span> | <span class="tk-k">undefined</span> | bigint | symbol)) | readonly T[])[]) =&gt; Fresh&lt;T[]&gt;</div></div></div></figure></div>
+<h4 class="change">Gap</h4><div class="prose"><p><code>array-read-proves-write-bounds-refused</code> stays a named gap: proving <code>0 &lt;= merged.length - 1</code> from <code>merged[merged.length - 1] !== undefined</code> on a local array without widening external-array own-key trust (which <code>invalid-array-read-defined</code> guards) needs a dedicated clean/unescaped array read mechanism designed in a draft.</p></div>
+<h4 class="change">Soundness</h4><div class="prose"><p><code>factRefine_sound</code> is proved in Lean with zero new axioms (<code>AxiomCheck</code> passes), reusing <code>factFilter_sound</code> symmetrically on <code>A ∩ B</code>. The fresh literal fitting rule, return-path lowering, and Boolean-literal dispatch normalization are untrusted proposals/lowerings fully checked by the existing single pass and independent certificate checker. Every new native contract (<code>Array.from</code>, <code>Array.prototype.concat</code>, <code>isFinite</code>) is paired with negative pipeline controls and Node executions testing its boundary.</p></div>
+<dl class="facts"><dt>Parts</dt><dd><span class="chip">lean-rules</span> <span class="chip">lean-proofs</span> <span class="chip">lean-lowering</span> <span class="chip">parser</span> <span class="chip strong">trust</span> <span class="chip">docs</span> <span class="chip">tests</span></dd><dt>Lean</dt><dd>Verification.BranchRefinement.clauseKeys · Verification.BranchRefinement.slotHasExtraKey · Verification.BranchRefinement.factRefine · Verification.BranchRefinement.factRefine_sound · Verification.PromiseCalls.refineBy · Verification.PromiseCalls.envOk_refineBy · Verification.SourceSynthesis.fit · Verification.SourceSynthesis.narrowTo · Verification.SourceElaboration.LoweringFlow · Verification.SourceElaboration.LoweringExecution · Verification.SourceElaboration.conditionContext</dd><dt>Trust</dt><dd><span class="trust">ordinary arrays own no `Symbol.isConcatSpreadable` and `Array.prototype[Symbol.isConcatSpreadable]` is absent (`@absentHook`); `Array.from` accepts `NativeSetView&lt;T&gt;` and marked `NativeIterator&lt;T&gt;`; global `isFinite` takes `number` within the empty footprint</span></dd><dt>Tests</dt><dd><span class="test pos">array-from-set</span> <span class="test pos">array-from-map-values</span> <span class="test pos">array-from-map-values-mapfn</span> <span class="test pos">array-concat</span> <span class="test pos">global-isfinite</span> <span class="test pos">guard-conjunction</span> <span class="test pos">guard-equals-false</span> <span class="test pos">instanceof-map-has-get</span> <span class="test pos">guard-instanceof-map</span> <span class="test neg">invalid-sparse-new-array</span> <span class="test neg">invalid-array-from-map-values-oob</span> <span class="test neg">invalid-array-from-non-native-iterator</span> <span class="test neg">invalid-array-concat-spreadable</span> <span class="test neg">invalid-guard-unknown-record</span> <span class="test neg">invalid-instanceof-map-object-union</span> <span class="test neg">invalid-array-read-write-after-pop</span></dd></dl>
+<details><summary>46 files changed, 834 insertions(+), 189 deletions(-)</summary><pre class="code"> docs/COMPILER-API.md                               |   2 +-
+ docs/HOST-FAMILIES.md                              |   4 +-
+ docs/SOURCE-CONTRACTS.md                           |  34 ++-
+ docs/SOURCE-FRAGMENT.md                            |   5 +-
+ docs/SOURCE-MODEL.md                               |   6 +-
+ lean/Verification/Programs/BranchRefinement.lean   |  41 ++++
+ lean/Verification/Programs/PromiseCalls.lean       |  10 +-
+ lean/Verification/Source/Lowering.lean             |  13 +-
+ lean/Verification/Source/Lowering/Callbacks.lean   |   2 +
+ lean/Verification/Source/Lowering/Closures.lean    |  11 +-
+ lean/Verification/Source/Lowering/Control.lean     |  52 ++++-
+ lean/Verification/Source/Lowering/Execution.lean   |  12 ++
+ lean/Verification/Source/Lowering/Flow.lean        |  12 +-
+ lean/Verification/Source/Synthesis.lean            | 239 ++++++++++++---------
+ pipeline/cases.mts                                 |  29 ++-
+ pipeline/examples/array-concat.ts                  |  21 ++
+ pipeline/examples/array-from-map-values-mapfn.ts   |  49 +++++
+ pipeline/examples/array-from-map-values.ts         |  11 +
+ pipeline/examples/array-from-set.ts                |   7 +
+ .../array-read-proves-write-bounds-refused.ts      |  15 ++
+ pipeline/examples/global-isfinite.ts               |   3 +
+ pipeline/examples/guard-conjunction.ts             |  11 +
+ pipeline/examples/guard-equals-false.ts            |  18 ++
+ pipeline/examples/guard-instanceof-map.ts          |  31 +++
+ pipeline/examples/instanceof-map-has-get.ts        |  23 ++
+ .../examples/invalid-array-concat-spreadable.ts    |   8 +
+ .../examples/invalid-array-from-map-values-oob.ts  |  16 ++
+ .../invalid-array-from-non-native-iterator.ts      |   8 +
+ .../examples/invalid-array-read-write-after-pop.ts |   8 +
+ pipeline/examples/invalid-guard-unknown-record.ts  |  11 +
+ .../invalid-instanceof-map-object-union.ts         |  13 ++
+ pipeline/examples/invalid-sparse-new-array.ts      |   6 +
+ tests/diagnostic.mts                               |   3 +
+ tests/native-contracts.mts                         |   2 +-
+ tests/node-runs.mts                                |  72 +++++++
+ tests/trusted-inputs.mts                           |   9 +-
+ tools/array-prototype.mts                          |  27 ++-
+ tools/contracts/README.md                          |   4 +-
+ tools/contracts/arrays.d.ts                        |  21 ++
+ tools/contracts/globals.d.ts                       |  16 +-
+ tools/declaration-globals.mts                      |  74 +++++--
+ tools/declaration-graph.mts                        |   1 +
+ tools/foreign-contracts.mts                        |  34 +--
+ tools/library-globals.mts                          |  11 +-
+ tools/refusal-classification.mts                   |   8 +-
+ tools/shadow-contracts.mts                         |  10 +-</pre></details>
 </article>
 </main></body></html>
