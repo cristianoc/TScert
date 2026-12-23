@@ -1,10 +1,10 @@
 <!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width">
-<title>Census 2d512967c</title>
+<title>Census a812bd01e</title>
 <style>body{font:14px/1.45 system-ui,sans-serif;margin:24px auto;max-width:1100px;padding:0 16px}pre{overflow-x:auto;background:#f6f8fa;padding:12px}</style>
-<h1>Census of tools/ at <a href="https://github.com/cristianoc/TScert/commit/2d512967c3f853594e085ffc5b44d58736b7b0ee">2d512967c</a></h1>
+<h1>Census of tools/ at <a href="https://github.com/cristianoc/TScert/commit/a812bd01e7978f377fd114e29e7e06bf6a8bacd3">a812bd01e</a></h1>
 <p>Pinned tools/ corpus <a href="https://github.com/cristianoc/TScert/commit/c9a8cfafc9f8783757bc81bec7535f56a00bb067">c9a8cfafc</a> with limits of 1800s and 4 GiB per stage.</p>
-<p><a href="history.tsv">every census</a> · <a href="https://github.com/cristianoc/TScert/actions/runs/51271598335">the run</a>, with the record and the refusals ranked as artifacts</p>
-<h2>Movement since bfe76a8e7</h2><pre>
+<p><a href="history.tsv">every census</a> · <a href="https://github.com/cristianoc/TScert/actions/runs/51327995835">the run</a>, with the record and the refusals ranked as artifacts</p>
+<h2>Movement since 2d512967c</h2><pre>
 verified: 1178 of 1178 (100.0%) → 1178 of 1178 (100.0%)
   gained (0): 
   lost (0): 
@@ -15,26 +15,9 @@ matched statements (file, function, kind, ordinal):
   V → V                    26583
 counted statements: deleted 0; added 0
 all inventory statements (including uncounted): deleted 0; added 0
-work: heartbeats 49.30G → 49.35G (ratio 1.001); subtypeSteps 903.2k → 861.9k; narrowSlices 7.7k → 7.6k; graphSteps 274.1k → 272.3k; elab 5.8k → 5.8k; rowRows 2.44M → 2.44M
-cpu: executed 3602 s → 3661 s; machine factor 1.28 (each file's module stage); at the first machine's speed 2857 s, ratio 0.79
+work: heartbeats 49.35G → 50.96G (ratio 1.033); subtypeSteps 861.9k → 862.3k; narrowSlices 7.6k → 7.6k; graphSteps 272.3k → 274.0k; elab 5.8k → 5.8k; rowRows 2.44M → 2.44M
+cpu: executed 3661 s → 4122 s; machine factor 0.89 (each file's module stage); at the first machine's speed 4623 s, ratio 1.26
 before:
-stage cost (each result's producing execution, each result once; seconds, peak MB):
-  stage          ran replay │        CPU    med    p90     max │    elapsed    med    p90     max │ peak med   p90   max
-  unit           987    766 │     3135.7   0.14   3.61  251.63 │     3489.6   0.23   4.19  252.09 │      335   910  1699
-  parse           55      0 │      213.8   2.41   9.90   18.45 │      677.4   6.60  31.54   71.89 │      170   217   405
-  module          47     11 │      197.4   2.43   8.37   19.65 │      169.2   1.88   7.71   16.67 │      197   405   405
-files by CPU (top 10; seconds, peak MB):
-      1473.1 CPU   1582.9 elapsed  1107 MB  declaration-graph.mts: 180 of 180 units accepted
-       742.9 CPU    851.5 elapsed  1699 MB  fragment-parse.mts: 74 of 74 units accepted
-       255.6 CPU    294.1 elapsed   788 MB  fragment-expressions.mts: 34 of 34 units accepted
-       164.0 CPU    215.0 elapsed   939 MB  array-prototype.mts: 55 of 55 units accepted
-       146.0 CPU    201.5 elapsed   465 MB  computed-types.mts: 38 of 38 units accepted
-       117.0 CPU    141.3 elapsed   587 MB  fragment-classes.mts: 20 of 20 units accepted
-       113.6 CPU    148.9 elapsed   662 MB  declaration-globals.mts: 21 of 21 units accepted
-        92.6 CPU    121.0 elapsed   759 MB  declaration-elaborate.mts: 12 of 12 units accepted
-        55.3 CPU     85.0 elapsed   486 MB  unchecked.mts: 24 of 24 units accepted
-        53.4 CPU     71.2 elapsed   519 MB  shadow-contracts.mts: 13 of 13 units accepted
-after:
 stage cost (each result's producing execution, each result once; seconds, peak MB):
   stage          ran replay │        CPU    med    p90     max │    elapsed    med    p90     max │ peak med   p90   max
   unit           987    766 │     3238.0   0.16   3.72  216.74 │     3576.1   0.24   4.10  217.08 │      322   753  1699
@@ -51,27 +34,44 @@ files by CPU (top 10; seconds, peak MB):
        107.3 CPU    144.9 elapsed   815 MB  declaration-elaborate.mts: 12 of 12 units accepted
         71.0 CPU    110.7 elapsed   491 MB  unchecked.mts: 24 of 24 units accepted
         46.0 CPU     60.1 elapsed   537 MB  shadow-contracts.mts: 13 of 13 units accepted
+after:
+stage cost (each result's producing execution, each result once; seconds, peak MB):
+  stage          ran replay │        CPU    med    p90     max │    elapsed    med    p90     max │ peak med   p90   max
+  unit           987    766 │     3745.8   0.18   4.32  260.42 │     4188.0   0.29   4.91  260.65 │      315   737  1701
+  parse           55      0 │      259.6   2.57   9.01   22.99 │      791.7   7.85  34.45   77.52 │      179   219   389
+  module          49     13 │      246.3   2.86   9.97   20.72 │      210.2   2.33   9.02   17.71 │      194   389   389
+files by CPU (top 10; seconds, peak MB):
+      1597.2 CPU   1720.8 elapsed  1160 MB  declaration-graph.mts: 180 of 180 units accepted
+       857.6 CPU    973.9 elapsed  1701 MB  fragment-parse.mts: 74 of 74 units accepted
+       307.4 CPU    386.9 elapsed   761 MB  array-prototype.mts: 55 of 55 units accepted
+       307.4 CPU    354.9 elapsed   892 MB  fragment-expressions.mts: 34 of 34 units accepted
+       223.6 CPU    264.1 elapsed   886 MB  fragment-classes.mts: 20 of 20 units accepted
+       201.6 CPU    278.1 elapsed   467 MB  computed-types.mts: 38 of 38 units accepted
+       108.4 CPU    143.3 elapsed   814 MB  declaration-globals.mts: 21 of 21 units accepted
+       102.8 CPU    135.8 elapsed   886 MB  declaration-elaborate.mts: 12 of 12 units accepted
+        75.3 CPU     91.9 elapsed   518 MB  shadow-contracts.mts: 13 of 13 units accepted
+        66.0 CPU     97.3 elapsed   486 MB  unchecked.mts: 24 of 24 units accepted
 </pre>
 <h2>Report</h2><pre>
 functions: 1197 (1178 verified, 19 trusted extern, 0 unverified); verifiable: 1178 of 1178 verified (100.0%)
 trusted extern wrappers (SOURCE-REWRITES.md#host-boundaries): child-output.mts, client-prototype.mts, extern-runtime.mts, module-hooks.mts (4 files, 19 functions, 215 statements)
 stage cost (each result's producing execution, each result once; seconds, peak MB):
   stage          ran replay │        CPU    med    p90     max │    elapsed    med    p90     max │ peak med   p90   max
-  unit           987    766 │     3238.0   0.16   3.72  216.74 │     3576.1   0.24   4.10  217.08 │      322   753  1699
-  module          56     29 │      293.4   2.33   7.93   23.71 │      250.9   1.91   7.04   20.04 │      201   422   422
-  parse           55      0 │      220.9   2.15   9.18   22.75 │      684.7   5.70  39.05   88.11 │      179   211   422
+  unit           987    766 │     3745.8   0.18   4.32  260.42 │     4188.0   0.29   4.91  260.65 │      315   737  1701
+  parse           55      0 │      259.6   2.57   9.01   22.99 │      791.7   7.85  34.45   77.52 │      179   219   389
+  module          49     13 │      246.3   2.86   9.97   20.72 │      210.2   2.33   9.02   17.71 │      194   389   389
 files by CPU (top 10; seconds, peak MB):
-      1506.3 CPU   1615.6 elapsed  1125 MB  declaration-graph.mts: 180 of 180 units accepted
-       731.7 CPU    849.8 elapsed  1699 MB  fragment-parse.mts: 74 of 74 units accepted
-       261.0 CPU    323.0 elapsed   759 MB  array-prototype.mts: 55 of 55 units accepted
-       229.4 CPU    264.4 elapsed   774 MB  fragment-expressions.mts: 34 of 34 units accepted
-       194.4 CPU    229.1 elapsed   734 MB  fragment-classes.mts: 20 of 20 units accepted
-       131.8 CPU    154.3 elapsed   711 MB  declaration-globals.mts: 21 of 21 units accepted
-       113.5 CPU    152.8 elapsed   463 MB  computed-types.mts: 38 of 38 units accepted
-       107.3 CPU    144.9 elapsed   815 MB  declaration-elaborate.mts: 12 of 12 units accepted
-        71.0 CPU    110.7 elapsed   491 MB  unchecked.mts: 24 of 24 units accepted
-        46.0 CPU     60.1 elapsed   537 MB  shadow-contracts.mts: 13 of 13 units accepted
-work (1753 unique units): heartbeats 49.35G; subtypeSteps 861.9k (1.29M checks); narrowSlices 7.6k; graphSteps 272.3k (7.7k runs, 292 proposals); elab 5.8k; rowRows 2.44M; jsonIn 3623.3 MiB
+      1597.2 CPU   1720.8 elapsed  1160 MB  declaration-graph.mts: 180 of 180 units accepted
+       857.6 CPU    973.9 elapsed  1701 MB  fragment-parse.mts: 74 of 74 units accepted
+       307.4 CPU    386.9 elapsed   761 MB  array-prototype.mts: 55 of 55 units accepted
+       307.4 CPU    354.9 elapsed   892 MB  fragment-expressions.mts: 34 of 34 units accepted
+       223.6 CPU    264.1 elapsed   886 MB  fragment-classes.mts: 20 of 20 units accepted
+       201.6 CPU    278.1 elapsed   467 MB  computed-types.mts: 38 of 38 units accepted
+       108.4 CPU    143.3 elapsed   814 MB  declaration-globals.mts: 21 of 21 units accepted
+       102.8 CPU    135.8 elapsed   886 MB  declaration-elaborate.mts: 12 of 12 units accepted
+        75.3 CPU     91.9 elapsed   518 MB  shadow-contracts.mts: 13 of 13 units accepted
+        66.0 CPU     97.3 elapsed   486 MB  unchecked.mts: 24 of 24 units accepted
+work (1753 unique units): heartbeats 50.96G; subtypeSteps 862.3k (1.29M checks); narrowSlices 7.6k; graphSteps 274.0k (7.7k runs, 292 proposals); elab 5.8k; rowRows 2.44M; jsonIn 3625.9 MiB
 statement coverage of tools/ (all 26798 statements, 1197 functions):
   verified:         99.2%  26583 of 26798 statements · 1178 of 1197 functions (98.4%)
   trusted extern:    0.8%    215 of 26798 statements · 19 of 1197 functions (1.6%)
@@ -137,5 +137,5 @@ per file:
   url-strings.mts            100.0%      5 of 5     statements · functions 3 of 3 verified (100.0%)
   wire-strings.mts           100.0%     49 of 49    statements · functions 8 of 8 verified (100.0%)
   written-applications.mts   100.0%    566 of 566   statements · functions 23 of 23 verified (100.0%)
-elapsed: 2279 s
+elapsed: 2086 s
 </pre>
