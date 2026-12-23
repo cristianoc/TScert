@@ -1621,6 +1621,18 @@ the one the graph checker computes for the dispatch. -/
       let previous ← executionBindings
       let witnesses ← executionWitnesses
       let G := SourceTypes.graph (← table)
+      -- Comparing a Boolean against a Boolean literal (`e === false`,
+      -- `e !== true`, `e === true`, `e !== false`) is equivalent to testing
+      -- `e`'s truthiness directly, with branches swapped when `b ≠ eq`.
+      -- Normalizing here lets every condition refinement (`Array.isArray`,
+      -- `typeof`, type guards, `in`, comparisons) apply identically.
+      let (test, yes, no) : SourceExecution.Test × SourceExecution.Plan × SourceExecution.Plan :=
+        match test with
+        | .tag (.boolEq b) eq =>
+          if BranchRefinement.onlyBoolean G A then
+            if b == eq then (.truthy, yes, no) else (.truthy, no, yes)
+          else (test, yes, no)
+        | _ => (test, yes, no)
       let isTagTest := match test with | .tag .. => true | _ => false
       let (tag, answer, origin, rawExpanded) := match test with
         | .truthy =>

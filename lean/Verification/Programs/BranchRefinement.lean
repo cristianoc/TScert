@@ -400,6 +400,52 @@ theorem factFilter_sound [DecidableEq ι] {G : NormalGraph ι} {A B : Ty ι} {n 
   · simp
   · exact (labelExcluded_sound hx hA ⟨b, by simp, hv⟩ hh).elim
 
+/-- Named property and method keys stated by a record or dictionary clause. -/
+def clauseKeys {α : Type} : Clause α → List PropKey
+  | .refs fs _ vs os ms _ _ =>
+      fs.map Prod.fst ++ vs.map Prod.fst ++ os.map (·.key) ++ ms.map (·.key)
+  | .dict fs _ vs _ os ms _ _ _ =>
+      fs.map Prod.fst ++ vs.map Prod.fst ++ os.map (·.key) ++ ms.map (·.key)
+  | _ => []
+
+/-- Whether every clause of the surviving slot arms (`fromSlot`) names a
+member that the filtered fact type (`fromFact`) omits. -/
+@[nospecialize] def slotHasExtraKey (G : NormalGraph ι) (fromSlot fromFact : Ty ι) : Bool :=
+  G.plainTy fromSlot && G.plainTy fromFact &&
+    let factKeys := (expand G fromFact).flatMap clauseKeys
+    let slotClauses := expand G fromSlot
+    !slotClauses.isEmpty &&
+      slotClauses.all fun c => (clauseKeys c).any fun k => !factKeys.contains k
+
+/-- Narrow a slot of type `A` by a fact of type `B`: both `factFilter G A B`
+(arms of `B` compatible with `A`) and `factFilter G B A` (arms of `A`
+compatible with `B`) hold of any value in `A ∩ B` (`factFilter_sound`). When
+`B` strictly narrows the union `A` without already containing `factFilter G A B`,
+and every surviving arm of `A` carries named members that `factFilter G A B`
+omits (for instance narrowing `string | ReadonlyMap<K, V>` by `instanceof Map`),
+keep `factFilter G B A`; otherwise keep `factFilter G A B`. -/
+@[nospecialize] def factRefine [DecidableEq ι] (G : NormalGraph ι) (A B : Ty ι) : Ty ι :=
+  let fromFact := factFilter G A B
+  if A.length > 1 then
+    let fromSlot := factFilter G B A
+    if !fromSlot.isEmpty && fromSlot.length < A.length &&
+        !(fromFact.all fromSlot.contains) && slotHasExtraKey G fromSlot fromFact then
+      fromSlot
+    else
+      fromFact
+  else
+    fromFact
+
+theorem factRefine_sound [DecidableEq ι] {G : NormalGraph ι} {A B : Ty ι} {n W h v}
+    (hA : meaning G A (n+1) W v) (hB : meaning G B (n+1) W v) (hh : HeapOk (n+1) W h) :
+    meaning G (factRefine G A B) (n+1) W v := by
+  simp only [factRefine]
+  split
+  · split
+    · exact factFilter_sound hB hA hh
+    · exact factFilter_sound hA hB hh
+  · exact factFilter_sound hA hB hh
+
 /-- A label of `A` whose clauses overlap is excluded by no type it is a
 label of. -/
 theorem labelExcluded_of_selfOverlaps [DecidableEq ι] {G : NormalGraph ι} {A : Ty ι} {b : ι}

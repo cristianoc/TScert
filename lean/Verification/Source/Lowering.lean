@@ -69,21 +69,28 @@ mutual
     (scope : List (ScopeBinding Tree)) (Γ : List (Ty Tree))
     (e : Fragment.Expr) (next : Target) : Compiler Target :=
   LoweringExecution.compileExpr
-    { compileExpr := compileExpr, executeBindingPlan := executeBindingPlan, body := body }
+    { compileExpr := compileExpr, compileExprThenAt := compileExprThenAt, executeBindingPlan := executeBindingPlan, body := body }
     fc scope Γ e next
+
+@[nospecialize] private partial def compileExprThenAt (fc : SourceClaims.Function Tree)
+    (scope : List (ScopeBinding Tree)) (Γ : List (Ty Tree))
+    (e : Fragment.Expr) (tail : List (Ty Tree) → Option (Ty Tree) → Compiler Target) : Compiler Target :=
+  LoweringExecution.compileExprThenAt
+    { compileExpr := compileExpr, compileExprThenAt := compileExprThenAt, executeBindingPlan := executeBindingPlan, body := body }
+    fc scope Γ e tail
 
 @[nospecialize] private partial def executeBindingPlan (fc : SourceClaims.Function Tree)
     (original wanted scope : List (ScopeBinding Tree)) (Γ : List (Ty Tree))
     (plan : SourceExecution.BindingPlan)
     (k : List (ScopeBinding Tree) → List (Ty Tree) → Compiler Target) : Compiler Target :=
   LoweringBindings.executeBindingPlan
-    { compileExpr := compileExpr, executeBindingPlan := executeBindingPlan, body := body }
+    { compileExpr := compileExpr, compileExprThenAt := compileExprThenAt, executeBindingPlan := executeBindingPlan, body := body }
     fc original wanted scope Γ plan k
 
 @[nospecialize] private partial def body (owner : Span) (fc : SourceClaims.Function Tree)
     (R : Ty Tree) (scope : List (ScopeBinding Tree)) (stmts : List Fragment.Stmt) : Compiler Target :=
   LoweringFlow.body
-    { compileExpr := compileExpr, executeBindingPlan := executeBindingPlan, body := body }
+    { compileExpr := compileExpr, compileExprThenAt := compileExprThenAt, executeBindingPlan := executeBindingPlan, body := body }
     owner fc R scope stmts
 end
 

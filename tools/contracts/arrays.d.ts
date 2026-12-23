@@ -28,6 +28,19 @@ type GrowSpines = { values: "any"; spines: "grow" };
 
 interface Array<T> {
   /**
+   * Appends readable ordinary arrays (for any element type) or mixes primitive
+   * items (`T & PrimitiveElement`, which skip `Symbol.isConcatSpreadable`
+   * lookup) with readable ordinary arrays.
+   * @spec ECMA-262 sec-array.prototype.concat
+   * @from ReadonlyArray
+   * @reviewed concat(...items: (T | ConcatArray<T>)[]): T[];
+   */
+  concat(...items: (readonly T[])[]): Effects<{}, Fresh<T[]>>;
+  concat(
+    ...items: ((T & PrimitiveElement) | readonly T[])[]
+  ): Effects<{}, Fresh<T[]>>;
+
+  /**
    * Reads length once and present elements (data properties); writes nothing
    * beside its callback's calls.
    * @spec ECMA-262 sec-array.prototype.foreach
@@ -668,4 +681,12 @@ interface Array<T> {
    * @requiredBy join, toString, sort
    */
   readonly [Symbol.toPrimitive]?: undefined;
+
+  /**
+   * The receiver must spread its indices, not append itself as one item.
+   * @spec ECMA-262 sec-isconcatspreadable
+   * @absentHook isConcatSpreadable
+   * @requiredBy concat
+   */
+  readonly [Symbol.isConcatSpreadable]?: undefined;
 }

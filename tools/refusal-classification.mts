@@ -2,7 +2,7 @@
  * metadata: it never decides whether a program is accepted or refused. */
 import { errorCause, ownDataProperty } from "./extern-runtime.mts";
 
-export type DiscouragedCode = "prefer-object-has-own";
+export type DiscouragedCode = "prefer-object-has-own" | "prefer-initialized-array";
 
 type DiscouragedEntry = {
   readonly code: DiscouragedCode;
@@ -12,6 +12,12 @@ type DiscouragedEntry = {
 
 /** Catalog of discouraged idioms and their preferred alternatives. */
 const discouragedCatalog: readonly DiscouragedEntry[] = [
+  {
+    code: "prefer-initialized-array",
+    alternative: "new Array<T>(n).fill(v) or Array.from({ length: n }, f)",
+    message: "new Array(…) of a length makes holes: it is read only as the receiver of the standard `fill(v)`, " +
+      "of one argument, called directly on it; creating arrays with holes is discouraged",
+  },
   {
     code: "prefer-object-has-own",
     alternative: "Object.hasOwn(obj, key)",

@@ -225,7 +225,7 @@ const dummyRef = (): TypeTerm => ({ k: "atom", name: "unknown", span: [0, 0] });
 for (const entry of globalsSpec) {
   const name = entry.member === undefined ? entry.global : `${entry.global}.${entry.member}`;
   const forms = entry.forms === undefined ? undefined
-    : Array.isArray(entry.forms) ? entry.forms : entry.forms(dummyRef, dummyRef);
+    : Array.isArray(entry.forms) ? entry.forms : entry.forms(dummyRef, dummyRef, dummyRef);
   const effects = forms ? forms.map(f => f.effect ?? entry.effect) : [entry.effect];
   recordBounded(name, effects);
 }

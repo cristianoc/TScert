@@ -15,6 +15,8 @@ open EquationGraphs (Tree)
 structure RecursiveLowering where
   compileExpr : SourceClaims.Function Tree → List (ScopeBinding Tree) → List (Ty Tree) →
     Fragment.Expr → Target → Compiler Target
+  compileExprThenAt : SourceClaims.Function Tree → List (ScopeBinding Tree) → List (Ty Tree) →
+    Fragment.Expr → (List (Ty Tree) → Option (Ty Tree) → Compiler Target) → Compiler Target
   executeBindingPlan : SourceClaims.Function Tree → List (ScopeBinding Tree) →
     List (ScopeBinding Tree) → List (ScopeBinding Tree) → List (Ty Tree) →
     SourceExecution.BindingPlan →

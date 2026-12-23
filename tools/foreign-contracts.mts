@@ -97,6 +97,7 @@ const knownTags = new Set([
  * resolves standard library / collection view / Promise references. */
 const libPlaceholderModule = "tscert/$lib";
 const viewPlaceholderModule = "tscert/$view";
+const iteratorPlaceholderModule = "tscert/$iterator";
 const promisePlaceholderModule = "tscert/$promise";
 
 const libraryTypeNames = new Set([
@@ -294,12 +295,13 @@ function parseViewFormat(raw: string, where: string): ViewFormat {
 }
 
 /** Check whether `term` contains any placeholder reference (`tscert/$lib`,
- * `tscert/$view`, or `tscert/$promise`). */
+ * `tscert/$view`, `tscert/$iterator`, or `tscert/$promise`). */
 function hasPlaceholder(term: TypeTerm): boolean {
   switch (term.k) {
     case "reference":
       return term.reference.target.module === libPlaceholderModule ||
         term.reference.target.module === viewPlaceholderModule ||
+        term.reference.target.module === iteratorPlaceholderModule ||
         term.reference.target.module === promisePlaceholderModule ||
         term.args.some(hasPlaceholder);
     case "array": return hasPlaceholder(term.element);
@@ -330,14 +332,15 @@ function hasPlaceholder(term: TypeTerm): boolean {
 }
 
 /** Rewrite placeholder references to standard library interfaces, collection
- * views, and `Promise` using the caller's resolver callbacks. */
+ * views, collection iterators, and `Promise` using the caller's resolver callbacks. */
 function resolvePlaceholders(
     term: TypeTerm,
     library?: (name: string, args: TypeTerm[]) => TypeTerm,
     view?: (kind: "Set" | "Map", args: TypeTerm[]) => TypeTerm,
     promise?: (arg: TypeTerm) => TypeTerm,
+    iterator?: (element: TypeTerm) => TypeTerm,
 ): TypeTerm {
-  const go = (t: TypeTerm): TypeTerm => resolvePlaceholders(t, library, view, promise);
+  const go = (t: TypeTerm): TypeTerm => resolvePlaceholders(t, library, view, promise, iterator);
   switch (term.k) {
     case "reference": {
       const args = term.args.map(go);
@@ -351,6 +354,12 @@ function resolvePlaceholders(
         if (!view) throw Error(`unresolved collection view reference ${name}`);
         const kind = name === "NativeSetView" ? "Set" : "Map";
         return view(kind, args);
+      }
+      if (mod === iteratorPlaceholderModule) {
+        if (!iterator) throw Error(`unresolved collection iterator reference ${name}`);
+        const [element] = args;
+        if (!element || args.length !== 1) throw Error("NativeIterator requires one type argument");
+        return iterator(element);
       }
       if (mod === promisePlaceholderModule) {
         if (!promise) throw Error("unresolved Promise reference");
@@ -2108,22 +2117,22 @@ class ContractParser {
         ...(singleForm !== undefined
           ? {
               stated: needsResolver
-                ? (library, view) => ({
+                ? (library, view, iterator) => ({
                     ...singleForm,
-                    params: singleForm.params.map(p => resolvePlaceholders(p, library, view)),
-                    ...(singleForm.rest === undefined ? {} : { rest: resolvePlaceholders(singleForm.rest, library, view) }),
-                    result: resolvePlaceholders(singleForm.result, library, view),
+                    params: singleForm.params.map(p => resolvePlaceholders(p, library, view, undefined, iterator)),
+                    ...(singleForm.rest === undefined ? {} : { rest: resolvePlaceholders(singleForm.rest, library, view, undefined, iterator) }),
+                    result: resolvePlaceholders(singleForm.result, library, view, undefined, iterator),
                   })
                 : singleForm,
             }
           : multiForms !== undefined
             ? {
                 forms: needsResolver
-                  ? (library, view) => multiForms.map(f => ({
+                  ? (library, view, iterator) => multiForms.map(f => ({
                       ...f,
-                      params: f.params.map(p => resolvePlaceholders(p, library, view)),
-                      ...(f.rest === undefined ? {} : { rest: resolvePlaceholders(f.rest, library, view) }),
-                      result: resolvePlaceholders(f.result, library, view),
+                      params: f.params.map(p => resolvePlaceholders(p, library, view, undefined, iterator)),
+                      ...(f.rest === undefined ? {} : { rest: resolvePlaceholders(f.rest, library, view, undefined, iterator) }),
+                      result: resolvePlaceholders(f.result, library, view, undefined, iterator),
                     }))
                   : multiForms,
               }
@@ -3003,7 +3012,7 @@ class ContractParser {
           hasWrapper: elem.hasWrapper,
         };
       }
-      if (name === "NativeSetView" || name === "NativeMapView" || name === "Promise" || libraryTypeNames.has(name)) {
+      if (name === "NativeSetView" || name === "NativeMapView" || name === "Promise" || name === "NativeIterator" || libraryTypeNames.has(name)) {
         const args: TypeTerm[] = [];
         let hasWrapper = true;
         if (this.current() === SyntaxKind.LessThanToken) {
@@ -3019,6 +3028,7 @@ class ContractParser {
         }
         const mod = name === "Promise" ? promisePlaceholderModule
           : (name === "NativeSetView" || name === "NativeMapView") ? viewPlaceholderModule
+          : name === "NativeIterator" ? iteratorPlaceholderModule
           : libPlaceholderModule;
         const target: DeclarationIdentity = { module: mod, name, span: spanZero };
         return {

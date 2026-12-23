@@ -53,7 +53,6 @@ import { globalsSpec, type GlobalEntry, type Stated } from "./library-globals.mt
 import type { TypeDefinition, TypeTerm } from "./declaration-types.mts";
 import { readsAsOptionalUnknown } from "./compiler-api.mts";
 import { childOf, childrenOf } from "./syntax.mts";
-import { nativeCollectionView } from "./array-prototype.mts";
 
 /** The opaque type every value-level `any` of a declaration is read as. */
 export const OPAQUE = "TScertAny";
@@ -216,8 +215,13 @@ function statedSignatures(entry: GlobalEntry): string[] | null | undefined {
   }
   const library = (name: string, args: TypeTerm[]): TypeTerm => ({ k: "reference", args, span: [0, 0],
     reference: { name, span: [0, 0], arguments: args.map(() => [0, 0]), target: { module: "typescript/lib", name, span: [0, 0] } } });
-  const stated = typeof entry.stated === "function" ? entry.stated(library, nativeCollectionView) : entry.stated;
-  const forms = typeof entry.forms === "function" ? entry.forms(library, nativeCollectionView) : entry.forms;
+  // The shadow checks TypeScript assignability, not collection provenance.
+  // Only the verifier supplies the native view / collection iterator marks.
+  const collectionView = (kind: "Set" | "Map", args: TypeTerm[]): TypeTerm =>
+    library(kind === "Set" ? "ReadonlySet" : "ReadonlyMap", args);
+  const collectionIterator = (element: TypeTerm): TypeTerm => library("IterableIterator", [element]);
+  const stated = typeof entry.stated === "function" ? entry.stated(library, collectionView, collectionIterator) : entry.stated;
+  const forms = typeof entry.forms === "function" ? entry.forms(library, collectionView, collectionIterator) : entry.forms;
   const printed = [...(stated === undefined ? [] : [stated]), ...(forms ?? [])].map(printSignature);
   const spelled = printed.filter((p): p is string => p !== null);
   return spelled.length === printed.length ? spelled : null;

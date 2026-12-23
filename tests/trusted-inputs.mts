@@ -199,7 +199,7 @@ function fixtureProject(files: Record<string, string>, lib?: string[]): { graphO
   assert.deepEqual(emptyProto.expression.fields, []);
   const emptyKeyText = (name: string | { symbol: number }) =>
     typeof name === "string" ? name : `[Symbol.${emptyDoc.symbols[name.symbol]?.name}]`;
-  assert.deepEqual(emptyProto.excludedKeys?.map(emptyKeyText), [...arraySpec.map(e => e.name), "[Symbol.toPrimitive]"]);
+  assert.deepEqual(emptyProto.excludedKeys?.map(emptyKeyText), [...arraySpec.map(e => e.name), "[Symbol.toPrimitive]", "[Symbol.isConcatSpreadable]"]);
   // Explicitly requesting the full library spec loads every reviewed member from TypeScript's declarations.
   const doc = collectDeclarations(arrays, { arrays: [0, 0], arraySpec });
   const proto = doc.definitions.find(d => d.declaration.module === "tscert/array-prototype");
@@ -210,8 +210,7 @@ function fixtureProject(files: Record<string, string>, lib?: string[]): { graphO
   const methods = proto.expression.fields.filter(f => !f.optional);
   assert.deepEqual(methods.map(f => keyText(f.name)), arraySpec.map(e => e.name));
   const absentHooks = proto.expression.fields.filter(f => f.optional);
-  assert.equal(absentHooks.length, 1);
-  assert.equal(keyText(must(absentHooks[0], "conversion hook absence").name), "[Symbol.toPrimitive]");
+  assert.deepEqual(absentHooks.map(f => keyText(f.name)), ["[Symbol.toPrimitive]", "[Symbol.isConcatSpreadable]"]);
   assert(absentHooks.every(f => f.readonly && f.type.k === "atom" && f.type.name === "undefined"));
   for (const field of methods) {
     const entry = arraySpec.find(e => e.name === keyText(field.name));
@@ -342,7 +341,7 @@ export function f(): number {
     const arrProto = charAst.declarations.definitions.find(d => d.declaration.module === "tscert/array-prototype");
     assert.ok(arrProto?.expression?.k === "object");
     assert.deepEqual(fieldNames(arrProto), [], "ArrayProto holds no methods when only length is read");
-    assert.equal(arrProto.excludedKeys?.length, arraySpec.length + 1, "ArrayProto keeps full excludedKeys");
+    assert.equal(arrProto.excludedKeys?.length, arraySpec.length + 2, "ArrayProto keeps full excludedKeys");
 
     // 2b. Single array method call loads only that method on ArrayProto.
     const pushFile = join(dir, "push-only.ts");
@@ -350,7 +349,7 @@ export function f(): number {
     const pushAst = parseFile(pushFile);
     const pushArrProto = pushAst.declarations.definitions.find(d => d.declaration.module === "tscert/array-prototype");
     assert.deepEqual(fieldNames(pushArrProto), ["push"], "ArrayProto holds only accessed push");
-    assert.equal(pushArrProto?.excludedKeys?.length, arraySpec.length + 1, "ArrayProto keeps full excludedKeys");
+    assert.equal(pushArrProto?.excludedKeys?.length, arraySpec.length + 2, "ArrayProto keeps full excludedKeys");
 
     // 3. Union-of-literal computed key loads only the union's members.
     const unionFile = join(dir, "union-key.ts");

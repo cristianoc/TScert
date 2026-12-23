@@ -140,8 +140,10 @@ assert.deepEqual(knowledge?.indices, [{ fact: { bound: { array: 1, index: 2, str
 
 // Refusal classification, parsedCodec, and readOutcome decoder boundaries.
 const legacyClass = discouraged("prefer-object-has-own");
+const holesClass = discouraged("prefer-initialized-array");
 assert.deepEqual(readClassification({ reason: "unknown" }), unknownClassification);
 assert.deepEqual(readClassification(legacyClass), legacyClass);
+assert.deepEqual(readClassification(holesClass), holesClass);
 for (const bad of [
   null,
   [],
@@ -150,6 +152,7 @@ for (const bad of [
   { reason: "discouraged" },
   { reason: "discouraged", code: "prefer-object-has-own" },
   { reason: "discouraged", code: "prefer-object-has-own", alternative: "wrong" },
+  { reason: "discouraged", code: "prefer-initialized-array", alternative: "wrong" },
   { reason: "discouraged", code: "unknown-code", alternative: "Object.hasOwn(obj, key)" },
   { reason: "discouraged", code: "prefer-object-has-own", alternative: "Object.hasOwn(obj, key)", extra: true },
   { reason: "other" },
