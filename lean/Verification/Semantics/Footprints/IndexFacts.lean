@@ -42,14 +42,18 @@ theorem intValue_num {b : UInt64} {i : Int} (h : SafeIntegers.SafeInt b i) : int
 /-- What a term reads of the value its path ends at: the safe integer it is
 (`value`), the length of its array spine (`length`), the length of
 the typed array it is (`view`), the count of UTF-16 code units of the
-string it is (`strLength`), or its 32-bit integer masked by `mask` (`bitMask`,
-for `0 ≤ mask < 2^31`). -/
+string it is (`strLength`), its 32-bit integer masked by `mask` (`bitMask`,
+for `0 ≤ mask < 2^31`), or its rounded safe integer (`floor`, `ceil`, `trunc`,
+defined when the finite double's rounded integer fits in `|z| < 2^53`). -/
 inductive Term.Kind where
   | value
   | length
   | view
   | strLength
   | bitMask (mask : Nat)
+  | floor
+  | ceil
+  | trunc
   deriving DecidableEq, Repr, Hashable
 
 /-- A term of a linear fact (ARITHMETIC.md, "Linear facts"): a root slot,
@@ -124,13 +128,21 @@ def length (s : Nat) : Term := ⟨.length, s, [], false⟩
 /-- The length of the string a slot holds. -/
 def strLength (s : Nat) : Term := ⟨.strLength, s, [], false⟩
 
-/-- Whether a kind reads a number directly (`.value` or `.bitMask`). -/
+/-- Whether a kind reads a number directly (`.value`, `.bitMask`, `.floor`,
+`.ceil`, or `.trunc`). -/
 def Kind.isNum : Kind → Bool
-  | .value | .bitMask _ => true
+  | .value | .bitMask _ | .floor | .ceil | .trunc => true
+  | _ => false
+
+/-- Whether a kind reads an integer bounded by the safe-integer range
+`|z| < 2^53` (`.value`, `.floor`, `.ceil`, or `.trunc`). -/
+def Kind.isSafeInt : Kind → Bool
+  | .value | .floor | .ceil | .trunc => true
   | _ => false
 
 /-- Whether a term reads no current heap: an entry term, which reads the
-entry state, or a slot's own value, masked value, or string length. -/
+entry state, or a slot's own value, masked value, rounded integer, or string
+length. -/
 def envOnly (t : Term) : Bool :=
   t.atEntry || ((t.kind.isNum || t.kind == .strLength) && t.path.isEmpty)
 
@@ -140,6 +152,9 @@ def Kind.code : Kind → Nat
   | .view => 2
   | .strLength => 3
   | .bitMask _ => 4
+  | .floor => 5
+  | .ceil => 6
+  | .trunc => 7
 
 def Kind.before : Kind → Kind → Bool
   | .bitMask m1, .bitMask m2 => decide (m1 < m2)
@@ -566,6 +581,40 @@ theorem bitMaskOf_range {m : Nat} {v : Val} {n : Int} (hv : bitMaskOf m v = some
     · cases hv
   | _ => cases hv
 
+/-- The floor of a finite IEEE-754 double when it fits in `|z| < 2^53`. -/
+def floorOf : Val → Option Int
+  | .num b => SafeIntegers.floorIntOfBits b
+  | _ => none
+
+/-- The ceiling of a finite IEEE-754 double when it fits in `|z| < 2^53`. -/
+def ceilOf : Val → Option Int
+  | .num b => SafeIntegers.ceilIntOfBits b
+  | _ => none
+
+/-- The truncation toward zero of a finite IEEE-754 double when it fits in
+`|z| < 2^53`. -/
+def truncOf : Val → Option Int
+  | .num b => SafeIntegers.truncIntOfBits b
+  | _ => none
+
+theorem floorOf_range {v : Val} {n : Int} (hv : floorOf v = some n) :
+    n.natAbs < 2 ^ 53 := by
+  cases v with
+  | num b => exact SafeIntegers.floorIntOfBits_range hv
+  | _ => cases hv
+
+theorem ceilOf_range {v : Val} {n : Int} (hv : ceilOf v = some n) :
+    n.natAbs < 2 ^ 53 := by
+  cases v with
+  | num b => exact SafeIntegers.ceilIntOfBits_range hv
+  | _ => cases hv
+
+theorem truncOf_range {v : Val} {n : Int} (hv : truncOf v = some n) :
+    n.natAbs < 2 ^ 53 := by
+  cases v with
+  | num b => exact SafeIntegers.truncIntOfBits_range hv
+  | _ => cases hv
+
 /-- What a kind of term reads of a value. -/
 def kindValue (h : Heap) : Term.Kind → Val → Option Int
   | .value, v => intValue v
@@ -573,6 +622,9 @@ def kindValue (h : Heap) : Term.Kind → Val → Option Int
   | .view, v => viewLengthOf v
   | .strLength, v => strLengthOf v
   | .bitMask m, v => bitMaskOf m v
+  | .floor, v => floorOf v
+  | .ceil, v => ceilOf v
+  | .trunc, v => truncOf v
 
 /-- The integer a term denotes, where it denotes one: what its kind reads of
 the value its path reads from its slot's value. -/
@@ -749,6 +801,9 @@ theorem kindValue_extend {h : Heap} (vs : List Val) {k : Term.Kind} {v : Val} {n
   | view => exact hk
   | strLength => exact hk
   | bitMask _ => exact hk
+  | floor => exact hk
+  | ceil => exact hk
+  | trunc => exact hk
 
 theorem termValue_extend {ρ : Env} {h : Heap} (vs : List Val) {t : Term} {n : Int} (ht : termValue ε ρ h t = some n) :
     termValue ε ρ (h ++ vs) t = some n := by
@@ -3640,7 +3695,7 @@ def Changes.keepsLength (c : Changes) : Bool := c.spine == .keep || c.spine == .
 def Term.keptBy (c : Changes) (first : Nat → String → Bool) (t : Term) : Bool :=
   t.atEntry || t.pathKeptBy c first &&
   (match t.kind with
-    | .value | .bitMask _ => true
+    | .value | .bitMask _ | .floor | .ceil | .trunc => true
     | .length => c.keepsLength || (t.path.isEmpty && first t.slot "[]")
     | .view => true
     | .strLength => t.path.isEmpty)
@@ -3686,6 +3741,9 @@ theorem kindValue_kept {c : Changes} {h h' : Heap} (hc : c.Holds h h') {k : Term
   | value => exact hk
   | strLength => exact hk
   | bitMask _ => exact hk
+  | floor => exact hk
+  | ceil => exact hk
+  | trunc => exact hk
   | length =>
     obtain ⟨s, ls, hs, hls, rfl, hm⟩ := lengthOf_spine hk
     have hst := hlen rfl
@@ -3768,6 +3826,15 @@ theorem termValue_kept {c : Changes} {first : Nat → String → Bool} {ρ : Env
     | bitMask m =>
       cases w <;> simp only [kindValue, bitMaskOf, reduceCtorEq] at hkw
       rfl
+    | floor =>
+      cases w <;> simp only [kindValue, floorOf, reduceCtorEq] at hkw
+      rfl
+    | ceil =>
+      cases w <;> simp only [kindValue, ceilOf, reduceCtorEq] at hkw
+      rfl
+    | trunc =>
+      cases w <;> simp only [kindValue, truncOf, reduceCtorEq] at hkw
+      rfl
     | length =>
       obtain ⟨st, ls, hs, -⟩ := lengthOf_spine hkw
       cases w
@@ -3793,12 +3860,12 @@ theorem termValue_kept {c : Changes} {first : Nat → String → Bool} {ρ : Env
       exact lengthOf_of_spine hst (hf s "[]" fs cd o st _ hfs hv hl hls) hm
     all_goals rw [hv] at hst; simp [Footprints.spineOf, Footprints.fieldsOf] at hst
   have hkind' : (match kind with
-      | .value | .bitMask _ => true
+      | .value | .bitMask _ | .floor | .ceil | .trunc => true
       | .length => c.keepsLength
       | .view => true
       | .strLength => true) = true := by
     cases kind with
-    | value | bitMask _ => rfl
+    | value | bitMask _ | floor | ceil | trunc => rfl
     | strLength => rfl
     | view => rfl
     | length =>

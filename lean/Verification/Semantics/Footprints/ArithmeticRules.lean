@@ -387,6 +387,17 @@ def shr : ArithRule where
   conclusion := [⟨[(.result, { byPower := 1 }), (.left, { lit := -1 })], {}⟩,
     ⟨[(.left, { lit := 1 }), (.result, { byPower := -1 })], { lit := -1, byPower := 1 }⟩]
 
+/-- **Ushr**: `0 ≤ x < 2^32` gives `2^{d'}·y ≤ x ≤ 2^{d'}·y + 2^{d'} − 1`. -/
+def ushr : ArithRule where
+  name := "Ushr"
+  op := .binary .ushr
+  left := .safeInteger
+  right := .constant shiftCount
+  premises := [fact [(.left, -1)] 0, fact [(.left, 1)] (2 ^ 32 - 1)]
+  result := .safeInteger
+  conclusion := [⟨[(.result, { byPower := 1 }), (.left, { lit := -1 })], {}⟩,
+    ⟨[(.left, { lit := 1 }), (.result, { byPower := -1 })], { lit := -1, byPower := 1 }⟩]
+
 /-- **Mask**, its range: for any number `x` and `0 ≤ x' < 2^31`,
 `0 ≤ y ≤ x'`. -/
 def maskRange : ArithRule where
@@ -640,7 +651,7 @@ def newView : ArithRule where
 
 /-- The rules, in the paper's order. -/
 def rules : List ArithRule :=
-  [add, sub, scale, shr, maskRange, maskBound, shl, bitOr, strLength, strRead, concat,
+  [add, sub, scale, shr, ushr, maskRange, maskBound, shl, bitOr, strLength, strRead, concat,
     charCodeAt, codePointAt, codePointPair, indexOf, indexOfNonempty, slice, arrayIndexOf, newView,
     viewLength, viewRead, viewWrite, viewWriteAny]
 
@@ -756,6 +767,44 @@ theorem shr_bits : shr.SoundBits .shr := by
   refine ⟨v .left / Q, ?_, ?_⟩
   · simp only [arithBits, hx, hn, hQ]
     exact safe_int32 hq0 hq1
+  · intro F hF
+    simp only [List.mem_cons, List.not_mem_nil, or_false] at hF
+    rcases hF with rfl | rfl <;>
+      simp only [RuleFact.Holds, sumTerms, Coef.eval, resultAt, Int.zero_mul, Int.zero_add, Int.add_zero, Int.one_mul, Int.neg_mul, hQ] <;> omega
+
+theorem ushr_bits : ushr.SoundBits .ushr := by
+  intro a b v ha hb hp
+  simp only [ushr, shiftCount, Domain.Admits, Right.Admits, Right.bound, Normalisation.apply] at ha hb hp ⊢
+  have h1 := hp _ (List.mem_cons_self ..)
+  have h2 := hp _ (List.mem_cons_of_mem _ (List.mem_cons_self ..))
+  simp only [fact, RuleFact.Holds, sumTerms, Coef.eval, List.map_cons, List.map_nil] at h1 h2
+  have hx : (toUint32 a : Int) = v .left := by
+    have ht := toInt32_safe ha
+    unfold toUint32
+    rw [ht]
+    unfold wrapInt32
+    dsimp only
+    have hmod : v .left % (2 ^ 32 : Int) = v .left := Int.emod_eq_of_lt (by omega) (by omega)
+    rw [hmod]
+    split <;> split <;> omega
+  have hk := shiftCount_toUint32 hb.1
+  generalize hK : (v .right % 32) = K at *
+  have hK0 : 0 ≤ K := by omega
+  have hn : toUint32 b % 32 = K.toNat := by omega
+  have hP : (0 : Int) < 2 ^ K.toNat := Int.pow_pos (by decide)
+  generalize hQ : (2 : Int) ^ K.toNat = Q at *
+  have hlo := Int.emod_nonneg (v .left) (Int.ne_of_gt hP)
+  have hhi := Int.emod_lt_of_pos (v .left) hP
+  have he := Int.emod_add_mul_ediv (v .left) Q
+  have hdiv : ((toUint32 a : Int) / (2 : Int) ^ K.toNat) = v .left / Q := by
+    rw [hx, hQ]
+  have hq0 : 0 ≤ v .left / Q := Int.ediv_nonneg (by omega) (by omega)
+  have hq1 : v .left / Q < 2 ^ 32 := by
+    have := Int.ediv_le_self Q (show 0 ≤ v .left by omega); omega
+  refine ⟨v .left / Q, ?_, ?_⟩
+  · simp only [arithBits, hn]
+    rw [hdiv]
+    exact safeInt_int32Bits (by omega)
   · intro F hF
     simp only [List.mem_cons, List.not_mem_nil, or_false] at hF
     rcases hF with rfl | rfl <;>
@@ -1305,6 +1354,7 @@ theorem add_sound : add.Sound := ArithRule.sound_of_bits rfl ⟨rfl, by decide, 
 theorem sub_sound : sub.Sound := ArithRule.sound_of_bits rfl ⟨rfl, by decide, by decide⟩ rfl sub_bits
 theorem scale_sound : scale.Sound := ArithRule.sound_of_bits rfl ⟨rfl, by decide, by decide⟩ rfl scale_bits
 theorem shr_sound : shr.Sound := ArithRule.sound_of_bits rfl ⟨rfl, by decide, by decide⟩ rfl shr_bits
+theorem ushr_sound : ushr.Sound := ArithRule.sound_of_bits rfl ⟨rfl, by decide, by decide⟩ rfl ushr_bits
 theorem maskRange_sound : maskRange.Sound := ArithRule.sound_of_bits rfl ⟨rfl, by decide, by decide⟩ rfl maskRange_bits
 theorem maskBound_sound : maskBound.Sound := ArithRule.sound_of_bits rfl ⟨rfl, by decide, by decide⟩ rfl maskBound_bits
 theorem shl_sound : shl.Sound := ArithRule.sound_of_bits rfl ⟨rfl, by decide, by decide⟩ rfl shl_bits
@@ -1377,11 +1427,12 @@ contracts. -/
 theorem rules_sound : ∀ r ∈ rules, r.trust = .proved → r.Sound := by
   intro r hr ht
   simp only [rules, List.mem_cons, List.not_mem_nil, or_false] at hr
-  rcases hr with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
+  rcases hr with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
   · exact add_sound
   · exact sub_sound
   · exact scale_sound
   · exact shr_sound
+  · exact ushr_sound
   · exact maskRange_sound
   · exact maskBound_sound
   · exact shl_sound
@@ -1396,8 +1447,8 @@ derivation apply it. -/
 theorem rules_bits : ∀ r ∈ rules, ∀ o, r.op = .binary o → r.numericDomains = true → r.SoundBits o := by
   intro r hr o ho hd
   simp only [rules, List.mem_cons, List.not_mem_nil, or_false] at hr
-  rcases hr with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;>
-    simp only [add, sub, scale, shr, maskRange, maskBound, shl, bitOr, strLength, strRead, concat, viewLength,
+  rcases hr with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;>
+    simp only [add, sub, scale, shr, ushr, maskRange, maskBound, shl, bitOr, strLength, strRead, concat, viewLength,
       viewRead, viewWrite, viewWriteAny, charCodeAt, codePointAt, codePointPair, indexOf, indexOfNonempty, slice,
       arrayIndexOf, newView, Operation.binary.injEq, reduceCtorEq] at ho
   all_goals first
@@ -1407,6 +1458,7 @@ theorem rules_bits : ∀ r ∈ rules, ∀ o, r.op = .binary o → r.numericDomai
         | exact sub_bits
         | exact scale_bits
         | exact shr_bits
+        | exact ushr_bits
         | exact maskRange_bits
         | exact maskBound_bits
         | exact shl_bits
@@ -1417,8 +1469,8 @@ numbers. -/
 theorem rules_numeric : ∀ r ∈ rules, ∀ o, r.op = .binary o → r.numericDomains = true → r.numeric o = true := by
   intro r hr o ho hd
   simp only [rules, List.mem_cons, List.not_mem_nil, or_false] at hr
-  rcases hr with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;>
-    simp only [add, sub, scale, shr, maskRange, maskBound, shl, bitOr, strLength, strRead, concat, viewLength,
+  rcases hr with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;>
+    simp only [add, sub, scale, shr, ushr, maskRange, maskBound, shl, bitOr, strLength, strRead, concat, viewLength,
       viewRead, viewWrite, viewWriteAny, charCodeAt, codePointAt, codePointPair, indexOf, indexOfNonempty, slice,
       arrayIndexOf, newView, Operation.binary.injEq, reduceCtorEq] at ho
   all_goals first
@@ -1431,8 +1483,8 @@ theorem rules_closed : ∀ r ∈ rules, ∀ o, r.op = .binary o → (r.left = .s
     r.third = none ∧ (r.result = .safeInteger ∨ r.result = .number) := by
   intro r hr o ho hl
   simp only [rules, List.mem_cons, List.not_mem_nil, or_false] at hr
-  rcases hr with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;>
-    simp_all [add, sub, scale, shr, maskRange, maskBound, shl, bitOr, strLength, strRead, concat, viewLength,
+  rcases hr with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;>
+    simp_all [add, sub, scale, shr, ushr, maskRange, maskBound, shl, bitOr, strLength, strRead, concat, viewLength,
       viewRead, viewWrite, viewWriteAny, charCodeAt, codePointAt, codePointPair, indexOf, indexOfNonempty, slice,
       arrayIndexOf, newView]
 
@@ -1440,7 +1492,7 @@ theorem rules_closed : ∀ r ∈ rules, ∀ o, r.op = .binary o → (r.left = .s
 theorem rules_evaluate : ∀ r ∈ rules, r.trust = .proved → r.op.evaluates = true := by
   intro r hr ht
   simp only [rules, List.mem_cons, List.not_mem_nil, or_false] at hr
-  rcases hr with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;>
+  rcases hr with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;>
     first | rfl | cases ht
 
 /-- **A step of a rule's operation**: its result is `arithBits` of its

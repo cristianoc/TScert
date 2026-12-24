@@ -719,7 +719,7 @@ def termRange (t : Term) : List (Linear.Fact Term) :=
   | .length => lengthRange t
   | .view | .strLength => viewRange t
   | .bitMask m => bitMaskRange t m
-  | .value => []
+  | .value | .floor | .ceil | .trunc => []
 
 /-- The linear facts a fact states: a linear fact itself, with the range of
 each length and typed-array length it names; a length atom `length(x, n)` as the
@@ -849,7 +849,7 @@ private theorem termAt_ne_nullish {ρ : Env} {h : Heap} {t : Term}
     simp only [readPath, Option.bind_some] at hs
     cases hk : t.kind <;> cases hv : ρ t.slot <;>
       simp [hk, hv, kindValue, intValue, lengthOf, Footprints.spineOf, Footprints.fieldsOf,
-        viewLengthOf, strLengthOf, bitMaskOf] at hs ⊢
+        viewLengthOf, strLengthOf, bitMaskOf, floorOf, ceilOf, truncOf] at hs ⊢
   | cons f rest =>
     rw [hp] at hs
     cases hv : ρ t.slot <;> simp [hv, readPath] at hs ⊢
@@ -1010,7 +1010,7 @@ linear fact names it; a slot's value, where an atom states the slot a safe
 integer (`intSlot`); a slot's length, where a length atom names it. -/
 def termDefined (as : List IndexAtom) (t : Term) : Bool :=
   (!t.atEntry && t.path.isEmpty && match t.kind with
-    | .value => intSlot as t.slot
+    | .value | .floor | .ceil | .trunc => intSlot as t.slot
     | .bitMask m => decide (m < 2 ^ 31) && intSlot as t.slot
     | .length => as.any fun a => a.cond.isNone && match a.fact with
       | .length y _ => y == t.slot
@@ -1055,11 +1055,16 @@ theorem strRange_holds {ρ h} {t : Term} (hk : t.kind = .strLength) (hx : (termV
   simp only [viewRange, List.mem_cons, List.not_mem_nil, or_false] at hF
   rcases hF with rfl | rfl <;> simp only [Linear.Fact.Holds, Linear.Form.eval, hv] <;> omega
 
-theorem valueRange_holds {ρ h} {t : Term} (hk : t.kind = .value) (hx : (termValue ε ρ h t).isSome) :
+theorem valueRange_holds {ρ h} {t : Term} (hk : t.kind.isSafeInt = true) (hx : (termValue ε ρ h t).isSome) :
     ∀ F ∈ valueRange t, F.Holds (termValuation ε ρ h) := by
   obtain ⟨H, v, n, hkv, hn⟩ := termValue_kind hx
-  rw [hk] at hkv
-  obtain ⟨b, -, hs, -⟩ := intValue_safe hkv
+  have hrange : n.natAbs < 2 ^ 53 := by
+    cases htk : t.kind with
+    | value => rw [htk] at hkv; obtain ⟨b, -, hs, -⟩ := intValue_safe hkv; exact hs
+    | floor => rw [htk] at hkv; exact floorOf_range hkv
+    | ceil => rw [htk] at hkv; exact ceilOf_range hkv
+    | trunc => rw [htk] at hkv; exact truncOf_range hkv
+    | length | view | strLength | bitMask _ => rw [htk] at hk; simp [Term.Kind.isSafeInt] at hk
   have hv : termValuation ε ρ h t = n := by simp [termValuation, hn]
   intro F hF
   simp only [valueRange, List.mem_cons, List.not_mem_nil, or_false] at hF
@@ -1083,7 +1088,7 @@ theorem termRange_holds {ρ h} {t : Term} (hx : (termValue ε ρ h t).isSome) :
   · exact viewRange_holds (by assumption) hx
   · exact strRange_holds (by assumption) hx
   · exact bitMaskRange_holds (by assumption) hx
-  · simp
+  all_goals simp
 
 theorem factLinear_holds {f : IndexFact} {ρ h} (hf : f.HoldsAt ε ρ h) :
     ∀ F ∈ factLinear f, F.Holds (termValuation ε ρ h) := by
@@ -1151,6 +1156,18 @@ theorem termDefined_sound {as : List IndexAtom} {ρ h} (he : IndexHolds ε as ρ
     simp only [List.isEmpty_nil, Bool.true_and] at ht
     cases k with
     | value => exact intSlot_sound he ht
+    | floor =>
+      obtain ⟨z, hz⟩ := Option.isSome_iff_exists.mp (intSlot_sound he ht)
+      obtain ⟨b, hb, h1, h2⟩ := intValue_safe hz
+      simp only [termValue_nil, kindValue, floorOf, hb, SafeIntegers.safe_floorIntOfBits ⟨h1, h2⟩, Option.isSome_some]
+    | ceil =>
+      obtain ⟨z, hz⟩ := Option.isSome_iff_exists.mp (intSlot_sound he ht)
+      obtain ⟨b, hb, h1, h2⟩ := intValue_safe hz
+      simp only [termValue_nil, kindValue, ceilOf, hb, SafeIntegers.safe_ceilIntOfBits ⟨h1, h2⟩, Option.isSome_some]
+    | trunc =>
+      obtain ⟨z, hz⟩ := Option.isSome_iff_exists.mp (intSlot_sound he ht)
+      obtain ⟨b, hb, h1, h2⟩ := intValue_safe hz
+      simp only [termValue_nil, kindValue, truncOf, hb, SafeIntegers.safe_truncIntOfBits ⟨h1, h2⟩, Option.isSome_some]
     | bitMask m =>
       simp only [Bool.and_eq_true, decide_eq_true_eq] at ht
       obtain ⟨hm, hi⟩ := ht
@@ -1209,11 +1226,11 @@ theorem definedTerms_sound {as : List IndexAtom} {ρ h} (he : IndexHolds ε as �
 defined (`definedTerms`): the facts an entailment reads where the linear facts
 alone entail no goal (`entailsKnown`). -/
 def valueRanges (as : List IndexAtom) : List (Linear.Fact Term) :=
-  ((definedTerms as).filter (·.kind == .value)).eraseDups.flatMap valueRange
+  ((definedTerms as).filter (·.kind.isSafeInt)).eraseDups.flatMap valueRange
 
 /-- `valueRanges` deduplicated by hashing (`Linear.dedupHash_eq`). -/
 def valueRangesHash (as : List IndexAtom) : List (Linear.Fact Term) :=
-  (Linear.dedupHash ((definedTerms as).filter (·.kind == .value))).flatMap valueRange
+  (Linear.dedupHash ((definedTerms as).filter (·.kind.isSafeInt))).flatMap valueRange
 
 @[csimp] theorem valueRanges_eq_hash : @valueRanges = @valueRangesHash := by
   funext as; simp only [valueRanges, valueRangesHash, Linear.dedupHash_eq]
@@ -1221,14 +1238,14 @@ def valueRangesHash (as : List IndexAtom) : List (Linear.Fact Term) :=
 /-- `valueRanges` with the terms not made unique: the same facts, each as often
 as its term is stated defined. -/
 def rangesRaw (as : List IndexAtom) : List (Linear.Fact Term) :=
-  ((definedTerms as).filter (·.kind == .value)).flatMap valueRange
+  ((definedTerms as).filter (·.kind.isSafeInt)).flatMap valueRange
 
 theorem valueRanges_holds {as : List IndexAtom} {ρ h} (he : IndexHolds ε as ρ h) :
     ∀ F ∈ valueRanges as, F.Holds (termValuation ε ρ h) := by
   intro F hF
   obtain ⟨t, ht, hF⟩ := List.mem_flatMap.mp hF
   obtain ⟨ht, hk⟩ := List.mem_filter.mp (List.mem_eraseDups.mp ht)
-  exact valueRange_holds (by simpa using hk) (definedTerms_sound he ht) F hF
+  exact valueRange_holds hk (definedTerms_sound he ht) F hF
 
 theorem rangesRaw_holds {as : List IndexAtom} {ρ h} (he : IndexHolds ε as ρ h) :
     ∀ F ∈ rangesRaw as, F.Holds (termValuation ε ρ h) := by
@@ -1390,7 +1407,7 @@ theorem readBridge {ls : HeapLinks.Links} {ρ : Env} {h : Heap} (hl : HeapLinks.
       simp only [termValue, termAt, Bool.false_eq_true, ite_false, hnone, Option.bind_none, hr.2]
       cases p with
       | nil => cases k <;> simp [readPath, kindValue, intValue, lengthOf, viewLengthOf, strLengthOf, bitMaskOf,
-          Footprints.spineOf, Footprints.fieldsOf]
+          floorOf, ceilOf, truncOf, Footprints.spineOf, Footprints.fieldsOf]
       | cons q p => simp [readPath]
 
 /-- The read links a bridge follows, as `(cell, field, value)`: the reads of
@@ -7814,7 +7831,7 @@ theorem abstractAtElem_eq {ls : HeapLinks.Links} {dropped : Nat → Bool}
       | cons f q =>
         simp only [Option.some.injEq] at hab; subst hab
         exact hproj .value (f :: q)
-    | length | view | strLength | bitMask _ =>
+    | length | view | strLength | bitMask _ | floor | ceil | trunc =>
       simp only [Option.some.injEq] at hab; subst hab
       exact hproj _ p
   · split at hab

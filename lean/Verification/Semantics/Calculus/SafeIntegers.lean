@@ -885,4 +885,1031 @@ theorem indexOfBits_safe {b : UInt64} {j : Int} (hb : SafeInt b j) (h0 : 0 ≤ j
     have : b = 0x8000000000000000 := UInt64.toNat_inj.mp (by rw [he]; simp [bitsOfNat_zero])
     subst this; rfl
 
+/-! ## Floor, ceil, trunc decoders and exact integer-boundary division -/
+
+/-- Exact mathematical floor of a finite IEEE-754 binary64 double when it fits
+in the safe-integer range `|z| < 2^53`; `none` for NaN, infinities, or values
+whose floor lies outside `(-2^53, 2^53)`. -/
+def floorIntOfBits (x : UInt64) : Option Int :=
+  let e := ((x >>> 52) &&& 0x7ff).toNat
+  let m := (x &&& 0xfffffffffffff).toNat
+  let negative := x >>> 63 == 1
+  if e == 0x7ff then none
+  else
+    let mant : Int := if e == 0 then m else m + 2 ^ 52
+    let signed := if negative then -mant else mant
+    let shift : Int := (if e == 0 then 1 else (e : Int)) - 1075
+    let z : Int := if 0 ≤ shift then signed * 2 ^ shift.toNat else signed / (2 ^ (-shift).toNat : Int)
+    if z.natAbs < 2 ^ 53 then some z else none
+
+/-- Exact mathematical ceiling of a finite IEEE-754 binary64 double when it fits
+in the safe-integer range `|z| < 2^53`. -/
+def ceilIntOfBits (x : UInt64) : Option Int :=
+  let e := ((x >>> 52) &&& 0x7ff).toNat
+  let m := (x &&& 0xfffffffffffff).toNat
+  let negative := x >>> 63 == 1
+  if e == 0x7ff then none
+  else
+    let mant : Int := if e == 0 then m else m + 2 ^ 52
+    let signed := if negative then -mant else mant
+    let shift : Int := (if e == 0 then 1 else (e : Int)) - 1075
+    let z : Int := if 0 ≤ shift then signed * 2 ^ shift.toNat else -((-signed) / (2 ^ (-shift).toNat : Int))
+    if z.natAbs < 2 ^ 53 then some z else none
+
+/-- Exact mathematical truncation toward zero of a finite IEEE-754 binary64
+double when it fits in the safe-integer range `|z| < 2^53`. -/
+def truncIntOfBits (x : UInt64) : Option Int :=
+  let e := ((x >>> 52) &&& 0x7ff).toNat
+  let m := (x &&& 0xfffffffffffff).toNat
+  let negative := x >>> 63 == 1
+  if e == 0x7ff then none
+  else
+    let mant : Int := if e == 0 then m else m + 2 ^ 52
+    let signed := if negative then -mant else mant
+    let shift : Int := (if e == 0 then 1 else (e : Int)) - 1075
+    let z : Int := if 0 ≤ shift then signed * 2 ^ shift.toNat else signed.tdiv (2 ^ (-shift).toNat : Int)
+    if z.natAbs < 2 ^ 53 then some z else none
+
+theorem floorIntOfBits_range {x : UInt64} {z : Int} (h : floorIntOfBits x = some z) :
+    z.natAbs < 2 ^ 53 := by
+  unfold floorIntOfBits at h
+  dsimp only at h
+  by_cases he : (((x >>> 52 &&& 0x7ff).toNat == 0x7ff) = true)
+  · rw [ite_eq_left he] at h; cases h
+  · rw [ite_eq_right he] at h
+    let e := ((x >>> 52) &&& 0x7ff).toNat
+    let m := (x &&& 0xfffffffffffff).toNat
+    let mant : Int := if e == 0 then m else m + 2 ^ 52
+    let signed : Int := if x >>> 63 == 1 then -mant else mant
+    let shift : Int := (if e == 0 then (1 : Int) else (e : Int)) - 1075
+    let z0 : Int := if 0 ≤ shift then signed * 2 ^ shift.toNat else signed / (2 ^ (-shift).toNat : Int)
+    change (if z0.natAbs < 2 ^ 53 then some z0 else none) = some z at h
+    by_cases hz : z0.natAbs < 2 ^ 53
+    · rw [ite_eq_left hz] at h; injection h with h; subst h; exact hz
+    · rw [ite_eq_right hz] at h; cases h
+
+theorem ceilIntOfBits_range {x : UInt64} {z : Int} (h : ceilIntOfBits x = some z) :
+    z.natAbs < 2 ^ 53 := by
+  unfold ceilIntOfBits at h
+  dsimp only at h
+  by_cases he : (((x >>> 52 &&& 0x7ff).toNat == 0x7ff) = true)
+  · rw [ite_eq_left he] at h; cases h
+  · rw [ite_eq_right he] at h
+    let e := ((x >>> 52) &&& 0x7ff).toNat
+    let m := (x &&& 0xfffffffffffff).toNat
+    let mant : Int := if e == 0 then m else m + 2 ^ 52
+    let signed : Int := if x >>> 63 == 1 then -mant else mant
+    let shift : Int := (if e == 0 then (1 : Int) else (e : Int)) - 1075
+    let z0 : Int := if 0 ≤ shift then signed * 2 ^ shift.toNat else -((-signed) / (2 ^ (-shift).toNat : Int))
+    change (if z0.natAbs < 2 ^ 53 then some z0 else none) = some z at h
+    by_cases hz : z0.natAbs < 2 ^ 53
+    · rw [ite_eq_left hz] at h; injection h with h; subst h; exact hz
+    · rw [ite_eq_right hz] at h; cases h
+
+theorem truncIntOfBits_range {x : UInt64} {z : Int} (h : truncIntOfBits x = some z) :
+    z.natAbs < 2 ^ 53 := by
+  unfold truncIntOfBits at h
+  dsimp only at h
+  by_cases he : (((x >>> 52 &&& 0x7ff).toNat == 0x7ff) = true)
+  · rw [ite_eq_left he] at h; cases h
+  · rw [ite_eq_right he] at h
+    let e := ((x >>> 52) &&& 0x7ff).toNat
+    let m := (x &&& 0xfffffffffffff).toNat
+    let mant : Int := if e == 0 then m else m + 2 ^ 52
+    let signed : Int := if x >>> 63 == 1 then -mant else mant
+    let shift : Int := (if e == 0 then (1 : Int) else (e : Int)) - 1075
+    let z0 : Int := if 0 ≤ shift then signed * 2 ^ shift.toNat else signed.tdiv (2 ^ (-shift).toNat : Int)
+    change (if z0.natAbs < 2 ^ 53 then some z0 else none) = some z at h
+    by_cases hz : z0.natAbs < 2 ^ 53
+    · rw [ite_eq_left hz] at h; injection h with h; subst h; exact hz
+    · rw [ite_eq_right hz] at h; cases h
+
+private theorem ediv_mul_le_self {s d : Int} (hd : 0 < d) : s / d * d ≤ s := by
+  have h1 := Int.emod_add_mul_ediv s d
+  have h2 := Int.emod_nonneg s (by omega : d ≠ 0)
+  rw [Int.mul_comm] at h1
+  omega
+
+private theorem lt_ediv_add_one_mul_self {s d : Int} (hd : 0 < d) : s < (s / d + 1) * d := by
+  have h1 := Int.emod_add_mul_ediv s d
+  have h2 := Int.emod_lt_of_pos s hd
+  rw [Int.mul_comm] at h1
+  rw [Int.add_mul, Int.one_mul]
+  omega
+
+private theorem ediv_unique_of_bounds {s d z : Int} (hd : 0 < d) (hlo : z * d ≤ s) (hhi : s < (z + 1) * d) :
+    s / d = z := by
+  have h1 := ediv_mul_le_self (s := s) hd
+  have h2 := lt_ediv_add_one_mul_self (s := s) hd
+  have h3 : z * d < (s / d + 1) * d := Int.lt_of_le_of_lt hlo h2
+  have h4 : s / d * d < (z + 1) * d := Int.lt_of_le_of_lt h1 hhi
+  have h5 : z < s / d + 1 := (Int.mul_lt_mul_right hd).mp h3
+  have h6 : s / d < z + 1 := (Int.mul_lt_mul_right hd).mp h4
+  omega
+
+private theorem tdiv_of_ediv_nonneg {s d : Int} (hs : 0 ≤ s) : s.tdiv d = s / d :=
+  Int.tdiv_eq_ediv_of_nonneg hs
+
+private theorem tdiv_of_ediv_nonpos {s d : Int} (hs : s ≤ 0) : s.tdiv d = -((-s) / d) := by
+  have h1 : (-s).tdiv d = (-s) / d := Int.tdiv_eq_ediv_of_nonneg (by omega)
+  rw [Int.neg_tdiv] at h1
+  omega
+
+theorem floorIntOfBits_of_doubleIntOrder {x : UInt64} {z : Int} (hz : z.natAbs < 2 ^ 53)
+    (hlo : doubleIntOrder x z = some .eq ∨ doubleIntOrder x z = some .gt)
+    (hhi : doubleIntOrder x (z + 1) = some .lt) :
+    floorIntOfBits x = some z := by
+  unfold floorIntOfBits
+  unfold doubleIntOrder at hlo hhi
+  dsimp only at hlo hhi ⊢
+  let e := ((x >>> 52) &&& 0x7ff).toNat
+  let m := (x &&& 0xfffffffffffff).toNat
+  let negative := x >>> 63 == 1
+  by_cases he : ((e == 0x7ff) = true)
+  · rw [ite_eq_left he] at hlo hhi
+    by_cases hm : ((m != 0) = true)
+    · rw [ite_eq_left hm] at hhi; cases hhi
+    · rw [ite_eq_right hm] at hlo hhi
+      by_cases hn : (negative = true)
+      · rw [ite_eq_left hn] at hlo; rcases hlo with h | h <;> cases h
+      · rw [ite_eq_right hn] at hhi; cases hhi
+  · rw [ite_eq_right he] at hlo hhi ⊢
+    let mant : Int := if e == 0 then m else m + 2 ^ 52
+    let signed : Int := if negative then -mant else mant
+    let shift : Int := (if e == 0 then (1 : Int) else (e : Int)) - 1075
+    change (if (if 0 ≤ shift then signed * 2 ^ shift.toNat else signed / (2 ^ (-shift).toNat : Int)).natAbs < 2 ^ 53
+        then some (if 0 ≤ shift then signed * 2 ^ shift.toNat else signed / (2 ^ (-shift).toNat : Int)) else none) = some z
+    change (if 0 ≤ shift then some (compare (signed * 2 ^ shift.toNat) z)
+        else some (compare signed (z * 2 ^ (-shift).toNat))) = some .eq ∨
+        (if 0 ≤ shift then some (compare (signed * 2 ^ shift.toNat) z)
+        else some (compare signed (z * 2 ^ (-shift).toNat))) = some .gt at hlo
+    change (if 0 ≤ shift then some (compare (signed * 2 ^ shift.toNat) (z + 1))
+        else some (compare signed ((z + 1) * 2 ^ (-shift).toNat))) = some .lt at hhi
+    by_cases hsh : 0 ≤ shift
+    · rw [ite_eq_left hsh] at hlo hhi ⊢
+      have hge : z ≤ signed * 2 ^ shift.toNat := by
+        rcases hlo with h | h <;> rw [Option.some.injEq] at h
+        · rw [Int.compare_eq_eq] at h; omega
+        · rw [Int.compare_eq_gt] at h; omega
+      rw [Option.some.injEq, Int.compare_eq_lt] at hhi
+      have heq : signed * 2 ^ shift.toNat = z := by omega
+      rw [heq, ite_eq_left hz]
+    · rw [ite_eq_right hsh] at hlo hhi ⊢
+      have hd : (0 : Int) < (2 : Int) ^ (-shift).toNat := Int.pow_pos (by decide)
+      have hge : z * 2 ^ (-shift).toNat ≤ signed := by
+        rcases hlo with h | h <;> rw [Option.some.injEq] at h
+        · rw [Int.compare_eq_eq] at h; omega
+        · rw [Int.compare_eq_gt] at h; omega
+      rw [Option.some.injEq, Int.compare_eq_lt] at hhi
+      have hf := ediv_unique_of_bounds hd hge hhi
+      rw [hf, ite_eq_left hz]
+
+theorem ceilIntOfBits_of_doubleIntOrder {x : UInt64} {z : Int} (hz : z.natAbs < 2 ^ 53)
+    (hlo : doubleIntOrder x (z - 1) = some .gt)
+    (hhi : doubleIntOrder x z = some .eq ∨ doubleIntOrder x z = some .lt) :
+    ceilIntOfBits x = some z := by
+  unfold ceilIntOfBits
+  unfold doubleIntOrder at hlo hhi
+  dsimp only at hlo hhi ⊢
+  let e := ((x >>> 52) &&& 0x7ff).toNat
+  let m := (x &&& 0xfffffffffffff).toNat
+  let negative := x >>> 63 == 1
+  by_cases he : ((e == 0x7ff) = true)
+  · rw [ite_eq_left he] at hlo hhi
+    by_cases hm : ((m != 0) = true)
+    · rw [ite_eq_left hm] at hlo; cases hlo
+    · rw [ite_eq_right hm] at hlo hhi
+      by_cases hn : (negative = true)
+      · rw [ite_eq_left hn] at hlo; cases hlo
+      · rw [ite_eq_right hn] at hhi; rcases hhi with h | h <;> cases h
+  · rw [ite_eq_right he] at hlo hhi ⊢
+    let mant : Int := if e == 0 then m else m + 2 ^ 52
+    let signed : Int := if negative then -mant else mant
+    let shift : Int := (if e == 0 then (1 : Int) else (e : Int)) - 1075
+    change (if (if 0 ≤ shift then signed * 2 ^ shift.toNat else -((-signed) / (2 ^ (-shift).toNat : Int))).natAbs < 2 ^ 53
+        then some (if 0 ≤ shift then signed * 2 ^ shift.toNat else -((-signed) / (2 ^ (-shift).toNat : Int))) else none) = some z
+    change (if 0 ≤ shift then some (compare (signed * 2 ^ shift.toNat) (z - 1))
+        else some (compare signed ((z - 1) * 2 ^ (-shift).toNat))) = some .gt at hlo
+    change (if 0 ≤ shift then some (compare (signed * 2 ^ shift.toNat) z)
+        else some (compare signed (z * 2 ^ (-shift).toNat))) = some .eq ∨
+        (if 0 ≤ shift then some (compare (signed * 2 ^ shift.toNat) z)
+        else some (compare signed (z * 2 ^ (-shift).toNat))) = some .lt at hhi
+    by_cases hsh : 0 ≤ shift
+    · rw [ite_eq_left hsh] at hlo hhi ⊢
+      rw [Option.some.injEq, Int.compare_eq_gt] at hlo
+      have hle : signed * 2 ^ shift.toNat ≤ z := by
+        rcases hhi with h | h <;> rw [Option.some.injEq] at h
+        · rw [Int.compare_eq_eq] at h; omega
+        · rw [Int.compare_eq_lt] at h; omega
+      have heq : signed * 2 ^ shift.toNat = z := by omega
+      rw [heq, ite_eq_left hz]
+    · rw [ite_eq_right hsh] at hlo hhi ⊢
+      have hd : (0 : Int) < (2 : Int) ^ (-shift).toNat := Int.pow_pos (by decide)
+      rw [Option.some.injEq, Int.compare_eq_gt] at hlo
+      have hle : signed ≤ z * 2 ^ (-shift).toNat := by
+        rcases hhi with h | h <;> rw [Option.some.injEq] at h
+        · rw [Int.compare_eq_eq] at h; omega
+        · rw [Int.compare_eq_lt] at h; omega
+      have h1 : (-z) * 2 ^ (-shift).toNat ≤ -signed := by rw [Int.neg_mul]; omega
+      have h2 : -signed < (-z + 1) * 2 ^ (-shift).toNat := by
+        have : (z - 1) * (2 : Int) ^ (-shift).toNat = -((-z + 1) * (2 : Int) ^ (-shift).toNat) := by
+          rw [← Int.neg_mul]; congr 1; omega
+        omega
+      have hf := ediv_unique_of_bounds hd h1 h2
+      rw [hf, Int.neg_neg, ite_eq_left hz]
+
+theorem truncIntOfBits_of_doubleIntOrder_nonneg {x : UInt64} {z : Int} (hz : z.natAbs < 2 ^ 53)
+    (h0 : 0 ≤ z)
+    (hlo : doubleIntOrder x z = some .eq ∨ doubleIntOrder x z = some .gt)
+    (hhi : doubleIntOrder x (z + 1) = some .lt) :
+    truncIntOfBits x = some z := by
+  have hfl := floorIntOfBits_of_doubleIntOrder hz hlo hhi
+  unfold truncIntOfBits
+  unfold floorIntOfBits at hfl
+  unfold doubleIntOrder at hlo
+  dsimp only at hfl hlo ⊢
+  let e := ((x >>> 52) &&& 0x7ff).toNat
+  let m := (x &&& 0xfffffffffffff).toNat
+  let negative := x >>> 63 == 1
+  by_cases he : ((e == 0x7ff) = true)
+  · rw [ite_eq_left he] at hfl; cases hfl
+  · rw [ite_eq_right he] at hfl hlo ⊢
+    let mant : Int := if e == 0 then m else m + 2 ^ 52
+    let signed : Int := if negative then -mant else mant
+    let shift : Int := (if e == 0 then (1 : Int) else (e : Int)) - 1075
+    change (if (if 0 ≤ shift then signed * 2 ^ shift.toNat else signed.tdiv (2 ^ (-shift).toNat : Int)).natAbs < 2 ^ 53
+        then some (if 0 ≤ shift then signed * 2 ^ shift.toNat else signed.tdiv (2 ^ (-shift).toNat : Int)) else none) = some z
+    change (if (if 0 ≤ shift then signed * 2 ^ shift.toNat else signed / (2 ^ (-shift).toNat : Int)).natAbs < 2 ^ 53
+        then some (if 0 ≤ shift then signed * 2 ^ shift.toNat else signed / (2 ^ (-shift).toNat : Int)) else none) = some z at hfl
+    change (if 0 ≤ shift then some (compare (signed * 2 ^ shift.toNat) z)
+        else some (compare signed (z * 2 ^ (-shift).toNat))) = some .eq ∨
+        (if 0 ≤ shift then some (compare (signed * 2 ^ shift.toNat) z)
+        else some (compare signed (z * 2 ^ (-shift).toNat))) = some .gt at hlo
+    by_cases hsh : 0 ≤ shift
+    · rw [ite_eq_left hsh] at hfl ⊢; exact hfl
+    · rw [ite_eq_right hsh] at hfl hlo ⊢
+      have hd : (0 : Int) < (2 : Int) ^ (-shift).toNat := Int.pow_pos (by decide)
+      have hs : 0 ≤ signed := by
+        have hzd : 0 ≤ z * (2 : Int) ^ (-shift).toNat := Int.mul_nonneg h0 (by omega)
+        rcases hlo with h | h <;> rw [Option.some.injEq] at h
+        · rw [Int.compare_eq_eq] at h; omega
+        · rw [Int.compare_eq_gt] at h; omega
+      rw [tdiv_of_ediv_nonneg hs]
+      exact hfl
+
+theorem truncIntOfBits_of_doubleIntOrder_nonpos {x : UInt64} {z : Int} (hz : z.natAbs < 2 ^ 53)
+    (h0 : z ≤ 0)
+    (hlo : doubleIntOrder x (z - 1) = some .gt)
+    (hhi : doubleIntOrder x z = some .eq ∨ doubleIntOrder x z = some .lt) :
+    truncIntOfBits x = some z := by
+  have hcl := ceilIntOfBits_of_doubleIntOrder hz hlo hhi
+  unfold truncIntOfBits
+  unfold ceilIntOfBits at hcl
+  unfold doubleIntOrder at hhi
+  dsimp only at hcl hhi ⊢
+  let e := ((x >>> 52) &&& 0x7ff).toNat
+  let m := (x &&& 0xfffffffffffff).toNat
+  let negative := x >>> 63 == 1
+  by_cases he : ((e == 0x7ff) = true)
+  · rw [ite_eq_left he] at hcl; cases hcl
+  · rw [ite_eq_right he] at hcl hhi ⊢
+    let mant : Int := if e == 0 then m else m + 2 ^ 52
+    let signed : Int := if negative then -mant else mant
+    let shift : Int := (if e == 0 then (1 : Int) else (e : Int)) - 1075
+    change (if (if 0 ≤ shift then signed * 2 ^ shift.toNat else signed.tdiv (2 ^ (-shift).toNat : Int)).natAbs < 2 ^ 53
+        then some (if 0 ≤ shift then signed * 2 ^ shift.toNat else signed.tdiv (2 ^ (-shift).toNat : Int)) else none) = some z
+    change (if (if 0 ≤ shift then signed * 2 ^ shift.toNat else -((-signed) / (2 ^ (-shift).toNat : Int))).natAbs < 2 ^ 53
+        then some (if 0 ≤ shift then signed * 2 ^ shift.toNat else -((-signed) / (2 ^ (-shift).toNat : Int))) else none) = some z at hcl
+    change (if 0 ≤ shift then some (compare (signed * 2 ^ shift.toNat) z)
+        else some (compare signed (z * 2 ^ (-shift).toNat))) = some .eq ∨
+        (if 0 ≤ shift then some (compare (signed * 2 ^ shift.toNat) z)
+        else some (compare signed (z * 2 ^ (-shift).toNat))) = some .lt at hhi
+    by_cases hsh : 0 ≤ shift
+    · rw [ite_eq_left hsh] at hcl ⊢; exact hcl
+    · rw [ite_eq_right hsh] at hcl hhi ⊢
+      have hd : (0 : Int) < (2 : Int) ^ (-shift).toNat := Int.pow_pos (by decide)
+      have hs : signed ≤ 0 := by
+        have hzd : z * (2 : Int) ^ (-shift).toNat ≤ 0 := Int.mul_nonpos_of_nonpos_of_nonneg h0 (by omega)
+        rcases hhi with h | h <;> rw [Option.some.injEq] at h
+        · rw [Int.compare_eq_eq] at h; omega
+        · rw [Int.compare_eq_lt] at h; omega
+      rw [tdiv_of_ediv_nonpos hs]
+      exact hcl
+
+theorem arithBits_div (x y : UInt64) :
+    arithBits .div x y = UInt64.ofBitVec (UnpackedFloat.pack .binary64
+      (UnpackedFloat.div .binary64 (Float.ofBits x).toModel.unpack (Float.ofBits y).toModel.unpack)) := rfl
+
+private theorem uint64_shr_toNat (x : UInt64) (k : Nat) (hk : k < 64) :
+    (x >>> UInt64.ofNat k).toNat = x.toNat / 2 ^ k := by
+  rw [UInt64.toNat_shiftRight]
+  have hk1 : (UInt64.ofNat k).toNat % 64 = k := by
+    have hlt : k < 2 ^ 64 := Nat.lt_trans hk (by decide)
+    have h1 : (UInt64.ofNat k).toNat = k % 2 ^ 64 := by
+      change (OfNat.ofNat k : UInt64).toNat = k % 2 ^ 64
+      exact UInt64.toNat_ofNat
+    rw [h1, Nat.mod_eq_of_lt hlt, Nat.mod_eq_of_lt hk]
+  rw [hk1, Nat.shiftRight_eq_div_pow]
+
+private theorem doubleIntOrder_of_packed_finite (s : Sign) (m : Nat) (e : Int) (h : 0 < m)
+    (hm1 : 2 ^ 52 ≤ m) (hm2 : m < 2 ^ 53) (he1 : 1 ≤ e + 1075) (he2 : e + 1075 ≤ 2046)
+    (he0 : e ≤ 0) (n : Int) :
+    doubleIntOrder (UInt64.ofBitVec (UnpackedFloat.pack .binary64 (.finite s m e h))) n =
+      some (compare (if s == .negative then -(m : Int) else (m : Int)) (n * 2 ^ (-e).toNat)) := by
+  have hp := pack_finite s m e h hm1 hm2 he1 he2
+  let x := UInt64.ofBitVec (UnpackedFloat.pack .binary64 (.finite s m e h))
+  have hx : x.toNat = s.toBitVec.toNat * 2 ^ 63 + (e + 1075).toNat * 2 ^ 52 + (m - 2 ^ 52) := by
+    simp only [x, UInt64.toNat_ofBitVec, hp]
+  have hsBit : s.toBitVec.toNat = if s == .negative then 1 else 0 := by cases s <;> rfl
+  have hE : ((x >>> 52) &&& 0x7ff).toNat = (e + 1075).toNat := by
+    rw [UInt64.toNat_and, show (52 : UInt64) = UInt64.ofNat 52 from rfl, uint64_shr_toNat x 52 (by decide),
+      show (0x7ff : UInt64).toNat = 2 ^ 11 - 1 from rfl, Nat.and_two_pow_sub_one_eq_mod, hx, hsBit]
+    cases s <;> simp <;> omega
+  have hM : (x &&& 0xfffffffffffff).toNat = m - 2 ^ 52 := by
+    rw [UInt64.toNat_and, show (0xfffffffffffff : UInt64).toNat = 2 ^ 52 - 1 from rfl,
+      Nat.and_two_pow_sub_one_eq_mod, hx, hsBit]
+    cases s <;> simp <;> omega
+  have hNeg : (x >>> 63 == 1) = (s == .negative) := by
+    have hshr : (x >>> 63).toNat = s.toBitVec.toNat := by
+      rw [show (63 : UInt64) = UInt64.ofNat 63 from rfl, uint64_shr_toNat x 63 (by decide), hx, hsBit]
+      cases s <;> simp <;> omega
+    cases s with
+    | positive =>
+      have h0 : (x >>> 63).toNat = 0 := by rw [hshr]; rfl
+      have hne : x >>> 63 ≠ 1 := fun hc => by rw [hc] at h0; exact absurd h0 (by decide)
+      have hsf : (Sign.positive == Sign.negative) = false := rfl
+      simp [hne, hsf]
+    | negative =>
+      have h1 : (x >>> 63).toNat = 1 := by rw [hshr]; rfl
+      have heq : x >>> 63 = 1 := UInt64.toNat_inj.mp h1
+      simp [heq]
+  unfold doubleIntOrder
+  change (let e' := ((x >>> 52) &&& 0x7ff).toNat; let m' := (x &&& 0xfffffffffffff).toNat;
+    let negative := x >>> 63 == 1;
+    if e' == 0x7ff then if m' != 0 then none else some (if negative then .lt else .gt)
+    else let mant : Int := if e' == 0 then m' else m' + 2 ^ 52;
+      let signed := if negative then -mant else mant;
+      let shift : Int := (if e' == 0 then 1 else (e' : Int)) - 1075;
+      if 0 ≤ shift then some (compare (signed * 2 ^ shift.toNat) n)
+      else some (compare signed (n * 2 ^ (-shift).toNat))) = _
+  simp only [hE, hM, hNeg]
+  have hne1 : ((e + 1075).toNat == 0x7ff) = false := by simp; omega
+  have hne0 : ((e + 1075).toNat == 0) = false := by simp; omega
+  simp only [hne1, hne0, Bool.false_eq_true, ite_false]
+  have hshift : ((e + 1075).toNat : Int) - 1075 = e := by omega
+  have hm' : ((m - 2 ^ 52 : Nat) : Int) + 2 ^ 52 = (m : Int) := by omega
+  rw [hshift, hm']
+  by_cases hz : e = 0
+  · subst hz
+    simp only [Int.le_refl, ite_true, Int.toNat_zero, Int.neg_zero, Int.pow_zero, Int.mul_one]
+  · have hlt : ¬ (0 ≤ e) := by omega
+    rw [ite_eq_right hlt]
+
+private theorem accuracyOfFraction_scale (r b k : Nat) :
+    accuracyOfFraction (r * 2 ^ k) (b * 2 ^ k) = accuracyOfFraction r b := by
+  have hp : 0 < 2 ^ k := Nat.two_pow_pos k
+  unfold accuracyOfFraction
+  by_cases hr : r = 0
+  · subst hr; simp
+  · have hne : r * 2 ^ k ≠ 0 := Nat.mul_ne_zero hr (by omega)
+    rw [ite_eq_right hne, ite_eq_right hr]
+    congr 1
+    rcases Nat.lt_trichotomy (2 * r) b with h | h | h
+    · rw [Nat.compare_eq_lt.mpr h, Nat.compare_eq_lt.mpr (by rw [← Nat.mul_assoc]; exact Nat.mul_lt_mul_of_pos_right h hp)]
+    · rw [Nat.compare_eq_eq.mpr h, Nat.compare_eq_eq.mpr (by rw [← Nat.mul_assoc, h])]
+    · rw [Nat.compare_eq_gt.mpr h, Nat.compare_eq_gt.mpr (by rw [← Nat.mul_assoc]; exact Nat.mul_lt_mul_of_pos_right h hp)]
+
+private theorem shiftRightOne_accuracy_div (q r b : Nat) (hr : r < b) :
+    (ExtendedMantissa.ofMantissaAndAccuracy q (accuracyOfFraction r b) >>> 1).accuracy =
+      accuracyOfFraction (q % 2 * b + r) (2 * b) := by
+  have hb : 0 < b := by omega
+  change (ExtendedMantissa.shiftRightOne (ExtendedMantissa.ofMantissaAndAccuracy q (accuracyOfFraction r b))).accuracy = _
+  by_cases hq : q % 2 = 0
+  · by_cases hr0 : r = 0
+    · subst hr0
+      simp [accuracyOfFraction, ExtendedMantissa.ofMantissaAndAccuracy, ExtendedMantissa.shiftRightOne,
+        ExtendedMantissa.accuracy, hq]
+    · have hlt : 2 * r < 2 * b := by omega
+      have hacc : accuracyOfFraction (q % 2 * b + r) (2 * b) = .inexact .lt := by
+        simp [accuracyOfFraction, hq, hr0, Nat.compare_eq_lt.mpr hlt]
+      rw [hacc]
+      have hlhs : accuracyOfFraction r b = .inexact (compare (2 * r) b) := by
+        simp [accuracyOfFraction, hr0]
+      rw [hlhs]
+      cases compare (2 * r) b <;>
+        simp [ExtendedMantissa.ofMantissaAndAccuracy, ExtendedMantissa.shiftRightOne,
+          ExtendedMantissa.accuracy, hq]
+  · have hq1 : q % 2 = 1 := by omega
+    by_cases hr0 : r = 0
+    · subst hr0
+      have hacc : accuracyOfFraction (q % 2 * b + 0) (2 * b) = .inexact .eq := by
+        rw [accuracyOfFraction, hq1, Nat.one_mul, Nat.add_zero, ite_eq_right (by omega : b ≠ 0),
+          Nat.compare_eq_eq.mpr rfl]
+      rw [hacc]
+      simp [accuracyOfFraction, ExtendedMantissa.ofMantissaAndAccuracy, ExtendedMantissa.shiftRightOne,
+        ExtendedMantissa.accuracy, hq1]
+    · have hgt : 2 * b < 2 * (b + r) := by omega
+      have hacc : accuracyOfFraction (q % 2 * b + r) (2 * b) = .inexact .gt := by
+        rw [accuracyOfFraction, hq1, Nat.one_mul, ite_eq_right (by omega : b + r ≠ 0),
+          Nat.compare_eq_gt.mpr hgt]
+      rw [hacc]
+      have hlhs : accuracyOfFraction r b = .inexact (compare (2 * r) b) := by
+        simp [accuracyOfFraction, hr0]
+      rw [hlhs]
+      cases compare (2 * r) b <;>
+        simp [ExtendedMantissa.ofMantissaAndAccuracy, ExtendedMantissa.shiftRightOne,
+          ExtendedMantissa.accuracy, hq1]
+
+private theorem roundToNearestEven_bounds (u : Nat) (acc : Accuracy) :
+    u ≤ acc.roundToNearestEven u ∧ acc.roundToNearestEven u ≤ u + 1 := by
+  cases acc with
+  | exact => exact ⟨Nat.le_refl _, Nat.le_succ _⟩
+  | inexact o =>
+    cases o with
+    | lt => exact ⟨Nat.le_refl _, Nat.le_succ _⟩
+    | eq => unfold Accuracy.roundToNearestEven; dsimp only; exact ⟨Nat.le_add_right _ _, by omega⟩
+    | gt => exact ⟨Nat.le_succ _, Nat.le_refl _⟩
+
+private theorem div_round_compare_nat {a b k : Nat} (ha : a < 2 ^ 53) (hb : 0 < b)
+    (hu1 : 2 ^ 52 ≤ a * 2 ^ k / b) (N : Nat) :
+    compare ((accuracyOfFraction (a * 2 ^ k % b) b).roundToNearestEven (a * 2 ^ k / b)) (N * 2 ^ k) =
+      compare a (N * b) := by
+  let u := a * 2 ^ k / b
+  let r := a * 2 ^ k % b
+  have hdiv : a * 2 ^ k = u * b + r := by
+    have := Nat.div_add_mod (a * 2 ^ k) b; rw [Nat.mul_comm] at this; exact this.symm
+  have hrlt : r < b := Nat.mod_lt _ hb
+  have hpk : 0 < 2 ^ k := Nat.two_pow_pos k
+  have hb_lt : b < 2 * 2 ^ k := by
+    have h1 : 2 ^ 52 * b ≤ u * b := Nat.mul_le_mul_right b hu1
+    have h2 : u * b ≤ a * 2 ^ k := by omega
+    have h3 : a * 2 ^ k < 2 ^ 53 * 2 ^ k := Nat.mul_lt_mul_of_pos_right ha hpk
+    have h4 : 2 ^ 52 * b < 2 ^ 52 * (2 * 2 ^ k) := by
+      have : 2 ^ 53 * 2 ^ k = 2 ^ 52 * (2 * 2 ^ k) := by
+        rw [show (2 ^ 53 : Nat) = 2 ^ 52 * 2 by decide, Nat.mul_assoc]
+      omega
+    exact Nat.lt_of_mul_lt_mul_left h4
+  have hround_bounds := roundToNearestEven_bounds u (accuracyOfFraction r b)
+  rcases Nat.lt_trichotomy a (N * b) with hlt | heq | hgt
+  · rw [Nat.compare_eq_lt.mpr hlt, Nat.compare_eq_lt]
+    have h1 : a * 2 ^ k + 2 ^ k ≤ N * 2 ^ k * b := by
+      have : (a + 1) * 2 ^ k ≤ (N * b) * 2 ^ k := Nat.mul_le_mul_right (2 ^ k) (by omega)
+      rw [Nat.add_mul, Nat.one_mul] at this
+      have hcomm : N * b * 2 ^ k = N * 2 ^ k * b := by ac_rfl
+      omega
+    have hu_lt : u < N * 2 ^ k := by
+      by_cases h : u < N * 2 ^ k
+      · exact h
+      · have : N * 2 ^ k * b ≤ u * b := Nat.mul_le_mul_right b (by omega)
+        omega
+    by_cases hgap : u + 1 < N * 2 ^ k
+    · change (accuracyOfFraction r b).roundToNearestEven u < N * 2 ^ k; omega
+    · have hu_eq : N * 2 ^ k = u + 1 := by omega
+      rw [hu_eq, Nat.add_mul, Nat.one_mul] at h1
+      have h2r : 2 * r < b := by omega
+      change (accuracyOfFraction r b).roundToNearestEven u < N * 2 ^ k
+      unfold accuracyOfFraction Accuracy.roundToNearestEven
+      by_cases hr0 : r = 0
+      · rw [ite_eq_left hr0]; omega
+      · rw [ite_eq_right hr0, Nat.compare_eq_lt.mpr h2r]; dsimp only; omega
+  · rw [Nat.compare_eq_eq.mpr heq, Nat.compare_eq_eq]
+    have h1 : a * 2 ^ k = (N * 2 ^ k) * b := by rw [heq]; ac_rfl
+    have hu_eq : u = N * 2 ^ k := by simp only [u, h1, Nat.mul_div_cancel _ hb]
+    have hr_eq : r = 0 := by simp only [r, h1, Nat.mul_mod_left]
+    change (accuracyOfFraction r b).roundToNearestEven u = N * 2 ^ k
+    simp [accuracyOfFraction, Accuracy.roundToNearestEven, hr_eq, hu_eq]
+  · rw [Nat.compare_eq_gt.mpr hgt, Nat.compare_eq_gt]
+    have h1 : N * 2 ^ k * b + 2 ^ k ≤ a * 2 ^ k := by
+      have : (N * b + 1) * 2 ^ k ≤ a * 2 ^ k := Nat.mul_le_mul_right (2 ^ k) (by omega)
+      rw [Nat.add_mul, Nat.one_mul] at this
+      have hcomm : N * b * 2 ^ k = N * 2 ^ k * b := by ac_rfl
+      omega
+    have hu_ge : N * 2 ^ k ≤ u := by
+      by_cases h : N * 2 ^ k ≤ u
+      · exact h
+      · have : (u + 1) * b ≤ N * 2 ^ k * b := Nat.mul_le_mul_right b (by omega)
+        rw [Nat.add_mul, Nat.one_mul] at this
+        omega
+    by_cases hgt' : N * 2 ^ k < u
+    · change N * 2 ^ k < (accuracyOfFraction r b).roundToNearestEven u; omega
+    · have hu_eq : u = N * 2 ^ k := by omega
+      rw [hu_eq] at hdiv
+      have h2r : b < 2 * r := by omega
+      have hr0 : r ≠ 0 := by omega
+      change N * 2 ^ k < (accuracyOfFraction r b).roundToNearestEven u
+      unfold accuracyOfFraction Accuracy.roundToNearestEven
+      rw [ite_eq_right hr0, Nat.compare_eq_gt.mpr h2r]; dsimp only; omega
+
+private theorem div_canonical_doubleIntOrder {a b : Int} (ha : a ≠ 0) (hb : 0 < b)
+    (ha53 : a.natAbs < 2 ^ 53) (hb53 : b.natAbs < 2 ^ 53) (n : Int) :
+    doubleIntOrder (UInt64.ofBitVec (UnpackedFloat.pack .binary64
+      (UnpackedFloat.div .binary64 (canonical a ha ha53) (canonical b (by omega) hb53)))) n =
+      some (compare a (n * b)) := by
+  have ha0 : 0 < a.natAbs := by omega
+  have hb0 : 0 < b.natAbs := by omega
+  have hla := log2_lt53 ha0 ha53
+  have hlb := log2_lt53 hb0 hb53
+  let s := signOfBit (decide (a < 0))
+  have hs_div : s / signOfBit (decide (b < 0)) = s := by
+    rw [show decide (b < 0) = false from by simp; omega]
+    cases s <;> rfl
+  have hs_neg : (s == .negative) = decide (a < 0) := by
+    simp only [s, signOfBit]; by_cases h : a < 0 <;> simp [h]
+  let m₁ := a.natAbs * 2 ^ (52 - a.natAbs.log2)
+  let e₁ : Int := (a.natAbs.log2 : Int) - 52
+  let m₂ := b.natAbs * 2 ^ (52 - b.natAbs.log2)
+  let e₂ : Int := (b.natAbs.log2 : Int) - 52
+  have hm₁_log : m₁.log2 = 52 := canon_log2 ha0 ha53
+  have hm₂_log : m₂.log2 = 52 := canon_log2 hb0 hb53
+  have hm₁_lo : 2 ^ 52 ≤ m₁ := by
+    have := Nat.log2_self_le (n := m₁) (by have := canon_pos ha0 ha53; omega)
+    rw [hm₁_log] at this; exact this
+  have hm₁_hi : m₁ < 2 ^ 53 :=
+    (Nat.log2_lt (n := m₁) (k := 53) (by have := canon_pos ha0 ha53; omega)).mp (by omega)
+  have hm₂_lo : 2 ^ 52 ≤ m₂ := by
+    have := Nat.log2_self_le (n := m₂) (by have := canon_pos hb0 hb53; omega)
+    rw [hm₂_log] at this; exact this
+  have hm₂_hi : m₂ < 2 ^ 53 :=
+    (Nat.log2_lt (n := m₂) (k := 53) (by have := canon_pos hb0 hb53; omega)).mp (by omega)
+  have hte1 : totalExponent m₁ e₁ = (a.natAbs.log2 : Int) + 1 := by
+    simp only [totalExponent, hm₁_log, e₁]; omega
+  have hte2 : totalExponent m₂ e₂ = (b.natAbs.log2 : Int) + 1 := by
+    simp only [totalExponent, hm₂_log, e₂]; omega
+  have htarget : min (e₁ - e₂) (Format.targetExponent .binary64 (totalExponent m₁ e₁ - totalExponent m₂ e₂)) =
+      (a.natAbs.log2 : Int) - (b.natAbs.log2 : Int) - 53 := by
+    rw [hte1, hte2]
+    simp only [Format.targetExponent, Format.mantissaBits, Format.minExponent, e₁, e₂]
+    omega
+  have hshift : (e₁ - e₂ - ((a.natAbs.log2 : Int) - (b.natAbs.log2 : Int) - 53)).toNat = 53 := by
+    simp only [e₁, e₂]; omega
+  have hdiv_eq : UnpackedFloat.div .binary64 (canonical a ha ha53) (canonical b (by omega) hb53) =
+      roundWithAccuracy .binary64 s (m₁ * 2 ^ 53 / m₂)
+        ((a.natAbs.log2 : Int) - (b.natAbs.log2 : Int) - 53)
+        (accuracyOfFraction (m₁ * 2 ^ 53 % m₂) m₂) := by
+    change roundWithAccuracy .binary64 (s / signOfBit (decide (b < 0)))
+      ((m₁ <<< (e₁ - e₂ - min (e₁ - e₂) (Format.targetExponent .binary64 (totalExponent m₁ e₁ - totalExponent m₂ e₂))).toNat) / m₂)
+      (min (e₁ - e₂) (Format.targetExponent .binary64 (totalExponent m₁ e₁ - totalExponent m₂ e₂)))
+      (accuracyOfFraction
+        ((m₁ <<< (e₁ - e₂ - min (e₁ - e₂) (Format.targetExponent .binary64 (totalExponent m₁ e₁ - totalExponent m₂ e₂))).toNat) % m₂) m₂) = _
+    rw [hs_div, htarget, hshift, Nat.shiftLeft_eq]
+  rw [hdiv_eq]
+  let q := m₁ * 2 ^ 53 / m₂
+  let rem := m₁ * 2 ^ 53 % m₂
+  let e0 : Int := (a.natAbs.log2 : Int) - (b.natAbs.log2 : Int) - 53
+  have hq_lo : 2 ^ 52 ≤ q := by
+    have : 2 ^ 52 * m₂ ≤ m₁ * 2 ^ 53 := by
+      have h1 : 2 ^ 52 * m₂ < 2 ^ 52 * 2 ^ 53 := Nat.mul_lt_mul_of_pos_left hm₂_hi (by decide)
+      have h2 : 2 ^ 52 * 2 ^ 53 ≤ m₁ * 2 ^ 53 := Nat.mul_le_mul_right (2 ^ 53) hm₁_lo
+      omega
+    exact (Nat.le_div_iff_mul_le (by omega)).mpr this
+  have hq_hi : q < 2 ^ 54 := by
+    refine (Nat.div_lt_iff_lt_mul (by omega)).mpr ?_
+    have h1 : m₁ * 2 ^ 53 < 2 ^ 53 * 2 ^ 53 := Nat.mul_lt_mul_of_pos_right hm₁_hi (by decide)
+    have h2 : 2 ^ 54 * 2 ^ 52 ≤ 2 ^ 54 * m₂ := Nat.mul_le_mul_left (2 ^ 54) hm₂_lo
+    have h3 : (2 ^ 53 : Nat) * 2 ^ 53 = 2 ^ 54 * 2 ^ 52 := by decide
+    omega
+  have hfinish : ∀ (k : Nat) (rnd : Nat),
+      k ≤ 105 →
+      2 ^ 52 ≤ a.natAbs * 2 ^ k / b.natAbs →
+      a.natAbs * 2 ^ k / b.natAbs < 2 ^ 53 →
+      rnd = (accuracyOfFraction (a.natAbs * 2 ^ k % b.natAbs) b.natAbs).roundToNearestEven (a.natAbs * 2 ^ k / b.natAbs) →
+      (let (fEM, fE) := shiftToTargetExponent .binary64 rnd (-(k : Int)) .exact
+       doubleIntOrder (UInt64.ofBitVec (UnpackedFloat.pack .binary64
+         (if h : fEM.mantissa = 0 then .zero s else .finite s fEM.mantissa fE (Nat.pos_of_ne_zero h)))) n =
+         some (compare a (n * b))) := by
+    intro k rnd hk hu1 hu2 hrnd
+    have hrnd_b := roundToNearestEven_bounds (a.natAbs * 2 ^ k / b.natAbs)
+      (accuracyOfFraction (a.natAbs * 2 ^ k % b.natAbs) b.natAbs)
+    have hrnd_lo : 2 ^ 52 ≤ rnd := by rw [hrnd]; omega
+    have hrnd_hi : rnd ≤ 2 ^ 53 := by rw [hrnd]; omega
+    have hcmp_nat : ∀ N : Nat, compare rnd (N * 2 ^ k) = compare a.natAbs (N * b.natAbs) := by
+      intro N; rw [hrnd]; exact div_round_compare_nat ha53 hb0 hu1 N
+    have hcmp_int : compare (if s == .negative then -(rnd : Int) else (rnd : Int)) (n * 2 ^ k) = compare a (n * b) := by
+      rw [hs_neg]
+      by_cases haneg : a < 0
+      · simp only [haneg, decide_true, ite_true]
+        by_cases hnneg : n < 0
+        · have hN := hcmp_nat n.natAbs
+          have hnb : ((n.natAbs * b.natAbs : Nat) : Int) = -(n * b) := by
+            rw [Int.natCast_mul, show (n.natAbs : Int) = -n by omega, show (b.natAbs : Int) = b by omega, Int.neg_mul]
+          have hnk : ((n.natAbs * 2 ^ k : Nat) : Int) = -(n * (2 : Int) ^ k) := by
+            rw [Int.natCast_mul, Int.natCast_pow, show (n.natAbs : Int) = -n by omega, Int.neg_mul]; rfl
+          rcases Int.lt_trichotomy a (n * b) with hl | he | hg
+          · rw [Int.compare_eq_lt.mpr hl]
+            have : (n.natAbs * b.natAbs : Nat) < a.natAbs := by omega
+            rw [Nat.compare_eq_gt.mpr this] at hN
+            have : n.natAbs * 2 ^ k < rnd := Nat.compare_eq_gt.mp hN
+            exact Int.compare_eq_lt.mpr (by omega)
+          · rw [Int.compare_eq_eq.mpr he]
+            have : a.natAbs = n.natAbs * b.natAbs := by omega
+            rw [Nat.compare_eq_eq.mpr this] at hN
+            have : rnd = n.natAbs * 2 ^ k := Nat.compare_eq_eq.mp hN
+            exact Int.compare_eq_eq.mpr (by omega)
+          · rw [Int.compare_eq_gt.mpr hg]
+            have : a.natAbs < n.natAbs * b.natAbs := by omega
+            rw [Nat.compare_eq_lt.mpr this] at hN
+            have : rnd < n.natAbs * 2 ^ k := Nat.compare_eq_lt.mp hN
+            exact Int.compare_eq_gt.mpr (by omega)
+        · have hnb : 0 ≤ n * b := Int.mul_nonneg (by omega) (by omega)
+          have hnk : 0 ≤ n * (2 : Int) ^ k := Int.mul_nonneg (by omega) (by exact_mod_cast Nat.zero_le _)
+          rw [Int.compare_eq_lt.mpr (by omega), Int.compare_eq_lt.mpr (by omega)]
+      · simp only [haneg, decide_false, Bool.false_eq_true, ite_false]
+        by_cases hnneg : n < 0
+        · have hnb : n * b < 0 := Int.mul_neg_of_neg_of_pos hnneg hb
+          have hnk : n * (2 : Int) ^ k < 0 := Int.mul_neg_of_neg_of_pos hnneg (Int.pow_pos (by decide))
+          rw [Int.compare_eq_gt.mpr (by omega), Int.compare_eq_gt.mpr (by omega)]
+        · have hN := hcmp_nat n.natAbs
+          have hnb : ((n.natAbs * b.natAbs : Nat) : Int) = n * b := by
+            rw [Int.natCast_mul, show (n.natAbs : Int) = n by omega, show (b.natAbs : Int) = b by omega]
+          have hnk : ((n.natAbs * 2 ^ k : Nat) : Int) = n * (2 : Int) ^ k := by
+            rw [Int.natCast_mul, Int.natCast_pow, show (n.natAbs : Int) = n by omega]; rfl
+          rcases Int.lt_trichotomy a (n * b) with hl | he | hg
+          · rw [Int.compare_eq_lt.mpr hl]
+            have : a.natAbs < n.natAbs * b.natAbs := by omega
+            rw [Nat.compare_eq_lt.mpr this] at hN
+            have : rnd < n.natAbs * 2 ^ k := Nat.compare_eq_lt.mp hN
+            exact Int.compare_eq_lt.mpr (by omega)
+          · rw [Int.compare_eq_eq.mpr he]
+            have : a.natAbs = n.natAbs * b.natAbs := by omega
+            rw [Nat.compare_eq_eq.mpr this] at hN
+            have : rnd = n.natAbs * 2 ^ k := Nat.compare_eq_eq.mp hN
+            exact Int.compare_eq_eq.mpr (by omega)
+          · rw [Int.compare_eq_gt.mpr hg]
+            have : n.natAbs * b.natAbs < a.natAbs := by omega
+            rw [Nat.compare_eq_gt.mpr this] at hN
+            have : n.natAbs * 2 ^ k < rnd := Nat.compare_eq_gt.mp hN
+            exact Int.compare_eq_gt.mpr (by omega)
+    by_cases hovf : rnd < 2 ^ 53
+    · have hl : rnd.log2 = 52 := (Nat.log2_eq_iff (by omega)).mpr ⟨hrnd_lo, hovf⟩
+      have hst : shiftToTargetExponent .binary64 rnd (-(k : Int)) .exact =
+          (ExtendedMantissa.ofMantissaAndAccuracy rnd .exact, -(k : Int)) := by
+        have ht : Format.targetExponent .binary64 (totalExponent rnd (-(k : Int))) = -(k : Int) := by
+          simp only [Format.targetExponent, totalExponent, hl, Format.mantissaBits, Format.minExponent]
+          omega
+        simp only [shiftToTargetExponent, ht, shiftToExponent,
+          show (-(k : Int) - -(k : Int)).toNat = 0 by omega, Int.ofNat_zero, Int.add_zero]
+        rfl
+      simp only [hst, ExtendedMantissa.ofMantissaAndAccuracy, show rnd ≠ 0 by omega, dite_false]
+      rw [doubleIntOrder_of_packed_finite s rnd (-(k : Int)) (by omega) hrnd_lo hovf (by omega) (by omega) (by omega) n]
+      simp only [Int.neg_neg, Int.toNat_natCast, hcmp_int]
+    · have hrnd_eq : rnd = 2 ^ 53 := by omega
+      have hl : rnd.log2 = 53 := by rw [hrnd_eq]; exact Nat.log2_two_pow
+      have hst : shiftToTargetExponent .binary64 rnd (-(k : Int)) .exact =
+          (⟨2 ^ 52, false, false⟩, -(k : Int) + 1) := by
+        have ht : Format.targetExponent .binary64 (totalExponent rnd (-(k : Int))) = -(k : Int) + 1 := by
+          simp only [Format.targetExponent, totalExponent, hl, Format.mantissaBits, Format.minExponent]
+          omega
+        simp only [shiftToTargetExponent, ht, shiftToExponent,
+          show (-(k : Int) + 1 - -(k : Int)).toNat = 1 by omega]
+        simp only [hrnd_eq, Int.ofNat_one, Prod.mk.injEq, and_true]
+        rfl
+      simp only [hst, show (2 ^ 52 : Nat) ≠ 0 by decide, dite_false]
+      by_cases hk0 : k = 0
+      · subst hk0
+        have h252 : 2 ^ 52 ≤ a.natAbs / b.natAbs := by simpa using hu1
+        have hb1 : b.natAbs = 1 := by
+          by_cases h1 : b.natAbs = 1
+          · exact h1
+          · have hb2 : 2 ≤ b.natAbs := by omega
+            have : a.natAbs / b.natAbs ≤ a.natAbs / 2 := Nat.div_le_div_left hb2 (by omega)
+            omega
+        rw [hb1] at hrnd
+        simp only [Nat.pow_zero, Nat.mul_one, Nat.mod_one, Nat.div_one, accuracyOfFraction,
+          ite_true, Accuracy.roundToNearestEven] at hrnd
+        omega
+      · have he0' : -(k : Int) + 1 ≤ 0 := by omega
+        rw [doubleIntOrder_of_packed_finite s (2 ^ 52) (-(k : Int) + 1) (by decide) (by decide) (by decide)
+          (by omega) (by omega) he0' n]
+        have hpow : (-( -(k : Int) + 1)).toNat = k - 1 := by omega
+        rw [hpow, ← hcmp_int, hrnd_eq]
+        have h2k : (2 : Int) ^ k = (2 : Int) ^ (k - 1) * 2 := by
+          rw [← Int.pow_succ]; congr 1; omega
+        have h253 : ((2 ^ 53 : Nat) : Int) = ((2 ^ 52 : Nat) : Int) * 2 := by decide
+        cases s with
+        | positive =>
+          simp only [show (Sign.positive == Sign.negative) = false from rfl, Bool.false_eq_true, ite_false]
+          rw [h253, h2k, ← Int.mul_assoc]
+          rcases Int.lt_trichotomy ((2 ^ 52 : Nat) : Int) (n * 2 ^ (k - 1)) with h | h | h
+          · rw [Int.compare_eq_lt.mpr h, Int.compare_eq_lt.mpr (by omega)]
+          · rw [Int.compare_eq_eq.mpr h, Int.compare_eq_eq.mpr (by omega)]
+          · rw [Int.compare_eq_gt.mpr h, Int.compare_eq_gt.mpr (by omega)]
+        | negative =>
+          simp only [beq_self_eq_true, ite_true]
+          rw [h253, h2k, ← Int.mul_assoc, ← Int.neg_mul]
+          rcases Int.lt_trichotomy (-((2 ^ 52 : Nat) : Int)) (n * 2 ^ (k - 1)) with h | h | h
+          · rw [Int.compare_eq_lt.mpr h, Int.compare_eq_lt.mpr (by omega)]
+          · rw [Int.compare_eq_eq.mpr h, Int.compare_eq_eq.mpr (by omega)]
+          · rw [Int.compare_eq_gt.mpr h, Int.compare_eq_gt.mpr (by omega)]
+  by_cases hq53 : q < 2 ^ 53
+  · have hql : q.log2 = 52 := (Nat.log2_eq_iff (by omega)).mpr ⟨hq_lo, hq53⟩
+    have hst1 : shiftToTargetExponent .binary64 q e0 (accuracyOfFraction rem m₂) =
+        (ExtendedMantissa.ofMantissaAndAccuracy q (accuracyOfFraction rem m₂), e0) := by
+      have ht : Format.targetExponent .binary64 (totalExponent q e0) = e0 := by
+        simp only [Format.targetExponent, totalExponent, hql, Format.mantissaBits, Format.minExponent, e0]
+        omega
+      simp only [shiftToTargetExponent, ht, shiftToExponent,
+        show (e0 - e0).toNat = 0 by omega, Int.ofNat_zero, Int.add_zero]
+      rfl
+    let k := 53 + b.natAbs.log2 - a.natAbs.log2
+    have he0_eq : e0 = -(k : Int) := by simp only [e0, k]; omega
+    have hm1_eq : m₁ * 2 ^ 53 = (a.natAbs * 2 ^ k) * 2 ^ (52 - b.natAbs.log2) := by
+      simp only [m₁, k]
+      rw [Nat.mul_assoc, Nat.mul_assoc, ← Nat.pow_add, ← Nat.pow_add]
+      congr 2; omega
+    have hq_eq : q = a.natAbs * 2 ^ k / b.natAbs := by
+      simp only [q, m₂, hm1_eq]
+      exact Nat.mul_div_mul_right _ _ (Nat.two_pow_pos _)
+    have hrem_eq : rem = (a.natAbs * 2 ^ k % b.natAbs) * 2 ^ (52 - b.natAbs.log2) := by
+      simp only [rem, m₂, hm1_eq]
+      exact Nat.mul_mod_mul_right _ _ _
+    have hacc_eq : accuracyOfFraction rem m₂ = accuracyOfFraction (a.natAbs * 2 ^ k % b.natAbs) b.natAbs := by
+      rw [hrem_eq]; exact accuracyOfFraction_scale _ _ _
+    have hacc_em : (ExtendedMantissa.ofMantissaAndAccuracy q (accuracyOfFraction rem m₂)).roundedMantissa =
+        (accuracyOfFraction (a.natAbs * 2 ^ k % b.natAbs) b.natAbs).roundToNearestEven (a.natAbs * 2 ^ k / b.natAbs) := by
+      rw [hq_eq, hacc_eq]
+      simp only [ExtendedMantissa.roundedMantissa]
+      cases accuracyOfFraction (a.natAbs * 2 ^ k % b.natAbs) b.natAbs with
+      | exact => rfl
+      | inexact o => cases o <;> rfl
+    unfold roundWithAccuracy
+    change (let (em₁, e₁') := shiftToTargetExponent .binary64 q e0 (accuracyOfFraction rem m₂);
+      let (fEM, fE) := shiftToTargetExponent .binary64 em₁.roundedMantissa e₁' .exact;
+      doubleIntOrder (UInt64.ofBitVec (UnpackedFloat.pack .binary64
+        (if h : fEM.mantissa = 0 then .zero s else .finite s fEM.mantissa fE (Nat.pos_of_ne_zero h)))) n) = _
+    rw [hst1, he0_eq]
+    exact hfinish k _ (by omega) (by omega) (by omega) hacc_em
+  · have hql : q.log2 = 53 := (Nat.log2_eq_iff (by omega)).mpr ⟨by omega, hq_hi⟩
+    have hst1 : shiftToTargetExponent .binary64 q e0 (accuracyOfFraction rem m₂) =
+        (ExtendedMantissa.ofMantissaAndAccuracy q (accuracyOfFraction rem m₂) >>> 1, e0 + 1) := by
+      have ht : Format.targetExponent .binary64 (totalExponent q e0) = e0 + 1 := by
+        simp only [Format.targetExponent, totalExponent, hql, Format.mantissaBits, Format.minExponent, e0]
+        omega
+      simp only [shiftToTargetExponent, ht, shiftToExponent,
+        show (e0 + 1 - e0).toNat = 1 by omega]
+      rfl
+    let k := 52 + b.natAbs.log2 - a.natAbs.log2
+    have he1_eq : e0 + 1 = -(k : Int) := by simp only [e0, k]; omega
+    have hm1_eq : m₁ * 2 ^ 53 = (a.natAbs * 2 ^ k) * (2 * 2 ^ (52 - b.natAbs.log2)) := by
+      simp only [m₁, k]
+      have : 2 * 2 ^ (52 - b.natAbs.log2) = 2 ^ (53 - b.natAbs.log2) := by
+        rw [Nat.mul_comm, ← Nat.pow_succ]; congr 1; omega
+      rw [this, Nat.mul_assoc, Nat.mul_assoc, ← Nat.pow_add, ← Nat.pow_add]
+      congr 2; omega
+    have h2m2 : 2 * m₂ = b.natAbs * (2 * 2 ^ (52 - b.natAbs.log2)) := by
+      simp only [m₂]; ac_rfl
+    have hq_half : q / 2 = a.natAbs * 2 ^ k / b.natAbs := by
+      simp only [q]
+      rw [Nat.div_div_eq_div_mul, Nat.mul_comm m₂ 2, hm1_eq, h2m2]
+      exact Nat.mul_div_mul_right _ _ (by have := Nat.two_pow_pos (52 - b.natAbs.log2); omega)
+    have hrem2 : q % 2 * m₂ + rem = (a.natAbs * 2 ^ k % b.natAbs) * (2 * 2 ^ (52 - b.natAbs.log2)) := by
+      have hdm := Nat.div_add_mod q 2
+      have hdm2 := Nat.div_add_mod (m₁ * 2 ^ 53) m₂
+      have hdm3 := Nat.div_add_mod (a.natAbs * 2 ^ k) b.natAbs
+      have h1 : m₁ * 2 ^ 53 = (q / 2) * (2 * m₂) + (q % 2 * m₂ + rem) := by
+        have hq' : q = 2 * (q / 2) + q % 2 := by omega
+        have : m₂ * q + rem = m₁ * 2 ^ 53 := hdm2
+        rw [hq', Nat.mul_add] at this
+        have hmul : m₂ * (2 * (q / 2)) = (q / 2) * (2 * m₂) := by ac_rfl
+        have hmul2 : m₂ * (q % 2) = q % 2 * m₂ := by ac_rfl
+        omega
+      have h2 : m₁ * 2 ^ 53 = (a.natAbs * 2 ^ k / b.natAbs) * (2 * m₂) +
+          (a.natAbs * 2 ^ k % b.natAbs) * (2 * 2 ^ (52 - b.natAbs.log2)) := by
+        rw [hm1_eq, h2m2]
+        have := congrArg (· * (2 * 2 ^ (52 - b.natAbs.log2))) hdm3
+        rw [Nat.add_mul] at this
+        have hmul : b.natAbs * (a.natAbs * 2 ^ k / b.natAbs) * (2 * 2 ^ (52 - b.natAbs.log2)) =
+            (a.natAbs * 2 ^ k / b.natAbs) * (b.natAbs * (2 * 2 ^ (52 - b.natAbs.log2))) := by ac_rfl
+        omega
+      rw [hq_half] at h1; omega
+    have hacc_em : (ExtendedMantissa.ofMantissaAndAccuracy q (accuracyOfFraction rem m₂) >>> 1).roundedMantissa =
+        (accuracyOfFraction (a.natAbs * 2 ^ k % b.natAbs) b.natAbs).roundToNearestEven (a.natAbs * 2 ^ k / b.natAbs) := by
+      simp only [ExtendedMantissa.roundedMantissa]
+      rw [shiftRightOne_accuracy_div q rem m₂ (Nat.mod_lt _ (by omega))]
+      have hmant : (ExtendedMantissa.ofMantissaAndAccuracy q (accuracyOfFraction rem m₂) >>> 1).mantissa = q / 2 := by
+        cases accuracyOfFraction rem m₂ with
+        | exact => rfl
+        | inexact o => cases o <;> rfl
+      rw [hmant, hq_half, hrem2, h2m2]
+      have hpow2 : 2 * 2 ^ (52 - b.natAbs.log2) = 2 ^ (53 - b.natAbs.log2) := by
+        rw [Nat.mul_comm, ← Nat.pow_succ]; congr 1; omega
+      rw [hpow2, accuracyOfFraction_scale _ _ _]
+    unfold roundWithAccuracy
+    change (let (em₁, e₁') := shiftToTargetExponent .binary64 q e0 (accuracyOfFraction rem m₂);
+      let (fEM, fE) := shiftToTargetExponent .binary64 em₁.roundedMantissa e₁' .exact;
+      doubleIntOrder (UInt64.ofBitVec (UnpackedFloat.pack .binary64
+        (if h : fEM.mantissa = 0 then .zero s else .finite s fEM.mantissa fE (Nat.pos_of_ne_zero h)))) n) = _
+    rw [hst1, he1_eq]
+    exact hfinish k _ (by omega) (by omega) (by omega) hacc_em
+
+private theorem doubleIntOrder_zero_bits (s : Sign) (n : Int) :
+    doubleIntOrder (UInt64.ofBitVec (UnpackedFloat.pack .binary64 (.zero s))) n = some (compare 0 n) := by
+  have hz : UInt64.ofBitVec (UnpackedFloat.pack .binary64 (.zero s)) =
+      if s == .negative then 0x8000000000000000 else 0 := by
+    cases s <;> decide
+  rw [hz]
+  have h1074 : (0 : Int) < (2 : Int) ^ (1074 : Nat) := Int.pow_pos (by decide)
+  cases s with
+  | positive =>
+    unfold doubleIntOrder
+    change some (compare 0 (n * (2 : Int) ^ (1074 : Nat))) = some (compare 0 n)
+    congr 1
+    rcases Int.lt_trichotomy n 0 with hl | rfl | hg
+    · rw [Int.compare_eq_gt.mpr (Int.mul_neg_of_neg_of_pos hl h1074), Int.compare_eq_gt.mpr hl]
+    · rw [Int.zero_mul]
+    · rw [Int.compare_eq_lt.mpr (Int.mul_pos hg h1074), Int.compare_eq_lt.mpr hg]
+  | negative =>
+    unfold doubleIntOrder
+    change some (compare 0 (n * (2 : Int) ^ (1074 : Nat))) = some (compare 0 n)
+    congr 1
+    rcases Int.lt_trichotomy n 0 with hl | rfl | hg
+    · rw [Int.compare_eq_gt.mpr (Int.mul_neg_of_neg_of_pos hl h1074), Int.compare_eq_gt.mpr hl]
+    · rw [Int.zero_mul]
+    · rw [Int.compare_eq_lt.mpr (Int.mul_pos hg h1074), Int.compare_eq_lt.mpr hg]
+
+/-- **IEEE-754 binary64 division never crosses an integer boundary on safe
+integers.** For every safe integers `a` and `b > 0`, `a / b` compares with any
+integer `n` identically to `a` vs `n * b`. -/
+theorem div_doubleIntOrder {x y : UInt64} {a b : Int}
+    (hx : SafeInt x a) (hy : SafeInt y b) (hb : 0 < b) (n : Int) :
+    doubleIntOrder (arithBits .div x y) n = some (compare a (n * b)) := by
+  rw [arithBits_div]
+  rcases model_safe_cases hx with ⟨rfl, s, hu⟩ | ⟨ha, hu⟩
+  · have hv := model_safe hy (by omega : b ≠ 0)
+    rw [hu, hv]
+    simp only [canonical, UnpackedFloat.div]
+    rw [doubleIntOrder_zero_bits]
+    congr 1
+    rcases Int.lt_trichotomy n 0 with hl | rfl | hg
+    · rw [Int.compare_eq_gt.mpr hl, Int.compare_eq_gt.mpr (Int.mul_neg_of_neg_of_pos hl hb)]
+    · simp
+    · rw [Int.compare_eq_lt.mpr hg, Int.compare_eq_lt.mpr (Int.mul_pos hg hb)]
+  · rw [hu, model_safe hy (by omega)]
+    exact div_canonical_doubleIntOrder ha hb hx.1 hy.1 n
+
+theorem div_floorIntOfBits {x y : UInt64} {a b : Int}
+    (hx : SafeInt x a) (hy : SafeInt y b) (hb : 0 < b) :
+    floorIntOfBits (arithBits .div x y) = some (a / b) := by
+  have hlo : a / b * b ≤ a := ediv_mul_le_self hb
+  have hhi : a < (a / b + 1) * b := lt_ediv_add_one_mul_self hb
+  have hrange : (a / b).natAbs < 2 ^ 53 := by
+    have ha := hx.1
+    by_cases hneg : 0 ≤ a / b
+    · have : a / b * 1 ≤ a / b * b := Int.mul_le_mul_of_nonneg_left (by omega) hneg
+      omega
+    · have : (a / b + 1) * b ≤ (a / b + 1) * 1 := Int.mul_le_mul_of_nonpos_left (by omega) (by omega)
+      omega
+  apply floorIntOfBits_of_doubleIntOrder hrange
+  · rw [div_doubleIntOrder hx hy hb]
+    rcases Int.lt_or_eq_of_le hlo with h | h
+    · exact .inr (by rw [Int.compare_eq_gt.mpr h])
+    · exact .inl (by rw [Int.compare_eq_eq.mpr h.symm])
+  · rw [div_doubleIntOrder hx hy hb, Int.compare_eq_lt.mpr hhi]
+
+theorem div_ceilIntOfBits {x y : UInt64} {a b : Int}
+    (hx : SafeInt x a) (hy : SafeInt y b) (hb : 0 < b) :
+    ceilIntOfBits (arithBits .div x y) = some (-((-a) / b)) := by
+  let z := -((-a) / b)
+  have h1 : (-a) / b * b ≤ -a := ediv_mul_le_self hb
+  have h2 : -a < ((-a) / b + 1) * b := lt_ediv_add_one_mul_self hb
+  have hlo : (z - 1) * b < a := by
+    have : (z - 1) * b = -(((-a) / b + 1) * b) := by rw [← Int.neg_mul]; congr 1; simp only [z]; omega
+    omega
+  have hhi : a ≤ z * b := by
+    have : z * b = -((-a) / b * b) := by rw [← Int.neg_mul]
+    omega
+  have hrange : z.natAbs < 2 ^ 53 := by
+    have ha := hx.1
+    by_cases hpos : 0 ≤ (-a) / b
+    · have : (-a) / b * 1 ≤ (-a) / b * b := Int.mul_le_mul_of_nonneg_left (by omega) hpos
+      simp only [z]; omega
+    · have : ((-a) / b + 1) * b ≤ ((-a) / b + 1) * 1 := Int.mul_le_mul_of_nonpos_left (by omega) (by omega)
+      simp only [z]; omega
+  apply ceilIntOfBits_of_doubleIntOrder hrange
+  · rw [div_doubleIntOrder hx hy hb, Int.compare_eq_gt.mpr hlo]
+  · rw [div_doubleIntOrder hx hy hb]
+    rcases Int.lt_or_eq_of_le hhi with h | h
+    · exact .inr (by rw [Int.compare_eq_lt.mpr h])
+    · exact .inl (by rw [Int.compare_eq_eq.mpr h])
+
+theorem div_truncIntOfBits {x y : UInt64} {a b : Int}
+    (hx : SafeInt x a) (hy : SafeInt y b) (hb : 0 < b) :
+    truncIntOfBits (arithBits .div x y) = some (a.tdiv b) := by
+  by_cases ha : 0 ≤ a
+  · rw [tdiv_of_ediv_nonneg ha]
+    have h0 : 0 ≤ a / b := Int.ediv_nonneg ha (by omega)
+    have hlo : a / b * b ≤ a := ediv_mul_le_self hb
+    have hhi : a < (a / b + 1) * b := lt_ediv_add_one_mul_self hb
+    have hrange : (a / b).natAbs < 2 ^ 53 := by
+      have ha53 := hx.1
+      have : a / b * 1 ≤ a / b * b := Int.mul_le_mul_of_nonneg_left (by omega) h0
+      omega
+    apply truncIntOfBits_of_doubleIntOrder_nonneg hrange h0
+    · rw [div_doubleIntOrder hx hy hb]
+      rcases Int.lt_or_eq_of_le hlo with h | h
+      · exact .inr (by rw [Int.compare_eq_gt.mpr h])
+      · exact .inl (by rw [Int.compare_eq_eq.mpr h.symm])
+    · rw [div_doubleIntOrder hx hy hb, Int.compare_eq_lt.mpr hhi]
+  · rw [tdiv_of_ediv_nonpos (show a ≤ 0 by omega)]
+    let z := -((-a) / b)
+    have h0 : z ≤ 0 := by have := Int.ediv_nonneg (a := -a) (b := b) (by omega) (by omega); simp only [z]; omega
+    have h1 : (-a) / b * b ≤ -a := ediv_mul_le_self hb
+    have h2 : -a < ((-a) / b + 1) * b := lt_ediv_add_one_mul_self hb
+    have hlo : (z - 1) * b < a := by
+      have : (z - 1) * b = -(((-a) / b + 1) * b) := by rw [← Int.neg_mul]; congr 1; simp only [z]; omega
+      omega
+    have hhi : a ≤ z * b := by
+      have : z * b = -((-a) / b * b) := by rw [← Int.neg_mul]
+      omega
+    have hrange : z.natAbs < 2 ^ 53 := by
+      have ha53 := hx.1
+      have hpos : 0 ≤ (-a) / b := Int.ediv_nonneg (a := -a) (b := b) (by omega) (by omega)
+      have : (-a) / b * 1 ≤ (-a) / b * b := Int.mul_le_mul_of_nonneg_left (by omega) hpos
+      simp only [z]; omega
+    apply truncIntOfBits_of_doubleIntOrder_nonpos hrange h0
+    · rw [div_doubleIntOrder hx hy hb, Int.compare_eq_gt.mpr hlo]
+    · rw [div_doubleIntOrder hx hy hb]
+      rcases Int.lt_or_eq_of_le hhi with h | h
+      · exact .inr (by rw [Int.compare_eq_lt.mpr h])
+      · exact .inl (by rw [Int.compare_eq_eq.mpr h])
+
+/-- A safe integer `a` compares against any integer `n` under `doubleIntOrder`
+exactly as `compare a n`. -/
+theorem safe_doubleIntOrder {x : UInt64} {a : Int} (hx : SafeInt x a) (n : Int) :
+    doubleIntOrder x n = some (compare a n) := by
+  by_cases ha : a = 0
+  · subst ha
+    have hx0 : x = UInt64.ofBitVec (UnpackedFloat.pack .binary64 (.zero .positive)) ∨
+        x = UInt64.ofBitVec (UnpackedFloat.pack .binary64 (.zero .negative)) := by
+      rcases hx.2 with ⟨_, he⟩ | ⟨_, he⟩ <;> simp only [Int.natAbs_zero, bitsOfNat_zero] at he
+      · left; exact UInt64.toNat_inj.mp (by rw [he]; decide)
+      · right; exact UInt64.toNat_inj.mp (by rw [he]; decide)
+    rcases hx0 with rfl | rfl
+    · exact doubleIntOrder_zero_bits .positive n
+    · exact doubleIntOrder_zero_bits .negative n
+  · have h0 : 0 < a.natAbs := by omega
+    have hl := log2_lt53 h0 hx.1
+    have hpack : x = UInt64.ofBitVec (UnpackedFloat.pack .binary64 (canonical a ha hx.1)) := by
+      have hp := pack_canonical a ha hx.1
+      rcases hx.2 with ⟨hi1, he1⟩ | ⟨hi1, he1⟩ <;> rcases hp.2 with ⟨hi2, he2⟩ | ⟨hi2, he2⟩
+      · exact UInt64.toNat_inj.mp (he1.trans he2.symm)
+      · omega
+      · omega
+      · exact UInt64.toNat_inj.mp (he1.trans he2.symm)
+    rw [hpack]
+    have hlo : 2 ^ 52 ≤ a.natAbs * 2 ^ (52 - a.natAbs.log2) := by
+      have := canon_log2 h0 hx.1
+      have := Nat.log2_self_le (n := a.natAbs * 2 ^ (52 - a.natAbs.log2)) (by have := canon_pos h0 hx.1; omega)
+      simp_all
+    have hhi : a.natAbs * 2 ^ (52 - a.natAbs.log2) < 2 ^ 53 := by
+      have := canon_log2 h0 hx.1
+      exact (Nat.log2_lt (n := a.natAbs * 2 ^ (52 - a.natAbs.log2)) (k := 53)
+        (by have := canon_pos h0 hx.1; omega)).mp (by omega)
+    simp only [canonical]
+    rw [doubleIntOrder_of_packed_finite (signOfBit (decide (a < 0)))
+      (a.natAbs * 2 ^ (52 - a.natAbs.log2)) ((a.natAbs.log2 : Int) - 52)
+      (canon_pos h0 hx.1) hlo hhi (by omega) (by omega) (by omega) n]
+    congr 1
+    have hpow : (-((a.natAbs.log2 : Int) - 52)).toNat = 52 - a.natAbs.log2 := by omega
+    rw [hpow]
+    have hsigned : (if (signOfBit (decide (a < 0)) == .negative) = true then
+        -((a.natAbs * 2 ^ (52 - a.natAbs.log2) : Nat) : Int)
+      else ((a.natAbs * 2 ^ (52 - a.natAbs.log2) : Nat) : Int)) = a * 2 ^ (52 - a.natAbs.log2) := by
+      by_cases hneg : a < 0
+      · simp only [hneg, decide_true, signOfBit, beq_self_eq_true, ite_true, Int.natCast_mul, Int.natCast_pow]
+        rw [show (a.natAbs : Int) = -a by omega, Int.neg_mul, Int.neg_neg]
+        rfl
+      · simp only [hneg, decide_false, signOfBit, Bool.false_eq_true, ite_false,
+          Int.natCast_mul, Int.natCast_pow]
+        rw [show (a.natAbs : Int) = a by omega]
+        rfl
+    rw [hsigned]
+    have hp : (0 : Int) < (2 : Int) ^ (52 - a.natAbs.log2) := Int.pow_pos (by decide)
+    rcases Int.lt_trichotomy a n with hlt | heq | hgt
+    · rw [Int.compare_eq_lt.mpr hlt, Int.compare_eq_lt.mpr ((Int.mul_lt_mul_right hp).mpr hlt)]
+    · rw [Int.compare_eq_eq.mpr heq, Int.compare_eq_eq.mpr (by rw [heq])]
+    · rw [Int.compare_eq_gt.mpr hgt, Int.compare_eq_gt.mpr ((Int.mul_lt_mul_right hp).mpr hgt)]
+
+/-- Any safe integer `a` has exact `floor`, `ceil`, and `trunc` equal to `a`. -/
+theorem safe_floorIntOfBits {x : UInt64} {a : Int} (hx : SafeInt x a) :
+    floorIntOfBits x = some a :=
+  floorIntOfBits_of_doubleIntOrder hx.1
+    (.inl (by rw [safe_doubleIntOrder hx, Int.compare_eq_eq.mpr rfl]))
+    (by rw [safe_doubleIntOrder hx, Int.compare_eq_lt.mpr (by omega)])
+
+theorem safe_ceilIntOfBits {x : UInt64} {a : Int} (hx : SafeInt x a) :
+    ceilIntOfBits x = some a :=
+  ceilIntOfBits_of_doubleIntOrder hx.1
+    (by rw [safe_doubleIntOrder hx, Int.compare_eq_gt.mpr (by omega)])
+    (.inl (by rw [safe_doubleIntOrder hx, Int.compare_eq_eq.mpr rfl]))
+
+theorem safe_truncIntOfBits {x : UInt64} {a : Int} (hx : SafeInt x a) :
+    truncIntOfBits x = some a := by
+  by_cases ha : 0 ≤ a
+  · exact truncIntOfBits_of_doubleIntOrder_nonneg hx.1 ha
+      (.inl (by rw [safe_doubleIntOrder hx, Int.compare_eq_eq.mpr rfl]))
+      (by rw [safe_doubleIntOrder hx, Int.compare_eq_lt.mpr (by omega)])
+  · exact truncIntOfBits_of_doubleIntOrder_nonpos hx.1 (by omega)
+      (by rw [safe_doubleIntOrder hx, Int.compare_eq_gt.mpr (by omega)])
+      (.inl (by rw [safe_doubleIntOrder hx, Int.compare_eq_eq.mpr rfl]))
+
 end Verification.SafeIntegers

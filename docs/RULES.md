@@ -24,8 +24,8 @@ Conceptual overviews live in [EXPRESSION-TYPING.md](EXPRESSION-TYPING.md), [POSI
 | [Arrow subtyping](#arrow-subtyping-rules) | 7 | `Verification.PositiveRules.CallArrow` | `checkArrowWith_sound` | `--rules arrow` |
 | [Arrow certificates](#arrow-subtyping-rules) | 7 | `Verification.PositiveCertificates.ArrowCert` | `checkArrowWith_sound` | `--rules arrowcert` |
 | [Heap step evidence](#heap-step-evidence-rules) | 14 | `Verification.HeapExpressionRules.StepEvidence` | `Checker.sound` | `--rules step` |
-| [Arithmetic, string, view & library steps](#step-rules-arithmetic-strings-views-library) | 23 | `Verification.ArithmeticRules.rules` | `rules_sound` / audited native contracts | `--rules arithmetic` |
-| **Total** | **176** | | | `--rules` / `--rule <name>` |
+| [Arithmetic, string, view & library steps](#step-rules-arithmetic-strings-views-library) | 24 | `Verification.ArithmeticRules.rules` | `rules_sound` / audited native contracts | `--rules arithmetic` |
+| **Total** | **177** | | | `--rules` / `--rule <name>` |
 <!-- end generated: rules-overview -->
 
 ## Expression typing rules
@@ -902,6 +902,14 @@ All rules of `Verification.ArithmeticRules.rules`, rendered identically to [ARIT
 \frac{\mathrm{int}(a)\quad K\vdash b=d\quad d'=d\bmod 32\quad K\vdash -2^{31}\le a<2^{31}}
      {K\vdash r\leftarrow a\mathbin{\texttt{>>}}b\dashv \mathrm{int}(r),\ 2^{d'}r\le a\le 2^{d'}r+2^{d'}-1}
      \ \textsf{Shr}\quad a,d:\mathit{SafeInt}
+```
+
+<!-- Verification.ArithmeticRules.ushr, proved by Verification.ArithmeticRules.ushr_sound -->
+
+```math
+\frac{\mathrm{int}(a)\quad K\vdash b=d\quad d'=d\bmod 32\quad K\vdash 0\le a<2^{32}}
+     {K\vdash r\leftarrow a\mathbin{\texttt{>>>}}b\dashv \mathrm{int}(r),\ 2^{d'}r\le a\le 2^{d'}r+2^{d'}-1}
+     \ \textsf{Ushr}\quad a,d:\mathit{SafeInt}
 ```
 
 <!-- Verification.ArithmeticRules.maskRange, proved by Verification.ArithmeticRules.maskRange_sound -->

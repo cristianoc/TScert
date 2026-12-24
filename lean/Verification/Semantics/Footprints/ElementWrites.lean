@@ -273,6 +273,48 @@ theorem ElementKind.bitMaskOf_convert (k : ElementKind) (m : Nat) (v : Tm) :
            have hsc := SafeIntegers.safeInt_int32Bits hsb.1
            simp only [HeapKnowledge.bitMaskOf, SafeIntegers.toInt32_safe hsb, SafeIntegers.toInt32_safe hsc])
 
+theorem ElementKind.floorOf_convert (k : ElementKind) (v : Tm) :
+    HeapKnowledge.floorOf (k.convert v) = HeapKnowledge.floorOf v := by
+  cases k <;> cases v <;> simp only [ElementKind.convert] <;>
+    first
+      | rfl
+      | (rename_i b
+         cases hb : SafeIntegers.safeIntOfBits b with
+         | none => rfl
+         | some i =>
+           have hsb := SafeIntegers.safeIntOfBits_sound hb
+           have hsc := SafeIntegers.safeInt_int32Bits hsb.1
+           simp only [HeapKnowledge.floorOf, SafeIntegers.safe_floorIntOfBits hsb,
+             SafeIntegers.safe_floorIntOfBits hsc])
+
+theorem ElementKind.ceilOf_convert (k : ElementKind) (v : Tm) :
+    HeapKnowledge.ceilOf (k.convert v) = HeapKnowledge.ceilOf v := by
+  cases k <;> cases v <;> simp only [ElementKind.convert] <;>
+    first
+      | rfl
+      | (rename_i b
+         cases hb : SafeIntegers.safeIntOfBits b with
+         | none => rfl
+         | some i =>
+           have hsb := SafeIntegers.safeIntOfBits_sound hb
+           have hsc := SafeIntegers.safeInt_int32Bits hsb.1
+           simp only [HeapKnowledge.ceilOf, SafeIntegers.safe_ceilIntOfBits hsb,
+             SafeIntegers.safe_ceilIntOfBits hsc])
+
+theorem ElementKind.truncOf_convert (k : ElementKind) (v : Tm) :
+    HeapKnowledge.truncOf (k.convert v) = HeapKnowledge.truncOf v := by
+  cases k <;> cases v <;> simp only [ElementKind.convert] <;>
+    first
+      | rfl
+      | (rename_i b
+         cases hb : SafeIntegers.safeIntOfBits b with
+         | none => rfl
+         | some i =>
+           have hsb := SafeIntegers.safeIntOfBits_sound hb
+           have hsc := SafeIntegers.safeInt_int32Bits hsb.1
+           simp only [HeapKnowledge.truncOf, SafeIntegers.safe_truncIntOfBits hsb,
+             SafeIntegers.safe_truncIntOfBits hsc])
+
 /-- **Every integer a term reads of a converted value is the one it reads of
 the value**: a number has no field, and its kinds read its integer alone. -/
 theorem ElementKind.readPath_convert (k : ElementKind) (h : Heap) (v : Tm) (p : List String)
@@ -282,16 +324,20 @@ theorem ElementKind.readPath_convert (k : ElementKind) (h : Heap) (v : Tm) (p : 
   have hc := k.intValue_convert v
   have hm : ∀ m, HeapKnowledge.bitMaskOf m (k.convert v) = HeapKnowledge.bitMaskOf m v :=
     fun m => k.bitMaskOf_convert m v
+  have hfl := k.floorOf_convert v
+  have hcl := k.ceilOf_convert v
+  have htr := k.truncOf_convert v
   cases v with
   | num b =>
     obtain ⟨b', hb'⟩ : ∃ b', k.convert (.num b) = .num b' := by
       cases k <;> simp only [ElementKind.convert] <;> first | exact ⟨_, rfl⟩ | (split <;> exact ⟨_, rfl⟩)
-    rw [hb'] at hc hm ⊢
+    rw [hb'] at hc hm hfl hcl htr ⊢
     cases p with
     | cons _ _ => rfl
     | nil =>
       cases kd <;> simp [HeapKnowledge.readPath, HeapKnowledge.kindValue, HeapKnowledge.lengthOf,
-        HeapKnowledge.viewLengthOf, HeapKnowledge.strLengthOf, Footprints.spineOf, Footprints.fieldsOf, hc, hm]
+        HeapKnowledge.viewLengthOf, HeapKnowledge.strLengthOf, Footprints.spineOf, Footprints.fieldsOf,
+        hc, hm, hfl, hcl, htr]
   | _ => cases k <;> rfl
 
 /-- A number in its canonical form, a natural below `2^53`, is its own

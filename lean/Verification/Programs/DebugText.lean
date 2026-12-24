@@ -137,6 +137,9 @@ def termKind (base : String) : HeapKnowledge.Term.Kind → String
   | .view => s!"view({base})"
   | .strLength => s!"slen({base})"
   | .bitMask m => s!"mask{m}({base})"
+  | .floor => s!"floor({base})"
+  | .ceil => s!"ceil({base})"
+  | .trunc => s!"trunc({base})"
 
 def heapTerm (t : HeapKnowledge.Term) : String :=
   let base := s!"v{t.slot}" ++ String.join (t.path.map ("." ++ ·)) ++ (if t.atEntry then "@entry" else "")

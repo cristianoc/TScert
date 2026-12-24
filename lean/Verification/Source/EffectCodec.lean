@@ -471,12 +471,16 @@ def changeOf (j : Json) : Except String Change := do
 def kindJ : HeapKnowledge.Term.Kind → Json
   | .value => "value" | .length => "length" | .view => "view" | .strLength => "strLength"
   | .bitMask mask => tagged "bitMask" (obj ["mask"] [natJ mask])
+  | .floor => "floor" | .ceil => "ceil" | .trunc => "trunc"
 
 def kindOf : Json → Except String HeapKnowledge.Term.Kind
   | .str "value" => pure .value
   | .str "length" => pure .length
   | .str "view" => pure .view
   | .str "strLength" => pure .strLength
+  | .str "floor" => pure .floor
+  | .str "ceil" => pure .ceil
+  | .str "trunc" => pure .trunc
   | .str k => throw s!"'{k}' is no term kind"
   | j@(.obj _) => do
     let (k, v) ← tagOf j

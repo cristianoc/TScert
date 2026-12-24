@@ -194,6 +194,9 @@ partial def Fact.text : Fact → String
       | .length | .strLength => path ++ ".length"
       | .view => path ++ ".length"
       | .bitMask m => s!"({path} & {m})"
+      | .floor => s!"Math.floor({path})"
+      | .ceil => s!"Math.ceil({path})"
+      | .trunc => s!"Math.trunc({path})"
     let pos := l.terms.filter (·.2 > 0)
     let neg := l.terms.filter (·.2 < 0)
     let side := fun (ts : List (Key × Int)) (c : Int) =>
@@ -220,14 +223,17 @@ partial def Fact.text : Fact → String
         if c == 1 then base else s!"{c} * {base}"
       let parts := "i" :: ts ++ (if sh.offset == 0 then [] else [toString sh.offset])
       " + ".intercalate parts
+    let renderKind := fun (k : HeapKnowledge.Term.Kind) (s : String) => match k with
+      | .bitMask m => s!"({s} & {m})"
+      | .floor => s!"Math.floor({s})"
+      | .ceil => s!"Math.ceil({s})"
+      | .trunc => s!"Math.trunc({s})"
+      | _ => s
     let v := fun (b : BodyKey) => match b with
       | .index => "i" | .elem => s!"{arr}[i]" | .offset d => s!"{arr}[i + {d}]"
-      | .project (.bitMask m) p => s!"({String.intercalate "." (s!"{arr}[i]" :: p)} & {m})"
-      | .project _ p => String.intercalate "." (s!"{arr}[i]" :: p)
-      | .parallel n p sh (.bitMask m) ep => s!"({String.intercalate "." (s!"{String.intercalate "." (n :: p)}[{shiftIdx sh}]" :: ep)} & {m})"
-      | .parallel n p sh _ ep => String.intercalate "." (s!"{String.intercalate "." (n :: p)}[{shiftIdx sh}]" :: ep)
-      | .term (n, p, .bitMask m) => s!"({String.intercalate "." (n :: p)} & {m})"
-      | .term (n, p, _) => String.intercalate "." (n :: p)
+      | .project k p => renderKind k (String.intercalate "." (s!"{arr}[i]" :: p))
+      | .parallel n p sh k ep => renderKind k (String.intercalate "." (s!"{String.intercalate "." (n :: p)}[{shiftIdx sh}]" :: ep))
+      | .term (n, p, k) => renderKind k (String.intercalate "." (n :: p))
     let rec clause : BodyFact → String
       | .lin ts d =>
         " + ".intercalate (ts.map fun (b, c) => if c == 1 then v b else s!"{c} * {v b}") ++ s!" <= {d}"
@@ -671,7 +677,7 @@ partial def Fact.keptAcross (es : List Expr) (inBounds : String → Expr → Boo
     l.terms.all fun ((n, p, k), _) =>
       if !p.isEmpty then true
       else match k with
-        | .value | .strLength | .bitMask _ => true
+        | .value | .strLength | .bitMask _ | .floor | .ceil | .trunc => true
         | .length | .view => !t.contains n
   -- A quantified fact: across expressions writing no element and resizing
   -- none of its arrays by name (a write through an alias or a callback is
@@ -995,7 +1001,7 @@ def Ctx.entails (ctx : Ctx) (l : Lin) : Bool :=
   -- The largest value of lengths' sum, where every term is a length.
   let rangeMax := fun (ts : List (Key × Int)) => ts.foldlM (init := (0 : Int)) fun acc ((_, _, k), c) =>
     match k with
-    | .value => none
+    | .value | .floor | .ceil | .trunc => none
     | .bitMask m => some (if c < 0 then acc else acc + c * m)
     | .strLength => some (if c < 0 then acc else acc + c * (2 ^ 53 - 1))
     | _ => some (if c < 0 then acc else acc + c * (2 ^ 32 - 1))
@@ -1067,25 +1073,29 @@ def Ctx.elemFacts (K : String → HeapKnowledge.Term.Kind) (ctx : Ctx) (x : Stri
 whose body's facts the facts state of `a` at the index `xs.length`
 (`linear_facts.ml:egrown`, `every-push`). -/
 def Ctx.pushed (K : String → HeapKnowledge.Term.Kind) (ctx : Ctx) : Expr → List Fact
-  | .invoke _ (.read _ (.str "push") (.var _ xs)) [a] _ _ =>
-    match linOf K a with
-    | none => []
-    | some (at_, ac) => ctx.filter fun
-      | .every [] b [] _ stop body => b == xs && stop == (some (xs, [], K xs), 0) && body.all fun
-        | .guarded .. | .ne .. | .either .. => false
-        | .lin ts d =>
-        let k := ((ts.find? (·.1 == .elem)).map (·.2)).getD 0
-        let terms := ts.foldl (init := (some [] : Option (List (Key × Int)))) fun acc (v, c) => do
-          let acc ← acc
-          match v with
-          | .index => pure (addTerms acc [((xs, [], K xs), c)])
-          | .elem => pure (addTerms acc (scale c at_))
-          | .term t => pure (addTerms acc [(t, c)])
-          | _ => none
-        match terms with
-        | some ts => ctx.entails ⟨ts, d - k * ac⟩
-        | none => false
-      | _ => false
+  | .invoke _ (.read _ (.str "push") (.var _ xs)) args _ _ =>
+    let lenFact := if args.isEmpty then [] else [Fact.lin ⟨[((xs, [], K xs), -1)], -(args.length : Int)⟩]
+    let everyFacts := match args with
+      | [a] => match linOf K a with
+        | none => []
+        | some (at_, ac) => ctx.filter fun
+          | .every [] b [] _ stop body => b == xs && stop == (some (xs, [], K xs), 0) && body.all fun
+            | .guarded .. | .ne .. | .either .. => false
+            | .lin ts d =>
+            let k := ((ts.find? (·.1 == .elem)).map (·.2)).getD 0
+            let terms := ts.foldl (init := (some [] : Option (List (Key × Int)))) fun acc (v, c) => do
+              let acc ← acc
+              match v with
+              | .index => pure (addTerms acc [((xs, [], K xs), c)])
+              | .elem => pure (addTerms acc (scale c at_))
+              | .term t => pure (addTerms acc [(t, c)])
+              | _ => none
+            match terms with
+            | some ts => ctx.entails ⟨ts, d - k * ac⟩
+            | none => false
+          | _ => false
+      | _ => []
+    lenFact ++ everyFacts
   | _ => []
 
 /-- A binding's value as a linear form of others where the facts state it
@@ -1355,7 +1365,7 @@ def headFacts (rules : Rules) (ctx : Ctx) (cond : Expr) (loop : List Stmt) (upda
   -- `.strLength`) are defined at the loop entry only when already mentioned by
   -- a pre-loop linear fact.
   let definedInCtx : Key → Bool
-    | (_, _, .value) | (_, _, .bitMask _) => true
+    | (_, _, .value) | (_, _, .bitMask _) | (_, _, .floor) | (_, _, .ceil) | (_, _, .trunc) => true
     | k => ctx.any fun
       | .lin l' => l'.terms.any (·.1 == k)
       | _ => false
@@ -1412,12 +1422,13 @@ def headFacts (rules : Rules) (ctx : Ctx) (cond : Expr) (loop : List Stmt) (upda
     (assigned.filter fun x => !counters.any (·.1 == x) && ctx.contains (.int x) && linearWrites K loop x).flatMap fun x =>
       let others := fun (l : Lin) => l.terms.all fun ((n, p, _), _) => n == x && p.isEmpty || !assigned.contains n
       let coeff := fun (l : Lin) => ((l.terms.find? (·.1 == (x, [], .value))).map (·.2)).getD 0
-      let lower := ctx.filterMap fun
-        | .lin l => if others l && lengthKept (.lin l) && coeff l < 0 then some (Fact.lin l) else none
+      let bounds := ctx.filterMap fun
+        | .lin l => if others l && lengthKept (.lin l) && coeff l != 0 then some (Fact.lin l) else none
         | _ => none
+      let nonneg := [Fact.lin ⟨[((x, [], .value), -1)], 0⟩]
       let above := if tests.any fun l => coeff l > 0 && arrayBound x l then
         [Fact.lin ⟨[((x, [], .value), 1)], 2 ^ 32 - 1⟩] else []
-      [Fact.int x] ++ lower ++ above.filter (atEntry x)
+      [Fact.int x] ++ bounds ++ (nonneg ++ above).filter (atEntry x)
   -- A binding the test does not read, stepped by `c` once at most an
   -- iteration (one step, in no nested loop), beside a counter the update
   -- steps by `c` on every iteration: the difference at entry bounds it

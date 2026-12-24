@@ -371,7 +371,7 @@ type Witness = { path: Path } | { literal: Literal };
 type WitnessSeq = { fixed: { xs: Witness[] } } | { restFrom: { first: Nat } }
   | { append: { left: WitnessSeq; right: WitnessSeq } };
 type TransportSchema = { shift: Nat; overrides: [Nat, Witness][]; boxed: boolean; stable: Nat[] };
-type LinearTermKind = "value" | "length" | "view" | "strLength" | { bitMask: { mask: Nat } };
+type LinearTermKind = "value" | "length" | "view" | "strLength" | "floor" | "ceil" | "trunc" | { bitMask: { mask: Nat } };
 type LinearTerm = { kind: LinearTermKind; slot: Nat; path: string[]; atEntry?: true };
 type StepVar = { before: { t: LinearTerm } } | { after: { t: LinearTerm } };
 type LinearFact<V> = { le: { form: [V, Integer][]; bound: Integer } }

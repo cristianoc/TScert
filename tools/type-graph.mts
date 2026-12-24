@@ -805,7 +805,7 @@ const lookupShape = (table: readonly [string, Shape][], key: string): Effects<{}
 const elementKindOrder: readonly ElementKind[] =
   ["null", "undefined", "boolean", "number", "string", "bigint", "symbol", "object"];
 const strings: Shape = list("string");
-const kindShape: Shape = union({ bitMask: record({ mask: "nat" }) }, ["value", "length", "view", "strLength"]);
+const kindShape: Shape = union({ bitMask: record({ mask: "nat" }) }, ["value", "length", "view", "strLength", "floor", "ceil", "trunc"]);
 const termShape: Shape = record({ kind: kindShape, slot: "nat", path: strings }, { atEntry: "true" });
 const linear = (v: Shape): Shape => union({
   le: record({ form: list(pair(v, "int")), bound: "int" }),
@@ -1142,7 +1142,8 @@ function decodeWitnessSeq(v: JsonRead): Effects<{}, WitnessSeq | undefined> {
   return undefined;
 }
 function decodeLinearTermKind(v: JsonRead): Effects<{}, LinearTermKind | undefined> {
-  if (v === "value" || v === "length" || v === "view" || v === "strLength") return v;
+  if (v === "value" || v === "length" || v === "view" || v === "strLength" ||
+      v === "floor" || v === "ceil" || v === "trunc") return v;
   if (isJsonObject(v) && isJsonObject(v.bitMask) && typeof v.bitMask.mask === "number")
     return { bitMask: { mask: v.bitMask.mask } };
   return undefined;
