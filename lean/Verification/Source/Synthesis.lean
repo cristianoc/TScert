@@ -3914,7 +3914,6 @@ def calleeAtCall (c : Callee) (σ : List (Tree × Ty Tree)) (inst : CallEffects.
           | u => σ.lookup u))
       let rows (x : CallEffects.Arrow (Ty Tree)) : CallEffects.Arrow (Ty Tree) :=
         { x.map sub with receiver := row x.receiver, arguments := x.arguments.map row, result := row x.result }
-      if c.binders.isEmpty then return [← lower (SourceTypes.use (.arrs [inst] []))]
       -- (of those, the ones whose receiver admits the callee's, where
       -- some does: a member stating its signatures at several receivers, a
       -- dense and a sparse array's, is read at the walked receiver's, as the
@@ -4392,6 +4391,7 @@ partial def exprAt (env : Env) (e : Expr) (exp : Option (Ty Tree) := none) : W (
     return (r, e1)
   | .alloc _ names es =>
     -- Only a uniquely selected record gives its fields' context.
+    let origExp := exp
     let exp ← match exp with
       | some P => StateT.lift (recordContext P names es)
       | none => pure none
@@ -4436,7 +4436,34 @@ partial def exprAt (env : Env) (e : Expr) (exp : Option (Ty Tree) := none) : W (
       prim (.refs (withRole .field fields) [] [] [] [] [⟨true, names⟩] [])
     let r ← match exp with
       | some P => fit P e r
-      | none => pure r
+      | none => match origExp, r with
+        | some P, some R => do
+          let G ← StateT.lift graphNow
+          if (PositiveRules.expand G P).length > 1 && !(← StateT.lift (withinM R P)) then
+            let fieldsOpt : Option (List (PropKey × Ty Tree)) := (names.zip (As.zip es)).mapM fun (n, A, _) =>
+              A.map (n, ·)
+            match fieldsOpt with
+            | some fields =>
+              -- Check whether splitting any finite-union field makes every
+              -- per-member record fit within `P` (`unionVar` + `alloc`).
+              let mut splitOk := false
+              for ((k, A), idx) in fields.zipIdx do
+                let ms := ProgramTyping.members G A
+                if ms.length > 1 then
+                  let mut allFit := true
+                  for b in ms do
+                    let armFields := fields.set idx (k, [b])
+                    let armTy ← StateT.lift (prim (.refs (withRole .field armFields) [] [] [] [] [⟨true, names⟩] []))
+                    if !(← StateT.lift (withinM armTy P)) then
+                      allFit := false
+                      break
+                  if allFit then
+                    splitOk := true
+                    break
+              if splitOk then record e (.ok P) else pure (some R)
+            | none => pure (some R)
+          else pure (some R)
+        | _, _ => pure r
     return (r, e1)
   | .build _ names es =>
     let spreadExp ← match exp with
@@ -7185,7 +7212,32 @@ partial def stmt (env : Env) (s : Stmt) : W (Option Env) := do
     let e1 := if wForOf.valueWriteCount != beforeForOf then
         cellsReached wForOf (wForOf.valueWrites.take (wForOf.valueWriteCount - beforeForOf)) e1
       else e1
-    let exit := loopEntry wForOf e1 body
+    let declared := declaredIn body
+    let forced := (← get).force.contains "loops"
+    let G ← StateT.lift graphNow
+    let overArray := match I with
+      | some I => !I.isEmpty && (arrayArms G I).length == I.length
+      | none => false
+    let stepPure := match stepper with
+      | some N =>
+        let sigs := ProgramTyping.callSigs G N
+        !sigs.isEmpty && sigs.all fun s =>
+          s.effect.schema.normal.frame.all fun (r, c) =>
+            c == .keep || match r with | .fields 0 => true | _ => false
+      | none => false
+    let early ← if forced then pure [] else
+      StateT.lift (e1.paths.filterM fun ((r, p), _) => do
+        if r == name || declared.contains r || body.any (assignsStmt r) then return false
+        stablePath e1 r p)
+    let allocated := (← get).allocated
+    let candExtra ← if overArray || stepPure || forced then
+        e1.paths.filterM fun ((r, p), _) => do
+          if r == name || declared.contains r || body.any (assignsStmt r) || (early.lookup (r, p)).isSome then
+            return false
+          if forced then return true
+          return !allocated.contains r && (← StateT.lift (separatedPath e1 r p))
+      else pure []
+    let exit := keepPaths early (loopEntry wForOf e1 body)
     let head := match stepper with
       | some N => { exit with vars := upd exit.vars s!"%next@{p.1}%" N, decl := upd exit.decl s!"%next@{p.1}%" N }
       | none => exit
@@ -7206,31 +7258,30 @@ partial def stmt (env : Env) (s : Stmt) : W (Option Env) := do
     let inner := match elem with
       | some A => { head with vars := upd head.vars name A, decl := upd head.decl name A }
       | none => { head with vars := head.vars.filter (·.1 != name) }
-    let saved := (← get).breaks
-    modify fun w => { w with breaks := [] }
-    let savedEnds := (← get).pathEnds
-    modify fun w => { w with pathEnds := [] }
-    let _ ← stmts (some inner) body
-    let out ← collectBreaks none saved
-    -- Past the loop, over an array (whose native iterator's steps change
-    -- only the iterator), the paths narrowed before it that nothing in its
-    -- body, nor the element's assignment, ends.
-    let evs := (← get).pathEnds
-    modify fun w => { w with pathEnds := evs ++ savedEnds }
-    let G ← StateT.lift graphNow
-    let overArray := match I with
-      | some I => !I.isEmpty && (arrayArms G I).length == I.length
-      | none => false
-    let declared := declaredIn body
-    let forced := (← get).force.contains "loops"
-    let allocated := (← get).allocated
-    let kept ← if overArray || forced then
-        (surviving e1 (if forced then [] else .root name :: evs)).filterM fun ((r, p), _) => do
-          if declared.contains r then return false
-          if forced then return true
-          return !allocated.contains r && (← StateT.lift (separatedPath e1 r p))
-      else pure []
-    modify fun w => { w with loopKept := kept }
+    -- Optimistically walk the body with all separated pre-loop narrowed paths
+    -- when the iterator step writes no user fields, so pure calls inside the
+    -- body that depend on a narrowed path do not spuriously record `.all`.
+    -- Each pass filters `cur` strictly to the subset surviving `evs`, iterating
+    -- until convergence (at most `candExtra.length + 1` passes; 1 when all survive).
+    let savedW ← get
+    let saved := savedW.breaks
+    let savedEnds := savedW.pathEnds
+    let mut cur := candExtra
+    let mut out : Option Env := none
+    let mut evs : List PathEnd := []
+    for _ in List.range (candExtra.length + 1) do
+      set savedW
+      modify fun w => { w with breaks := [], pathEnds := [] }
+      let _ ← stmts (some (keepPaths cur inner)) body
+      out ← collectBreaks none saved
+      evs := (← get).pathEnds
+      if forced then break
+      let surv := surviving e1 (.root name :: evs)
+      let next := cur.filter fun (rp, _) => (surv.lookup rp).isSome
+      if next.length == cur.length then break
+      cur := next
+    let kept := early ++ cur
+    modify fun w => { w with pathEnds := evs ++ savedEnds, loopKept := kept }
     let keep := keepPaths kept
     return join (some (keep exit)) (out.map fun o => keep { o with vars := o.vars.filter (·.1 != s!"%next@{p.1}%") })
   | .tryStmt p body handler finalizer =>

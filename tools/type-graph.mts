@@ -587,6 +587,7 @@ export function indexFactText(f: IndexFact): Effects<{}, string> {
     return `{"apart":{"other":${JSON.stringify(a.other)},"otherPath":${stringsText(a.otherPath)},"path":${stringsText(a.path)},"slot":${JSON.stringify(a.slot)}}}`;
   }
   if (f.same !== undefined) return `{"same":{"other":${JSON.stringify(f.same.other)},"slot":${JSON.stringify(f.same.slot)}}}`;
+  if (f.ownKey !== undefined) return `{"ownKey":{"key":${JSON.stringify(f.ownKey.key)},"object":${JSON.stringify(f.ownKey.object)}}}`;
   if (f.spineApart !== undefined) {
     const a = f.spineApart;
     return `{"spineApart":{"other":${JSON.stringify(a.other)},"otherPath":${stringsText(a.otherPath)},"path":${stringsText(a.path)},"slot":${JSON.stringify(a.slot)}}}`;
@@ -856,6 +857,7 @@ const grammar: { readonly [name: string]: Shape } = {
       guard: nullable(names(["null", "undefined", "true", "false"])), body: ref("clause") }),
     apart: record({ slot: "nat", path: strings, other: "nat", otherPath: strings }),
     same: record({ slot: "nat", other: "nat" }),
+    ownKey: record({ object: "nat", key: "nat" }),
     spineApart: record({ slot: "nat", path: strings, other: "nat", otherPath: strings }),
     elemSpineApart: record({ slot: "nat", path: strings, other: "nat", otherPath: strings }),
     bufferApart: record({ slot: "nat", path: strings, other: "nat", otherPath: strings }) }),
@@ -1416,6 +1418,11 @@ function decodeIndexFact(v: JsonRead): Effects<{}, IndexFact | undefined> {
   if (isJsonObject(sm)) {
     const slot = sm.slot, other = sm.other;
     if (typeof slot === "number" && typeof other === "number") return { same: { slot, other } };
+  }
+  const ok = v.ownKey;
+  if (isJsonObject(ok)) {
+    const object = ok.object, key = ok.key;
+    if (typeof object === "number" && typeof key === "number") return { ownKey: { object, key } };
   }
   const sa = v.spineApart;
   if (isJsonObject(sa)) {

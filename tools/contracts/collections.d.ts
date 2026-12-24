@@ -206,25 +206,25 @@ interface ReadonlySet<T> {
    * @spec ECMA-262 sec-set.prototype-%symbol.iterator%
    * @reviewed [Symbol.iterator](): SetIterator<T>;
    */
-  [Symbol.iterator](): Iterator<T>;
+  [Symbol.iterator](): Iterator<T, undefined>;
 
   /**
    * @spec ECMA-262 sec-set.prototype.keys
    * @reviewed keys(): SetIterator<T>;
    */
-  keys(): IterableIterator<T>;
+  keys(): IterableIterator<T, undefined>;
 
   /**
    * @spec ECMA-262 sec-set.prototype.values
    * @reviewed values(): SetIterator<T>;
    */
-  values(): IterableIterator<T>;
+  values(): IterableIterator<T, undefined>;
 
   /**
    * @spec ECMA-262 sec-set.prototype.entries
    * @reviewed entries(): SetIterator<[T, T]>;
    */
-  entries(): IterableIterator<[T, T]>;
+  entries(): IterableIterator<[T, T], undefined>;
 }
 
 interface ReadonlyMap<K, V> {
@@ -248,25 +248,25 @@ interface ReadonlyMap<K, V> {
    * @spec ECMA-262 sec-map.prototype-%symbol.iterator%
    * @reviewed [Symbol.iterator](): MapIterator<[K, V]>;
    */
-  [Symbol.iterator](): Iterator<[K, V]>;
+  [Symbol.iterator](): Iterator<[K, V], undefined>;
 
   /**
    * @spec ECMA-262 sec-map.prototype.keys
    * @reviewed keys(): MapIterator<K>;
    */
-  keys(): IterableIterator<K>;
+  keys(): IterableIterator<K, undefined>;
 
   /**
    * @spec ECMA-262 sec-map.prototype.values
    * @reviewed values(): MapIterator<V>;
    */
-  values(): IterableIterator<V>;
+  values(): IterableIterator<V, undefined>;
 
   /**
    * @spec ECMA-262 sec-map.prototype.entries
    * @reviewed entries(): MapIterator<[K, V]>;
    */
-  entries(): IterableIterator<[K, V]>;
+  entries(): IterableIterator<[K, V], undefined>;
 }
 
 interface Date {
@@ -395,11 +395,13 @@ interface Function {
 declare const CollectionIterator: unique symbol;
 
 /**
- * Marked native collection iterator returned by `Set` and `Map`'s `keys`,
- * `values`, `entries`, and `[Symbol.iterator]`.
+ * Marked native collection iterator returned by `Array`, `Set`, and `Map`'s
+ * `keys`, `values`, `entries`, and `[Symbol.iterator]`. Under ECMA-262, these
+ * host iterators complete with `CreateIterResultObject(undefined, true)`, so
+ * their done value (`TReturn`) is `undefined` (matching `BuiltinIteratorReturn`).
  * @typeModule tscert/collections
  */
-export type NativeCollectionIterator<T> = IterableIterator<T> & {
+export type NativeCollectionIterator<T> = IterableIterator<T, undefined> & {
   readonly [CollectionIterator]: undefined;
 };
 

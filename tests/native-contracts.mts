@@ -76,6 +76,12 @@ function readTerm(kind: string, value: unknown): number {
 function holds(f: IndexFact, slots: readonly unknown[]): boolean {
   if (f.int) return Number.isSafeInteger(slots[f.int.slot]);
   if (f.pastSafe) return slots[f.pastSafe.slot] === 2 ** 53;
+  if (f.ownKey) {
+    const obj = slots[f.ownKey.object];
+    const key = slots[f.ownKey.key];
+    return typeof obj === "object" && obj !== null && (typeof key === "string" || typeof key === "number" || typeof key === "symbol")
+      && Object.prototype.hasOwnProperty.call(obj, key);
+  }
   if (f.either) return holds(f.either.left, slots) || holds(f.either.right, slots);
   if (f.bound) {
     const arr = slots[f.bound.array];
@@ -323,6 +329,26 @@ const boundChecks: Readonly<Record<string, (effects: readonly CallEffect[]) => v
     const values: unknown[] = [-Infinity, -9007199254740992, -9007199254740991, -1, -0, 0, 1, 1.5, 9007199254740991, 9007199254740992, Infinity, NaN, "1", null, undefined, true, false, {}];
     checkEffects("Number.isSafeInteger", effects, values.map((v): [unknown] => [v]),
       ([v]) => Number.isSafeInteger(v), { hasReceiver: false });
+  },
+  "Math.min": effects => {
+    const nums = [-Infinity, -9007199254740991, -1, -0, 0, 1, 1.5, 9007199254740991, Infinity, NaN];
+    const samples: [number, number][] = [];
+    for (const a of nums) for (const b of nums) samples.push([a, b]);
+    checkEffects("Math.min", effects, samples, ([a, b]) => Math.min(a, b), { hasReceiver: false, requireAllCovered: false });
+  },
+  "Math.max": effects => {
+    const nums = [-Infinity, -9007199254740991, -1, -0, 0, 1, 1.5, 9007199254740991, Infinity, NaN];
+    const samples: [number, number][] = [];
+    for (const a of nums) for (const b of nums) samples.push([a, b]);
+    checkEffects("Math.max", effects, samples, ([a, b]) => Math.max(a, b), { hasReceiver: false, requireAllCovered: false });
+  },
+  "Object.hasOwn": effects => {
+    const sym = Symbol("k");
+    const dicts: Record<PropertyKey, unknown>[] = [{}, { a: 1, "0": 2, [sym]: 3 }, { toString: 42 }];
+    const keys: PropertyKey[] = ["a", "b", "toString", "constructor", "0", 0, 1, sym, Symbol("missing")];
+    const samples: [Record<PropertyKey, unknown>, PropertyKey][] = [];
+    for (const d of dicts) for (const k of keys) samples.push([d, k]);
+    checkEffects("Object.hasOwn", effects, samples, ([d, k]) => Object.hasOwn(d, k), { hasReceiver: false });
   },
   "Uint8Array": effects => checkTypedCtor("Uint8Array", Uint8Array, effects),
   "Uint16Array": effects => checkTypedCtor("Uint16Array", Uint16Array, effects),

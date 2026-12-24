@@ -31,7 +31,7 @@ export type Callable = (...args: never[]) => unknown;
 
 /** A host collection iterator (`NativeCollectionIterator<T>`), mapped to
  * `resultAs: "NativeIterator"` on collection interface contracts. */
-export type NativeIterator<T> = IterableIterator<T>;
+export type NativeIterator<T> = IterableIterator<T, undefined>;
 
 /** Covariant reading view of a host `Set<T>` (`NativeSetView<T>`). */
 export type NativeSetView<T> = ReadonlySet<T>;

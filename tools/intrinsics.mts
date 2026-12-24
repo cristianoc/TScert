@@ -338,7 +338,7 @@ export function iterationIntrinsic(name: string, view: (kind: "Set" | "Map", arg
   const stepEffect = freshIterator
     ? footprintEffect(emptyFootprint, { receiverFields: true, preservesPublic: true, preservesPublicHeap: true })
     : fieldsStep
-      ? footprintEffect({ value: "any", spine: "keep" }, { spec: { entries: [{ region: "fields", change: "any" }], else: "keep" }, preservesPublicHeap: true })
+      ? footprintEffect(emptyFootprint, { preservesPublic: true, preservesPublicHeap: true })
       : changesValues;
   const type: Signature = spread
     ? { ...fn([param], { k: "array", presence: "dense", readonly: false, element, span }), effect: changesValues }
@@ -367,7 +367,7 @@ const iterationSpecs: ReadonlyMap<string, string> = new Map([
   [iterateStringName, "ECMA-262 sec-string.prototype-%symbol.iterator%, sec-%stringiteratorprototype%.next"],
   [iterateSetName, "ECMA-262 sec-set.prototype.values, sec-%setiteratorprototype%.next"],
   [iterateMapName, "ECMA-262 sec-map.prototype.entries, sec-%mapiteratorprototype%.next"],
-  [iterateIteratorName, "ECMA-262 sec-%iteratorprototype%-%symbol.iterator%, sec-%setiteratorprototype%.next, sec-%mapiteratorprototype%.next"],
+  [iterateIteratorName, "ECMA-262 sec-%iteratorprototype%-%symbol.iterator%, sec-%arrayiteratorprototype%.next, sec-%setiteratorprototype%.next, sec-%mapiteratorprototype%.next"],
   [iterateRegExpStringName, "ECMA-262 sec-%regexpstringiteratorprototype%.next, sec-regexpexec"],
   [iterateSegmentsName, "ECMA-402 sec-%intlsegmentsprototype%-%symbol.iterator%, sec-%intlsegmentiteratorprototype%.next"],
 ]);
@@ -380,8 +380,10 @@ const iterationSpecs: ReadonlyMap<string, string> = new Map([
  * binders apart, and steps what the value is as that kind's intrinsic does,
  * yielding the union of their elements; none has a `return`. Where every kind
  * is in `freshIteratorKinds`, creation states `freshObject` and the step
- * `receiverFields`; otherwise creation states the empty footprint and the
- * step `{value: any, spine: keep}`. */
+ * `receiverFields`; where every kind is in `freshIteratorKinds` or
+ * `%Iterate:Iterator%`, creation and the step state the empty footprint;
+ * otherwise creation states the empty footprint and the step
+ * `{value: any, spine: keep}`. */
 export const unionIterationName = (kinds: readonly string[]): string => kinds.join("|");
 /** The kinds of a union's iteration, or `undefined` for one kind's. */
 export function unionIterationKinds(name: string): string[] | undefined {

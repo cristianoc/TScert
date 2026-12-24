@@ -2130,7 +2130,7 @@ With $`\mathit{Step}(E)=()\Rightarrow\{\mathsf{readonly}\ \mathit{value}:E\}\mid
 \mathtt{\%Iterate{:}string\%}:(\mathsf{string})\Rightarrow\mathit{Step}(\mathsf{string}) & \text{a string, by code point}\\
 \mathtt{\%Iterate{:}Set\%}:\forall T.\ (\mathsf{NativeSetView}\langle T\rangle)\Rightarrow\mathit{Step}(T) & \\
 \mathtt{\%Iterate{:}Map\%}:\forall K\,V.\ (\mathsf{NativeMapView}\langle K,V\rangle)\Rightarrow\mathit{Step}([K,V]) & \text{a fresh entry per step}\\
-\mathtt{\%Iterate{:}Iterator\%}:\forall T.\ (\mathsf{NativeCollectionIterator}\langle T\rangle)\Rightarrow\mathit{Step}(T) & \text{a SetIterator or MapIterator}\\
+\mathtt{\%Iterate{:}Iterator\%}:\forall T.\ (\mathsf{NativeCollectionIterator}\langle T\rangle)\Rightarrow\mathit{Step}(T) & \text{an ArrayIterator, SetIterator or MapIterator}\\
 \mathtt{\%Iterate{:}Segments\%}:(\mathit{Segments})\Rightarrow\mathit{Step}(\mathit{SegmentData}) & \text{an \texttt{Intl.Segments}, a fresh segment per step}
 \end{array}
 ```
@@ -2168,15 +2168,17 @@ takes no union's iteration.
 meet their [reading views](SOURCE-CONTRACTS.md#collections-passing-instanceof)
 $`\mathsf{NativeSetView}\langle T\rangle`$ and
 $`\mathsf{NativeMapView}\langle K,V\rangle`$, the members taking no element; their
-`keys`, `values`, `entries` and `[Symbol.iterator]` give a `SetIterator` or
+`keys`, `values`, `entries` and `[Symbol.iterator]` (and `Array.prototype`'s
+`keys`, `values`, `entries`) give an `ArrayIterator`, `SetIterator` or
 `MapIterator` read as the native collection iterator
-$`\mathsf{NativeCollectionIterator}\langle T\rangle`$: `IterableIterator<T>`
+$`\mathsf{NativeCollectionIterator}\langle T\rangle`$: `IterableIterator<T, undefined>`
 with a key $`\langle\mathit{CollectionIterator}\rangle`$ at `undefined`, a
 synthetic symbol no source declaration, literal or class states, so no
 other value meets it; its `[Symbol.iterator]` is `%IteratorPrototype%`'s,
 which returns the iterator. A call of a `ReadonlySet`'s or a
 `ReadonlyMap`'s `keys`, `values` or `entries`, whose result TypeScript types
-`SetIterator` or `MapIterator`, gives the `IterableIterator` the view states,
+`SetIterator` or `MapIterator`, gives the `IterableIterator<..., undefined>`
+the view states (keeping `BuiltinIteratorReturn = undefined`),
 which a program's object meeting the view may return: a loop over the call,
 on a receiver whose static type is the view itself, runs the
 [iterator protocol](#the-iterator-protocol)

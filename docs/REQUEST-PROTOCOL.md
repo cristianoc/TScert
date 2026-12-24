@@ -927,7 +927,11 @@ selects one of the checked `StepEvidence` constructors:
   with `sub` taking the value's type to the element type;
 - `boundedRead`, with `receiver`, `index` and `sub`: a read of the spine of
   the non-sparse array in `receiver` at an index bounded strictly below its
-  length, with `sub` taking the element type to the claimed type.
+  length, with `sub` taking the element type to the claimed type;
+- `ownIndexRead`, with `receiver`, `key` and `sub`: a dynamic key read of the
+  dictionary in `receiver` at a key certified an own property by
+  `IndexFact.ownKey`, with `sub` taking the index value type to the claimed
+  type.
 
 ### Promise facts
 

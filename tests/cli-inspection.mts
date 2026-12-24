@@ -517,6 +517,10 @@ function main(): void {
     assert.match(ruleStep.stdout, /rule boundedRead\s+\[step · Verification\.HeapExpressionRules\.StepEvidence\.boundedRead\]/);
     assert.match(ruleStep.stdout, /proved by: Verification\.HeapExpressionRules\.Checker\.sound/);
 
+    const ruleOwnIndex = runCliProc(["--rule", "ownIndexRead"], 0, env);
+    assert.match(ruleOwnIndex.stdout, /rule ownIndexRead\s+\[step · Verification\.HeapExpressionRules\.StepEvidence\.ownIndexRead\]/);
+    assert.match(ruleOwnIndex.stdout, /proved by: Verification\.HeapExpressionRules\.Checker\.sound/);
+
     const ruleArith = runCliProc(["--rule", "strRead"], 0, env);
     assert.match(ruleArith.stdout, /rule Str-Read\s+\[arithmetic\/strings · Verification\.ArithmeticRules\.strRead\]/);
     assert.match(ruleArith.stdout, /proved by: Verification\.ArithmeticRules\.strRead_sound/);

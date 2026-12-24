@@ -423,6 +423,41 @@ declare const Number: {
    */
   isNaN(number: unknown): Effects<{}, boolean>;
   /**
+   * @spec ECMA-262 sec-number.epsilon
+   * @reviewed readonly EPSILON: number;
+   */
+  readonly EPSILON: number;
+  /**
+   * @spec ECMA-262 sec-number.max_safe_integer
+   * @reviewed readonly MAX_SAFE_INTEGER: number;
+   */
+  readonly MAX_SAFE_INTEGER: number;
+  /**
+   * @spec ECMA-262 sec-number.min_safe_integer
+   * @reviewed readonly MIN_SAFE_INTEGER: number;
+   */
+  readonly MIN_SAFE_INTEGER: number;
+  /**
+   * @spec ECMA-262 sec-number.max_value
+   * @reviewed readonly MAX_VALUE: number;
+   */
+  readonly MAX_VALUE: number;
+  /**
+   * @spec ECMA-262 sec-number.min_value
+   * @reviewed readonly MIN_VALUE: number;
+   */
+  readonly MIN_VALUE: number;
+  /**
+   * @spec ECMA-262 sec-number.nan
+   * @reviewed readonly NaN: number;
+   */
+  readonly NaN: number;
+  /**
+   * @spec ECMA-262 sec-number.negative_infinity
+   * @reviewed readonly NEGATIVE_INFINITY: number;
+   */
+  readonly NEGATIVE_INFINITY: number;
+  /**
    * @spec ECMA-262 sec-number.positive_infinity
    * @reviewed readonly POSITIVE_INFINITY: number;
    */
@@ -459,50 +494,232 @@ declare const NaN: number;
 
 declare namespace Math {
   /**
+   * @spec ECMA-262 sec-math.e
+   * @reviewed readonly E: number;
+   */
+  const E: number;
+  /**
+   * @spec ECMA-262 sec-math.ln10
+   * @reviewed readonly LN10: number;
+   */
+  const LN10: number;
+  /**
+   * @spec ECMA-262 sec-math.ln2
+   * @reviewed readonly LN2: number;
+   */
+  const LN2: number;
+  /**
+   * @spec ECMA-262 sec-math.log2e
+   * @reviewed readonly LOG2E: number;
+   */
+  const LOG2E: number;
+  /**
+   * @spec ECMA-262 sec-math.log10e
+   * @reviewed readonly LOG10E: number;
+   */
+  const LOG10E: number;
+  /**
+   * @spec ECMA-262 sec-math.pi
+   * @reviewed readonly PI: number;
+   */
+  const PI: number;
+  /**
+   * @spec ECMA-262 sec-math.sqrt1_2
+   * @reviewed readonly SQRT1_2: number;
+   */
+  const SQRT1_2: number;
+  /**
+   * @spec ECMA-262 sec-math.sqrt2
+   * @reviewed readonly SQRT2: number;
+   */
+  const SQRT2: number;
+  /**
    * @spec ECMA-262 sec-math.max
    * @reviewed max(...values: number[]): number;
    */
   function max(...values: Primitive[]): Effects<{}, number>;
+  function max(a: number, b: number): Effects<{}, number>;
+  /**
+   * @requires safeInteger(a) && safeInteger(b)
+   * @ensures safeInteger(result) && a <= result && b <= result
+   */
+  function max(a: number, b: number): Effects<{}, number>;
   /**
    * @spec ECMA-262 sec-math.min
    * @reviewed min(...values: number[]): number;
    */
   function min(...values: Primitive[]): Effects<{}, number>;
+  function min(a: number, b: number): Effects<{}, number>;
+  /**
+   * @requires safeInteger(a) && safeInteger(b)
+   * @ensures safeInteger(result) && result <= a && result <= b
+   */
+  function min(a: number, b: number): Effects<{}, number>;
   /**
    * @spec ECMA-262 sec-math.abs
    * @reviewed abs(x: number): number;
    */
   function abs(x: number): Effects<{}, number>;
   /**
+   * @spec ECMA-262 sec-math.acos
+   * @reviewed acos(x: number): number;
+   */
+  function acos(x: number): Effects<{}, number>;
+  /**
+   * @spec ECMA-262 sec-math.acosh
+   * @reviewed acosh(x: number): number;
+   */
+  function acosh(x: number): Effects<{}, number>;
+  /**
+   * @spec ECMA-262 sec-math.asin
+   * @reviewed asin(x: number): number;
+   */
+  function asin(x: number): Effects<{}, number>;
+  /**
+   * @spec ECMA-262 sec-math.asinh
+   * @reviewed asinh(x: number): number;
+   */
+  function asinh(x: number): Effects<{}, number>;
+  /**
+   * @spec ECMA-262 sec-math.atan
+   * @reviewed atan(x: number): number;
+   */
+  function atan(x: number): Effects<{}, number>;
+  /**
+   * @spec ECMA-262 sec-math.atanh
+   * @reviewed atanh(x: number): number;
+   */
+  function atanh(x: number): Effects<{}, number>;
+  /**
+   * @spec ECMA-262 sec-math.atan2
+   * @reviewed atan2(y: number, x: number): number;
+   */
+  function atan2(y: number, x: number): Effects<{}, number>;
+  /**
+   * @spec ECMA-262 sec-math.cbrt
+   * @reviewed cbrt(x: number): number;
+   */
+  function cbrt(x: number): Effects<{}, number>;
+  /**
    * @spec ECMA-262 sec-math.ceil
    * @reviewed ceil(x: number): number;
    */
   function ceil(x: number): Effects<{}, number>;
+  /**
+   * @spec ECMA-262 sec-math.clz32
+   * @reviewed clz32(x: number): number;
+   */
+  function clz32(x: number): Effects<{}, number>;
+  /**
+   * @spec ECMA-262 sec-math.cos
+   * @reviewed cos(x: number): number;
+   */
+  function cos(x: number): Effects<{}, number>;
+  /**
+   * @spec ECMA-262 sec-math.cosh
+   * @reviewed cosh(x: number): number;
+   */
+  function cosh(x: number): Effects<{}, number>;
+  /**
+   * @spec ECMA-262 sec-math.exp
+   * @reviewed exp(x: number): number;
+   */
+  function exp(x: number): Effects<{}, number>;
+  /**
+   * @spec ECMA-262 sec-math.expm1
+   * @reviewed expm1(x: number): number;
+   */
+  function expm1(x: number): Effects<{}, number>;
   /**
    * @spec ECMA-262 sec-math.floor
    * @reviewed floor(x: number): number;
    */
   function floor(x: number): Effects<{}, number>;
   /**
-   * @spec ECMA-262 sec-math.sign
-   * @reviewed sign(x: number): number;
+   * @spec ECMA-262 sec-math.fround
+   * @reviewed fround(x: number): number;
    */
-  function sign(x: number): Effects<{}, number>;
+  function fround(x: number): Effects<{}, number>;
+  /**
+   * @spec ECMA-262 sec-math.hypot
+   * @reviewed hypot(...values: number[]): number;
+   */
+  function hypot(...values: Primitive[]): Effects<{}, number>;
+  /**
+   * @spec ECMA-262 sec-math.imul
+   * @reviewed imul(x: number, y: number): number;
+   */
+  function imul(x: number, y: number): Effects<{}, number>;
+  /**
+   * @spec ECMA-262 sec-math.log
+   * @reviewed log(x: number): number;
+   */
+  function log(x: number): Effects<{}, number>;
+  /**
+   * @spec ECMA-262 sec-math.log1p
+   * @reviewed log1p(x: number): number;
+   */
+  function log1p(x: number): Effects<{}, number>;
+  /**
+   * @spec ECMA-262 sec-math.log10
+   * @reviewed log10(x: number): number;
+   */
+  function log10(x: number): Effects<{}, number>;
+  /**
+   * @spec ECMA-262 sec-math.log2
+   * @reviewed log2(x: number): number;
+   */
+  function log2(x: number): Effects<{}, number>;
+  /**
+   * @spec ECMA-262 sec-math.pow
+   * @reviewed pow(x: number, y: number): number;
+   */
+  function pow(x: number, y: number): Effects<{}, number>;
+  /**
+   * @spec ECMA-262 sec-math.random
+   * @reviewed random(): number;
+   */
+  function random(): Effects<{}, number>;
   /**
    * @spec ECMA-262 sec-math.round
    * @reviewed round(x: number): number;
    */
   function round(x: number): Effects<{}, number>;
   /**
-   * @spec ECMA-262 sec-math.fround
-   * @reviewed fround(x: number): number;
+   * @spec ECMA-262 sec-math.sign
+   * @reviewed sign(x: number): number;
    */
-  function fround(x: number): Effects<{}, number>;
+  function sign(x: number): Effects<{}, number>;
   /**
-   * @spec ECMA-262 sec-math.random
-   * @reviewed random(): number;
+   * @spec ECMA-262 sec-math.sin
+   * @reviewed sin(x: number): number;
    */
-  function random(): Effects<{}, number>;
+  function sin(x: number): Effects<{}, number>;
+  /**
+   * @spec ECMA-262 sec-math.sinh
+   * @reviewed sinh(x: number): number;
+   */
+  function sinh(x: number): Effects<{}, number>;
+  /**
+   * @spec ECMA-262 sec-math.sqrt
+   * @reviewed sqrt(x: number): number;
+   */
+  function sqrt(x: number): Effects<{}, number>;
+  /**
+   * @spec ECMA-262 sec-math.tan
+   * @reviewed tan(x: number): number;
+   */
+  function tan(x: number): Effects<{}, number>;
+  /**
+   * @spec ECMA-262 sec-math.tanh
+   * @reviewed tanh(x: number): number;
+   */
+  function tanh(x: number): Effects<{}, number>;
+  /**
+   * @spec ECMA-262 sec-math.trunc
+   * @reviewed trunc(x: number): number;
+   */
+  function trunc(x: number): Effects<{}, number>;
 }
 
 /**
@@ -559,8 +776,14 @@ declare namespace Object {
 
   /**
    * @spec ECMA-262 sec-object.hasown
+   * @host the dictionary overload admits no host object; the general `object` overload exposes no property value
+   * @ensures result === false || ownKey(o, v)
    * @reviewed hasOwn(o: object, v: PropertyKey): boolean;
    */
+  function hasOwn(
+    o: { readonly [k: string]: unknown },
+    v: PropertyKey,
+  ): Effects<{}, boolean>;
   function hasOwn(o: object, v: PropertyKey): Effects<{}, boolean>;
 
   /**

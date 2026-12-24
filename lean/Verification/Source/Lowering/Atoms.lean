@@ -1039,8 +1039,22 @@ Mappings discard only the temporaries introduced by this expression. -/
     let varPlans := (List.range n).map fun i => DirectProof.var K (n - 1 - i) (As[i]?.getD [])
     let make ← match ← allocPlan? K ns varPlans A with
       | some plan => emitPlanned e.span plan (.bind drop) K A (scope := temporaries ++ scope)
-      | none => emitAt e.span (.makeAt .absent ns ((List.range n).map fun i => .var (n-1-i)))
-                  (.bind drop) K A (scope := temporaries ++ scope)
+      | none => do
+          let G := SourceTypes.graph (← table)
+          if (PositiveRules.expand G A).length > 1 then
+            let fields := ns.zip As
+            for ((k, B), idx) in fields.zipIdx do
+              let ms := ProgramTyping.members G B
+              if ms.length > 1 then
+                let armHints ← ms.mapM fun b => do
+                  let armFields := fields.set idx (k, [b])
+                  lower (SourceTypes.use (.refs (withRole .field armFields) [] [] [] [] [⟨true, ns⟩] []))
+                let T ← table
+                if armHints.all (fun h => within T [h] A) then
+                  recordHints armHints
+                  break
+          emitAt e.span (.makeAt .absent ns ((List.range n).map fun i => .var (n-1-i)))
+            (.bind drop) K A (scope := temporaries ++ scope)
     operands.attach.zipIdx.reverse.foldlM (fun next (⟨arg,_⟩,i) =>
       compileAtom recursive fc
         ((operands.take i |>.map fun a => held ⟨"",some a.span⟩).reverse ++ scope)

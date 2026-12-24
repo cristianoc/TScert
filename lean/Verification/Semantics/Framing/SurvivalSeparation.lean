@@ -169,7 +169,7 @@ theorem factSepsWith_eq (ls : HeapLinks.Links) : ∀ F, factSepsWith (HeapLinks.
     simp only [factSepsWith, factSeps, factSepsWith_eq ls B, HeapLinks.aliasesOf_eq_aliases]
   | .guarded _ (_ :: _) _ _ => rfl
   | .index _ | .length _ _ | .bound _ _ _ | .int _ | .pastSafe _ | .linear _ | .element _ _ _ | .fieldRead _ _ _
-  | .every _ _ _ _ _ | .atIndex _ _ _ _ _ | .same _ _ | .either _ _ => rfl
+  | .every _ _ _ _ _ | .atIndex _ _ _ _ _ | .same _ _ | .ownKey _ _ | .either _ _ => rfl
 
 def knowledgeSepsFast (k : Knowledge) : List SepFact :=
   let am := HeapLinks.aliasesMap k.links
@@ -374,7 +374,7 @@ theorem factSepsUnderWith_eq (ls : HeapLinks.Links) (gs : List (Nat × GuardTag)
     simp only [factSepsUnderWith, factSepsUnder, factSepsUnderWith_eq ls gs B, HeapLinks.aliasesOf_eq_aliases]
   | .guarded _ (_ :: _) _ _ => rfl
   | .index _ | .length _ _ | .bound _ _ _ | .int _ | .pastSafe _ | .linear _ | .element _ _ _ | .fieldRead _ _ _
-  | .every _ _ _ _ _ | .atIndex _ _ _ _ _ | .same _ _ | .either _ _ => rfl
+  | .every _ _ _ _ _ | .atIndex _ _ _ _ _ | .same _ _ | .ownKey _ _ | .either _ _ => rfl
 
 def knowledgeSepsUnderFast (k : Knowledge) (gs : List (Nat × GuardTag)) : List SepFact :=
   let am := HeapLinks.aliasesMap k.links
@@ -853,7 +853,7 @@ private theorem produceSupport_envOnly (c : ReadContext) :
     ∀ (F : IndexFact), F.envOnly = true → ∃ ev, F.produceSupport c = some ([], ev) := by
   intro F
   induction F with
-  | index _ | int _ | pastSafe _ | same _ _ => intro _; exact ⟨_, rfl⟩
+  | index _ | int _ | pastSafe _ | same _ _ | ownKey _ _ => intro _; exact ⟨_, rfl⟩
   | linear F =>
     intro hF
     have hv : ∀ t ∈ F.vars, t.envOnly = true := fun t ht =>

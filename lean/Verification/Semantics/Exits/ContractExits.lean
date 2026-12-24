@@ -424,13 +424,59 @@ def dropClosedPublicOps (q : ExitSchema) : ExitSchema :=
       | .operation (.freshRegion _) | .operation (.freshArrFields _) | .operation (.freshObject _) | .operation (.freshBuffer _) | .operation (.push ..) => false
       | _ => true }
 
+/-- Shift a precondition fact past `n` bound actuals (identity at `n = 0`). -/
+def Effect.dropPre (n : Nat) (F : HeapKnowledge.IndexFact) : HeapKnowledge.IndexFact :=
+  if n == 0 then F else F.toNow.map (· - n)
+
 /-- **Binding `n` actuals** (the note, rule Call at a bound function, then
 consequence): the bound signature's exits are the signature's weakened at
-the bound call (`Exits.dropWeak`), with closed-public-implying ops and `spec`
-dropped since saved arguments are outside the bound call's `ClosedPublic`. -/
+the bound call (`Exits.dropWeak`), preconditions over unbound actuals shifted
+down by `n`, and closed-public-implying ops and `spec` dropped since saved
+arguments are outside the bound call's `ClosedPublic`. -/
 def Effect.drop (n : Nat) (e : Effect) : Effect :=
   let x := e.exits.dropWeak n
-  ⟨⟨dropClosedPublicOps x.normal, x.exceptional⟩, e.promise.map (TypePromise.drop n), e.requires, e.pre, e.preClean, none, none, false, false, e.preservesClosedPublicHeap, false, none⟩
+  ⟨⟨dropClosedPublicOps x.normal, x.exceptional⟩, e.promise.map (TypePromise.drop n), e.requires,
+    e.pre.map (Effect.dropPre n), e.preClean.map (· - n),
+    none, none, false, false, e.preservesClosedPublicHeap, false, none⟩
+
+private theorem callEnv_drop_gt {pre args : List Tm} {r rv : Tm} {s : Nat} (hs : pre.length < s) :
+    callEnv r args (s - pre.length) = callEnv rv (pre ++ args) s := by
+  have h1 : s - pre.length ≠ 0 := by omega
+  have h2 : s ≠ 0 := by omega
+  simp only [callEnv, h1, h2, ite_false, List.getD_eq_getElem?_getD]
+  rw [List.getElem?_append_right (by omega)]
+  congr 2; omega
+
+/-- **Preconditions over unbound actuals transfer from the bound call to the
+underlying call** (`Effect.keeps`, `Effect.drop`). -/
+theorem Effect.requires_of_drop {e : Effect} {pre args : List Tm} {r rv : Tm} {heap : Heap}
+    (hk : e.keeps pre.length = true)
+    (hd : (e.drop pre.length).Requires r args heap) :
+    e.Requires rv (pre ++ args) heap := by
+  refine ⟨fun R hR => ?_, fun F hF => ?_, fun p hp => ?_⟩
+  · rw [Effect.keeps_requires hk] at hR; cases hR
+  · have hmem : Effect.dropPre pre.length F ∈ (e.drop pre.length).pre :=
+      List.mem_map_of_mem hF
+    have hsat := hd.2.1 _ hmem
+    have hslots := Effect.keeps_pre hk F hF
+    refine (Effect.pre_toNow ⟨callEnv r args, heap⟩ (callEnv rv (pre ++ args)) heap).mpr ?_
+    unfold Effect.dropPre at hsat
+    cases hn : pre.length with
+    | zero =>
+      simp only [hn, beq_self_eq_true, ↓reduceIte] at hsat
+      have hsat' := (Effect.pre_toNow ⟨callEnv r args, heap⟩ (callEnv r args) heap).mp hsat
+      refine (HeapKnowledge.IndexFact.holdsAt_congr fun s hs => ?_).mp hsat'
+      have hgt : pre.length < s := hslots s hs
+      simpa [hn] using callEnv_drop_gt (r := r) (rv := rv) (args := args) hgt
+    | succ m =>
+      simp only [hn, Nat.add_one_ne_zero, beq_iff_eq, ↓reduceIte] at hsat
+      exact (HeapKnowledge.IndexFact.holdsAt_map (f := (· - (m + 1))) (ρ := callEnv rv (pre ++ args))
+        (ρ' := callEnv r args) fun s hs => by
+          have hgt : pre.length < s := hslots s hs
+          simpa [hn] using callEnv_drop_gt (r := r) (rv := rv) (args := args) hgt).mp hsat
+  · have hmem : p - pre.length ∈ (e.drop pre.length).preClean := List.mem_map_of_mem hp
+    have hsat := hd.2.2 _ hmem
+    rwa [callEnv_drop_gt (Effect.keeps_preClean hk p hp)] at hsat
 
 theorem Effect.drop_preservesClosedPublic (n : Nat) (e : Effect) :
     (e.drop n).preservesClosedPublic = false := by

@@ -232,6 +232,7 @@ def indexFact : HeapKnowledge.IndexFact → String
   | .elemSpineApart a p b q => s!"elemSpineApart({pathStr a p}, {pathStr b q})"
   | .bufferApart a p b q => s!"bufferApart({pathStr a p}, {pathStr b q})"
   | .same a b => s!"same(v{a}, v{b})"
+  | .ownKey a b => s!"ownKey(v{a}, v{b})"
 
 /-- An index atom with its condition: `[if vC]` holds where the Boolean `vC`
 is true, `[unless vC]` where it is false. -/

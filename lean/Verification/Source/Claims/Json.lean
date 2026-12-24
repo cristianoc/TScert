@@ -2674,6 +2674,25 @@ def FilePlans.locatedRefusal (f : FilePlans) (i : Nat) (w : String) : Option Loc
   if w.startsWith "expression at node " then
     let l ← refusalLabel w "expression at node "
     let o ← at_ l
+    let exprAndClaim := match ci with
+      | none => (r.program[l]?.map ControlFlow.Node.expression, r.claims[l]?)
+      | some c => match r.codes[c]? with
+        | some cr => (cr.entry.exprs[l]?, cr.claims[l]?)
+        | none => (none, none)
+    if let (some expr, some c) := exprAndClaim then
+      if let .indexAt (.var a) (.var k) := expr then
+        if let (some R, some Kt) := (c.context[a]?, c.context[k]?) then
+          let G := StoreView.graph f.F.store
+          let I := StoreView.images f.F.store
+          let anyString := (PositiveRules.expand G Kt).any fun
+            | .str => true
+            | _ => false
+          let compatibleDict := match IndexWrites.dictIndexValue G R Kt with
+            | some E => (CertificateProducer.subtypeUsing G I E c.type {}).1.value.isSome
+            | none => true
+          if anyString && compatibleDict then
+            return ⟨"source expression obligation", o.pos,
+              "a read at a key that may name a member every object inherits from `Object.prototype` (`toString`, `constructor`, `valueOf`, ...): the model's objects hold no prototype there, so a key the object may lack is read only where no member of it is under the key or after `Object.hasOwn` establishes it"⟩
     -- The types the node's claim states (its operands' slots, which the
     -- refused term names as `Tm.var k`, and its result), named by kind
     -- (`SourceTypes.renderIn`); of the unit's own graph only.

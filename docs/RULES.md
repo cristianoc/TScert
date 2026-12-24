@@ -23,9 +23,9 @@ Conceptual overviews live in [EXPRESSION-TYPING.md](EXPRESSION-TYPING.md), [POSI
 | [Derivation certificates](#derivation-certificate-rules) | 62 | `Verification.ProgramCertificates.Rule` | `checkTreeUsing_sound` | `--rules evidence` |
 | [Arrow subtyping](#arrow-subtyping-rules) | 7 | `Verification.PositiveRules.CallArrow` | `checkArrowWith_sound` | `--rules arrow` |
 | [Arrow certificates](#arrow-subtyping-rules) | 7 | `Verification.PositiveCertificates.ArrowCert` | `checkArrowWith_sound` | `--rules arrowcert` |
-| [Heap step evidence](#heap-step-evidence-rules) | 13 | `Verification.HeapExpressionRules.StepEvidence` | `Checker.sound` | `--rules step` |
+| [Heap step evidence](#heap-step-evidence-rules) | 14 | `Verification.HeapExpressionRules.StepEvidence` | `Checker.sound` | `--rules step` |
 | [Arithmetic, string, view & library steps](#step-rules-arithmetic-strings-views-library) | 23 | `Verification.ArithmeticRules.rules` | `rules_sound` / audited native contracts | `--rules arithmetic` |
-| **Total** | **175** | | | `--rules` / `--rule <name>` |
+| **Total** | **176** | | | `--rules` / `--rule <name>` |
 <!-- end generated: rules-overview -->
 
 ## Expression typing rules
@@ -854,6 +854,14 @@ A read `x.[][k]` of the spine of the non-sparse array in `receiver` at an index 
 
 - **Declaration:** `Verification.HeapExpressionRules.StepEvidence.boundedRead`
 - **Fields:** `receiver: Nat`, `index: Nat`, `sub: PositiveCertificates.SubtypeChoices ι`
+- **Soundness:** `Verification.HeapExpressionRules.Checker.sound`
+
+### `ownIndexRead`
+
+A dynamic key read `o[k]` of a dictionary in `receiver` at a key in `key` that `IndexFact.ownKey receiver key` certifies to be an own property of `o` (`IndexWrites.ownIndexReadCheck`), so `Step.indexField` fires without consulting `Object.prototype`; `sub` takes the index value type to the claimed type. The base checker accepts none: `Checker.boundedWrites` checks it.
+
+- **Declaration:** `Verification.HeapExpressionRules.StepEvidence.ownIndexRead`
+- **Fields:** `receiver: Nat`, `key: Nat`, `sub: PositiveCertificates.SubtypeChoices ι`
 - **Soundness:** `Verification.HeapExpressionRules.Checker.sound`
 <!-- end generated: step-evidence-rules -->
 

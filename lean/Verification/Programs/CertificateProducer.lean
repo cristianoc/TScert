@@ -1654,7 +1654,7 @@ came from a different context. No execution budget is inspected. -/
       return (direct own <|> variadic own <|> poolCalls).firstOr
         (splitReceiver f <|> splitReceiver recv)
     | .makeAt .absent ns inits =>
-      return (A :: pool).findSearch? fun R => do
+      let direct := (A :: pool).findSearch? fun R => do
         if !(decide ns.Nodup) then none else do
         if inits.length != ns.length then none else do
         match expand G R with
@@ -1677,14 +1677,17 @@ came from a different context. No execution budget is inspected. -/
           let ps ← (inits.zip (B.map (·.2.2))).mapM fun (a,D) => recur Γ a D
           coerce G images aliases (.node ⟨Γ,t,R⟩ .alloc ps) A
         | _ => none
+      return direct.firstOr do
+        if !(decide ns.Nodup) || inits.length != ns.length then none else
+        inits.findSearch? splitReceiver
     | .indexAt a key =>
-      -- A key of a class within an index's reads through it: a string
-      -- through a string index, a number through a number or string index, a
-      -- symbol through a symbol index.
+      -- A key of a class within an index's reads through it (`indexDict`
+      -- excludes `.strings` to avoid `Object.prototype` keys; guarded string
+      -- keys are handled by `StepEvidence.ownIndexRead` below).
       return findSynthesizedFirst Γ a (A :: pool) fun R => do
         let [.dict _ [] _ ix _ _ _ _ _] := expand G R | none
         ix.findSearch? fun (Kx, E) =>
-        [IndexKeys.strings, .numeric, .symbols].findSearch? fun KK => do
+        [IndexKeys.numeric, .symbols].findSearch? fun KK => do
           if !KK.within Kx then none else do
           (A :: pool).findSearch? fun K => do
             if expand G K != [keyClause KK] then none else do
@@ -2275,6 +2278,14 @@ read/value rule may succeed when ordinary derivation search cannot. -/
               incomplete := incomplete <|> compared.exhaustion
               if let some p := compared.value then
                 choices := choices ++ [.boundedRead a i p]
+    | .indexAt (.var a) (.var key) =>
+      if ordinary.value.isNone && IndexWrites.hasOwnKey k a key then
+        if let (some R, some Kt) := (j.context[a]?, j.context[key]?) then
+          if let some E := IndexWrites.dictIndexValue G R Kt then
+            let compared ← (withSearchRuleOrigin "ownIndexRead" "ownIndexRead" (subtypeUsing G images E j.type)).result
+            incomplete := incomplete <|> compared.exhaustion
+            if let some p := compared.value then
+              choices := choices ++ [.ownIndexRead a key p]
     | _ => pure ()
     if let some e := ordinary.value then
       match j.term with

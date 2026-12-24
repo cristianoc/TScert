@@ -516,7 +516,7 @@ theorem releaseTypedGuarded_reassign (Γ : List (Ty ι)) :
   | ⟨.index _, _, _⟩ | ⟨.length _ _, _, _⟩ | ⟨.bound _ _ _, _, _⟩
   | ⟨.int _, _, _⟩ | ⟨.pastSafe _, _, _⟩ | ⟨.linear _, _, _⟩
   | ⟨.either _ _, _, _⟩ | ⟨.element _ _ _, _, _⟩ | ⟨.fieldRead _ _ _, _, _⟩
-  | ⟨.every _ _ _ _ _, _, _⟩ | ⟨.atIndex _ _ _ _ _, _, _⟩ | ⟨.apart _ _ _ _, _, _⟩ | ⟨.spineApart _ _ _ _, _, _⟩ | ⟨.elemSpineApart _ _ _ _, _, _⟩ | ⟨.bufferApart _ _ _ _, _, _⟩ | ⟨.same _ _, _, _⟩ => by
+  | ⟨.every _ _ _ _ _, _, _⟩ | ⟨.atIndex _ _ _ _ _, _, _⟩ | ⟨.apart _ _ _ _, _, _⟩ | ⟨.spineApart _ _ _ _, _, _⟩ | ⟨.elemSpineApart _ _ _ _, _, _⟩ | ⟨.bufferApart _ _ _ _, _, _⟩ | ⟨.same _ _, _, _⟩ | ⟨.ownKey _ _, _, _⟩ => by
     simp [HeapKnowledge.releaseTypedGuarded]
 
 omit [DecidableEq ι] in
@@ -1050,6 +1050,14 @@ theorem boundedReadCheck_reassign (j : Sequent ι) (k : HeapKnowledge.Knowledge)
   simp only [check_reassign]
   rfl
 
+theorem ownIndexReadCheck_reassign (j : Sequent ι) (k : HeapKnowledge.Knowledge) (a key : Nat)
+    (p : SubtypeChoices ι) :
+    IndexWrites.ownIndexReadCheck (reassign G η) (images.reassign η) j k a key p =
+      IndexWrites.ownIndexReadCheck G images j k a key p := by
+  unfold IndexWrites.ownIndexReadCheck
+  simp only [check_reassign]
+  rfl
+
 theorem keepsLengths_reassign (j : Sequent ι) (k : HeapKnowledge.Knowledge) (a i : Nat) :
     IndexWrites.keepsLengths (reassign G η) j k a i = IndexWrites.keepsLengths G j k a i := rfl
 
@@ -1103,6 +1111,7 @@ theorem boundedWrites_value_reassign (j : Sequent ι) (k : HeapKnowledge.Knowled
       growOutput_reassign, stableFirst_reassign, writeFrameAtoms_reassign, writeFrameLinks_reassign,
       atLengthAtoms_reassign, overwriteAtoms_reassign, denseAppendAtoms_reassign, valuesAt_reassign]
   · rw [boundedReadCheck_reassign]
+  · rw [ownIndexReadCheck_reassign]
   · simp only [CheckResult.map]
     rw [indexing_value_reassign, growOutput_reassign]
 

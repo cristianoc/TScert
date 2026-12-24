@@ -3823,4 +3823,60 @@ for (const [file, call] of [
   assert.equal(runExample(negative("invalid-local-array-read-write-after-pop"),
     "(() => { const xs = badLocalWriteAfterPop(true); return JSON.stringify([xs.length, xs[-1]]); })()"),
     "[0,11]", "invalid-local-array-read-write-after-pop: pop() after read on local array writes non-index property -1 while length === 0");
+  assert.deepEqual(runPlain(ofKind("number-constants", ["positive"]),
+    "[Number.isFinite(numberBounds()[0]), numberBounds()[0] < 0, numberBounds()[1], numberBounds()[2]]"),
+    [false, true, Number.MAX_SAFE_INTEGER, Number.MIN_SAFE_INTEGER], "number-constants: ECMA-262 Number constants");
+  assert.equal(runPlain(ofKind("math-pow-sqrt", ["positive"]), "hypot2(3, 4)"),
+    5, "math-pow-sqrt: Math.sqrt and Math.pow");
+  assert.deepEqual(runPlain(ofKind("hasown-dynamic-key-read", ["positive"]),
+    '[lookupOwn({ a: 7 }, "a"), lookupOwn({ a: 7 }, "toString") === undefined]'),
+    [7, true], "hasown-dynamic-key-read: Object.hasOwn guards own dictionary lookup");
+  assert.equal(runExample(negative("invalid-in-operator-dynamic-key-read"),
+    'typeof lookupIn({ a: 7 }, "toString")'),
+    "function", "invalid-in-operator-dynamic-key-read: `in` matches inherited Object.prototype.toString");
+  assert.equal(runPlain(ofKind("math-min-array-length-bound", ["positive"]),
+    "dotPrefix([1, 2, 3], [4, 5])"),
+    14, "math-min-array-length-bound: Math.min bounds both array reads");
+  assert.equal(runExample(negative("invalid-math-max-array-length-bound"),
+    "Number.isNaN(sumMaxLen([1], [2, 3]))"),
+    true, "invalid-math-max-array-length-bound: Math.max reads undefined past shorter array producing NaN");
+  assert.equal(runPlain(ofKind("for-of-entries-readonly-field", ["positive"]),
+    'scanEnabled({ enabled: true, items: ["a", "", "bc"] })'),
+    4, "for-of-entries-readonly-field: readonly field narrowing survives Array.prototype.entries() iteration");
+  assert.equal(runExample(negative("invalid-for-of-entries-mutable-field"),
+    '(() => { const cfg = { enabled: true, items: ["a", "b"] }; return scanMutable(cfg, () => { cfg.enabled = false; }); })()'),
+    0, "invalid-for-of-entries-mutable-field: callback mutates cfg.enabled to false violating flag: true");
+  assert.deepEqual(runPlain(ofKind("object-literal-union-field", ["positive"]),
+    '[makeStep("add", 1), makeStep("sub", 2)]'),
+    [{ op: "add", value: 1 }, { op: "sub", value: 2 }], "object-literal-union-field: readonly literal distributes over union");
+  assert.deepEqual(runPlain(ofKind("map-keys-next-value", ["positive"]),
+    '[firstKey(new Map([["x", 1]])), firstKey(new Map()) === undefined]'),
+    ["x", true], "map-keys-next-value: Map.prototype.keys().next().value has done-value undefined");
+  assert.deepEqual(runPlain(ofKind("bfs-push-loop-read", ["positive"]),
+    'expandQueue("a", new Map([["a", ["b", "c"]], ["b", ["a", "d"]]]))'),
+    ["a", "b", "c", "d"], "bfs-push-loop-read: push-only BFS loop keeps queue[head] in bounds");
+  assert.equal(runExample(negative("invalid-bfs-pop-loop-read"),
+    'badQueuePop("a", true)[0] === undefined'),
+    true, "invalid-bfs-pop-loop-read: pop() inside loop reads undefined at string");
+  assert.deepEqual(runPlain(ofKind("array-slice-sort-length", ["positive"]),
+    "[minViaSort([3, 1, 2]), minViaSort([]) === undefined]"),
+    [1, true], "array-slice-sort-length: xs.slice() + pure sort preserves length");
+  assert.equal(runExample(negative("invalid-array-slice-offset-length"),
+    "tailFirst([5]) === undefined"),
+    true, "invalid-array-slice-offset-length: xs.slice(1) drops first element, returning undefined at number");
+  assert.deepEqual(runPlain(ofKind("closure-reassigned-array-spine", ["positive"]),
+    'groupRuns(["a", "b"])'),
+    [["a"], ["b"]], "closure-reassigned-array-spine: captured reassigned array cell verifies cleanly");
+  assert.equal(runExample(negative("invalid-call-array-length"),
+    "(() => { const a = makeSparse(2); return JSON.stringify([a.length, 0 in a]); })()"),
+    "[2,false]", "invalid-call-array-length: Array(2) creates a sparse holey array");
+  assert.equal(runExample(negative("invalid-heap-sift-up-unchecked-index"),
+    "(() => { const a = [1, 2]; siftUpUnchecked(a, 5); return JSON.stringify([a.length, 4 in a, a[5] === undefined]); })()"),
+    "[6,false,true]", "invalid-heap-sift-up-unchecked-index: out-of-bounds start creates sparse holes");
+  assert.equal(runExample(negative("invalid-ragged-2d-dp-write"),
+    "(() => { const dp = [[]]; writeRaggedCell(dp); return JSON.stringify([dp[0].length, 0 in dp[0], dp[0][1]]); })()"),
+    "[2,false,1]", "invalid-ragged-2d-dp-write: writing dp[i][1] into empty row creates sparse hole at index 0");
+  assert.equal(runExample(negative("invalid-binary-search-inclusive-hi"),
+    "badMidpoint([], 0) === undefined && badMidpoint([1, 2], 5) === undefined"),
+    true, "invalid-binary-search-inclusive-hi: inclusive hi === xs.length reads undefined at number");
 }

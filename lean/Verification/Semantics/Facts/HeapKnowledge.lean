@@ -522,6 +522,8 @@ def factFollows (M : Nat → List Nat) (m : PointClaims.Mapping) : IndexFact →
   | .same a b, .same a' b' =>
     (M (PointClaims.slot m a')).contains a && (M (PointClaims.slot m b')).contains b ||
       (M (PointClaims.slot m a')).contains b && (M (PointClaims.slot m b')).contains a
+  | .ownKey a b, .ownKey a' b' =>
+    (M (PointClaims.slot m a')).contains a && (M (PointClaims.slot m b')).contains b
   | .guarded s p g B, .guarded s' p' g' B' =>
     (M (PointClaims.slot m s')).contains s && p == p' && g == g' && factFollows M m B B'
   | .either A B, .either A' B' =>
@@ -657,6 +659,9 @@ theorem factFollows_sound {M : Nat → List Nat} {m : PointClaims.Mapping} {s t 
     rcases hf with ⟨ha, hb⟩ | ⟨ha, hb⟩
     · simpa only [IndexFact.HoldsAt, PointClaims.mapEnv, hM _ _ ha, hM _ _ hb] using hs
     · simpa only [IndexFact.HoldsAt, PointClaims.mapEnv, hM _ _ ha, hM _ _ hb] using hs.symm
+  · rename_i a b a' b'
+    obtain ⟨ha, hb⟩ := hf
+    simpa only [IndexFact.HoldsAt, PointClaims.mapEnv, hM _ _ ha, hM _ _ hb] using hs
 
 /-- Whether a source atom's condition holds wherever a target's does: the
 source is unconditional, or conditional on a slot of the class of the
@@ -828,7 +833,7 @@ theorem atomMayHaveGuardTag_of_has {F : IndexFact} {s : Nat} {t : GuardTag}
     | cons _ _ => simp [atomHasGuardTag] at h
   | linear _ | length _ _ | bound _ _ _ | int _ | index _ | pastSafe _
   | fieldRead _ _ _ | every _ _ _ _ _ | atIndex _ _ _ _ _ | element _ _ _ => rfl
-  | either _ _ | apart _ _ _ _ | spineApart _ _ _ _ | elemSpineApart _ _ _ _ | bufferApart _ _ _ _ | same _ _ =>
+  | either _ _ | apart _ _ _ _ | spineApart _ _ _ _ | elemSpineApart _ _ _ _ | bufferApart _ _ _ _ | same _ _ | ownKey _ _ =>
     simp [atomHasGuardTag] at h
 
 /-- Whether an unconditional atom in `as` witnesses `t.holds (ρ s)`. -/
@@ -942,7 +947,7 @@ theorem atomGuardTags_sound {F : IndexFact} {s : Nat} {t : GuardTag} {ρ : Env} 
     rcases hm with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
     · exact hne.1
     · exact hne.2
-  | either _ _ | apart _ _ _ _ | spineApart _ _ _ _ | elemSpineApart _ _ _ _ | bufferApart _ _ _ _ | same _ _ =>
+  | either _ _ | apart _ _ _ _ | spineApart _ _ _ _ | elemSpineApart _ _ _ _ | bufferApart _ _ _ _ | same _ _ | ownKey _ _ =>
     simp [atomGuardTags] at hm
 
 theorem atomHasGuardTag_mem {F : IndexFact} {s : Nat} {t : GuardTag}
@@ -970,7 +975,7 @@ theorem atomHasGuardTag_mem {F : IndexFact} {s : Nat} {t : GuardTag}
       simp only [atomHasGuardTag, beq_iff_eq] at hm
       subst hm; simp [atomGuardTags]
     | _ => simp [atomHasGuardTag] at hm
-  | either _ _ | apart _ _ _ _ | spineApart _ _ _ _ | elemSpineApart _ _ _ _ | bufferApart _ _ _ _ | same _ _ =>
+  | either _ _ | apart _ _ _ _ | spineApart _ _ _ _ | elemSpineApart _ _ _ _ | bufferApart _ _ _ _ | same _ _ | ownKey _ _ =>
     simp [atomHasGuardTag] at hm
 
 theorem slotGuardTag_sound {as : List IndexAtom} {s : Nat} {t : GuardTag} {ρ : Env} {h : Heap}
@@ -1101,7 +1106,7 @@ theorem factLinear_holds {f : IndexFact} {ρ h} (hf : f.HoldsAt ε ρ h) :
     · simp only [Linear.Fact.Holds, Linear.Form.eval, v1, v2]; omega
     · simp only [Linear.Fact.Holds, Linear.Form.eval, v1, v2]; omega
     · exact lengthRange_holds rfl (by rw [hlen]; rfl) F hF
-  | index _ | bound _ _ _ | int _ | pastSafe _ | either _ _ | guarded _ _ _ _ | element _ _ _ | fieldRead _ _ _ | every _ _ _ _ | atIndex _ _ _ _ _ | apart _ _ _ _ | spineApart _ _ _ _ | elemSpineApart _ _ _ _ | bufferApart _ _ _ _ | same _ _ => simp [factLinear] at hF
+  | index _ | bound _ _ _ | int _ | pastSafe _ | either _ _ | guarded _ _ _ _ | element _ _ _ | fieldRead _ _ _ | every _ _ _ _ | atIndex _ _ _ _ _ | apart _ _ _ _ | spineApart _ _ _ _ | elemSpineApart _ _ _ _ | bufferApart _ _ _ _ | same _ _ | ownKey _ _ => simp [factLinear] at hF
 
 theorem linearFacts_holds {as : List IndexAtom} {ρ h} (he : IndexHolds ε as ρ h) :
     ∀ F ∈ linearFacts as, F.Holds (termValuation ε ρ h) := by
@@ -1129,7 +1134,7 @@ theorem intSlot_sound {as : List IndexAtom} {ρ h s} (he : IndexHolds ε as ρ h
     obtain ⟨_, ls, -, -, hnv, hm⟩ := hat
     rw [hnv, intValue_length hm]; rfl
   | linear G => rw [hfa] at hf hat; exact hat.1 (.value s) (List.contains_iff_mem.mp hf)
-  | index _ | bound _ _ _ | pastSafe _ | either _ _ | guarded _ _ _ _ | element _ _ _ | fieldRead _ _ _ | every _ _ _ _ | atIndex _ _ _ _ _ | apart _ _ _ _ | spineApart _ _ _ _ | elemSpineApart _ _ _ _ | bufferApart _ _ _ _ | same _ _ => rw [hfa] at hf; cases hf
+  | index _ | bound _ _ _ | pastSafe _ | either _ _ | guarded _ _ _ _ | element _ _ _ | fieldRead _ _ _ | every _ _ _ _ | atIndex _ _ _ _ _ | apart _ _ _ _ | spineApart _ _ _ _ | elemSpineApart _ _ _ _ | bufferApart _ _ _ _ | same _ _ | ownKey _ _ => rw [hfa] at hf; cases hf
 
 theorem termDefined_sound {as : List IndexAtom} {ρ h} (he : IndexHolds ε as ρ h) {t : Term}
     (ht : termDefined as t = true) : (termValue ε ρ h t).isSome := by
@@ -1162,7 +1167,7 @@ theorem termDefined_sound {as : List IndexAtom} {ρ h} (he : IndexHolds ε as ρ
         rw [hfa] at hf hat; simp only [beq_iff_eq] at hf; subst hf
         obtain ⟨s, ls, hs, hl, -, hm⟩ := hat
         simp only [termValue_nil, kindValue, lengthOf_of_spine hs hl hm, Option.isSome_some]
-      | linear _ | index _ | bound _ _ _ | int _ | pastSafe _ | either _ _ | guarded _ _ _ _ | element _ _ _ | fieldRead _ _ _ | every _ _ _ _ | atIndex _ _ _ _ _ | apart _ _ _ _ | spineApart _ _ _ _ | elemSpineApart _ _ _ _ | bufferApart _ _ _ _ | same _ _ => rw [hfa] at hf; cases hf
+      | linear _ | index _ | bound _ _ _ | int _ | pastSafe _ | either _ _ | guarded _ _ _ _ | element _ _ _ | fieldRead _ _ _ | every _ _ _ _ | atIndex _ _ _ _ _ | apart _ _ _ _ | spineApart _ _ _ _ | elemSpineApart _ _ _ _ | bufferApart _ _ _ _ | same _ _ | ownKey _ _ => rw [hfa] at hf; cases hf
     | view | strLength => cases ht
   · obtain ⟨a, ha, hm⟩ := List.any_eq_true.mp ht
     simp only [Bool.and_eq_true, Option.isNone_iff_eq_none] at hm
@@ -1170,7 +1175,7 @@ theorem termDefined_sound {as : List IndexAtom} {ρ h} (he : IndexHolds ε as ρ
     have hat := he a ha fun b hb => by rw [hn] at hb; cases hb
     cases hfa : a.fact with
     | linear G => rw [hfa] at hf hat; exact hat.1 t (List.contains_iff_mem.mp hf)
-    | index _ | length _ _ | bound _ _ _ | int _ | pastSafe _ | either _ _ | guarded _ _ _ _ | element _ _ _ | fieldRead _ _ _ | every _ _ _ _ | atIndex _ _ _ _ _ | apart _ _ _ _ | spineApart _ _ _ _ | elemSpineApart _ _ _ _ | bufferApart _ _ _ _ | same _ _ => rw [hfa] at hf; cases hf
+    | index _ | length _ _ | bound _ _ _ | int _ | pastSafe _ | either _ _ | guarded _ _ _ _ | element _ _ _ | fieldRead _ _ _ | every _ _ _ _ | atIndex _ _ _ _ _ | apart _ _ _ _ | spineApart _ _ _ _ | elemSpineApart _ _ _ _ | bufferApart _ _ _ _ | same _ _ | ownKey _ _ => rw [hfa] at hf; cases hf
 
 /-- The terms the unconditional atoms state defined: each term of a linear
 fact, a safe integer's slot's value, a length atom's length and value. -/
@@ -1197,7 +1202,7 @@ theorem definedTerms_sound {as : List IndexAtom} {ρ h} (he : IndexHolds ε as �
       rcases hm with rfl | rfl
       · simp only [termValue_length, lengthOf_of_spine hs hl hmx, Option.isSome_some]
       · simp only [termValue_value, hnv, intValue_length hmx, Option.isSome_some]
-    | index _ | bound _ _ _ | pastSafe _ | either _ _ | guarded _ _ _ _ | element _ _ _ | fieldRead _ _ _ | every _ _ _ _ | atIndex _ _ _ _ _ | apart _ _ _ _ | spineApart _ _ _ _ | elemSpineApart _ _ _ _ | bufferApart _ _ _ _ | same _ _ => rw [hfa] at hm; cases hm
+    | index _ | bound _ _ _ | pastSafe _ | either _ _ | guarded _ _ _ _ | element _ _ _ | fieldRead _ _ _ | every _ _ _ _ | atIndex _ _ _ _ _ | apart _ _ _ _ | spineApart _ _ _ _ | elemSpineApart _ _ _ _ | bufferApart _ _ _ _ | same _ _ | ownKey _ _ => rw [hfa] at hm; cases hm
   · cases hm
 
 /-- The safe-integer range of each value term the unconditional atoms state
@@ -1341,7 +1346,7 @@ theorem condFacts_holds {as : List IndexAtom} {c : Nat} {neg : Bool} {ρ h} (he 
     have hat := he a ha fun c' hc' => by rw [hk.1] at hc'; cases hc'; rw [hk.2]; exact hc
     cases hfa : a.fact with
     | linear G => rw [hfa] at hm hat; cases hm; exact hat.2
-    | index _ | length _ _ | bound _ _ _ | int _ | pastSafe _ | either _ _ | guarded _ _ _ _ | element _ _ _ | fieldRead _ _ _ | every _ _ _ _ | atIndex _ _ _ _ _ | apart _ _ _ _ | spineApart _ _ _ _ | elemSpineApart _ _ _ _ | bufferApart _ _ _ _ | same _ _ => rw [hfa] at hm; cases hm
+    | index _ | length _ _ | bound _ _ _ | int _ | pastSafe _ | either _ _ | guarded _ _ _ _ | element _ _ _ | fieldRead _ _ _ | every _ _ _ _ | atIndex _ _ _ _ _ | apart _ _ _ _ | spineApart _ _ _ _ | elemSpineApart _ _ _ _ | bufferApart _ _ _ _ | same _ _ | ownKey _ _ => rw [hfa] at hm; cases hm
   · cases hm
 
 /-! ## Read bridges
@@ -2345,7 +2350,7 @@ theorem liftEveryFact_holds {ls : HeapLinks.Links} {ρ : Env} {h : Heap}
   | either A B ihA ihB =>
     intro ha
     exact ha.imp ihA ihB
-  | index _ | length _ _ | bound _ _ _ | int _ | pastSafe _ | guarded _ _ _ _ | element _ _ _ | fieldRead _ _ _ | apart _ _ _ _ | spineApart _ _ _ _ | elemSpineApart _ _ _ _ | bufferApart _ _ _ _ | same _ _ =>
+  | index _ | length _ _ | bound _ _ _ | int _ | pastSafe _ | guarded _ _ _ _ | element _ _ _ | fieldRead _ _ _ | apart _ _ _ _ | spineApart _ _ _ _ | elemSpineApart _ _ _ _ | bufferApart _ _ _ _ | same _ _ | ownKey _ _ =>
     exact id
 
 def liftEvery (ls : HeapLinks.Links) (a : IndexAtom) : IndexAtom :=
@@ -2437,7 +2442,7 @@ theorem lowerSpineApartFact_holds {ls : HeapLinks.Links} {ρ : Env} {h : Heap} (
   | .index _, _, hfg, _ | .length _ _, _, hfg, _ | .bound _ _ _, _, hfg, _
   | .int _, _, hfg, _ | .pastSafe _, _, hfg, _ | .linear _, _, hfg, _
   | .either _ _, _, hfg, _ | .element _ _ _, _, hfg, _ | .every _ _ _ _ _, _, hfg, _
-  | .atIndex _ _ _ _ _, _, hfg, _ | .apart _ _ _ _, _, hfg, _ | .elemSpineApart _ _ _ _, _, hfg, _ | .bufferApart _ _ _ _, _, hfg, _ | .same _ _, _, hfg, _ => by
+  | .atIndex _ _ _ _ _, _, hfg, _ | .apart _ _ _ _, _, hfg, _ | .elemSpineApart _ _ _ _, _, hfg, _ | .bufferApart _ _ _ _, _, hfg, _ | .same _ _, _, hfg, _ | .ownKey _ _, _, hfg, _ => by
     simp [lowerSpineApartFact] at hfg
 
 /-- **Facts read modulo the read links.** Each linear atom naming a term
@@ -2903,7 +2908,7 @@ theorem linearFollowsIn_sound {K : Linear.Known Term} {M : Nat → List Nat} {m 
       have hlin := linearEntailed_sound hM hB hle ha hK (linearRaw_holds ha)
       have hle' := IndexBound.leFact_sound hn0 hm0 hlin.2
       exact ⟨w, sto, ls, m0, n0, hp, hs, hl, hm0, hn0, fun i h1 h2 => by omega⟩
-  | index _ | length _ _ | pastSafe _ | either _ _ | guarded _ _ _ _ | element _ _ _ | fieldRead _ _ _ | atIndex _ _ _ _ _ | apart _ _ _ _ | spineApart _ _ _ _ | elemSpineApart _ _ _ _ | bufferApart _ _ _ _ | same _ _ => rw [ht] at hf; cases hf
+  | index _ | length _ _ | pastSafe _ | either _ _ | guarded _ _ _ _ | element _ _ _ | fieldRead _ _ _ | atIndex _ _ _ _ _ | apart _ _ _ _ | spineApart _ _ _ _ | elemSpineApart _ _ _ _ | bufferApart _ _ _ _ | same _ _ | ownKey _ _ => rw [ht] at hf; cases hf
 
 theorem linearFollows_sound {M : Nat → List Nat} {m : PointClaims.Mapping} {a : List IndexAtom}
     {B : Option (Term → Term)} {t : IndexAtom} {ρ h}
@@ -3916,7 +3921,7 @@ theorem guardEntailsIn_sound {lt : Term → Term} {lg ld : Nat → List String �
     have hat := ha a haa fun b hb => by rw [hm.1] at hb; cases hb
     rw [hm.2] at hat
     exact hat
-  | index _ | length _ _ | bound _ _ _ | element _ _ _ | fieldRead _ _ _ | every _ _ _ _ | atIndex _ _ _ _ _ | apart _ _ _ _ | spineApart _ _ _ _ | elemSpineApart _ _ _ _ | bufferApart _ _ _ _ | same _ _ =>
+  | index _ | length _ _ | bound _ _ _ | element _ _ _ | fieldRead _ _ _ | every _ _ _ _ | atIndex _ _ _ _ _ | apart _ _ _ _ | spineApart _ _ _ _ | elemSpineApart _ _ _ _ | bufferApart _ _ _ _ | same _ _ | ownKey _ _ =>
     intro _ as _ hf; exact hbase as _ (by simpa [guardEntailsIn] using hf)
 
 theorem guardEntails_sound {lt : Term → Term} {lg ld : Nat → List String → Nat × List String}
@@ -4038,7 +4043,7 @@ theorem armContradicts_sound {check : List IndexAtom → IndexFact → Bool} {ρ
       simp [Linear.Fact.Holds, Linear.Form.eval] at bad
     · exact pastClash_sound hp hext
   | index _ | element _ _ _ | fieldRead _ _ _ | every _ _ _ _ | atIndex _ _ _ _ _
-  | apart _ _ _ _ | spineApart _ _ _ _ | elemSpineApart _ _ _ _ | bufferApart _ _ _ _ | same _ _ =>
+  | apart _ _ _ _ | spineApart _ _ _ _ | elemSpineApart _ _ _ _ | bufferApart _ _ _ _ | same _ _ | ownKey _ _ =>
     simp [armContradicts] at hc
 
 /-- Sequential case splitting over a queue `rem` of disjunctions in `as`:
@@ -6252,6 +6257,7 @@ def IndexFact.ctorTag : IndexFact → Nat
   | .guarded _ _ _ _ => 14
   | .either _ _ => 15
   | .bufferApart _ _ _ _ => 16
+  | .ownKey _ _ => 17
 
 def bucketBy {α β : Type} [BEq β] [Hashable β] (key : α → β) (xs : List α) : Std.HashMap β (List α) :=
   xs.foldl (fun m x => let k := key x; m.insert k (x :: m.getD k [])) {}
@@ -6317,7 +6323,7 @@ private theorem directGuard_sound {tags : Nat → List String → GuardTag → B
   | .spineApart _ _ _ _, h => by cases h
   | .elemSpineApart _ _ _ _, h => by cases h
   | .bufferApart _ _ _ _, h => by cases h
-  | .same _ _, h => by cases h
+  | .same _ _, h | .ownKey _ _, h => by cases h
   | .either _ _, h => by cases h
 
 def guardBodyFact (M : Nat → List Nat) (aUncondByTag : Thunk (Std.HashMap Nat (List IndexAtom))) : IndexFact → Bool
@@ -6353,7 +6359,7 @@ private theorem guardBodyFact_sound {M : Nat → List Nat} {a : List IndexAtom} 
   | .spineApart _ _ _ _, h => by cases h
   | .elemSpineApart _ _ _ _, h => by cases h
   | .bufferApart _ _ _ _, h => by cases h
-  | .same _ _, h => by cases h
+  | .same _ _, h | .ownKey _ _, h => by cases h
   | .either _ _, h => by cases h
 
 def baseFollowsFast (M : Nat → List Nat) (ls : HeapLinks.Links) (baseLen : Nat)
@@ -7033,7 +7039,7 @@ theorem shiftIndices_holds {as : List IndexAtom} {ρ h v} (he : IndexHolds ε as
 /-- Whether a fact reads the environment alone: `index`, `int`, and a linear
 fact of values. -/
 def IndexFact.envOnly : IndexFact → Bool
-  | .index _ | .int _ | .pastSafe _ | .same _ _ => true
+  | .index _ | .int _ | .pastSafe _ | .same _ _ | .ownKey _ _ => true
   | .linear F => F.vars.all Term.envOnly
   | .length _ _ | .bound _ _ _ | .element _ _ _ | .fieldRead _ _ _ | .every _ _ _ _ _ | .atIndex _ _ _ _ _ | .apart _ _ _ _ | .elemSpineApart _ _ _ _ | .bufferApart _ _ _ _ => false
   | .either A B => A.envOnly && B.envOnly
@@ -7651,7 +7657,7 @@ theorem atomLinear_holds {f : IndexFact} {ρ h} (hf : f.HoldsAt ε ρ h) :
         by simp only [Linear.Fact.Holds, Linear.Form.eval, v1, v2]; omega⟩
     · exact ⟨fun t ht => hdef t (by simpa [Linear.Fact.vars, or_comm] using ht),
         by simp only [Linear.Fact.Holds, Linear.Form.eval, v1, v2]; omega⟩
-  | index _ | bound _ _ _ | int _ | pastSafe _ | either _ _ | guarded _ _ _ _ | element _ _ _ | fieldRead _ _ _ | every _ _ _ _ | atIndex _ _ _ _ _ | apart _ _ _ _ | spineApart _ _ _ _ | elemSpineApart _ _ _ _ | bufferApart _ _ _ _ | same _ _ => simp [atomLinear] at hF
+  | index _ | bound _ _ _ | int _ | pastSafe _ | either _ _ | guarded _ _ _ _ | element _ _ _ | fieldRead _ _ _ | every _ _ _ _ | atIndex _ _ _ _ _ | apart _ _ _ _ | spineApart _ _ _ _ | elemSpineApart _ _ _ _ | bufferApart _ _ _ _ | same _ _ | ownKey _ _ => simp [atomLinear] at hF
 
 /-- A term rooted at a dropped slot restated by reads toward a kept root:
 while its root is dropped, where a read gives the root's value as field `f`
@@ -11120,7 +11126,7 @@ theorem instantiateEveryAtK_holds {K : Thunk (Linear.Known Term)} {ls_links : He
   | ⟨.guarded _ _ _ _, _, _⟩, _, hc | ⟨.either _ _, _, _⟩, _, hc
   | ⟨.element _ _ _, _, _⟩, _, hc | ⟨.fieldRead _ _ _, _, _⟩, _, hc | ⟨.atIndex _ _ _ _ _, _, _⟩, _, hc
   | ⟨.apart _ _ _ _, _, _⟩, _, hc | ⟨.spineApart _ _ _ _, _, _⟩, _, hc | ⟨.elemSpineApart _ _ _ _, _, _⟩, _, hc | ⟨.bufferApart _ _ _ _, _, _⟩, _, hc
-  | ⟨.same _ _, _, _⟩, _, hc =>
+  | ⟨.same _ _, _, _⟩, _, hc | ⟨.ownKey _ _, _, _⟩, _, hc =>
     simp [instantiateEveryAtK] at hc
 
 theorem atIndexTag_read {K : Linear.Known Term} {ls : HeapLinks.Links} {as : List IndexAtom}
@@ -11190,7 +11196,7 @@ theorem instantiateEvery_holds {K : Thunk (Linear.Known Term)} {ls_links : HeapL
   | ⟨.int _, _, _⟩, _, hc | ⟨.pastSafe _, _, _⟩, _, hc | ⟨.linear _, _, _⟩, _, hc
   | ⟨.guarded _ _ _ _, _, _⟩, _, hc | ⟨.either _ _, _, _⟩, _, hc
   | ⟨.element _ _ _, _, _⟩, _, hc | ⟨.fieldRead _ _ _, _, _⟩, _, hc | ⟨.atIndex _ _ _ _ _, _, _⟩, _, hc
-  | ⟨.apart _ _ _ _, _, _⟩, _, hc | ⟨.spineApart _ _ _ _, _, _⟩, _, hc | ⟨.elemSpineApart _ _ _ _, _, _⟩, _, hc | ⟨.bufferApart _ _ _ _, _, _⟩, _, hc | ⟨.same _ _, _, _⟩, _, hc => simp [instantiateEvery] at hc
+  | ⟨.apart _ _ _ _, _, _⟩, _, hc | ⟨.spineApart _ _ _ _, _, _⟩, _, hc | ⟨.elemSpineApart _ _ _ _, _, _⟩, _, hc | ⟨.bufferApart _ _ _ _, _, _⟩, _, hc | ⟨.same _ _, _, _⟩, _, hc | ⟨.ownKey _ _, _, _⟩, _, hc => simp [instantiateEvery] at hc
 
 theorem instAtIndexFact_holds {K : Thunk (Linear.Known Term)} {k : Knowledge} {cls kCls : List Nat} {r x i : Nat}
     {iIdx : IndexShift} {ρ : Env} {h : Heap}
@@ -11332,7 +11338,7 @@ theorem elementInstances_holds {k : Knowledge} {ρ : Env} {h : Heap} (hk : Holds
             | ⟨.int _, _, _⟩, _, hme | ⟨.pastSafe _, _, _⟩, _, hme | ⟨.linear _, _, _⟩, _, hme
             | ⟨.guarded _ _ _ _, _, _⟩, _, hme | ⟨.either _ _, _, _⟩, _, hme | ⟨.fieldRead _ _ _, _, _⟩, _, hme
             | ⟨.apart _ _ _ _, _, _⟩, _, hme | ⟨.spineApart _ _ _ _, _, _⟩, _, hme | ⟨.elemSpineApart _ _ _ _, _, _⟩, _, hme | ⟨.bufferApart _ _ _ _, _, _⟩, _, hme | ⟨.every _ _ _ _ _, _, _⟩, _, hme
-            | ⟨.atIndex _ _ _ _ _, _, _⟩, _, hme | ⟨.same _ _, _, _⟩, _, hme => cases hme
+            | ⟨.atIndex _ _ _ _ _, _, _⟩, _, hme | ⟨.same _ _, _, _⟩, _, hme | ⟨.ownKey _ _, _, _⟩, _, hme => cases hme
           · obtain ⟨⟨g, tag, r, x, i⟩, hge, hm⟩ := List.mem_flatMap.mp ha'
             obtain ⟨⟨ef, ec, en⟩, hem, hme⟩ := List.mem_filterMap.mp hge
             cases ec with
@@ -11420,7 +11426,7 @@ theorem contradictsIn_sound {K : Linear.Known Term} {F : IndexFact} {ρ : Env} {
     obtain ⟨h1, h2⟩ := Bool.and_eq_true_iff.mp hc
     exact hF.elim (iha h1) (ihb h2)
   | index _ | length _ _ | bound _ _ _ | int _ | pastSafe _ | guarded _ _ _ _
-  | element _ _ _ | fieldRead _ _ _ | every _ _ _ _ | atIndex _ _ _ _ _ | apart _ _ _ _ | spineApart _ _ _ _ | elemSpineApart _ _ _ _ | bufferApart _ _ _ _ | same _ _ => simp [contradictsIn] at hc
+  | element _ _ _ | fieldRead _ _ _ | every _ _ _ _ | atIndex _ _ _ _ _ | apart _ _ _ _ | spineApart _ _ _ _ | elemSpineApart _ _ _ _ | bufferApart _ _ _ _ | same _ _ | ownKey _ _ => simp [contradictsIn] at hc
 
 /-- Rename the terms of a linear or disjunctive linear fact by `c`. -/
 def mapFactTerms (c : Term → Term) : IndexFact → IndexFact
@@ -11438,7 +11444,7 @@ theorem mapFactTerms_holds {c : Term → Term} {ρ : Env} {h : Heap}
   | .index _, hF | .length _ _, hF | .bound _ _ _, hF | .int _, hF | .pastSafe _, hF
   | .guarded _ _ _ _, hF | .element _ _ _, hF | .fieldRead _ _ _, hF | .every _ _ _ _ _, hF
   | .atIndex _ _ _ _ _, hF | .apart _ _ _ _, hF | .spineApart _ _ _ _, hF
-  | .elemSpineApart _ _ _ _, hF | .bufferApart _ _ _ _, hF | .same _ _, hF => hF
+  | .elemSpineApart _ _ _ _, hF | .bufferApart _ _ _ _, hF | .same _ _, hF | .ownKey _ _, hF => hF
 
 /-- Whether an index fact is of a shape `contradictsIn` can refute. -/
 def mayRefuteByLinear : IndexFact → Bool
@@ -11595,7 +11601,7 @@ theorem releaseEitherIn_holds {as : List IndexAtom} {K : Linear.Known Term} {a :
   | ⟨.index _, _, _⟩ | ⟨.length _ _, _, _⟩ | ⟨.bound _ _ _, _, _⟩
   | ⟨.int _, _, _⟩ | ⟨.pastSafe _, _, _⟩ | ⟨.linear _, _, _⟩ | ⟨.guarded _ _ _ _, _, _⟩
   | ⟨.element _ _ _, _, _⟩ | ⟨.fieldRead _ _ _, _, _⟩ | ⟨.every _ _ _ _ _, _, _⟩ | ⟨.atIndex _ _ _ _ _, _, _⟩ | ⟨.apart _ _ _ _, _, _⟩ | ⟨.elemSpineApart _ _ _ _, _, _⟩ | ⟨.bufferApart _ _ _ _, _, _⟩
-  | ⟨.spineApart _ _ _ _, _, _⟩ | ⟨.same _ _, _, _⟩ => simp [releaseEitherIn, IndexHolds]
+  | ⟨.spineApart _ _ _ _, _, _⟩ | ⟨.same _ _, _, _⟩ | ⟨.ownKey _ _, _, _⟩ => simp [releaseEitherIn, IndexHolds]
 
 /-- An alternative whose other arm contradicts the known linear facts. -/
 def releaseEither (as : List IndexAtom) (a : IndexAtom) : List IndexAtom :=
@@ -11676,7 +11682,7 @@ theorem releaseGuardedIn_holds {k : Knowledge} {ρ : Env} {h : Heap} (hk : Holds
   | ⟨.int _, _, _⟩, _, _ | ⟨.pastSafe _, _, _⟩, _, _ | ⟨.linear _, _, _⟩, _, _
   | ⟨.either _ _, _, _⟩, _, _ | ⟨.element _ _ _, _, _⟩, _, _ | ⟨.fieldRead _ _ _, _, _⟩, _, _
   | ⟨.every _ _ _ _ _, _, _⟩, _, _ | ⟨.atIndex _ _ _ _ _, _, _⟩, _, _
-  | ⟨.apart _ _ _ _, _, _⟩, _, _ | ⟨.spineApart _ _ _ _, _, _⟩, _, _ | ⟨.elemSpineApart _ _ _ _, _, _⟩, _, _ | ⟨.bufferApart _ _ _ _, _, _⟩, _, _ | ⟨.same _ _, _, _⟩, _, _ =>
+  | ⟨.apart _ _ _ _, _, _⟩, _, _ | ⟨.spineApart _ _ _ _, _, _⟩, _, _ | ⟨.elemSpineApart _ _ _ _, _, _⟩, _, _ | ⟨.bufferApart _ _ _ _, _, _⟩, _, _ | ⟨.same _ _, _, _⟩, _, _ | ⟨.ownKey _ _, _, _⟩, _, _ =>
     fun b hb _ => by simp [releaseGuardedIn] at hb
 
 def unguardedInstances (k : Knowledge) : Knowledge :=
@@ -11807,7 +11813,7 @@ theorem releaseTypedGuarded_holds {G : NormalGraph ι} {Γ : List (Ty ι)} {ρ :
   | ⟨.int _, _, _⟩, _, _ | ⟨.pastSafe _, _, _⟩, _, _ | ⟨.linear _, _, _⟩, _, _
   | ⟨.either _ _, _, _⟩, _, _ | ⟨.element _ _ _, _, _⟩, _, _ | ⟨.fieldRead _ _ _, _, _⟩, _, _
   | ⟨.every _ _ _ _ _, _, _⟩, _, _ | ⟨.atIndex _ _ _ _ _, _, _⟩, _, _
-  | ⟨.apart _ _ _ _, _, _⟩, _, _ | ⟨.spineApart _ _ _ _, _, _⟩, _, _ | ⟨.elemSpineApart _ _ _ _, _, _⟩, _, _ | ⟨.bufferApart _ _ _ _, _, _⟩, _, _ | ⟨.same _ _, _, _⟩, _, _ =>
+  | ⟨.apart _ _ _ _, _, _⟩, _, _ | ⟨.spineApart _ _ _ _, _, _⟩, _, _ | ⟨.elemSpineApart _ _ _ _, _, _⟩, _, _ | ⟨.bufferApart _ _ _ _, _, _⟩, _, _ | ⟨.same _ _, _, _⟩, _, _ | ⟨.ownKey _ _, _, _⟩, _, _ =>
     fun b hb _ => by simp [releaseTypedGuarded] at hb
 
 /-- Whether a clause holds no safe integer. -/
@@ -12122,7 +12128,7 @@ theorem contradictsInOracle_sound {O : TypeOracle} {K : Linear.Known Term} {ρ :
   | .guarded _ (_ :: _) _ _, hc, _ | .index _, hc, _ | .length _ _, hc, _ | .bound _ _ _, hc, _
   | .element _ _ _, hc, _ | .fieldRead _ _ _, hc, _ | .every _ _ _ _ _, hc, _
   | .atIndex _ _ _ _ _, hc, _ | .apart _ _ _ _, hc, _ | .spineApart _ _ _ _, hc, _
-  | .elemSpineApart _ _ _ _, hc, _ | .bufferApart _ _ _ _, hc, _ | .same _ _, hc, _ => by
+  | .elemSpineApart _ _ _ _, hc, _ | .bufferApart _ _ _ _, hc, _ | .same _ _, hc, _ | .ownKey _ _, hc, _ => by
     simp [contradictsInOracle] at hc
 
 /-- Whether a single linear fact is contradicted by `K` (its negation is
@@ -12649,7 +12655,7 @@ theorem contradictsInOracleGuarded_sound {O : TypeOracle} {K : Linear.Known Term
   | .guarded _ (_ :: _) _ _, hc, _ | .index _, hc, _ | .length _ _, hc, _ | .bound _ _ _, hc, _
   | .element _ _ _, hc, _ | .fieldRead _ _ _, hc, _ | .every _ _ _ _ _, hc, _
   | .atIndex _ _ _ _ _, hc, _ | .apart _ _ _ _, hc, _ | .spineApart _ _ _ _, hc, _
-  | .elemSpineApart _ _ _ _, hc, _ | .bufferApart _ _ _ _, hc, _ | .same _ _, hc, _ => by
+  | .elemSpineApart _ _ _ _, hc, _ | .bufferApart _ _ _ _, hc, _ | .same _ _, hc, _ | .ownKey _ _, hc, _ => by
     simp [contradictsInOracleGuarded] at hc
 
 /-- Discharge every unconditional `.guarded s p g B` in `guardeds` whose body

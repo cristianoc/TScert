@@ -291,7 +291,7 @@ private partial def defaultPrologues : Json → Except String (List (Span × Lis
   | _ => pure []
 
 /-- A body's graph, with the mutable bindings it holds in cells. -/
-private def bodyGraph (owner : Span) (params : List String) (body : List Stmt)
+def bodyGraph (owner : Span) (params : List String) (body : List Stmt)
     (module : Bool := false) : Except String Graph := do
   let graph ← build owner [] body
   let cells := (SourceElaboration.cellLocals params body module).map

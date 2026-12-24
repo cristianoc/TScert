@@ -56,6 +56,12 @@ inductive StepEvidence (ι : Type) where
   `sub` takes the position's element type to the claimed type. The base checker
   accepts none: `Checker.boundedWrites` checks it. -/
   | boundedRead (receiver index : Nat) (sub : PositiveCertificates.SubtypeChoices ι)
+  /-- A dynamic key read `o[k]` of a dictionary in `receiver` at a key in `key`
+  that `IndexFact.ownKey receiver key` certifies to be an own property of `o`
+  (`IndexWrites.ownIndexReadCheck`), so `Step.indexField` fires without consulting
+  `Object.prototype`; `sub` takes the index value type to the claimed type.
+  The base checker accepts none: `Checker.boundedWrites` checks it. -/
+  | ownIndexRead (receiver key : Nat) (sub : PositiveCertificates.SubtypeChoices ι)
 
 /-- An expression-step checker carries the safety theorem required by graph
 composition, including its output heap knowledge. -/

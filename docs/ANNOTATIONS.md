@@ -7,7 +7,7 @@ the JavaScript is the same with and without it.
 ## Facts about values
 
 JSDoc tags whose text is a clause of
-[the clause language](#the-clause-language): `safeInteger(p)`,
+[the clause language](#the-clause-language): `safeInteger(p)`, `ownKey(o, k)` (an own property of `o` under key `k`),
 linear comparisons over integers, paths `x.f`, lengths `p.length`, indexed
 elements `p[q]` and their lengths `p[q].length`, `&&`,
 `||` and `!`, guards such as `p === null || …`, `p !== null || …`, and
@@ -182,7 +182,7 @@ G &::= P\ \texttt{===}\ t \mid P\ \texttt{!==}\ t\\
 C &::= A \mid C\ \texttt{\&\&}\ C \mid C\ \texttt{||}\ C \mid \texttt{!}C \mid (C) \mid \mathtt{forall}\ x\ \mathtt{in}\ P\texttt{:}\ B \mid \mathtt{forall}\ x\ \texttt{<}\ D\ \mathtt{of}\ P\texttt{:}\ B \mid \mathtt{forall}\ D\ \texttt{<=}\ x\ \mathtt{in}\ P\texttt{:}\ B \mid \mathtt{forall}\ D\ \texttt{<=}\ x\ \texttt{<}\ D\ \mathtt{of}\ P\texttt{:}\ B\\
 D &::= n \mid -n \mid S \mid S + n \mid S - n\\
 S &::= P \mid P.\mathtt{length} \mid \mathtt{old}(P) \mid \mathtt{old}(P.\mathtt{length})\\
-A &::= \mathtt{safeInteger}(P) \mid \mathtt{safeInteger}(I) \mid E\ \mathit{rel}\ E \mid P\ \texttt{!==}\ P \mid P[Q]\ \texttt{===}\ t \mid P[Q]\ \texttt{!==}\ t\\
+A &::= \mathtt{safeInteger}(P) \mid \mathtt{safeInteger}(I) \mid \mathtt{ownKey}(x, y) \mid E\ \mathit{rel}\ E \mid P\ \texttt{!==}\ P \mid P[Q]\ \texttt{===}\ t \mid P[Q]\ \texttt{!==}\ t\\
 I &::= P[Q] \mid P[Q].p\\
 E &::= n \mid P \mid P.\mathtt{length} \mid I \mid I.\mathtt{length} \mid (P\ \texttt{\&}\ m) \mid (I\ \texttt{\&}\ m) \mid \mathtt{old}(P) \mid \mathtt{old}(P.\mathtt{length}) \mid n\cdot P \mid n\cdot P.\mathtt{length} \mid n\cdot I \mid n\cdot I.\mathtt{length} \mid E + E \mid E - E \mid -E \mid (E)\\
 P,Q &::= x \mid P.f\\

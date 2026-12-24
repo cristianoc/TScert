@@ -519,23 +519,27 @@ def TypePromise.drop (n : Nat) : TypePromise → TypePromise
   | .asserts p => .asserts (p - n)
 
 /-- Whether binding `n` actuals keeps the promise about an actual of the
-bound call, and the signature states no precondition. A precondition is
-about the receiver or the actuals the binding saves, which the bound call
-does not pass: binding keeps none. What binding keeps of the exits is their
-weakening at the bound call (`Effect.drop`). -/
+bound call, and every precondition mentions only actuals the bound call passes
+(slots `> n`, never the saved receiver `0` or saved prefix `1..n`). What
+binding keeps of the exits is their weakening at the bound call (`Effect.drop`). -/
 def Effect.keeps (n : Nat) (e : Effect) : Bool :=
-  e.requires.isNone && e.pre.isEmpty && e.preClean.isEmpty && e.poly.isNone && match e.promise with
+  e.requires.isNone && e.pre.all (fun F => F.toNow.slots.all (· > n)) &&
+    e.preClean.all (· > n) && e.poly.isNone && match e.promise with
   | some p => n ≤ p.param
   | none => true
 
 theorem Effect.keeps_requires {e : Effect} {n : Nat} (h : e.keeps n = true) : e.requires = none := by
   simp only [Effect.keeps, Bool.and_eq_true, Option.isNone_iff_eq_none] at h; exact h.1.1.1.1
 
-theorem Effect.keeps_pre {e : Effect} {n : Nat} (h : e.keeps n = true) : e.pre = [] := by
-  simp only [Effect.keeps, Bool.and_eq_true, List.isEmpty_iff] at h; exact h.1.1.1.2
+theorem Effect.keeps_pre {e : Effect} {n : Nat} (h : e.keeps n = true) :
+    ∀ F ∈ e.pre, ∀ s ∈ F.toNow.slots, n < s := by
+  simp only [Effect.keeps, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at h
+  exact h.1.1.1.2
 
-theorem Effect.keeps_preClean {e : Effect} {n : Nat} (h : e.keeps n = true) : e.preClean = [] := by
-  simp only [Effect.keeps, Bool.and_eq_true, List.isEmpty_iff] at h; exact h.1.1.2
+theorem Effect.keeps_preClean {e : Effect} {n : Nat} (h : e.keeps n = true) :
+    ∀ p ∈ e.preClean, n < p := by
+  simp only [Effect.keeps, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at h
+  exact h.1.1.2
 
 theorem Effect.keeps_poly {e : Effect} {n : Nat} (h : e.keeps n = true) : e.poly = none := by
   simp only [Effect.keeps, Bool.and_eq_true, Option.isNone_iff_eq_none] at h; exact h.1.2

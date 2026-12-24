@@ -235,7 +235,7 @@ export function overlaidInterface(node: InterfaceDeclaration, parts: readonly In
       const declared = member.type;
       const [argument, ...others] = declared && ts.isTypeReferenceNode(declared) ? declared.typeArguments ?? [] : [];
       if (!argument || others.length) throw Error(`${where}.${entry.name} has no element type to state`);
-      given = library(entry.resultAs, span)([typeTerm(scope, argument, member)]);
+      given = library(entry.resultAs, span)([typeTerm(scope, argument, member), ...(entry.resultAsExtraArgs ?? [])]);
     } else if (entry.resultIsReceiver) {
       if (member.type?.kind !== ts.SyntaxKind.ThisType) throw Error(`${where}.${entry.name} does not return this`);
       given = receiverScoped ? selfRef(span) : { k: "self", span };
