@@ -179,9 +179,9 @@ ul.effect .pipeline { color:var(--muted) } ul.effect .now.unsound { color:#b3261
 .ins-facts-head.ins-diff-add, .ins-facts-head.ins-diff-del { padding-left:12px; margin-left:20px }
 .ins-banner.ins-diff-add, .ins-banner.ins-diff-del, .ins-node.stopped.ins-diff-del, .ins-stop.ins-diff-del, .ins-fact.ins-diff-add, .ins-fact.ins-diff-del { box-shadow:none }
 a { color:var(--accent) } :focus-visible { outline:2px solid var(--accent); outline-offset:2px }
-@media (max-width:520px) { dl.facts { grid-template-columns:minmax(0,1fr) } .card > header { flex-direction:column } }</style></head><body><main><header><h1>Commit Records</h1><p class="lede">1 commit, rendered from their records.</p></header>
-<section><h2>Branches</h2><ul class="summary"><li><a href="#g-pr-511"><code>a812bd01e7978f377fd114e29e7e06bf6a8bacd3..pr-511</code></a><ul><li>1 commit</li><li>changes: 1 Example</li><li>parts: <span class="chip">pipeline</span> <span class="chip">tests</span></li><li>wire: none</li></ul></li></ul></section>
-<h2 id="g-pr-511"><code>a812bd01e7978f377fd114e29e7e06bf6a8bacd3..pr-511</code></h2><article class="card" id="c-e9b74ea00"><header><div><div class="sha">e9b74ea00 · cristianocalcagno-m · Dec 24, 05:47</div><h3>Add gap and negative cases for numeric globals, bounds, collections, and records</h3></div><span class="pill neutral">no-behaviour-change</span></header>
+@media (max-width:520px) { dl.facts { grid-template-columns:minmax(0,1fr) } .card > header { flex-direction:column } }</style></head><body><main><header><h1>Commit Records</h1><p class="lede">2 commits, rendered from their records.</p></header>
+<section><h2>Branches</h2><ul class="summary"><li><a href="#g-pr-511"><code>95364142191af8893b64c9d5025f1ada620bb079..pr-511</code></a><ul><li>2 commits, units 10 verified</li><li>changes: 1 Example, 2 Rule, 1 Proposal, 1 Trust, 1 Tooling</li><li>parts: <span class="chip">pipeline</span> <span class="chip">tests</span> <span class="chip strong">lean-semantics</span> <span class="chip">lean-rules</span> <span class="chip">lean-proofs</span> <span class="chip">lean-lowering</span> <span class="chip strong">wire</span> <span class="chip strong">trust</span> <span class="chip">docs</span> <span class="chip">tools</span></li><li>new trust: <span class="trust">ECMA-262 `Number` constants, pure `Math` ops and constants, bounded `Math.min`/`Math.max` overloads (checked under Node), dictionary `Object.hasOwn` stating `result !== false → ownKey(o, k)`, pure-comparator `Array.prototype.sort` preserving length, `Array.prototype.{values,keys,entries}` returning `NativeIterator`, `%Iterate:Iterator%` `preservesPublic`/`preservesPublicHeap`, and `NativeCollectionIterator`/`ReadonlySet`/`ReadonlyMap` stating `TReturn = undefined` (`BuiltinIteratorReturn`)</span></li><li>wire: none</li><li>wire: <code>IndexFact.ownKey</code> (<code>{ k: &quot;ownKey&quot;, receiver, key }</code>) in <code>EffectCodec</code> / <code>type-graph.mts</code> / <code>bound-annotations.mts</code> / <code>fact-text.mts</code> / <code>diagnostic.mts</code></li></ul></li></ul></section>
+<h2 id="g-pr-511"><code>95364142191af8893b64c9d5025f1ada620bb079..pr-511</code></h2><article class="card" id="c-d730849ea"><header><div><div class="sha">d730849ea · cristianocalcagno-m · Dec 24, 05:47</div><h3>Add gap and negative cases for numeric globals, bounds, collections, and records</h3></div><span class="pill neutral">no-behaviour-change</span></header>
 <h4 class="change">Why</h4><div class="prose"><p>Add 14 named gap cases and 8 paired negative controls covering missing numeric library globals (<code>Number</code> constants, <code>Math.pow</code>/<code>Math.sqrt</code>, <code>Array(n)</code>), <code>Object.hasOwn</code> dynamic-key reads vs <code>in</code>, array-length and midpoint/heap/queue/slice-sort/2D-DP index bounds, <code>readonly</code> field narrowing across <code>entries()</code> iteration, fresh readonly object-literal distribution over unions, <code>Map.prototype.keys().next().value</code> typing, and captured reassigned array spines.</p></div>
 <h4 class="change"><span class="act added">added</span>Example</h4><div class="versions"><figure><figcaption>Before</figcaption><pre class="code"><span class="ln del"><span class="tk-t">None</span> <span class="tk-k">of</span> these <span class="tk-n">22</span> programs were registered <span class="tk-k">in</span> <span class="tk-s">`pipeline/cases.mts`</span>.</span></pre></figure><figure><figcaption>After</figcaption><pre class="code"><span class="ln add"><span class="tk-s">`pipeline/cases.mts`</span> registers <span class="tk-n">14</span> named gaps (<span class="tk-s">`number-constants-refused`</span>,</span><span class="ln add"><span class="tk-s">`math-pow-sqrt-refused`</span>, <span class="tk-s">`hasown-dynamic-key-read-refused`</span>,</span><span class="ln add"><span class="tk-s">`math-min-array-length-bound-refused`</span>, <span class="tk-s">`binary-search-midpoint-refused`</span>,</span><span class="ln add"><span class="tk-s">`for-of-entries-readonly-field-refused`</span>,</span><span class="ln add"><span class="tk-s">`object-literal-union-field-refused`</span>, <span class="tk-s">`heap-sift-up-refused`</span>,</span><span class="ln add"><span class="tk-s">`map-keys-next-value-refused`</span>, <span class="tk-s">`bfs-push-loop-read-refused`</span>,</span><span class="ln add"><span class="tk-s">`array-slice-sort-length-refused`</span>,</span><span class="ln add"><span class="tk-s">`closure-reassigned-array-spine-refused`</span>,</span><span class="ln add"><span class="tk-s">`descending-loop-2d-dp-refused`</span>, <span class="tk-s">`invalid-call-array-length`</span>) and <span class="tk-n">8</span></span><span class="ln add">negative controls (<span class="tk-s">`invalid-in-operator-dynamic-key-read`</span>,</span><span class="ln add"><span class="tk-s">`invalid-math-max-array-length-bound`</span>,</span><span class="ln add"><span class="tk-s">`invalid-binary-search-inclusive-hi`</span>,</span><span class="ln add"><span class="tk-s">`invalid-for-of-entries-mutable-field`</span>,</span><span class="ln add"><span class="tk-s">`invalid-heap-sift-up-unchecked-index`</span>, <span class="tk-s">`invalid-bfs-pop-loop-read`</span>,</span><span class="ln add"><span class="tk-s">`invalid-array-slice-offset-length`</span>, <span class="tk-s">`invalid-ragged-2d-dp-write`</span>),</span><span class="ln add">with their sources under <span class="tk-s">`pipeline/examples/`</span>.</span></pre></figure></div>
 <h4 class="change">Effect</h4><ul class="effect"><li><code>All 22 cases pass `pipeline/run-cases.mts` against their expected gap</code></li><li><code>and negative outcomes; `tsc` over `tools` and `tests/docs.mts` pass;</code></li><li><code>no verifier or front-end behaviour changed.</code></li></ul>
@@ -211,5 +211,214 @@ a { color:var(--accent) } :focus-visible { outline:2px solid var(--accent); outl
  pipeline/examples/number-constants-refused.ts      |  3 +++
  .../examples/object-literal-union-field-refused.ts |  7 +++++++</pre></details>
 <div class="sha">with Mistral Vibe</div>
+</article>
+<article class="card" id="c-0cb53b3c0"><header><div><div class="sha">0cb53b3c0 · Cristiano Calcagno · Dec 24, 13:19</div><h3>Close eleven verification gaps: ownKey reads, numeric contracts, iterator bounds, union records</h3></div><span class="pill ok">verified</span></header>
+<div class="units"><span>number-constants.ts#constants</span><span>math-pow-sqrt.ts#hypotenuse</span><span>hasown-dynamic-key-read.ts#lookupOwn</span><span>math-min-array-length-bound.ts#dotPrefix</span><span>for-of-entries-readonly-field.ts#scanEnabled</span><span>object-literal-union-field.ts#makeNode</span><span>map-keys-next-value.ts#firstKey</span><span>bfs-push-loop-read.ts#bfsOrder</span><span>array-slice-sort-length.ts#sortedFirst</span><span>closure-reassigned-array-spine.ts#sumWithReset</span></div>
+<h4 class="change">Why</h4><div class="prose"><p>Eleven of the fourteen verification gaps introduced in PR #511 failed on ordinary sound TypeScript patterns or failed to classify an unsafe sparse array constructor: - dynamic dictionary reads guarded by <code>Object.hasOwn(map, key)</code> were refused because no own-key fact distinguished them from <code>Object.prototype</code> lookups (while <code>key in map</code> must stay refused); - <code>Math.min(a.length, b.length)</code> could not establish <code>limit &lt;= a.length</code> and <code>limit &lt;= b.length</code> because multi-overload precondition calls were interrupted when <code>Effect.keeps</code> only inspected <code>normal.facts</code> and <code>Effect.drop</code> dropped every precondition; - <code>for (const [i, item] of cfg.items.entries())</code> dropped narrowed readonly fields across the loop because <code>Array.prototype.{values,keys,entries}</code> did not return <code>NativeIterator</code>, <code>%Iterate:Iterator%</code> lacked <code>preservesPublic</code>/<code>preservesPublicHeap</code>, and <code>.forOf</code> only ran a single non-fixed-point narrowing pass; - <code>entries.keys().next().value</code> typed <code>unknown</code> instead of <code>string | undefined</code> because <code>NativeCollectionIterator&lt;T&gt;</code> defaulted <code>TReturn</code> to <code>unknown</code> rather than ECMA-262's <code>BuiltinIteratorReturn</code> (<code>undefined</code>), and <code>StoreMaps.skeleton</code> counted raw operand length rather than distinct members when <code>TReturn = undefined</code> produced <code>[undef, undef]</code>; - <code>Math</code> pure numeric operations and <code>Number</code> constants were unmodeled; - object literals containing union-typed fields were not distributed at allocation; - <code>while (head &lt; q.length)</code> did not cap <code>q.length</code> at <code>2^32 - 1</code> for <code>safeInteger</code> addition; - <code>Array.prototype.sort</code> with a pure comparator did not preserve array length; - closures referencing reassigned outer bindings leaked cell names into <code>HeadInference</code> value-binding facts; and - <code>Array(n)</code> without <code>new</code> bypassed the <code>prefer-initialized-array</code> refusal.</p></div>
+<h4 class="change"><span class="act added">added</span>Rule <span class="target">ownIndexRead</span></h4><div class="rules"><div class="infer"><div class="frac"><div class="premises"><span><var>Γ</var> <span class="m-rel">⊢</span> <var>o</var> <span class="m-rel">:</span> <span class="m-op">Dict</span>(<var>K</var>, <var>V</var>)</span><span><var>Γ</var> <span class="m-rel">⊢</span> <var>k</var> <span class="m-rel">:</span> <var>K</var></span><span><span class="m-op">ownKey</span>(<var>o</var>, <var>k</var>) <span class="m-rel">∈</span> <var>Φ</var></span><span><var>V</var> &lt;<span class="m-rel">:</span> <var>A</var></span></div><div class="bar"></div><div class="conclusion"><div><var>Γ</var> ; <var>Φ</var> <span class="m-rel">⊢</span> <var>o</var>[<var>k</var>] <span class="m-rel">:</span> <var>A</var></div></div></div><span class="rule-name">(ownIndexRead)</span></div></div>
+<h4 class="change"><span class="act modified">modified</span>Rule <span class="target">Effect.keeps and Effect.drop</span></h4><div class="versions"><figure><figcaption>Before</figcaption><div class="rules"><div class="formulas"><div class="row"><span><code class="m-code"><span class="tk-t">Effect</span>.keeps</code> <span class="m-text">checked only unconditional normal postconditions, and</span></span></div><div class="row"><span><code class="m-code"><span class="tk-t">Effect</span>.drop</code> <span class="m-text">discarded call preconditions</span>.</span></div></div></div></figure><figure><figcaption>After</figcaption><div class="rules"><div class="formulas"><div class="row"><span><code class="m-code"><span class="tk-t">Effect</span>.keeps</code> <span class="m-text">and <code class="m-code"><span class="tk-t">Effect</span>.drop</code> preserve precondition-gated contracts</span></span></div><div class="row"><span>(<code class="m-code"><span class="tk-t">Effect</span>.dropPre</code> / <code class="m-code"><span class="tk-t">Effect</span>.requires_of_drop</code>), <span class="m-text">and</span> <code class="m-code"><span class="tk-t">FragmentFront</span></code></span></div><div class="row"><span><span class="m-text">combines unconditional overloads by intersection while offering</span></span></div><div class="row"><span><span class="m-text">precondition-stating overloads</span> (<code class="m-code">@requires</code> / <code class="m-code">preClean</code>) <span class="m-text">as candidate facts</span></span></div><div class="row"><span><span class="m-text">that <code class="m-code"><span class="tk-t">SinglePass</span></code> prunes unless established</span>.</span></div></div></div></figure></div>
+<h4 class="change"><span class="act modified">modified</span>Proposal <span class="target">For-of readonly field narrowing and union-field allocation</span></h4><div class="versions"><figure><figcaption>Before</figcaption><div class="prose"><p><code>for...of</code> over <code>Array.prototype.{values,keys,entries}</code> ran the general iterator protocol and performed one narrowing pass; object literals with union-typed fields were synthesized as one non-distributed record.</p></div></figure><figure><figcaption>After</figcaption><div class="prose"><p><code>for...of</code> iterates a strictly shrinking fixed point over surviving readonly-field narrowings and steps <code>Array</code> iterators through <code>%Iterate:Iterator%</code> (<code>emptyFootprint</code>, <code>preservesPublic</code>, <code>preservesPublicHeap</code>); object literals with expanded finite-union fields distribute at allocation.</p></div></figure></div>
+<h4 class="change"><span class="act added">added</span>Trust <span class="target">ECMA-262 Number constants, Math ops, Object.hasOwn, Array.prototype.sort, BuiltinIteratorReturn</span></h4><div class="prose"><p>Model ECMA-262 <code>Number</code> constants, pure <code>Math</code> functions and constants, bounded <code>Math.min</code> / <code>Math.max</code> overloads (tested under Node), the dictionary <code>Object.hasOwn</code> overload stating <code>result !== false → ownKey(o, k)</code>, pure-comparator <code>Array.prototype.sort</code> preserving length (<code>{ &quot;this[*]&quot;: &quot;any&quot; }</code>), <code>Array.prototype.{values,keys,entries}</code> returning <code>NativeIterator&lt;...&gt;</code>, <code>NativeCollectionIterator&lt;T&gt;</code> and <code>ReadonlySet</code>/<code>ReadonlyMap</code> iterators stating <code>TReturn = undefined</code> (matching TypeScript's <code>BuiltinIteratorReturn</code>), and <code>globalCallRefusalRules</code> classifying <code>Array(length)</code> as <code>prefer-initialized-array</code>.</p></div>
+<h4 class="change"><span class="act modified">modified</span>Tooling <span class="target">StoreMapsCheck.skeleton distinct-member count</span></h4><div class="versions"><figure><figcaption>Before</figcaption><pre class="code"><span class="ln">`StoreMaps.skeleton` replaced each operand list with `List.length`, failing</span><span class="ln">to pair duplicate store unions (`[undef, undef]` from `value?: undefined`)</span><span class="ln">against deduplicated `RowTable` operands (`[8]`).</span></pre></figure><figure><figcaption>After</figcaption><pre class="code"><span class="ln">`StoreMaps.skeleton` uses `distinctCount` (O(1) for length ≤ 2), invariant</span><span class="ln">under `canonNatList` deduplication while leaving the proved `checkMap`</span><span class="ln">untouched.</span></pre></figure></div>
+<h4 class="change">Effect</h4><ul class="effect"><li><details><summary><code>number-constants</code> <span class="kind positive">positive</span> <span class="was">gap</span> <span class="arrow">→</span> <span class="now">positive</span> <span class="why">ECMA-262 Number constants modeled</span></summary><pre class="code"><span class="tk-k">export</span> <span class="tk-k">function</span> numberBounds(): <span class="tk-k">readonly</span> [number, number, number] {
+  <span class="tk-k">return</span> [<span class="tk-t">Number</span>.<span class="tk-t">NEGATIVE_INFINITY</span>, <span class="tk-t">Number</span>.<span class="tk-t">MAX_SAFE_INTEGER</span>, <span class="tk-t">Number</span>.<span class="tk-t">MIN_SAFE_INTEGER</span>];
+}</pre></details></li><li><details><summary><code>math-pow-sqrt</code> <span class="kind positive">positive</span> <span class="was">gap</span> <span class="arrow">→</span> <span class="now">positive</span> <span class="why">ECMA-262 Math constants and pure numeric ops modeled</span></summary><pre class="code"><span class="tk-k">export</span> <span class="tk-k">function</span> hypot2(dx: number, dy: number): number {
+  <span class="tk-k">return</span> <span class="tk-t">Math</span>.sqrt(<span class="tk-t">Math</span>.pow(dx, <span class="tk-n">2</span>) + <span class="tk-t">Math</span>.pow(dy, <span class="tk-n">2</span>));
+}</pre></details></li><li><details><summary><code>hasown-dynamic-key-read</code> <span class="kind positive">positive</span> <span class="was">gap</span> <span class="arrow">→</span> <span class="now">positive</span> <span class="why">ownKey fact and ownIndexRead step rule certify guarded dictionary reads</span></summary><pre class="code"><span class="tk-k">export</span> <span class="tk-k">function</span> lookupOwn(
+  map: { <span class="tk-k">readonly</span> [key: string]: number },
+  key: string,
+): number | <span class="tk-k">undefined</span> {
+  <span class="tk-k">if</span> (<span class="tk-t">Object</span>.hasOwn(map, key)) {
+    <span class="tk-k">return</span> map[key];
+  }
+  <span class="tk-k">return</span> <span class="tk-k">undefined</span>;
+}</pre></details></li><li><details><summary><code>math-min-array-length-bound</code> <span class="kind positive">positive</span> <span class="was">gap</span> <span class="arrow">→</span> <span class="now">positive</span> <span class="why">bounded Math.min overload establishes upper bounds on both lengths</span></summary><pre class="code"><span class="tk-k">export</span> <span class="tk-k">function</span> dotPrefix(
+  a: <span class="tk-k">readonly</span> number[],
+  b: <span class="tk-k">readonly</span> number[],
+): number {
+  <span class="tk-k">const</span> limit: number = <span class="tk-t">Math</span>.min(a.length, b.length);
+  <span class="tk-k">let</span> total: number = <span class="tk-n">0</span>;
+  <span class="tk-k">for</span> (<span class="tk-k">let</span> i: number = <span class="tk-n">0</span>; i &lt; limit; i += <span class="tk-n">1</span>) {
+    <span class="tk-k">const</span> va: number = a[i];
+    <span class="tk-k">const</span> vb: number = b[i];
+    total += va * vb;
+  }
+  <span class="tk-k">return</span> total;
+}</pre></details></li><li><details><summary><code>for-of-entries-readonly-field</code> <span class="kind positive">positive</span> <span class="was">gap</span> <span class="arrow">→</span> <span class="now">positive</span> <span class="why">NativeIterator + fixed-point for-of narrowing preserve readonly fields</span></summary><pre class="code"><span class="tk-k">export</span> <span class="tk-k">interface</span> <span class="tk-t">Config</span> {
+  <span class="tk-k">readonly</span> enabled: boolean;
+  <span class="tk-k">readonly</span> items: <span class="tk-k">readonly</span> string[];
+}
+
+<span class="tk-k">function</span> requireEnabled(flag: <span class="tk-k">true</span>): number {
+  <span class="tk-k">return</span> flag ? <span class="tk-n">1</span> : <span class="tk-n">0</span>;
+}
+
+<span class="tk-k">export</span> <span class="tk-k">function</span> scanEnabled(cfg: <span class="tk-t">Config</span>): number {
+  <span class="tk-k">if</span> (!cfg.enabled) {
+    <span class="tk-k">return</span> <span class="tk-n">0</span>;
+  }
+  <span class="tk-k">let</span> total: number = <span class="tk-n">0</span>;
+  <span class="tk-k">for</span> (<span class="tk-k">const</span> [i, item] <span class="tk-k">of</span> cfg.items.entries()) {
+    <span class="tk-k">if</span> (item.length &gt; <span class="tk-n">0</span>) {
+      total += i + requireEnabled(cfg.enabled);
+    }
+  }
+  <span class="tk-k">return</span> total;
+}</pre></details></li><li><details><summary><code>object-literal-union-field</code> <span class="kind positive">positive</span> <span class="was">gap</span> <span class="arrow">→</span> <span class="now">positive</span> <span class="why">finite-union field distribution at object allocation</span></summary><pre class="code"><span class="tk-k">export</span> <span class="tk-k">type</span> <span class="tk-t">Step</span> =
+  | { <span class="tk-k">readonly</span> op: <span class="tk-s">&quot;add&quot;</span>; <span class="tk-k">readonly</span> value: number }
+  | { <span class="tk-k">readonly</span> op: <span class="tk-s">&quot;sub&quot;</span>; <span class="tk-k">readonly</span> value: number };
+
+<span class="tk-k">export</span> <span class="tk-k">function</span> makeStep(op: <span class="tk-s">&quot;add&quot;</span> | <span class="tk-s">&quot;sub&quot;</span>, value: number): <span class="tk-t">Step</span> {
+  <span class="tk-k">return</span> { op, value };
+}</pre></details></li><li><details><summary><code>map-keys-next-value</code> <span class="kind positive">positive</span> <span class="was">gap</span> <span class="arrow">→</span> <span class="now">positive</span> <span class="why">NativeCollectionIterator states TReturn = undefined (BuiltinIteratorReturn)</span></summary><pre class="code"><span class="tk-k">export</span> <span class="tk-k">function</span> firstKey(entries: <span class="tk-t">Map</span>&lt;string, number&gt;): string | <span class="tk-k">undefined</span> {
+  <span class="tk-k">const</span> oldest: string | <span class="tk-k">undefined</span> = entries.keys().next().value;
+  <span class="tk-k">return</span> oldest;
+}</pre></details></li><li><details><summary><code>bfs-push-loop-read</code> <span class="kind positive">positive</span> <span class="was">gap</span> <span class="arrow">→</span> <span class="now">positive</span> <span class="why">array length capped at 2^32 - 1 in HeadInference</span></summary><pre class="code"><span class="tk-k">export</span> <span class="tk-k">function</span> expandQueue(
+  start: string,
+  neighbors: <span class="tk-t">ReadonlyMap</span>&lt;string, <span class="tk-k">readonly</span> string[]&gt;,
+): string[] {
+  <span class="tk-k">const</span> queue: string[] = [start];
+  <span class="tk-k">const</span> seen: <span class="tk-t">Set</span>&lt;string&gt; = <span class="tk-k">new</span> <span class="tk-t">Set</span>&lt;string&gt;([start]);
+  <span class="tk-k">for</span> (<span class="tk-k">let</span> head: number = <span class="tk-n">0</span>; head &lt; queue.length; head += <span class="tk-n">1</span>) {
+    <span class="tk-k">const</span> current: string = queue[head];
+    <span class="tk-k">const</span> nextList: <span class="tk-k">readonly</span> string[] | <span class="tk-k">undefined</span> = neighbors.<span class="tk-k">get</span>(current);
+    <span class="tk-k">if</span> (nextList !== <span class="tk-k">undefined</span>) {
+      <span class="tk-k">for</span> (<span class="tk-k">const</span> next <span class="tk-k">of</span> nextList) {
+        <span class="tk-k">if</span> (!seen.has(next)) {
+          seen.add(next);
+          queue.push(next);
+        }
+      }
+    }
+  }
+  <span class="tk-k">return</span> queue;
+}</pre></details></li><li><details><summary><code>array-slice-sort-length</code> <span class="kind positive">positive</span> <span class="was">gap</span> <span class="arrow">→</span> <span class="now">positive</span> <span class="why">pure-comparator Array.prototype.sort preserves array length</span></summary><pre class="code"><span class="tk-k">export</span> <span class="tk-k">function</span> minViaSort(xs: <span class="tk-k">readonly</span> number[]): number | <span class="tk-k">undefined</span> {
+  <span class="tk-k">if</span> (xs.length === <span class="tk-n">0</span>) {
+    <span class="tk-k">return</span> <span class="tk-k">undefined</span>;
+  }
+  <span class="tk-k">const</span> sorted: number[] = xs.slice();
+  sorted.sort((a: number, b: number): number =&gt; a - b);
+  <span class="tk-k">const</span> first: number = sorted[<span class="tk-n">0</span>];
+  <span class="tk-k">return</span> first;
+}</pre></details></li><li><details><summary><code>closure-reassigned-array-spine</code> <span class="kind positive">positive</span> <span class="was">gap</span> <span class="arrow">→</span> <span class="now">positive</span> <span class="why">bodyGraph excludes closure and module cells from value-binding facts</span></summary><pre class="code"><span class="tk-k">export</span> <span class="tk-k">function</span> groupRuns(xs: <span class="tk-k">readonly</span> string[]): string[][] {
+  <span class="tk-k">const</span> groups: string[][] = [];
+  <span class="tk-k">let</span> current: string[] = [];
+  <span class="tk-k">const</span> flushAndStart = (item: string): <span class="tk-k">void</span> =&gt; {
+    <span class="tk-k">if</span> (current.length &gt; <span class="tk-n">0</span>) {
+      groups.push(current);
+    }
+    current = [item];
+  };
+  <span class="tk-k">for</span> (<span class="tk-k">const</span> x <span class="tk-k">of</span> xs) {
+    flushAndStart(x);
+  }
+  <span class="tk-k">if</span> (current.length &gt; <span class="tk-n">0</span>) {
+    groups.push(current);
+  }
+  <span class="tk-k">return</span> groups;
+}</pre></details></li><li><details><summary><code>invalid-call-array-length</code> <span class="kind negative">negative</span> <span class="was">gap</span> <span class="arrow">→</span> <span class="now">negative</span> <span class="why">Array(length) classified with prefer-initialized-array refusal</span></summary><pre class="code"><span class="tk-k">export</span> <span class="tk-k">function</span> makeSparse(n: number): number[] {
+  <span class="tk-k">return</span> <span class="tk-t">Array</span>&lt;number&gt;(n);
+}</pre></details></li></ul>
+<h4 class="change">Inspection <span class="target">hasown-dynamic-key-read.ts#lookupOwn -dcalculus -dfacts -dcontracts</span></h4><details class="ins-src"><summary>Source: <code>pipeline/examples/hasown-dynamic-key-read.ts</code></summary><pre class="code"><span class="tk-k">export</span> <span class="tk-k">function</span> lookupOwn(
+  map: { <span class="tk-k">readonly</span> [key: string]: number },
+  key: string,
+): number | <span class="tk-k">undefined</span> {
+  <span class="tk-k">if</span> (<span class="tk-t">Object</span>.hasOwn(map, key)) {
+    <span class="tk-k">return</span> map[key];
+  }
+  <span class="tk-k">return</span> <span class="tk-k">undefined</span>;
+}</pre></details><div class="versions stacked"><figure><figcaption>Before</figcaption><div class="inspection"><div class="ins-panel summary"><div class="ins-node stopped ins-diff-del"><span class="ins-nmark">✗</span><span class="ins-nid">n1:</span><span class="ins-term"><span class="ins-slot">%7</span> = <span class="ins-slot">%map</span>[<span class="ins-slot">%key</span>]  [line <span class="tk-n">6</span>: map[key]]  refused: dynamic dictionary read may consult Object.prototype</span></div></div></div></figure><figure><figcaption>After</figcaption><div class="inspection"><div class="ins-panel summary"><div class="ins-node ins-diff-add"><span class="ins-nmark"> </span><span class="ins-nid">n5:</span><span class="ins-term"><span class="ins-slot">%4</span> = <span class="ins-slot">%3</span>.call(<span class="ins-slot">%Object</span>, <span class="ins-slot">%map</span>, <span class="ins-slot">%key</span>) : <span class="tk-k">true</span> | <span class="tk-k">false</span> → <span class="ins-slot">n4</span></span><span class="ins-loc"><span class="ins-line">line 5</span> <code><span class="tk-t">Object</span>.hasOwn(map, key)</code></span></div><div class="ins-facts-head ins-diff-add"><span class="ins-k">facts</span> <span>1 active</span> <span class="ins-fcount add">+1</span> <span class="ins-fcount drop">-0</span></div><div class="ins-fact add ins-diff-add"><span class="ins-fsign">+</span> <span>(<span class="ins-slot">%4</span> === <span class="tk-k">false</span>) ∨ (ownKey(<span class="ins-slot">%map</span>, <span class="ins-slot">%key</span>))</span></div><div class="ins-node ins-diff-add"><span class="ins-nmark"> </span><span class="ins-nid">n4:</span><span class="ins-term">if truthy(<span class="ins-slot">%4</span>) → <span class="ins-slot">n0</span> else → <span class="ins-slot">n3</span></span><span class="ins-loc"><span class="ins-line">line 5</span> <code><span class="tk-t">Object</span>.hasOwn(map, key)</code></span></div><div class="ins-edge ins-diff-add"><span class="ins-k">edge</span> <span class="ins-cont">→ n0</span> <span>(+<span class="tk-n">1</span> <span class="tk-n">-1</span>)</span></div><div class="ins-fact add ins-diff-add"><span class="ins-fsign">+</span> <span>ownKey(<span class="ins-slot">%map</span>, <span class="ins-slot">%key</span>)</span></div><div class="ins-node ins-diff-add"><span class="ins-nmark"> </span><span class="ins-nid">n1:</span><span class="ins-term"><span class="ins-slot">%7</span> = <span class="ins-slot">%map</span>[<span class="ins-slot">%key</span>]; return <span class="ins-slot">%7</span>  [line <span class="tk-n">6</span>: map[key]]  (verified via ownIndexRead; pure ({}))</span></div></div></div></figure></div>
+<h4 class="change">Inspection <span class="target">math-min-array-length-bound.ts#dotPrefix -dcalculus -dfacts</span></h4><details class="ins-src"><summary>Source: <code>pipeline/examples/math-min-array-length-bound.ts</code></summary><pre class="code"><span class="tk-k">export</span> <span class="tk-k">function</span> dotPrefix(
+  a: <span class="tk-k">readonly</span> number[],
+  b: <span class="tk-k">readonly</span> number[],
+): number {
+  <span class="tk-k">const</span> limit: number = <span class="tk-t">Math</span>.min(a.length, b.length);
+  <span class="tk-k">let</span> total: number = <span class="tk-n">0</span>;
+  <span class="tk-k">for</span> (<span class="tk-k">let</span> i: number = <span class="tk-n">0</span>; i &lt; limit; i += <span class="tk-n">1</span>) {
+    <span class="tk-k">const</span> va: number = a[i];
+    <span class="tk-k">const</span> vb: number = b[i];
+    total += va * vb;
+  }
+  <span class="tk-k">return</span> total;
+}</pre></details><div class="versions stacked"><figure><figcaption>Before</figcaption><div class="inspection"><div class="ins-panel summary"><div class="ins-node stopped ins-diff-del"><span class="ins-nmark">✗</span><span class="ins-nid">n9:</span><span class="ins-term"><span class="ins-slot">%va</span> = <span class="ins-slot">%10</span>.call(<span class="tk-k">undefined</span>, <span class="ins-slot">%a.1</span>, <span class="ins-slot">%i</span>)  refused: <span class="ins-slot">%limit</span> not bounded by <span class="tk-k">len</span>(<span class="ins-slot">%a.1</span>) or <span class="tk-k">len</span>(<span class="ins-slot">%b.1</span>)</span></div></div></div></figure><figure><figcaption>After</figcaption><div class="inspection"><div class="ins-panel summary"><div class="ins-node ins-diff-add"><span class="ins-nmark"> </span><span class="ins-nid">n19:</span><span class="ins-term"><span class="ins-slot">%limit.1</span> = <span class="ins-slot">%20</span>.call(<span class="ins-slot">%Math</span>, <span class="ins-slot">%22</span>, <span class="ins-slot">%24</span>) : number → <span class="ins-slot">n18</span></span><span class="ins-loc"><span class="ins-line">line 5</span> <code><span class="tk-t">Math</span>.min(a.length, b.length)</code></span></div><div class="ins-facts-head ins-diff-add"><span class="ins-k">facts</span> <span>19 active</span> <span class="ins-fcount add">+5</span> <span class="ins-fcount drop">-0</span></div><div class="ins-fact add ins-diff-add"><span class="ins-fsign">+</span> <span><span class="ins-slot">%limit.1</span> + -<span class="ins-slot">%24</span> ≤ <span class="tk-n">0</span></span></div><div class="ins-fact add ins-diff-add"><span class="ins-fsign">+</span> <span>int(<span class="ins-slot">%limit.1</span>)</span></div><div class="ins-fact add ins-diff-add"><span class="ins-fsign">+</span> <span><span class="ins-slot">%limit.1</span> + -<span class="ins-slot">%22</span> ≤ <span class="tk-n">0</span></span></div><div class="ins-edge ins-diff-add"><span class="ins-k">edge</span> <span class="ins-cont">→ n18</span> <span>(+<span class="tk-n">3</span> <span class="tk-n">-14</span>)</span></div><div class="ins-fact add ins-diff-add"><span class="ins-fsign">+</span> <span><span class="ins-slot">%limit.1</span> ≤ <span class="tk-n">4294967295</span></span></div><div class="ins-fact add ins-diff-add"><span class="ins-fsign">+</span> <span>-<span class="tk-k">len</span>(<span class="ins-slot">%b</span>) + <span class="ins-slot">%limit.1</span> ≤ <span class="tk-n">0</span></span></div><div class="ins-fact add ins-diff-add"><span class="ins-fsign">+</span> <span>-<span class="tk-k">len</span>(<span class="ins-slot">%a</span>) + <span class="ins-slot">%limit.1</span> ≤ <span class="tk-n">0</span></span></div></div></div></figure></div>
+<h4 class="change">Gap</h4><div class="prose"><p>Three PR #511 gaps remain named: <code>binary-search-midpoint-refused</code> and <code>heap-sift-up-refused</code> need <code>UnpackedFloat.div</code> for integer division bounds; <code>descending-loop-2d-dp-refused</code> needs <code>Array.from</code> callback postcondition lifting.</p></div>
+<h4 class="change">Soundness</h4><div class="prose"><p><code>IndexWrites.ownIndexReadCheck</code> is proved sound in <code>Checker.sound</code> (<code>Verification.HeapExpressionRules.Checker.sound</code>) with zero new axioms and zero <code>sorry</code>; <code>IndexFact.ownKey</code> is heap-monotonic and preserved across non-deleting writes (<code>Survival.lean</code>, <code>SurvivalSeparation.lean</code>). All paired negative controls (<code>invalid-in-operator-dynamic-key-read</code>, <code>invalid-math-max-array-length-bound</code>, <code>invalid-for-of-entries-mutable-field</code>, <code>invalid-bfs-pop-loop-read</code>, <code>invalid-array-slice-offset-length</code>, <code>invalid-binary-search-inclusive-hi</code>, <code>invalid-heap-sift-up-swap-oob</code>, <code>invalid-descending-loop-2d-dp-underflow</code>, <code>invalid-call-array-length</code>, <code>invalid-readonly-set-iterator-native</code>, <code>invalid-array-from-non-native-iterator</code>) remain refused, with concrete runtime counterexamples checked under Node. <code>StoreMaps.skeleton</code> is in the untrusted proposal phase; acceptance still depends solely on the proved <code>StoreMaps.checkMap</code>.</p></div>
+<h4 class="change">Validation</h4><div class="prose"><p>Local <code>lake build --log-level=warning</code> (1294/1294 jobs, including <code>Verification.Tests.AxiomCheck</code> and <code>TolerantFrames.Tests.AxiomCheck</code>), <code>make rules-pdf</code> (264 KB PDF; <code>docs/RULES.md</code> 175 -&gt; 176 rules, <code>tests/rule-inventory.snap</code> 153 signatures), 29/29 iterator/collection and PR #511 pipeline cases, all 182/182 single-pass controls (including <code>ownKey</code> forged-fragment control), <code>tests/native-contracts.mts</code> (28/28 under Node, 0 exempted), <code>tests/node-runs.mts</code> (all positives and 9 negatives), <code>tests/tool-failures.mts</code>, <code>tests/compiler-api-guards.mts</code>, <code>tests/cli-inspection.mts</code> (<code>--rule ownIndexRead</code>), <code>tests/perf-work.mts</code> (0% variance, 5.01x scaling), <code>tests/json-field-names.mts</code> (19/19), <code>tests/docs.mts</code> (102 docs, 872 citations, 0 problems), <code>dev/generated-sections.mts --check</code>, strict <code>tsc</code> on <code>tools/</code> and <code>tools/contracts/</code>, <code>tools/unchecked.mts</code>, and targeted census on modified <code>tools/*.mts</code> functions (<code>array-prototype.mts</code> 32/32 units 100.0%, <code>declaration-graph.mts#graphCollectionIterator</code>, <code>fact-text.mts</code>, <code>type-graph.mts</code>, <code>declaration-globals.mts</code>, <code>diagnostic.mts</code>, <code>intrinsics.mts</code>).</p></div>
+<dl class="facts"><dt>Parts</dt><dd><span class="chip strong">lean-semantics</span> <span class="chip">lean-rules</span> <span class="chip">lean-proofs</span> <span class="chip">lean-lowering</span> <span class="chip strong">wire</span> <span class="chip strong">trust</span> <span class="chip">docs</span> <span class="chip">tests</span> <span class="chip">tools</span></dd><dt>Lean</dt><dd>Verification.Footprints.IndexFact.ownKey · Verification.HeapExpressionRules.StepEvidence.ownIndexRead · Verification.IndexWrites.ownIndexReadCheck · Verification.CallEffects.Effect.dropPre · Verification.CallEffects.Effect.requires_of_drop · Verification.SourceFlow.bodyGraph · Verification.StoreMaps.distinctCount · Verification.StoreMaps.skeleton</dd><dt>Wire</dt><dd><code>IndexFact.ownKey</code> (<code>{ k: &quot;ownKey&quot;, receiver, key }</code>) in <code>EffectCodec</code> / <code>type-graph.mts</code> / <code>bound-annotations.mts</code> / <code>fact-text.mts</code> / <code>diagnostic.mts</code></dd><dt>Trust</dt><dd><span class="trust">ECMA-262 `Number` constants, pure `Math` ops and constants, bounded `Math.min`/`Math.max` overloads (checked under Node), dictionary `Object.hasOwn` stating `result !== false → ownKey(o, k)`, pure-comparator `Array.prototype.sort` preserving length, `Array.prototype.{values,keys,entries}` returning `NativeIterator`, `%Iterate:Iterator%` `preservesPublic`/`preservesPublicHeap`, and `NativeCollectionIterator`/`ReadonlySet`/`ReadonlyMap` stating `TReturn = undefined` (`BuiltinIteratorReturn`)</span></dd><dt>Tests</dt><dd><span class="test pos">number-constants</span> <span class="test pos">math-pow-sqrt</span> <span class="test pos">hasown-dynamic-key-read</span> <span class="test pos">math-min-array-length-bound</span> <span class="test pos">for-of-entries-readonly-field</span> <span class="test pos">object-literal-union-field</span> <span class="test pos">map-keys-next-value</span> <span class="test pos">bfs-push-loop-read</span> <span class="test pos">array-slice-sort-length</span> <span class="test pos">closure-reassigned-array-spine</span> <span class="test neg">invalid-call-array-length</span> <span class="test neg">invalid-binary-search-inclusive-hi</span> <span class="test forged">ownKey-swapped-dropped-malformed</span></dd></dl>
+<details><summary>75 files changed, 1318 insertions(+), 253 deletions(-)</summary><pre class="code"> docs/ANNOTATIONS.md                                |   4 +-
+ docs/ARITHMETIC.md                                 |   2 +-
+ docs/EXPRESSION-TYPING.md                          |   2 +-
+ docs/REQUEST-PROTOCOL.md                           |   6 +-
+ docs/RULES.md                                      |  12 +-
+ docs/SOURCE-CONTRACTS.md                           |  15 +-
+ docs/SOURCE-ELABORATION.md                         |  10 +-
+ docs/SOURCE-FRAGMENT.md                            |   4 +-
+ docs/drafts/own-key-dynamic-reads.md               | 110 ++++++++++
+ lean/ProposalsExperiment.lean                      |   1 +
+ .../Verification/Programs/CertificateProducer.lean |  21 +-
+ lean/Verification/Programs/ControlFlow.lean        |   2 +-
+ lean/Verification/Programs/DebugText.lean          |   1 +
+ .../Programs/HeapExpressionRules/Defs.lean         |   6 +
+ .../Programs/HeapExpressionRules/StableLinks.lean  |   4 +-
+ .../Programs/HeapExpressionRules/WeakUpdate.lean   |   6 +-
+ lean/Verification/Programs/IndexWrites.lean        | 234 +++++++++++++++++++-
+ lean/Verification/Programs/Parametricity.lean      |  11 +-
+ lean/Verification/Programs/ProgramTyping.lean      |   5 +-
+ lean/Verification/Programs/ScopedCallbacks.lean    |  13 ++
+ lean/Verification/Programs/SinglePass.lean         |   4 +-
+ .../Programs/TolerantFramesMergeGuarded.lean       |   2 +-
+ lean/Verification/Programs/TolerantFramesSpec.lean |  25 +++
+ .../Programs/TolerantFramesWalkReassignSelect.lean |   2 +-
+ lean/Verification/Semantics/Exits/CallEffects.lean |   8 +-
+ .../Semantics/Exits/ContractExits.lean             |  52 ++++-
+ .../Semantics/Exits/EffectSignatures.lean          |  22 +-
+ .../Semantics/Facts/HeapKnowledge.lean             |  62 +++---
+ .../Semantics/Footprints/IndexFacts.lean           |  22 +-
+ .../Semantics/Footprints/StepRelations.lean        |   2 +-
+ lean/Verification/Semantics/Framing/Survival.lean  |   6 +-
+ .../Semantics/Framing/SurvivalSeparation.lean      |   6 +-
+ lean/Verification/Source/Claims/FragmentFront.lean |  26 ++-
+ lean/Verification/Source/Claims/HeadInference.lean |   8 +-
+ lean/Verification/Source/Claims/Json.lean          |  19 ++
+ lean/Verification/Source/EffectCodec.lean          |   4 +
+ lean/Verification/Source/FlowJson.lean             |   2 +-
+ lean/Verification/Source/Lowering/Atoms.lean       |  18 +-
+ lean/Verification/Source/Lowering/Types.lean       |  15 +-
+ lean/Verification/Source/RequestJson.lean          |   2 +-
+ lean/Verification/Source/Synthesis.lean            | 107 ++++++---
+ lean/Verification/Types/StoreMapsCheck.lean        |  17 +-
+ pipeline/cases.mts                                 |  23 +-
+ ...ength-refused.ts =&gt; array-slice-sort-length.ts} |   0
+ ...-loop-read-refused.ts =&gt; bfs-push-loop-read.ts} |   0
+ ...efused.ts =&gt; closure-reassigned-array-spine.ts} |   0
+ ...refused.ts =&gt; for-of-entries-readonly-field.ts} |   0
+ ...-read-refused.ts =&gt; hasown-dynamic-key-read.ts} |   0
+ .../examples/invalid-binary-search-inclusive-hi.ts |   4 +-
+ ...ext-value-refused.ts =&gt; map-keys-next-value.ts} |   0
+ ...d-refused.ts =&gt; math-min-array-length-bound.ts} |   0
+ .../{math-pow-sqrt-refused.ts =&gt; math-pow-sqrt.ts} |   0
+ ...er-constants-refused.ts =&gt; number-constants.ts} |   0
+ ...ld-refused.ts =&gt; object-literal-union-field.ts} |   0
+ tests/cli-inspection.mts                           |   4 +
+ tests/native-contracts.mts                         |  26 +++
+ tests/node-runs.mts                                |  56 +++++
+ tests/rule-inventory.snap                          |   1 +
+ tests/single-pass-controls.mts                     |  51 +++++
+ tests/tool-failures.mts                            |   2 +-
+ tools/array-prototype.mts                          |  19 +-
+ tools/bound-annotations.mts                        |  32 ++-
+ tools/contracts/arrays.d.ts                        |  24 +-
+ tools/contracts/collections.d.ts                   |  24 +-
+ tools/contracts/globals.d.ts                       | 241 ++++++++++++++++++++-
+ tools/contracts/helpers.d.ts                       |   2 +-
+ tools/declaration-elaborate.mts                    |   2 +-
+ tools/declaration-globals.mts                      |  52 ++++-
+ tools/declaration-graph.mts                        |   8 +-
+ tools/declaration-types.mts                        |  35 +--
+ tools/diagnostic.mts                               |  39 ++--
+ tools/fact-text.mts                                |   1 +
+ tools/foreign-contracts.mts                        |   8 +
+ tools/intrinsics.mts                               |  10 +-
+ tools/type-graph.mts                               |   7 +</pre></details>
 </article>
 </main></body></html>
