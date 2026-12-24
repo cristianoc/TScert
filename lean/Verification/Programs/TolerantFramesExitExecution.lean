@@ -74,7 +74,7 @@ theorem nodeExitsY_of_checks {G : NormalGraph ι} {images : InstanceImageCheck G
         have ⟨hpoly, hinv_node⟩ := hne.resolve_left (by simp [hfr_eff])
         simp only [SinglePass.stepDerivChecked, Bool.and_eq_true, beq_iff_eq, Bool.or_eq_true] at hsdc
         obtain ⟨h1, h2⟩ := selectedEffect_poly_not_tree (G := reassign G η) (images := images.reassign η)
-          (codes := codes) (sums := sums) (k := st.stepK) d hse hpoly (hsdc.1.1.symm ▸ hinv_node)
+          (codes := codes) (sums := sums) (k := st.stepK) (ownedArr := []) d hse hpoly (hsdc.1.1.symm ▸ hinv_node)
         rcases hsdc.2 with h | h <;> simp_all
 
 end Execution

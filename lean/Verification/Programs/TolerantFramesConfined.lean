@@ -539,7 +539,7 @@ private theorem nodesChecked_confined_core {k₀ : Nat} {G : NormalGraph ι} {im
     (hsums : SummariesSound G images_c sums)
     (htbP : ∀ node ∈ P, Confinement.TmRefsBelow ε.heap.length node.expression)
     (htb0 : requireNpl = true → ∀ node ∈ P, Confinement.TmRefsBelow 0 node.expression)
-    (nodeAt : ∀ l, w.visited l → NodeChecked G images codes pc P w startNames ctx l false)
+    (nodeAt : ∀ l, w.visited l → NodeChecked G images codes pc P w startNames ctx l false (conf.at l).ownedArr)
     (hacc : ∀ l (hl : w.visited l),
       ∃ ys,
         NodeYieldedR G w startNames ε ctx stated given edgesIn Tres m l (nodeAt l hl).node (nodeAt l hl).c
@@ -569,7 +569,9 @@ private theorem nodesChecked_confined_core {k₀ : Nat} {G : NormalGraph ι} {im
   have he : EnvOk G na.c.context ρ s.n s.W := na.hctx ▸ hp.1.2
   have hwl : widthFn l = na.c.context.length := by simp [widthFn, hcl, na]
   refine ⟨na.node, na.hP, fun hr hρ => ?_⟩
-  obtain ⟨-, hkS, -, cn, ce, hparts⟩ := stepChecked_parts na.hstep hS na.wf na.below na.width he hcodes na.sums
+  have hclean_l : ∀ x ∈ (conf.at l).ownedArr, Footprints.NoNonIndexOwnFields (ρ x) := by
+    obtain ⟨_, _, _, _, hoa, _, _, _⟩ := hcf; exact fun x hx => (hoa x hx).2.2
+  obtain ⟨-, hkS, -, cn, ce, hparts⟩ := stepChecked_parts_clean na.hstep hS na.wf na.below na.width he hcodes na.sums hclean_l
   have hjY := hY.judged ρ s _ _ hS he hkS (hparts.1 hr hρ)
   obtain ⟨Extra, hjEx, hExtra⟩ : ∃ Extra : Fam,
       SafePostExc (excOf G) (fun j U u => (meaning G na.c.type j U u ∧ PromiseCalls.YieldsOk G ys ρ j U u) ∧ Extra j U u)
@@ -1091,7 +1093,7 @@ theorem nodesChecked_confined {k₀ : Nat} {G : NormalGraph ι} {images images_c
     (hcodes : CodesSound G codes)
     (hsums : SummariesSound G images_c sums)
     (htbP : ∀ node ∈ P, Confinement.TmRefsBelow ε.heap.length node.expression)
-    (nodeAt : ∀ l, w.visited l → NodeChecked G images codes pc P w startNames ctx l false)
+    (nodeAt : ∀ l, w.visited l → NodeChecked G images codes pc P w startNames ctx l false (conf.at l).ownedArr)
     (hacc : ∀ l (hl : w.visited l),
       ∃ ys,
         NodeYieldedR G w startNames ε ctx stated given edgesIn Tres m l (nodeAt l hl).node (nodeAt l hl).c
@@ -1129,7 +1131,7 @@ private theorem returnsEnsured_confined [Instantiates ι] {k₀ : Nat} {G : Norm
     (hok₀ : HeapOk k₀ W₀ ε.heap)
     (hcodes : CodesSound G codes) (hsums : SummariesSound G images_c sums)
     (htbP : ∀ node ∈ P, Confinement.TmRefsBelow ε.heap.length node.expression)
-    (hacc : ∀ l, w.visited l → ∃ r : NodeChecked G images codes pc P w startNames ctx l,
+    (hacc : ∀ l, w.visited l → ∃ r : NodeChecked G images codes pc P w startNames ctx l false (conf.at l).ownedArr,
       claims[l]? = some r.c ∧
       LocalConfinement.checkNode G images_c codes sums claims conf l r.node r.c r.st.stepK r.st.stepDeriv none false r.st.stepEffect = true ∧
       ReturnChecked r goal ens (SinglePass.framedAt conf.framedFull l)) :
@@ -1143,8 +1145,10 @@ private theorem returnsEnsured_confined [Instantiates ι] {k₀ : Nat} {G : Norm
   have he : EnvOk G na.c.context ρ s.n s.W := na.hctx ▸ hp.1.2
   have hwl : widthFn l = na.c.context.length := by simp [widthFn, hcl]
   refine ⟨na.node, na.hP, fun hr hρ k h' t' hst hk => ?_⟩
+  have hclean_l : ∀ x ∈ (conf.at l).ownedArr, Footprints.NoNonIndexOwnFields (ρ x) := by
+    obtain ⟨_, _, _, _, hoa, _, _, _⟩ := hcf; exact fun x hx => (hoa x hx).2.2
   obtain ⟨-, hkS, -, cn, ce, hj, hn, hx⟩ :=
-    stepChecked_parts na.hstep hS na.wf na.below na.width he hcodes na.sums
+    stepChecked_parts_clean na.hstep hS na.wf na.below na.width he hcodes na.sums hclean_l
   have hex := (stepExits_of (hj hr hρ) hn hx).2
   refine ⟨fun hv => ?_, fun _ _ => by cases na.node.handler <;> trivial⟩
   obtain ⟨s', ha, hh, -, hT, -, hF⟩ := (hex k h' t' hst hk).1 hv
@@ -1283,7 +1287,7 @@ theorem run_sound_checked_confined (hrun : RunTraversedC ι) (hyield : NodesYiel
     obtain ⟨pc', hpc⟩ := scope_reassign hscope hη
     refine nodesChecked_confined (pc := pc') (W₀ := W₀) hok₀ (r.traversed.reassign η) (headsEntered_of_recorded r.heads) hnear
       (codesSound_reassign hcodes η) (Parametricity.summariesSound_reassign G η (after.images I) hsums_c) htbP
-      (fun l hl => (nodeChecked_reassign hpc (r.node l hl)).castAllowPoly hpf) fun l hl => ?_
+      (fun l hl => ((nodeChecked_reassign hpc (r.node l hl)).castAllowPoly hpf).castOwnedArr (by simp [hconf, Target.ownedArrAt])) fun l hl => ?_
     obtain ⟨ys, hY⟩ := hyield G I c after admits hp r
       ⟨dead, hd, hgiven, hmerging, σ, reach, hw, hweq, hst_eq⟩ η hη ε m l hl
     obtain ⟨hcl, hchk_l⟩ := hnode_conf l hl
@@ -1314,7 +1318,7 @@ theorem run_sound_checked_confined (hrun : RunTraversedC ι) (hyield : NodesYiel
       (pc := pc') (W₀ := W₀) hok₀ (r.traversed.reassign η) (headsEntered_of_recorded r.heads) hnear
       (codesSound_reassign hcodes η) (Parametricity.summariesSound_reassign G η (after.images I) hsums_c) htbP
       (fun h => by cases h)
-      (fun l hl => (nodeChecked_reassign hpc (r.node l hl)).castAllowPoly hpf) fun l hl => by
+      (fun l hl => ((nodeChecked_reassign hpc (r.node l hl)).castAllowPoly hpf).castOwnedArr (by simp [hconf, Target.ownedArrAt])) fun l hl => by
         obtain ⟨ys, hY⟩ := hyield G I c after admits hp r
           ⟨dead, hd, hgiven, hmerging, σ, reach, hw, hweq, hst_eq⟩ η hη ε m l hl
         obtain ⟨hcl, hchk_l⟩ := hnode_conf l hl
@@ -1350,7 +1354,7 @@ theorem run_sound_checked_confined (hrun : RunTraversedC ι) (hyield : NodesYiel
       (pc := pc') (W₀ := W₀) hok₀ (r.traversed.reassign η) (headsEntered_of_recorded r.heads) hnear
       (codesSound_reassign hcodes η) (Parametricity.summariesSound_reassign G η (after.images I) hsums_c) htbP
       (fun _ => htb0)
-      (fun l hl => (nodeChecked_reassign hpc (r.node l hl)).castAllowPoly hpf) fun l hl => by
+      (fun l hl => ((nodeChecked_reassign hpc (r.node l hl)).castAllowPoly hpf).castOwnedArr (by simp [hconf, Target.ownedArrAt])) fun l hl => by
         obtain ⟨ys, hY⟩ := hyield G I c after admits hp r
           ⟨dead, hd, hgiven, hmerging, σ, reach, hw, hweq, hst_eq⟩ η hη ε m l hl
         obtain ⟨hcl, hchk_l⟩ := hnode_conf l hl
@@ -1385,14 +1389,18 @@ theorem run_sound_checked_confined (hrun : RunTraversedC ι) (hyield : NodesYiel
     · simp only [hfr_l, ↓reduceIte] at hx
       obtain ⟨pc', hpc⟩ := scope_reassign hscope hη
       obtain ⟨hcl, hchk_l⟩ := hnode_conf l hl
-      let na := (nodeChecked_reassign hpc (r.node l hl)).castAllowPoly hpf
+      let na := ((nodeChecked_reassign hpc (r.node l hl)).castAllowPoly hpf).castOwnedArr
+        (oa₂ := (conf.at l).ownedArr) (by simp [hconf, Target.ownedArrAt])
       have hchk' := (LocalConfinement.checkNode_reassign G η (after.images I) c.codes after.summaries.toList c.claims conf l
         (r.node l hl).node (r.node l hl).c (r.node l hl).st.stepK (r.node l hl).st.stepDeriv none false (r.node l hl).st.stepEffect).trans hchk_l
       have hpass := hu.1.1.1
       have hS : StateHolds (reassign G η) na.entry (r.w.implies l) (List.range c.inputs.length) ε ρ ε.heap.length s :=
         na.hentry ▸ hpass.1.2
       have he : EnvOk (reassign G η) na.c.context ρ s.n s.W := na.hctx ▸ hpass.2
-      obtain ⟨-, hkS, -, _, _, hparts⟩ := stepChecked_parts na.hstep hS na.wf na.below na.width he (codesSound_reassign hcodes η) na.sums
+      have hcf : LocalConfinement.ConfinedAt conf widthFn l ρ ε.heap.length s.h := hu.2.2.2.2.1
+      have hclean_l : ∀ y ∈ (conf.at l).ownedArr, Footprints.NoNonIndexOwnFields (ρ y) := by
+        obtain ⟨_, _, _, _, hoa, _, _, _⟩ := hcf; exact fun y hy => (hoa y hy).2.2
+      obtain ⟨-, hkS, -, _, _, hparts⟩ := stepChecked_parts_clean na.hstep hS na.wf na.below na.width he (codesSound_reassign hcodes η) na.sums hclean_l
       have hsafe := SafePostW.erase (SafePostExc.post (hparts.1 href hρ))
       obtain ⟨m', hpos', hm', W', hW', hadm', hok', hvref, hT⟩ := safe_steps_val_pos hkn s.adm s.ok hsteps hsafe hv
       let s' : IndexedHeap := ⟨m', W', h', hpos', hadm', hok'⟩
@@ -1404,7 +1412,6 @@ theorem run_sound_checked_confined (hrun : RunTraversedC ι) (hyield : NodesYiel
         simp [widthFn, hcl]
       have htb_l : Confinement.TmRefsBelow ε.heap.length na.node.expression :=
         htb na.node (List.mem_of_getElem? na.hP)
-      have hcf : LocalConfinement.ConfinedAt conf widthFn l ρ ε.heap.length s.h := hu.2.2.2.2.1
       have hm₀ : ε.heap.length ≤ s.h.length := hu.2.1
       obtain ⟨hfr, -, -⟩ := LocalConfinement.checkNode_sound_normal (s' := s') hchk' (codesSound_reassign hcodes η)
         (Parametricity.summariesSound_reassign G η (after.images I) hsums_c) hwl he he' hρ hρ' hkS hm₀ htb_l hcf hv href hsteps hkn
@@ -1485,10 +1492,21 @@ theorem run_sound_checked_confined (hrun : RunTraversedC ι) (hyield : NodesYiel
         obtain ⟨hv, hs, hi, ha, ho⟩ := he
         have htbP : ∀ node ∈ c.P, Confinement.TmRefsBelow h.length node.expression :=
           fun node hm => Confinement.refsOk_tmRefsBelow ho ((GraphCode.goto_refs hgo).1 node.expression (mem_program_expr (hP.symm ▸ hm)))
-        have hkeep := footprintKept_of_walk hp (fun l hl => (hd l hl).1) hpoly hη hb ⟨envOf L d, h⟩ h
+        obtain ⟨pc', hpc⟩ := scope_reassign hscope hη
+        have hkeep := footprintKept_of_at (ε := ⟨envOf L d, h⟩) (h₀ := h) (dead := dead) (ret := fr)
+          (pre := confinedPreU (reassign G η) r.w (List.range c.inputs.length) W ⟨envOf L d, h⟩ r.ctx r.stated conf widthFn
+            (regionFields (Target.regionOf c.regional)) h (fun _ => False) false)
+          (ownedArr := fun l => (conf.at l).ownedArr)
+          (fun _ _ _ hu => hu.1.1.1.1)
+          (fun l ρ s hu x hx => by obtain ⟨_, _, _, _, hoa, _, _, _⟩ := hu.1.2.2.2.2.1; exact (hoa x hx).2.2)
+          (fun l hl =>
+            let hnc : NodeChecked (reassign G η) (I.reassign η) c.codes pc' c.P r.w (List.range c.inputs.length) r.ctx l false (conf.at l).ownedArr :=
+              ((nodeChecked_reassign hpc (r.node l hl)).castAllowPoly hpf).castOwnedArr (by simp [hconf, Target.ownedArrAt])
+            ⟨hnc, fun _ _ hq => hnc.hentry ▸ hq.1.2, ((hd l hl).1.bound Φ Ψ fr hb).reassign hpc⟩)
+          (codesSound_reassign hcodes η)
         exact keeps_postExc (hP ▸ nodesChecked_confined_U (hwalk_of η hη W ⟨envOf L d, h⟩ h.length ho htbP)
             (regionFields (Target.regionOf c.regional)) h)
-          confinedPreU_adminClosed (nodesKeep_anti (fun _ _ _ hu => hu.1.1.1.1) (hP ▸ hkeep)) (fun _ _ _ h => h)
+          confinedPreU_adminClosed (hP ▸ hkeep) (fun _ _ _ h => h)
           n W h _ _ .goto ha ho (GraphCode.goto_refs hgo).1 (GraphCode.goto_refs hgo).2
           (fun hq ha' ho' => hstartU η hη (s := ⟨n, W, h, hq, ha', ho'⟩) hv hs hi hpub hmcl (by simp))
           (.inr (Footprints.Closed.Holds.refl Φ h))
@@ -1503,7 +1521,7 @@ theorem run_sound_checked_confined (hrun : RunTraversedC ι) (hyield : NodesYiel
             obtain ⟨hcl, hchk_l⟩ := hnode_conf l hl
             have hrc_k := ((hd l hl).1.ret hne).reassign hpc
             rw [hfr_eq] at hrc_k
-            refine ⟨(nodeChecked_reassign hpc (r.node l hl)).castAllowPoly hpf, hcl, ?_, fun hret => hrc_k hret⟩
+            refine ⟨((nodeChecked_reassign hpc (r.node l hl)).castAllowPoly hpf).castOwnedArr (by simp [hconf, Target.ownedArrAt]), hcl, ?_, fun hret => hrc_k hret⟩
             exact (LocalConfinement.checkNode_reassign G η (after.images I) c.codes after.summaries.toList c.claims conf l
               (r.node l hl).node (r.node l hl).c (r.node l hl).st.stepK (r.node l hl).st.stepDeriv none false (r.node l hl).st.stepEffect).trans hchk_l)
         exact (keeps_postExc (hP ▸ nodesChecked_confined_U (hwalk_of η hη W ⟨envOf L d, h⟩ 0 ho htbP)
@@ -1543,6 +1561,9 @@ theorem run_sound_checked_confined (hrun : RunTraversedC ι) (hyield : NodesYiel
         (fun _ _ _ _ => confinedPreA_adminClosed)
         (fun _ _ _ _ _ _ _ hu => hu.1.1.1)
         (howned_confined (fun _ _ _ _ => False) false)
+        (fun _ _ _ _ _ _ _ _ _ hu x hx => by
+          simp only [Target.ownedArrAt, hconf] at hx
+          obtain ⟨_, _, _, _, hoa, _, _, _⟩ := hu.2.2.2.2.1; exact (hoa x hx).2.2)
         (fun η hη ρ s hv hs hi hpub hmcl => (hstartU η hη hv hs hi hpub hmcl (Nat.le_refl _)).1)
       asserted := fun η hη n W h ρ he hpub hmcl hPn hρ l k hl j h' ρ' hj hrun => by
         obtain ⟨hv, hs, hi, ha, ho⟩ := he
@@ -1642,6 +1663,9 @@ theorem run_sound_checked_confined (hrun : RunTraversedC ι) (hyield : NodesYiel
               (fun _ _ _ _ => confinedPreA_adminClosed)
               (fun _ _ _ _ _ _ _ hu => hu.1.1.1)
               (howned_confined Cl₀_pred true)
+              (fun _ _ _ _ _ _ _ _ _ hu x hx => by
+                simp only [Target.ownedArrAt, hconf] at hx
+                obtain ⟨_, _, _, _, hoa, _, _, _⟩ := hu.2.2.2.2.1; exact (hoa x hx).2.2)
               (fun η' hη' ρ s hv' hs' hi' hpub' hmcl' ⟨hmc', hmcCells'⟩ =>
                 hstartPub η' hη' ρ s hv' hs' hi' hpub' hmc' hmcCells' hmcl' s.h.length (Nat.le_refl _))
               g.spec g.onThrow g.freshRegion g.freshObj g.freshArrFields g.confined hspec_eq

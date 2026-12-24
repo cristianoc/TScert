@@ -73,10 +73,11 @@ theorem run_sound_framed : RunSoundFramed ι :=
 framed nodes** (`acceptsFramed_of_walk` with the nodes' kept yields
 `run_sound_single_pass` reads). -/
 theorem acceptsFramed_of_acceptedWalk {G : NormalGraph ι} {I : InstanceImageCheck G} {c : Target.RunCall G I}
-    {after : CertificateProducer.Answered G} {admits} (hacc : c.AcceptsWalk after) (hpoly : c.poly = none) :
+    {after : CertificateProducer.Answered G} {admits} (hacc : c.AcceptsWalk after)
+    (hconf : c.confinement = none) (hpoly : c.poly = none) :
     c.AcceptsFramed after admits (framedFOf c.framed) (framedSOf c.framed) :=
   acceptsFramed_of_walk (nodesYield_of subtypeAnswersAll (exitsYield_of_kept
-    (fun _ _ _ _ _ _ _ hc => hc.startWrittenImpliesStated))) hacc hpoly
+    (fun _ _ _ _ _ _ _ hc => hc.startWrittenImpliesStated))) hacc hconf hpoly
 
 end Run
 

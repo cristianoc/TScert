@@ -1790,7 +1790,7 @@ theorem PlainFreshRegionAt.of_fresh_plain {k : Nat} {W : WorldT k} {b : Nat} {h 
     (hplain : ∀ l, b ≤ l → ∀ r, roleAt W l = some r → r.owner = none) :
     PlainFreshRegionAt W b h v := by
   refine ⟨hf, fun sp hsp => ?_⟩
-  obtain ⟨sp', _, hsp', hge, _, _⟩ := hf
+  obtain ⟨⟨sp', _, hsp', hge, _, _⟩, _⟩ := hf
   rw [hsp'] at hsp; cases hsp
   exact isConfined_false_of_plain_role (hplain sp hge)
 

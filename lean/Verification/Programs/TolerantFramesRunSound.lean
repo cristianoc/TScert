@@ -141,7 +141,7 @@ structure RunWalkA (G : NormalGraph ι) (I : InstanceImageCheck G) (c : Target.R
   edgesIn : Nat → List (List (Ty ι) × List (PromiseCalls.Implication ι) × PointClaims.Mapping)
   fresh : Nat → Nat
   stated : Nat → Option HeapKnowledge.Knowledge
-  node : ∀ l, w.visited l → NodeChecked G I c.codes c.passChecker c.P w (List.range c.inputs.length) ctx l c.poly.isSome
+  node : ∀ l, w.visited l → NodeChecked G I c.codes c.passChecker c.P w (List.range c.inputs.length) ctx l c.poly.isSome (Target.ownedArrAt c.confinement l)
   traversed : TraversedA G w (List.range c.inputs.length) «given» ctx edgesIn fresh stated
   heads : ∀ t, «given» t = true → ∀ e ∈ w.incoming t, e = (w.entry t, w.implies t)
   start : StartEntered c w ctx stated

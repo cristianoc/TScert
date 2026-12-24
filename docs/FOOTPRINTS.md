@@ -258,7 +258,13 @@ Its support is $`x`$'s spine and element cells at `keep` (`elems_support`, `elem
 
 ## Index facts
 
-Closed footprints frame index facts via `HeapKnowledge.Changes.ofClosed` (`ofClosed_holds`), and general call frames frame them via `IndexFact.keeps` ([Supports of index facts](#supports-of-index-facts)). See [Frame conditions](#frame-conditions) for local writes and [ARITHMETIC.md](ARITHMETIC.md) for the index-fact language.
+Closed footprints frame index facts via `HeapKnowledge.Changes.ofClosed` (`ofClosed_holds`), and general call frames frame them via `IndexFact.keeps` ([Supports of index facts](#supports-of-index-facts)). When dead temporary slots are projected out across control-flow edges, `HeapKnowledge.eliminateEithers` (`eliminateEithers_holds`) eliminates dropped variables from both `.either` disjunctions and nested `.guarded` linear disjunctions against the active unconditional linear facts. See [Frame conditions](#frame-conditions) for local writes and [ARITHMETIC.md](ARITHMETIC.md) for the index-fact language.
+
+## Clean-array preconditions
+
+The predicate `Footprints.NoNonIndexOwnFields v` states that an array value carries no own properties other than its spine and prototype (no expando or negative/non-index numeric own keys). Local confinement (`Confinement.OwnedArrays`, `LocalConfinement.ownedArr`) tracks fresh unescaped arrays whose own fields are never mutated outside array indices (`[]`, `slice`, `map`, `%ArrayFilled%`, typed-array constructors, and `FreshRegion`-annotated calls) and preserves cleanliness through ordinary array operations (`push`, `pop`, element writes, etc.) while revoking it on escape.
+
+A call signature may state `preClean` entry positions (`CallEffects.Effect.preClean`) requiring clean arrays at those positions (`CallEffects.Effect.Requires`, checked by `PromiseCalls.preconditionHolds` / `requiresTree_sound_clean` against the node's confined `ownedArr` slots, and checked contravariantly by `CallEffects.Effect.covers`). `%ElementAt%` uses `preClean: [1]` to state that a non-`undefined` read `xs[i]` on a clean array implies `safeInteger(i) && 0 <= i && i < xs.length` (sound under JS's `-0 === 0` property-key conversion), while leaving arbitrary potentially-polluted array parameters at the general fallback overload.
 
 ## Argument-path spine regions
 

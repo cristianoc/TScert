@@ -464,6 +464,27 @@ theorem eliminateEithers_named {D : List Nat} {as : List IndexAtom} {b : IndexAt
                     · exact termDefined_named htd x hxt
               · cases hm
             | _ => cases hm
+        | guarded s p tg body =>
+          simp only at hm
+          cases hgl : guardedLinear (.guarded s p tg body) with
+          | none => rw [hgl] at hm; cases hm
+          | some pair =>
+            obtain ⟨gs, F⟩ := pair
+            rw [hgl] at hm
+            dsimp only at hm
+            split at hm
+            · obtain ⟨G, hG, rfl⟩ := List.mem_map.mp hm
+              split at hG
+              · cases hG
+              · obtain ⟨-, hGk⟩ := List.mem_filter.mp hG
+                simp only [Bool.and_eq_true, Bool.not_eq_true', List.all_eq_true] at hGk
+                simp only [Atom.names, Option.toList_none, List.append_nil] at hx
+                rcases guardedLinear_slots hgl hx with hbody | ⟨t, ht, hxt⟩
+                · exact namedIn_of_slots ha hbody
+                · rcases (Bool.or_eq_true _ _).mp (hGk.2 t ht).2 with hFt | htd
+                  · exact namedIn_of_slots ha (guardedLinear_var_slot hgl (by simpa using hFt) hxt)
+                  · exact termDefined_named htd x hxt
+            · cases hm
         | _ => simp at hm
 
 private theorem dropLinearEq_named {D : List Nat} {as : List IndexAtom} {d : Nat}

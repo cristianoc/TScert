@@ -28,7 +28,7 @@ def moduleValueType (value : ModuleValue Tree) : Compiler (Ty Tree) := do
       let retain (a : CallEffects.Arrow (Ty Tree)) :=
         match actual.find? fun b =>
           b.effect.schema.normal == (CallEffects.Effect.ofFootprint ⟨.keep, .keep, .keep⟩).schema.normal &&
-          b.effect.promise.isNone && b.effect.requires.isNone && b.effect.pre.isEmpty &&
+          b.effect.promise.isNone && b.effect.requires.isNone && b.effect.pre.isEmpty && b.effect.preClean.isEmpty &&
           (sameMeaning T a.receiver b.receiver ||
             (PositiveRules.expand G a.receiver == [.source] && PositiveRules.expand G b.receiver == [.top])) &&
           sameMeaning T a.result b.result &&

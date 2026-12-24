@@ -7155,9 +7155,72 @@ theorem eliminateLinear_holds {drop : List Nat} {as : List IndexAtom} {ρ h} (he
       · exact linearFacts_holds he G hG
       · exact condFacts_holds he hcv G hG
 
-/-- Eliminate dropped slots from linear arms of unconditional `.either` facts
-whose opposite arm names no dropped slot, using the unconditional linear facts
-of `as` connected to the dropped terms. -/
+/-- Unwrap nested `.guarded` wrappers around a `.linear` fact. -/
+def guardedLinear : IndexFact → Option (List (Nat × List String × GuardTag) × Linear.Fact Term)
+  | .linear F => some ([], F)
+  | .guarded s p t body => (guardedLinear body).map fun (gs, F) => ((s, p, t) :: gs, F)
+  | _ => none
+
+/-- Re-wrap a fact with `.guarded` wrappers. -/
+def wrapGuards (gs : List (Nat × List String × GuardTag)) (body : IndexFact) : IndexFact :=
+  gs.foldr (fun (s, p, t) acc => .guarded s p t acc) body
+
+theorem guardedLinear_holds {ε ρ h} {body : IndexFact} {gs : List (Nat × List String × GuardTag)}
+    {F G : Linear.Fact Term} (hgl : guardedLinear body = some (gs, F))
+    (hb : body.HoldsAt ε ρ h)
+    (himp : IndexFact.HoldsAt ε (.linear F) ρ h → IndexFact.HoldsAt ε (.linear G) ρ h) :
+    (wrapGuards gs (.linear G)).HoldsAt ε ρ h := by
+  induction body generalizing gs with
+  | linear F' =>
+    simp only [guardedLinear, Option.some.injEq, Prod.mk.injEq] at hgl
+    obtain ⟨rfl, rfl⟩ := hgl
+    exact himp hb
+  | guarded s p t inner ih =>
+    simp only [guardedLinear, Option.map_eq_some_iff, Prod.mk.injEq] at hgl
+    obtain ⟨⟨gs', F'⟩, hinner, rfl, rfl⟩ := hgl
+    obtain ⟨v, hv, hdisj⟩ := hb
+    exact ⟨v, hv, hdisj.imp id (fun hi => ih hinner hi)⟩
+  | _ => simp [guardedLinear] at hgl
+
+theorem guardedLinear_slots {body : IndexFact} {gs : List (Nat × List String × GuardTag)}
+    {F G : Linear.Fact Term} (hgl : guardedLinear body = some (gs, F))
+    {x : Nat} (hx : x ∈ (wrapGuards gs (.linear G)).slots) :
+    x ∈ body.slots ∨ ∃ t ∈ G.vars, x ∈ t.slots := by
+  induction body generalizing gs with
+  | linear F' =>
+    simp only [guardedLinear, Option.some.injEq, Prod.mk.injEq] at hgl
+    obtain ⟨rfl, rfl⟩ := hgl
+    simp only [wrapGuards, List.foldr_nil, IndexFact.slots, List.mem_flatMap] at hx
+    exact .inr hx
+  | guarded s p t inner ih =>
+    simp only [guardedLinear, Option.map_eq_some_iff, Prod.mk.injEq] at hgl
+    obtain ⟨⟨gs', F'⟩, hinner, rfl, rfl⟩ := hgl
+    simp only [wrapGuards, List.foldr_cons, IndexFact.slots, List.mem_cons] at hx ⊢
+    rcases hx with rfl | hx'
+    · exact .inl (.inl rfl)
+    · rcases ih hinner hx' with hin | hG
+      · exact .inl (.inr hin)
+      · exact .inr hG
+  | _ => simp [guardedLinear] at hgl
+
+theorem guardedLinear_var_slot {body : IndexFact} {gs : List (Nat × List String × GuardTag)}
+    {F : Linear.Fact Term} (hgl : guardedLinear body = some (gs, F))
+    {t : Term} (ht : t ∈ F.vars) {x : Nat} (hx : x ∈ t.slots) :
+    x ∈ body.slots := by
+  induction body generalizing gs with
+  | linear F' =>
+    simp only [guardedLinear, Option.some.injEq, Prod.mk.injEq] at hgl
+    obtain ⟨rfl, rfl⟩ := hgl
+    exact List.mem_flatMap.mpr ⟨t, ht, hx⟩
+  | guarded s p tg inner ih =>
+    simp only [guardedLinear, Option.map_eq_some_iff, Prod.mk.injEq] at hgl
+    obtain ⟨⟨gs', F'⟩, hinner, rfl, rfl⟩ := hgl
+    exact List.mem_cons_of_mem _ (ih hinner)
+  | _ => simp [guardedLinear] at hgl
+
+/-- Eliminate dropped slots from linear arms of unconditional `.either` and
+`.guarded` facts whose opposite arm / guard slots name no dropped slot, using
+the unconditional linear facts of `as` connected to the dropped terms. -/
 def eliminateEithers (drop : List Nat) (as : List IndexAtom) : List IndexAtom :=
   let hasDrop (t : Term) : Bool := t.slots.any drop.contains
   let armDropped (X other : IndexFact) : Bool := match X with
@@ -7165,6 +7228,9 @@ def eliminateEithers (drop : List Nat) (as : List IndexAtom) : List IndexAtom :=
     | _ => false
   let hasDroppedEither := as.any fun a => a.cond.isNone && match a.fact with
     | .either A B => armDropped A B || armDropped B A
+    | .guarded s p t body => match guardedLinear (.guarded s p t body) with
+      | some (gs, F) => gs.all (fun g => !drop.contains g.1) && F.vars.any hasDrop
+      | none => false
     | _ => false
   if !hasDroppedEither then [] else
   let lin := linearFacts as
@@ -7189,6 +7255,13 @@ def eliminateEithers (drop : List Nat) (as : List IndexAtom) : List IndexAtom :=
             (elimArm F).map fun G => { fact := .either A (.linear G) }
           else []
         | _ => [])
+    | ⟨.guarded s p t body, none, _⟩ =>
+      match guardedLinear (.guarded s p t body) with
+      | some (gs, F) =>
+        if gs.all (fun g => !drop.contains g.1) && F.vars.any hasDrop then
+          (elimArm F).map fun G => { fact := wrapGuards gs (.linear G) }
+        else []
+      | none => []
     | _ => []
 
 theorem eliminateEithers_holds {drop : List Nat} {as : List IndexAtom} {ρ h} (he : IndexHolds ε as ρ h) :
@@ -7250,6 +7323,29 @@ theorem eliminateEithers_holds {drop : List Nat} {as : List IndexAtom} {ρ h} (h
                     · exact linearFacts_holds he M (Linear.relevantTo_mem hM)
               · cases hm
             | _ => cases hm
+        | guarded s p tg body =>
+          simp only at hm
+          cases hgl : guardedLinear (.guarded s p tg body) with
+          | none => rw [hgl] at hm; cases hm
+          | some pair =>
+            obtain ⟨gs, F⟩ := pair
+            rw [hgl] at hm
+            dsimp only at hm
+            split at hm
+            · obtain ⟨G, hG, rfl⟩ := List.mem_map.mp hm
+              split at hG
+              · cases hG
+              · obtain ⟨hGe, hGk⟩ := List.mem_filter.mp hG
+                simp only [Bool.and_eq_true, Bool.not_eq_true', List.all_eq_true] at hGk
+                exact guardedLinear_holds hgl hbf fun hF =>
+                  ⟨fun t ht => match Bool.or_eq_true _ _ |>.mp (hGk.2 t ht).2 with
+                    | .inl hFt => hF.1 t (by simpa using hFt)
+                    | .inr htd => termDefined_sound he htd,
+                   Linear.eliminateAll_sound (fun M hM => by
+                    rcases List.mem_cons.mp hM with rfl | hM
+                    · exact hF.2
+                    · exact linearFacts_holds he M (Linear.relevantTo_mem hM)) G hGe⟩
+            · cases hm
         | _ => simp at hm
 
 def formCoeffSum [DecidableEq V] (x : V) : Linear.Form V → Int

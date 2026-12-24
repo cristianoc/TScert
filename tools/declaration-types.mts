@@ -185,6 +185,7 @@ export type CallEffect = {
   readonly promise: CallPromise | null;
   readonly requires: ElementKinds | null;
   readonly pre: readonly IndexFact[];
+  readonly preClean?: readonly number[];
   readonly spec?: EffectSpec;
   readonly poly?: PolyEffect;
   readonly preservesPublic?: true;

@@ -72,7 +72,7 @@ theorem promiseCall_yields_local {G : NormalGraph ι} {images : InstanceImageChe
   split at hsome
   case isFalse => contradiction
   rename_i hsig
-  obtain ⟨hrecv, hargsig, hreq, hpre, hpoly⟩ := hsig
+  obtain ⟨hrecv, hargsig, hreq, hpre, hpreClean, hpoly⟩ := hsig
   have context : ∀ p ∈ jf::jr::jas, p.context = Γ := by
     intro p hp
     simp only [List.mem_cons] at hp
@@ -124,7 +124,7 @@ theorem promiseCall_yields_local {G : NormalGraph ι} {images : InstanceImageChe
       (Adm.of_transfer (fun ha j hj U hx => ArgsShort_transfer (fun T hm => by
         obtain ⟨p,hp,rfl⟩ := List.mem_map.mp hm; exact meaning_adm G p.type) ha j hj U hx))
       (meaning_adm G jr.type) (by simpa [List.map_map, Function.comp_def, CallEffects.PolyArgsShort.eq_none hpoly] using hpw) hr hrval hvs ha hw hh
-      (CallEffects.Effect.requires_none hreq hpre _ _ _)
+      (CallEffects.Effect.requires_none hreq hpre hpreClean _ _ _)
       (by simpa [htf, htr, instantiate, instantiateArgs_eq_map] using href)
     have hterm : instantiate 0 ρ (.invoke f rv args) = .invoke (instantiate 0 ρ jf.term)
         (instantiate 0 ρ jr.term) (args.map (instantiate 0 ρ)) := by

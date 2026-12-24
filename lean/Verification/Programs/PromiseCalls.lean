@@ -2054,7 +2054,7 @@ effect, the slot and the promise's type. -/
         match expand G jf.type with
         | [.arrs L _] => L.findSome? fun s =>
           if s.receiver = jr.type ∧ s.arguments = jas.map Sequent.type ∧ s.effect.requires = none ∧
-              s.effect.pre = [] ∧ s.effect.poly = none then
+              s.effect.pre = [] ∧ s.effect.preClean = [] ∧ s.effect.poly = none then
             match s.effect.promise with
             | some (.guards p) | some (.asserts p) => match args[p]? with
               | some (.var a) => some (s.effect, a, s.result)
@@ -2167,7 +2167,7 @@ theorem promiseCall_sound {G : NormalGraph ι} {images : InstanceImageCheck G} {
   split at hsome
   case isFalse => contradiction
   rename_i hsig
-  obtain ⟨hrecv, hargsig, hreq, hpre, hpoly⟩ := hsig
+  obtain ⟨hrecv, hargsig, hreq, hpre, hpc, hpoly⟩ := hsig
   have context : ∀ p ∈ jf::jr::jas, p.context = Γ := by
     intro p hp
     simp only [List.mem_cons] at hp
@@ -2219,7 +2219,7 @@ theorem promiseCall_sound {G : NormalGraph ι} {images : InstanceImageCheck G} {
       (Adm.of_transfer (fun ha j hj U hx => ArgsShort_transfer (fun T hm => by
         obtain ⟨p,hp,rfl⟩ := List.mem_map.mp hm; exact meaning_adm G p.type) ha j hj U hx))
       (meaning_adm G jr.type) (by simpa [List.map_map, Function.comp_def, CallEffects.PolyArgsShort.eq_none hpoly] using hpw) hr hrval hvs ha hw hh
-      (CallEffects.Effect.requires_none hreq hpre _ _ _)
+      (CallEffects.Effect.requires_none hreq hpre hpc _ _ _)
       (by simpa [htf, htr, instantiate, instantiateArgs_eq_map] using href)
     have hterm : instantiate 0 ρ (.invoke f rv args) = .invoke (instantiate 0 ρ jf.term)
         (instantiate 0 ρ jr.term) (args.map (instantiate 0 ρ)) := by
@@ -2813,8 +2813,9 @@ rule at a selected signature stating a precondition, its operands values, its
 premises' derivations checked; the elements precondition's atom on its
 receiver slot, and each fact of the precondition on the call's values
 following from the knowledge at the slots its positions hold. -/
-def preconditionHolds (k : HeapKnowledge.Knowledge) (eff : Effect) (t : Tm) : Bool :=
-  (eff.requires.isSome || !eff.pre.isEmpty) &&
+def preconditionHolds (k : HeapKnowledge.Knowledge) (eff : Effect) (t : Tm)
+    (ownedArr : List Nat := []) : Bool :=
+  (eff.requires.isSome || !eff.pre.isEmpty || !eff.preClean.isEmpty) &&
   (match eff.requires with
     | none => true
     | some R => match receiverSlot t with
@@ -2826,14 +2827,24 @@ def preconditionHolds (k : HeapKnowledge.Knowledge) (eff : Effect) (t : Tm) : Bo
         HeapKnowledge.indicesCheckWith (HeapKnowledge.GuardTagTable.ofKnowledge k).check
           (HeapLinks.aliasesOf (HeapLinks.aliasesMap k.links)) k.links k.indices
           (eff.pre.map fun F => ⟨F.toNow, none, false⟩) (some slots)
+    | none => false) &&
+  (eff.preClean.isEmpty || match callSlots t with
+    | some (recv, slots) =>
+        eff.preClean.all fun p =>
+          p < slots.length && (p != 0 || recv) &&
+          match slots[p]? with
+          | some x => ownedArr.contains x
+          | none => false
     | none => false)
 
-theorem preconditionHolds_sound {k : HeapKnowledge.Knowledge} {eff : Effect} {t : Tm} {ρ h}
-    (hc : preconditionHolds k eff t = true) (hk : HeapKnowledge.Holds k ε ρ h) :
+theorem preconditionHolds_sound_clean {k : HeapKnowledge.Knowledge} {eff : Effect} {t : Tm}
+    {ownedArr : List Nat} {ρ h}
+    (hc : preconditionHolds k eff t ownedArr = true) (hk : HeapKnowledge.Holds k ε ρ h)
+    (hclean : ∀ j ∈ ownedArr, Footprints.NoNonIndexOwnFields (ρ j)) :
     eff.Requires (ExpressionEffects.receiverOf (instantiate 0 ρ t)) (ExpressionEffects.actualsOf (instantiate 0 ρ t)) h := by
   simp only [preconditionHolds, Bool.and_eq_true, Bool.or_eq_true] at hc
-  obtain ⟨⟨-, hreq⟩, hpre⟩ := hc
-  refine ⟨fun R hR => ?_, fun F hF => ?_⟩
+  obtain ⟨⟨⟨-, hreq⟩, hpre⟩, hpc⟩ := hc
+  refine ⟨fun R hR => ?_, fun F hF => ?_, fun p hp => ?_⟩
   · rw [hR] at hreq
     simp only at hreq
     split at hreq
@@ -2857,70 +2868,96 @@ theorem preconditionHolds_sound {k : HeapKnowledge.Knowledge} {eff : Effect} {t 
         simp only [decide_eq_true_eq, Bool.or_eq_true, bne_iff_ne, ne_eq] at hp
         exact callSlots_env hs ρ s hp.1 hp.2
       · simp at hpre
+  · rcases hpc with hnil | hpc
+    · simp only [List.isEmpty_iff] at hnil; rw [hnil] at hp; cases hp
+    · split at hpc
+      · rename_i recv slots hs
+        have hall := List.all_eq_true.mp hpc p hp
+        simp only [Bool.and_eq_true, Bool.or_eq_true, decide_eq_true_eq, bne_iff_ne, ne_eq] at hall
+        obtain ⟨⟨hlt, hrecv⟩, hmem⟩ := hall
+        cases hget : slots[p]? with
+        | none => rw [hget] at hmem; cases hmem
+        | some x =>
+          rw [hget] at hmem
+          have hcle := hclean x (List.contains_iff_mem.mp hmem)
+          have henv := callSlots_env hs ρ p hlt hrecv
+          simp only [PointClaims.mapEnv, PointClaims.slot, hget, Option.getD_some] at henv
+          rw [← henv]; exact hcle
+      · simp at hpc
+
+theorem preconditionHolds_sound {k : HeapKnowledge.Knowledge} {eff : Effect} {t : Tm} {ρ h}
+    (hc : preconditionHolds k eff t = true) (hk : HeapKnowledge.Holds k ε ρ h) :
+    eff.Requires (ExpressionEffects.receiverOf (instantiate 0 ρ t)) (ExpressionEffects.actualsOf (instantiate 0 ρ t)) h :=
+  preconditionHolds_sound_clean hc hk (fun _ hx => by cases hx)
 
 @[nospecialize] def requiresApp (G : NormalGraph ι) (images : InstanceImageCheck G)
-    (k : HeapKnowledge.Knowledge) (codes : CodeEntry ι → Bool) (sums : List (ReadSummary ι)) :
-    Evidence ι → Bool
+    (k : HeapKnowledge.Knowledge) (codes : CodeEntry ι → Bool) (sums : List (ReadSummary ι))
+    (p : Evidence ι) (ownedArr : List Nat := []) : Bool :=
+  match p with
   | .node j (.app eff) ps =>
     (ps.all fun p => ExpressionEffects.valueTerm (claim p).term && checkScope (claim p).context.length (claim p).term) &&
     decide (LocalUsing G images j (.app eff) (ps.map claim) codes (sums := sums) (allowRequires := true)) &&
     ps.attach.all (fun p => checkTreeUsing G images p.val codes sums) &&
-    preconditionHolds (HeapKnowledge.unguardedByTypes G j.context k) eff j.term
+    preconditionHolds (HeapKnowledge.unguardedByTypes G j.context k) eff j.term ownedArr
   -- A construction at a construct signature stating a precondition, alike.
   | .node j (.construct eff) ps =>
     (ps.all fun p => ExpressionEffects.valueTerm (claim p).term && checkScope (claim p).context.length (claim p).term) &&
     decide (LocalUsing G images j (.construct eff) (ps.map claim) codes (sums := sums) (allowRequires := true)) &&
     ps.attach.all (fun p => checkTreeUsing G images p.val codes sums) &&
-    preconditionHolds (HeapKnowledge.unguardedByTypes G j.context k) eff j.term
+    preconditionHolds (HeapKnowledge.unguardedByTypes G j.context k) eff j.term ownedArr
   | _ => false
 
 /-- `requiresApp` as the compiled verifier runs it (`requiresApp_eq_fast`):
 whether the signature states a precondition read first. -/
 def requiresAppFast (G : NormalGraph ι) (images : InstanceImageCheck G)
-    (k : HeapKnowledge.Knowledge) (codes : CodeEntry ι → Bool) (sums : List (ReadSummary ι)) :
-    Evidence ι → Bool
+    (k : HeapKnowledge.Knowledge) (codes : CodeEntry ι → Bool) (sums : List (ReadSummary ι))
+    (p : Evidence ι) (ownedArr : List Nat := []) : Bool :=
+  match p with
   | .node j (.app eff) ps =>
-    (eff.requires.isSome || !eff.pre.isEmpty) &&
+    (eff.requires.isSome || !eff.pre.isEmpty || !eff.preClean.isEmpty) &&
     (ps.all fun p => ExpressionEffects.valueTerm (claim p).term && checkScope (claim p).context.length (claim p).term) &&
     decide (LocalUsing G images j (.app eff) (ps.map claim) codes (sums := sums) (allowRequires := true)) &&
     ps.attach.all (fun p => checkTreeUsing G images p.val codes sums) &&
-    preconditionHolds (HeapKnowledge.unguardedByTypes G j.context k) eff j.term
+    preconditionHolds (HeapKnowledge.unguardedByTypes G j.context k) eff j.term ownedArr
   | .node j (.construct eff) ps =>
-    (eff.requires.isSome || !eff.pre.isEmpty) &&
+    (eff.requires.isSome || !eff.pre.isEmpty || !eff.preClean.isEmpty) &&
     (ps.all fun p => ExpressionEffects.valueTerm (claim p).term && checkScope (claim p).context.length (claim p).term) &&
     decide (LocalUsing G images j (.construct eff) (ps.map claim) codes (sums := sums) (allowRequires := true)) &&
     ps.attach.all (fun p => checkTreeUsing G images p.val codes sums) &&
-    preconditionHolds (HeapKnowledge.unguardedByTypes G j.context k) eff j.term
+    preconditionHolds (HeapKnowledge.unguardedByTypes G j.context k) eff j.term ownedArr
   | _ => false
 
 @[csimp] theorem requiresApp_eq_fast : @requiresApp = @requiresAppFast := by
-  funext ι _ G images k codes sums p
+  funext ι _ G images k codes sums p ownedArr
   unfold requiresApp requiresAppFast
   split
   · rename_i eff _
     unfold preconditionHolds
-    generalize (eff.requires.isSome || !eff.pre.isEmpty) = g
+    generalize (eff.requires.isSome || !eff.pre.isEmpty || !eff.preClean.isEmpty) = g
     cases g <;> simp
   · rename_i eff _
     unfold preconditionHolds
-    generalize (eff.requires.isSome || !eff.pre.isEmpty) = g
+    generalize (eff.requires.isSome || !eff.pre.isEmpty || !eff.preClean.isEmpty) = g
     cases g <;> simp
   · rfl
 
 /-- Such a call, or its subsumption. -/
 @[nospecialize] def requiresTree (G : NormalGraph ι) (images : InstanceImageCheck G)
-    (k : HeapKnowledge.Knowledge) (codes : CodeEntry ι → Bool) (sums : List (ReadSummary ι)) :
-    Evidence ι → Bool
-  | .node j (.sub c) [p] =>
-    decide (LocalUsing G images j (.sub c) [claim p] codes (sums := sums)) && requiresApp G images k codes sums p
-  | p => requiresApp G images k codes sums p
+    (k : HeapKnowledge.Knowledge) (codes : CodeEntry ι → Bool) (sums : List (ReadSummary ι))
+    (p : Evidence ι) (ownedArr : List Nat := []) : Bool :=
+  match p with
+  | .node j (.sub c) [q] =>
+    decide (LocalUsing G images j (.sub c) [claim q] codes (sums := sums)) && requiresApp G images k codes sums q ownedArr
+  | p => requiresApp G images k codes sums p ownedArr
 
 theorem requiresApp_sound {G : NormalGraph ι} {images : InstanceImageCheck G}
     {k : HeapKnowledge.Knowledge} {codes : CodeEntry ι → Bool} {sums : List (ReadSummary ι)}
+    {ownedArr : List Nat}
     (hcodes : CodesSound G codes) (hsums : SummariesSound G images sums)
-    (p : Evidence ι) (hc : requiresApp G images k codes sums p = true) {eff : Effect}
+    (p : Evidence ι) (hc : requiresApp G images k codes sums p ownedArr = true) {eff : Effect}
     (hsel : ExpressionEffects.selectedEffect p = some eff) {ρ n W h} (he : EnvOk G (claim p).context ρ n W)
-    (hk : HeapKnowledge.Holds k ε ρ h) (hw : WorldAdm W) (hh : HeapOk n W h) (href : RefsOk W (instantiate 0 ρ (claim p).term)) :
+    (hk : HeapKnowledge.Holds k ε ρ h) (hw : WorldAdm W) (hh : HeapOk n W h) (href : RefsOk W (instantiate 0 ρ (claim p).term))
+    (hclean : ∀ x ∈ ownedArr, Footprints.NoNonIndexOwnFields (ρ x)) :
     SafePost (excOf G) (meaning G (claim p).type)
       (eff.callPost (CallEffects.WorldPreds.ofWorld W) (ExpressionEffects.receiverOf (instantiate 0 ρ (claim p).term))
         (ExpressionEffects.actualsOf (instantiate 0 ρ (claim p).term)) h) n W h
@@ -2933,7 +2970,7 @@ theorem requiresApp_sound {G : NormalGraph ι} {images : InstanceImageCheck G}
       simp only [requiresApp, Bool.and_eq_true, decide_eq_true_eq] at hc
       obtain ⟨⟨⟨hvals, hl⟩, ht⟩, hreq⟩ := hc
       simp only [claim] at he href ⊢
-      have hq := preconditionHolds_sound hreq (HeapKnowledge.unguardedByTypes_holds he hk) (ρ := ρ)
+      have hq := preconditionHolds_sound_clean hreq (HeapKnowledge.unguardedByTypes_holds he hk) hclean
       have typed : ∀ p ∈ ps.map claim, HasTyUsing G images p.context p.term p.type := by
         intro p hm
         obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hm
@@ -2950,7 +2987,7 @@ theorem requiresApp_sound {G : NormalGraph ι} {images : InstanceImageCheck G}
       simp only [requiresApp, Bool.and_eq_true, decide_eq_true_eq] at hc
       obtain ⟨⟨⟨hvals, hl⟩, ht⟩, hreq⟩ := hc
       simp only [claim] at he href ⊢
-      have hq := preconditionHolds_sound hreq (HeapKnowledge.unguardedByTypes_holds he hk) (ρ := ρ)
+      have hq := preconditionHolds_sound_clean hreq (HeapKnowledge.unguardedByTypes_holds he hk) hclean
       have typed : ∀ p ∈ ps.map claim, HasTyUsing G images p.context p.term p.type := by
         intro p hm
         obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hm
@@ -2967,10 +3004,12 @@ theorem requiresApp_sound {G : NormalGraph ι} {images : InstanceImageCheck G}
 states so (`excPost`). -/
 theorem requiresApp_sound_exc {G : NormalGraph ι} {images : InstanceImageCheck G}
     {k : HeapKnowledge.Knowledge} {codes : CodeEntry ι → Bool} {sums : List (ReadSummary ι)}
+    {ownedArr : List Nat}
     (hcodes : CodesSound G codes) (hsums : SummariesSound G images sums)
-    (p : Evidence ι) (hc : requiresApp G images k codes sums p = true) {eff : Effect}
+    (p : Evidence ι) (hc : requiresApp G images k codes sums p ownedArr = true) {eff : Effect}
     (hsel : ExpressionEffects.selectedEffect p = some eff) {ρ n W h} (he : EnvOk G (claim p).context ρ n W)
-    (hk : HeapKnowledge.Holds k ε ρ h) (hw : WorldAdm W) (hh : HeapOk n W h) (href : RefsOk W (instantiate 0 ρ (claim p).term)) :
+    (hk : HeapKnowledge.Holds k ε ρ h) (hw : WorldAdm W) (hh : HeapOk n W h) (href : RefsOk W (instantiate 0 ρ (claim p).term))
+    (hclean : ∀ x ∈ ownedArr, Footprints.NoNonIndexOwnFields (ρ x)) :
     SafePostExc (excOf G) (meaning G (claim p).type)
       (eff.callPost (CallEffects.WorldPreds.ofWorld W) (ExpressionEffects.receiverOf (instantiate 0 ρ (claim p).term))
         (ExpressionEffects.actualsOf (instantiate 0 ρ (claim p).term)) h)
@@ -2984,7 +3023,7 @@ theorem requiresApp_sound_exc {G : NormalGraph ι} {images : InstanceImageCheck 
       simp only [requiresApp, Bool.and_eq_true, decide_eq_true_eq] at hc
       obtain ⟨⟨⟨hvals, hl⟩, ht⟩, hreq⟩ := hc
       simp only [claim] at he href ⊢
-      have hq := preconditionHolds_sound hreq (HeapKnowledge.unguardedByTypes_holds he hk) (ρ := ρ)
+      have hq := preconditionHolds_sound_clean hreq (HeapKnowledge.unguardedByTypes_holds he hk) hclean
       have typed : ∀ p ∈ ps.map claim, HasTyUsing G images p.context p.term p.type := by
         intro p hm
         obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hm
@@ -3001,7 +3040,7 @@ theorem requiresApp_sound_exc {G : NormalGraph ι} {images : InstanceImageCheck 
       simp only [requiresApp, Bool.and_eq_true, decide_eq_true_eq] at hc
       obtain ⟨⟨⟨hvals, hl⟩, ht⟩, hreq⟩ := hc
       simp only [claim] at he href ⊢
-      have hq := preconditionHolds_sound hreq (HeapKnowledge.unguardedByTypes_holds he hk) (ρ := ρ)
+      have hq := preconditionHolds_sound_clean hreq (HeapKnowledge.unguardedByTypes_holds he hk) hclean
       have typed : ∀ p ∈ ps.map claim, HasTyUsing G images p.context p.term p.type := by
         intro p hm
         obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hm
@@ -3016,7 +3055,8 @@ theorem requiresApp_sound_exc {G : NormalGraph ι} {images : InstanceImageCheck 
 
 theorem requiresApp_selected {G : NormalGraph ι} {images : InstanceImageCheck G}
     {k : HeapKnowledge.Knowledge} {codes : CodeEntry ι → Bool} {sums : List (ReadSummary ι)}
-    (p : Evidence ι) (hc : requiresApp G images k codes sums p = true) :
+    {ownedArr : List Nat}
+    (p : Evidence ι) (hc : requiresApp G images k codes sums p ownedArr = true) :
     ∃ eff, ExpressionEffects.selectedEffect p = some eff := by
   obtain ⟨j, r, ps⟩ := p
   cases r with
@@ -3028,10 +3068,12 @@ theorem requiresApp_selected {G : NormalGraph ι} {images : InstanceImageCheck G
 (including `PreservesClosedPublic`) at the safety derivation's own exit world. -/
 theorem requiresApp_exits_sound {G : NormalGraph ι} {images : InstanceImageCheck G}
     {k : HeapKnowledge.Knowledge} {codes : CodeEntry ι → Bool} {sums : List (ReadSummary ι)}
+    {ownedArr : List Nat}
     (hcodes : CodesSound G codes) (hsums : SummariesSound G images sums)
-    (p : Evidence ι) (hc : requiresApp G images k codes sums p = true) {eff : Effect}
+    (p : Evidence ι) (hc : requiresApp G images k codes sums p ownedArr = true) {eff : Effect}
     (hsel : ExpressionEffects.selectedEffect p = some eff) {ρ n W h} (he : EnvOk G (claim p).context ρ n W)
-    (hk : HeapKnowledge.Holds k ε ρ h) (hw : WorldAdm W) (hh : HeapOk n W h) (href : RefsOk W (instantiate 0 ρ (claim p).term)) :
+    (hk : HeapKnowledge.Holds k ε ρ h) (hw : WorldAdm W) (hh : HeapOk n W h) (href : RefsOk W (instantiate 0 ρ (claim p).term))
+    (hclean : ∀ x ∈ ownedArr, Footprints.NoNonIndexOwnFields (ρ x)) :
     ∃ pad : List Tm, (∀ a ∈ pad, a = .undef) ∧
       SafePostExcV (excOf G) (meaning G (claim p).type)
         (eff.heldPost (ExpressionEffects.receiverOf (instantiate 0 ρ (claim p).term))
@@ -3047,7 +3089,7 @@ theorem requiresApp_exits_sound {G : NormalGraph ι} {images : InstanceImageChec
       simp only [requiresApp, Bool.and_eq_true, decide_eq_true_eq] at hc
       obtain ⟨⟨⟨hvals, hl⟩, ht⟩, hreq⟩ := hc
       simp only [claim] at he href ⊢
-      have hq := preconditionHolds_sound hreq (HeapKnowledge.unguardedByTypes_holds he hk) (ρ := ρ)
+      have hq := preconditionHolds_sound_clean hreq (HeapKnowledge.unguardedByTypes_holds he hk) hclean
       have typed : ∀ p ∈ ps.map claim, HasTyUsing G images p.context p.term p.type := by
         intro p hm
         obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hm
@@ -3064,7 +3106,7 @@ theorem requiresApp_exits_sound {G : NormalGraph ι} {images : InstanceImageChec
       simp only [requiresApp, Bool.and_eq_true, decide_eq_true_eq] at hc
       obtain ⟨⟨⟨hvals, hl⟩, ht⟩, hreq⟩ := hc
       simp only [claim] at he href ⊢
-      have hq := preconditionHolds_sound hreq (HeapKnowledge.unguardedByTypes_holds he hk) (ρ := ρ)
+      have hq := preconditionHolds_sound_clean hreq (HeapKnowledge.unguardedByTypes_holds he hk) hclean
       have typed : ∀ p ∈ ps.map claim, HasTyUsing G images p.context p.term p.type := by
         intro p hm
         obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hm
@@ -3078,12 +3120,14 @@ theorem requiresApp_exits_sound {G : NormalGraph ι} {images : InstanceImageChec
       exact ⟨pad, hpad, hs⟩
   | _ => simp [requiresApp] at hc
 
-theorem requiresTree_exits_sound {G : NormalGraph ι} {images : InstanceImageCheck G}
+theorem requiresTree_exits_sound_clean {G : NormalGraph ι} {images : InstanceImageCheck G}
     {k : HeapKnowledge.Knowledge} {codes : CodeEntry ι → Bool} {sums : List (ReadSummary ι)}
+    {ownedArr : List Nat}
     (hcodes : CodesSound G codes) (hsums : SummariesSound G images sums)
-    (p : Evidence ι) (hc : requiresTree G images k codes sums p = true) :
+    (p : Evidence ι) (hc : requiresTree G images k codes sums p ownedArr = true) :
     ∃ eff, ExpressionEffects.selectedEffect p = some eff ∧ ∀ {ρ n W h}, EnvOk G (claim p).context ρ n W →
     HeapKnowledge.Holds k ε ρ h → WorldAdm W → HeapOk n W h → RefsOk W (instantiate 0 ρ (claim p).term) →
+    (∀ x ∈ ownedArr, Footprints.NoNonIndexOwnFields (ρ x)) →
     ∃ pad : List Tm, (∀ a ∈ pad, a = .undef) ∧
       SafePostExcV (excOf G) (meaning G (claim p).type)
         (eff.heldPost (ExpressionEffects.receiverOf (instantiate 0 ρ (claim p).term))
@@ -3096,13 +3140,13 @@ theorem requiresTree_exits_sound {G : NormalGraph ι} {images : InstanceImageChe
     simp only [requiresTree, Bool.and_eq_true, decide_eq_true_eq] at hc
     obtain ⟨hl, hc⟩ := hc
     obtain ⟨eff, hsel⟩ := requiresApp_selected q hc
-    refine ⟨eff, by simpa [ExpressionEffects.selectedEffect] using hsel, fun {ρ n W h} he hk hw hh href => ?_⟩
+    refine ⟨eff, by simpa [ExpressionEffects.selectedEffect] using hsel, fun {ρ n W h} he hk hw hh href hclean => ?_⟩
     obtain ⟨hctx, hterm, hsub⟩ := hl
     obtain ⟨pad, hpad, ih⟩ := requiresApp_exits_sound hcodes hsums q hc hsel (ρ := ρ) (n := n) (W := W) (h := h)
-      (by rw [hctx]; exact he) hk hw hh (by simp only [claim] at href; rw [hterm]; exact href)
+      (by rw [hctx]; exact he) hk hw hh (by simp only [claim] at href; rw [hterm]; exact href) hclean
     rw [hterm] at ih
     exact ⟨pad, hpad, SafePostExcV.mono_result (fun j W v hv => PositiveCertificates.acceptedUsing hsub j W v hv) ih⟩
-  · have happ : requiresApp G images k codes sums p = true := by
+  · have happ : requiresApp G images k codes sums p ownedArr = true := by
       obtain ⟨j, r, ps⟩ := p
       cases r <;> try (simpa [requiresTree] using hc)
       rcases ps with _ | ⟨q, _ | ⟨q', qs⟩⟩
@@ -3110,7 +3154,56 @@ theorem requiresTree_exits_sound {G : NormalGraph ι} {images : InstanceImageChe
       · exact absurd ⟨j, _, q, rfl⟩ hs
       · simpa [requiresTree] using hc
     obtain ⟨eff, hsel⟩ := requiresApp_selected p happ
-    exact ⟨eff, hsel, fun he hk hw hh href => requiresApp_exits_sound hcodes hsums p happ hsel he hk hw hh href⟩
+    exact ⟨eff, hsel, fun he hk hw hh href hclean => requiresApp_exits_sound hcodes hsums p happ hsel he hk hw hh href hclean⟩
+
+theorem requiresTree_exits_sound {G : NormalGraph ι} {images : InstanceImageCheck G}
+    {k : HeapKnowledge.Knowledge} {codes : CodeEntry ι → Bool} {sums : List (ReadSummary ι)}
+    (hcodes : CodesSound G codes) (hsums : SummariesSound G images sums)
+    (p : Evidence ι) (hc : requiresTree G images k codes sums p = true) :
+    ∃ eff, ExpressionEffects.selectedEffect p = some eff ∧ ∀ {ρ n W h}, EnvOk G (claim p).context ρ n W →
+    HeapKnowledge.Holds k ε ρ h → WorldAdm W → HeapOk n W h → RefsOk W (instantiate 0 ρ (claim p).term) →
+    ∃ pad : List Tm, (∀ a ∈ pad, a = .undef) ∧
+      SafePostExcV (excOf G) (meaning G (claim p).type)
+        (eff.heldPost (ExpressionEffects.receiverOf (instantiate 0 ρ (claim p).term))
+          (ExpressionEffects.actualsOf (instantiate 0 ρ (claim p).term) ++ pad) W h)
+        (eff.heldExc (ExpressionEffects.receiverOf (instantiate 0 ρ (claim p).term))
+          (ExpressionEffects.actualsOf (instantiate 0 ρ (claim p).term) ++ pad) W h)
+        n W h (instantiate 0 ρ (claim p).term) :=
+  let ⟨eff, hsel, h⟩ := requiresTree_exits_sound_clean hcodes hsums p hc
+  ⟨eff, hsel, fun he hk hw hh href => h he hk hw hh href (fun _ hx => by cases hx)⟩
+
+theorem requiresTree_sound_clean {G : NormalGraph ι} {images : InstanceImageCheck G}
+    {k : HeapKnowledge.Knowledge} {codes : CodeEntry ι → Bool} {sums : List (ReadSummary ι)}
+    {ownedArr : List Nat}
+    (hcodes : CodesSound G codes) (hsums : SummariesSound G images sums)
+    (p : Evidence ι) (hc : requiresTree G images k codes sums p ownedArr = true) :
+    ∃ eff, ExpressionEffects.selectedEffect p = some eff ∧ ∀ {ρ n W h}, EnvOk G (claim p).context ρ n W →
+    HeapKnowledge.Holds k ε ρ h → WorldAdm W → HeapOk n W h → RefsOk W (instantiate 0 ρ (claim p).term) →
+    (∀ x ∈ ownedArr, Footprints.NoNonIndexOwnFields (ρ x)) →
+    SafePost (excOf G) (meaning G (claim p).type)
+      (eff.callPost (CallEffects.WorldPreds.ofWorld W) (ExpressionEffects.receiverOf (instantiate 0 ρ (claim p).term))
+        (ExpressionEffects.actualsOf (instantiate 0 ρ (claim p).term)) h) n W h
+      (instantiate 0 ρ (claim p).term) := by
+  by_cases hs : ∃ j c q, p = .node j (.sub c) [q]
+  · obtain ⟨j, c, q, rfl⟩ := hs
+    simp only [requiresTree, Bool.and_eq_true, decide_eq_true_eq] at hc
+    obtain ⟨hl, hc⟩ := hc
+    obtain ⟨eff, hsel⟩ := requiresApp_selected q hc
+    refine ⟨eff, by simpa [ExpressionEffects.selectedEffect] using hsel, fun {ρ n W h} he hk hw hh href hclean => ?_⟩
+    obtain ⟨hctx, hterm, hsub⟩ := hl
+    have ih := requiresApp_sound hcodes hsums q hc hsel (ρ := ρ) (n := n) (W := W) (h := h)
+      (by rw [hctx]; exact he) hk hw hh (by simp only [claim] at href; rw [hterm]; exact href) hclean
+    rw [hterm] at ih
+    exact consequence (fun j W v hv => PositiveCertificates.acceptedUsing hsub j W v hv) (fun _ _ hp => hp) ih
+  · have happ : requiresApp G images k codes sums p ownedArr = true := by
+      obtain ⟨j, r, ps⟩ := p
+      cases r <;> try (simpa [requiresTree] using hc)
+      rcases ps with _ | ⟨q, _ | ⟨q', qs⟩⟩
+      · simpa [requiresTree] using hc
+      · exact absurd ⟨j, _, q, rfl⟩ hs
+      · simpa [requiresTree] using hc
+    obtain ⟨eff, hsel⟩ := requiresApp_selected p happ
+    exact ⟨eff, hsel, fun he hk hw hh href hclean => requiresApp_sound hcodes hsums p happ hsel he hk hw hh href hclean⟩
 
 theorem requiresTree_sound {G : NormalGraph ι} {images : InstanceImageCheck G}
     {k : HeapKnowledge.Knowledge} {codes : CodeEntry ι → Bool} {sums : List (ReadSummary ι)}
@@ -3121,19 +3214,36 @@ theorem requiresTree_sound {G : NormalGraph ι} {images : InstanceImageCheck G}
     SafePost (excOf G) (meaning G (claim p).type)
       (eff.callPost (CallEffects.WorldPreds.ofWorld W) (ExpressionEffects.receiverOf (instantiate 0 ρ (claim p).term))
         (ExpressionEffects.actualsOf (instantiate 0 ρ (claim p).term)) h) n W h
+      (instantiate 0 ρ (claim p).term) :=
+  let ⟨eff, hsel, h⟩ := requiresTree_sound_clean hcodes hsums p hc
+  ⟨eff, hsel, fun he hk hw hh href => h he hk hw hh href (fun _ hx => by cases hx)⟩
+
+theorem requiresTree_sound_exc_clean {G : NormalGraph ι} {images : InstanceImageCheck G}
+    {k : HeapKnowledge.Knowledge} {codes : CodeEntry ι → Bool} {sums : List (ReadSummary ι)}
+    {ownedArr : List Nat}
+    (hcodes : CodesSound G codes) (hsums : SummariesSound G images sums)
+    (p : Evidence ι) (hc : requiresTree G images k codes sums p ownedArr = true) :
+    ∃ eff, ExpressionEffects.selectedEffect p = some eff ∧ ∀ {ρ n W h}, EnvOk G (claim p).context ρ n W →
+    HeapKnowledge.Holds k ε ρ h → WorldAdm W → HeapOk n W h → RefsOk W (instantiate 0 ρ (claim p).term) →
+    (∀ x ∈ ownedArr, Footprints.NoNonIndexOwnFields (ρ x)) →
+    SafePostExc (excOf G) (meaning G (claim p).type)
+      (eff.callPost (CallEffects.WorldPreds.ofWorld W) (ExpressionEffects.receiverOf (instantiate 0 ρ (claim p).term))
+        (ExpressionEffects.actualsOf (instantiate 0 ρ (claim p).term)) h)
+      (eff.callExc (ExpressionEffects.receiverOf (instantiate 0 ρ (claim p).term)) (ExpressionEffects.actualsOf (instantiate 0 ρ (claim p).term)) h) n W h
       (instantiate 0 ρ (claim p).term) := by
   by_cases hs : ∃ j c q, p = .node j (.sub c) [q]
   · obtain ⟨j, c, q, rfl⟩ := hs
     simp only [requiresTree, Bool.and_eq_true, decide_eq_true_eq] at hc
     obtain ⟨hl, hc⟩ := hc
     obtain ⟨eff, hsel⟩ := requiresApp_selected q hc
-    refine ⟨eff, by simpa [ExpressionEffects.selectedEffect] using hsel, fun {ρ n W h} he hk hw hh href => ?_⟩
+    refine ⟨eff, by simpa [ExpressionEffects.selectedEffect] using hsel, fun {ρ n W h} he hk hw hh href hclean => ?_⟩
     obtain ⟨hctx, hterm, hsub⟩ := hl
-    have ih := requiresApp_sound hcodes hsums q hc hsel (ρ := ρ) (n := n) (W := W) (h := h)
-      (by rw [hctx]; exact he) hk hw hh (by simp only [claim] at href; rw [hterm]; exact href)
+    have ih := requiresApp_sound_exc hcodes hsums q hc hsel (ρ := ρ) (n := n) (W := W) (h := h)
+      (by rw [hctx]; exact he) hk hw hh (by simp only [claim] at href; rw [hterm]; exact href) hclean
     rw [hterm] at ih
-    exact consequence (fun j W v hv => PositiveCertificates.acceptedUsing hsub j W v hv) (fun _ _ hp => hp) ih
-  · have happ : requiresApp G images k codes sums p = true := by
+    exact SafePostExc.consequence_below' (fun _ _ _ _ hv => hv)
+      (fun j _ W v hv => PositiveCertificates.acceptedUsing hsub j W v hv) (fun _ _ hp => hp) (fun _ hp => hp) ih
+  · have happ : requiresApp G images k codes sums p ownedArr = true := by
       obtain ⟨j, r, ps⟩ := p
       cases r <;> try (simpa [requiresTree] using hc)
       rcases ps with _ | ⟨q, _ | ⟨q', qs⟩⟩
@@ -3141,7 +3251,7 @@ theorem requiresTree_sound {G : NormalGraph ι} {images : InstanceImageCheck G}
       · exact absurd ⟨j, _, q, rfl⟩ hs
       · simpa [requiresTree] using hc
     obtain ⟨eff, hsel⟩ := requiresApp_selected p happ
-    exact ⟨eff, hsel, fun he hk hw hh href => requiresApp_sound hcodes hsums p happ hsel he hk hw hh href⟩
+    exact ⟨eff, hsel, fun he hk hw hh href hclean => requiresApp_sound_exc hcodes hsums p happ hsel he hk hw hh href hclean⟩
 
 theorem requiresTree_sound_exc {G : NormalGraph ι} {images : InstanceImageCheck G}
     {k : HeapKnowledge.Knowledge} {codes : CodeEntry ι → Bool} {sums : List (ReadSummary ι)}
@@ -3153,28 +3263,9 @@ theorem requiresTree_sound_exc {G : NormalGraph ι} {images : InstanceImageCheck
       (eff.callPost (CallEffects.WorldPreds.ofWorld W) (ExpressionEffects.receiverOf (instantiate 0 ρ (claim p).term))
         (ExpressionEffects.actualsOf (instantiate 0 ρ (claim p).term)) h)
       (eff.callExc (ExpressionEffects.receiverOf (instantiate 0 ρ (claim p).term)) (ExpressionEffects.actualsOf (instantiate 0 ρ (claim p).term)) h) n W h
-      (instantiate 0 ρ (claim p).term) := by
-  by_cases hs : ∃ j c q, p = .node j (.sub c) [q]
-  · obtain ⟨j, c, q, rfl⟩ := hs
-    simp only [requiresTree, Bool.and_eq_true, decide_eq_true_eq] at hc
-    obtain ⟨hl, hc⟩ := hc
-    obtain ⟨eff, hsel⟩ := requiresApp_selected q hc
-    refine ⟨eff, by simpa [ExpressionEffects.selectedEffect] using hsel, fun {ρ n W h} he hk hw hh href => ?_⟩
-    obtain ⟨hctx, hterm, hsub⟩ := hl
-    have ih := requiresApp_sound_exc hcodes hsums q hc hsel (ρ := ρ) (n := n) (W := W) (h := h)
-      (by rw [hctx]; exact he) hk hw hh (by simp only [claim] at href; rw [hterm]; exact href)
-    rw [hterm] at ih
-    exact SafePostExc.consequence_below' (fun _ _ _ _ hv => hv)
-      (fun j _ W v hv => PositiveCertificates.acceptedUsing hsub j W v hv) (fun _ _ hp => hp) (fun _ hp => hp) ih
-  · have happ : requiresApp G images k codes sums p = true := by
-      obtain ⟨j, r, ps⟩ := p
-      cases r <;> try (simpa [requiresTree] using hc)
-      rcases ps with _ | ⟨q, _ | ⟨q', qs⟩⟩
-      · simpa [requiresTree] using hc
-      · exact absurd ⟨j, _, q, rfl⟩ hs
-      · simpa [requiresTree] using hc
-    obtain ⟨eff, hsel⟩ := requiresApp_selected p happ
-    exact ⟨eff, hsel, fun he hk hw hh href => requiresApp_sound_exc hcodes hsums p happ hsel he hk hw hh href⟩
+      (instantiate 0 ρ (claim p).term) :=
+  let ⟨eff, hsel, h⟩ := requiresTree_sound_exc_clean hcodes hsums p hc
+  ⟨eff, hsel, fun he hk hw hh href => h he hk hw hh href (fun _ hx => by cases hx)⟩
 
 theorem requiresApp_noPrivLeak_sound {G : NormalGraph ι} {images : InstanceImageCheck G}
     {k : HeapKnowledge.Knowledge} {codes : CodeEntry ι → Bool} {sums : List (ReadSummary ι)}
@@ -3240,10 +3331,10 @@ theorem requiresTree_noPrivLeak_sound {G : NormalGraph ι} {images : InstanceIma
 /-- Whether an ordinary step's evidence is a call `call-requires` applies to. -/
 @[nospecialize] def requiresCall (G : NormalGraph ι) (images : InstanceImageCheck G) (j : Sequent ι)
     (k : HeapKnowledge.Knowledge) (e : HeapExpressionRules.StepEvidence ι) (codes : CodeEntry ι → Bool)
-    (sums : List (ReadSummary ι)) : Bool :=
+    (sums : List (ReadSummary ι)) (ownedArr : List Nat := []) : Bool :=
   match e with
   | .ordinary p =>
-    decide (claim p = j) && requiresTree G images k codes sums p
+    decide (claim p = j) && requiresTree G images k codes sums p ownedArr
   | _ => false
 
 /-- The inner result type of a call derivation, past an outer coercion. -/
@@ -3322,11 +3413,12 @@ def requiresOutput (G : NormalGraph ι) (e : HeapExpressionRules.StepEvidence ι
 
 theorem requiresCall_sound {G : NormalGraph ι} {images : InstanceImageCheck G} {j : Sequent ι}
     {k : HeapKnowledge.Knowledge} {e : HeapExpressionRules.StepEvidence ι} {codes : CodeEntry ι → Bool}
-    {sums : List (ReadSummary ι)}
-    (hc : requiresCall G images j k e codes sums = true) (hcodes : CodesSound G codes)
+    {sums : List (ReadSummary ι)} {ownedArr : List Nat}
+    (hc : requiresCall G images j k e codes sums ownedArr = true) (hcodes : CodesSound G codes)
     (hsums : SummariesSound G images sums)
     {ρ n W h} (he : EnvOk G j.context ρ n W) (hk : HeapKnowledge.Holds k ε ρ h)
-    (hw : WorldAdm W) (hh : HeapOk n W h) (href : RefsOk W (instantiate 0 ρ j.term)) :
+    (hw : WorldAdm W) (hh : HeapOk n W h) (href : RefsOk W (instantiate 0 ρ j.term))
+    (hclean : ∀ x ∈ ownedArr, Footprints.NoNonIndexOwnFields (ρ x)) :
     SafePost (excOf G) (meaning G j.type)
       (fun h' v => HeapKnowledge.Holds (requiresOutput G e k) ε (push v ρ) h') n W h (instantiate 0 ρ j.term) := by
   unfold requiresCall at hc
@@ -3372,11 +3464,11 @@ theorem requiresCall_sound {G : NormalGraph ι} {images : InstanceImageCheck G} 
       obtain ⟨⟨hctx, hterm, hsub⟩, hc⟩ := hc
       obtain ⟨eff, hsel⟩ := requiresApp_selected q hc
       have ih := requiresApp_sound hcodes hsums q hc hsel (ρ := ρ) (n := n) (W := W) (h := h)
-        (by rw [hctx]; exact he) hk hw hh (by simp only [claim] at href; rw [hterm]; exact href)
+        (by rw [hctx]; exact he) hk hw hh (by simp only [claim] at href; rw [hterm]; exact href) hclean
       rw [hterm] at ih
       exact hfin (by simpa [ExpressionEffects.selectedEffect] using hsel) rfl
         (fun k' W' v' hv => PositiveCertificates.acceptedUsing hsub k' W' v' hv) ih
-    · have happ : requiresApp G images k codes sums p = true := by
+    · have happ : requiresApp G images k codes sums p ownedArr = true := by
         obtain ⟨j0, r, ps⟩ := p
         cases r <;> try (simpa [requiresTree] using hc)
         rcases ps with _ | ⟨q, _ | ⟨q', qs⟩⟩
@@ -3391,7 +3483,7 @@ theorem requiresCall_sound {G : NormalGraph ι} {images : InstanceImageCheck G} 
         · rfl
         · exact absurd ⟨j0, _, q, rfl⟩ hs
         · rfl
-      exact hfin hsel hR (fun _ _ _ hv => hv) (requiresApp_sound hcodes hsums p happ hsel he hk hw hh href)
+      exact hfin hsel hR (fun _ _ _ hv => hv) (requiresApp_sound hcodes hsums p happ hsel he hk hw hh href hclean)
   · cases hc
 
 /-! ### A call stating a postcondition (EXPRESSION-TYPING.md, "Reads below the length")
@@ -7743,7 +7835,7 @@ private theorem freshCallApart_holds {stable : Nat → String → Bool} {G : Nor
   · exact HeapKnowledge.indexHolds_nil _ _
   · rename_i hfr
     have hfr' : eff.schema.normal.freshRegionResult = true := by simpa using hfr
-    obtain ⟨lu, lsu, hlu, hge, hlsu, hcells⟩ := CallEffects.Effect.callPost_freshRegion hfr' hq
+    obtain ⟨⟨lu, lsu, hlu, hge, hlsu, hcells⟩, -⟩ := CallEffects.Effect.callPost_freshRegion hfr' hq
     have hvReg : HeapKnowledge.RegionOf h' v (some lu) lsu := .inr ⟨lu, rfl, hlu, hlsu⟩
     have hvAbove : ∀ l, HeapKnowledge.InRegion (some lu) lsu l → h.length ≤ l := by
       intro l hl
@@ -8859,22 +8951,25 @@ theorem elementsCall_keeps {G : NormalGraph ι} {images : InstanceImageCheck G} 
 /-- A call at a precondition the step's facts establish, whose selected
 signature keeps the heap, keeps the heap (`requiresTree_sound`). -/
 theorem requiresCall_keeps {G : NormalGraph ι} {images : InstanceImageCheck G} {j : Sequent ι}
-    {kE : HeapKnowledge.Knowledge} {p : ProgramCertificates.Evidence ι} {codes : CodeEntry ι → Bool} {sums : List (ReadSummary ι)}
-    (hc : requiresCall G images j kE (.ordinary p) codes sums = true)
+    {kE : HeapKnowledge.Knowledge} {p : ProgramCertificates.Evidence ι} {codes : CodeEntry ι → Bool}
+    {sums : List (ReadSummary ι)} {ownedArr : List Nat}
+    (hc : requiresCall G images j kE (.ordinary p) codes sums ownedArr = true)
     (hkeep : (ExpressionEffects.selectedEffect p).any keepsHeap = true)
     (hcodes : CodesSound G codes) (hsums : SummariesSound G images sums)
     {ρ : Env} {n : Nat} {W : WorldT n} {h : Heap} (he : EnvOk G j.context ρ n W) (hk : HeapKnowledge.Holds kE ε ρ h)
     (hw : WorldAdm W) (hh : HeapOk n W h)
-    (href : RefsOk W (instantiate 0 ρ j.term)) : KeepsPost G j ρ n W h := by
+    (href : RefsOk W (instantiate 0 ρ j.term))
+    (hclean : ∀ x ∈ ownedArr, Footprints.NoNonIndexOwnFields (ρ x)) :
+    KeepsPost G j ρ n W h := by
   simp only [requiresCall, Bool.and_eq_true, decide_eq_true_eq] at hc
   obtain ⟨rfl, hc⟩ := hc
-  obtain ⟨eff, hsel, hs⟩ := requiresTree_sound hcodes hsums p hc
+  obtain ⟨eff, hsel, hs⟩ := requiresTree_sound_clean hcodes hsums p hc
   simp only [hsel, Option.any_some] at hkeep
   exact post_with_type
     (fun _ _ _ _ _ hq => ⟨Footprints.Closed.holds_empty.mpr (keepsHeap_prefix hkeep
       (Footprints.intrinsicClasses_ok hh (ExpressionEffects.callEnv_rootsOk_of_refs href))
       (CallEffects.Effect.callPost_within hq)), trivial⟩)
-    (hs he hk hw hh href)
+    (hs he hk hw hh href hclean)
 
 /-- **A call the pass keeps the heap across (`keepsCall`)** has
 its normal exit within `{values: keep, spines: keep}`: its selected signature
@@ -9147,7 +9242,7 @@ receiver's elements are checked against the entry's atoms
     split at hc
     · rename_i hreq
       cases hc
-      exact PromiseCalls.requiresCall_sound hreq hcodes hsums he hk hw hh href
+      exact PromiseCalls.requiresCall_sound hreq hcodes hsums he hk hw hh href (fun _ h => by cases h)
     · exact base.sound hc hcodes hsums he hk hw hh href hρ
   normal := fun j k e codes sums =>
     if PromiseCalls.requiresCall G images j k e codes sums then
@@ -9165,7 +9260,7 @@ receiver's elements are checked against the entry's atoms
         dsimp only at hn
         split at hn
         · rename_i hkeep
-          exact PromiseCalls.requiresCall_keeps hreq hkeep hcodes hsums he hk hw hh href
+          exact PromiseCalls.requiresCall_keeps hreq hkeep hcodes hsums he hk hw hh href (fun _ h => by cases h)
         · exact absurd hn Footprints.Closed.top_ne_empty
       | _ => exact absurd hn Footprints.Closed.top_ne_empty
     · rename_i hreq
@@ -9251,13 +9346,13 @@ def requiresAppWithPre (G : NormalGraph ι) (images : InstanceImageCheck G)
     (Γ : List (Ty ι)) (k : HeapKnowledge.Knowledge) (kPre : Thunk HeapKnowledge.Knowledge)
     (codes : CodeEntry ι → Bool) (sums : List (ReadSummary ι)) : ProgramCertificates.Evidence ι → Bool
   | .node j (.app eff) ps =>
-    (eff.requires.isSome || !eff.pre.isEmpty) &&
+    (eff.requires.isSome || !eff.pre.isEmpty || !eff.preClean.isEmpty) &&
     (ps.all fun p => ExpressionEffects.valueTerm (claim p).term && checkScope (claim p).context.length (claim p).term) &&
     decide (LocalUsing G images j (.app eff) (ps.map claim) codes (sums := sums) (allowRequires := true)) &&
     ps.attach.all (fun p => checkTreeUsing G images p.val codes sums) &&
     preconditionHolds (if j.context == Γ then kPre.get else HeapKnowledge.unguardedByTypes G j.context k) eff j.term
   | .node j (.construct eff) ps =>
-    (eff.requires.isSome || !eff.pre.isEmpty) &&
+    (eff.requires.isSome || !eff.pre.isEmpty || !eff.preClean.isEmpty) &&
     (ps.all fun p => ExpressionEffects.valueTerm (claim p).term && checkScope (claim p).context.length (claim p).term) &&
     decide (LocalUsing G images j (.construct eff) (ps.map claim) codes (sums := sums) (allowRequires := true)) &&
     ps.attach.all (fun p => checkTreeUsing G images p.val codes sums) &&
@@ -9966,5 +10061,114 @@ theorem ordinaryNormalFused_eq {G : NormalGraph ι} {images : InstanceImageCheck
     simp only [Option.isSome_none, Bool.false_eq_true, ↓reduceIte]
 
 end OrdinaryDirectFast
+
+section CleanRequires
+variable {ι : Type} [DecidableEq ι]
+
+private theorem requiresApp_isCallTerm {G : NormalGraph ι} {images : InstanceImageCheck G}
+    {k : HeapKnowledge.Knowledge} {codes : CodeEntry ι → Bool} {sums : List (ReadSummary ι)}
+    {p : ProgramCertificates.Evidence ι} {ownedArr : List Nat}
+    (hc : requiresApp G images k codes sums p ownedArr = true) :
+    isCallTerm (claim p).term = true := by
+  obtain ⟨j, r, ps⟩ := p
+  cases r with
+  | app eff =>
+    simp only [requiresApp, Bool.and_eq_true, decide_eq_true_eq] at hc
+    have hl := hc.1.1.2
+    rcases j with ⟨Γ, t, A⟩
+    cases t <;> try exact (hl : False).elim
+    rfl
+  | construct eff =>
+    simp only [requiresApp, Bool.and_eq_true, decide_eq_true_eq] at hc
+    have hl := hc.1.1.2
+    rcases j with ⟨Γ, t, A⟩
+    cases t <;> try exact (hl : False).elim
+    rfl
+  | _ => simp [requiresApp] at hc
+
+theorem requiresTree_isCallTerm {G : NormalGraph ι} {images : InstanceImageCheck G}
+    {k : HeapKnowledge.Knowledge} {codes : CodeEntry ι → Bool} {sums : List (ReadSummary ι)}
+    {p : ProgramCertificates.Evidence ι} {ownedArr : List Nat}
+    (hc : requiresTree G images k codes sums p ownedArr = true) :
+    isCallTerm (claim p).term = true := by
+  by_cases hs : ∃ j c q, p = .node j (.sub c) [q]
+  · obtain ⟨j, c, q, rfl⟩ := hs
+    simp only [requiresTree, Bool.and_eq_true, decide_eq_true_eq] at hc
+    obtain ⟨⟨_, hterm, _⟩, hq⟩ := hc
+    simp only [claim]
+    rw [← hterm]
+    exact requiresApp_isCallTerm hq
+  · have happ : requiresApp G images k codes sums p ownedArr = true := by
+      obtain ⟨j, r, ps⟩ := p
+      cases r <;> try (simpa [requiresTree] using hc)
+      rcases ps with _ | ⟨q, _ | ⟨q', qs⟩⟩
+      · simpa [requiresTree] using hc
+      · exact absurd ⟨j, _, q, rfl⟩ hs
+      · simpa [requiresTree] using hc
+    exact requiresApp_isCallTerm happ
+
+/-- Output of a call accepted by `requiresTree` with clean-array preconditions
+(`preClean`) discharged by `ownedArr`, reusing `requiresOutput`, `withEnsures`,
+`withGrown`, and `withStable`. -/
+@[nospecialize] def cleanRequiresOutput (G : NormalGraph ι) (j : Sequent ι)
+    (k : HeapKnowledge.Knowledge) (p : ProgramCertificates.Evidence ι) :
+    HeapKnowledge.Knowledge :=
+  let out0 := requiresOutput G (.ordinary p) k
+  let out1 := match ExpressionEffects.selectedEffect p with
+    | some eff =>
+      withGrown eff
+        (withEnsures (HeapExpressionRules.stableFirst G j.context) G j.context eff j.term k out0)
+        (IndexWrites.grownRegions G j.context k j.term)
+    | none => out0
+  HeapExpressionRules.withStable G j.context k out1
+
+theorem cleanRequiresOutput_sound {G : NormalGraph ι} {images : InstanceImageCheck G} {j : Sequent ι}
+    {k : HeapKnowledge.Knowledge} {p : ProgramCertificates.Evidence ι} {codes : CodeEntry ι → Bool}
+    {sums : List (ReadSummary ι)} {ownedArr : List Nat}
+    (hclaim : claim p = j) (hrt : requiresTree G images k codes sums p ownedArr = true)
+    (hcodes : CodesSound G codes) (hsums : SummariesSound G images sums)
+    {ε : HeapKnowledge.EntryState} {ρ : Env} {n : Nat} {W : WorldT n} {h : Heap}
+    (he : EnvOk G j.context ρ n W) (hk : HeapKnowledge.Holds k ε ρ h)
+    (hw : WorldAdm W) (hh : HeapOk n W h) (href : RefsOk W (instantiate 0 ρ j.term))
+    (hρ : RootsOk W ρ)
+    (hclean : ∀ x ∈ ownedArr, Footprints.NoNonIndexOwnFields (ρ x)) :
+    HeapObservations.SafePost (PositiveRules.excOf G) (PositiveRules.meaning G j.type)
+      (fun h' v => HeapKnowledge.Holds (cleanRequiresOutput G j k p) ε (push v ρ) h')
+      n W h (instantiate 0 ρ j.term) := by
+  subst hclaim
+  have hrc : requiresCall G images (claim p) k (.ordinary p) codes sums ownedArr = true := by
+    simp [requiresCall, hrt]
+  have hbase := requiresCall_sound hrc hcodes hsums he hk hw hh href hclean
+  obtain ⟨eff, hsel, hreq⟩ := requiresTree_sound_clean hcodes hsums p hrt
+  have hiscall := requiresTree_isCallTerm hrt
+  unfold cleanRequiresOutput
+  simp only [hsel]
+  apply HeapExpressionRules.withStable_sound he hk hw hh
+  by_cases hn : n ≤ 3
+  · exact call_safePost_le_three hn (isCallTerm_instantiate 0 ρ hiscall) hbase
+  · obtain ⟨nw, rfl⟩ : ∃ nw, n = nw + 4 := ⟨n - 4, by omega⟩
+    have hp := hreq he hk hw hh href hclean
+    exact HeapObservations.weaken (fun h' v hq' => let hq := hq'.1; withGrown_holds
+      (withEnsures_holds (fun i hi => (ProgramTyping.meaning_value (he.2 i _ (List.getElem?_eq_getElem hi))).1) hq.1 he hk
+        hh hρ (CallEffects.WorldPreds.fieldOk_ofWorld W) (Footprints.intrinsicClasses_ok hh (ExpressionEffects.callEnv_rootsOk_of_refs href)) hq.2 hq'.2.1 hq'.2.2)
+      (fun hgr => IndexWrites.grownRegions_holds he hh hk hρ (withGrown_grows hgr hq.2)
+        (withGrown_appends hgr hq.2)))
+      (HeapExpressionRules.stablePath_frame he hw hh
+        (HeapObservations.cross_upto (nw + 4) (fun _ _ _ _ _ _ _ _ hb _ => hb) W W h _ hh hh hbase hp))
+
+theorem cleanRequiresOutput_keeps {G : NormalGraph ι} {images : InstanceImageCheck G} {j : Sequent ι}
+    {k : HeapKnowledge.Knowledge} {p : ProgramCertificates.Evidence ι} {codes : CodeEntry ι → Bool}
+    {sums : List (ReadSummary ι)} {ownedArr : List Nat}
+    (hclaim : claim p = j) (hrt : requiresTree G images k codes sums p ownedArr = true)
+    (hkeep : (ExpressionEffects.selectedEffect p).any keepsHeap = true)
+    (hcodes : CodesSound G codes) (hsums : SummariesSound G images sums)
+    {ε : HeapKnowledge.EntryState} {ρ : Env} {n : Nat} {W : WorldT n} {h : Heap}
+    (he : EnvOk G j.context ρ n W) (hk : HeapKnowledge.Holds k ε ρ h)
+    (hw : WorldAdm W) (hh : HeapOk n W h) (href : RefsOk W (instantiate 0 ρ j.term))
+    (hclean : ∀ x ∈ ownedArr, Footprints.NoNonIndexOwnFields (ρ x)) :
+    HeapExpressionRules.KeepsPost G j ρ n W h :=
+  requiresCall_keeps (by simp [requiresCall, hclaim, hrt]) hkeep hcodes hsums he hk hw hh href hclean
+
+end CleanRequires
 
 end Verification.PromiseCalls

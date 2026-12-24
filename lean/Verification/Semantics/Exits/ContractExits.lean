@@ -430,7 +430,7 @@ the bound call (`Exits.dropWeak`), with closed-public-implying ops and `spec`
 dropped since saved arguments are outside the bound call's `ClosedPublic`. -/
 def Effect.drop (n : Nat) (e : Effect) : Effect :=
   let x := e.exits.dropWeak n
-  ⟨⟨dropClosedPublicOps x.normal, x.exceptional⟩, e.promise.map (TypePromise.drop n), e.requires, e.pre, none, none, false, false, e.preservesClosedPublicHeap, false, none⟩
+  ⟨⟨dropClosedPublicOps x.normal, x.exceptional⟩, e.promise.map (TypePromise.drop n), e.requires, e.pre, e.preClean, none, none, false, false, e.preservesClosedPublicHeap, false, none⟩
 
 theorem Effect.drop_preservesClosedPublic (n : Nat) (e : Effect) :
     (e.drop n).preservesClosedPublic = false := by

@@ -907,9 +907,9 @@ private theorem stepCheck_modClosure_sound {G : NormalGraph ι} {spec : CallEffe
           simp [isConfined, hnone]
         exact hkeep_pub loc hlt_s hnc
       have hfr_keep : ∀ u, FreshRegionAt ε.heap.length s.h u → FreshRegionAt ε.heap.length h' u := by
-        intro u ⟨sp, ls, hsp, hge, hls, hcs⟩
+        intro u ⟨⟨sp, ls, hsp, hge, hls, hcs⟩, hcl⟩
         have hlt_s : sp < s.h.length := (List.getElem?_eq_some_iff.mp hls).1
-        exact ⟨sp, ls, hsp, hge, by rw [hkeep_fresh sp hge hlt_s]; exact hls, hcs⟩
+        exact ⟨⟨sp, ls, hsp, hge, by rw [hkeep_fresh sp hge hlt_s]; exact hls, hcs⟩, hcl⟩
       refine ⟨hholds', shift_links_ok hsat.links, shift_freshSpines_ok hsat.freshSpines,
         (fun j hj => by
           obtain ⟨j₀, hm, rfl⟩ := List.mem_map.mp hj

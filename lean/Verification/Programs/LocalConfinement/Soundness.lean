@@ -190,7 +190,7 @@ private theorem ownedArrays_of_same {n : Nat} {W : WorldT n} {h h' : Heap} {ρ :
     (hsame : ∀ loc, Priv loc → h'[loc]? = h[loc]?) :
     OwnedArrays h' ρ ownedArr Priv := by
   intro y hy
-  refine ⟨(hoa y hy).1, fun loc hl => ?_⟩
+  refine ⟨(hoa y hy).1, fun loc hl => ?_, (hoa y hy).2.2⟩
   have hsc_eq : spineCells h' (ρ y) = spineCells h (ρ y) := by
     unfold spineCells; congr 1
     · cases ho : (fieldsOf (ρ y)).lookup arraySpineKey with
@@ -219,7 +219,7 @@ private theorem ownedArrays_of_same {n : Nat} {W : WorldT n} {h h' : Heap} {ρ :
             | _ => simp [HeapKnowledge.descriptorSpine] at hd
           all_goals (rw [hvx] at hd; simp [HeapKnowledge.descriptorSpine] at hd))
         simp [entriesAt, hsame sp hsp]
-  exact (hoa y hy).2 loc (by rw [← hsc_eq]; exact hl)
+  exact (hoa y hy).2.1 loc (by rw [← hsc_eq]; exact hl)
 
 theorem inspect_instantiate_vals {w : Nat} {t : Tm} {ρ : Env} {d : Nat}
     (hp : Purity.inspectTerm t = true) (hc : ProgramCertificates.checkScope (w + d) t = true)
@@ -350,7 +350,7 @@ private theorem elemWriteKeep_sound {w : Nat}
                   simp only [hrx, spineCells, Footprints.fieldsOf, hfd, entriesAt, hlu,
                     Option.bind_some, spineEntries, List.mem_append]
                   exact .inl hcm
-                have hcellP : Priv cell := (hoa x hxmem).2 cell hcell_in_spine
+                have hcellP : Priv cell := (hoa x hxmem).2.1 cell hcell_in_spine
                 cases hst2 with
                 | refl => simp [isVal] at hval
                 | next st3 hst3 =>
@@ -371,7 +371,7 @@ private theorem elemWriteKeep_sound {w : Nat}
                       have hnc : cell ≠ loc := fun e => hnp (e ▸ hcellP)
                       rw [hh', List.getElem?_set_ne hnt, List.getElem?_set_ne hnc]
                     refine ⟨hkeep, fun z hz => ⟨fun loc hl => .inl ((hoa z hz).1 loc hl),
-                      fun loc hl => ?_⟩, rfl⟩
+                      fun loc hl => ?_, (hoa z hz).2.2⟩, rfl⟩
                     obtain ⟨ocell, hrole_cell⟩ := spineCells_role_elem s.ok (hρ_ok x) hcell_in_spine
                     have hcellIn : ∀ {sp : Option Nat},
                         (∀ m, sp = some m → ∀ oc, roleAt s.W m ≠ some (.owned oc .elem)) →
@@ -389,7 +389,7 @@ private theorem elemWriteKeep_sound {w : Nat}
                           simpa [entriesAt, hh', List.getElem?_set_ne hteq, List.getElem?_set_ne hnc] using hme
                     simp only [spineCells, List.mem_append] at hl
                     rcases hl with hl | hl
-                    · exact .inl ((hoa z hz).2 loc (by
+                    · exact .inl ((hoa z hz).2.1 loc (by
                         simp only [spineCells, List.mem_append]
                         exact .inl (hcellIn (fun m hm oc hce => by
                           cases hrz : ρ z with
@@ -400,7 +400,7 @@ private theorem elemWriteKeep_sound {w : Nat}
                                 rw [hrz]; exact TolerantFrames.Reach.slot_mem_refs (c := cc) (i := oid) (lookup_mem_pair hm))
                             rw [hce] at hsr; exact hsr
                           | _ => rw [hrz] at hm; simp [Footprints.fieldsOf] at hm) hl)))
-                    · exact .inl ((hoa z hz).2 loc (by
+                    · exact .inl ((hoa z hz).2.1 loc (by
                         simp only [spineCells, List.mem_append]
                         exact .inr (hcellIn (fun m hm oc hce => by
                           cases hrz : ρ z with
@@ -433,7 +433,7 @@ private theorem elemWriteKeep_sound {w : Nat}
                       have hnt : target ≠ loc := fun e => hnp (e ▸ htargetP)
                       rw [hh', List.getElem?_set_ne hnt, List.getElem?_append_left hlt0]
                     refine ⟨hkeep, fun z hz => ⟨fun loc hl => .inl ((hoa z hz).1 loc hl),
-                      fun loc hl => ?_⟩, rfl⟩
+                      fun loc hl => ?_, (hoa z hz).2.2⟩, rfl⟩
                     have hcellIn : ∀ {sp : Option Nat},
                         (∀ m, sp = some m → m < s.h.length) →
                         (∀ c, some c ∈ entriesAt s.h sp → Priv c) →
@@ -449,7 +449,7 @@ private theorem elemWriteKeep_sound {w : Nat}
                           simp only [entriesAt, hh', List.getElem?_set_self hlt_app,
                             Option.bind_some, spineEntries, Option.getD_some] at hme
                           rcases ExpressionEffects.placeAt_mem hme with hme | rfl
-                          · exact .inl ((hoa x hxmem).2 loc (by
+                          · exact .inl ((hoa x hxmem).2.1 loc (by
                               simp only [hrx, spineCells, Footprints.fieldsOf, hfd, entriesAt, hlu,
                                 Option.bind_some, spineEntries, List.mem_append]
                               exact .inl hme))
@@ -463,7 +463,7 @@ private theorem elemWriteKeep_sound {w : Nat}
                     · exact hcellIn
                         (fun m hm => hlt m ((hoa z hz).1 m (by
                           cases hrz : ρ z <;> simp_all [HeapKnowledge.elementsOf, Footprints.fieldsOf])))
-                        (fun c hc => (hoa z hz).2 c (by simp only [spineCells, List.mem_append]; exact .inl hc))
+                        (fun c hc => (hoa z hz).2.1 c (by simp only [spineCells, List.mem_append]; exact .inl hc))
                         hl
                     · exact hcellIn
                         (fun m hm => by
@@ -479,7 +479,7 @@ private theorem elemWriteKeep_sound {w : Nat}
                               omega
                             | _ => simp [hrz, HeapKnowledge.descriptorSpine] at hm
                           | _ => simp [hrz, HeapKnowledge.descriptorSpine] at hm)
-                        (fun c hc => (hoa z hz).2 c (by simp only [spineCells, List.mem_append]; exact .inr hc))
+                        (fun c hc => (hoa z hz).2.1 c (by simp only [spineCells, List.mem_append]; exact .inr hc))
                         hl
         | setC2 _ s2 => exact absurd s2 (value_no_step hviv)
         | setC3 _ _ s2 => exact absurd s2 (value_no_step hvy)
@@ -497,7 +497,8 @@ theorem freshArrResult_owned {G : NormalGraph ι} {T : Fam} {eff : CallEffects.E
         (ExpressionEffects.actualsOf t) s.h) s.n s.W s.h t)
     (hsteps : Steps k s.h t s'.h v) (hval : isVal v = true) (hkn : k < s.n) :
     (∀ loc, HeapKnowledge.elementsOf v = some loc → s.h.length ≤ loc ∧ loc < s'.h.length) ∧
-    (∀ loc, some loc ∈ spineCells s'.h v → s.h.length ≤ loc ∧ loc < s'.h.length) := by
+    (∀ loc, some loc ∈ spineCells s'.h v → s.h.length ≤ loc ∧ loc < s'.h.length) ∧
+    Footprints.NoNonIndexOwnFields v := by
   have hcp := GraphCode.returnsPost_of_safePost hsafe k s'.h v hkn hsteps hval
   have hworld : ∀ {j n : Nat} {W : WorldT n} {h1 h2 : Heap} {t1 t2 : Tm} {Q : Post},
       j < n → WorldAdm W → HeapOk n W h1 → Steps j h1 t1 h2 t2 → SafePost (excOf G) T Q n W h1 t1 → isVal t2 = true →
@@ -541,7 +542,7 @@ theorem freshArrResult_owned {G : NormalGraph ι} {T : Fam} {eff : CallEffects.E
       obtain ⟨o, hrc⟩ := hsr; have := roleAt_lt hrc; omega
     | _ => simp [spineEntries] at hmem
   rcases Bool.or_eq_true_iff.mp hfr with hreg | hbuf_fo
-  · obtain ⟨sp, ls, hsp, hge_sp, hls, hcs⟩ := CallEffects.Effect.callPost_freshRegion hreg hcp
+  · obtain ⟨⟨sp, ls, hsp, hge_sp, hls, hcs⟩, hclean⟩ := CallEffects.Effect.callPost_freshRegion hreg hcp
     have hsp_lt : sp < s'.h.length := (List.getElem?_eq_some_iff.mp hls).1
     have hds_none : HeapKnowledge.descriptorSpine v = none := by
       cases hv0 : v with
@@ -556,7 +557,7 @@ theorem freshArrResult_owned {G : NormalGraph ι} {T : Fam} {eff : CallEffects.E
           exact absurd hsr.1 (by decide)
         | _ => rfl
       | _ => rfl
-    refine ⟨fun loc hl => ?_, fun loc hl => ?_⟩
+    refine ⟨fun loc hl => ?_, fun loc hl => ?_, hclean⟩
     · have heq : loc = sp := by
         cases hv0 : v with
         | objAt fs cd oid =>
@@ -571,7 +572,7 @@ theorem freshArrResult_owned {G : NormalGraph ι} {T : Fam} {eff : CallEffects.E
       exact ⟨hcs loc hl, hcell_lt sp loc hsp_lt (by simp [entriesAt, hls, spineEntries, hl])⟩
   · simp only [Bool.and_eq_true] at hbuf_fo
     obtain ⟨hbuf, hfo⟩ := hbuf_fo
-    obtain ⟨⟨bv, hvb, hbv_ge⟩, hcells_ge⟩ := CallEffects.Effect.callPost_freshBuffer hbuf hcp
+    obtain ⟨⟨bv, hvb, hbv_ge⟩, hcells_ge, hclean⟩ := CallEffects.Effect.callPost_freshBuffer hbuf hcp
     obtain ⟨⟨fs, cd, oid, rfl⟩, hown⟩ := CallEffects.Effect.callPost_freshObject hfo hcp
     have hown_lt : ∀ k loc, fs.lookup k = some loc → loc < s'.h.length := by
       intro k loc hlk
@@ -622,7 +623,7 @@ theorem freshArrResult_owned {G : NormalGraph ι} {T : Fam} {eff : CallEffects.E
             | identity => simp only [Cat, hbk] at hcat1; cases hcat1
           | _ => cases hvb
       · exact Nat.le_of_not_lt hlt
-    refine ⟨fun loc hl => ?_, fun loc hl => ?_⟩
+    refine ⟨fun loc hl => ?_, fun loc hl => ?_, hclean⟩
     · simp only [HeapKnowledge.elementsOf] at hl
       cases hlk : fs.lookup arraySpineKey with
       | some sp =>
@@ -1153,7 +1154,8 @@ theorem checkNode_sound_normal_with_gen {G : NormalGraph ι} {images : InstanceI
       (∀ loc, loc < s.h.length → ¬ Priv loc → s'.h[loc]? = s.h[loc]?) ∧
       OwnedArrays s'.h ρ (conf.at l).ownedArr (fun loc => Priv loc ∨ (s.h.length ≤ loc ∧ loc < s'.h.length)) ∧
       (∀ loc, HeapKnowledge.elementsOf v = some loc → s.h.length ≤ loc ∧ loc < s'.h.length) ∧
-      (∀ loc, some loc ∈ spineCells s'.h v → s.h.length ≤ loc ∧ loc < s'.h.length))
+      (∀ loc, some loc ∈ spineCells s'.h v → s.h.length ≤ loc ∧ loc < s'.h.length) ∧
+      Footprints.NoNonIndexOwnFields v)
     (hNoPrivLeak : noPrivLeakCall G images codes sums c node stepK deriv (conf.at l) = true →
       ClosedOut s'.h Priv) :
     (l ∈ conf.framedNodes →
@@ -1310,7 +1312,8 @@ theorem checkNode_sound_normal_with_gen {G : NormalGraph ι} {images : InstanceI
       intro x hx
       obtain ⟨y, hy, rfl⟩ := List.mem_map.mp hx
       exact ⟨fun loc hl => .inl ((hoa' y hy).1 loc (by simpa [push] using hl)),
-             fun loc hl => .inl ((hoa' y hy).2 loc (by simpa [push] using hl))⟩
+             fun loc hl => .inl ((hoa' y hy).2.1 loc (by simpa [push] using hl)),
+             by simpa [push] using (hoa' y hy).2.2⟩
     by_cases hfarr : (!conf.flatPriv && isFreshArrObjTerm c.context.length pre.ownedSpines node.expression) = true
     · simp only [hfarr, ↓reduceIte]
       simp only [Bool.and_eq_true, Bool.not_eq_true'] at hfarr
@@ -1353,7 +1356,7 @@ theorem checkNode_sound_normal_with_gen {G : NormalGraph ι} {images : InstanceI
                       obtain ⟨ls, hls, hls_priv⟩ := hos si hsi
                       rw [hex] at hsteps
                       simp only [instantiate, instantiateArgs, Nat.not_lt_zero, ↓reduceIte, Nat.sub_zero, hls] at hsteps
-                      obtain ⟨hff, hfe, hfc⟩ := steps_makeArrObj_fresh (hval_lt pi hpi) hval hsteps
+                      obtain ⟨hff, hfe, hfc, hclean⟩ := steps_makeArrObj_fresh (hval_lt pi hpi) hval hsteps
                       refine ⟨PrivExt, hsub_ext hce_insp, hbd_ext, hcl_ext, ?_, ?_, hos_ext, shift_holdersCoverB_add0 hhl_ext, fun h => by rw [h] at hfpF; cases hfpF⟩
                       · intro x hx
                         rcases List.mem_cons.mp hx with rfl | hx
@@ -1362,7 +1365,8 @@ theorem checkNode_sound_normal_with_gen {G : NormalGraph ι} {images : InstanceI
                       · intro x hx
                         rcases List.mem_cons.mp hx with rfl | hx
                         · refine ⟨fun loc hl => .inr (hfe loc (by simpa [push] using hl)),
-                            fun loc hl => .inl (hls_priv loc (hfc loc (by simpa [push] using hl)))⟩
+                            fun loc hl => .inl (hls_priv loc (hfc loc (by simpa [push] using hl))),
+                            by simpa [push] using hclean⟩
                         · exact hoa_ext x hx
                         | _ => simp [isFreshArrObjTerm] at hfarr
                       | _ => simp [isFreshArrObjTerm] at hfarr
@@ -1404,7 +1408,7 @@ theorem checkNode_sound_normal_with_gen {G : NormalGraph ι} {images : InstanceI
                                   have hpi_not_lt : ¬(pi < 1) := by omega
                                   simp only [instantiate, instantiateArgs, ↓reduceIte,
                                     show (0 : Nat) < 1 by omega, hpi_not_lt] at hsteps
-                                  obtain ⟨hff, hfe, hfc⟩ := steps_letArrObj_fresh (hval_lt (pi - 1) hpi)
+                                  obtain ⟨hff, hfe, hfc, hclean⟩ := steps_letArrObj_fresh (hval_lt (pi - 1) hpi)
                                     (hscoped (pi - 1)) hval hsteps
                                   refine ⟨PrivExt, hsub_ext hce_insp, hbd_ext, hcl_ext, ?_, ?_, hos_ext, shift_holdersCoverB_add0 hhl_ext, fun h => by rw [h] at hfpF; cases hfpF⟩
                                   · intro x hx
@@ -1414,7 +1418,8 @@ theorem checkNode_sound_normal_with_gen {G : NormalGraph ι} {images : InstanceI
                                   · intro x hx
                                     rcases List.mem_cons.mp hx with rfl | hx
                                     · refine ⟨fun loc hl => .inr (hfe loc (by simpa [push] using hl)),
-                                        fun loc hl => .inr (hfc loc (by simpa [push] using hl))⟩
+                                        fun loc hl => .inr (hfc loc (by simpa [push] using hl)),
+                                        by simpa [push] using hclean⟩
                                     · exact hoa_ext x hx
                                 | _ => simp [isFreshArrObjTerm] at hfarr
                             | _ => simp [isFreshArrObjTerm] at hfarr
@@ -1529,7 +1534,8 @@ theorem checkNode_sound_normal_with_gen {G : NormalGraph ι} {images : InstanceI
               rcases List.mem_cons.mp hx with rfl | hx
               · rcases hv_nu with rfl | rfl <;>
                   exact ⟨fun loc hl => by simp [push, HeapKnowledge.elementsOf] at hl,
-                    fun loc hl => by simp [push, spineCells, fieldsOf, HeapKnowledge.descriptorSpine, entriesAt] at hl⟩
+                    fun loc hl => by simp [push, spineCells, fieldsOf, HeapKnowledge.descriptorSpine, entriesAt] at hl,
+                    fun _ _ hf => by simp [push, fieldsOf] at hf⟩
               · exact hoa_ext x hx
           simp only [hnu, Bool.false_eq_true, ↓reduceIte]
           cases hex : node.expression with
@@ -1633,12 +1639,12 @@ theorem checkNode_sound_normal_with_gen {G : NormalGraph ι} {images : InstanceI
               rw [he0] at hfac; simp only [Bool.and_eq_true] at hfac
               simp only [confinedCallNormal, hfac.1.1, hfac.1.2, he0, hfac.2.1, Bool.true_or, Bool.and_self]
         have hce_fa : canExtend = true := by simp [canExtend, hcc]
-        obtain ⟨hkeep_out, hoa_c, hel_v, hcells_v⟩ := hFreshArr hfac
+        obtain ⟨hkeep_out, hoa_c, hel_v, hcells_v, hclean_v⟩ := hFreshArr hfac
         have hcl_ext : ClosedOut s'.h PrivExt := closedOut_of_keep_outside s.ok hcl hkeep_out
         have hoa_v : OwnedArrays s'.h (push v ρ) (0 :: pre.shift.ownedArr) PrivExt := by
           intro x hx
           rcases List.mem_cons.mp hx with rfl | hx
-          · exact ⟨fun loc hl => .inr (hel_v loc hl), fun loc hl => .inr (hcells_v loc hl)⟩
+          · exact ⟨fun loc hl => .inr (hel_v loc hl), fun loc hl => .inr (hcells_v loc hl), by simpa [push] using hclean_v⟩
           · exact shift_ownedArrays hoa_c x hx
         exact ⟨PrivExt, hsub_ext hce_fa, hbd_ext, hcl_ext, hof_ext, hoa_v, hos_ext, shift_holdersCoverB_add0 hhl_ext, fun h => by rw [h] at hfpF; cases hfpF⟩
       · simp only [hfa, Bool.false_eq_true, ↓reduceIte]; exact hShiftUnreach hun
@@ -1746,9 +1752,10 @@ theorem checkNode_sound_normal_with_gen {G : NormalGraph ι} {images : InstanceI
                 have hoa' : OwnedArrays s'.h (push v ρ) pre.shift.ownedArr Priv := by
                   intro z hz
                   obtain ⟨z₀, hz₀, rfl⟩ := List.mem_map.mp hz
-                  refine ⟨fun loc hl => (hoa z₀ hz₀).1 loc (by simpa [push] using hl), fun loc hl => ?_⟩
+                  refine ⟨fun loc hl => (hoa z₀ hz₀).1 loc (by simpa [push] using hl), fun loc hl => ?_,
+                    by simpa [push] using (hoa z₀ hz₀).2.2⟩
                   have := hsp (ρ z₀) (hρ_ok z₀)
-                  exact (hoa z₀ hz₀).2 loc (by simpa [push, this] using hl)
+                  exact (hoa z₀ hz₀).2.1 loc (by simpa [push, this] using hl)
                 have hflat' : conf.flatPriv = true → AllHeapNoPriv s'.h Priv := by
                   intro hfp
                   have hnoy : NoPriv Priv (ρ y) := by
@@ -1861,9 +1868,10 @@ theorem checkNode_sound_normal_with {G : NormalGraph ι} {images : InstanceImage
             rcases Bool.or_eq_true_iff.mp htree with htree | hreq
             · exact ExpressionEffects.selected_sound d htree hops heff hcodes hsums
                 (PromiseCalls.envOk_intRefines hctx he hkS.2.2.2.2.2) s.adm s.ok (by rw [hterm]; exact href)
-            · obtain ⟨eff', heff', hs⟩ := PromiseCalls.requiresTree_sound hcodes hsums d hreq
+            · obtain ⟨eff', heff', hs⟩ := PromiseCalls.requiresTree_sound_clean hcodes hsums d hreq
               rw [heff] at heff'; cases heff'
               exact hs (PromiseCalls.envOk_intRefines hctx he hkS.2.2.2.2.2) hkS s.adm s.ok (by rw [hterm]; exact href)
+                (fun x hx => (hconf.2.2.2.1 x hx).2.2)
           rw [hterm] at hsafe
           have hcp := GraphCode.returnsPost_of_safePost hsafe k s'.h v hkn hsteps hval
           rcases Bool.or_eq_true_iff.mp hfc with hfr | hsp
@@ -1905,16 +1913,17 @@ theorem checkNode_sound_normal_with {G : NormalGraph ι} {images : InstanceImage
             rcases Bool.or_eq_true_iff.mp htree with htree | hreq
             · exact ExpressionEffects.selected_sound d htree hops heff hcodes hsums
                 (PromiseCalls.envOk_intRefines hctx he hkS.2.2.2.2.2) s.adm s.ok (by rw [hterm]; exact href)
-            · obtain ⟨eff', heff', hs⟩ := PromiseCalls.requiresTree_sound hcodes hsums d hreq
+            · obtain ⟨eff', heff', hs⟩ := PromiseCalls.requiresTree_sound_clean hcodes hsums d hreq
               rw [heff] at heff'; cases heff'
               exact hs (PromiseCalls.envOk_intRefines hctx he hkS.2.2.2.2.2) hkS s.adm s.ok (by rw [hterm]; exact href)
+                (fun x hx => (hconf.2.2.2.1 x hx).2.2)
           rw [hterm] at hsafe
           have hcp := GraphCode.returnsPost_of_safePost hsafe k s'.h v hkn hsteps hval
           have hpf : Post (PromiseCalls.callerFrame eff node.expression) ρ s.h s'.h :=
             PromiseCalls.callerFrame_post (CallEffects.Effect.callPost_within hcp)
           obtain ⟨hkeep_out, hoa_c⟩ := frameConfined_sound hfc hpf s.ok s'.ok hconf.2.2.1 hconf.2.2.2.1 hρ_ok hρ'_ok
-          obtain ⟨hel_v, hcells_v⟩ := freshArrResult_owned hfr hsafe hsteps hval hkn
-          exact ⟨hkeep_out, hoa_c, hel_v, hcells_v⟩)
+          obtain ⟨hel_v, hcells_v, hclean_v⟩ := freshArrResult_owned hfr hsafe hsteps hval hkn
+          exact ⟨hkeep_out, hoa_c, hel_v, hcells_v, hclean_v⟩)
     (fun hnpl =>
       noPrivLeakCall_sound hnpl hcodes hsums he hkS
         (fun loc hp => (hconf.1 loc hp).2) hconf.2.1 (by have := hconf.2.2.2.2.2.1; dsimp only at this; rwa [hwl] at this)
@@ -2075,7 +2084,7 @@ theorem localRegion_mem_ge {m₀ : Nat} {h : Heap} {ρ : Env} {owned ownedArr fr
   | cells x =>
     simp only [localRegion, List.contains_iff_mem] at hlr
     simp only [Region.mem, List.contains_iff_mem] at hm
-    exact hbd l ((hoa x hlr).2 l hm)
+    exact hbd l ((hoa x hlr).2.1 l hm)
   | spine x p =>
     cases p with
     | nil =>
@@ -2126,7 +2135,7 @@ theorem localRegion_mem_ge {m₀ : Nat} {h : Heap} {ρ : Env} {owned ownedArr fr
     | nil =>
       simp only [localRegion, List.contains_iff_mem] at hlr
       simp only [Region.mem, HeapKnowledge.readPath, List.contains_iff_mem] at hm
-      exact hbd l ((hoa x hlr).2 l hm)
+      exact hbd l ((hoa x hlr).2.1 l hm)
     | cons _ _ => simp [localRegion] at hlr
   | _ => cases hlr
 

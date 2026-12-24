@@ -420,8 +420,14 @@ type ExitSchema = { frame: Frame; ensures: Formula[] };
 type Exits<A> = { normal: A; exceptional: A };
 type CallPromise = { guards: { param: Nat } } | { asserts: { param: Nat } };
 type CallEffect = { exits: Exits<ExitSchema>; promise: CallPromise | null;
-  requires: ElementKinds | null; pre: IndexFact[] };
+  requires: ElementKinds | null; pre: IndexFact[]; preClean?: Nat[] };
 ```
+
+`preClean`, when present, is a non-empty list of entry call positions required
+to hold clean arrays (`Footprints.NoNonIndexOwnFields`, no non-index own
+properties); empty `preClean` is omitted from the wire object (canonical key
+order `"pre" < "preClean" < "preservesPublic"`), and `"preClean": []` is
+refused by the decoder (`EffectCodec.decode`).
 
 `Arith` is the calculus's binary operator by its name. Each record is the
 Lean structure of the same fields in the same order, and each single-key

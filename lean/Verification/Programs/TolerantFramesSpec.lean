@@ -297,8 +297,9 @@ theorem plainOwnAlloc_of_plainNew {k mU : Nat} {U : WorldT mU} {h h' : Heap} {t 
 
 private theorem requiresApp_false_of_plainOwnAlloc {G : NormalGraph ι} {images : InstanceImageCheck G}
     {k : HeapKnowledge.Knowledge} {codes : CodeEntry ι → Bool} {sums : List (ReadSummary ι)}
-    {p : ProgramCertificates.Evidence ι} (hpo : ProgramTyping.isPlainOwnAlloc (claim p).term = true) :
-    PromiseCalls.requiresApp G images k codes sums p = false := by
+    {p : ProgramCertificates.Evidence ι} {ownedArr : List Nat}
+    (hpo : ProgramTyping.isPlainOwnAlloc (claim p).term = true) :
+    PromiseCalls.requiresApp G images k codes sums p ownedArr = false := by
   obtain ⟨j, r, ps⟩ := p
   cases r with
   | app _ | construct _ =>
@@ -318,8 +319,9 @@ private theorem requiresApp_false_of_plainOwnAlloc {G : NormalGraph ι} {images 
 
 private theorem requiresTree_false_of_plainOwnAlloc {G : NormalGraph ι} {images : InstanceImageCheck G}
     {k : HeapKnowledge.Knowledge} {codes : CodeEntry ι → Bool} {sums : List (ReadSummary ι)}
-    {p : ProgramCertificates.Evidence ι} (hpo : ProgramTyping.isPlainOwnAlloc (claim p).term = true) :
-    PromiseCalls.requiresTree G images k codes sums p = false := by
+    {p : ProgramCertificates.Evidence ι} {ownedArr : List Nat}
+    (hpo : ProgramTyping.isPlainOwnAlloc (claim p).term = true) :
+    PromiseCalls.requiresTree G images k codes sums p ownedArr = false := by
   obtain ⟨j, r, ps⟩ := p
   cases r with
   | sub c =>
@@ -639,10 +641,10 @@ allocates all own fields of its returned object with `isConfined = false`. -/
 theorem stepChecked_plainOwnAlloc {G : NormalGraph ι} {images : InstanceImageCheck G}
     {pc : PassChecker G images} {codes : CodeEntry ι → Bool}
     {c : PointClaim ι} {node : Node} {entry : SinglePass.State} {ms : List Nat}
-    {fresh : Nat} {answers ans : Answered G} {st : Stepped ι}
+    {fresh : Nat} {answers ans : Answered G} {st : Stepped ι} {ownedArr : List Nat}
     {I : List (PromiseCalls.Implication ι)} {start : List Nat} {ε : HeapKnowledge.EntryState}
     {ρ : Env} {m : Nat} {s : IndexedHeap}
-    (h : StepChecked G images pc codes c node entry ms fresh answers ans st false)
+    (h : StepChecked G images pc codes c node entry ms fresh answers ans st false ownedArr)
     (hpo : ProgramTyping.isPlainOwnAlloc node.expression = true)
     (hS : StateHolds G entry I start ε ρ m s) (he : EnvOk G c.context ρ s.n s.W)
     (hcodes : CodesSound G codes) (hsum : SummariesSound G images answers.summaries.toList)
@@ -657,25 +659,27 @@ theorem stepChecked_plainOwnAlloc {G : NormalGraph ι} {images : InstanceImageCh
     rw [hi] at hpo; simp [ProgramTyping.isPlainOwnAlloc] at hpo
   · have hsum' := (hss hsum).2
     rcases hacc with hacc1 | ⟨images', hext, hacc2⟩
-    · rcases hacc1 with ⟨out, pre, hsel, hpt, -⟩ | ⟨hfalse, -⟩
+    · rcases hacc1 with ⟨out, pre, hsel, hpt, -⟩ | ⟨hfalse, -⟩ | ⟨-, p, -, -, hclm, hrt, -⟩
       · obtain ⟨sub, hty⟩ := passRunChecker_plainOwnAlloc (j := jOf G c node entry ms)
           hpo (passTreeCheck_ok hpt) hsel hcodes hsum'
         exact ProgramTyping.HasTyUsing.sound_plainOwnAlloc hty hpo heR s.adm s.ok href
       · cases hfalse
-    · rcases hacc2 with ⟨out, pre, hsel, hpt, -⟩ | ⟨hfalse, -⟩
+      · rw [requiresTree_false_of_plainOwnAlloc (hclm ▸ hpo)] at hrt; cases hrt
+    · rcases hacc2 with ⟨out, pre, hsel, hpt, -⟩ | ⟨hfalse, -⟩ | ⟨-, p, -, -, hclm, hrt, -⟩
       · have hsum2 := ProgramCertificates.summariesSound_knownExt hext hsum'
         obtain ⟨sub, hty⟩ := passRunChecker_plainOwnAlloc (j := jOf G c node entry ms)
           hpo (passTreeCheck_ok hpt) hsel hcodes hsum2
         exact ProgramTyping.HasTyUsing.sound_plainOwnAlloc hty hpo heR s.adm s.ok href
       · cases hfalse
+      · rw [requiresTree_false_of_plainOwnAlloc (hclm ▸ hpo)] at hrt; cases hrt
 
 /-- Every checked promise call (`PromiseCalls.promiseOf G d = some _`) returns
 a primitive (`true`, `false`, or `undefined`). -/
 theorem promiseOf_result_prim {G : NormalGraph ι} {images : InstanceImageCheck G} {d : ProgramCertificates.Evidence ι}
     {codes : CodeEntry ι → Bool} {sums : List (ReadSummary ι)} {k : HeapKnowledge.Knowledge}
-    {x : CallEffects.Effect × Nat × Ty ι}
+    {ownedArr : List Nat} {x : CallEffects.Effect × Nat × Ty ι}
     (hp : PromiseCalls.promiseOf G d = some x)
-    (hc : checkTreeUsing G images d codes sums = true ∨ PromiseCalls.requiresTree G images k codes sums d = true)
+    (hc : checkTreeUsing G images d codes sums = true ∨ PromiseCalls.requiresTree G images k codes sums d ownedArr = true)
     (hcodes : CodesSound G codes) (hsums : SummariesSound G images sums)
     {ρ n W h} (he : EnvOk G (claim d).context ρ n W) (hw : WorldAdm W) (hh : HeapOk n W h)
     (href : RefsOk W (instantiate 0 ρ (claim d).term)) :
@@ -717,7 +721,7 @@ theorem promiseOf_result_prim {G : NormalGraph ι} {images : InstanceImageCheck 
   split at hsome
   case isFalse => contradiction
   rename_i hsig
-  obtain ⟨hrecv, hargsig, hreq, hpre, hpoly⟩ := hsig
+  obtain ⟨hrecv, hargsig, hreq, hpre, hpreClean, hpoly⟩ := hsig
   have context : ∀ p ∈ jf :: jr :: jas, p.context = Γ := by
     intro p hp'
     simp only [List.mem_cons] at hp'
@@ -765,7 +769,7 @@ theorem promiseOf_result_prim {G : NormalGraph ι} {images : InstanceImageCheck 
       (Adm.of_transfer (fun ha j hj U hx => ArgsShort_transfer (fun T hm => by
         obtain ⟨p, hp', rfl⟩ := List.mem_map.mp hm; exact meaning_adm G p.type) ha j hj U hx))
       (meaning_adm G jr.type) (by simpa [List.map_map, Function.comp_def, CallEffects.PolyArgsShort.eq_none hpoly] using hpw) hr hrval hvs ha hw hh
-      (CallEffects.Effect.requires_none hreq hpre _ _ _)
+      (CallEffects.Effect.requires_none hreq hpre hpreClean _ _ _)
       (by simpa [claim, htf, htr, instantiate, instantiateArgs_eq_map] using href)
     have hterm : instantiate 0 ρ (.invoke f rv args) = .invoke (instantiate 0 ρ jf.term)
         (instantiate 0 ρ jr.term) (args.map (instantiate 0 ρ)) := by
@@ -874,8 +878,8 @@ combining `hjY` with `stepChecked_plainOwnAlloc`, `selected_exits_sound` /
 theorem stepExtra_plainFresh {G : NormalGraph ι} {images images_c : InstanceImageCheck G}
     {codes : CodeEntry ι → Bool} {sums : List (ReadSummary ι)} {pc : PassChecker G images}
     {P : Program} {w : Walk ι} {startNames : List Nat} {ctx : Nat → List (Ty ι)}
-    {ε : HeapKnowledge.EntryState} {l m : Nat}
-    {na : NodeChecked G images codes pc P w startNames ctx l false} {ys : List (PromiseCalls.Yield ι)}
+    {ε : HeapKnowledge.EntryState} {l m : Nat} {ownedArr : List Nat}
+    {na : NodeChecked G images codes pc P w startNames ctx l false ownedArr} {ys : List (PromiseCalls.Yield ι)}
     {ρ : Env} {s : IndexedHeap} {cn ce : Footprints.Closed}
     (hS : StateHolds G na.entry (w.implies l) startNames ε ρ m s)
     (he : EnvOk G na.c.context ρ s.n s.W)
@@ -1065,6 +1069,10 @@ theorem specd_of_walk_with {G : NormalGraph ι} {I : InstanceImageCheck G} {c : 
       k < s.n →
       ∀ x ∈ specConfOwned c.confinement l, ∀ loc u,
         (fieldsOf (ρ x)).lookup GraphCode.ArgumentRegionFresh.cellKey = some loc → s.h[loc]? = some u → h'[loc]? = some u)
+    (hclean : ∀ η, admits η → ∀ {k₀ : Nat} (W₀ : WorldT k₀) (ε : HeapKnowledge.EntryState),
+      ∀ l (_hl : r.w.visited l) ρ (s : IndexedHeap),
+      pre η k₀ W₀ ε ε.heap.length l ρ ε.heap.length s →
+      ∀ x ∈ Target.ownedArrAt c.confinement l, Footprints.NoNonIndexOwnFields (ρ x))
     (hstart : ∀ η, admits η → ∀ ρ (s : IndexedHeap),
       EnvOk (reassign G η) c.inputs ρ s.n s.W → HeapSeparation.Holds c.entrySeparation ρ →
       HeapKnowledge.IndexHolds ⟨ρ, s.h⟩ c.entryIndices ρ s.h →
@@ -1150,7 +1158,7 @@ theorem specd_of_walk_with {G : NormalGraph ι} {I : InstanceImageCheck G} {c : 
       have hl : r.w.visited l := hpass.1
       let na0 := r.node l hl
       have hpf_flag : c.poly.isSome = false := by simp [hpoly]
-      let na : NodeChecked G' (I.reassign η) c.codes pc' c.P r.w (List.range c.inputs.length) r.ctx l :=
+      let na : NodeChecked G' (I.reassign η) c.codes pc' c.P r.w (List.range c.inputs.length) r.ctx l false (Target.ownedArrAt c.confinement l) :=
         (nodeChecked_reassign hpc na0).castAllowPoly hpf_flag
       have hnode_eq : node = na.node := by
         have h1 := na.hP; rw [hP_l] at h1; exact Option.some.inj h1
@@ -1196,7 +1204,8 @@ theorem specd_of_walk_with {G : NormalGraph ι} {I : InstanceImageCheck G} {c : 
       have he_l : EnvOk G' na.c.context ρ s.n s.W := na.hctx ▸ hctx_ok
       refine ⟨na.node, hP_l, fun href hρ => ?_⟩
       obtain ⟨Ξ, T, cn, ce_cl, Qn, Qe, hsaf, hobl, hstep_ok⟩ := hck href hρ
-      obtain ⟨-, hkS, -, _, _, hparts⟩ := stepChecked_parts na.hstep hS na.wf na.below na.width he_l hcodes' na.sums
+      obtain ⟨-, hkS, -, _, _, hparts⟩ :=
+        stepChecked_parts_clean na.hstep hS na.wf na.below na.width he_l hcodes' na.sums (hclean η hη W ε l hl ρ s hp1)
       have hsafe_ty := SafePostW.erase (SafePostExc.post (hparts.1 href hρ))
       have hsaf_st := safePostExc_with_steps_both hsaf
       refine ⟨fun j U e => Ξ j U e ∧ RefsOk U e ∧ ∃ k h' t', k < s.n ∧ Steps k s.h (instantiate 0 ρ na.node.expression) h' t' ∧ Raises t' e,
@@ -1389,6 +1398,10 @@ theorem specd_of_walk {G : NormalGraph ι} {I : InstanceImageCheck G} {c : Targe
       k < s.n →
       ∀ x ∈ specConfOwned c.confinement l, ∀ loc u,
         (fieldsOf (ρ x)).lookup GraphCode.ArgumentRegionFresh.cellKey = some loc → s.h[loc]? = some u → h'[loc]? = some u)
+    (hclean : ∀ η, admits η → ∀ {k₀ : Nat} (W₀ : WorldT k₀) (ε : HeapKnowledge.EntryState),
+      ∀ l (_hl : r.w.visited l) ρ (s : IndexedHeap),
+      pre η k₀ W₀ ε ε.heap.length l ρ ε.heap.length s →
+      ∀ x ∈ Target.ownedArrAt c.confinement l, Footprints.NoNonIndexOwnFields (ρ x))
     (hstart : ∀ η, admits η → ∀ ρ (s : IndexedHeap),
       EnvOk (reassign G η) c.inputs ρ s.n s.W → HeapSeparation.Holds c.entrySeparation ρ →
       HeapKnowledge.IndexHolds ⟨ρ, s.h⟩ c.entryIndices ρ s.h →
@@ -1413,7 +1426,7 @@ theorem specd_of_walk {G : NormalGraph ι} {I : InstanceImageCheck G} {c : Targe
   intro sp onThrow freshRegion freshObj freshArrFields ce hsp E K hP η hη n W h L d comp he hpub hce hmcl hgo
   exact HeapObservations.SafePostExcV.weaken (fun _ _ _ _ h => h.2) (fun _ _ _ _ h => h)
     (specd_of_walk_with publicEntry modClosureEntry (fun _ _ _ => True) hpub_eq hp hfc hchk hpoly
-      (Qextra := fun _ _ _ _ _ _ _ _ => True) hwalk hac hanti howned
+      (Qextra := fun _ _ _ _ _ _ _ _ => True) hwalk hac hanti howned hclean
       (fun η hη ρ s hv hs hi hpub hmcl _ => hstart η hη ρ s hv hs hi hpub hmcl)
       sp onThrow freshRegion freshObj freshArrFields ce hsp E K hP η hη n W h L d comp he hpub hce hmcl trivial hgo)
 

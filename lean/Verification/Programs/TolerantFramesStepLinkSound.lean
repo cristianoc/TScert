@@ -335,13 +335,14 @@ selection those of the final answers `ans`, where the summaries of `a0` and
 reads, without the searches' results. -/
 def StepChecked (G : NormalGraph ι) (images : InstanceImageCheck G) (pc : PassChecker G images)
     (codes : CodeEntry ι → Bool) (c : PointClaim ι) (node : Node) (entry : SinglePass.State) (ms : List Nat)
-    (fresh : Nat) (answers ans : Answered G) (st : Stepped ι) (allowPoly : Bool := false) : Prop :=
+    (fresh : Nat) (answers ans : Answered G) (st : Stepped ι) (allowPoly : Bool := false)
+    (ownedArr : List Nat := []) : Prop :=
   (∃ x, copiedOf G c entry node.expression = some x ∧ st.result = x ∧ st.store = entry.store ∧
       st.fresh = fresh ∧ st.copied = true ∧ st.stepK = {} ∧ st.stepOut = {} ∧ ans = answers) ∨
     (copiedOf G c entry node.expression = none ∧ ∃ (effect : StepEvidence ι) (a0 : Answered G),
-      (StepAccepted G images pc codes c node entry ms fresh effect ans.summaries.toList st allowPoly ∨
+      (StepAccepted G images pc codes c node entry ms fresh effect ans.summaries.toList st allowPoly ownedArr ∨
         ∃ images', KnownExt images images' ∧
-          StepAccepted G images' .ordinary codes c node entry ms fresh effect ans.summaries.toList st allowPoly) ∧
+          StepAccepted G images' .ordinary codes c node entry ms fresh effect ans.summaries.toList st allowPoly ownedArr) ∧
       (SummariesSound G images answers.summaries.toList →
         SummariesSound G images a0.summaries.toList ∧ SummariesSound G images ans.summaries.toList))
 
@@ -364,18 +365,18 @@ theorem stepChecked_of_step {G : NormalGraph ι} {images : InstanceImageCheck G}
     {suggestions : List (Sequent ι)} {index : KnownIndex ι} {codes : CodeEntry ι → Bool}
     {aliases : List (ι × ι)} {pc : PassChecker G images} {undefTy : Option (Ty ι)}
     {l : Nat} {node : Node} {c : PointClaim ι} {entry : SinglePass.State} {ms : List Nat} {fresh : Nat}
-    {answers : Answered G} {allowPoly : Bool} {st : Stepped ι} {stats : StepStats} {ans : Answered G}
+    {answers : Answered G} {allowPoly : Bool} {ownedArr : List Nat} {st : Stepped ι} {stats : StepStats} {ans : Answered G}
     (h : checkedStep G images pool fuel suggestions index codes aliases pc undefTy l node c entry ms fresh
-      answers allowPoly = (Except.ok st, stats, ans))
+      answers allowPoly ownedArr = (Except.ok st, stats, ans))
     (hdir : DirectKeepsSummaries G images undefTy)
     (hsrch : SearchKeepsSummaries G images pool fuel suggestions index codes aliases pc.checker) :
-    StepChecked G images pc codes c node entry ms fresh answers ans st allowPoly := by
+    StepChecked G images pc codes c node entry ms fresh answers ans st allowPoly ownedArr := by
   rcases checkedStep_ok h with hcopy | ⟨hc, effect, a0, a1, ha0, ha1, hacc, hans⟩
   · exact .inl hcopy
   · subst hans
-    have hacc' : StepAccepted G images pc codes c node entry ms fresh effect ans.summaries.toList st allowPoly ∨
+    have hacc' : StepAccepted G images pc codes c node entry ms fresh effect ans.summaries.toList st allowPoly ownedArr ∨
         ∃ images', KnownExt images images' ∧
-          StepAccepted G images' .ordinary codes c node entry ms fresh effect ans.summaries.toList st allowPoly := by
+          StepAccepted G images' .ordinary codes c node entry ms fresh effect ans.summaries.toList st allowPoly ownedArr := by
       cases pc with
       | ordinary => exact .inr ⟨ans.images images, ans.images_knownExt images, hacc⟩
       | qualified _ _ => exact .inl hacc
@@ -391,21 +392,20 @@ theorem stepChecked_of_step {G : NormalGraph ι} {images : InstanceImageCheck G}
 
 
 omit [Instantiates ι] in
-/-- **The step theorem, in parts, with the searches as oracles**: from a
-step's conditions (`StepChecked`), whose evidence is whatever the searches
-returned, the summary table stays checked, the step's knowledge holds, the
-result is an entry name or the fresh one, and the exits' assertions hold
-(`StepParts`) for closed effects `cn`, `ce`; `checkedStep_parts` is this
-theorem at an accepted `checkedStep`. -/
-theorem stepChecked_parts {G : NormalGraph ι} {images : InstanceImageCheck G} {codes : CodeEntry ι → Bool}
+/-- **The step theorem, in parts, with clean-array preconditions discharged by
+`ownedArr`**: extends `stepChecked_parts` with the third disjunct of
+`StepAccepted`, where `PromiseCalls.requiresTree ... ownedArr` discharges
+`preClean` from `hclean`. -/
+theorem stepChecked_parts_clean {G : NormalGraph ι} {images : InstanceImageCheck G} {codes : CodeEntry ι → Bool}
     {pc : PassChecker G images} {node : Node} {c : PointClaim ι} {entry : SinglePass.State} {ms : List Nat}
-    {fresh : Nat} {answers : Answered G} {st : Stepped ι} {ans : Answered G}
-    (h : StepChecked G images pc codes c node entry ms fresh answers ans st)
+    {fresh : Nat} {answers : Answered G} {ownedArr : List Nat} {st : Stepped ι} {ans : Answered G}
+    (h : StepChecked G images pc codes c node entry ms fresh answers ans st false ownedArr)
     {I : List (PromiseCalls.Implication ι)} {start : List Nat} {ρ : Env} {m : Nat} {s : IndexedHeap}
     (hS : StateHolds G entry I start ε ρ m s) (w : StoreWF entry.store) (hnb : NamesBelow entry I start fresh)
     (hwidth : entry.names.length ≤ c.context.length)
     (he : EnvOk G c.context ρ s.n s.W) (hcodes : CodesSound G codes)
-    (hsum : SummariesSound G images answers.summaries.toList) :
+    (hsum : SummariesSound G images answers.summaries.toList)
+    (hclean : ∀ x ∈ ownedArr, Footprints.NoNonIndexOwnFields (ρ x)) :
     SummariesSound G images ans.summaries.toList ∧ HeapKnowledge.Holds st.stepK ε ρ s.h ∧
     ((st.result < fresh ∧ st.fresh = fresh) ∨ (st.result = fresh ∧ st.fresh = fresh + 1)) ∧
     ∃ cn ce : Footprints.Closed, StepParts G c.type cn ce node.expression st.stepOut ε
@@ -441,17 +441,16 @@ theorem stepChecked_parts {G : NormalGraph ι} {images : InstanceImageCheck G} {
   · obtain ⟨-, hs1⟩ := hss hsum
     have hacc' : ∃ (images' : InstanceImageCheck G) (pc' : PassChecker G images'),
         SummariesSound G images' ans.summaries.toList ∧
-        StepAccepted G images' pc' codes c node entry ms fresh effect ans.summaries.toList st := by
+        StepAccepted G images' pc' codes c node entry ms fresh effect ans.summaries.toList st false ownedArr := by
       rcases hacc with hacc | ⟨images', hext, hacc⟩
       · exact ⟨images, pc, hs1, hacc⟩
       · exact ⟨images', .ordinary, summariesSound_knownExt hext hs1, hacc⟩
     obtain ⟨images', pc', hs1', hacc''⟩ := hacc'
-    rcases hacc'' with ⟨out, pre, hsel, htree, hres, hfresh, -, -, hpres, hwrit⟩ | ⟨hpoly, -⟩
-    case inr => cases hpoly
-    -- The result's name: a slot's name its value holds, or the fresh one.
-    have hkv : ∀ k h' v, Steps k s.h (instantiate 0 ρ node.expression) h' v → isVal v = true →
+    -- The result's name helper (shared by ordinary and clean-array branches).
+    have hkv_of : st.result = (resultOf node.expression entry.names entry.store fresh).1 →
+        ∀ k h' v, Steps k s.h (instantiate 0 ρ node.expression) h' v → isVal v = true →
         NamesBelow entry I start st.result ∨ η st.result = v := by
-      intro k h' v hsteps hvv
+      intro hres k h' v hsteps hvv
       rcases resultOf_cases node.expression entry.names entry.store fresh with
         ⟨i, hi, hx, -⟩ | ⟨f, j, o, hi, ho, hy, -⟩ | ⟨hr1, -⟩
       · right
@@ -463,8 +462,7 @@ theorem stepChecked_parts {G : NormalGraph ι} {images : InstanceImageCheck G} {
         have hv : isVal (ρ i) = true := (meaning_value (he.2 i A hA)).1
         rw [PromiseCalls.steps_value hv hsteps]
         exact (hn i _ hx).symm
-      · -- A read through the read link the store holds: the link's value.
-        right
+      · right
         rw [hres]
         obtain ⟨g, hg, hga, hgc, hgf, hgv⟩ := readName_some hy
         have hl : HeapLinks.Holds [g] η s.h := hst (.link g) (about_storeAll hg)
@@ -474,7 +472,10 @@ theorem stepChecked_parts {G : NormalGraph ι} {images : InstanceImageCheck G} {
         rw [← hgv]
         exact (link_read_value hl hga (fun _ _ hu => Reach.heap_isVal hu) hsteps hvv).symm
       · left; rw [hres, hr1]; exact hnb
-    have hres' : (st.result < fresh ∧ st.fresh = fresh) ∨ (st.result = fresh ∧ st.fresh = fresh + 1) := by
+    have hres_of : st.result = (resultOf node.expression entry.names entry.store fresh).1 →
+        st.fresh = (resultOf node.expression entry.names entry.store fresh).2 →
+        (st.result < fresh ∧ st.fresh = fresh) ∨ (st.result = fresh ∧ st.fresh = fresh + 1) := by
+      intro hres hfresh
       rcases resultOf_cases node.expression entry.names entry.store fresh with
         ⟨i, -, hx, hf⟩ | ⟨f, j, o, -, -, hy, hf⟩ | ⟨hr1, hf⟩
       · exact .inl ⟨hres ▸ hnb.1 _ (List.mem_of_getElem? hx), hfresh.trans hf⟩
@@ -482,34 +483,136 @@ theorem stepChecked_parts {G : NormalGraph ι} {images : InstanceImageCheck G} {
         refine .inl ⟨hres ▸ hgv ▸ hnb.2.1 (.link g) (about_storeAll hg) g.value ?_, hfresh.trans hf⟩
         simp [Atom.names]
       · exact .inr ⟨hres.trans hr1, hfresh.trans hf⟩
-    have hok : pc'.selectChecks = false → passTreeOk G images' (kOf G c entry ms (wholeOf G c.context entry.store node.expression)) codes
-        ans.summaries.toList effect = true := fun hs => passTreeCheck_ok htree hs
-    by_cases hp : (pc'.checker.normal (jOf G c node entry ms) (kOf G c entry ms (wholeOf G c.context entry.store node.expression)) effect
-        codes ans.summaries.toList == Footprints.Closed.empty) = true
-    · obtain ⟨hstore, hK, hO⟩ := hpres hp
-      refine ⟨hs1, by rw [hK]; exact hk.1, hres', Footprints.Closed.empty, Footprints.Closed.top,
-        ⟨?_, ?_, ?_⟩⟩
-      · intro href hρ; rw [hO]; exact preserving_judgment_two (beq_iff_eq.mp hp) hok hsel hcodes hs1' heR hk.1 s.adm s.ok hρ href
-      · intro k h' v s' hsteps hv ha hh hout
-        rw [hstore]
-        refine stateHolds_pushed hn hI hF hstart ha.1 (hkv k h' v hsteps hv) ?_
-        rw [hO] at hout
-        exact preserving_spine hn (hkv k h' v hsteps hv)
-          (fun a ha' => named_keep_box (Footprints.Closed.empty_le _) hst s' ha a ha') (hh ▸ hout)
-      · intro s' ha; exact stateHolds_throw hS w ha.1
-    · have hpf : (pc'.checker.normal (jOf G c node entry ms) (kOf G c entry ms (wholeOf G c.context entry.store node.expression)) effect
-          codes ans.summaries.toList == Footprints.Closed.empty) = false := by simpa using hp
-      obtain ⟨out', hwc, hsel', hstore, hK, hO⟩ := hwrit hpf
-      have hrun := pass_select_whole htree hwc hsel'
-      refine ⟨hs1, by rw [hK]; split; exact hk.2; exact PromiseCalls.holds_withInts hk.2 hk.1, hres', Footprints.Closed.top, Footprints.Closed.top,
-        ⟨?_, ?_, ?_⟩⟩
-      · intro href hρ; rw [hO]; exact top_judgment (passRunChecker pc') hrun hcodes hs1' heR hk.2 s.adm s.ok hρ href
-      · intro k h' v s' hsteps hv ha hh hout
-        rw [hstore]
-        refine stateHolds_pushed hn hI hF hstart ha.1 (hkv k h' v hsteps hv) ?_
-        rw [hO] at hout
-        exact writing_spine w hn (hkv k h' v hsteps hv) hst (hh ▸ hout)
-      · intro s' ha; exact stateHolds_throw hS w ha.1
+    rcases hacc'' with ⟨out, pre, hsel, htree, hres, hfresh, -, -, hpres, hwrit⟩ |
+      ⟨hpoly, -⟩ |
+      ⟨-, p, -, -, hclm, hrt, hres, hfresh, -, -, -, hkeep_t, hkeep_f⟩
+    · have hkv := hkv_of hres
+      have hres' := hres_of hres hfresh
+      have hok : pc'.selectChecks = false → passTreeOk G images' (kOf G c entry ms (wholeOf G c.context entry.store node.expression)) codes
+          ans.summaries.toList effect = true := fun hs => passTreeCheck_ok htree hs
+      by_cases hp : (pc'.checker.normal (jOf G c node entry ms) (kOf G c entry ms (wholeOf G c.context entry.store node.expression)) effect
+          codes ans.summaries.toList == Footprints.Closed.empty) = true
+      · obtain ⟨hstore, hK, hO⟩ := hpres hp
+        refine ⟨hs1, by rw [hK]; exact hk.1, hres', Footprints.Closed.empty, Footprints.Closed.top,
+          ⟨?_, ?_, ?_⟩⟩
+        · intro href hρ; rw [hO]; exact preserving_judgment_two (beq_iff_eq.mp hp) hok hsel hcodes hs1' heR hk.1 s.adm s.ok hρ href
+        · intro k h' v s' hsteps hv ha hh hout
+          rw [hstore]
+          refine stateHolds_pushed hn hI hF hstart ha.1 (hkv k h' v hsteps hv) ?_
+          rw [hO] at hout
+          exact preserving_spine hn (hkv k h' v hsteps hv)
+            (fun a ha' => named_keep_box (Footprints.Closed.empty_le _) hst s' ha a ha') (hh ▸ hout)
+        · intro s' ha; exact stateHolds_throw hS w ha.1
+      · have hpf : (pc'.checker.normal (jOf G c node entry ms) (kOf G c entry ms (wholeOf G c.context entry.store node.expression)) effect
+            codes ans.summaries.toList == Footprints.Closed.empty) = false := by simpa using hp
+        obtain ⟨out', hwc, hsel', hstore, hK, hO⟩ := hwrit hpf
+        have hrun := pass_select_whole htree hwc hsel'
+        refine ⟨hs1, by rw [hK]; split; exact hk.2; exact PromiseCalls.holds_withInts hk.2 hk.1, hres', Footprints.Closed.top, Footprints.Closed.top,
+          ⟨?_, ?_, ?_⟩⟩
+        · intro href hρ; rw [hO]; exact top_judgment (passRunChecker pc') hrun hcodes hs1' heR hk.2 s.adm s.ok hρ href
+        · intro k h' v s' hsteps hv ha hh hout
+          rw [hstore]
+          refine stateHolds_pushed hn hI hF hstart ha.1 (hkv k h' v hsteps hv) ?_
+          rw [hO] at hout
+          exact writing_spine w hn (hkv k h' v hsteps hv) hst (hh ▸ hout)
+        · intro s' ha; exact stateHolds_throw hS w ha.1
+    · cases hpoly
+    · -- Clean-array call accepted by `requiresTree ... ownedArr`.
+      have hkv := hkv_of hres
+      have hres' := hres_of hres hfresh
+      by_cases hkp : ((ExpressionEffects.selectedEffect p).any PromiseCalls.keepsHeap) = true
+      · obtain ⟨hstore, hK, hO⟩ := hkeep_t hkp
+        refine ⟨hs1, by rw [hK]; exact hk.1, hres', Footprints.Closed.empty, Footprints.Closed.top,
+          ⟨?_, ?_, ?_⟩⟩
+        · intro href hρ
+          rw [hO]
+          have hboth := cross_upto s.n (fun _ _ _ _ _ _ _ _ hb _ => hb) s.W s.W s.h _ s.ok s.ok
+            (PromiseCalls.cleanRequiresOutput_keeps hclm hrt hkp hcodes hs1' heR hk.1 s.adm s.ok href hclean)
+            (PromiseCalls.cleanRequiresOutput_sound hclm hrt hcodes hs1' heR hk.1 s.adm s.ok href hρ hclean)
+          exact SafePostExc.weaken (fun _ _ hq => ⟨hq.2.1.1, hq.2.2⟩)
+            (fun _ hq => ⟨Footprints.Closed.holds_top.mpr hq, trivial⟩) (safePost_grow s.h.length (Nat.le_refl _) hboth)
+        · intro k h' v s' hsteps hv ha hh hout
+          rw [hstore]
+          refine stateHolds_pushed hn hI hF hstart ha.1 (hkv k h' v hsteps hv) ?_
+          rw [hO] at hout
+          exact preserving_spine hn (hkv k h' v hsteps hv)
+            (fun a ha' => named_keep_box (Footprints.Closed.empty_le _) hst s' ha a ha') (hh ▸ hout)
+        · intro s' ha; exact stateHolds_throw hS w ha.1
+      · have hkpf : ((ExpressionEffects.selectedEffect p).any PromiseCalls.keepsHeap) = false := by simpa using hkp
+        obtain ⟨hrtW, hstore, hK, hO⟩ := hkeep_f hkpf
+        refine ⟨hs1, by rw [hK]; split; exact hk.2; exact PromiseCalls.holds_withInts hk.2 hk.1, hres',
+          Footprints.Closed.top, Footprints.Closed.top, ⟨?_, ?_, ?_⟩⟩
+        · intro href hρ
+          rw [hO]
+          exact SafePostExc.weaken (fun _ _ hq => ⟨Footprints.Closed.holds_top.mpr hq.1, hq.2⟩)
+            (fun _ hq => ⟨Footprints.Closed.holds_top.mpr hq, trivial⟩)
+            (safePost_grow s.h.length (Nat.le_refl _)
+              (PromiseCalls.cleanRequiresOutput_sound hclm hrtW hcodes hs1' heR hk.2 s.adm s.ok href hρ hclean))
+        · intro k h' v s' hsteps hv ha hh hout
+          rw [hstore]
+          refine stateHolds_pushed hn hI hF hstart ha.1 (hkv k h' v hsteps hv) ?_
+          rw [hO] at hout
+          exact writing_spine w hn (hkv k h' v hsteps hv) hst (hh ▸ hout)
+        · intro s' ha; exact stateHolds_throw hS w ha.1
+
+omit [Instantiates ι] in
+/-- **The step theorem, in parts, with the searches as oracles**: from a
+step's conditions (`StepChecked`), whose evidence is whatever the searches
+returned, the summary table stays checked, the step's knowledge holds, the
+result is an entry name or the fresh one, and the exits' assertions hold
+(`StepParts`) for closed effects `cn`, `ce`; `checkedStep_parts` is this
+theorem at an accepted `checkedStep`. -/
+theorem stepChecked_parts {G : NormalGraph ι} {images : InstanceImageCheck G} {codes : CodeEntry ι → Bool}
+    {pc : PassChecker G images} {node : Node} {c : PointClaim ι} {entry : SinglePass.State} {ms : List Nat}
+    {fresh : Nat} {answers : Answered G} {st : Stepped ι} {ans : Answered G}
+    (h : StepChecked G images pc codes c node entry ms fresh answers ans st)
+    {I : List (PromiseCalls.Implication ι)} {start : List Nat} {ρ : Env} {m : Nat} {s : IndexedHeap}
+    (hS : StateHolds G entry I start ε ρ m s) (w : StoreWF entry.store) (hnb : NamesBelow entry I start fresh)
+    (hwidth : entry.names.length ≤ c.context.length)
+    (he : EnvOk G c.context ρ s.n s.W) (hcodes : CodesSound G codes)
+    (hsum : SummariesSound G images answers.summaries.toList) :
+    SummariesSound G images ans.summaries.toList ∧ HeapKnowledge.Holds st.stepK ε ρ s.h ∧
+    ((st.result < fresh ∧ st.fresh = fresh) ∨ (st.result = fresh ∧ st.fresh = fresh + 1)) ∧
+    ∃ cn ce : Footprints.Closed, StepParts G c.type cn ce node.expression st.stepOut ε
+      (StateHolds G ⟨st.result :: entry.names, st.store, entry.fresh⟩ I start ε)
+      (StateHolds G ⟨entry.names, entry.store.dropHeap (fun _ => false), entry.fresh⟩ I start ε) ρ m s :=
+  stepChecked_parts_clean h hS w hnb hwidth he hcodes hsum (fun _ hm => by cases hm)
+
+omit [Instantiates ι] in
+/-- **A checked step's knowledge `st.stepK` holds** whenever the entry state
+holds, for any `allowPoly` and `ownedArr` (no `hclean` required). -/
+theorem stepChecked_stepK_holds {G : NormalGraph ι} {images : InstanceImageCheck G} {codes : CodeEntry ι → Bool}
+    {pc : PassChecker G images} {node : Node} {c : PointClaim ι} {entry : SinglePass.State} {ms : List Nat}
+    {fresh : Nat} {answers : Answered G} {allowPoly : Bool} {ownedArr : List Nat} {st : Stepped ι} {ans : Answered G}
+    (h : StepChecked G images pc codes c node entry ms fresh answers ans st allowPoly ownedArr)
+    {I : List (PromiseCalls.Implication ι)} {start : List Nat} {ρ : Env} {m : Nat} {s : IndexedHeap}
+    (hS : StateHolds G entry I start ε ρ m s) (he : EnvOk G c.context ρ s.n s.W) :
+    HeapKnowledge.Holds st.stepK ε ρ s.h := by
+  have hk := stateHolds_stepKnowledge hS he c.context.length ms (wholeOf G c.context entry.store node.expression)
+  rcases h with ⟨-, -, -, -, -, -, hK, -⟩ | ⟨-, effect, -, hacc, -⟩
+  · rw [hK]; exact holds_empty
+  · have hacc' : ∃ (images' : InstanceImageCheck G) (pc' : PassChecker G images'),
+        StepAccepted G images' pc' codes c node entry ms fresh effect ans.summaries.toList st allowPoly ownedArr := by
+      rcases hacc with hacc | ⟨images', -, hacc⟩
+      · exact ⟨images, pc, hacc⟩
+      · exact ⟨images', .ordinary, hacc⟩
+    obtain ⟨images', pc', hacc''⟩ := hacc'
+    rcases hacc'' with ⟨out, pre, -, -, -, -, -, -, hpres, hwrit⟩ |
+      ⟨-, ⟨p, -, -, -, -, -, -, -, -, -, hK, -⟩ | ⟨-, -, -, -, -, hK, -⟩⟩ |
+      ⟨-, p, -, -, -, -, -, -, -, -, -, hkt, hkf⟩
+    · by_cases hp : (pc'.checker.normal (jOf G c node entry ms) (kOf G c entry ms (wholeOf G c.context entry.store node.expression)) effect
+          codes ans.summaries.toList == Footprints.Closed.empty) = true
+      · rw [(hpres hp).2.1]; exact hk.1
+      · have hpf : (pc'.checker.normal (jOf G c node entry ms) (kOf G c entry ms (wholeOf G c.context entry.store node.expression)) effect
+            codes ans.summaries.toList == Footprints.Closed.empty) = false := by simpa using hp
+        obtain ⟨-, -, -, -, hK, -⟩ := hwrit hpf
+        rw [hK]; split; exact hk.2; exact PromiseCalls.holds_withInts hk.2 hk.1
+    · rw [hK]; split; exact hk.2; exact PromiseCalls.holds_withInts hk.2 hk.1
+    · rw [hK]; exact hk.1
+    · by_cases hkp : ((ExpressionEffects.selectedEffect p).any PromiseCalls.keepsHeap) = true
+      · rw [(hkt hkp).2.1]; exact hk.1
+      · have hkpf : ((ExpressionEffects.selectedEffect p).any PromiseCalls.keepsHeap) = false := by simpa using hkp
+        rw [(hkf hkpf).2.2.1]; split; exact hk.2; exact PromiseCalls.holds_withInts hk.2 hk.1
 
 omit [Instantiates ι] in
 /-- **The step theorem with the searches as oracles**: `stepChecked_parts`

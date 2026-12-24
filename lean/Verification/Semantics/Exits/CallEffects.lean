@@ -322,7 +322,7 @@ theorem PromiseWith.erase {effect Acc Rc R k W v cbSig} (hp : effect.plain = tru
   simp only [PromiseWith, hpoly] at h
   intro j hj U hx hu heap hh hvr r hrv hr hrr args hv har ha
   obtain ⟨result, hi, hs⟩ := h j hj U hx hu heap hh hvr r hrv hr hrr args hv har ha
-    (Effect.requires_none (Effect.plain_requires hp) (Effect.plain_pre hp) r args heap)
+    (Effect.requires_none (Effect.plain_requires hp) (Effect.plain_pre hp) (Effect.plain_preClean hp) r args heap)
   dsimp only at hs
   rw [Effect.result_plain hp] at hs
   exact ⟨result, hi, SafePostW.erase (SafePostExcV.post hs)⟩
@@ -379,10 +379,16 @@ def requiresCovers : Option ElemPred → Option ElemPred → Bool
 other's is one of this one's. -/
 def preCovers (a b : List HeapKnowledge.IndexFact) : Bool := a.all b.contains
 
+/-- A clean-array precondition implying another's: each position of `a` is
+required by `b`. -/
+def preCleanCovers (a b : List Nat) : Bool := a.all b.contains
+
 theorem requiresCovers_sound {a b : Effect} (h : requiresCovers a.requires b.requires = true)
-    (hp : preCovers a.pre b.pre = true) {r args heap}
-    (hb : b.Requires r args heap) : a.Requires r args heap := by
-  refine ⟨fun R hR => ?_, fun F hF => hb.2 F (List.contains_iff_mem.mp (List.all_eq_true.mp hp F hF))⟩
+    (hp : preCovers a.pre b.pre = true) (hpc : preCleanCovers a.preClean b.preClean = true)
+    {r args heap} (hb : b.Requires r args heap) : a.Requires r args heap := by
+  refine ⟨fun R hR => ?_,
+    fun F hF => hb.2.1 F (List.contains_iff_mem.mp (List.all_eq_true.mp hp F hF)),
+    fun p hp' => hb.2.2 p (List.contains_iff_mem.mp (List.all_eq_true.mp hpc p hp'))⟩
   rw [hR] at h
   cases hq : b.requires with
   | none => rw [hq] at h; cases h
@@ -501,7 +507,8 @@ the same promise, a weaker precondition, matching `poly`, and `preservesClosedPu
 entailment. -/
 def Effect.covers (a b : Effect) : Bool :=
   a.schema.covers b.schema && a.specCovers b && a.promise == b.promise &&
-    requiresCovers a.requires b.requires && preCovers a.pre b.pre && a.poly == b.poly &&
+    requiresCovers a.requires b.requires && preCovers a.pre b.pre &&
+    preCleanCovers a.preClean b.preClean && a.poly == b.poly &&
     (!b.preservesClosedPublic || a.preservesClosedPublic) &&
     (!b.publicResult || a.publicResult) &&
     (!b.preservesClosedPublicHeap || a.preservesClosedPublicHeap) &&
@@ -516,11 +523,11 @@ def Effect.covers (a b : Effect) : Bool :=
 
 theorem Effect.covers_sound {a b : Effect} (h : a.covers b = true) : a.Covers b := by
   simp only [Effect.covers, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true'] at h
-  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hx, hsp⟩, hp⟩, hrq⟩, hpre⟩, hpoly⟩, hpcp⟩, hpr⟩, hpch⟩, hpco⟩, hpfr⟩, hmo⟩ := h
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hx, hsp⟩, hp⟩, hrq⟩, hpre⟩, hpc⟩, hpoly⟩, hpcp⟩, hpr⟩, hpch⟩, hpco⟩, hpfr⟩, hmo⟩ := h
   simp only [beq_iff_eq] at hp hpoly
   refine ⟨fun c r args s s' v hr ha => ⟨Exits.covers_entails hx c r args s s' v hr ha.1, fun hc => ?_, fun hc hb => ?_, fun hc hb => ?_, fun hc hb => ?_, ⟨fun hc hb => ?_, fun hc m hm => ?_⟩⟩,
     fun R args k W u hu => by simpa [Effect.result, Effect.promised, hp] using hu,
-    fun r args heap hq => requiresCovers_sound hrq hpre hq, hpoly, fun hb => ?_⟩
+    fun r args heap hq => requiresCovers_sound hrq hpre hpc hq, hpoly, fun hb => ?_⟩
   · subst hc
     exact Effect.specCovers_sound hsp hr ha
   · subst hc
@@ -827,7 +834,7 @@ theorem ConstructPromise.erase {effect P R k W v} (hp : effect.plain = true)
           ∃ result, ConstructsTo v args result ∧ Safe Ξ R j U heap result := by
   intro j hj U hx hu heap hh hvr args hv har ha
   obtain ⟨result, hc, hs⟩ := h j hj U hx hu heap hh hvr args hv har ha
-    (Effect.requires_none (Effect.plain_requires hp) (Effect.plain_pre hp) .undef args heap)
+    (Effect.requires_none (Effect.plain_requires hp) (Effect.plain_pre hp) (Effect.plain_preClean hp) .undef args heap)
   dsimp only at hs
   rw [Effect.result_plain hp] at hs
   exact ⟨result, hc, SafePostW.erase (SafePostExcV.post hs)⟩
@@ -935,12 +942,14 @@ theorem PromiseWith.conj {effect other Acc Rc B C D k W v} {cbSig cbSig' : CbSig
         other.exitPostHeapOnlyW .normal r args U heap k' W' h' v')
       (fun r args _ U heap k' W' h' v' => effect.exitPostW .exceptional r args U heap k' W' h' v' ∧
         other.exitPostHeapOnlyW .exceptional r args U heap k' W' h' v') k W v := by
-  obtain ⟨hr2, hp2, hrq2, hpre2, hpa, hpb⟩ := Effect.sameResult_same hs
+  obtain ⟨hr2, hp2, hrq2, hpre2, hpc2, hpa, hpb⟩ := Effect.sameResult_same hs
   simp only [PromiseWith, hpa] at hb
   simp only [PromiseWith, hpb] at hc
   intro j hj U hx hu heap hh hvr r hrv hr hrr args hv har ha hq
   have hq' : other.Requires r args heap :=
-    ⟨fun R hR => hq.1 R (by rw [← hrq2]; exact hR), fun F hF => hq.2 F (by rw [← hpre2]; exact hF)⟩
+    ⟨fun R hR => hq.1 R (by rw [← hrq2]; exact hR),
+     fun F hF => hq.2.1 F (by rw [← hpre2]; exact hF),
+     fun p hp => hq.2.2 p (by rw [← hpc2]; exact hp)⟩
   obtain ⟨b, hib, hsb⟩ := hb j hj U hx hu heap hh hvr r hrv hr hrr args hv har ha hq
   obtain ⟨c, hic, hsc⟩ := hc j hj U hx hu heap hh hvr r hrv hr hrr args hv har ha hq'
   cases CallArguments.invoke_deterministic hib hic
@@ -968,6 +977,7 @@ def Effect.meetCovers (a b q : Effect) : Bool :=
   (a.schema.meet b.schema).covers q.schema && (a.specCovers q || b.specCovers q) &&
   a.promise == q.promise &&
     requiresCovers a.requires q.requires && preCovers a.pre q.pre &&
+    preCleanCovers a.preClean q.preClean &&
     (!q.preservesClosedPublic || a.preservesClosedPublic) &&
     (!q.publicResult || a.publicResult) &&
     (!q.preservesClosedPublicHeap || a.preservesClosedPublicHeap) &&
@@ -994,12 +1004,12 @@ theorem PromiseWith.combine {effect other target Acc Rc B C D k W v} {cbSig cbSi
     PromiseWith Ξ target Acc Rc D k W v cbSig'' := by
   simp only [Effect.meetCovers, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true',
     beq_iff_eq, Option.isNone_iff_eq_none] at hm
-  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hind, hca⟩, hcb⟩, hcov⟩, hsp⟩, hp⟩, hrq⟩, hpre⟩, hpcp⟩, hpr⟩, hpch⟩, hpco⟩, hpfr⟩, hmo⟩, hqt⟩ := hm
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hind, hca⟩, hcb⟩, hcov⟩, hsp⟩, hp⟩, hrq⟩, hpre⟩, hpc⟩, hpcp⟩, hpr⟩, hpch⟩, hpco⟩, hpfr⟩, hmo⟩, hqt⟩ := hm
   simp only [PromiseWith, hqt]
   intro j hj U hx hu heap hh hvr r hrv hr hrr args hv har ha hq
   obtain ⟨res, hi, hsafe⟩ :=
     PromiseWith.conj hs hind hb hc hcross j hj U hx hu heap hh hvr r hrv hr hrr args hv har ha
-      (requiresCovers_sound hrq hpre hq)
+      (requiresCovers_sound hrq hpre hpc hq)
   refine ⟨res, hi, ?_⟩
   dsimp only at hsafe ⊢
   have hres : target.result D (target.promised args) = effect.result D (effect.promised args) := by
@@ -1100,7 +1110,7 @@ theorem PromiseWith.bound {effect : Effect} {Acc Rest : ArgFam} {Rt R Rc : Fam}
       RefsOk_trunc _ ((RefsOk_invoke.mp hinv).2.2 a ha)
     obtain ⟨res, hinv', hsafe⟩ := ht i hi _ hxU hu' heap hh' (RefsOk_trunc _ hobj.1) rv hrv hr'
       (RefsOk_trunc _ hobj.2.1) (pre ++ args) hall hall' (hprefix i hi _ hxU args ha')
-      (Effect.requires_none (Effect.keeps_requires hkeeps) (Effect.keeps_pre hkeeps) rv (pre ++ args) heap)
+      (Effect.requires_none (Effect.keeps_requires hkeeps) (Effect.keeps_pre hkeeps) (Effect.keeps_preClean hkeeps) rv (pre ++ args) heap)
     dsimp only at hsafe ⊢
     change SafePostExcV Ξ ((effect.drop pre.length).result R ((effect.drop pre.length).promised args))
       (fun k' V' after v => (effect.drop pre.length).exitPostW .normal r args U heap k' V' after v ∧
@@ -1230,9 +1240,9 @@ theorem call_safe {effect : Effect} {P : ArgFam} {Rc R : Fam} {cbSig : CbSigMap}
 positions past its actuals hold `undefined` either way (`callEnv_pad`). -/
 theorem Effect.requires_pad {e : Effect} {r : Tm} {args pad : List Tm} {h : Heap}
     (hpad : ∀ a ∈ pad, a = .undef) (hq : e.Requires r args h) : e.Requires r (args ++ pad) h := by
-  refine ⟨hq.1, fun F hF => ?_⟩
-  rw [callEnv_pad r args hpad]
-  exact hq.2 F hF
+  refine ⟨hq.1, fun F hF => ?_, fun p hp => ?_⟩
+  · rw [callEnv_pad r args hpad]; exact hq.2.1 F hF
+  · rw [callEnv_pad r args hpad]; exact hq.2.2 p hp
 
 /-- **A construction at a signature's exits from the construction's
 entry** (the note's Call): a class value meeting a construct signature

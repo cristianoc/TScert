@@ -417,22 +417,66 @@ member that the filtered fact type (`fromFact`) omits. -/
     !slotClauses.isEmpty &&
       slotClauses.all fun c => (clauseKeys c).any fun k => !factKeys.contains k
 
+/-- Whether record or dictionary clause `c` covers every stored field (with matching
+role and label containment), string-named view (with label containment), optional
+field, method key (including symbol methods such as `Symbol.iterator`), key bound,
+and stable key stated by a `.refs` clause `d`. Readonly symbol views (such as
+host brand tags like `Symbol.toStringTag` on `NativeMapView`) are allowed to be
+omitted by `c`, while non-`.refs` fact clauses (such as `.dict`, `.view`,
+`.callable`, `.ctors`, `.arrs`, `.list`, or primitives) return `false` so keeping
+the slot type never drops index, callable, or structural constraints carried by
+the fact. -/
+def clauseCoversRefs [DecidableEq ι] (c d : Clause (Ty ι)) : Bool :=
+  match c, d with
+  | .refs cFs cRest cVs cOs cMs cKs cSt, .refs dFs dRest dVs dOs dMs dKs dSt
+  | .dict cFs cRest cVs _ cOs cMs cKs _ cSt, .refs dFs dRest dVs dOs dMs dKs dSt =>
+      let cStored := cFs ++ cRest.flatten
+      let cViews := Stored.views cStored ++ cVs
+      (dFs ++ dRest.flatten).all (fun (k, role, Tf) =>
+        cStored.any fun (k', role', Ts) => k' == k && role' == role && !Ts.isEmpty && Ts.all Tf.contains) &&
+      dVs.all (fun (k, Tf) =>
+        match k with
+        | .sym _ => true
+        | .str _ => cViews.any fun (k', Ts) => k' == k && !Ts.isEmpty && Ts.all Tf.contains) &&
+      dMs.all (fun m => cMs.any fun cm => cm.key == m.key) &&
+      dOs.all (fun o => cViews.any (fun (k', _) => k' == o.key) || cOs.any fun co => co.key == o.key) &&
+      dKs.all cKs.contains &&
+      dSt.all cSt.contains
+  | _, _ => false
+
+/-- Whether every clause of `fromSlot` already covers every stored field, view,
+optional field, method key, key bound, and stable key stated by every `.refs`
+clause of `fromFact`, so keeping `fromSlot` drops no record member or constraint
+established by `fromFact`. -/
+@[nospecialize] def slotCoversFactFields [DecidableEq ι] (G : NormalGraph ι) (fromSlot fromFact : Ty ι) : Bool :=
+  G.plainTy fromSlot && G.plainTy fromFact &&
+    let factClauses := expand G fromFact
+    let slotClauses := expand G fromSlot
+    !factClauses.isEmpty && !slotClauses.isEmpty &&
+      slotClauses.all fun c => factClauses.all fun d => clauseCoversRefs c d
+
 /-- Narrow a slot of type `A` by a fact of type `B`: both `factFilter G A B`
 (arms of `B` compatible with `A`) and `factFilter G B A` (arms of `A`
 compatible with `B`) hold of any value in `A ∩ B` (`factFilter_sound`). When
-`B` strictly narrows the union `A` without already containing `factFilter G A B`,
-and every surviving arm of `A` carries named members that `factFilter G A B`
-omits (for instance narrowing `string | ReadonlyMap<K, V>` by `instanceof Map`),
-keep `factFilter G B A`; otherwise keep `factFilter G A B`. -/
+every surviving arm of `A` carries named members that `factFilter G A B` omits
+(without `fromSlot` already containing `fromFact`), and either `B` strictly
+narrows a multi-arm union `A` or `fromSlot` already covers every record field,
+method, and constraint of `fromFact` (for instance `typeof node === "object" && node !== null && node instanceof Map`
+on a `ReadonlyMap` arm), keep `factFilter G B A`; otherwise keep `factFilter G A B`. -/
 @[nospecialize] def factRefine [DecidableEq ι] (G : NormalGraph ι) (A B : Ty ι) : Ty ι :=
   let fromFact := factFilter G A B
   if A.length > 1 then
     let fromSlot := factFilter G B A
-    if !fromSlot.isEmpty && fromSlot.length < A.length &&
-        !(fromFact.all fromSlot.contains) && slotHasExtraKey G fromSlot fromFact then
+    if !fromSlot.isEmpty && !(fromFact.all fromSlot.contains) &&
+        slotHasExtraKey G fromSlot fromFact &&
+        (fromSlot.length < A.length || slotCoversFactFields G fromSlot fromFact) then
       fromSlot
     else
       fromFact
+  else if !A.isEmpty && !(fromFact.all A.contains) &&
+      slotHasExtraKey G A fromFact && slotCoversFactFields G A fromFact then
+    let fromSlot := factFilter G B A
+    if !fromSlot.isEmpty then fromSlot else fromFact
   else
     fromFact
 
@@ -444,7 +488,11 @@ theorem factRefine_sound [DecidableEq ι] {G : NormalGraph ι} {A B : Ty ι} {n 
   · split
     · exact factFilter_sound hB hA hh
     · exact factFilter_sound hA hB hh
-  · exact factFilter_sound hA hB hh
+  · split
+    · split
+      · exact factFilter_sound hB hA hh
+      · exact factFilter_sound hA hB hh
+    · exact factFilter_sound hA hB hh
 
 /-- A label of `A` whose clauses overlap is excluded by no type it is a
 label of. -/

@@ -175,8 +175,22 @@ interface String {
   /** @spec ECMA-262 sec-string.prototype.padend */
   padEnd(targetLength: number, padString?: string): string;
 
-  /** @spec ECMA-262 sec-string.prototype.at */
-  at(index: number): string | undefined;
+  /**
+   * @spec ECMA-262 sec-string.prototype.at
+   * @reviewed at(index: number): string | undefined;
+   * @ensures result === undefined || 1 <= this.length
+   */
+  at(index: number): Effects<{}, string | undefined>;
+  /**
+   * @requires safeInteger(index) && 0 <= index
+   * @ensures result === undefined || (1 <= this.length && index < this.length)
+   */
+  at(index: number): Effects<{}, string | undefined>;
+  /**
+   * @requires safeInteger(index) && index < 0
+   * @ensures result === undefined || (1 <= this.length && 0 <= this.length + index)
+   */
+  at(index: number): Effects<{}, string | undefined>;
 }
 
 interface Number {

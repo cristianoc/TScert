@@ -691,11 +691,12 @@ theorem frameConfined_sound {n n' : Nat} {W : WorldT n} {W' : WorldT n'} {Φ : F
         exact absurd (hof x hx m hm') hnp
       · have hm' := regionSub_mem hsub hrm
         simp only [Region.mem, List.contains_iff_mem] at hm'
-        exact absurd ((hoa x hx).2 m hm') hnp
+        exact absurd ((hoa x hx).2.1 m hm') hnp
       · have hm' := regionSub_mem hsub hrm
         simp only [Region.mem, HeapKnowledge.readPath, beq_iff_eq] at hm'
         exact absurd ((hoa x hx).1 m hm') hnp
-  refine ⟨hkeep, fun x hx => ⟨fun loc hl => .inl ((hoa x hx).1 loc hl), fun loc hl => ?_⟩⟩
+  refine ⟨hkeep, fun x hx => ⟨fun loc hl => .inl ((hoa x hx).1 loc hl), ?_, (hoa x hx).2.2⟩⟩
+  intro loc hl
   have hloc_lt : loc < h'.length := spineCells_lt hok' (hρ' x) hl
   have spine_kept : ∀ {s : Nat} {sf os}, roleAt W s = some (.owned os (.spine sf)) →
       (∀ c, some c ∈ entriesAt h (some s) → Priv c) →
@@ -765,7 +766,7 @@ theorem frameConfined_sound {n n' : Nat} {W : WorldT n} {W' : WorldT n'} {Φ : F
           | mk b o =>
             cases b with
             | spine sf =>
-              exact spine_kept hrs (fun c hc => (hoa x hx).2 c (by
+              exact spine_kept hrs (fun c hc => (hoa x hx).2.1 c (by
                 simp only [spineCells, hvx, fieldsOf, ho, List.mem_append]; exact .inl hc)) hl
             | field _ => rw [hrs] at hsr; exact (hsr.2 rfl).elim
             | cell _ => rw [hrs] at hsr; exact (hsr.2 rfl).elim
@@ -785,7 +786,7 @@ theorem frameConfined_sound {n n' : Nat} {W : WorldT n} {W' : WorldT n'} {Φ : F
           have hsr := (hρ x) _ (by rw [hvx]; simp [refs] :
             Ref.view s' fmt len (fs.lookup arraySpineKey).isNone ∈ refs (ρ x))
           obtain ⟨buf, ov, hov⟩ := hsr.2
-          exact spine_kept hov (fun c hc => (hoa x hx).2 c (by
+          exact spine_kept hov (fun c hc => (hoa x hx).2.1 c (by
             simp only [spineCells, hvx, HeapKnowledge.descriptorSpine, List.mem_append]; exact .inr hc)) hl
         | _ => simp [HeapKnowledge.descriptorSpine] at hd
       all_goals (rw [hvx] at hd; simp [HeapKnowledge.descriptorSpine] at hd)
@@ -798,19 +799,70 @@ variable {ι : Type} [DecidableEq ι]
 /-- Check a step's derivation at the node's claim and step knowledge. -/
 def derivChecked (G : NormalGraph ι) (images : InstanceImageCheck G) (codes : CodeEntry ι → Bool)
     (sums : List (ReadSummary ι)) (c : PointClaim ι) (node : Node) (stepK : HeapKnowledge.Knowledge)
-    (deriv : ProgramCertificates.Evidence ι) : Bool :=
+    (deriv : ProgramCertificates.Evidence ι) (ownedArr : List Nat := []) : Bool :=
   (ProgramCertificates.claim deriv).term == node.expression &&
     PromiseCalls.intRefines G c.context (ProgramCertificates.claim deriv).context stepK.indices &&
     (ProgramCertificates.checkTreeUsing G images deriv codes sums ||
-      PromiseCalls.requiresTree G images stepK codes sums deriv)
+      PromiseCalls.requiresTree G images stepK codes sums deriv ownedArr)
 
 theorem derivChecked_reassign (G : NormalGraph ι) (η : MixedAssignment ι) (images : InstanceImageCheck G)
     (codes : CodeEntry ι → Bool) (sums : List (ReadSummary ι)) (c : PointClaim ι) (node : Node)
-    (stepK : HeapKnowledge.Knowledge) (deriv : ProgramCertificates.Evidence ι) :
-    derivChecked (reassign G η) (images.reassign η) codes sums c node stepK deriv =
-      derivChecked G images codes sums c node stepK deriv := by
+    (stepK : HeapKnowledge.Knowledge) (deriv : ProgramCertificates.Evidence ι) (ownedArr : List Nat := []) :
+    derivChecked (reassign G η) (images.reassign η) codes sums c node stepK deriv ownedArr =
+      derivChecked G images codes sums c node stepK deriv ownedArr := by
   simp only [derivChecked, Parametricity.checkTree_reassign, Parametricity.requiresTree_reassign,
     Parametricity.intRefines_reassign]
+
+private theorem preconditionHolds_nil_mono {k : HeapKnowledge.Knowledge} {eff : CallEffects.Effect}
+    {t : Tm} {ownedArr : List Nat}
+    (h : PromiseCalls.preconditionHolds k eff t [] = true) :
+    PromiseCalls.preconditionHolds k eff t ownedArr = true := by
+  simp only [PromiseCalls.preconditionHolds, Bool.and_eq_true, Bool.or_eq_true] at h ⊢
+  refine ⟨h.1, ?_⟩
+  rcases h.2 with hemp | hpc
+  · exact .inl hemp
+  · right
+    cases hcs : PromiseCalls.callSlots t with
+    | none => rw [hcs] at hpc; simp at hpc
+    | some rs =>
+      rw [hcs] at hpc
+      simp only [List.all_eq_true] at hpc ⊢
+      intro p hp
+      have := hpc p hp
+      cases hget : rs.2[p]? <;> simp [hget] at this
+
+private theorem requiresApp_nil_mono (G : NormalGraph ι) (images : InstanceImageCheck G)
+    (k : HeapKnowledge.Knowledge) (codes : CodeEntry ι → Bool) (sums : List (ReadSummary ι))
+    (p : ProgramCertificates.Evidence ι) (ownedArr : List Nat)
+    (h : PromiseCalls.requiresApp G images k codes sums p [] = true) :
+    PromiseCalls.requiresApp G images k codes sums p ownedArr = true := by
+  unfold PromiseCalls.requiresApp at h ⊢
+  split at h <;> try cases h
+  all_goals
+    simp only [Bool.and_eq_true] at h ⊢
+    exact ⟨h.1, preconditionHolds_nil_mono h.2⟩
+
+private theorem requiresTree_nil_mono (G : NormalGraph ι) (images : InstanceImageCheck G)
+    (k : HeapKnowledge.Knowledge) (codes : CodeEntry ι → Bool) (sums : List (ReadSummary ι))
+    (p : ProgramCertificates.Evidence ι) (ownedArr : List Nat)
+    (h : PromiseCalls.requiresTree G images k codes sums p [] = true) :
+    PromiseCalls.requiresTree G images k codes sums p ownedArr = true := by
+  unfold PromiseCalls.requiresTree at h ⊢
+  split at h
+  · simp only [Bool.and_eq_true] at h ⊢
+    exact ⟨h.1, requiresApp_nil_mono G images k codes sums _ ownedArr h.2⟩
+  · exact requiresApp_nil_mono G images k codes sums _ ownedArr h
+
+private theorem derivChecked_nil_mono (G : NormalGraph ι) (images : InstanceImageCheck G)
+    (codes : CodeEntry ι → Bool) (sums : List (ReadSummary ι)) (c : PointClaim ι) (node : Node)
+    (stepK : HeapKnowledge.Knowledge) (d : ProgramCertificates.Evidence ι) (ownedArr : List Nat)
+    (h : derivChecked G images codes sums c node stepK d [] = true) :
+    derivChecked G images codes sums c node stepK d ownedArr = true := by
+  simp only [derivChecked, Bool.and_eq_true, Bool.or_eq_true] at h ⊢
+  refine ⟨h.1, ?_⟩
+  rcases h.2 with ht | hr
+  · exact .inl ht
+  · exact .inr (requiresTree_nil_mono G images stepK codes sums d ownedArr hr)
 
 /-- Whether `t` is an object-literal allocation (not an array-object wrapper). -/
 def isFreshObjectTerm : Tm → Bool
@@ -845,7 +897,7 @@ def confinedCallNormal (G : NormalGraph ι) (images : InstanceImageCheck G) (cod
     (deriv : Option (ProgramCertificates.Evidence ι)) (pre : NodeConf) : Bool :=
   match deriv with
   | some d =>
-      derivChecked G images codes sums c node stepK d &&
+      derivChecked G images codes sums c node stepK d pre.ownedArr &&
       ExpressionEffects.selectedOperands d &&
       match ExpressionEffects.selectedEffect d with
       | some eff =>
@@ -939,7 +991,7 @@ def freshArrCallNormal (G : NormalGraph ι) (images : InstanceImageCheck G) (cod
     (deriv : Option (ProgramCertificates.Evidence ι)) (pre : NodeConf) : Bool :=
   match deriv with
   | some d =>
-      derivChecked G images codes sums c node stepK d &&
+      derivChecked G images codes sums c node stepK d pre.ownedArr &&
       ExpressionEffects.selectedOperands d &&
       match ExpressionEffects.selectedEffect d with
       | some eff => frameConfined pre.owned pre.ownedArr (PromiseCalls.callerFrame eff node.expression) &&
@@ -2096,6 +2148,14 @@ def checkNodeFast (G : NormalGraph ι) (images : InstanceImageCheck G) (codes : 
   let effOpt : Option CallEffects.Effect := match deriv with
     | some d => if dOk && ExpressionEffects.selectedOperands d then ExpressionEffects.selectedEffect d else none
     | none => none
+  let dOkClean : Bool :=
+    if dOk || pre.ownedArr.isEmpty then dOk
+    else match deriv with
+      | some d => derivChecked G images codes sums c node stepK d pre.ownedArr
+      | none => false
+  let effOptClean : Option CallEffects.Effect := match deriv with
+    | some d => if dOkClean && ExpressionEffects.selectedOperands d then ExpressionEffects.selectedEffect d else none
+    | none => none
   let tyEq : Bool := match deriv with
     | some d => (ProgramCertificates.claim d).type == c.type
     | none => false
@@ -2109,12 +2169,12 @@ def checkNodeFast (G : NormalGraph ι) (images : InstanceImageCheck G) (codes : 
       match PromiseCalls.callerSpec eff node.expression with
       | some sp => sp
       | none => CallEffects.EffectSpec.ofFootprint (PromiseCalls.callerFrame eff node.expression)
-  let confCall : Bool := match effOpt with
+  let confCall : Bool := match effOptClean with
     | some eff =>
         frameConfined pre.owned pre.ownedArr (PromiseCalls.callerFrame eff node.expression) ||
         (PromiseCalls.callerSpec eff node.expression).any (specConfined pre.owned pre.ownedArr)
     | none => false
-  let freshArrCall : Bool := match effOpt with
+  let freshArrCall : Bool := match effOptClean with
     | some eff =>
         frameConfined pre.owned pre.ownedArr (PromiseCalls.callerFrame eff node.expression) &&
         (eff.schema.normal.freshRegionResult || (eff.schema.normal.freshBufferResult && eff.schema.normal.freshObjectResult))
@@ -2188,6 +2248,14 @@ theorem checkNodeFast_eq (G : NormalGraph ι) (images : InstanceImageCheck G) (c
   let effOpt : Option CallEffects.Effect := match deriv with
     | some d => if dOk && ExpressionEffects.selectedOperands d then ExpressionEffects.selectedEffect d else none
     | none => none
+  let dOkClean : Bool :=
+    if dOk || pre.ownedArr.isEmpty then dOk
+    else match deriv with
+      | some d => derivChecked G images codes sums c node stepK d pre.ownedArr
+      | none => false
+  let effOptClean : Option CallEffects.Effect := match deriv with
+    | some d => if dOkClean && ExpressionEffects.selectedOperands d then ExpressionEffects.selectedEffect d else none
+    | none => none
   let tyEq : Bool := match deriv with
     | some d => (ProgramCertificates.claim d).type == c.type
     | none => false
@@ -2199,6 +2267,19 @@ theorem checkNodeFast_eq (G : NormalGraph ι) (images : InstanceImageCheck G) (c
     | none, some (.boundedWrite a i v sub) =>
         IndexWrites.boundedWriteCheck G images ⟨c.context, node.expression, c.type⟩ stepK a i v sub
     | _, _ => false
+  have h_dOkClean : dOkClean = (match deriv with
+      | some d => derivChecked G images codes sums c node stepK d pre.ownedArr
+      | none => false) := by
+    cases deriv with
+    | none => simp [dOkClean, dOk]
+    | some d =>
+      simp only [dOkClean, dOk]
+      by_cases h1 : derivChecked G images codes sums c node stepK d = true
+      · simp [h1, derivChecked_nil_mono G images codes sums c node stepK d pre.ownedArr h1]
+      · by_cases hemp : pre.ownedArr.isEmpty = true
+        · have hnil : pre.ownedArr = [] := List.isEmpty_iff.mp hemp
+          simp [h1, hnil]
+        · simp [h1, hemp]
   have h_bwNc : (match effect with
       | some (.boundedWrite a _ v _) =>
           decide (a < width) && decide (v < width) && (pre.noConfined.contains v || inertTy G (c.context.getD v [])) && bwChecked
@@ -2235,7 +2316,7 @@ theorem checkNodeFast_eq (G : NormalGraph ι) (images : InstanceImageCheck G) (c
             | some eff => cases hcs : PromiseCalls.callerSpec eff node.expression <;> simp [h1, h2, hcs]
           · simp [h1, h2]
         · simp [h1]
-  have h_confCall : (match (generalizing := false) effOpt with
+  have h_confCall : (match (generalizing := false) effOptClean with
       | some eff =>
           frameConfined pre.owned pre.ownedArr (PromiseCalls.callerFrame eff node.expression) ||
           (PromiseCalls.callerSpec eff node.expression).any (specConfined pre.owned pre.ownedArr)
@@ -2244,13 +2325,13 @@ theorem checkNodeFast_eq (G : NormalGraph ι) (images : InstanceImageCheck G) (c
     cases deriv with
     | none => rfl
     | some d =>
-      simp only [effOpt, dOk, confinedCallNormal]
-      by_cases h1 : derivChecked G images codes sums c node stepK d = true
+      simp only [effOptClean, h_dOkClean, confinedCallNormal]
+      by_cases h1 : derivChecked G images codes sums c node stepK d pre.ownedArr = true
       · by_cases h2 : ExpressionEffects.selectedOperands d = true
         · simp [h1, h2]
         · simp [h1, h2]
       · simp [h1]
-  have h_freshArr : (match (generalizing := false) effOpt with
+  have h_freshArr : (match (generalizing := false) effOptClean with
       | some eff =>
           frameConfined pre.owned pre.ownedArr (PromiseCalls.callerFrame eff node.expression) &&
           (eff.schema.normal.freshRegionResult || (eff.schema.normal.freshBufferResult && eff.schema.normal.freshObjectResult))
@@ -2259,8 +2340,8 @@ theorem checkNodeFast_eq (G : NormalGraph ι) (images : InstanceImageCheck G) (c
     cases deriv with
     | none => rfl
     | some d =>
-      simp only [effOpt, dOk, freshArrCallNormal]
-      by_cases h1 : derivChecked G images codes sums c node stepK d = true
+      simp only [effOptClean, h_dOkClean, freshArrCallNormal]
+      by_cases h1 : derivChecked G images codes sums c node stepK d pre.ownedArr = true
       · by_cases h2 : ExpressionEffects.selectedOperands d = true
         · simp [h1, h2]
         · simp [h1, h2]

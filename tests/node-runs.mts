@@ -3802,4 +3802,25 @@ for (const [file, call] of [
   assert.equal(runExample(negative("invalid-array-read-write-after-pop"),
     "(() => { const xs = [10]; writeAfterPop(xs); return xs[-1]; })()"),
     11, "invalid-array-read-write-after-pop: pop() makes xs.length - 1 = -1, writing non-index property -1");
+  assert.deepEqual(runPlain(ofKind("local-array-read-proves-write-bounds", ["positive"]),
+    "[bumpLast(false), bumpLast(true), bumpAt(true, 1), bumpAt(true, -1)]"),
+    [[], [2], [10, 21], [10, 20]], "local-array-read-proves-write-bounds: clean local array reads prove write bounds");
+  assert.deepEqual(runPlain(ofKind("array-read-proves-write-bounds", ["positive"]),
+    "appendOrExtend([{ start: 1, end: 3 }, { start: 2, end: 5 }, { start: 7, end: 8 }])"),
+    [{ start: 1, end: 5 }, { start: 7, end: 8 }], "array-read-proves-write-bounds: loop-carried clean array read proves write bounds");
+  assert.deepEqual(runPlain(ofKind("array-at-read-proves-write-bounds", ["positive"]),
+    '(() => { const a = [1, 2]; overwriteLast(a); const b = [10, 20, 30]; overwriteSecondLast(b); const c = [5, 6]; overwriteAt(c, 0); return [a, b, c, secondLastLen("abc"), secondLastLen("x") === undefined]; })()'),
+    [[1, 2], [10, 21, 30], [6, 6], 3, true], "array-at-read-proves-write-bounds: Array.prototype.at and String.prototype.at bounds");
+  assert.deepEqual(runPlain(ofKind("instanceof-map-after-object-check", ["positive"]),
+    '(() => { const m = new Map([["a", "ok"]]); return [lookup(m, "a"), lookup(null, "a") === undefined, lookup("leaf", "a") === undefined]; })()'),
+    ["ok", true, true], "instanceof-map-after-object-check: typeof object && !== null && instanceof Map narrows to ReadonlyMap");
+  assert.deepEqual(runPlain(ofKind("array-from-union-mapfn-param", ["positive"]),
+    'mapUnion([1, "a", 2])'),
+    ["x", "x", "x"], "array-from-union-mapfn-param: Array.from mapfn with union parameter");
+  assert.equal(runExample(negative("invalid-escaped-array-read-defined"),
+    "(() => { const xs = badEscapedArrayReadDefined((a) => { a[-1] = 99; }); return JSON.stringify([xs.length, xs[-1]]); })()"),
+    "[0,100]", "invalid-escaped-array-read-defined: escaped local array acquires own property -1 and writes non-index property -1 while length === 0");
+  assert.equal(runExample(negative("invalid-local-array-read-write-after-pop"),
+    "(() => { const xs = badLocalWriteAfterPop(true); return JSON.stringify([xs.length, xs[-1]]); })()"),
+    "[0,11]", "invalid-local-array-read-write-after-pop: pop() after read on local array writes non-index property -1 while length === 0");
 }

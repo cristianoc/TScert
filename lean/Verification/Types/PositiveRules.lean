@@ -777,7 +777,7 @@ theorem CallArrow.sound {G : NormalGraph ι} {η : MixedAssignment ι} {C : List
       · exact hl cbSigs hcbSigs j hj U hx hu heap hok hvr r hrv ⟨i, hi, hvi⟩ hrr args hvals har ha I hanch hinst hcbOk
       · exact hh cbSigs hcbSigs j hj U hx hu heap hok hvr r hrv ⟨i, hi, hvi⟩ hrr args hvals har ha I hanch hinst hcbOk
   | combine _ _ hg hs he hl hh =>
-    obtain ⟨-, -, -, -, hpa, hpb⟩ := CallEffects.Effect.sameResult_same hs
+    obtain ⟨-, -, -, -, -, hpa, hpb⟩ := CallEffects.Effect.sameResult_same hs
     have hpe := he
     simp only [CallEffects.Effect.meetCovers, Bool.and_eq_true, Option.isNone_iff_eq_none] at hpe
     rw [CallEffects.PolyArgsShort.eq_none hpa] at hl

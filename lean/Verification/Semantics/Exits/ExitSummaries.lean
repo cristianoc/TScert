@@ -147,7 +147,8 @@ theorem exactPre_iff (k : ElementKind) (h : Heap) :
   constructor
   · intro hf
     have hq : (({ Effect.ordinary with pre := k.preFacts } : Effect)).Requires r args h :=
-      ⟨fun R hR => by simp [Effect.ordinary, Effect.ofFootprint] at hR, hf⟩
+      ⟨fun R hR => by simp [Effect.ordinary, Effect.ofFootprint] at hR, hf,
+        fun p hp => by simp [Effect.ordinary, Effect.ofFootprint] at hp⟩
     exact ElementKind.exactPre_of_requires (e := { Effect.ordinary with pre := k.preFacts })
       (fun F hF => hF) hq
   · rintro ⟨⟨x, j, hx, hsx, hr⟩, b, i, N, hb, hsi, hN, hlt⟩ F hF
@@ -295,7 +296,7 @@ def Exits.ofClosed (c : Footprints.Closed) (bounded : Bool) : Exits ExitSchema :
 /-- **An effect of a closed frame** (`Exits.ofClosed`), with no promise and
 no precondition. -/
 def Effect.ofClosed (c : Footprints.Closed) (bounded : Bool) : Effect :=
-  ⟨Exits.ofClosed c bounded, none, none, [], none, none, false, false, false, false, none⟩
+  ⟨Exits.ofClosed c bounded, none, none, [], [], none, none, false, false, false, false, none⟩
 
 theorem Effect.ofClosed_frame (c : Footprints.Closed) (bounded : Bool) : (Effect.ofClosed c bounded).frame = c.fp := rfl
 
@@ -320,8 +321,8 @@ def Effect.ofStated (c : Footprints.Closed) (promise : Option TypePromise) (boun
     (spec : Option EffectSpec := none) (poly : Option PolyEffect := none)
     (preservesPublic : Bool := false) (publicResult : Bool := false)
     (preservesPublicHeap : Bool := false) (noPrivLeak : Bool := false)
-    (modOwner : ComponentTag := none) : Effect :=
-  ⟨Exits.ofStated c bounded fresh ensures regions, promise, none, pre, spec, poly, preservesPublic, publicResult, preservesPublicHeap, noPrivLeak, modOwner⟩
+    (modOwner : ComponentTag := none) (preClean : List Nat := []) : Effect :=
+  ⟨Exits.ofStated c bounded fresh ensures regions, promise, none, pre, preClean, spec, poly, preservesPublic, publicResult, preservesPublicHeap, noPrivLeak, modOwner⟩
 
 /-- **A frame with its class entries those of `c`**: `c`'s class entries,
 and the frame's entries over other regions. -/
