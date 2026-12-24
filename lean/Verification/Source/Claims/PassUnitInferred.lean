@@ -106,6 +106,28 @@ theorem dropCandidates_recandidated (f : FilePlans) (i l : Nat) (drop : List Hea
       subst h
       cases q <;> exact ⟨_, rfl, _, rfl⟩
 
+theorem setCandidates_recandidated (f : FilePlans) (i : Nat) (cs : List (Nat × List HeapKnowledge.Candidate)) :
+    Recandidated f (f.setCandidates i cs) := by
+  unfold FilePlans.setCandidates
+  refine recandidated_of_map _ (fun e j x h => ?_)
+  dsimp only at h
+  split at h
+  · exact ⟨x, h, _, mapRequest_candidates_self x⟩
+  · cases e with
+    | error _ => cases h
+    | ok q =>
+      simp only [Except.map, Except.ok.injEq] at h
+      subst h
+      cases q <;> exact ⟨_, rfl, _, rfl⟩
+
+theorem seedCutEvery_recandidated (f : FilePlans) (fuel i : Nat)
+    («given» : Option (Std.HashMap String Json)) (prep : MemberPrep f.F) :
+    Recandidated f (f.seedCutEvery fuel i given prep) := by
+  unfold FilePlans.seedCutEvery
+  cases f.seedCutEveryCands fuel i given prep with
+  | none => exact Recandidated.refl f
+  | some cs => exact setCandidates_recandidated f i cs
+
 /-- The region separations proposed keep the plans `Recandidated` (proved). -/
 theorem withFreshApart_recandidated (f : FilePlans) (force : Bool) (group : List Nat) :
     Recandidated f (f.withFreshApart force group) := by
@@ -277,8 +299,26 @@ theorem inferredSettle_last {f : FilePlans} {fuel : Nat} {keep : Nat → List (N
           fuel compare debugNode repeats observe counting located
           (f.inferredSettle fuel keep fixed compare debugNode repeats observe counting located given i).given i := by
   unfold FilePlans.inferredSettle
-  exact settleInferred_last Recandidated Recandidated.refl (fun _ _ _ => Recandidated.trans)
-    (fun _ _ _ _ _ _ _ _ hn => inferredNextAll_recandidated hn) _ _ _ _ _ _
+  dsimp only
+  have hf₁ : Recandidated f (if f.needsCbEverySeed i then
+      match f.prepareMember fuel i given with
+      | some prep => f.seedCutEvery fuel i given prep
+      | none => f
+    else f) := by
+    split
+    · cases f.prepareMember fuel i given with
+      | none => exact Recandidated.refl f
+      | some prep => exact seedCutEvery_recandidated f fuel i given prep
+    · exact Recandidated.refl f
+  obtain ⟨hrc, hlast⟩ := settleInferred_last Recandidated Recandidated.refl (fun _ _ _ => Recandidated.trans)
+    (fun _ _ _ _ _ _ _ _ hn => inferredNextAll_recandidated hn)
+    (run := fun (g : FilePlans) gv => SinglePass.work "check: member run" _ fun _ =>
+      g.inferredRun fuel compare debugNode repeats observe counting located gv i)
+    (refusal := fun res => res.2.1)
+    (next := fun runs (g : FilePlans) gv w =>
+      g.inferredNextAll fuel fixed (keep i) gv i w (diagnose := runs % 3 == 0))
+    _ _ given [] 0 0
+  exact ⟨hf₁.trans hrc, hlast⟩
 
 /-- An accepted inferred run is the pass's accepted run (proved). -/
 theorem inferredRun_accepted {g : FilePlans} {fuel : Nat} {compare : Bool} {debugNode repeats : Nat}

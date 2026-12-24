@@ -56,7 +56,7 @@ theorem StepChecked.fresh_le {pc : PassChecker G I} {codes : CodeEntry ι → Bo
     (h : StepChecked G I pc codes c node entry ms fresh answers ans st allowPoly ownedArr) : fresh ≤ st.fresh := by
   rcases h with ⟨_, _, _, _, hf, _⟩ | ⟨_, _, _, ha, _⟩
   · exact Nat.le_of_eq hf.symm
-  · rcases ha with ha | ⟨_, _, ha⟩ <;>
+  · rcases ha with ha | ⟨_, _, _, ha⟩ <;>
     · have hf : st.fresh = (resultOf node.expression entry.names entry.store fresh).2 := by
         rcases ha with ⟨_, _, _, _, _, hf, _⟩ | ⟨_, ⟨_, _, _, _, _, hf, _⟩ | ⟨_, _, hf, _⟩⟩ |
           ⟨_, _, _, _, _, _, _, hf, _⟩ <;> exact hf

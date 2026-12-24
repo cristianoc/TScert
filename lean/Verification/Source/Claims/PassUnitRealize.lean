@@ -352,7 +352,7 @@ def RowSpec (G : NormalGraph ι) (arity : Nat) (E : List Tm)
     (K : List (ControlFlow.Continuation × Option ControlFlow.Target)) (start : Nat)
     (Cs : List (Ty ι)) (row : CallEffects.Arrow (Ty ι)) (sep : HeapSeparation.Separation)
     (ce : EffectSpecCheck.ConfinedEntry := {}) : Prop :=
-  arity ≤ row.arguments.length ∧ row.effect.belowRow arity = true ∧
+  arity ≤ row.arguments.length ∧ row.effect.belowRow arity = true ∧ row.effect.resultElementsFrom = none ∧
   match row.effect.poly with
   | none =>
     ∀ n W h L comp, EnvOk G (codeFrame arity row Cs none) (envOf L .nul) n W → WorldAdm W →
@@ -416,9 +416,11 @@ def RowSpec (G : NormalGraph ι) (arity : Nat) (E : List Tm)
 /-- **Graph code at a signature is module code at it** (proved). -/
 theorem rowSpec_of_graphCodeSpec {G : NormalGraph ι} {arity E K start Cs row}
     (hs : GraphCodeSpec G arity E K start Cs row) : RowSpec G arity E K start Cs row {} {} := by
-  refine ⟨hs.1, hs.2.1, ?_⟩
+  refine ⟨hs.1, hs.2.1, hs.2.2.2.1, ?_⟩
   rw [hs.2.2.1]
-  exact fun n W h L comp he hw hh hgo hv hpre _ _ r args hf => hs.2.2.2.2 n W h L comp he hw hh hgo hv hpre r args hf
+  exact fun n W h L comp he hw hh hgo hv hpre _ _ r args hf =>
+    HeapObservations.SafePostExcV.weaken (fun _ _ _ _ hq => ⟨hq.1, hq.2.1⟩) (fun _ _ _ _ hq => hq)
+      (hs.2.2.2.2.2 n W h L comp he hw hh hgo hv hpre (fun _ h => by cases h) r args hf)
 
 /-- A promise's results meet a plain result admitting them (proved). -/
 theorem promiseAdmits_result [DecidableEq ι] {G : NormalGraph ι} {R T : Ty ι} {π : CallEffects.TypePromise}
@@ -440,7 +442,7 @@ theorem belowRow_promise_none {e : CallEffects.Effect} {n : Nat} (h : e.belowRow
     ({ e with promise := none } : CallEffects.Effect).belowRow n = true := by
   simp only [CallEffects.Effect.belowRow, CallEffects.Effect.entryBelow, CallEffects.Effect.promiseBelow,
     Bool.and_eq_true] at h ⊢
-  exact ⟨⟨⟨⟨⟨trivial, h.1.1.1.1.2⟩, h.1.1.1.2⟩, h.1.1.2⟩, h.1.2⟩, h.2⟩
+  exact ⟨⟨⟨⟨⟨⟨trivial, h.1.1.1.1.1.2⟩, h.1.1.1.1.2⟩, h.1.1.1.2⟩, h.1.1.2⟩, h.1.2⟩, h.2⟩
 
 /-- **A promise row's code meets its plain row** (proved): code meeting a
 signature stating the promise `π` as a module row meets, at the same
@@ -451,8 +453,8 @@ theorem rowSpec_plain_of_promise [DecidableEq ι] {G : NormalGraph ι} {arity E 
     {π : CallEffects.TypePromise} {R : Ty ι}
     (hp : p.effect.promise = some π) (hR : promiseAdmits G R π = true)
     (hs : RowSpec G arity E K start Cs p sep ce) : RowSpec G arity E K start Cs (promisePlain p R) sep ce := by
-  refine ⟨hs.1, belowRow_promise_none hs.2.1, ?_⟩
-  have hbody := hs.2.2
+  refine ⟨hs.1, belowRow_promise_none hs.2.1, hs.2.2.1, ?_⟩
+  have hbody := hs.2.2.2
   have hres : ∀ a, p.effect.result (meaning G p.result) a = π.result (meaning G p.result) a := by
     intro a; simp [CallEffects.Effect.result, hp]
   change match p.effect.poly with | none => _ | some pe => _
@@ -495,7 +497,7 @@ theorem row_invoke_at {G : NormalGraph ι} {arity E K start Cs row vs sep ce} {c
       (.goto E K start (r :: CallArguments.parameters arity args ++ vs) .nul comp) := by
   have hx : WExt (trunc j (Nat.le_refl j) U) U := by rw [trunc_id]; exact WExt_refl U
   have hb := CallEffects.Effect.belowRow_entry hs.2.1
-  have hbody := hs.2.2; rw [hpoly] at hbody
+  have hbody := hs.2.2.2; rw [hpoly] at hbody
   have hsafe := hbody j U heap _ comp (frame_envOk hs.1 hvs (Nat.le_refl j) hx hr ha) hu hh hgo (by
     intro v hv
     rcases List.mem_cons.mp hv with rfl | hv
@@ -677,7 +679,7 @@ theorem row_invoke_at_poly {G : NormalGraph ι} {arity E K start Cs row vs sep c
       (row.effect.exitPostW .exceptional r args U heap) j U heap
       (.goto E K start (r :: CallArguments.parameters arity args ++ vs) .nul comp) := by
   have hb := CallEffects.Effect.belowRow_entry hs.2.1
-  have hbody := hs.2.2; rw [hpoly] at hbody
+  have hbody := hs.2.2.2; rw [hpoly] at hbody
   have hsafe := hbody cbSigs hcb j U heap _ comp (frame_scopedEnvOk hs.1 hpoly hvs hr ha) hu hh hgo (by
     intro v hv
     rcases List.mem_cons.mp hv with rfl | hv
@@ -758,11 +760,12 @@ theorem closure_meets_below {G : NormalGraph ι} {arity E K start Cs vs} {kind :
           · rw [List.mem_singleton.mp ha]; exact hvr) hrref har)
       exact ⟨_, .graph hrv hvals (hbL p hp j U r hrr),
         HeapObservations.SafePostExcV.weaken
-          (fun _ _ _ _ ⟨h1, h2⟩ => ⟨h1, fun hpco Priv hlt hcl hnoP =>
+          (fun _ _ _ _ ⟨h1, h2⟩ => ⟨h1, (fun hpco Priv hlt hcl hnoP =>
             h2 hpco Priv hlt hcl fun c hc => by
               rcases List.mem_append.mp hc with hc | hc
               · exact noPrivRef_closure_capture hnoP c hc
-              · rw [List.mem_singleton.mp hc]; exact hnoP⟩)
+              · rw [List.mem_singleton.mp hc]; exact hnoP),
+            by simp [CallEffects.Effect.resultElementsPost, hspec.2.2.1]⟩)
           (fun _ _ _ _ h => h) hsafe⟩
     | some pe =>
       simp only [CallEffects.PromiseWith, CallEffects.PolyPromiseWith, hpoly]
@@ -830,10 +833,11 @@ theorem closure_meets_below {G : NormalGraph ι} {arity E K start Cs vs} {kind :
             cases eq_of_heq hW
             refine ⟨(CallEffects.Effect.exitPostW_iff _ _ _ _ s' s'' val).mpr
               (CallEffects.Effect.exitPost_take hrow hle ((CallEffects.Effect.exitPostW_iff _ _ _ _ s' s'' val).mp h1)),
-              fun hpco Priv hlt hcl hnoP => h2 hpco Priv hlt hcl fun c hc => by
+              (fun hpco Priv hlt hcl hnoP => h2 hpco Priv hlt hcl fun c hc => by
                 rcases List.mem_append.mp hc with hc | hc
                 · exact noPrivRef_closure_capture hnoP c hc
-                · rw [List.mem_singleton.mp hc]; exact hnoP⟩)
+                · rw [List.mem_singleton.mp hc]; exact hnoP),
+              by have hre : s.effect.resultElementsFrom = none := hspec.2.2.1; simp [CallEffects.Effect.resultElementsPost, hre]⟩)
           (by
             rintro s' s'' val rfl hW rfl _ h1
             cases eq_of_heq hW
@@ -851,7 +855,7 @@ theorem closure_meets_below {G : NormalGraph ι} {arity E K start Cs vs} {kind :
         have h1 := hrow
         simp only [CallEffects.Effect.belowRow, CallEffects.Effect.polyBelow, CallEffects.RestArrow.fixed,
           hpoly, Bool.and_eq_true] at h1
-        exact h1.2
+        exact h1.1.2
       simp only [CallEffects.PolyEffect.belowRow, Bool.and_eq_true] at hpb
       have hce_take : ∀ i ≤ arity, CallEffects.callEnv r (args.take s.arguments.1.length) i = CallEffects.callEnv r args i := by
         intro i hi
@@ -1295,8 +1299,8 @@ theorem rowSpec_of_clauses {G : NormalGraph ι} {c : CodeEntry ι} {sep : HeapSe
     ∀ η, RowSpec (reassign G η) c.arity c.exprs c.conts c.start c.captures c.row sep ce := by
   intro η
   simp only [rowConditions, Bool.and_eq_true, decide_eq_true_eq, Option.isNone_iff_eq_none] at hcond
-  obtain ⟨⟨⟨⟨⟨⟨harity, hrow⟩, _hreq⟩, _hspWf⟩, hpolyWf⟩, hmo⟩, hx⟩ := hcond
-  refine ⟨harity, hrow, ?_⟩
+  obtain ⟨⟨⟨⟨⟨⟨⟨harity, hrow⟩, _hreq⟩, _hspWf⟩, hpolyWf⟩, hmo⟩, hre⟩, hx⟩ := hcond
+  refine ⟨harity, hrow, hre, ?_⟩
   rw [hpoly]
   intro n W heap L comp he hw hh hgo hvalues hpre hsep hce r args hframe
   -- The premises state the run outside every component (`none`), and a
@@ -1501,7 +1505,7 @@ theorem rowSpec_of_requestSafe {r : SourceRequest σ ι} {c : CodeEntry ι}
     have hnp : r.inputs.length - r.siblings.length = 1 + c.arity := by
       rw [hu.inputs, hspine, hsib]
       simp only [codeFrame, bodyFrame, List.length_cons, List.length_append, List.length_take,
-        Nat.min_eq_left hcond_a.1.1.1.1.1.1]
+        Nat.min_eq_left hcond_a.1.1.1.1.1.1.1]
       omega
     have hnplV := (HeapObservations.SafePostExcV.goto_comp_iff r.comp none).mp
       (by
@@ -1565,7 +1569,7 @@ theorem rowSpec_of_requestSafe {r : SourceRequest σ ι} {c : CodeEntry ι}
       have hnp : r.inputs.length - r.siblings.length = 1 + c.arity := by
         rw [hu.inputs, hspine, hsib]
         simp only [codeFrame, bodyFrame, List.length_cons, List.length_append, List.length_take,
-          Nat.min_eq_left hcond_a.1.1.1.1.1.1]
+          Nat.min_eq_left hcond_a.1.1.1.1.1.1.1]
         omega
       simpa [hnp] using hq.1 hppR
     · exact hnpl_of_req
@@ -1573,7 +1577,7 @@ theorem rowSpec_of_requestSafe {r : SourceRequest σ ι} {c : CodeEntry ι}
     simp only [Bool.false_eq_true, ↓reduceIte] at hregs
     subst hregs
     simp only [rowConditions, Bool.and_eq_true, decide_eq_true_eq, Option.isNone_iff_eq_none] at hcond
-    obtain ⟨⟨⟨⟨⟨⟨harity, hrow⟩, _hreq⟩, _hspWf⟩, hpolyWf⟩, hmo⟩, hx⟩ := hcond
+    obtain ⟨⟨⟨⟨⟨⟨⟨harity, hrow⟩, _hreq⟩, _hspWf⟩, hpolyWf⟩, hmo⟩, hre⟩, hx⟩ := hcond
     have hpos : ∀ g ∈ regs, g.allFields = false → g.position ≤ c.arity := by
       intro g hg hga
       have hsb := CallEffects.Effect.schema_belowRow hrow
@@ -1587,7 +1591,7 @@ theorem rowSpec_of_requestSafe {r : SourceRequest σ ι} {c : CodeEntry ι}
             simpa [Footprints.ArgumentSpineRegion.entry, hga, hgc, hgk, Parity.regionRoots] using hsc
       omega
     intro η
-    refine ⟨harity, hrow, ?_⟩
+    refine ⟨harity, hrow, hre, ?_⟩
     rw [hpolyE]
     intro n W heap L comp he hw hh hgo hvalues hpre hsep hce recv args hframe
     replace hgo := (goto_refsOk_comp_iff comp none).mp hgo
@@ -1693,12 +1697,12 @@ theorem rowSpec_of_requestSafe {r : SourceRequest σ ι} {c : CodeEntry ι}
     simp only [Bool.false_eq_true, ↓reduceIte] at hspEq
     subst hspEq
     simp only [rowConditions, Bool.and_eq_true, decide_eq_true_eq, Option.isNone_iff_eq_none] at hcond
-    obtain ⟨⟨⟨⟨⟨⟨harity, hrow⟩, _hreq⟩, _hspWf⟩, hpolyWf⟩, hmo⟩, hx⟩ := hcond
+    obtain ⟨⟨⟨⟨⟨⟨⟨harity, hrow⟩, _hreq⟩, _hspWf⟩, hpolyWf⟩, hmo⟩, hre⟩, hx⟩ := hcond
     have hspBelow : esp.belowRow c.arity = true := by
       have hsb := CallEffects.Effect.belowRow_spec hrow
       simpa [CallEffects.Effect.specBelow, hspE] using hsb
     intro η
-    refine ⟨harity, hrow, ?_⟩
+    refine ⟨harity, hrow, hre, ?_⟩
     rw [hpolyE]
     intro n W heap L comp he hw hh hgo hvalues hpre hsep hce recv args hframe
     replace hgo := (goto_refsOk_comp_iff comp none).mp hgo
@@ -1842,11 +1846,11 @@ theorem rowSpec_of_requestSafe {r : SourceRequest σ ι} {c : CodeEntry ι}
           (fun _ _ _ _ ⟨_, hre⟩ => hre) (safePostExcV_and_exc hpubV hfull))
   · obtain ⟨pe, hpolyR, hpolyE, hrecv, hsib, hspNone, hfr, hfrReg, hfrObj, hfrAF, _, _, _, hnormTop, hexcTop, _⟩ := hpolyB
     simp only [rowConditions, Bool.and_eq_true, decide_eq_true_eq, Option.isNone_iff_eq_none] at hcond
-    obtain ⟨⟨⟨⟨⟨⟨harity, hrow⟩, _hreq⟩, _hspWf⟩, hpolyWf⟩, hmo⟩, hx⟩ := hcond
+    obtain ⟨⟨⟨⟨⟨⟨⟨harity, hrow⟩, _hreq⟩, _hspWf⟩, hpolyWf⟩, hmo⟩, hre⟩, hx⟩ := hcond
     have hpb : pe.belowRow c.arity = true := by
       have h1 := hrow
       simp only [CallEffects.Effect.belowRow, CallEffects.Effect.polyBelow, hpolyE, Bool.and_eq_true] at h1
-      exact h1.2
+      exact h1.1.2
     simp only [CallEffects.PolyEffect.belowRow, Bool.and_eq_true] at hpb
     have hpwf : pe.wf = true := by
       simp only [CallEffects.Effect.polyWf, hpolyE] at hpolyWf; exact hpolyWf
@@ -1878,7 +1882,7 @@ theorem rowSpec_of_requestSafe {r : SourceRequest σ ι} {c : CodeEntry ι}
         exact ⟨cb, ⟨hcbm, hne⟩, hpos⟩
       · omega
     intro η
-    refine ⟨harity, hrow, ?_⟩
+    refine ⟨harity, hrow, hre, ?_⟩
     rw [hpolyE]
     intro cbSigs hcb n W heap L comp he hw hh hgo hvalues hpre hsep hce recv args vs hL I hanch hbd hcbOk
     subst hL
@@ -2346,11 +2350,11 @@ theorem receiverDropSound {σ ι : Type} [Labels ι] [StoreView σ ι] {r : Sour
   have hgoto : ∀ L d, gotoOf r.program r.start L d r.comp = .goto c.exprs c.conts c.start L d r.comp := by
     intro L d; simp only [gotoOf, hu.exprs, hu.conts, hu.start]
   simp only [rowConditions, Bool.and_eq_true, decide_eq_true_eq, Option.isNone_iff_eq_none] at hcond
-  obtain ⟨⟨⟨⟨⟨⟨harity, hrow⟩, _hreq⟩, _hspWf⟩, hpolyWf⟩, hmo⟩, hx⟩ := hcond
+  obtain ⟨⟨⟨⟨⟨⟨⟨harity, hrow⟩, _hreq⟩, _hspWf⟩, hpolyWf⟩, hmo⟩, hre⟩, hx⟩ := hcond
   have hilen : r.inputs.length = c.arity + c.captures.length := by
     rw [hu.inputs, List.length_append, List.length_take, Nat.min_eq_left harity]
   intro η
-  refine ⟨harity, hrow, ?_⟩
+  refine ⟨harity, hrow, hre, ?_⟩
   change match c.row.effect.poly with | none => _ | some pe => _
   cases hpolyE : c.row.effect.poly with
   | some pe =>
@@ -2366,7 +2370,7 @@ theorem receiverDropSound {σ ι : Type} [Labels ι] [StoreView σ ι] {r : Sour
     have hpb : pe.belowRow c.arity = true := by
       have h1 := hrow
       simp only [CallEffects.Effect.belowRow, CallEffects.Effect.polyBelow, hpolyE, Bool.and_eq_true] at h1
-      exact h1.2
+      exact h1.1.2
     simp only [CallEffects.PolyEffect.belowRow, Bool.and_eq_true] at hpb
     obtain ⟨sp, hsp_pe, hsp_ce, hsp_recv, hsp_np, hsp_cbs, hpg⟩ := hsafe.2.2.2.2.2.2.2.1 pe hpolyR
     have hrecvT : sp.receiverless = true := by rw [hsp_recv, hrecv]; rfl

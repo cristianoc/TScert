@@ -201,7 +201,7 @@ signature's frame, whose certificate the unit's code table records. -/
         throw s!"a closure's body lowers differently under one of its signatures at [{s.pos.1},{s.pos.2})"
     | none => code := some (P, start)
     let entry : CodeEntry Tree := ⟨s.arity, P.map (·.expression), P.map fun n => (n.continuation, n.handler),
-      start, Cs ++ (selfEntry.map Prod.snd).toList, sig, spine⟩
+      start, Cs ++ (selfEntry.map Prod.snd).toList, sig, spine, [], []⟩
     recordCode ⟨entry, claims, async⟩ source
   let some (P, start) := code | throw "closure claim must name a source arrow"
   let exprs := P.map fun n => n.expression

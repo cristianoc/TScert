@@ -1162,9 +1162,27 @@ private def substCallLinear (K : String → HeapKnowledge.Term.Kind) (x : String
         outTerms := addTerms outTerms (scale c ats)
         outBound := outBound - c * ak
       else
-        let some (r, rp) := pathOf arg | return none
-        if r == x then return none
-        outTerms := addTerms outTerms [((r, rp ++ t.path, t.kind), c)]
+        match pathOf arg with
+        | some (r, rp) =>
+          if r == x then return none
+          outTerms := addTerms outTerms [((r, rp ++ t.path, t.kind), c)]
+        | none =>
+          -- Object-literal argument field read (e.g. `{ length: m + 1 }.length`).
+          let rec fieldExpr : Expr → List String → Option Expr
+            | e, [] => some e
+            | .alloc _ ks es, f :: rest =>
+              ((ks.zip es).findRev? fun (k, _) => k == .str f).bind fun (_, v) => fieldExpr v rest
+            | _, _ => none
+          let some fe := fieldExpr arg t.path | return none
+          if t.kind == .value then
+            let some (ats, ak) := linOf K fe | return none
+            if ats.any (·.1.1 == x) then return none
+            outTerms := addTerms outTerms (scale c ats)
+            outBound := outBound - c * ak
+          else
+            let some (r, rp) := pathOf fe | return none
+            if r == x then return none
+            outTerms := addTerms outTerms [((r, rp, t.kind), c)]
   if outTerms.isEmpty then return none
   return some (.lin ⟨outTerms, outBound⟩)
 

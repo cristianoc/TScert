@@ -192,6 +192,7 @@ export type CallEffect = {
   readonly publicResult?: true;
   readonly preservesPublicHeap?: true;
   readonly noPrivLeak?: true;
+  readonly resultElementsFrom?: number;
 };
 /** What a typed array's element write keeps (`CallEffects.ElementWrite`):
  * every location holding no spine and every spine's length (`"spines"`);
@@ -416,7 +417,10 @@ export type TypeTerm =
        * family's reading's (HOST-FAMILIES.md, "Stable keys"), or a program
        * record's members tagged `@stable` (POSITIVE-TYPES.md, "Records").
        * Each is owned at a location of one value. */
-      stable?: string[] }
+      stable?: string[];
+      /** Closed own-key bound (`ownKeysT ⟨true, fieldKeys⟩`): the object owns
+       * no property outside its declared fields (excluding e.g. `Symbol.iterator`). */
+      exact?: true }
   | { k: "function"; effect: CallEffect; receiver: TypeTerm | null; params: TypeTerm[];
       rest: TypeTerm | null; result: TypeTerm; span: Span }
   /** `new (params) => result`: a construct signature, which a class meets and

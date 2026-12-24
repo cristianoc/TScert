@@ -447,10 +447,10 @@ def interface (f : FilePlans) (fuel : Nat) (i : Nat) («given» : Option (Std.Ha
         | Except.ok g => g
         | Except.error _ => {}
       | none => {}
-    let (known, pool, givenFresh, table, sumsAnswers, framed) ← match prep with
+    let (known, pool, givenFresh, table, cbPostCodes, cbAnswers, framed) ← match prep with
       | some p =>
         if anyCodeFailed p.codeRuns then none
-        else pure (p.e ++ p.rendered, p.pool, p.givenFresh, p.table, p.sumsAnswers, (p.confinement.map (·.framedFull)).getD [])
+        else pure (p.e ++ p.rendered, p.pool, p.givenFresh, p.table, p.cbPostCodes, p.cbAnswers, (p.confinement.map (·.framedFull)).getD [])
       | none =>
         let labels := r.searchLabels
         let .ok (e, next) := ExpressionClaims.produceUsing G I labels (StoreView.valid r.types)
@@ -483,15 +483,17 @@ def interface (f : FilePlans) (fuel : Nat) (i : Nat) («given» : Option (Std.Ha
           { index := ci, outcome := o.asRefusal, answers := a, line := "" }
         let (codeRuns, table, sumsAnswers) := codesInOrder (·.1.entry) codeStep [] next r.codes.zipIdx
         if codeRuns.any fun c => !(c.outcome matches .accepted) then none
-        else pure (e ++ rendered, pool, givenFresh, table, sumsAnswers,
-          (((proposeConfinement (f.fr.isInitialization i) G r.program r.claims r.start [] r.publicEntry (r.effectSpec.isSome && r.publicEntry.isSome)).map (·.framedFull)).getD []))
-    let codes := GraphCode.admits table
+        else
+          let (cbPostCodes, cbAnswers) := computeCbPostCodes G I r vocabBase pool fuel (e ++ rendered) (GraphCode.admits table) r.codes.zipIdx sumsAnswers givenFresh
+          pure (e ++ rendered, pool, givenFresh, table, cbPostCodes, cbAnswers,
+            (((proposeConfinement (f.fr.isInitialization i) G r.program r.claims r.start [] r.publicEntry (r.effectSpec.isSome && r.publicEntry.isSome)).map (·.framedFull)).getD []))
+    let codes := GraphCode.admits (table ++ cbPostCodes)
     pure (fun (rg : Option SinglePass.Regional) =>
       SinglePass.work "propose: member run" (f.fr.workItem i) fun _ =>
       SinglePass.runRecorded "propose-walk" (if rg.isSome then "regional-top" else "direct")
         (runDigests r line "main" (boundText none rg)) (fun x => match x with | .ok (σ, _) => σ.walk.visited | .error _ => 0) fun _ =>
       SinglePass.runWalk G I pool fuel r.program r.claims r.start r.inputs r.goal r.assertions r.cuts r.candidates
-        r.entryIndices [] known codes r.aliases .ordinary sumsAnswers #[] 1000000000 none
+        r.entryIndices [] known codes r.aliases (.ordinary cbPostCodes) cbAnswers #[] 1000000000 none
         main.implies main.args r.ensures main.inputs r.entrySeparation none false false rg rg.isNone framed givenFresh false, codes)
   -- (prepared once, where a walk needs it; `directWalk` memoizes `walk none`)
   let prepared := Thunk.mk prepared
@@ -868,7 +870,7 @@ private def runDirectPreparedForProposal (g : FilePlans) (fuel i : Nat)
           | Except.ok gh => gh
           | Except.error _ => {}
         | none => {}
-      let codes := GraphCode.admits prep.table
+      let codes := GraphCode.admits (prep.table ++ prep.cbPostCodes)
       let fr := (prep.confinement.map (·.framedFull)).getD []
       let specG := if checkSpec then
           buildSpecGoal G r (confOwnedOf prep.confinement) prep.freshCodes true
@@ -877,7 +879,7 @@ private def runDirectPreparedForProposal (g : FilePlans) (fuel i : Nat)
       let bound := if bounded then some (RunBound.ofRequest r.footprint r.onThrow r.fresh) else none
       let runOne (frUse : List (Nat × List Confinement.FrameSpec)) (confUse : Option LocalConfinement.Table) :=
         match SinglePass.runWalk G I prep.pool fuel r.program r.claims r.start r.inputs r.goal r.assertions r.cuts r.candidates
-            r.entryIndices [] (prep.e ++ prep.rendered) codes r.aliases .ordinary prep.freshAnswers #[] 1000000000 bound
+            r.entryIndices [] (prep.e ++ prep.rendered) codes r.aliases (.ordinary prep.cbPostCodes) prep.freshAnswers #[] 1000000000 bound
             main.implies main.args r.ensures main.inputs r.entrySeparation none false false none true frUse prep.givenFresh false with
         | .error stop => (stop.outcome.outcome, stop.counts, stop.answers, none)
         | .ok (σ, reachable) =>

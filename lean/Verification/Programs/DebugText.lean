@@ -236,6 +236,9 @@ def indexFact : HeapKnowledge.IndexFact → String
   | .bufferApart a p b q => s!"bufferApart({pathStr a p}, {pathStr b q})"
   | .same a b => s!"same(v{a}, v{b})"
   | .ownKey a b => s!"ownKey(v{a}, v{b})"
+  | .closure cb code caps =>
+    let cs := String.intercalate ", " (caps.map fun c => s!"v{c}")
+    s!"closure(v{cb}, ar={code.arity}, start=n{code.start}, caps=[{cs}])"
 
 /-- An index atom with its condition: `[if vC]` holds where the Boolean `vC`
 is true, `[unless vC]` where it is false. -/

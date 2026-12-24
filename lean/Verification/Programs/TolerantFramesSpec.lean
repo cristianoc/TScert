@@ -536,7 +536,7 @@ private theorem passRunChecker_plainOwnAlloc {G : NormalGraph ι} {images : Inst
   have hnotBW : ∀ a i v p, e = .boundedWrite a i v p → False := by
     intro a i v p heq; subst heq
     cases pc with
-    | ordinary =>
+    | ordinary _ =>
       simp only [passRunChecker, passOrdinary, ordinaryOver, Checker.keepingStable, Checker.boundedWrites,
         CheckResult.map, Option.map_eq_some_iff] at hrun
       obtain ⟨_, hbw, _⟩ := hrun
@@ -556,7 +556,7 @@ private theorem passRunChecker_plainOwnAlloc {G : NormalGraph ι} {images : Inst
   have hnotBR : ∀ a i p, e = .boundedRead a i p → False := by
     intro a i p heq; subst heq
     cases pc with
-    | ordinary =>
+    | ordinary _ =>
       simp only [passRunChecker, passOrdinary, ordinaryOver, Checker.keepingStable, Checker.boundedWrites,
         CheckResult.map, Option.map_eq_some_iff] at hrun
       obtain ⟨_, hbr, _⟩ := hrun
@@ -578,7 +578,7 @@ private theorem passRunChecker_plainOwnAlloc {G : NormalGraph ι} {images : Inst
   have hnotOIR : ∀ a k p, e = .ownIndexRead a k p → False := by
     intro a key p heq; subst heq
     cases pc with
-    | ordinary =>
+    | ordinary _ =>
       simp only [passRunChecker, passOrdinary, ordinaryOver, Checker.keepingStable, Checker.boundedWrites,
         CheckResult.map, Option.map_eq_some_iff] at hrun
       obtain ⟨_, hoir, _⟩ := hrun
@@ -598,12 +598,12 @@ private theorem passRunChecker_plainOwnAlloc {G : NormalGraph ι} {images : Inst
         HeapExpressionRules.checkStepResult] at hrun
       obtain ⟨_, h1, _⟩ := hrun; simp at h1
   cases pc with
-  | ordinary =>
+  | ordinary cbPosts =>
     have hok' := hok rfl
     simp only [passRunChecker, passOrdinary, ordinaryOver, Checker.keepingStable, Checker.boundedWrites,
-      Checker.indexing, Checker.emptyArrays, Checker.negatingSlots, Checker.ensuringCalls,
-      Checker.elementCalls, Checker.requiringCalls, Checker.allocatingCalls, Checker.keepingOwnCalls,
-      Checker.keepingCalls, passSteps, CheckResult.map, Option.map_eq_some_iff,
+      Checker.indexing, Checker.emptyArrays, Checker.negatingSlots, Checker.callbackResultCalls,
+      Checker.ensuringCalls, Checker.elementCalls, Checker.requiringCalls, Checker.allocatingCalls,
+      Checker.keepingOwnCalls, Checker.keepingCalls, passSteps, CheckResult.map, Option.map_eq_some_iff,
       hkeepCallF, hfreshCallF, hownCallN, helemCallN, hreqCallF, Bool.false_eq_true, ↓reduceIte] at hrun
     obtain ⟨_, hrun, _⟩ := hrun
     cases he : e with
@@ -612,32 +612,38 @@ private theorem passRunChecker_plainOwnAlloc {G : NormalGraph ι} {images : Inst
     | ownIndexRead a key p => exact absurd he (hnotOIR a key p)
     | _ =>
       rw [he] at hrun hok'
+      simp only [hok', ↓reduceIte] at hrun
+      obtain ⟨_, hrun, _⟩ := hrun
       obtain ⟨_, hrun, _⟩ := hrun
       obtain ⟨_, hrun, _⟩ := hrun
       have hbase : ∃ o, (HeapExpressionRules.checkStepResult G images j k e codes sums (tree := false)).value = some o := by
         rw [he]
-        cases hneg : PromiseCalls.negationOf j with
-        | none =>
-          rw [hneg] at hrun
-          cases hens : PromiseCalls.ensuresCall G images j k _ codes sums with
-          | none =>
-            rw [hens] at hrun; simp only [hok', ↓reduceIte] at hrun
-            obtain ⟨a, ha, _⟩ := hrun; exact ⟨a, ha⟩
-          | some _ =>
-            rw [hens] at hrun; simp only [Option.map_eq_some_iff] at hrun
-            obtain ⟨_, h2, _⟩ := hrun; simp only [hok', ↓reduceIte] at h2
-            obtain ⟨a, ha, _⟩ := h2; exact ⟨a, ha⟩
-        | some _ =>
-          rw [hneg] at hrun; simp only [Option.map_eq_some_iff] at hrun
-          obtain ⟨_, h1, _⟩ := hrun
-          cases hens : PromiseCalls.ensuresCall G images j k _ codes sums with
-          | none =>
-            rw [hens] at h1; simp only [hok', ↓reduceIte] at h1
-            obtain ⟨a, ha, _⟩ := h1; exact ⟨a, ha⟩
-          | some _ =>
-            rw [hens] at h1; simp only [Option.map_eq_some_iff] at h1
-            obtain ⟨_, h2, _⟩ := h1; simp only [hok', ↓reduceIte] at h2
-            obtain ⟨a, ha, _⟩ := h2; exact ⟨a, ha⟩
+        split at hrun
+        · dsimp only at hrun; obtain ⟨_, hrun, _⟩ := Option.map_eq_some_iff.mp hrun
+          split at hrun
+          · split at hrun
+            · dsimp only at hrun; obtain ⟨_, hrun, _⟩ := Option.map_eq_some_iff.mp hrun; exact ⟨_, hrun⟩
+            · exact ⟨_, hrun⟩
+          · split at hrun
+            · dsimp only at hrun; obtain ⟨_, hrun, _⟩ := Option.map_eq_some_iff.mp hrun
+              split at hrun
+              · dsimp only at hrun; obtain ⟨_, hrun, _⟩ := Option.map_eq_some_iff.mp hrun; exact ⟨_, hrun⟩
+              · exact ⟨_, hrun⟩
+            · split at hrun
+              · dsimp only at hrun; obtain ⟨_, hrun, _⟩ := Option.map_eq_some_iff.mp hrun; exact ⟨_, hrun⟩
+              · exact ⟨_, hrun⟩
+        · split at hrun
+          · split at hrun
+            · dsimp only at hrun; obtain ⟨_, hrun, _⟩ := Option.map_eq_some_iff.mp hrun; exact ⟨_, hrun⟩
+            · exact ⟨_, hrun⟩
+          · split at hrun
+            · dsimp only at hrun; obtain ⟨_, hrun, _⟩ := Option.map_eq_some_iff.mp hrun
+              split at hrun
+              · dsimp only at hrun; obtain ⟨_, hrun, _⟩ := Option.map_eq_some_iff.mp hrun; exact ⟨_, hrun⟩
+              · exact ⟨_, hrun⟩
+            · split at hrun
+              · dsimp only at hrun; obtain ⟨_, hrun, _⟩ := Option.map_eq_some_iff.mp hrun; exact ⟨_, hrun⟩
+              · exact ⟨_, hrun⟩
       obtain ⟨o, ho⟩ := hbase
       exact ⟨BodySubtyping.ordinary G images, checkStepResult_plainOwnAlloc hpo (fun _ => he ▸ hok') ho hcodes hsums⟩
   | qualified sub ord =>
@@ -683,7 +689,7 @@ theorem stepChecked_plainOwnAlloc {G : NormalGraph ι} {images : InstanceImageCh
   · obtain ⟨i, hi, -⟩ := copiedOf_some hc
     rw [hi] at hpo; simp [ProgramTyping.isPlainOwnAlloc] at hpo
   · have hsum' := (hss hsum).2
-    rcases hacc with hacc1 | ⟨images', hext, hacc2⟩
+    rcases hacc with hacc1 | ⟨images', cbPosts, hext, hacc2⟩
     · rcases hacc1 with ⟨out, pre, hsel, hpt, -⟩ | ⟨hfalse, -⟩ | ⟨-, p, -, -, hclm, hrt, -⟩
       · obtain ⟨sub, hty⟩ := passRunChecker_plainOwnAlloc (j := jOf G c node entry ms)
           hpo (passTreeCheck_ok hpt) hsel hcodes hsum'

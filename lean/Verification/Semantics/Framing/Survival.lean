@@ -669,7 +669,7 @@ inductive FactSupport where
 the one the evidence's form gives the fact, the parts' checked by theirs; a
 quantified fact's body clauses are supported (`BodyClause.supported`). -/
 def FactSupport.check (c : ReadContext) : IndexFact → Footprint → FactSupport → Bool
-  | .index _, S, .slots | .int _, S, .slots | .pastSafe _, S, .slots | .same _ _, S, .slots | .ownKey _ _, S, .slots => S.isEmpty
+  | .index _, S, .slots | .int _, S, .slots | .pastSafe _, S, .slots | .same _ _, S, .slots | .ownKey _ _, S, .slots | .closure _ _ _, S, .slots => S.isEmpty
   | .length x _, S, .length => S == spineRead c x [] .keep
   | .bound x _ _, S, .bound => S == spineRead c x [] .grow
   | .linear F, S, .linear => S == linearSupport c F
@@ -798,7 +798,7 @@ theorem FactSupport.check_sound (c : ReadContext) :
       Supports c.Holds (F.HoldsAt ε) S := by
   intro F
   induction F with
-  | index k | int k | pastSafe k | same _ _ | ownKey _ _ =>
+  | index k | int k | pastSafe k | same _ _ | ownKey _ _ | closure _ _ _ =>
     intro S ev hS
     cases ev <;> simp only [FactSupport.check, List.isEmpty_iff, Bool.false_eq_true] at hS
     subst hS
@@ -1367,7 +1367,7 @@ theorem FactSupport.check_sound (c : ReadContext) :
 produced. -/
 def _root_.Verification.HeapKnowledge.IndexFact.produceSupport (c : ReadContext) :
     IndexFact → Option (Footprint × FactSupport)
-  | .index _ | .int _ | .pastSafe _ | .same _ _ | .ownKey _ _ => some ([], .slots)
+  | .index _ | .int _ | .pastSafe _ | .same _ _ | .ownKey _ _ | .closure _ _ _ => some ([], .slots)
   | .length x _ => some (spineRead c x [] .keep, .length)
   | .bound x _ _ => some (spineRead c x [] .grow, .bound)
   | .linear F => some (linearSupport c F, .linear)

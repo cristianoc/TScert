@@ -50,13 +50,15 @@ def PassCheckerReassign (pc : PassChecker G images) (pc' : PassChecker (reassign
     ∀ j k e codes sums, pc'.checker.normal j k e codes sums = pc.checker.normal j k e codes sums
 
 /-- **The ordinary checker at a reassignment** (`ordinarySelect_reassign`). -/
-theorem passCheckerReassign_ordinary : PassCheckerReassign G η images .ordinary .ordinary :=
+theorem passCheckerReassign_ordinary (cbPosts : List (CodeEntry ι) := []) :
+    PassCheckerReassign G η images (.ordinary cbPosts) (.ordinary cbPosts) :=
   ⟨rfl, fun j k e codes sums => by
     simp only [PassChecker.checker]
-    rw [ordinarySelect_reassign], fun j k e codes sums => by
+    rw [ordinarySelect_reassign G η images cbPosts], fun j k e codes sums => by
     simp only [PassChecker.checker, Checker.ordinary, Checker.keepingStable, Checker.boundedWrites,
-      Checker.indexing, Checker.emptyArrays, Checker.negatingSlots, Checker.ensuringCalls, Checker.elementCalls,
-      Checker.requiringCalls, Checker.allocatingCalls, Checker.keepingOwnCalls, Checker.keepingCalls, Checker.steps,
+      Checker.indexing, Checker.emptyArrays, Checker.negatingSlots, Checker.callbackResultCalls,
+      Checker.ensuringCalls, Checker.elementCalls, Checker.requiringCalls, Checker.allocatingCalls,
+      Checker.keepingOwnCalls, Checker.keepingCalls, Checker.steps,
       Parametricity.keepsCall_reassign, Parametricity.freshCall_reassign, Parametricity.ownCall_reassign,
       Parametricity.elementsCall_reassign, Parametricity.requiresCall_reassign]⟩
 
@@ -192,13 +194,13 @@ theorem stepChecked_reassign {G : NormalGraph ι} {η : MixedAssignment ι} {ima
   · obtain ⟨hs0, hs1⟩ := hss hsum
     have hacc' : StepAccepted (reassign G η) (images.reassign η) pc' codes c node entry ms fresh effect
           (Answered.reassign ans η).summaries.toList st allowPoly ownedArr ∨
-        ∃ images', KnownExt (images.reassign η) images' ∧
-          StepAccepted (reassign G η) images' .ordinary codes c node entry ms fresh effect
+        ∃ images' cbPosts, KnownExt (images.reassign η) images' ∧
+          StepAccepted (reassign G η) images' (.ordinary cbPosts) codes c node entry ms fresh effect
             (Answered.reassign ans η).summaries.toList st allowPoly ownedArr := by
-      rcases hacc with hacc | ⟨images', hext, hacc⟩
+      rcases hacc with hacc | ⟨images', cbPosts, hext, hacc⟩
       · exact .inl (stepAccepted_reassign G η images hpc hacc)
-      · exact .inr ⟨images'.reassign η, hext.reassign η,
-          stepAccepted_reassign G η images' (passCheckerReassign_ordinary G η images') hacc⟩
+      · exact .inr ⟨images'.reassign η, cbPosts, hext.reassign η,
+          stepAccepted_reassign G η images' (passCheckerReassign_ordinary G η images' cbPosts) hacc⟩
     exact .inr ⟨hc, effect, Answered.reassign a0 η, hacc', fun _ =>
       ⟨Parametricity.summariesSound_reassign G η images hs0, Parametricity.summariesSound_reassign G η images hs1⟩⟩
 

@@ -599,6 +599,7 @@ def rerootFact (root : Nat → Option (Nat × List String)) : HeapKnowledge.Inde
   | .ownKey a b => do
     let (a', pa) ← root a; let (b', pb) ← root b
     if pa.isEmpty && pb.isEmpty then pure (.ownKey a' b') else none
+  | .closure .. => none
 
 theorem readPath_append {h : Heap} :
     ∀ {p q : List String} {u v : Val},
@@ -1026,6 +1027,8 @@ theorem rerootFact_sound {root : Nat → Option (Nat × List String)} {ρ ρ' : 
       obtain ⟨rfl, rfl⟩ := hp; cases hif
       simp only [HeapKnowledge.IndexFact.HoldsAt, hnil a a' hra, hnil b b' hrb]
     · cases hif
+  | closure _ _ _ =>
+    intro _ hr; cases hr
 
 end Reroot
 

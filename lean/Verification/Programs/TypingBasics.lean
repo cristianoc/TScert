@@ -527,11 +527,15 @@ checker establishes this (`GraphCode.goto_safe`); a code-creating rule takes
 it as a premise. -/
 def GraphCodeSpec (G : NormalGraph ι) (arity : Nat) (E : List Tm)
     (K : List (ControlFlow.Continuation × Option ControlFlow.Target)) (start : Nat)
-    (Cs : List (Ty ι)) (row : Arrow (Ty ι)) (store : Option (Ty ι) := none) : Prop :=
+    (Cs : List (Ty ι)) (row : Arrow (Ty ι)) (store : Option (Ty ι) := none)
+    (capturePre : List HeapKnowledge.IndexFact := [])
+    (returnBody : List HeapKnowledge.BodyClause := []) : Prop :=
   arity ≤ row.arguments.length ∧ row.effect.belowRow arity = true ∧ row.effect.poly = none ∧
-  (store.isSome → row.effect.schema.AllocStable ∧ row.effect.spec = none ∧ row.effect.preservesClosedPublic = false ∧ row.effect.preservesClosedPublicHeap = false ∧ row.effect.preservesClosedOut = false) ∧
+  row.effect.resultElementsFrom = none ∧
+  (store.isSome → row.effect.schema.AllocStable ∧ row.effect.spec = none ∧ row.effect.preservesClosedPublic = false ∧ row.effect.preservesClosedPublicHeap = false ∧ row.effect.preservesClosedOut = false ∧ capturePre = [] ∧ returnBody = []) ∧
   ∀ n W h L comp, EnvOk G (codeFrame arity row Cs store) (envOf L .nul) n W → WorldAdm W →
     HeapOk n W h → RefsOk W (.goto E K start L .nul comp) → CallArguments.Values L → PreAt row.effect store L h →
+    (∀ F ∈ capturePre, F.HoldsAt ⟨envOf (L.drop (frameOffset store + arity)) .nul, h⟩ (envOf (L.drop (frameOffset store + arity)) .nul) h) →
     ∀ r args, FrameValues arity store L r args →
       HeapObservations.SafePostExcV (excOf G)
         (row.effect.result (meaning G row.result) (framePromised row.effect (frameOffset store) L))
@@ -541,14 +545,17 @@ def GraphCodeSpec (G : NormalGraph ι) (arity : Nat) (E : List Tm)
               (∀ loc, Priv loc → loc < h.length) →
               CallEffects.ClosedOutRef h Priv →
               (∀ c ∈ L.drop (frameOffset store + arity), CallEffects.NoPrivRef Priv c) →
-              CallEffects.ClosedOutRef h' Priv))
+              CallEffects.ClosedOutRef h' Priv) ∧
+          (∀ B ∈ returnBody, B.HoldsOnVal ⟨envOf (L.drop (frameOffset store + arity)) .nul, h⟩
+            (envOf (L.drop (frameOffset store + arity)) .nul) h' u))
         (row.effect.exitPostW .exceptional r args W h)
         n W h (.goto E K start L .nul comp)
 
 /-- A graph code the certificate of a unit has checked at one signature: the
 code, its captures' types, the signature, and, for code collecting a rest, the
-type of the spine it collects. A table of them is what a code creation's
-evidence names (`ProgramCertificates.Rule.funGraph`). -/
+type of the spine it collects. Optionally carries capture preconditions and
+element-only return body clauses certified for callback-result lifting. A table
+of them is what a code creation's evidence names (`ProgramCertificates.Rule.funGraph`). -/
 structure CodeEntry (ι : Type) where
   arity : Nat
   exprs : List Tm
@@ -557,6 +564,8 @@ structure CodeEntry (ι : Type) where
   captures : List (Ty ι)
   row : Arrow (Ty ι)
   spine : Option (Ty ι) := none
+  capturePre : List HeapKnowledge.IndexFact := []
+  returnBody : List HeapKnowledge.BodyClause := []
   deriving DecidableEq, Repr
 
 /-- **The bound a graph's run is checked within** (the note *Tolerant
@@ -573,7 +582,7 @@ def RunBound.ofRequest (Φ : Footprints.Closed) (onThrow fresh : Bool) : RunBoun
   (⟨Φ, if onThrow then Φ else .top⟩, fresh)
 
 def CodeEntry.Spec (G : NormalGraph ι) (c : CodeEntry ι) : Prop :=
-  GraphCodeSpec G c.arity c.exprs c.conts c.start c.captures c.row c.spine
+  GraphCodeSpec G c.arity c.exprs c.conts c.start c.captures c.row c.spine c.capturePre c.returnBody
 
 theorem prependArgs_envOf (args L : List Tm) (d : Tm) :
     prependArgs args (envOf L d) = envOf (args ++ L) d := by
@@ -772,7 +781,7 @@ theorem graph_invoke {G : NormalGraph ι} {arity E K start Cs row vs n W}
             CallEffects.ClosedOutRef h' Priv))
       (row.effect.exitPostW .exceptional r args U heap) j U heap
       (.goto E K start (r :: CallArguments.parameters arity args ++ vs) .nul comp) := by
-  have hsafe := hs.2.2.2.2 j U heap _ _ (frame_envOk hs.1 hvs (Nat.le_of_lt hj) hx hr ha) hu hh hgo (by
+  have hsafe := hs.2.2.2.2.2 j U heap _ _ (frame_envOk hs.1 hvs (Nat.le_of_lt hj) hx hr ha) hu hh hgo (by
     intro v hv
     rcases List.mem_cons.mp hv with rfl | hv
     · exact (meaning_value hr).1
@@ -781,6 +790,7 @@ theorem graph_invoke {G : NormalGraph ι} {arity E K start Cs row vs n W}
           (ArgsT_values (fun A hA => by obtain ⟨a, _, rfl⟩ := List.mem_map.mp (List.mem_of_mem_take hA); exact meaning_valOnly G a) ha.2.1) v hv
       · exact hvalues v hv)
     (fun _ F hF => (CallEffects.Effect.pre_frame (CallEffects.Effect.belowRow_entry hs.2.1) hF r args vs .nul heap).mp (hq F hF))
+    (fun _ h => by cases h)
     r args ⟨[], vs, rfl, rfl⟩
   have hp := framePromised_params (CallEffects.Effect.belowRow_entry hs.2.1) [r] args vs
   simp only [List.length_singleton, List.singleton_append] at hp
@@ -788,7 +798,41 @@ theorem graph_invoke {G : NormalGraph ι} {arity E K start Cs row vs n W}
   have hdrop : (r :: CallArguments.parameters arity args ++ vs).drop (1 + arity) = vs := by
     rw [show r :: CallArguments.parameters arity args ++ vs = (r :: CallArguments.parameters arity args) ++ vs from rfl,
       List.drop_left' (by simp [parameters_len]; omega)]
-  simpa only [hdrop] using hsafe
+  rw [hdrop] at hsafe
+  exact HeapObservations.SafePostExcV.weaken (fun _ _ _ _ hq => ⟨hq.1, hq.2.1⟩) (fun _ _ _ _ h => h) hsafe
+
+/-- **Invoking graph code with certified capture preconditions and return body clauses.** -/
+theorem graph_invoke_body {G : NormalGraph ι} {arity E K start Cs row capturePre returnBody vs n W}
+    (hs : GraphCodeSpec G arity E K start Cs row none capturePre returnBody)
+    (hvs : EnvOk G Cs (envOf vs .nul) n W) (hvalues : CallArguments.Values vs)
+    {j : Nat} (hj : j < n) {U : WorldT j} (hx : WExt (trunc j (Nat.le_of_lt hj) W) U)
+    (hu : WorldAdm U) {heap : Heap} (hh : HeapOk j U heap) {r : Tm} (hr : meaning G row.receiver j U r)
+    {args : List Tm} (ha : ArgsShort (row.arguments.map (meaning G)) j U args)
+    (hq : ∀ F ∈ row.effect.pre, F.HoldsAt ⟨CallEffects.callEnv r args, heap⟩ (CallEffects.callEnv r args) heap)
+    (hcapPre : ∀ F ∈ capturePre, F.HoldsAt ⟨envOf vs .nul, heap⟩ (envOf vs .nul) heap)
+    (hgo : RefsOk U (.goto E K start (r :: CallArguments.parameters arity args ++ vs) .nul comp)) :
+    HeapObservations.SafePostExcV (excOf G) (row.effect.result (meaning G row.result) (row.effect.promised args))
+      (fun _ _ h' u => ∀ B ∈ returnBody, B.HoldsOnVal ⟨envOf vs .nul, heap⟩ (envOf vs .nul) h' u)
+      (row.effect.exitPostW .exceptional r args U heap) j U heap
+      (.goto E K start (r :: CallArguments.parameters arity args ++ vs) .nul comp) := by
+  have hdrop : (r :: CallArguments.parameters arity args ++ vs).drop (1 + arity) = vs := by
+    rw [show r :: CallArguments.parameters arity args ++ vs = (r :: CallArguments.parameters arity args) ++ vs from rfl,
+      List.drop_left' (by simp [parameters_len]; omega)]
+  have hsafe := hs.2.2.2.2.2 j U heap _ _ (frame_envOk hs.1 hvs (Nat.le_of_lt hj) hx hr ha) hu hh hgo (by
+    intro v hv
+    rcases List.mem_cons.mp hv with rfl | hv
+    · exact (meaning_value hr).1
+    · rcases List.mem_append.mp hv with hv | hv
+      · exact CallArguments.parameters_property (P := fun v => isVal v = true) rfl
+          (ArgsT_values (fun A hA => by obtain ⟨a, _, rfl⟩ := List.mem_map.mp (List.mem_of_mem_take hA); exact meaning_valOnly G a) ha.2.1) v hv
+      · exact hvalues v hv)
+    (fun _ F hF => (CallEffects.Effect.pre_frame (CallEffects.Effect.belowRow_entry hs.2.1) hF r args vs .nul heap).mp (hq F hF))
+    (by simpa only [frameOffset, hdrop] using hcapPre)
+    r args ⟨[], vs, rfl, rfl⟩
+  have hp := framePromised_params (CallEffects.Effect.belowRow_entry hs.2.1) [r] args vs
+  simp only [List.length_singleton, List.singleton_append] at hp
+  rw [show frameOffset (none : Option (Ty ι)) = 1 from rfl, hp, hdrop] at hsafe
+  exact HeapObservations.SafePostExcV.weaken (fun _ _ _ _ hq => hq.2.2) (fun _ _ _ _ h => h) hsafe
 
 /-- **Invoking graph code from a frame at the call's own level.** As
 `graph_invoke`, with the captures' frame met where the call runs: what a
@@ -810,7 +854,7 @@ theorem graph_invoke_at {G : NormalGraph ι} {arity E K start Cs row vs}
       (row.effect.exitPostW .exceptional r args U heap) j U heap
       (.goto E K start (r :: CallArguments.parameters arity args ++ vs) .nul comp) := by
   have hx : WExt (trunc j (Nat.le_refl j) U) U := by rw [trunc_id]; exact WExt_refl U
-  have hsafe := hs.2.2.2.2 j U heap _ _ (frame_envOk hs.1 hvs (Nat.le_refl j) hx hr ha) hu hh hgo (by
+  have hsafe := hs.2.2.2.2.2 j U heap _ _ (frame_envOk hs.1 hvs (Nat.le_refl j) hx hr ha) hu hh hgo (by
     intro v hv
     rcases List.mem_cons.mp hv with rfl | hv
     · exact (meaning_value hr).1
@@ -819,6 +863,7 @@ theorem graph_invoke_at {G : NormalGraph ι} {arity E K start Cs row vs}
           (ArgsT_values (fun A hA => by obtain ⟨a, _, rfl⟩ := List.mem_map.mp (List.mem_of_mem_take hA); exact meaning_valOnly G a) ha.2.1) v hv
       · exact hvalues v hv)
     (fun _ F hF => (CallEffects.Effect.pre_frame (CallEffects.Effect.belowRow_entry hs.2.1) hF r args vs .nul heap).mp (hq F hF))
+    (fun _ h => by cases h)
     r args ⟨[], vs, rfl, rfl⟩
   have hp := framePromised_params (CallEffects.Effect.belowRow_entry hs.2.1) [r] args vs
   simp only [List.length_singleton, List.singleton_append] at hp
@@ -826,7 +871,8 @@ theorem graph_invoke_at {G : NormalGraph ι} {arity E K start Cs row vs}
   have hdrop : (r :: CallArguments.parameters arity args ++ vs).drop (1 + arity) = vs := by
     rw [show r :: CallArguments.parameters arity args ++ vs = (r :: CallArguments.parameters arity args) ++ vs from rfl,
       List.drop_left' (by simp [parameters_len]; omega)]
-  simpa only [hdrop] using hsafe
+  rw [hdrop] at hsafe
+  exact HeapObservations.SafePostExcV.weaken (fun _ _ _ _ hq => ⟨hq.1, hq.2.1⟩) (fun _ _ _ _ h => h) hsafe
 
 /-- Graph code with captured values meets its fixed signatures, where its
 kind binds each signature's receivers. -/
@@ -843,12 +889,14 @@ theorem callsT_of_graph {G : NormalGraph ι} {arity E K start Cs vs n W} {kind :
   intro p hp
   have hspec := hs p hp
   have hpoly : p.effect.poly = none := hspec.2.2.1
+  have hre : p.effect.resultElementsFrom = none := hspec.2.2.2.1
   simp only [CallEffects.PromiseWith, hpoly]
   intro j hj U hx hu heap hh hvr r hrv hr hrr args hvals har ha hreq
   rw [CallEffects.PolyArgsShort.eq_none hpoly] at ha
   exact ⟨_, .graph hrv hvals (hb p hp j U r hr),
     HeapObservations.SafePostExcV.weaken
-      (fun _ _ _ _ hq => ⟨hq.1, fun hco Priv hbd hcl hfn => hq.2 hco Priv hbd hcl (noPrivRef_graph_captures hfn)⟩)
+      (fun _ _ _ _ hq => ⟨hq.1, fun hco Priv hbd hcl hfn => hq.2 hco Priv hbd hcl (noPrivRef_graph_captures hfn),
+        by simp [CallEffects.Effect.resultElementsPost, hre]⟩)
       (fun _ _ _ _ h => h)
       (graph_invoke hspec (hvs.withSelf hlen hself)
         (Values.withSelf hvalues rfl) hj hx hu hh hr ha (fun F hF => hreq.2.1 F hF)
@@ -873,6 +921,7 @@ theorem restsT_of_graph {G : NormalGraph ι} {arity E K start Cs vs n W} {kind :
   obtain ⟨s, hsm, rfl⟩ := List.mem_map.mp hq
   have hspec := hs s hsm
   have hpoly : s.effect.poly = none := hspec.2.2.1
+  have hre : s.effect.resultElementsFrom = none := hspec.2.2.2.1
   simp only [RestArrow.mapWith, Contract.map, CallEffects.PromiseWith, hpoly]
   intro j hj U hx hu heap hh hvr r hrv hr hrr args hvals har ha hreq
   have hle : arity ≤ s.arguments.1.length := hspec.1
@@ -897,7 +946,8 @@ theorem restsT_of_graph {G : NormalGraph ι} {arity E K start Cs vs n W} {kind :
       (by rintro s₁ s₂ val rfl hW rfl - ⟨hp1, hp2⟩; cases eq_of_heq hW
           exact ⟨(CallEffects.Effect.exitPostW_iff _ _ _ _ s₁ s₂ val).mpr
               (CallEffects.Effect.exitPost_take hbelow hle ((CallEffects.Effect.exitPostW_iff _ _ _ _ s₁ s₂ val).mp hp1)),
-            fun hco Priv hbd hcl hfn => hp2 hco Priv hbd hcl (noPrivRef_graph_captures hfn)⟩)
+            fun hco Priv hbd hcl hfn => hp2 hco Priv hbd hcl (noPrivRef_graph_captures hfn),
+            by simp [CallEffects.Effect.resultElementsPost, hre]⟩)
       (by rintro s₁ s₂ val rfl hW rfl - hp1; cases eq_of_heq hW
           exact (CallEffects.Effect.exitPostW_iff _ _ _ _ s₁ s₂ val).mpr
             (CallEffects.Effect.exitPost_take hbelow hle ((CallEffects.Effect.exitPostW_iff _ _ _ _ s₁ s₂ val).mp hp1)))

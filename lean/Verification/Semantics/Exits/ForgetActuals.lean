@@ -250,7 +250,8 @@ def Effect.withoutActuals (e : Effect) : Effect :=
     publicResult := false
     preservesPublicHeap := e.preservesClosedPublicHeap
     noPrivLeak := false
-    modOwner := none }
+    modOwner := none
+    resultElementsFrom := none }
 
 theorem Effect.withoutActuals_preservesClosedPublic (e : Effect) :
     e.withoutActuals.preservesClosedPublic = false := by

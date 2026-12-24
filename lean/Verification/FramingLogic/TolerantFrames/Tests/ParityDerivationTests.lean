@@ -617,7 +617,7 @@ private def maskPremises : RawDerivation :=
 /-- The mask, its operation's evidence `dop`, then the bound. -/
 private def rawWith (dop : RawDerivation) : RawDerivation :=
   .cut (conj msk)
-    (.arith 4 (.var x) (.literal mask255) y dop (.andIntro .truth .truth) maskPremises)
+    (.arith 5 (.var x) (.literal mask255) y dop (.andIntro .truth .truth) maskPremises)
     (.andIntro (proj msk 1 .assumption)
       (.andIntro
         (linRaw boundFacts [(av y, 1), (table, -1)] (-1)
@@ -638,10 +638,10 @@ private def Γswapped : List Formula :=
   (.operation (.arith .sub (.path x) (.literal (.num mask255)) y)) (.commute .assumption)) =
   "commute: the operator does not commute"
 
--- Mask's bound `y ≤ b` (rule 5), at `255 & x`, needs `0 ≤ x`, which `Γ` does not state.
+-- Mask's bound `y ≤ b` (rule 6), at `255 & x`, needs `0 ≤ x`, which `Γ` does not state.
 #guard rulePremises ArithmeticRules.maskBound (.literal mask255) (.var x) = some (conj [lin (.le [(vt x, -1)] 0)])
 #guard errorOf (checkScoped empty ⟨0, 3⟩ Γ (conj [safeFact y, lin (.le [(vt y, 1), (vt x, -1)] 0)])
-  (.arith 5 (.literal mask255) (.var x) y (.commute .assumption)
+  (.arith 6 (.literal mask255) (.var x) y (.commute .assumption)
     (.andIntro (.definedOfLinear (.le [(av x, -1)] 0) .assumption) .truth)
     (premisesRaw 1))) = "assumption: not a premise"
 

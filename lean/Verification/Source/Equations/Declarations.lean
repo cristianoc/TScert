@@ -96,7 +96,8 @@ def objectMembers (term : Json) : List String :=
     (if (term.getObjVal? "prototype").toOption.isSome then ["prototype"] else []) ++
     (if (term.getObjVal? "host").toOption.isSome then ["host"] else []) ++
     (if (term.getObjVal? "view").toOption.isSome then ["view"] else []) ++
-    if (term.getObjVal? "stable").toOption.isSome then ["stable"] else []
+    (if (term.getObjVal? "stable").toOption.isSome then ["stable"] else []) ++
+    if (term.getObjVal? "exact").toOption.isSome then ["exact"] else []
 
 def kindOf (term : Json) : Option String := (term.getObjValAs? String "k").toOption
 

@@ -196,7 +196,7 @@ ordinary checker, a qualified body's admitted instances for its checker
 (`SinglePass.PassChecker.qualified` at the body's subtyping). -/
 inductive CheckerScope (G : NormalGraph ι) (I : InstanceImageCheck G) :
     SinglePass.PassChecker G I → (MixedAssignment ι → Prop) → Prop where
-  | ordinary : CheckerScope G I .ordinary (fun _ => True)
+  | ordinary {cbPosts : List (CodeEntry ι)} : CheckerScope G I (.ordinary cbPosts) (fun _ => True)
   | qualified (q : QualifiedBody G I) : CheckerScope G I (.qualified q.body q.ordinary) q.Admits
 
 /-! ## A call of the pass -/

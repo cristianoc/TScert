@@ -84,7 +84,7 @@ theorem scope_reassign {G : NormalGraph ι} {I : InstanceImageCheck G} {pc : Sin
     {admits : MixedAssignment ι → Prop} (hs : Target.CheckerScope G I pc admits) {η : MixedAssignment ι}
     (hη : admits η) : ∃ pc' : SinglePass.PassChecker (reassign G η) (I.reassign η), PassCheckerReassign G η I pc pc' := by
   cases hs with
-  | ordinary => exact ⟨_, passCheckerReassign_ordinary G η I⟩
+  | @ordinary cbPosts => exact ⟨_, passCheckerReassign_ordinary G η I cbPosts⟩
   | qualified q =>
     obtain ⟨θ, As, hlen, hall, hb, rfl⟩ := hη
     exact passCheckerReassign_lexical q.source q.domain q.aliases q.aliases_sound q.body q.check_eq q.ordinary θ As

@@ -75,7 +75,8 @@ export function termText(t: TypeTerm): Effects<{}, string> {
         (t.prototype ? `,"prototype":${termText(t.prototype)}` : "") +
         (t.host !== undefined ? `,"host":${JSON.stringify(t.host)}` : "") +
         (t.view !== undefined ? `,"view":${JSON.stringify(t.view)}` : "") +
-        (t.stable ? `,"stable":[${t.stable.map(s => JSON.stringify(s)).join(",")}]` : "") + "}";
+        (t.stable ? `,"stable":[${t.stable.map(s => JSON.stringify(s)).join(",")}]` : "") +
+        (t.exact === true ? `,"exact":true` : "") + "}";
     case "function":
       return `${k},"effect":${effectText(t.effect)},"receiver":${optionalTermText(t.receiver)},` +
         `"params":${termsText(t.params)},"rest":${optionalTermText(t.rest)},"result":${termText(t.result)}}`;

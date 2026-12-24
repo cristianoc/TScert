@@ -516,7 +516,7 @@ theorem releaseTypedGuarded_reassign (Γ : List (Ty ι)) :
   | ⟨.index _, _, _⟩ | ⟨.length _ _, _, _⟩ | ⟨.bound _ _ _, _, _⟩
   | ⟨.int _, _, _⟩ | ⟨.pastSafe _, _, _⟩ | ⟨.linear _, _, _⟩
   | ⟨.either _ _, _, _⟩ | ⟨.element _ _ _, _, _⟩ | ⟨.fieldRead _ _ _, _, _⟩
-  | ⟨.every _ _ _ _ _, _, _⟩ | ⟨.atIndex _ _ _ _ _, _, _⟩ | ⟨.apart _ _ _ _, _, _⟩ | ⟨.spineApart _ _ _ _, _, _⟩ | ⟨.elemSpineApart _ _ _ _, _, _⟩ | ⟨.bufferApart _ _ _ _, _, _⟩ | ⟨.same _ _, _, _⟩ | ⟨.ownKey _ _, _, _⟩ => by
+  | ⟨.every _ _ _ _ _, _, _⟩ | ⟨.atIndex _ _ _ _ _, _, _⟩ | ⟨.apart _ _ _ _, _, _⟩ | ⟨.spineApart _ _ _ _, _, _⟩ | ⟨.elemSpineApart _ _ _ _, _, _⟩ | ⟨.bufferApart _ _ _ _, _, _⟩ | ⟨.same _ _, _, _⟩ | ⟨.ownKey _ _, _, _⟩ | ⟨.closure _ _ _, _, _⟩ => by
     simp [HeapKnowledge.releaseTypedGuarded]
 
 omit [DecidableEq ι] in
@@ -1012,26 +1012,64 @@ theorem ensuringCalls_value_reassign (j : Sequent ι) (k : HeapKnowledge.Knowled
     rw [elementCalls_value_reassign]
   · exact elementCalls_value_reassign G η images j k e codes sums
 
-theorem negatingSlots_value_reassign (j : Sequent ι) (k : HeapKnowledge.Knowledge)
+theorem cbTypeMatchesRow_reassign (cbTy : List ι) (row : CallEffects.Arrow (Ty ι)) :
+    PromiseCalls.cbTypeMatchesRow (reassign G η) cbTy row = PromiseCalls.cbTypeMatchesRow G cbTy row := rfl
+
+theorem callbackResultEveryAtoms_reassign (Γ : List (List ι)) (codes : CodeEntry ι → Bool)
+    (cbPosts : List (CodeEntry ι)) (eff : CallEffects.Effect) (t : Tm) (k0 : HeapKnowledge.Knowledge) :
+    PromiseCalls.callbackResultEveryAtoms (reassign G η) Γ codes cbPosts eff t k0 =
+      PromiseCalls.callbackResultEveryAtoms G Γ codes cbPosts eff t k0 := rfl
+
+theorem withCallbackResultEvery_reassign (Γ : List (List ι)) (codes : CodeEntry ι → Bool)
+    (cbPosts : List (CodeEntry ι)) (eff : CallEffects.Effect) (t : Tm) (k0 out : HeapKnowledge.Knowledge) :
+    PromiseCalls.withCallbackResultEvery (reassign G η) Γ codes cbPosts eff t k0 out =
+      PromiseCalls.withCallbackResultEvery G Γ codes cbPosts eff t k0 out := by
+  unfold PromiseCalls.withCallbackResultEvery
+  rw [callbackResultEveryAtoms_reassign]
+
+theorem callbackResultCall_reassign (j : Sequent ι) (k : HeapKnowledge.Knowledge) (e : StepEvidence ι)
+    (codes : CodeEntry ι → Bool) (sums : List (ReadSummary ι)) :
+    PromiseCalls.callbackResultCall (reassign G η) (images.reassign η) j k e codes sums =
+      PromiseCalls.callbackResultCall G images j k e codes sums := by
+  unfold PromiseCalls.callbackResultCall
+  split
+  · simp only [checkTree_reassign, requiresTree_reassign]
+  · rfl
+
+theorem callbackResultCalls_value_reassign (cbPosts : List (CodeEntry ι)) (j : Sequent ι) (k : HeapKnowledge.Knowledge)
     (e : StepEvidence ι) (codes : CodeEntry ι → Bool) (sums : List (ReadSummary ι)) :
-    ((Checker.steps (reassign G η) (images.reassign η)).keepingCalls.keepingOwnCalls.allocatingCalls.requiringCalls.elementCalls.ensuringCalls.negatingSlots.run
+    (((Checker.steps (reassign G η) (images.reassign η)).keepingCalls.keepingOwnCalls.allocatingCalls.requiringCalls.elementCalls.ensuringCalls.callbackResultCalls cbPosts).run
         j k e codes sums).value =
-      ((Checker.steps G images).keepingCalls.keepingOwnCalls.allocatingCalls.requiringCalls.elementCalls.ensuringCalls.negatingSlots.run
+      (((Checker.steps G images).keepingCalls.keepingOwnCalls.allocatingCalls.requiringCalls.elementCalls.ensuringCalls.callbackResultCalls cbPosts).run
+        j k e codes sums).value := by
+  simp only [Checker.callbackResultCalls, callbackResultCall_reassign]
+  split
+  · exact ensuringCalls_value_reassign G η images j k e codes sums
+  · split
+    · simp only [CheckResult.map, withCallbackResultEvery_reassign]
+      rw [ensuringCalls_value_reassign]
+    · exact ensuringCalls_value_reassign G η images j k e codes sums
+
+theorem negatingSlots_value_reassign (cbPosts : List (CodeEntry ι) := []) (j : Sequent ι) (k : HeapKnowledge.Knowledge)
+    (e : StepEvidence ι) (codes : CodeEntry ι → Bool) (sums : List (ReadSummary ι)) :
+    (((Checker.steps (reassign G η) (images.reassign η)).keepingCalls.keepingOwnCalls.allocatingCalls.requiringCalls.elementCalls.ensuringCalls.callbackResultCalls cbPosts).negatingSlots.run
+        j k e codes sums).value =
+      (((Checker.steps G images).keepingCalls.keepingOwnCalls.allocatingCalls.requiringCalls.elementCalls.ensuringCalls.callbackResultCalls cbPosts).negatingSlots.run
         j k e codes sums).value := by
   simp only [Checker.negatingSlots]
   split
   · simp only [CheckResult.map]
-    rw [ensuringCalls_value_reassign]
-  · exact ensuringCalls_value_reassign G η images j k e codes sums
+    rw [callbackResultCalls_value_reassign]
+  · exact callbackResultCalls_value_reassign G η images cbPosts j k e codes sums
 
-theorem indexing_value_reassign (j : Sequent ι) (k : HeapKnowledge.Knowledge)
+theorem indexing_value_reassign (cbPosts : List (CodeEntry ι) := []) (j : Sequent ι) (k : HeapKnowledge.Knowledge)
     (e : StepEvidence ι) (codes : CodeEntry ι → Bool) (sums : List (ReadSummary ι)) :
-    ((Checker.steps (reassign G η) (images.reassign η)).keepingCalls.keepingOwnCalls.allocatingCalls.requiringCalls.elementCalls.ensuringCalls.negatingSlots.indexing.run
+    (((Checker.steps (reassign G η) (images.reassign η)).keepingCalls.keepingOwnCalls.allocatingCalls.requiringCalls.elementCalls.ensuringCalls.callbackResultCalls cbPosts).negatingSlots.indexing.run
         j k e codes sums).value =
-      ((Checker.steps G images).keepingCalls.keepingOwnCalls.allocatingCalls.requiringCalls.elementCalls.ensuringCalls.negatingSlots.indexing.run
+      (((Checker.steps G images).keepingCalls.keepingOwnCalls.allocatingCalls.requiringCalls.elementCalls.ensuringCalls.callbackResultCalls cbPosts).negatingSlots.indexing.run
         j k e codes sums).value := by
   simp only [Checker.indexing, Checker.emptyArrays, CheckResult.map]
-  rw [negatingSlots_value_reassign]
+  rw [negatingSlots_value_reassign (cbPosts := cbPosts)]
   rfl
 
 theorem boundedWriteCheck_reassign (j : Sequent ι) (k : HeapKnowledge.Knowledge) (a i v : Nat)
@@ -1099,11 +1137,11 @@ theorem overwriteAtoms_reassign (Γ : List (List ι)) (k : HeapKnowledge.Knowled
   simp only [IndexWrites.overwriteAtoms, viewPathOf_reassign, nonNumberSlot_reassign]
   rfl
 
-theorem boundedWrites_value_reassign (j : Sequent ι) (k : HeapKnowledge.Knowledge)
+theorem boundedWrites_value_reassign (cbPosts : List (CodeEntry ι) := []) (j : Sequent ι) (k : HeapKnowledge.Knowledge)
     (e : StepEvidence ι) (codes : CodeEntry ι → Bool) (sums : List (ReadSummary ι)) :
-    ((Checker.steps (reassign G η) (images.reassign η)).keepingCalls.keepingOwnCalls.allocatingCalls.requiringCalls.elementCalls.ensuringCalls.negatingSlots.indexing.boundedWrites.run
+    (((Checker.steps (reassign G η) (images.reassign η)).keepingCalls.keepingOwnCalls.allocatingCalls.requiringCalls.elementCalls.ensuringCalls.callbackResultCalls cbPosts).negatingSlots.indexing.boundedWrites.run
         j k e codes sums).value =
-      ((Checker.steps G images).keepingCalls.keepingOwnCalls.allocatingCalls.requiringCalls.elementCalls.ensuringCalls.negatingSlots.indexing.boundedWrites.run
+      (((Checker.steps G images).keepingCalls.keepingOwnCalls.allocatingCalls.requiringCalls.elementCalls.ensuringCalls.callbackResultCalls cbPosts).negatingSlots.indexing.boundedWrites.run
         j k e codes sums).value := by
   simp only [Checker.boundedWrites]
   split
@@ -1113,7 +1151,7 @@ theorem boundedWrites_value_reassign (j : Sequent ι) (k : HeapKnowledge.Knowled
   · rw [boundedReadCheck_reassign]
   · rw [ownIndexReadCheck_reassign]
   · simp only [CheckResult.map]
-    rw [indexing_value_reassign, growOutput_reassign]
+    rw [indexing_value_reassign (cbPosts := cbPosts), growOutput_reassign]
 
 theorem checkNode_reassign (Rty : ControlFlow.Goal ι) (P : Program) (C : ControlFlow.Certificate ι) (node : Node)
     (c : NodeEvidence ι) (codes : CodeEntry ι → Bool := fun _ => false) (sums : List (ReadSummary ι) := []) :

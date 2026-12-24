@@ -3044,6 +3044,64 @@ control("forged fragment: rounding term kind decoding and Math.floor contract bo
   say("rounding terms: floor->ceil swap, dropped postcondition, and unknown kind JSON all refused");
 });
 
+control("forged fragment: resultElementsFrom and Exact<T> contract boundaries", async (): Promise<void> => {
+  const artifacts = run("descending-loop-2d-dp");
+  const unit = unitOf(fragmentAst(artifacts), "lcsTable");
+  const forgeRef = (name: string, edit: (eff: Record<string, unknown>) => void): string => {
+    const ast = fragmentAst(artifacts);
+    let found = 0;
+    visitAll(ast, (value) => {
+      if (isObject(value.effect) && value.effect.resultElementsFrom !== undefined) {
+        edit(value.effect);
+        found++;
+      }
+    });
+    assert.ok(found > 0, "descending-loop-2d-dp emits resultElementsFrom on Array.from");
+    return forged(artifacts, name, ast);
+  };
+  const forgeExact = (name: string, edit: (obj: Record<string, unknown>) => void): string => {
+    const ast = fragmentAst(artifacts);
+    let found = 0;
+    visitAll(ast, (value) => {
+      if (value.k === "object" && value.exact === true) {
+        edit(value);
+        found++;
+      }
+    });
+    assert.ok(found > 0, "descending-loop-2d-dp emits exact: true on Array.from's length record parameter");
+    return forged(artifacts, name, ast);
+  };
+
+  // 1. Dropping `resultElementsFrom` removes row-length `every` lifting, refusing `lcsTable`.
+  refused(pass(forgeRef("forged-result-elements-dropped", (eff) => {
+    delete eff.resultElementsFrom;
+  })), unit, "forged dropped resultElementsFrom", /evidence search failed|refused/);
+
+  // 2. Pointing `resultElementsFrom` at slot 0 (non-callback `{ length }`) lifts no callback postcondition.
+  refused(pass(forgeRef("forged-result-elements-wrong-slot", (eff) => {
+    eff.resultElementsFrom = 0;
+  })), unit, "forged wrong-slot resultElementsFrom", /evidence search failed|refused/);
+
+  // 3. Invalid non-nat `resultElementsFrom` is rejected by Lean's effect decoder.
+  refusedAtRead(forgeRef("forged-result-elements-negative", (eff) => {
+    eff.resultElementsFrom = -1;
+  }), unit, "forged negative resultElementsFrom", /resultElementsFrom|effect|natural/i);
+
+  // 4. Non-true `exact: false` on an object type is rejected by Lean's equation decoder.
+  refusedAtRead(forgeExact("forged-exact-false", (obj) => {
+    obj.exact = false;
+  }), unit, "forged exact: false", /exact flag must be true/i);
+
+  // 5. `exact: true` on an object with an optional field is rejected by Lean's equation decoder.
+  refusedAtRead(forgeExact("forged-exact-with-optional", (obj) => {
+    if (Array.isArray(obj.fields)) {
+      obj.fields.push({ name: "extra", optional: true, readonly: true, type: { k: "atom", name: "number", span: [0, 0] } });
+    }
+  }), unit, "forged exact with optional field", /plain required record only/i);
+
+  say("resultElementsFrom & Exact: dropped/wrong-slot/negative resultElementsFrom and invalid exact shapes all refused");
+});
+
 infraControl("run retention: only requested runs are kept", async (): Promise<void> => {
   // A long-lived caller retains only explicitly requested runs, including
   // replayed results and results whose consumer throws.

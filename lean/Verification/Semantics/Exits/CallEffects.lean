@@ -297,6 +297,63 @@ def PolyPromiseWith (Ξ : Fam) (effect : Effect) (pe : PolyEffect) (Acc : ArgFam
                   Interleaved pe.own I pe.bounds.length (WorldPreds.ofWorld U) (callEnv r args) heap h' (pe.noLeakOf v))
                 (effect.exitPostW .exceptional r args U heap) j U heap result
 
+/-- Non-polymorphic, non-lifting native contract condition for a callback value `g`
+meeting effect `eff_cb`, receiver `rc_cb`, arguments `acc_cb`, and result `res_cb`. -/
+def PlainPromise (Ξ : Fam) (eff_cb : Effect) (acc_cb : ArgFam) (rc_cb res_cb : Fam)
+    (k : Nat) (W : WorldT k) (g : Val) : Prop :=
+  NativeContract Ξ acc_cb rc_cb eff_cb.Requires (fun _ args => eff_cb.result res_cb (eff_cb.promised args))
+    (fun r args _ U heap => fun k' V' h' u =>
+      eff_cb.exitPostW .normal r args U heap k' V' h' u ∧
+      eff_cb.noPrivLeakPost g heap h' u)
+    (fun r args _ U heap => eff_cb.exitPostW .exceptional r args U heap) k W g
+
+theorem PlainPromise.weaken_exc {Ξ Ξ' : Fam} {eff_cb : Effect} {acc_cb : ArgFam} {rc_cb res_cb : Fam}
+    {k : Nat} {W : WorldT k} {g : Val}
+    (hexc : ∀ j, j < k → ∀ U u, Ξ j U u → Ξ' j U u)
+    (h : PlainPromise Ξ eff_cb acc_cb rc_cb res_cb k W g) :
+    PlainPromise Ξ' eff_cb acc_cb rc_cb res_cb k W g := by
+  intro j hj U hx hu heap hh hvg r hrv hr hrr args hv har ha hq
+  obtain ⟨res, hi, hs⟩ := h j hj U hx hu heap hh hvg r hrv hr hrr args hv har ha hq
+  exact ⟨res, hi, SafePostExcV.consequence_below' (fun m hm => hexc m (by omega))
+    (fun _ _ _ _ hu => hu) (fun _ _ _ _ _ hp => hp) (fun _ _ _ _ _ hp => hp) hs⟩
+
+/-- A callback contract `(eff_cb, rc_cb, acc_cb, res_cb)` is admitted at argument
+position `p` of `Acc` (given the remaining actuals `args`) when every invocable
+value `g` meeting that contract at `(j, U)` keeps `args.set p g` in `Acc j U`. -/
+def AdmitsCbAt (Ξ : Fam) (Acc : ArgFam) (p : Nat) (args : List Tm) (j : Nat) (U : WorldT j)
+    (eff_cb : Effect) (rc_cb : Fam) (acc_cb : ArgFam) (res_cb : Fam) : Prop :=
+  ∀ (g : Tm), Invocable g → RefsOk U g →
+    PlainPromise Ξ eff_cb acc_cb rc_cb res_cb j U g →
+    Acc j U (args.set p g)
+
+/-- **Callback-result element lifting** (`resultElementsFrom = some p`):
+for any predicate `Q : Tm → Heap → Prop` preserved by `e.schema.normal.frame`
+at `callEnv r args`, if there is an admitted callback contract at position `p`
+under which every invocation of `args[p]` (at any reachable future world
+`(m, V, h)` with `m < j`) establishes `Q` on normal return, then every present
+element of the returned array `u`'s spine meets `Q` in `h'`.
+Vacuously `True` when `resultElementsFrom = none`. -/
+def Effect.resultElementsPost (e : Effect) (Ξ : Fam) (Acc : ArgFam)
+    (r : Tm) (args : List Tm) (j : Nat) (U : WorldT j) (h' : Heap) (u : Tm) : Prop :=
+  match e.resultElementsFrom with
+  | none => True
+  | some p =>
+      0 < j →
+      ∀ (Q : Tm → Heap → Prop),
+        (∀ h₁ h₂ v, Footprints.Post e.schema.normal.frame (callEnv r args) h₁ h₂ → Q v h₁ → Q v h₂) →
+        (∃ (eff_cb : Effect) (rc_cb : Fam) (acc_cb : ArgFam) (res_cb : Fam),
+          eff_cb.poly = none ∧ eff_cb.resultElementsFrom = none ∧
+          AdmitsCbAt Ξ Acc p args j U eff_cb rc_cb acc_cb res_cb ∧
+          ∀ (m : Nat) (hm : m < j) (V : WorldT m), WExt (trunc m (Nat.le_of_lt hm) U) V →
+            WorldAdm V → ∀ h, HeapOk m V h → RefsOk V (args.getD p .undef) →
+            ∀ r_cb, isVal r_cb = true → rc_cb m V r_cb → RefsOk V r_cb →
+            ∀ args_cb, CallArguments.Values args_cb → (∀ a ∈ args_cb, RefsOk V a) →
+              acc_cb m V args_cb →
+              ∃ res_cb_t, CallArguments.Invoke ⟨args.getD p .undef, r_cb, args_cb⟩ res_cb_t ∧
+                SafePostExcV (fun _ _ _ => True) res_cb (fun _ _ h_ret v_ret => Q v_ret h_ret) (fun _ _ _ _ => True) m V h res_cb_t) →
+        ∃ sp ls, Footprints.spineOf u = some sp ∧ h'[sp]? = some (.arr ls) ∧ ls.length ≤ maxArrayLength ∧
+          ∀ i, i < ls.length → ∃ l v_el, ls[i]? = some (some l) ∧ h'[l]? = some v_el ∧ Q v_el h'
+
 /-- **The arrow equation** (the note's Call on both exits): for an ordinary
 (`effect.poly = none`) signature, the native-contract condition at its
 precondition, result, and per-completion exits; for an effect-polymorphic
@@ -307,9 +364,10 @@ def PromiseWith (Ξ : Fam) (effect : Effect) (Acc : ArgFam) (Rc R : Fam) (k : Na
   match effect.poly with
   | none =>
       NativeContract Ξ Acc Rc effect.Requires (fun _ args => effect.result R (effect.promised args))
-        (fun r args _ U heap => fun k' V' h' u =>
+        (fun r args j U heap => fun k' V' h' u =>
           effect.exitPostW .normal r args U heap k' V' h' u ∧
-          effect.noPrivLeakPost v heap h' u)
+          effect.noPrivLeakPost v heap h' u ∧
+          effect.resultElementsPost Ξ Acc r args j U h' u)
         (fun r args _ U heap => effect.exitPostW .exceptional r args U heap) k W v
   | some pe =>
       PolyPromiseWith Ξ effect pe Acc Rc R cbSig k W v
@@ -358,15 +416,19 @@ theorem PromiseWith.mono {effect Acc Rc R n W W' v cbSig} (hx : WExt W W')
 source's specification entails the target's at every call and completion
 (`Exits.Entails`), what the result meets implies the target's at every result
 operand, the target's precondition implies the source's, `preservesClosedOut`
-entails, and their polymorphic effect annotations match (preventing a quantified
-function from escaping into an unquantified arrow). -/
+entails, `resultElementsFrom` entails (preserving the normal frame), and their
+polymorphic effect annotations match (preventing a quantified function from
+escaping into an unquantified arrow). -/
 def Effect.Covers (source target : Effect) : Prop :=
   (∀ c r args s s' v, RootsOk s.W (callEnv r args) → source.exitPost c r args s s' v →
     target.exitPost c r args s s' v) ∧
   (∀ R args k W u, source.result R (source.promised args) k W u → target.result R (target.promised args) k W u) ∧
   (∀ r args heap, target.Requires r args heap → source.Requires r args heap) ∧
   source.poly = target.poly ∧
-  (target.preservesClosedOut = true → source.preservesClosedOut = true)
+  (target.preservesClosedOut = true → source.preservesClosedOut = true) ∧
+  (target.resultElementsFrom = none ∨
+    (source.resultElementsFrom = target.resultElementsFrom ∧
+      source.schema.normal.frame = target.schema.normal.frame))
 
 /-- A precondition implying another's: none, or a predicate at most the
 other's. -/
@@ -519,15 +581,17 @@ def Effect.covers (a b : Effect) : Bool :=
         (!b.schema.normal.freshObjectResult || a.schema.normal.freshObjectResult) &&
         (!b.schema.normal.freshArrFieldsResult || a.schema.normal.freshArrFieldsResult) &&
         (!b.schema.normal.freshBufferResult || a.schema.normal.freshBufferResult))) &&
-    (b.modOwner.isNone || (a.modOwner == b.modOwner && a.spec == b.spec))
+    (b.modOwner.isNone || (a.modOwner == b.modOwner && a.spec == b.spec)) &&
+    (b.resultElementsFrom.isNone ||
+      (a.resultElementsFrom == b.resultElementsFrom && a.schema.normal.frame == b.schema.normal.frame))
 
 theorem Effect.covers_sound {a b : Effect} (h : a.covers b = true) : a.Covers b := by
   simp only [Effect.covers, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true'] at h
-  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hx, hsp⟩, hp⟩, hrq⟩, hpre⟩, hpc⟩, hpoly⟩, hpcp⟩, hpr⟩, hpch⟩, hpco⟩, hpfr⟩, hmo⟩ := h
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hx, hsp⟩, hp⟩, hrq⟩, hpre⟩, hpc⟩, hpoly⟩, hpcp⟩, hpr⟩, hpch⟩, hpco⟩, hpfr⟩, hmo⟩, href⟩ := h
   simp only [beq_iff_eq] at hp hpoly
   refine ⟨fun c r args s s' v hr ha => ⟨Exits.covers_entails hx c r args s s' v hr ha.1, fun hc => ?_, fun hc hb => ?_, fun hc hb => ?_, fun hc hb => ?_, ⟨fun hc hb => ?_, fun hc m hm => ?_⟩⟩,
     fun R args k W u hu => by simpa [Effect.result, Effect.promised, hp] using hu,
-    fun r args heap hq => requiresCovers_sound hrq hpre hpc hq, hpoly, fun hb => ?_⟩
+    fun r args heap hq => requiresCovers_sound hrq hpre hpc hq, hpoly, fun hb => ?_, ?_⟩
   · subst hc
     exact Effect.specCovers_sound hsp hr ha
   · subst hc
@@ -568,6 +632,10 @@ theorem Effect.covers_sound {a b : Effect} (h : a.covers b = true) : a.Covers b 
   · rcases hpco with hbf | hat
     · rw [hbf] at hb; cases hb
     · exact hat
+  · rcases href with hbn | ⟨hrefeq, hfreq⟩
+    · exact .inl (Option.isNone_iff_eq_none.mp hbn)
+    · simp only [beq_iff_eq] at hrefeq hfreq
+      exact .inr ⟨hrefeq, hfreq⟩
 
 /-- Whether binding `n` actuals of a signature keeps what it guarantees and
 the bound signature covers `b`. -/
@@ -581,7 +649,7 @@ theorem Effect.bindCovers_covers {n : Nat} {a b : Effect} (h : a.bindCovers n b 
   simp only [Effect.bindCovers, Bool.and_eq_true] at h; exact h.2
 
 theorem Effect.Covers.refl (e : Effect) : e.Covers e :=
-  ⟨fun _ _ _ _ _ _ _ h => h, fun _ _ _ _ _ h => h, fun _ _ _ h => h, rfl, id⟩
+  ⟨fun _ _ _ _ _ _ _ h => h, fun _ _ _ _ _ h => h, fun _ _ _ h => h, rfl, id, .inr ⟨rfl, rfl⟩⟩
 
 /-- Two executions' results combine as the results of their operands do. -/
 theorem Effect.cross_result (e : Effect) {B C D : Fam} {a : Tm} {n}
@@ -649,7 +717,21 @@ theorem PromiseWith.weakenWith' {Ξ Ξ' : Fam} {effect effect' Acc Acc' Rc Rc' R
       (fun m hm U' u hu => he.2.1 T args m U' u
         (Effect.result_mono effect (hres m (by omega) U') (hres m (by omega) U') hu))
       (fun _ _ _ _ _ hp => ⟨fun h1 h2 h3 h4 h5 h6 => he.1 .normal r args _ _ _ (callEnv_rootsOk hrr har) (hp.1 h1 h2 h3 h4 h5 h6),
-        fun hco => hp.2 (he.2.2.2.2 hco)⟩)
+        fun hco => hp.2.1 (he.2.2.2.2.1 hco), by
+        have hre := hp.2.2
+        rcases he.2.2.2.2.2 with hnone | ⟨heq, hfeq⟩
+        · simp [Effect.resultElementsPost, hnone]
+        · unfold Effect.resultElementsPost at hre ⊢
+          rw [heq] at hre
+          cases hre' : effect'.resultElementsFrom with
+          | none => trivial
+          | some p =>
+            simp only [hre'] at hre
+            intro hjpos Q hQframe ⟨eff_cb, rc_cb, acc_cb, res_cb, hcp, hcr, hadm', hcbQ⟩
+            refine hre hjpos Q (by rwa [hfeq]) ⟨eff_cb, rc_cb, acc_cb, res_cb, hcp, hcr, ?_, hcbQ⟩
+            intro g hinv hrg hpp
+            exact hacc j hj U (args.set p g)
+              (hadm' g hinv hrg (hpp.weaken_exc (fun m hm => hexc m (by omega))))⟩)
       (fun _ _ _ _ _ hp h1 h2 h3 h4 h5 h6 => he.1 .exceptional r args _ _ _ (callEnv_rootsOk hrr har) (hp h1 h2 h3 h4 h5 h6)) hs⟩
   | some pe =>
     have hp' : effect'.poly = some pe := he.2.2.2.1.symm.trans hp
@@ -937,8 +1019,9 @@ theorem PromiseWith.conj {effect other Acc Rc B C D k W v} {cbSig cbSig' : CbSig
     (hc : PromiseWith Ξ other Acc Rc C k W v cbSig')
     (hcross : ∀ n, n < k → CrossCompatUpTo n B C D) :
     NativeContract Ξ Acc Rc effect.Requires (fun _ args => effect.result D (effect.promised args))
-      (fun r args _ U heap k' W' h' v' => (effect.exitPostW .normal r args U heap k' W' h' v' ∧
-        effect.noPrivLeakPost v heap h' v') ∧
+      (fun r args j U heap k' W' h' v' => (effect.exitPostW .normal r args U heap k' W' h' v' ∧
+        effect.noPrivLeakPost v heap h' v' ∧
+        effect.resultElementsPost Ξ Acc r args j U h' v') ∧
         other.exitPostHeapOnlyW .normal r args U heap k' W' h' v')
       (fun r args _ U heap k' W' h' v' => effect.exitPostW .exceptional r args U heap k' W' h' v' ∧
         other.exitPostHeapOnlyW .exceptional r args U heap k' W' h' v') k W v := by
@@ -989,6 +1072,7 @@ def Effect.meetCovers (a b q : Effect) : Bool :=
         (!q.schema.normal.freshArrFieldsResult || a.schema.normal.freshArrFieldsResult) &&
         (!q.schema.normal.freshBufferResult || a.schema.normal.freshBufferResult))) &&
     (q.modOwner.isNone || (a.modOwner == q.modOwner && a.spec == q.spec)) &&
+    q.resultElementsFrom.isNone &&
     q.poly.isNone
 
 /-- **Combining two signatures of one value**: both guarantees at one exit
@@ -1004,7 +1088,7 @@ theorem PromiseWith.combine {effect other target Acc Rc B C D k W v} {cbSig cbSi
     PromiseWith Ξ target Acc Rc D k W v cbSig'' := by
   simp only [Effect.meetCovers, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true',
     beq_iff_eq, Option.isNone_iff_eq_none] at hm
-  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hind, hca⟩, hcb⟩, hcov⟩, hsp⟩, hp⟩, hrq⟩, hpre⟩, hpc⟩, hpcp⟩, hpr⟩, hpch⟩, hpco⟩, hpfr⟩, hmo⟩, hqt⟩ := hm
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hind, hca⟩, hcb⟩, hcov⟩, hsp⟩, hp⟩, hrq⟩, hpre⟩, hpc⟩, hpcp⟩, hpr⟩, hpch⟩, hpco⟩, hpfr⟩, hmo⟩, hqref⟩, hqt⟩ := hm
   simp only [PromiseWith, hqt]
   intro j hj U hx hu heap hh hvr r hrv hr hrr args hv har ha hq
   obtain ⟨res, hi, hsafe⟩ :=
@@ -1020,7 +1104,7 @@ theorem PromiseWith.combine {effect other target Acc Rc B C D k W v} {cbSig cbSi
   refine SafePostExcV.weaken
     (fun _ _ _ _ hp => ⟨fun h1 h2 h3 h4 h5 h6 => ⟨hent _ _ _ _ _ _ (callEnv_rootsOk hrr har)
       (hmeet.mpr ⟨(hp.1.1 h1 h2 h3 h4 h5 h6).1, (hp.2 h1 h2 h3 h4 h5 h6).1⟩), fun _ => ?_, fun _ htp => ?_, fun _ htr => ?_, fun _ htch => ?_, ⟨fun _ htpf => ?_, fun _ m hm => ?_⟩⟩,
-      fun htco => ?_⟩)
+      fun htco => ?_, by simp [Effect.resultElementsPost, hqref]⟩)
     (fun _ _ _ _ hp h1 h2 h3 h4 h5 h6 => ⟨hent _ _ _ _ _ _ (callEnv_rootsOk hrr har)
       (hmeet.mpr ⟨(hp.1 h1 h2 h3 h4 h5 h6).1, (hp.2 h1 h2 h3 h4 h5 h6).1⟩), (fun hc => by cases hc), (fun hc => by cases hc), (fun hc => by cases hc), (fun hc => by cases hc), ⟨(fun hc => by cases hc), (fun hc => by cases hc)⟩⟩)
     hsafe
@@ -1058,7 +1142,7 @@ theorem PromiseWith.combine {effect other target Acc Rc B C D k W v} {cbSig cbSi
       exact (hp.1.1 h1 h2 h3 h4 h5 h6).2.2.2.2.2.2 rfl m (hmoeq.trans hm) sp (hspeq.trans hspT)
   · rcases hpco with htf | hea
     · rw [htf] at htco; cases htco
-    · exact hp.1.2 hea
+    · exact hp.1.2.1 hea
 
 /-- Binding saves a receiver and argument prefix, then forwards without
 changing the heap. This generic rule covers fixed and variadic signatures;
@@ -1114,7 +1198,8 @@ theorem PromiseWith.bound {effect : Effect} {Acc Rest : ArgFam} {Rt R Rc : Fam}
     dsimp only at hsafe ⊢
     change SafePostExcV Ξ ((effect.drop pre.length).result R ((effect.drop pre.length).promised args))
       (fun k' V' after v => (effect.drop pre.length).exitPostW .normal r args U heap k' V' after v ∧
-        (effect.drop pre.length).noPrivLeakPost (.objAt fs (.bound tv rv pre) oid) heap after v)
+        (effect.drop pre.length).noPrivLeakPost (.objAt fs (.bound tv rv pre) oid) heap after v ∧
+        (effect.drop pre.length).resultElementsPost Ξ Rest r args (i + 1) U after v)
       (fun k' V' after v => (effect.drop pre.length).exitPostW .exceptional r args U heap k' V' after v)
       (i + 1) U heap (.invoke tv rv (pre ++ args))
     rw [Effect.result_drop, Effect.promised_drop hkeeps]
@@ -1144,8 +1229,30 @@ theorem PromiseWith.bound {effect : Effect} {Acc Rest : ArgFam} {Rt R Rc : Fam}
           ⟨(fun _ hpf => by rw [Effect.drop_plainFreshResult] at hpf; cases hpf),
            (fun _ _ hm => by simp [Effect.drop] at hm)⟩⟩
       exact SafePostExcV.weaken
-        (fun m V h' v hq => ⟨back .normal m V h' v hq.1, fun hc => by simp [Effect.drop, Effect.preservesClosedOut] at hc⟩)
+        (fun m V h' v hq => ⟨back .normal m V h' v hq.1, fun hc => by simp [Effect.drop, Effect.preservesClosedOut] at hc,
+          by simp [Effect.drop, Effect.resultElementsPost]⟩)
         (back .exceptional) hsafe
+
+/-- **A call at a signature's exits, non-leakage, and callback-element lifting
+from the invocation's entry**. -/
+theorem call_resultElements_exact {effect : Effect} {P : ArgFam} {Rc R : Fam} {cbSig : CbSigMap}
+    (hpoly : effect.poly = none)
+    (hP : Adm P) (hRc : Adm Rc) {n : Nat} {W : WorldT (n + 1)} {heap f r vs}
+    (hf : PromiseWith Ξ effect P Rc R (n + 1) W f cbSig) (hr : Rc (n + 1) W r)
+    (hrv : isVal r = true) (hv : CallArguments.Values vs) (ha : P (n + 1) W vs)
+    (hw : WorldAdm W) (hh : HeapOk (n + 1) W heap) (hq : effect.Requires r vs heap)
+    (href : RefsOk W (.invoke f r vs)) :
+    SafePostExcV Ξ (effect.result R (effect.promised vs))
+      (fun k' V' h' u => effect.exitPostW .normal r vs (trunc n (Nat.le_succ n) W) heap k' V' h' u ∧
+        effect.noPrivLeakPost f heap h' u ∧
+        effect.resultElementsPost Ξ P r vs n (trunc n (Nat.le_succ n) W) h' u)
+      (effect.exitPostW .exceptional r vs (trunc n (Nat.le_succ n) W) heap) (n + 1) W heap (.invoke f r vs) := by
+  simp only [PromiseWith, hpoly] at hf
+  obtain ⟨hfr, hrr, har⟩ := RefsOk_invoke.mp href
+  obtain ⟨result, hi, hs⟩ := hf n (Nat.lt_succ_self n) _ (WExt_refl _) (WorldAdm_trunc _ hw) heap
+    (HeapOk_trunc n W heap hh) (RefsOk_trunc _ hfr) r hrv (hRc.down n W r hr) (RefsOk_trunc _ hrr) vs hv
+    (fun a hm => RefsOk_trunc _ (har a hm)) (hP.transfer ha n (Nat.le_succ n) _ (WExt_refl _)) hq
+  exact ⟨href, .inr ⟨_, heap, result, WExt_refl _, WorldAdm_trunc _ hw, hi.step heap, HeapOk_trunc n W heap hh, hs⟩⟩
 
 /-- **A call at a signature's exits plus non-leakage from the invocation's entry**. -/
 theorem call_noPrivLeak_exact {effect : Effect} {P : ArgFam} {Rc R : Fam} {cbSig : CbSigMap}
@@ -1158,13 +1265,9 @@ theorem call_noPrivLeak_exact {effect : Effect} {P : ArgFam} {Rc R : Fam} {cbSig
     SafePostExcV Ξ (effect.result R (effect.promised vs))
       (fun k' V' h' u => effect.exitPostW .normal r vs (trunc n (Nat.le_succ n) W) heap k' V' h' u ∧
         effect.noPrivLeakPost f heap h' u)
-      (effect.exitPostW .exceptional r vs (trunc n (Nat.le_succ n) W) heap) (n + 1) W heap (.invoke f r vs) := by
-  simp only [PromiseWith, hpoly] at hf
-  obtain ⟨hfr, hrr, har⟩ := RefsOk_invoke.mp href
-  obtain ⟨result, hi, hs⟩ := hf n (Nat.lt_succ_self n) _ (WExt_refl _) (WorldAdm_trunc _ hw) heap
-    (HeapOk_trunc n W heap hh) (RefsOk_trunc _ hfr) r hrv (hRc.down n W r hr) (RefsOk_trunc _ hrr) vs hv
-    (fun a hm => RefsOk_trunc _ (har a hm)) (hP.transfer ha n (Nat.le_succ n) _ (WExt_refl _)) hq
-  exact ⟨href, .inr ⟨_, heap, result, WExt_refl _, WorldAdm_trunc _ hw, hi.step heap, HeapOk_trunc n W heap hh, hs⟩⟩
+      (effect.exitPostW .exceptional r vs (trunc n (Nat.le_succ n) W) heap) (n + 1) W heap (.invoke f r vs) :=
+  SafePostExcV.weaken (fun _ _ _ _ h => ⟨h.1, h.2.1⟩) (fun _ _ _ _ h => h)
+    (call_resultElements_exact hpoly hP hRc hf hr hrv hv ha hw hh hq href)
 
 /-- **A call at a signature's exits from the invocation's entry** (the
 note's Call, `invoke_exits_exact`): a value meeting a non-polymorphic signature,

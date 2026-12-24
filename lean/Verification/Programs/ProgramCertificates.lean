@@ -521,10 +521,10 @@ no fixed signature and each variadic signature with its spine type from `As`. -/
     (Cs : List (Ty ι)) (rest : Bool) (L : List (Arrow (Ty ι)))
     (S : List (RestArrow (Ty ι))) (As : List (Ty ι)) : Bool :=
   match rest with
-  | false => (offerRows L S).all fun p => codes ⟨arity, E, K, start, Cs, p, none⟩
+  | false => (offerRows L S).all fun p => codes ⟨arity, E, K, start, Cs, p, none, [], []⟩
   | true => L.isEmpty && S.length == As.length && (S.zip As).all fun q =>
       q.1.arguments.1.length == arity && decide (RestSpine G q.2 q.1.arguments.2) &&
-        codes ⟨arity, E, K, start, Cs, q.1.fixed, some q.2⟩
+        codes ⟨arity, E, K, start, Cs, q.1.fixed, some q.2, [], []⟩
 
 /-- Every signature the type `A` offers is a checked entry of graph code of
 kind `kind` with captures at `Cs`, and one the kind offers (`KindOffers`): an
@@ -563,10 +563,10 @@ allocation gives it. -/
     (start : Nat) (Cs : List (Ty ι)) (P : List (PropKey × Ty ι)) : Bool :=
   match expand G A with
   | [.ctors L S P' []] =>
-      (P' == withRole .field P && L.all fun p => codes ⟨arity, E, K, start, Cs, ⟨U, p.arguments, p.result, p.effect⟩, none⟩) &&
+      (P' == withRole .field P && L.all fun p => codes ⟨arity, E, K, start, Cs, ⟨U, p.arguments, p.result, p.effect⟩, none, [], []⟩) &&
       S.all fun s => s.effect.plain && match restElem G s.arguments.2 with
         | some El => codes ⟨arity, E, K, start, Cs,
-            ⟨U, ctorRestParams arity s.arguments.1 El U, s.result, s.effect⟩, none⟩
+            ⟨U, ctorRestParams arity s.arguments.1 El U, s.result, s.effect⟩, none, [], []⟩
         | none => false
   | _ => false
 
@@ -577,7 +577,7 @@ allocation gives it. -/
     (Cs : List (Ty ι)) : Bool :=
   match schemeOf G A with
   | some (_, s) => s.construct && s.variadic.isEmpty && capturesFree G s Cs &&
-      s.signatures.all fun p => codes ⟨arity, E, K, start, Cs, ⟨U, p.arguments, p.result, p.effect⟩, none⟩
+      s.signatures.all fun p => codes ⟨arity, E, K, start, Cs, ⟨U, p.arguments, p.result, p.effect⟩, none, [], []⟩
   | none => false
 
 /-- Proofs that the member signature `c` covers the claimed `q`: each claimed

@@ -9,6 +9,10 @@
 /** An array whose spine may hold holes (`presence: "sparse"`). */
 export type Sparse<T> = T;
 
+/** An object whose own keys are exactly its declared fields (`ownKeysT ⟨true, keys⟩`),
+ * excluding extra properties such as `[Symbol.iterator]`. */
+export type Exact<T> = T;
+
 /** Return wrapper stating `fresh: true` and `freshRegion: true` (a newly
  * allocated array whose spine and region are fresh). */
 export type FreshRegion<T> = T;

@@ -470,6 +470,130 @@ def settleInferred {S G R W : Type} (run : S → G → R) (refusal : R → Optio
       | none => ⟨f, g, ls, d, runs + 1, r⟩
       | some (f', g', ls', d') => settleInferred run refusal next n f' g' (ls ++ ls') (d + d') (runs + 1)
 
+/-- Whether unit `i` has loop-head cuts and a call with `resultElementsFrom` that
+can establish callback-lifted `every` facts arriving at those cuts. -/
+def FilePlans.needsCbEverySeed (f : FilePlans) (i : Nat) : Bool :=
+  match f.plans[i]? with
+  | some (.ok (.graph _ _ r)) =>
+    !r.cuts.isEmpty && (unitResultElementsClosed (LabelStore.StoreView.graph f.F.store) r).isSome
+  | _ => false
+
+/-- Compute seeded cut candidates from callback-postcondition calls arriving on
+incoming edges to loop-head cuts, or `none` if unchanged. -/
+def FilePlans.seedCutEveryCands (f : FilePlans) (fuel i : Nat)
+    («given» : Option (Std.HashMap String Json)) (prep : MemberPrep f.F) :
+    Option (List (Nat × List HeapKnowledge.Candidate)) :=
+  if prep.cbPostCodes.isEmpty then none
+  else match f.plans[i]? with
+  | some (.ok (.graph _ _ r)) =>
+    if r.cuts.isEmpty then none else
+    let G := LabelStore.StoreView.graph f.F.store
+    let I := LabelStore.StoreView.images f.F.store
+    let codes := GraphCode.admits (prep.table ++ prep.cbPostCodes)
+    let framed := if prep.isPoly then
+        match prep.polyGoal with
+        | some (gPoly, confPoly) => SinglePass.combinedFramed confPoly (some gPoly)
+        | none => []
+      else (prep.confinement.map (·.framedFull)).getD []
+    let line := given.bind fun m => m.get? (f.fr.unitId i)
+    let main : GivenHeads _ := match line with
+      | some l => match (l.getObjVal? "graph").bind (GivenHeads.fromJson r.program.length) with
+        | Except.ok g => g
+        | Except.error _ => {}
+      | none => {}
+    let mergeCands (cands : List (Nat × List HeapKnowledge.Candidate)) (h : Nat)
+        (extra : List HeapKnowledge.Candidate) : List (Nat × List HeapKnowledge.Candidate) :=
+      if extra.isEmpty then cands
+      else if cands.any (·.1 == h) then
+        cands.map fun (l, xs) => if l == h then (l, xs ++ extra.filter (!xs.contains ·)) else (l, xs)
+      else cands ++ [(h, extra.eraseDups)]
+    let rec walkPartial (env : SinglePass.WalkEnv _ _ _) : Nat → SinglePass.WalkState _ _ → SinglePass.WalkState _ _
+      | 0, σ => σ
+      | fuel' + 1, σ => match σ.queue with
+        | [] => σ
+        | l :: rest => match SinglePass.visit G I env { σ with queue := rest } l with
+          | .ok σ' => walkPartial env fuel' σ'
+          | .error _ => walkPartial env fuel' { σ with queue := rest }
+    let rec loop : Nat → List Nat → List Nat → List (Nat × List HeapKnowledge.Candidate) → List (Nat × List HeapKnowledge.Candidate)
+      | 0, _, _, cands => cands
+      | k + 1, front, seeded, cands =>
+        if front.isEmpty then cands else
+        let walkCands := cands.filter fun (h, _) => seeded.contains h
+        match SinglePass.setup G I prep.pool fuel r.program r.claims r.start r.inputs
+            r.goal r.assertions r.cuts walkCands r.entryIndices [] (prep.e ++ prep.rendered) codes
+            r.aliases (.ordinary prep.cbPostCodes) prep.cbAnswers #[] 1000000000 none
+            main.implies main.args r.ensures main.inputs r.entrySeparation none false false none
+            false framed prep.givenFresh prep.isPoly with
+        | .error _ => cands
+        | .ok (env, σ0) =>
+          let σ := walkPartial env (env.n + 1) { σ0 with queue := front }
+          let (nextFront, seeded', cands') := σ.walk.edges.foldl (init := ([], seeded, cands)) fun (nf, sd, cs) ew =>
+            let h := ew.target.label
+            if !ew.meets || h >= env.n || !env.isHead[h]! || h == r.start || sd.contains h then (nf, sd, cs)
+            else match σ.walk.labels[ew.source]? with
+            | some lbl => match lbl.entry, lbl.after with
+              | some ent, some aft =>
+                let srcNames := if ew.pushed then aft.names else ent.names
+                let tgtNames := match ew.target.mapping with
+                  | none => srcNames
+                  | some ms => ms.filterMap (srcNames[·]?)
+                let width := ((r.claims[h]?).map (·.context.length)).getD tgtNames.length
+                if tgtNames.length != width then (nf, sd, cs)
+                else
+                  let (kIn, _, _) := SinglePass.materialize { aft with names := tgtNames } width (List.range width) true
+                  let extra : List HeapKnowledge.Candidate := (kIn.indices.filterMap fun a =>
+                    if a.cond.isNone && a.fact.entryTerms.isEmpty && a.fact.slots.all (· < width) then
+                      match a.fact with
+                      | .every .. | .apart .. | .spineApart .. | .elemSpineApart .. => some (.index a)
+                      | .linear F =>
+                        if F.vars.any (fun t => t.kind == .length && t.path.isEmpty) then some (.index a) else none
+                      | _ => none
+                    else none).eraseDups
+                  (h :: nf, h :: sd, mergeCands cs h extra)
+              | _, _ => (nf, sd, cs)
+            | none => (nf, sd, cs)
+          if nextFront.isEmpty then cands' else loop k nextFront.reverse seeded' cands'
+    let cands' := loop (r.cuts.length + 1) [r.start] [] r.candidates
+    if cands' == r.candidates then none else some cands'
+  | _ => none
+
+/-- Propagate proved `IndexFact.every` (and separation) facts arriving at loop-head
+cuts from callback-postcondition calls (`prep.cbPostCodes`) into unit `i`'s cut
+candidates before settling. Untrusted proposal: `inferredSettle` drops any candidate
+that fails on a back-edge, and `seedCutEvery_recandidated` preserves `PassUnitSafe`. -/
+def FilePlans.seedCutEvery (f : FilePlans) (fuel i : Nat)
+    («given» : Option (Std.HashMap String Json)) (prep : MemberPrep f.F) : FilePlans :=
+  match f.seedCutEveryCands fuel i given prep with
+  | none => f
+  | some cs => f.setCandidates i cs
+
+theorem FilePlans.seedCutEvery_F (f : FilePlans) (fuel i : Nat)
+    («given» : Option (Std.HashMap String Json)) (prep : MemberPrep f.F) :
+    (f.seedCutEvery fuel i given prep).F = f.F := by
+  unfold FilePlans.seedCutEvery
+  cases f.seedCutEveryCands fuel i given prep <;> rfl
+
+theorem FilePlans.seedCutEvery_fr (f : FilePlans) (fuel i : Nat)
+    («given» : Option (Std.HashMap String Json)) (prep : MemberPrep f.F) :
+    (f.seedCutEvery fuel i given prep).fr = f.fr := by
+  unfold FilePlans.seedCutEvery
+  cases f.seedCutEveryCands fuel i given prep <;> rfl
+
+theorem SameMemberPrep.seedCutEvery {f : FilePlans} {fuel i : Nat}
+    {«given» : Option (Std.HashMap String Json)} {prep : MemberPrep f.F}
+    (h : SameMemberPrep f f i) : SameMemberPrep f (f.seedCutEvery fuel i given prep) i := by
+  unfold FilePlans.seedCutEvery
+  cases f.seedCutEveryCands fuel i given prep with
+  | none => exact h
+  | some cs => exact h.setCandidates
+
+/-- Number of statement entries holding non-empty candidate lists in member `i`. -/
+def FilePlans.candidateHeadCount (f : FilePlans) (i : Nat) : Nat :=
+  match f.plans[i]? with
+  | some (.ok (.graph _ _ r)) =>
+    (r.candidates.filter fun (c : Nat × List HeapKnowledge.Candidate) => !c.2.isEmpty).length
+  | _ => 0
+
 /-- Member `i`'s runs (`settleInferred`): each `inferredRun`, a refusal's
 next state from `inferredNextAll` (running the diagnosing walk on even
 rounds), at most `4·h + 4` of a member with `h` statement entries holding
@@ -479,17 +603,18 @@ def FilePlans.inferredSettle (f : FilePlans) (fuel : Nat) (keep : Nat → List (
     («given» : Option (Std.HashMap String Json)) (i : Nat) :
     Settled FilePlans (Option (Std.HashMap String Json))
       (String × Option (String × Option (Nat × List HeapKnowledge.Candidate)) × Option (Thunk PassDiagnostic)) :=
-  let candidates : List (Nat × List HeapKnowledge.Candidate) := match f.plans[i]? with
-    | some (.ok (.graph _ _ r)) => r.candidates
-    | _ => []
-  let heads := (candidates.filter fun (c : Nat × List HeapKnowledge.Candidate) => !c.2.isEmpty).length
+  let f₁ := if f.needsCbEverySeed i then
+      match f.prepareMember fuel i given with
+      | some prep => f.seedCutEvery fuel i given prep
+      | none => f
+    else f
   settleInferred
-    (fun (g : FilePlans) gv => SinglePass.work "check: member run" (f.fr.workItem i) fun _ =>
+    (fun (g : FilePlans) gv => SinglePass.work "check: member run" (f₁.fr.workItem i) fun _ =>
       g.inferredRun fuel compare debugNode repeats observe counting located gv i)
     (fun res => res.2.1)
     (fun runs (g : FilePlans) gv w =>
       g.inferredNextAll fuel fixed (keep i) gv i w (diagnose := runs % 3 == 0))
-    (4 * heads + 3) f given [] 0 0
+    (4 * f₁.candidateHeadCount i + 3) f₁ given [] 0 0
 
 private def sameCodeLineCheck (u : String) (g₁ g₂ : Option (Std.HashMap String Json)) : Bool :=
   match codesOfLine u g₁, codesOfLine u g₂ with
@@ -856,11 +981,12 @@ def FilePlans.inferredSettleFast (f : FilePlans) (fuel : Nat) (keep : Nat → Li
   if !compare && debugNode == 1000000000 && repeats == 1 && observe.isNone then
     match f.prepareMember fuel i given with
     | some prep =>
-      let candidates : List (Nat × List HeapKnowledge.Candidate) := match f.plans[i]? with
-        | some (.ok (.graph _ _ r)) => r.candidates
-        | _ => []
-      let heads := (candidates.filter fun (c : Nat × List HeapKnowledge.Candidate) => !c.2.isEmpty).length
-      settleInferredPrepared f given prep fuel keep fixed counting located i (4 * heads + 3) f rfl given [] 0 0
+      let f₁ := if f.needsCbEverySeed i then f.seedCutEvery fuel i given prep else f
+      have hF₁ : f₁.F = f.F := by
+        dsimp only [f₁]; split
+        · exact FilePlans.seedCutEvery_F f fuel i given prep
+        · rfl
+      settleInferredPrepared f given prep fuel keep fixed counting located i (4 * f₁.candidateHeadCount i + 3) f₁ hF₁ given [] 0 0
     | none =>
       f.inferredSettle fuel keep fixed compare debugNode repeats observe counting located given i
   else
@@ -878,8 +1004,21 @@ def FilePlans.inferredSettleFast (f : FilePlans) (fuel : Nat) (keep : Nat → Li
     | none => rfl
     | some prep =>
       unfold FilePlans.inferredSettle
+      dsimp only
+      rw [hprep]
+      dsimp only
+      have hsame₀ := SameMemberPrep.of_prepareMember hprep
+      have hsame₁ : SameMemberPrep f (if f.needsCbEverySeed i then f.seedCutEvery fuel i given prep else f) i := by
+        split
+        · exact SameMemberPrep.seedCutEvery hsame₀
+        · exact hsame₀
+      have hfr₁ : (if f.needsCbEverySeed i then f.seedCutEvery fuel i given prep else f).fr = f.fr := by
+        split
+        · exact FilePlans.seedCutEvery_fr f fuel i given prep
+        · rfl
+      rw [hfr₁]
       exact (settleInferredPrepared_eq f given prep fuel keep fixed counting located i hprep
-        _ f rfl given [] 0 0 (SameMemberPrep.of_prepareMember hprep) rfl).symm
+        _ _ _ given [] 0 0 hsame₁ rfl).symm
   · rfl
 
 /-- The state `passGroupInferred` carries across a group's members: the

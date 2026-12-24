@@ -1888,7 +1888,7 @@ theorem stepChecked_poly_split {G : NormalGraph ι} {images : InstanceImageCheck
       (atomHolds_congr fun x hx => (g2 a ha' x hx).symm).mp (hpre ▸ atomHolds_extend vs (hst a ha')))
   rcases h with hcopy | ⟨hc, effect, a0, hacc, hss⟩
   · exact .inl (.inl hcopy)
-  · rcases hacc with hacc1 | ⟨images', hext, hacc2⟩
+  · rcases hacc with hacc1 | ⟨images', cbPosts, hext, hacc2⟩
     · rcases hacc1 with hord | ⟨_, ⟨p, _, _, hpt, hres, _, _, _, hder, hstore, hK, hO⟩ |
           ⟨hmk, hres, _, _, hstore, hK, hO, hder, heff⟩⟩ | hclean
       · exact .inl (.inr ⟨hc, effect, a0, .inl (.inl hord), hss⟩)
@@ -1897,10 +1897,10 @@ theorem stepChecked_poly_split {G : NormalGraph ι} {images : InstanceImageCheck
       · exact .inl (.inr ⟨hc, effect, a0, .inl (.inr (.inr hclean)), hss⟩)
     · rcases hacc2 with hord | ⟨_, ⟨p, _, _, hpt, hres, _, _, _, hder, hstore, hK, hO⟩ |
           ⟨hmk, hres, _, _, hstore, hK, hO, hder, heff⟩⟩ | hclean
-      · exact .inl (.inr ⟨hc, effect, a0, .inr ⟨images', hext, .inl hord⟩, hss⟩)
+      · exact .inl (.inr ⟨hc, effect, a0, .inr ⟨images', cbPosts, hext, .inl hord⟩, hss⟩)
       · exact .inr (.inl (hpolyCase p (hss hsum).2 hpt hres hder hstore hK hO))
       · exact .inr (.inr (hmkCase (hss hsum).2 hmk hres hstore hK hO hder heff))
-      · exact .inl (.inr ⟨hc, effect, a0, .inr ⟨images', hext, .inr (.inr hclean)⟩, hss⟩)
+      · exact .inl (.inr ⟨hc, effect, a0, .inr ⟨images', cbPosts, hext, .inr (.inr hclean)⟩, hss⟩)
 
 omit [Hashable ι] in
 private theorem requiresApp_selectedEffect_hasReq {G : NormalGraph ι} {images : InstanceImageCheck G}
@@ -1963,7 +1963,7 @@ theorem stepChecked_cbCall_ordinary {G : NormalGraph ι} {images : InstanceImage
     {st : Stepped ι} {ans : Answered G} {ε : HeapKnowledge.EntryState} {ownedArr : List Nat}
     {fnSlot : Nat} {recv : Tm} {argTms : List Tm} {d1 : ProgramCertificates.Evidence ι}
     (hord : StepChecked G images pc codes c node entry ms fresh answers ans st false ownedArr)
-    (hpc_ok : pc = .ordinary ∨ ∃ body ord, pc = .qualified body ord)
+    (hpc_ok : (∃ cbPosts, pc = .ordinary cbPosts) ∨ ∃ body ord, pc = .qualified body ord)
     (hexpr : node.expression = .invoke (.var fnSlot) recv argTms)
     (heff : st.stepEffect = some (.ordinary d1))
     (hsel : ExpressionEffects.selectedEffect d1 = some CallEffects.Effect.ordinary)
@@ -2029,6 +2029,45 @@ theorem stepChecked_cbCall_ordinary {G : NormalGraph ι} {images : InstanceImage
     split
     · cases PromiseCalls.receiverSlot j0.term <;> simp [hkh_ord]
     · rfl
+  have hnot_cb : ∀ {img' : InstanceImageCheck G} {j0 : Sequent ι} {k0 : HeapKnowledge.Knowledge}
+      {sums0 : List (ReadSummary ι)},
+      PromiseCalls.callbackResultCall G img' j0 k0 (.ordinary d1) codes sums0 = none := by
+    intro img' j0 k0 sums0
+    unfold PromiseCalls.callbackResultCall
+    dsimp only
+    split
+    · cases hse : ExpressionEffects.selectedAppEffect d1 with
+      | none => rfl
+      | some eff =>
+        have hsub : ∀ (d : ProgramCertificates.Evidence ι) {e0 : CallEffects.Effect},
+            ExpressionEffects.selectedAppEffect d = some e0 →
+            ExpressionEffects.selectedEffect d = some e0 := by
+          intro d
+          refine ProgramCertificates.Evidence.rec (motive_1 := fun d => ∀ {e0},
+              ExpressionEffects.selectedAppEffect d = some e0 → ExpressionEffects.selectedEffect d = some e0)
+            (motive_2 := fun ps => ∀ p ∈ ps, ∀ {e0},
+              ExpressionEffects.selectedAppEffect p = some e0 → ExpressionEffects.selectedEffect p = some e0)
+            (fun j r ps ih e0 h0 => by
+              cases r with
+              | app e => exact h0
+              | sub _ =>
+                cases ps with
+                | nil => cases h0
+                | cons q qs =>
+                  cases qs with
+                  | nil => exact ih q (List.mem_cons_self ..) h0
+                  | cons _ _ => cases h0
+              | _ => cases h0)
+            (fun _ h => by cases h)
+            (fun hd tl ihh iht p hp => by
+              rcases List.mem_cons.mp hp with rfl | hp
+              · exact ihh
+              · exact iht p hp)
+            d
+        have heffEq : eff = CallEffects.Effect.ordinary := Option.some.inj ((hsub d1 hse).symm.trans hsel)
+        subst heffEq
+        simp [CallEffects.Effect.ordinary, CallEffects.Effect.ofFootprint]
+    · rfl
   have hens_only_ord : ∀ {img' : InstanceImageCheck G} {j0 : Sequent ι} {k0 : HeapKnowledge.Knowledge}
       {sums0 : List (ReadSummary ι)} {eff0 : CallEffects.Effect},
       PromiseCalls.ensuresCall G img' j0 k0 (.ordinary d1) codes sums0 = some eff0 →
@@ -2043,7 +2082,7 @@ theorem stepChecked_cbCall_ordinary {G : NormalGraph ι} {images : InstanceImage
       · exact Option.some.inj h0.symm
     · cases h0
   have hcore : ∀ {img' : InstanceImageCheck G} {pc' : PassChecker G img'} {sums0 : List (ReadSummary ι)},
-      (pc' = .ordinary ∨ ∃ body ord, pc' = .qualified body ord) →
+      ((∃ cbPosts, pc' = .ordinary cbPosts) ∨ ∃ body ord, pc' = .qualified body ord) →
       StepAccepted G img' pc' codes c node entry ms fresh (.ordinary d1) sums0 st false ownedArr →
       HeapKnowledge.Holds st.stepK ε ρm s.h ∧
       (st.stepOut = HeapExpressionRules.withStable G (jOf G c node entry ms).context
@@ -2069,15 +2108,16 @@ theorem stepChecked_cbCall_ordinary {G : NormalGraph ι} {images : InstanceImage
     have hnorm_top : pc'.checker.normal (jOf G c node entry ms)
         (kOf G c entry ms (wholeOf G c.context entry.store node.expression)) (.ordinary d1) codes sums0 =
         Footprints.Closed.top := by
-      rcases hpc' with rfl | ⟨body, ord, rfl⟩
+      rcases hpc' with ⟨cbPosts, rfl⟩ | ⟨body, ord, rfl⟩
       · simp [PassChecker.checker, HeapExpressionRules.Checker.ordinary,
           HeapExpressionRules.Checker.keepingStable, HeapExpressionRules.Checker.boundedWrites,
           HeapExpressionRules.Checker.indexing, HeapExpressionRules.Checker.emptyArrays,
-          HeapExpressionRules.Checker.negatingSlots, HeapExpressionRules.Checker.ensuringCalls,
-          HeapExpressionRules.Checker.elementCalls, HeapExpressionRules.Checker.requiringCalls,
-          HeapExpressionRules.Checker.allocatingCalls, HeapExpressionRules.Checker.keepingOwnCalls,
-          HeapExpressionRules.Checker.keepingCalls, HeapExpressionRules.Checker.steps,
-          HeapExpressionRules.stepsNormal, hnot_keeps, hnot_own, hnot_fresh, hnot_req, hnot_elem]
+          HeapExpressionRules.Checker.negatingSlots, HeapExpressionRules.Checker.callbackResultCalls,
+          HeapExpressionRules.Checker.ensuringCalls, HeapExpressionRules.Checker.elementCalls,
+          HeapExpressionRules.Checker.requiringCalls, HeapExpressionRules.Checker.allocatingCalls,
+          HeapExpressionRules.Checker.keepingOwnCalls, HeapExpressionRules.Checker.keepingCalls,
+          HeapExpressionRules.Checker.steps, HeapExpressionRules.stepsNormal,
+          hnot_keeps, hnot_own, hnot_fresh, hnot_req, hnot_elem]
       · simp [PassChecker.checker, HeapExpressionRules.Checker.withSubtyping,
           HeapExpressionRules.Checker.keepingStable, HeapExpressionRules.Checker.elementCalls,
           HeapExpressionRules.Checker.requiringCalls, HeapExpressionRules.Checker.allocatingCalls,
@@ -2100,7 +2140,7 @@ theorem stepChecked_cbCall_ordinary {G : NormalGraph ι} {images : InstanceImage
         simp [jOf, hexpr]
       have hneg_j : PromiseCalls.negationOf (jOf G c node entry ms) = none := by
         simp [PromiseCalls.negationOf, hterm_j]
-      rcases hpc' with rfl | ⟨body, ord, rfl⟩
+      rcases hpc' with ⟨cbPosts, rfl⟩ | ⟨body, ord, rfl⟩
       · dsimp only [PassChecker.checker, HeapExpressionRules.Checker.ordinary] at hsel'
         simp only [HeapExpressionRules.Checker.keepingStable, HeapExpressionRules.Checker.boundedWrites,
           HeapExpressionRules.Checker.indexing, HeapExpressionRules.Checker.emptyArrays,
@@ -2113,8 +2153,8 @@ theorem stepChecked_cbCall_ordinary {G : NormalGraph ι} {images : InstanceImage
         have ho23 : o2 = o3 := by
           subst h23
           rcases o3 with ⟨_, _, _, _, _, _⟩
-          simp [IndexWrites.stepAtoms, IndexWrites.linearAtoms,
-            IndexWrites.lengthAtoms, IndexWrites.bitMaskAtoms, IndexWrites.divAtoms, hterm_j]
+          simp [IndexWrites.stepAtoms, IndexWrites.linearAtoms, IndexWrites.lengthAtoms,
+            IndexWrites.bitMaskAtoms, IndexWrites.divAtoms, IndexWrites.closureAtoms, hterm_j]
         have ho12 : o1 = o2 := by
           subst h12
           rcases o2 with ⟨_, _, _, _, _, _⟩
@@ -2123,6 +2163,9 @@ theorem stepChecked_cbCall_ordinary {G : NormalGraph ι} {images : InstanceImage
         rw [ho12, ho23, ho34]
         dsimp only [HeapExpressionRules.Checker.negatingSlots] at h1
         rw [hneg_j] at h1
+        dsimp only [HeapExpressionRules.Checker.callbackResultCalls] at h1
+        rw [hnot_cb] at h1
+        simp only [ite_self] at h1
         dsimp only [HeapExpressionRules.Checker.ensuringCalls] at h1
         have hbase_out : ∀ o0,
             ((HeapExpressionRules.Checker.steps G img').keepingCalls.keepingOwnCalls.allocatingCalls.requiringCalls.elementCalls.select
@@ -2178,7 +2221,7 @@ theorem stepChecked_cbCall_ordinary {G : NormalGraph ι} {images : InstanceImage
   rcases hord with ⟨x, hcp, _⟩ | ⟨_, effect, _, hacc, hss⟩
   · rw [hexpr] at hcp; simp [copiedOf] at hcp
   · have heff_eq : effect = .ordinary d1 := by
-      rcases hacc with hacc1 | ⟨_, _, hacc2⟩
+      rcases hacc with hacc1 | ⟨_, _, _, hacc2⟩
       · rcases hacc1 with ⟨_, _, _, _, _, _, _, hef, _⟩ | ⟨hf, _⟩ | ⟨-, _, -, -, -, -, -, -, -, hef, -⟩
         · rw [heff] at hef; exact Option.some.inj hef.symm
         · cases hf
@@ -2188,10 +2231,10 @@ theorem stepChecked_cbCall_ordinary {G : NormalGraph ι} {images : InstanceImage
         · cases hf
         · rw [heff] at hef; exact Option.some.inj hef.symm
     subst heff_eq
-    rcases hacc with hacc1 | ⟨images', hext, hacc2⟩
+    rcases hacc with hacc1 | ⟨images', cbPosts, hext, hacc2⟩
     · obtain ⟨hkS, hO, hpush⟩ := hcore hpc_ok hacc1
       exact ⟨(hss hsum).2, hkS, he_j, hk.2, hO, hpush, fun s' ha => stateHolds_throw hS w ha⟩
-    · obtain ⟨hkS, hO, hpush⟩ := hcore (.inl rfl) hacc2
+    · obtain ⟨hkS, hO, hpush⟩ := hcore (.inl ⟨cbPosts, rfl⟩) hacc2
       exact ⟨(hss hsum).2, hkS, he_j, hk.2, hO, hpush, fun s' ha => stateHolds_throw hS w ha⟩
 
 private theorem safePost_with_indexed {Ξ T : Fam} {Q : Post} :
@@ -2408,13 +2451,13 @@ theorem stepChecked_poly_not_ordinary {G : NormalGraph ι} {images : InstanceIma
     {fnSlot : Nat} {recv : Tm} {argTms : List Tm} {d1 : ProgramCertificates.Evidence ι}
     {eff1 : CallEffects.Effect}
     (hord : StepChecked G images pc codes c node entry ms fresh answers ans st false ownedArr)
-    (hpc_ok : pc = .ordinary ∨ ∃ body ord, pc = .qualified body ord)
+    (hpc_ok : (∃ cbPosts, pc = .ordinary cbPosts) ∨ ∃ body ord, pc = .qualified body ord)
     (hexpr : node.expression = .invoke (.var fnSlot) recv argTms)
     (heff : st.stepEffect = some (.ordinary d1))
     (hsel : ExpressionEffects.selectedEffect d1 = some eff1)
     (hpoly : eff1.poly.isSome = true) : False := by
   have hterm_inv : ∀ (img' : InstanceImageCheck G) (pc' : PassChecker G img') (sums0 : List (ReadSummary ι)),
-      (pc' = .ordinary ∨ ∃ body ord, pc' = .qualified body ord) →
+      ((∃ cbPosts, pc' = .ordinary cbPosts) ∨ ∃ body ord, pc' = .qualified body ord) →
       StepAccepted G img' pc' codes c node entry ms fresh (.ordinary d1) sums0 st false ownedArr → False := by
     intro img' pc' sums0 hpc' hacc
     rcases hacc with ⟨out, pre, hselect, htree, _, _, _, _, _, _⟩ | ⟨hf, _⟩ | ⟨-, p, -, hpt, hclm, hrt, -⟩
@@ -2429,7 +2472,7 @@ theorem stepChecked_poly_not_ordinary {G : NormalGraph ι} {images : InstanceIma
         d1 hsel hpoly hinv_d1).2
       rw [hnt2] at hrt; cases hrt
     have hclm_eq : ProgramCertificates.claim d1 = jOf G c node entry ms := by
-      rcases hpc' with rfl | ⟨body, ord, rfl⟩
+      rcases hpc' with ⟨cbPosts, rfl⟩ | ⟨body, ord, rfl⟩
       · dsimp only [PassChecker.checker, HeapExpressionRules.Checker.ordinary] at hselect
         simp only [HeapExpressionRules.Checker.keepingStable, HeapExpressionRules.Checker.boundedWrites,
           HeapExpressionRules.Checker.indexing, HeapExpressionRules.Checker.emptyArrays,
@@ -2439,6 +2482,16 @@ theorem stepChecked_poly_not_ordinary {G : NormalGraph ι} {images : InstanceIma
         have hneg_none : PromiseCalls.negationOf (jOf G c node entry ms) = none := by
           simp [jOf, hexpr, PromiseCalls.negationOf]
         rw [hneg_none] at h1
+        dsimp only [HeapExpressionRules.Checker.callbackResultCalls] at h1
+        have h1_ens : ∃ o4', ((HeapExpressionRules.Checker.steps G img').keepingCalls.keepingOwnCalls.allocatingCalls.requiringCalls.elementCalls.ensuringCalls.select
+            (jOf G c node entry ms) (kOf G c entry ms (wholeOf G c.context entry.store node.expression))
+            (.ordinary d1) codes sums0).value = some o4' := by
+          split at h1
+          · exact ⟨_, h1⟩
+          · split at h1
+            · obtain ⟨o4', ho4', _⟩ := Option.map_eq_some_iff.mp h1; exact ⟨o4', ho4'⟩
+            · exact ⟨_, h1⟩
+        obtain ⟨o4', h1⟩ := h1_ens
         dsimp only [HeapExpressionRules.Checker.ensuringCalls] at h1
         cases h0 : PromiseCalls.ensuresCall G img' (jOf G c node entry ms)
             (kOf G c entry ms (wholeOf G c.context entry.store node.expression)) (.ordinary d1) codes sums0 with
@@ -2470,7 +2523,7 @@ theorem stepChecked_poly_not_ordinary {G : NormalGraph ι} {images : InstanceIma
       rw [hclm_eq]; simp [jOf, hexpr]
     obtain ⟨hnt1, hnt2⟩ := selectedEffect_poly_not_tree (G := G) (images := img') (codes := codes) (sums := sums0)
       (k := kOf G c entry ms (wholeOf G c.context entry.store node.expression)) (ownedArr := []) d1 hsel hpoly hinv_d1
-    rcases hpc' with rfl | ⟨body, ord, rfl⟩
+    rcases hpc' with ⟨cbPosts, rfl⟩ | ⟨body, ord, rfl⟩
     · simp only [passTreeCheck, PassChecker.selectChecks, passTree, HeapExpressionRules.StepEvidence.proof?,
         Bool.false_eq_true, ↓reduceIte, hnt1, hnt2] at htree
       cases htree
@@ -2499,7 +2552,7 @@ theorem stepChecked_poly_not_ordinary {G : NormalGraph ι} {images : InstanceIma
   rcases hord with ⟨x, hcp, _⟩ | ⟨_, effect, _, hacc, _⟩
   · rw [hexpr] at hcp; simp [copiedOf] at hcp
   · have heff_eq : effect = .ordinary d1 := by
-      rcases hacc with hacc1 | ⟨_, _, hacc2⟩
+      rcases hacc with hacc1 | ⟨_, _, _, hacc2⟩
       · rcases hacc1 with ⟨_, _, _, _, _, _, _, hef, _⟩ | ⟨hf, _⟩ | ⟨-, _, -, -, -, -, -, -, -, hef, -⟩
         · rw [heff] at hef; exact Option.some.inj hef.symm
         · cases hf
@@ -2509,9 +2562,9 @@ theorem stepChecked_poly_not_ordinary {G : NormalGraph ι} {images : InstanceIma
         · cases hf
         · rw [heff] at hef; exact Option.some.inj hef.symm
     subst heff_eq
-    rcases hacc with hacc1 | ⟨images', _, hacc2⟩
+    rcases hacc with hacc1 | ⟨images', cbPosts, _, hacc2⟩
     · exact hterm_inv images pc ans.summaries.toList hpc_ok hacc1
-    · exact hterm_inv images' .ordinary ans.summaries.toList (.inl rfl) hacc2
+    · exact hterm_inv images' (.ordinary cbPosts) ans.summaries.toList (.inl ⟨cbPosts, rfl⟩) hacc2
 
 end StepPolySplit
 

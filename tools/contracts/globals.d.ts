@@ -6,8 +6,10 @@
 // `@reviewed`, strictly typechecked by `tools/contracts/tsconfig.json`, and
 // bounded entries enforced under Node by `tests/native-contracts.mts`.
 import type {
+  Exact,
   FreshBuffer,
   FreshObject,
+  FreshRegion,
   NativeIterator,
   NativeMapView,
   NativeSetView,
@@ -33,6 +35,7 @@ import type {
 type Primitive = null | undefined | boolean | number | string | bigint | symbol;
 type PropertyKey = string | number | symbol;
 type ErrorOptions = { readonly cause?: unknown } | undefined;
+type KeepSpines = { values: "any"; spines: "keep" };
 
 /** What `Error` constructs: `message` and `name` sit on its prototype link
  * so object spread does not copy them. */
@@ -971,7 +974,30 @@ declare const Array: {
    * @host the record's length or its iterator, whose values the callback takes at unknown
    * @reviewed from<T, U>(arrayLike: ArrayLike<T>, mapfn: (v: T, k: number) => U, thisArg?: any): U[];
    * @reviewed from<T, U>(iterable: Iterable<T> | ArrayLike<T>, mapfn: (v: T, k: number) => U, thisArg?: any): U[];
+   * @requires safeInteger(items.length) && 0 <= items.length
+   * @ensures result.length === items.length
+   * @resultElementsFrom mapfn
    */
+  from<V, U>(
+    items: Exact<{ readonly length: number }>,
+    mapfn: (v: undefined, k: number) => Effects<{}, U>,
+  ): Effects<{}, FreshRegion<U[]>>;
+  /**
+   * @requires safeInteger(items.length) && 0 <= items.length
+   * @resultElementsFrom mapfn
+   */
+  from<V, U, E extends AtMost<KeepSpines>>(
+    items: Exact<{ readonly length: number }>,
+    mapfn: (v: undefined, k: number) => Effects<E, U>,
+  ): Effects<E, FreshRegion<U[]>>;
+  /**
+   * @ensures result.length === items.length
+   * @resultElementsFrom mapfn
+   */
+  from<V, U, E extends AtMost<KeepSpines>>(
+    items: Dense<readonly V[]>,
+    mapfn: (v: V, k: number) => Effects<E, U>,
+  ): Effects<E, FreshRegion<U[]>>;
   from<V, U>(
     items: { readonly length: number },
     mapfn: (v: unknown, k: number) => U,

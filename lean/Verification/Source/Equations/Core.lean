@@ -430,6 +430,11 @@ partial def objectClause (ctx : Ctx) (term : Json) : M (Clause (List Tree)) := d
           throw s!"{ctx.site}: the stable key {(toJson k).compress} is no readonly member of its shape"
       pure names
     | .error _ => pure []
+  let exact : Bool ← match term.getObjVal? "exact" with
+    | .ok b =>
+      if (← b.getBool?) then pure true
+      else throw s!"{ctx.site}: an object type's exact flag must be true when present"
+    | .error _ => pure false
   let mut fixed : List (Arrow (List Tree)) := []
   let mut variadic : List (RestArrow (List Tree)) := []
   for call in ← arr term "calls" do
@@ -447,6 +452,8 @@ partial def objectClause (ctx : Ctx) (term : Json) : M (Clause (List Tree)) := d
     throw s!"{ctx.site}: a prototype of hidden members is stated of a plain record only"
   if !marker.isEmpty && (hidden.isSome || !fixed.isEmpty || !variadic.isEmpty || !indexes.isEmpty) then
     throw s!"{ctx.site}: a host family's marker is stated of a plain record only"
+  if exact && (hidden.isSome || !optional.isEmpty || !fixed.isEmpty || !variadic.isEmpty || !indexes.isEmpty || view.isSome || !methods.isEmpty || !marker.isEmpty) then
+    throw s!"{ctx.site}: an exact own-key bound is stated of a plain required record only"
   if let some f := view then
     if !marker.isEmpty || hidden.isSome || !fixed.isEmpty || !variadic.isEmpty || !indexes.isEmpty ||
         !all.isEmpty || !stable.isEmpty then
@@ -457,7 +464,9 @@ partial def objectClause (ctx : Ctx) (term : Json) : M (Clause (List Tree)) := d
       match hidden with
       | some (P, keys) =>
         return .refs writes [] (views ++ [(CallArguments.protoField, P)]) optional methods [⟨false, keys⟩]
-      | none => return .refs writes [] views optional methods [] stable
+      | none =>
+        let exactBounds : List KeyBound := if exact then [⟨true, fs.toList.map (·.1)⟩] else []
+        return .refs writes [] views optional methods exactBounds stable
     else return .dict writes [] views indexes optional methods [] cells
   else if !optional.isEmpty then throw s!"{ctx.site}: a callable object with an optional field needs a combined clause"
   else if !indexes.isEmpty || !views.isEmpty then

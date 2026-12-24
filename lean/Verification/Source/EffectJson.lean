@@ -71,6 +71,9 @@ instance : FromJson HeapKnowledge.Term := ⟨EffectCodec.exactly EffectCodec.ter
 instance : ToJson HeapKnowledge.IndexFact := ⟨EffectCodec.factJ⟩
 instance : FromJson HeapKnowledge.IndexFact :=
   ⟨EffectCodec.exactly EffectCodec.factJ (EffectCodec.factOf EffectCodec.nestingLimit)⟩
+instance : ToJson HeapKnowledge.BodyClause := ⟨EffectCodec.bodyClauseJ⟩
+instance : FromJson HeapKnowledge.BodyClause :=
+  ⟨EffectCodec.exactly EffectCodec.bodyClauseJ (EffectCodec.bodyClauseOf EffectCodec.nestingLimit)⟩
 
 /-! ## Effects -/
 

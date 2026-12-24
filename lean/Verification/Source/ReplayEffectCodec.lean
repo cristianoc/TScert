@@ -39,6 +39,14 @@ replay_codec Fact for Linear.Fact α
 replay_codec LinearClause for HeapKnowledge.LinearClause α
 replay_codec BodyClause for HeapKnowledge.BodyClause
 replay_codec IndexBound for HeapKnowledge.IndexBound
+replay_codec ViewFormat for ViewFormat
+replay_codec Arith for Arith
+replay_codec Target for ControlFlow.Target
+replay_codec Tag for Tag
+replay_codec Continuation for ControlFlow.Continuation
+replay_codec Invoke for Invoke
+replay_codec Tm for CallCode, List Tm, Tm
+replay_codec ClosureCode for HeapKnowledge.ClosureCode
 replay_codec IndexFact for HeapKnowledge.IndexFact
 replay_codec CallbackParamSpec for CallEffects.CallbackParamSpec
 replay_codec PolyEffect for CallEffects.PolyEffect
@@ -49,15 +57,8 @@ replay_codec ElemPred for CallEffects.ElemPred
 replay_codec TypePromise for CallEffects.TypePromise
 replay_codec StepVar for HeapKnowledge.StepVar
 replay_codec AssertionRef for Parity.AssertionRef
-replay_codec ViewFormat for ViewFormat
-replay_codec Arith for Arith
 replay_codec Path for Parity.Path
 replay_codec Phase for Parity.Phase
-replay_codec Target for ControlFlow.Target
-replay_codec Tag for Tag
-replay_codec Continuation for ControlFlow.Continuation
-replay_codec Invoke for Invoke
-replay_codec Tm for CallCode, List Tm, Tm
 replay_codec Witness for Parity.Witness
 replay_codec WitnessSeq for Parity.WitnessSeq
 replay_codec OperationPostF for Parity.OperationPostF α

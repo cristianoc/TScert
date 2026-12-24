@@ -111,9 +111,9 @@ theorem stepChecked_safe {G : NormalGraph ι} {I : InstanceImageCheck G} {codes 
     have ha' : ∃ (I' : InstanceImageCheck G) (pc' : PassChecker G I'),
         SummariesSound G I' r.ans.summaries.toList ∧
         StepAccepted G I' pc' codes r.c r.node r.entry r.ms r.fresh effect r.ans.summaries.toList r.st false ownedArr := by
-      rcases ha with ha | ⟨I', hext, ha⟩
+      rcases ha with ha | ⟨I', cbPosts, hext, ha⟩
       · exact ⟨I, pc, hs0, ha⟩
-      · exact ⟨I', .ordinary, summariesSound_knownExt hext hs0, ha⟩
+      · exact ⟨I', .ordinary cbPosts, summariesSound_knownExt hext hs0, ha⟩
     obtain ⟨I', pc', hs, ha''⟩ := ha'
     rcases ha'' with ⟨out, pre, hsel, htree, _, _, _, _, hp, hn⟩ | ⟨hf, -⟩ | ⟨-, _, -, -, -, -, -, -, -, -, hd, -⟩
     · by_cases hpres : (pc'.checker.normal (jOf G r.c r.node r.entry r.ms)

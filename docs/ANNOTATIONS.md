@@ -513,7 +513,9 @@ states. The spelling beside each is a proposal, read by no reader.
 - **The frame of a generic closure or method**:
   `<T,>(x: T): Effects<{ values: "keep"; spines: "keep" }, T> => x`.
 - **A record's exact own keys**: a spread or an absent key's read
-  continuing at the prototype (`Exact<{ a: number }>`).
+  continuing at the prototype (`Exact<{ a: number }>` in user code; declarative
+  foreign contracts in `tools/contracts/` use `Exact<T>` from
+  `tools/contracts/helpers.d.ts`).
 - **Facts over a binding a closure captures before its initialization**:
   `0 <= count` for a `count` declared after the closure.
 - **A frame depending on a callback**: a wrapper that changes what its
