@@ -6557,7 +6557,7 @@ private theorem nonView_termValue {n : Nat} {W : WorldT n} {ρ : Env} {h h' : He
     obtain ⟨w, hrp, hkv⟩ := ht
     refine ⟨w, nonView_readPath hok hnv (hρ s) hrp, ?_⟩
     cases kd with
-    | value | strLength | view | bitMask _ => exact hkv
+    | value | strLength | view | bitMask _ | floor | ceil | trunc => exact hkv
     | length =>
       obtain ⟨st, ls, hsp, hls, rfl, hmax⟩ := lengthOf_spine hkv
       exact lengthOf_of_spine hsp (hnv st (.arr ls) hls fun _ _ _ h => by cases h) hmax
@@ -7036,7 +7036,7 @@ private theorem every_parallel_view_written {G : NormalGraph ι} {Γ : List (Ty 
                                   simp only [kindValue, bitMaskOf, hbf, hkd, ite_true] at htu ⊢
                                   rw [SafeIntegers.toInt32_safe hsf, ← SafeIntegers.toInt32_safe hsu]
                                   exact htu
-                                | length | view | strLength => simp [isValidViewMask] at hkd
+                                | length | view | strLength | floor | ceil | trunc => simp [isValidViewMask] at hkd
                           · cases hpre
                   obtain ⟨bx, ix, hbx, hsx, -⟩ := hx.2.1
                   simp only [List.getD_cons_succ, List.getD_cons_zero] at hbx
@@ -7047,7 +7047,7 @@ private theorem every_parallel_view_written {G : NormalGraph ι} {Γ : List (Ty 
                       simp only [isValidViewMask, decide_eq_true_eq] at hkd
                       exact ⟨intAnd (toInt32 bx) m,
                         by simp [termValue, termAt, readPath, kindValue, bitMaskOf, hbx, hkd]⟩
-                    | length | view | strLength => simp [isValidViewMask] at hkd
+                    | length | view | strLength | floor | ceil | trunc => simp [isValidViewMask] at hkd
                   obtain ⟨zx, hzx⟩ := htx_ex
                   have hzeq : zx = z := by
                     have h1 := Linear.Known.entails_sound hK hx_le_f
@@ -7061,7 +7061,7 @@ private theorem every_parallel_view_written {G : NormalGraph ι} {Γ : List (Ty 
                   cases kd with
                   | value => simpa [kindValue, CallEffects.ElementKind.intValue_convert] using hzx
                   | bitMask m => simpa [kindValue, CallEffects.ElementKind.bitMaskOf_convert] using hzx
-                  | length | view | strLength => simp [isValidViewMask] at hkd
+                  | length | view | strLength | floor | ceil | trunc => simp [isValidViewMask] at hkd
           · cases hl0 : (cs_b.map some)[j]? with
             | none => simp [hl0] at hz
             | some o =>
@@ -7075,7 +7075,7 @@ private theorem every_parallel_view_written {G : NormalGraph ι} {Γ : List (Ty 
                   readPath, Option.bind_some] at htu ⊢
                 cases kd with
                 | value | bitMask _ => exact htu
-                | length | view | strLength => simp [isValidViewMask] at hkd
+                | length | view | strLength | floor | ceil | trunc => simp [isValidViewMask] at hkd
 
 open HeapKnowledge in
 theorem writeKept_holds {G : NormalGraph ι} {Γ : List (Ty ι)} {eff : Effect} {wp : CallEffects.WorldPreds} {t : Tm} {k : Knowledge}
@@ -7207,7 +7207,7 @@ theorem termAt_undef {ρ : Env} {h : Heap} {t : Term} (hu : ρ t.slot = .undef) 
   simp only at hu
   cases p with
   | nil => cases k <;> simp [termAt, hu, readPath, kindValue, intValue, lengthOf, viewLengthOf, strLengthOf,
-      bitMaskOf, Footprints.spineOf, Footprints.fieldsOf]
+      bitMaskOf, floorOf, ceilOf, truncOf, Footprints.spineOf, Footprints.fieldsOf]
   | cons f q => simp [termAt, hu, readPath]
 
 open HeapKnowledge in
@@ -8216,7 +8216,7 @@ private theorem termValue_mono {ρ : Env} {h h' : Heap} (hext : ∀ (l : Nat) u,
     obtain ⟨w, hw, hkv⟩ := ht
     refine ⟨w, readPath_mono hext hw, ?_⟩
     cases hkd : t.kind with
-    | value | strLength | view | bitMask _ => rw [hkd] at hkv; exact hkv
+    | value | strLength | view | bitMask _ | floor | ceil | trunc => rw [hkd] at hkv; exact hkv
     | length =>
       rw [hkd] at hkv
       obtain ⟨st, ls, hsp, hls, rfl, hmax⟩ := lengthOf_spine hkv
@@ -9411,7 +9411,7 @@ output. -/
           else HeapSeparation.allocate k.separation j.context.length (HeapExpressionRules.contractFields G j.context) }
   let out := { out with indices := out.indices ++ (IndexWrites.stepAtoms G j.context k j.term ++
       IndexWrites.linearAtoms G j.context k j.term ++ IndexWrites.lengthAtoms k j.context j.term ++
-      IndexWrites.bitMaskAtoms j.context k j.term) }
+      IndexWrites.bitMaskAtoms j.context k j.term ++ IndexWrites.divAtoms j.context k j.term) }
   let out := IndexWrites.growOutput G j k out
   HeapExpressionRules.withStable G j.context k out
 
@@ -9837,7 +9837,7 @@ theorem ordinaryStepFused_eq {G : NormalGraph ι} {images : InstanceImageCheck G
           (CheckResult.map (fun out =>
             { out with indices := out.indices ++ (IndexWrites.stepAtoms G j.context k j.term ++
                 IndexWrites.linearAtoms G j.context k j.term ++ IndexWrites.lengthAtoms k j.context j.term ++
-                IndexWrites.bitMaskAtoms j.context k j.term) })
+                IndexWrites.bitMaskAtoms j.context k j.term ++ IndexWrites.divAtoms j.context k j.term) })
             (CheckResult.map (fun out =>
               { out with
                 indices := out.indices ++ IndexWrites.literalArrayAtoms j.context.length j.term ++

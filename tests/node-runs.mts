@@ -3879,4 +3879,19 @@ for (const [file, call] of [
   assert.equal(runExample(negative("invalid-binary-search-inclusive-hi"),
     "badMidpoint([], 0) === undefined && badMidpoint([1, 2], 5) === undefined"),
     true, "invalid-binary-search-inclusive-hi: inclusive hi === xs.length reads undefined at number");
+  assert.deepEqual(runPlain(ofKind("binary-search-midpoint", ["positive"]),
+    "[lowerBound([1, 3, 5, 7], 4), lowerBound([1, 3, 5, 7], 1), lowerBound([], 0)]"),
+    [2, 0, 0], "binary-search-midpoint: Math.floor((lo + hi) / 2) computes lower bound");
+  assert.deepEqual(runPlain(ofKind("heap-sift-up", ["positive"]),
+    "(() => { const h = [2, 5, 7]; pushHeap(h, 1); return h; })()"),
+    [1, 2, 7, 5], "heap-sift-up: pushHeap sifts inserted element to root");
+  assert.deepEqual(runPlain(ofKind("div-rounding-and-ushr", ["positive"]),
+    "[thirdIndex([10, 20, 30, 40], 3), ceilHalfIndex([10, 20, 30]), truncQuarterIndex([10, 20], 1), dynamicDivIndex([10, 20, 30], 2, 2), ushrMidpoint([1, 3, 5], 3)]"),
+    [20, 20, 10, 20, 1], "div-rounding-and-ushr: floor/ceil/trunc/dynamic div and ushr return expected elements");
+  assert.equal(runExample(negative("invalid-div-rounding-negative-divisor"),
+    "badDivisor([10, 20], 1, -1) === undefined && badDivisor([10, 20], 1, 0) === undefined"),
+    true, "invalid-div-rounding-negative-divisor: negative or zero divisor reads undefined out of bounds");
+  assert.equal(runExample(negative("invalid-ushr-negative-index"),
+    "badUshr([10, 20], -1) === undefined"),
+    true, "invalid-ushr-negative-index: (-1) >>> 1 is 2147483647, reading undefined out of bounds");
 }

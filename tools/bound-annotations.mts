@@ -472,6 +472,19 @@ function parseClause(ts: Token[], indexExprs: Map<string, Linear> = new Map()):
       }
       return { terms: new Map(), constant: t.v, steps: [] };
     }
+    // `Math.floor(p)`, `Math.ceil(p)`, `Math.trunc(p)`: rounded safe integer
+    // of a finite double path `p`.
+    if (t.k === "name" && t.v === "Math" && ts[at + 1]?.k === "op" && ts[at + 1]?.v === "." &&
+        ts[at + 2]?.k === "name" && (ts[at + 2]?.v === "floor" || ts[at + 2]?.v === "ceil" || ts[at + 2]?.v === "trunc") &&
+        ts[at + 3]?.k === "op" && ts[at + 3]?.v === "(") {
+      const fn = ts[at + 2]?.v ?? "";
+      at += 4;
+      const inner = variable();
+      if (inner === null) return null;
+      const el = element(inner);
+      if (el === null || !expect(")")) return null;
+      return { terms: new Map([[`Math.${fn}(${el})`, 1]]), constant: 0, steps: [] };
+    }
     // `old(p)`: the term `p` in the entry state (ARITHMETIC.md, "Two-state
     // postconditions"), a path or its length.
     if (t.k === "name" && t.v === "old" && ts[at + 1]?.k === "op" && ts[at + 1]?.v === "(") {
@@ -586,6 +599,17 @@ function parseClause(ts: Token[], indexExprs: Map<string, Linear> = new Map()):
       if (!expect("(")) return null;
       const x = peek();
       if (!x || x.k !== "name") return fail("`safeInteger` takes a parameter's path");
+      if (x.v === "Math" && ts[at + 1]?.k === "op" && ts[at + 1]?.v === "." &&
+          ts[at + 2]?.k === "name" && (ts[at + 2]?.v === "floor" || ts[at + 2]?.v === "ceil" || ts[at + 2]?.v === "trunc") &&
+          ts[at + 3]?.k === "op" && ts[at + 3]?.v === "(") {
+        const fn = ts[at + 2]?.v ?? "";
+        at += 4;
+        const inner = variable();
+        if (inner === null) return null;
+        const el = element(inner);
+        if (el === null || !expect(")") || !expect(")")) return null;
+        return { k: "safeInteger", of: `Math.${fn}(${el})` };
+      }
       const v = variable();
       if (v === null) return null;
       const of = element(v);
@@ -775,6 +799,15 @@ function splitMask(key: string): Effects<{ values: "any"; spines: "grow" }, { ba
   return { base: key.slice(0, amp), mask };
 }
 
+type RoundingKind = "floor" | "ceil" | "trunc";
+
+function splitRounding(key: string): Effects<{}, { kind: RoundingKind | null; inner: string }> {
+  if (key.startsWith("Math.floor(") && key.endsWith(")")) return { kind: "floor", inner: key.slice(11, -1) };
+  if (key.startsWith("Math.ceil(") && key.endsWith(")")) return { kind: "ceil", inner: key.slice(10, -1) };
+  if (key.startsWith("Math.trunc(") && key.endsWith(")")) return { kind: "trunc", inner: key.slice(11, -1) };
+  return { kind: null, inner: key };
+}
+
 /** The positions an index fact names. */
 export function indexFactPositions(f: IndexFact): Effects<{ values: "any"; spines: "grow" }, number[]> {
   if (f.either !== undefined) {
@@ -885,6 +918,9 @@ function rootsOf(text: string, current: boolean): Effects<{ values: "any"; spine
     const before = ts[i - 1];
     if (t.k !== "name") return;
     if (t.v === "old" && inOld.has(i) && !inOld.has(i - 1)) return;
+    if (t.v === "Math" && ts[i + 1]?.k === "op" && ts[i + 1]?.v === "." &&
+        ts[i + 2]?.k === "name" && (ts[i + 2]?.v === "floor" || ts[i + 2]?.v === "ceil" || ts[i + 2]?.v === "trunc") &&
+        ts[i + 3]?.k === "op" && ts[i + 3]?.v === "(") return;
     if (current && inOld.has(i)) return;
     if (ofPositions.has(i)) return;
     if (before?.k === "op" && before.v === ".") return;
@@ -1055,9 +1091,10 @@ export function elaborateRequires(clauses: readonly string[], params: readonly C
       return hit.p.at(hit.path, excludedBy(guards, guards.length, key.split(".")[0] ?? "")) === "int";
     };
     const value = (key: string): Effects<{ values: "any"; spines: "grow" }, LinearTerm | null> => {
-      const hit = path(key);
+      const sr = splitRounding(key);
+      const hit = path(sr.inner);
       if (hit === null) return null;
-      return { kind: "value", slot: hit.p.position, path: hit.path };
+      return { kind: sr.kind ?? "value", slot: hit.p.position, path: hit.path };
     };
     const ints = new Set<string>(unguarded);
     for (const a of atoms) {
@@ -1088,6 +1125,17 @@ export function elaborateRequires(clauses: readonly string[], params: readonly C
         if (root === null) return null;
         if (root.entry === undefined) return fail(`\`old(…)\` reads ${root.name} in the entry state, which the clause has none of`);
         return { kind: inner.kind, slot: root.entry, path: inner.path, atEntry: true };
+      }
+      const sr = splitRounding(key);
+      if (sr.kind !== null) {
+        const t = value(key);
+        if (t === null) return null;
+        if (!ints.has(linearTermText(t))) {
+          const isInt = integral(sr.inner);
+          if (isInt === null) return null;
+          if (!isInt) return fail(`the comparison names ${key}, which neither its type nor the clause states a safe integer`);
+        }
+        return t;
       }
       const names = key.split(".");
       // `p.length` of an array, a typed array or a string path is its
@@ -1204,7 +1252,7 @@ export function elaborateRequires(clauses: readonly string[], params: readonly C
       }
       const t = value(a.of);
       if (t === null) return null;
-      intFacts.push(t.path.length === 0 ? { int: { slot: t.slot } }
+      intFacts.push(t.path.length === 0 && t.kind === "value" ? { int: { slot: t.slot } }
         : { linear: { fact: { le: { form: [[t, 1]], bound: MAX_SAFE } } } });
     }
     /** The fact `Σ c·t ≤ bound` (or `≠ bound` when `ne`), each term once, sorted by position and kind. */
@@ -1551,10 +1599,11 @@ export function elaborateRequires(clauses: readonly string[], params: readonly C
         if (c.guards.length !== 0) continue;
         for (const a of c.atoms) {
           if (a.k !== "safeInteger" || a.of.includes("[")) continue;
-          const [x = "", ...fields] = a.of.split(".");
+          const sr = splitRounding(a.of);
+          const [x = "", ...fields] = sr.inner.split(".");
           const px = param(x);
           if (px === null) return { refused: getRefused() ?? "invalid clause" };
-          unguarded.add(linearTermText({ kind: "value", slot: px.position, path: fields }));
+          unguarded.add(linearTermText({ kind: sr.kind ?? "value", slot: px.position, path: fields }));
         }
       }
     }
@@ -1673,12 +1722,15 @@ const MAX_SAFE: number = 9007199254740991;
  * count, then its string's length, then bitmasks by mask value; then by path,
  * lexicographically, the empty path first. */
 function order(a: LinearTerm, b: LinearTerm): Effects<{ values: "any"; spines: "grow" }, number> {
-  const kindRank = (k: LinearTerm["kind"]): number =>
-    typeof k !== "string" ? 4 + k.bitMask.mask
-      : k === "value" ? 0 : k === "length" ? 1 : k === "view" ? 2 : 3;
+  const kindCode = (k: LinearTerm["kind"]): number =>
+    typeof k !== "string" ? 4
+      : k === "value" ? 0 : k === "length" ? 1 : k === "view" ? 2 : k === "strLength" ? 3
+      : k === "floor" ? 5 : k === "ceil" ? 6 : 7;
   if (a.slot !== b.slot) return a.slot - b.slot;
-  const kr = kindRank(a.kind) - kindRank(b.kind);
-  if (kr !== 0) return kr;
+  const kc = kindCode(a.kind) - kindCode(b.kind);
+  if (kc !== 0) return kc;
+  if (typeof a.kind !== "string" && typeof b.kind !== "string" && a.kind.bitMask.mask !== b.kind.bitMask.mask)
+    return a.kind.bitMask.mask - b.kind.bitMask.mask;
   for (let i = 0; i < Math.min(a.path.length, b.path.length); i++) {
     const x = a.path[i] ?? "", y = b.path[i] ?? "";
     if (x !== y) return x < y ? -1 : 1;

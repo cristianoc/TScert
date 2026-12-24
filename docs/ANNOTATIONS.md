@@ -182,9 +182,10 @@ G &::= P\ \texttt{===}\ t \mid P\ \texttt{!==}\ t\\
 C &::= A \mid C\ \texttt{\&\&}\ C \mid C\ \texttt{||}\ C \mid \texttt{!}C \mid (C) \mid \mathtt{forall}\ x\ \mathtt{in}\ P\texttt{:}\ B \mid \mathtt{forall}\ x\ \texttt{<}\ D\ \mathtt{of}\ P\texttt{:}\ B \mid \mathtt{forall}\ D\ \texttt{<=}\ x\ \mathtt{in}\ P\texttt{:}\ B \mid \mathtt{forall}\ D\ \texttt{<=}\ x\ \texttt{<}\ D\ \mathtt{of}\ P\texttt{:}\ B\\
 D &::= n \mid -n \mid S \mid S + n \mid S - n\\
 S &::= P \mid P.\mathtt{length} \mid \mathtt{old}(P) \mid \mathtt{old}(P.\mathtt{length})\\
-A &::= \mathtt{safeInteger}(P) \mid \mathtt{safeInteger}(I) \mid \mathtt{ownKey}(x, y) \mid E\ \mathit{rel}\ E \mid P\ \texttt{!==}\ P \mid P[Q]\ \texttt{===}\ t \mid P[Q]\ \texttt{!==}\ t\\
+A &::= \mathtt{safeInteger}(P) \mid \mathtt{safeInteger}(I) \mid \mathtt{safeInteger}(R) \mid \mathtt{ownKey}(x, y) \mid E\ \mathit{rel}\ E \mid P\ \texttt{!==}\ P \mid P[Q]\ \texttt{===}\ t \mid P[Q]\ \texttt{!==}\ t\\
 I &::= P[Q] \mid P[Q].p\\
-E &::= n \mid P \mid P.\mathtt{length} \mid I \mid I.\mathtt{length} \mid (P\ \texttt{\&}\ m) \mid (I\ \texttt{\&}\ m) \mid \mathtt{old}(P) \mid \mathtt{old}(P.\mathtt{length}) \mid n\cdot P \mid n\cdot P.\mathtt{length} \mid n\cdot I \mid n\cdot I.\mathtt{length} \mid E + E \mid E - E \mid -E \mid (E)\\
+R &::= \mathtt{Math.floor}(P) \mid \mathtt{Math.ceil}(P) \mid \mathtt{Math.trunc}(P)\\
+E &::= n \mid P \mid P.\mathtt{length} \mid I \mid I.\mathtt{length} \mid R \mid (P\ \texttt{\&}\ m) \mid (I\ \texttt{\&}\ m) \mid \mathtt{old}(P) \mid \mathtt{old}(P.\mathtt{length}) \mid n\cdot P \mid n\cdot P.\mathtt{length} \mid n\cdot I \mid n\cdot I.\mathtt{length} \mid E + E \mid E - E \mid -E \mid (E)\\
 P,Q &::= x \mid P.f\\
 B &::= A' \mid P[x]\ \texttt{===}\ t \mid P[x].p\ \texttt{===}\ t \mid B\ \texttt{\&\&}\ B \mid B\ \texttt{||}\ B\\
 E' &::= E \mid x \mid P[x] \mid P[x+d] \mid P[x].p \mid P[x].p.\mathtt{length} \mid (P[x]\ \texttt{\&}\ m) \mid n\cdot E'
@@ -193,8 +194,8 @@ E' &::= E \mid x \mid P[x] \mid P[x+d] \mid P[x].p \mid P[x].p.\mathtt{length} \
 
 where $`\mathit{rel}\in\{\texttt{<},\texttt{<=},\texttt{>},\texttt{>=},\texttt{===},\texttt{!==}\}`$, $`t\in\{\mathtt{null},\mathtt{undefined},\mathtt{true},\mathtt{false}\}`$, and $`n,d,m`$ are decimal or hexadecimal integer literals ($`d\ge 0`$, $`0\le m < 2^{31}`$).
 
-- **Path resolution and term kinds:** paths resolve through required fields (after discharging leading guards); `P.length` elaborates to array length $`|P|`$, typed-array length $`\mathrm{view}(P)`$, string length $`\mathrm{strLength}(P)`$, or field `length` according to the resolved type.
-- **Integrality:** numeric value paths and elements require integrality via `SafeInt` (at every union summand), a safe-integer literal type, or an explicit `safeInteger(...)` atom. Every arithmetic subexpression $`e`$ carries a clamped safe-integer range $`-(2^{53}-1) \le e \le 2^{53}-1`$.
+- **Path resolution and term kinds:** paths resolve through required fields (after discharging leading guards); `P.length` elaborates to array length $`|P|`$, typed-array length $`\mathrm{view}(P)`$, string length $`\mathrm{strLength}(P)`$, or field `length` according to the resolved type; `Math.floor(P)`, `Math.ceil(P)`, and `Math.trunc(P)` elaborate to rounding terms (`floor`, `ceil`, `trunc`) defined when the finite double's rounded integer lies in `|z| < 2^53`.
+- **Integrality:** numeric value paths, rounding terms, and elements require integrality via `SafeInt` (at every union summand), a safe-integer literal type, or an explicit `safeInteger(...)` atom. Every arithmetic subexpression $`e`$ carries a clamped safe-integer range $`-(2^{53}-1) \le e \le 2^{53}-1`$.
 - **`result` and `old(…)`:** in `@ensures`, `result` denotes the normal return value and its post-state paths; `old(P)` and `old(P.length)` read entry-state values of parameters (in `@ensures` or `@invariant` on a loop).
 - **Refused forms:** expressions outside this grammar, computed keys, `old(…)` on non-parameters, shadowed `undefined`/quantified-index names, more than 64 disjunctive alternatives, or CNF/DNF expansion exceeding 1024 facts.
 

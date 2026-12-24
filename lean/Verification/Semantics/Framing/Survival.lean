@@ -261,17 +261,18 @@ def spineRead (c : ReadContext) (x : Nat) (p : List String) (δ : Change) : Foot
 /-- The change the last location a term's path reads tolerates: a number
 or a string is kept by `init`, an object by `grow`. -/
 def lastChange : Term.Kind → Change
-  | .value | .strLength | .bitMask _ => .init
+  | .value | .strLength | .bitMask _ | .floor | .ceil | .trunc => .init
   | .length | .view => .grow
 
 /-- **A term's support** at the change `δ` its spine tolerates: nothing for
 an entry term; else its path's reads, and what its kind reads of the value
 the path ends at: a length its spine (`spineRead`); a typed array's length,
-which its descriptor holds, a value, masked value, or a string's length nothing more. -/
+which its descriptor holds, a value, masked value, rounded integer, or a
+string's length nothing more. -/
 def _root_.Verification.HeapKnowledge.Term.support (c : ReadContext) (δ : Change) (t : Term) : Footprint :=
   if t.atEntry then [] else
   pathReads c t.slot (lastChange t.kind) [] t.path ++ match t.kind with
-    | .value | .strLength | .view | .bitMask _ => []
+    | .value | .strLength | .view | .bitMask _ | .floor | .ceil | .trunc => []
     | .length => spineRead c t.slot t.path δ
 
 /-- What a supported spine read keeps: the spine, grown at most where `δ` is
@@ -351,6 +352,15 @@ theorem Term.support_sound {c : ReadContext} {δ : Change} {t : Term} {ρ : Env}
     | bitMask _ =>
       cases w <;> simp [kindValue, bitMaskOf] at hk
       exact keeps_defined (show Change.init.le .init = true by decide) rfl
+    | floor =>
+      cases w <;> simp [kindValue, floorOf] at hk
+      exact keeps_defined (show Change.init.le .init = true by decide) rfl
+    | ceil =>
+      cases w <;> simp [kindValue, ceilOf] at hk
+      exact keeps_defined (show Change.init.le .init = true by decide) rfl
+    | trunc =>
+      cases w <;> simp [kindValue, truncOf] at hk
+      exact keeps_defined (show Change.init.le .init = true by decide) rfl
     | length =>
       obtain ⟨s, -, hst, -⟩ := lengthOf_spine hk
       cases w <;> simp [spineOf, fieldsOf] at hst
@@ -367,6 +377,9 @@ theorem Term.support_sound {c : ReadContext} {δ : Change} {t : Term} {ρ : Env}
   | value => exact ⟨n, hk, Int.le_refl n, fun _ => rfl⟩
   | strLength => exact ⟨n, hk, Int.le_refl n, fun _ => rfl⟩
   | bitMask _ => exact ⟨n, hk, Int.le_refl n, fun _ => rfl⟩
+  | floor => exact ⟨n, hk, Int.le_refl n, fun _ => rfl⟩
+  | ceil => exact ⟨n, hk, Int.le_refl n, fun _ => rfl⟩
+  | trunc => exact ⟨n, hk, Int.le_refl n, fun _ => rfl⟩
   | length =>
     simp only [kindValue] at hk ⊢
     obtain ⟨s, ls, hst, hls, rfl, hmax⟩ := lengthOf_spine hk
@@ -487,7 +500,7 @@ def Bound.supported : Bound → Bool
 index, scalar element, direct element array/view/string length, or a free term. -/
 def Bound.atIndexSupported : Bound → Bool
   | .index | .elem | .free _ => true
-  | .project .length [] | .project .view [] | .project .strLength [] | .project (.bitMask _) [] => true
+  | .project .length [] | .project .view [] | .project .strLength [] | .project (.bitMask _) [] | .project .floor [] | .project .ceil [] | .project .trunc [] => true
   | .offset _ | .project _ _ | .parallel _ _ _ _ _ => false
 
 /-- Whether an indexed-element body reads the element's array spine length. -/
@@ -702,7 +715,7 @@ private theorem elemKindValue_kept {x : Nat} {q : List String} {k : Term.Kind} {
     termValue ε (fun _ => v) h' (Term.now k 0 []) = some z := by
   simp only [termValue, termAt, Bool.false_eq_true, ite_false, readPath, Option.bind_some] at hz ⊢
   cases k with
-  | value | strLength | view | bitMask _ => exact hz
+  | value | strLength | view | bitMask _ | floor | ceil | trunc => exact hz
   | length =>
     simp only [kindValue] at hz ⊢
     obtain ⟨sv, lv, hsv, hlv, rfl, hmax⟩ := lengthOf_spine hz
@@ -1289,14 +1302,14 @@ theorem FactSupport.check_sound (c : ReadContext) :
         | nil =>
           cases k with
           | value => simp [Bound.atIndexSupported] at hbs
-          | view | strLength | bitMask _ =>
+          | view | strLength | bitMask _ | floor | ceil | trunc =>
             simp only [boundValue] at hz ⊢
             split at hz
             · rename_i l hli
               obtain ⟨v, hv, ht⟩ := Option.bind_eq_some_iff.mp hz
               have hnn : Footprints.nullish v = false := by
                 cases v with
-                | nul | undef => simp [termValue, termAt, readPath, kindValue, viewLengthOf, strLengthOf, bitMaskOf] at ht
+                | nul | undef => simp [termValue, termAt, readPath, kindValue, viewLengthOf, strLengthOf, bitMaskOf, floorOf, ceilOf, truncOf] at ht
                 | _ => rfl
               rw [hcell w st ls i l v hw he hls hli hv (fun _ => hnn), Option.bind_some]
               exact ht

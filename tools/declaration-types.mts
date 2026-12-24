@@ -301,7 +301,7 @@ export type LinearFactOf<V> =
  * the safe integer it is, the length of its array spine, the length of the
  * typed array it is, the length of the string it is, or the masked 32-bit
  * integer `ToInt32(x) & mask` for a nonnegative 31-bit integer `mask`. */
-export type LinearTermKind = "value" | "length" | "view" | "strLength" | { readonly bitMask: { readonly mask: number } };
+export type LinearTermKind = "value" | "length" | "view" | "strLength" | "floor" | "ceil" | "trunc" | { readonly bitMask: { readonly mask: number } };
 /** A term of a linear fact (`HeapKnowledge.Term`): a root position, the
  * named data fields read from what it holds in turn (`path`, empty for the
  * position's own value), and what the term reads of the value the path ends

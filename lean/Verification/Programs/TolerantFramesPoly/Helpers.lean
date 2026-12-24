@@ -2114,7 +2114,7 @@ theorem stepChecked_cbCall_ordinary {G : NormalGraph ι} {images : InstanceImage
           subst h23
           rcases o3 with ⟨_, _, _, _, _, _⟩
           simp [IndexWrites.stepAtoms, IndexWrites.linearAtoms,
-            IndexWrites.lengthAtoms, IndexWrites.bitMaskAtoms, hterm_j]
+            IndexWrites.lengthAtoms, IndexWrites.bitMaskAtoms, IndexWrites.divAtoms, hterm_j]
         have ho12 : o1 = o2 := by
           subst h12
           rcases o2 with ⟨_, _, _, _, _, _⟩

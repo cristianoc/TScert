@@ -3001,6 +3001,49 @@ control("forged fragment: ownKey postcondition and ownIndexRead step boundary", 
   say("ownKey: swapped slots, dropped postcondition, and malformed ownKey JSON all refused");
 });
 
+control("forged fragment: rounding term kind decoding and Math.floor contract boundary", async (): Promise<void> => {
+  const artifacts = run("binary-search-midpoint");
+  const unit = unitOf(fragmentAst(artifacts), "lowerBound");
+  const forgeFloor = (name: string, edit: (term: Record<string, unknown>, normal: Record<string, unknown>) => void): string => {
+    const ast = fragmentAst(artifacts);
+    let found = 0;
+    visitAll(ast, (value) => {
+      if (isObject(value.effect) && isObject(value.effect.exits) && isObject(value.effect.exits.normal) &&
+          Array.isArray(value.effect.exits.normal.ensures)) {
+        const normal = value.effect.exits.normal;
+        for (const entry of value.effect.exits.normal.ensures) {
+          visitAll(entry, (sub) => {
+            if (sub.kind === "floor") {
+              edit(sub, normal);
+              found++;
+            }
+          });
+        }
+      }
+    });
+    assert.ok(found > 0, "binary-search-midpoint emits a Math.floor rounding-term postcondition");
+    return forged(artifacts, name, ast);
+  };
+
+  // 1. Replacing `floor` with `ceil` on `Math.floor` breaks `mid < hi` (since `ceil((lo + hi) / 2)` can equal `hi`).
+  const swappedToCeil = pass(forgeFloor("forged-floor-to-ceil", (term) => {
+    term.kind = "ceil";
+  }));
+  refused(swappedToCeil, unit, "forged floor->ceil on Math.floor", /evidence search failed|refused/);
+
+  // 2. Dropping `Math.floor`'s rounding postcondition refuses `xs[mid]`.
+  const dropped = pass(forgeFloor("forged-floor-dropped", (_term, normal) => {
+    normal.ensures = [];
+  }));
+  refused(dropped, unit, "forged dropped Math.floor postcondition", /evidence search failed|refused/);
+
+  // 3. Unknown rounding term kind (`"round"`) is rejected by Lean's effect decoder.
+  refusedAtRead(forgeFloor("forged-unknown-term-kind", (term) => {
+    term.kind = "round";
+  }), unit, "forged unknown term kind", /term kind|effect/i);
+  say("rounding terms: floor->ceil swap, dropped postcondition, and unknown kind JSON all refused");
+});
+
 infraControl("run retention: only requested runs are kept", async (): Promise<void> => {
   // A long-lived caller retains only explicitly requested runs, including
   // replayed results and results whose consumer throws.

@@ -22,6 +22,7 @@ const pathText = (slot: number, path: readonly string[], name: Namer): string =>
 
 function termKindText(kind: LinearTerm["kind"], at: string): string {
   if (typeof kind !== "string") return `(${at} & ${kind.bitMask.mask})`;
+  if (kind === "floor" || kind === "ceil" || kind === "trunc") return `Math.${kind}(${at})`;
   return kind === "value" ? at : kind === "length" ? `${at}.length` : `${kind}(${at})`;
 }
 

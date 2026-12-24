@@ -69,7 +69,7 @@ elab_rules : term
 
 /-- The rules' entries, in the order of `rules`. -/
 def ruleEntries : List RuleEntry :=
-  [ruleEntry% add, ruleEntry% sub, ruleEntry% scale, ruleEntry% shr, ruleEntry% maskRange, ruleEntry% maskBound,
+  [ruleEntry% add, ruleEntry% sub, ruleEntry% scale, ruleEntry% shr, ruleEntry% ushr, ruleEntry% maskRange, ruleEntry% maskBound,
     ruleEntry% shl, ruleEntry% bitOr, ruleEntry% strLength, ruleEntry% strRead, ruleEntry% concat,
     ruleEntry% charCodeAt [StringPostconditions.unit_bound, StringPostconditions.code_unit_safe],
     ruleEntry% codePointAt, ruleEntry% codePointPair,

@@ -1253,7 +1253,7 @@ private theorem merge_termValue_eq [DecidableEq ι] {G : NormalGraph ι} {Γ : L
     have : h ++ ps.map Prod.snd ++ [.nul] = h ++ (ps.map Prod.snd ++ [.nul]) := by simp [List.append_assoc]
     rw [this]
     cases hknd : t.kind with
-    | value | view | strLength | bitMask _ => rw [hknd] at hkv; exact hkv
+    | value | view | strLength | bitMask _ | floor | ceil | trunc => rw [hknd] at hkv; exact hkv
     | length => rw [hknd] at hkv; exact HeapKnowledge.lengthOf_extend _ hkv
   · simp only [ite_true]
     rw [HeapKnowledge.termValue_entry_invariant (ρ' := ρ) (h' := h) hae]

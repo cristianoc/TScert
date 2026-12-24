@@ -606,6 +606,16 @@ declare namespace Math {
    */
   function ceil(x: number): Effects<{}, number>;
   /**
+   * @requires safeInteger(x)
+   * @ensures safeInteger(result) && result === x
+   */
+  function ceil(x: number): Effects<{}, number>;
+  /**
+   * @requires safeInteger(Math.ceil(x))
+   * @ensures safeInteger(result) && result === Math.ceil(x)
+   */
+  function ceil(x: number): Effects<{}, number>;
+  /**
    * @spec ECMA-262 sec-math.clz32
    * @reviewed clz32(x: number): number;
    */
@@ -633,6 +643,16 @@ declare namespace Math {
   /**
    * @spec ECMA-262 sec-math.floor
    * @reviewed floor(x: number): number;
+   */
+  function floor(x: number): Effects<{}, number>;
+  /**
+   * @requires safeInteger(x)
+   * @ensures safeInteger(result) && result === x
+   */
+  function floor(x: number): Effects<{}, number>;
+  /**
+   * @requires safeInteger(Math.floor(x))
+   * @ensures safeInteger(result) && result === Math.floor(x)
    */
   function floor(x: number): Effects<{}, number>;
   /**
@@ -718,6 +738,16 @@ declare namespace Math {
   /**
    * @spec ECMA-262 sec-math.trunc
    * @reviewed trunc(x: number): number;
+   */
+  function trunc(x: number): Effects<{}, number>;
+  /**
+   * @requires safeInteger(x)
+   * @ensures safeInteger(result) && result === x
+   */
+  function trunc(x: number): Effects<{}, number>;
+  /**
+   * @requires safeInteger(Math.trunc(x))
+   * @ensures safeInteger(result) && result === Math.trunc(x)
    */
   function trunc(x: number): Effects<{}, number>;
 }

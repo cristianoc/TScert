@@ -28,7 +28,7 @@ Strict inequality is $`x-y\le -1`$; equality is two opposing inequalities. The c
 
 The system is sound and incomplete over $`\mathbb{Z}`$.
 
-**Terms and `IndexFact`.** Linear variables (`HeapKnowledge.Term`) name a root slot $`x`$, a data-field path $`p`$, an optional entry-state flag (`atEntry`), and a **term kind**: safe-integer value ($`x.p`$), array spine length ($`|x.p| \le 2^{32}-1`$), typed-array descriptor length ($`\mathrm{view}(x.p) < 2^{53}`$), UTF-16 string length ($`\mathrm{strLength}(x.p) \le 2^{53}-1`$), or 32-bit bitmask projection ($`(x.p \mathbin{\&} m)`$, $`0 \le m < 2^{31}`$):
+**Terms and `IndexFact`.** Linear variables (`HeapKnowledge.Term`) name a root slot $`x`$, a data-field path $`p`$, an optional entry-state flag (`atEntry`), and a **term kind**: safe-integer value ($`x.p`$), array spine length ($`|x.p| \le 2^{32}-1`$), typed-array descriptor length ($`\mathrm{view}(x.p) < 2^{53}`$), UTF-16 string length ($`\mathrm{strLength}(x.p) \le 2^{53}-1`$), 32-bit bitmask projection ($`(x.p \mathbin{\&} m)`$, $`0 \le m < 2^{31}`$), or rounded safe integer ($`\mathrm{floor}(x.p)`$, $`\mathrm{ceil}(x.p)`$, $`\mathrm{trunc}(x.p)`$, defined when the finite IEEE-754 double's rounded integer lies in $`|z|<2^{53}`$):
 
 ```math
 \begin{aligned}
@@ -39,13 +39,14 @@ The system is sound and incomplete over $`\mathbb{Z}`$.
 ⟦|x.p|⟧_{\rho,h} &= n \iff \mathrm{spine}(\mathrm{read}(\rho,h,x.p))=s\land h(s)=\mathsf{arr}\,\ell\land n=|\ell|\le 2^{32}-1,\\
 ⟦\mathrm{view}(x.p)⟧_{\rho,h} &= n \iff \mathrm{read}(\rho,h,x.p)=\mathsf{viewAt}\,fs\,i\,s\,t\,n\land n<2^{53},\\
 ⟦\mathrm{strLength}(x.p)⟧_{\rho,h} &= n \iff \mathrm{read}(\rho,h,x.p)=\mathsf{str}\,s\land n=|\mathit{units}(s)|\le 2^{53}-1,\\
+⟦\mathrm{floor}(x.p)⟧_{\rho,h} &= z \iff \exists b.\;\mathrm{read}(\rho,h,x.p)=\mathsf{num}\,b\land\mathrm{floorIntOfBits}(b)=\mathsf{some}\,z\quad(\text{and }\mathrm{ceil},\mathrm{trunc}\text{ alike}),\\
 \mathrm{linear}(F)(\rho,h) &\iff (\forall t\in\mathrm{vars}(F).\;⟦t⟧_{\rho,h}\ \text{defined})\land F\ \text{holds at}\ t\mapsto⟦t⟧_{\rho,h}.
 \end{aligned}
 ```
 
 `IndexFact` (`Semantics/Footprints/IndexFacts.lean`) comprises: `index`, `length`, `bound`, `int`, `pastSafe`, `linear`, `either`, `guarded`, `element` (array element witness), `fieldRead` (field-read witness), `every` (quantified interval fact), `atIndex` (single-element fact), `apart` (element-region separation), `spineApart` (spine separation), `elemSpineApart` (nested element-spine separation), `bufferApart` (buffer separation), `same` (slot equality witness), and `ownKey` (own-property witness).
 
-**Entailment and range axioms.** Entailment (`HeapKnowledge.entailsKnown`, proved `entailsKnown_sound`) reads unconditional linear facts together with intrinsic bounds $`0\le|x|\le 2^{32}-1`$, $`0\le\mathrm{view}(x)\le 2^{53}-1`$, $`0\le\mathrm{strLength}(x)\le 2^{53}-1`$, and—when needed—safe-integer value ranges $`-(2^{53}-1)\le t\le 2^{53}-1`$ for every defined value term (`valueRange_holds`):
+**Entailment and range axioms.** Entailment (`HeapKnowledge.entailsKnown`, proved `entailsKnown_sound`) reads unconditional linear facts together with intrinsic bounds $`0\le|x|\le 2^{32}-1`$, $`0\le\mathrm{view}(x)\le 2^{53}-1`$, $`0\le\mathrm{strLength}(x)\le 2^{53}-1`$, and—when needed—safe-integer value ranges $`-(2^{53}-1)\le t\le 2^{53}-1`$ for every defined value or rounding term (`valueRange_holds`):
 
 ```math
 \frac{\mathrm{lin}(\Sigma)\vdash F}{K\vdash F}
@@ -150,6 +151,14 @@ The pass emits Str-Length and Concat (`Bridges.lengthReadAtoms_entry`, `concatAt
 \frac{\mathrm{int}(a)\quad K\vdash b=d\quad d'=d\bmod 32\quad K\vdash -2^{31}\le a<2^{31}}
      {K\vdash r\leftarrow a\mathbin{\texttt{>>}}b\dashv \mathrm{int}(r),\ 2^{d'}r\le a\le 2^{d'}r+2^{d'}-1}
      \ \textsf{Shr}\quad a,d:\mathit{SafeInt}
+```
+
+<!-- Verification.ArithmeticRules.ushr, proved by Verification.ArithmeticRules.ushr_sound -->
+
+```math
+\frac{\mathrm{int}(a)\quad K\vdash b=d\quad d'=d\bmod 32\quad K\vdash 0\le a<2^{32}}
+     {K\vdash r\leftarrow a\mathbin{\texttt{>>>}}b\dashv \mathrm{int}(r),\ 2^{d'}r\le a\le 2^{d'}r+2^{d'}-1}
+     \ \textsf{Ushr}\quad a,d:\mathit{SafeInt}
 ```
 
 <!-- Verification.ArithmeticRules.maskRange, proved by Verification.ArithmeticRules.maskRange_sound -->
@@ -313,6 +322,7 @@ Body clauses (`BodyClause`) support linear clauses over index `i`, element `P[i]
 - **Covering element-tag guards (`every-guard`, `everyEntailed_sound`):** a prefix stating `Q[j] === g` discharges a target guarded by `Q[i] === g`.
 - **Shallow copy (`shallowCopyKept_holds`):** 0-argument `slice()` transfers quantified intervals onto the fresh copy.
 - **Bitmask terms (`IndexWrites.bitMaskAtoms_holds`):** `&` emits exact mask identities and mask composition; `|` preserves zero-overlap masks and fixes covered masks; `every_parallel_view_written` preserves parallel-view quantified clauses across mask-preserving view writes.
+- **IEEE-754 division and rounding terms (`SafeIntegers.div_doubleIntOrder`, `IndexWrites.divAtoms_holds`):** binary64 division on safe integers $`|a|<2^{53}, 0<b<2^{53}`$ never crosses an integer boundary, so `/` emits exact linear bounds on `floor(r)`, `ceil(r)`, and `trunc(r)` (constant positive divisors $`d\ge 1`$ give $`d\cdot\mathrm{floor}(r)\le a\le d\cdot\mathrm{floor}(r)+d-1`$, and dynamic divisors $`b\ge 1`$ give sign/monotonicity/halving bounds); audited contracts on `Math.floor`, `Math.ceil`, and `Math.trunc` materialize the rounded safe integer.
 - **Push and growth (`every-grow`, `every-push`, `every_grown`, `every_appended`, `appended_length`):** fixed-argument `push` translates linear facts by $`|x|' = |x| + n`$ (`appendEntry_holds`), preserves lengths of separated arrays (`growFirst_kept`), preserves quantified facts whose terms survive `grow`, and extends single-argument `push` over $`[0, |x|)`$ when the pushed value satisfies the body (using `element` / `atIndex` witnesses for parallel pushes). Type-directed spine separation (`typesSpineApart_sound`) separates writable arrays of incompatible invariant element contracts.
 - **Typed-array writes (`every_written`, `every_written_prefix`):** exact `%ByteSet%` writes preserve $`\forall i<t.\ \Phi`$ when $`t\le k`$ or the written value satisfies $`\Phi[k/i]`$, and extend prefixes at $`k = n`$.
 - **Ordinary array overwrites & appends (`every-write`, `boundedOverwrite_sound`, `denseAppendAtoms_sound`, `copyTransferBody_holds`):** in-bounds writes preserve/split intervals ([FOOTPRINTS.md](FOOTPRINTS.md#element-regions)) or copy-transfer from another quantified array; lockstep index appends extend parallel quantified facts.

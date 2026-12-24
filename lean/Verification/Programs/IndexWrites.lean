@@ -2840,6 +2840,556 @@ theorem bitMaskAtoms_holds {G : NormalGraph ι} {Γ : List (Ty ι)} {k : Knowled
     | _ => exact none_case
   | _ => exact none_case
 
+/-! ## Rounding terms of IEEE-754 division -/
+
+/-- Whether an unconditional linear atom in `as` mentions term `t`. -/
+def hasLinearTerm (as : List IndexAtom) (t : Term) : Bool :=
+  as.any fun a => a.cond.isNone && match a.fact with
+    | .linear F => F.vars.contains t
+    | _ => false
+
+/-- Emit a single unconditional linear atom. -/
+abbrev linAtom (ts : List (Term × Int)) (c : Int) : IndexAtom :=
+  ⟨.linear (.le ts c), none, false⟩
+
+private theorem indexHolds_cons {a : IndexAtom} {as : List IndexAtom} {ρ : Env} {h : Heap}
+    (ha : IndexHolds ε [a] ρ h) (has : IndexHolds ε as ρ h) :
+    IndexHolds ε (a :: as) ρ h := by
+  intro atom hm hcd
+  rcases List.mem_cons.mp hm with rfl | hm
+  · exact ha atom (List.mem_singleton_self _) hcd
+  · exact has atom hm hcd
+
+private theorem linAtom_holds_1 {t : Term} {k c z : Int} {ρ : Env} {h : Heap}
+    (ht : termValue ε ρ h t = some z) (hle : k * z ≤ c) :
+    IndexHolds ε [linAtom [(t, k)] c] ρ h := by
+  intro atom ha _
+  simp only [List.mem_singleton] at ha; subst ha
+  refine ⟨fun t' ht' => ?_, ?_⟩
+  · simp only [Linear.Fact.vars, List.map_cons, List.map_nil, List.mem_singleton] at ht'
+    subst ht'; rw [ht]; rfl
+  · show Linear.Form.eval _ _ ≤ _
+    simp only [Linear.Form.eval, termValuation, ht, Option.getD_some]; omega
+
+private theorem linAtom_holds_2 {t1 t2 : Term} {k1 k2 c z1 z2 : Int} {ρ : Env} {h : Heap}
+    (h1 : termValue ε ρ h t1 = some z1) (h2 : termValue ε ρ h t2 = some z2)
+    (hle : k1 * z1 + k2 * z2 ≤ c) :
+    IndexHolds ε [linAtom [(t1, k1), (t2, k2)] c] ρ h := by
+  intro atom ha _
+  simp only [List.mem_singleton] at ha; subst ha
+  refine ⟨fun t' ht' => ?_, ?_⟩
+  · simp only [Linear.Fact.vars, List.map_cons, List.map_nil, List.mem_cons, List.not_mem_nil, or_false] at ht'
+    rcases ht' with rfl | rfl
+    · rw [h1]; rfl
+    · rw [h2]; rfl
+  · show Linear.Form.eval _ _ ≤ _
+    simp only [Linear.Form.eval, termValuation, h1, h2, Option.getD_some]; omega
+
+/-- Rounding-term inequalities for `r = x / d` where `x` is a safe-integer slot
+and `d ≥ 1` is a known positive constant (result at slot `0`, `x` shifted to
+`x + 1`). -/
+def divConstAtoms (d : Int) (x : Nat) (nonneg nonpos : Bool) : List IndexAtom :=
+  let tx := Term.value (x + 1)
+  let tfl := Term.now .floor 0 []
+  let tcl := Term.now .ceil 0 []
+  let ttr := Term.now .trunc 0 []
+  [linAtom [(tfl, d), (tx, -1)] 0,
+   linAtom [(tx, 1), (tfl, -d)] (d - 1),
+   linAtom [(tx, 1), (tcl, -d)] 0,
+   linAtom [(tcl, d), (tx, -1)] (d - 1)] ++
+  (if nonneg then
+    [linAtom [(ttr, d), (tx, -1)] 0, linAtom [(tx, 1), (ttr, -d)] (d - 1)]
+   else if nonpos then
+    [linAtom [(tx, 1), (ttr, -d)] 0, linAtom [(ttr, d), (tx, -1)] (d - 1)]
+   else
+    [linAtom [(ttr, d), (tx, -1)] (d - 1), linAtom [(tx, 1), (ttr, -d)] (d - 1)])
+
+def divDynUpperAtom (x : Option Nat) (c : Int) (t : Term) (coef : Int) : IndexAtom :=
+  match x with
+  | some s => linAtom [(t, coef), (.value (s + 1), -1)] 0
+  | none => linAtom [(t, coef)] c
+
+def divDynLowerAtom (x : Option Nat) (c : Int) (t : Term) : IndexAtom :=
+  match x with
+  | some s => linAtom [(.value (s + 1), 1), (t, -1)] 0
+  | none => linAtom [(t, -1)] (-c)
+
+/-- Rounding-term inequalities for `r = a / b` where `b ≥ 1` is a dynamic
+positive safe integer and `a` is a safe-integer slot `x` (`x'` in post-state)
+or a constant `c`. -/
+def divDynAtoms (x : Option Nat) (c : Int) (nonneg nonpos ge2 ltDiv leDiv : Bool) : List IndexAtom :=
+  let tfl := Term.now .floor 0 []
+  let tcl := Term.now .ceil 0 []
+  let ttr := Term.now .trunc 0 []
+  let base :=
+    [linAtom [(tfl, 1), (ttr, -1)] 0,
+     linAtom [(ttr, 1), (tcl, -1)] 0,
+     linAtom [(tcl, 1), (tfl, -1)] 1]
+  base ++
+  (if nonneg then
+    [linAtom [(tfl, -1)] 0, divDynUpperAtom x c tfl 1,
+     linAtom [(tcl, -1)] 0, divDynUpperAtom x c tcl 1,
+     linAtom [(ttr, -1)] 0, divDynUpperAtom x c ttr 1] ++
+    (if ge2 then [divDynUpperAtom x c tfl 2, divDynUpperAtom x c ttr 2] else []) ++
+    (if ltDiv then [linAtom [(tfl, 1)] 0, linAtom [(ttr, 1)] 0, linAtom [(tcl, 1)] 1]
+     else if leDiv then [linAtom [(tcl, 1)] 1] else [])
+   else []) ++
+  (if nonpos then
+    [divDynLowerAtom x c tfl, linAtom [(tfl, 1)] 0,
+     divDynLowerAtom x c tcl, linAtom [(tcl, 1)] 0,
+     divDynLowerAtom x c ttr, linAtom [(ttr, 1)] 0]
+   else [])
+
+/-- Rounding-term facts (`floor`, `ceil`, `trunc`) stated of a step's result
+(slot `0`, inputs shifted by `1`):
+- for IEEE-754 division `a / b` on safe integers `a` and `b ≥ 1`, exact
+  linear inequalities relating `floor(r)`, `ceil(r)`, `trunc(r)` to `a` and `b`,
+  proved directly from `SafeIntegers.div_{floor,ceil,trunc}IntOfBits`;
+- for a non-integer double literal, its exact rounded constants where safe;
+- for a variable copy `a`, forwarding any active rounding term on `a`. -/
+def divAtoms (Γ : List (Ty ι)) (k : Knowledge) : Tm → List IndexAtom
+  | .num b =>
+    if (SafeIntegers.safeIntOfBits b).isNone then
+      (match SafeIntegers.floorIntOfBits b with | some z => termConstAtoms (.now .floor 0 []) z | none => []) ++
+      (match SafeIntegers.ceilIntOfBits b with | some z => termConstAtoms (.now .ceil 0 []) z | none => []) ++
+      (match SafeIntegers.truncIntOfBits b with | some z => termConstAtoms (.now .trunc 0 []) z | none => [])
+    else []
+  | .var a =>
+    if a < Γ.length then
+      ([Term.Kind.floor, .ceil, .trunc] : List Term.Kind).flatMap fun knd =>
+        if hasLinearTerm k.indices (.now knd a []) then
+          termEqAtoms (.now knd 0 []) (.now knd (a + 1) [])
+        else []
+    else []
+  | .arith .div a b =>
+    if operandIn Γ a && operandIn Γ b then
+      match operandConst k b with
+      | some d =>
+        if 1 ≤ d then
+          match operandConst k a with
+          | some c =>
+            termConstAtoms (.now .floor 0 []) (c / d) ++
+            termConstAtoms (.now .ceil 0 []) (-((-c) / d)) ++
+            termConstAtoms (.now .trunc 0 []) (c.tdiv d)
+          | none =>
+            match a with
+            | .var x =>
+              if intSlot k.indices x then
+                let nonneg := entailsKnown k.indices (.le [(.value x, -1)] 0)
+                let nonpos := entailsKnown k.indices (.le [(.value x, 1)] 0)
+                divConstAtoms d x nonneg nonpos
+              else []
+            | _ => []
+        else []
+      | none =>
+        match b with
+        | .var y =>
+          if intSlot k.indices y && entailsKnown k.indices (.le [(.value y, -1)] (-1)) then
+            let ge2 := entailsKnown k.indices (.le [(.value y, -1)] (-2))
+            match operandConst k a with
+            | some c =>
+              let ltDiv := entailsKnown k.indices (.le [(.value y, -1)] (-c - 1))
+              let leDiv := entailsKnown k.indices (.le [(.value y, -1)] (-c))
+              divDynAtoms none c (decide (0 ≤ c)) (decide (c ≤ 0)) ge2 ltDiv leDiv
+            | none =>
+              match a with
+              | .var x =>
+                if intSlot k.indices x then
+                  let nonneg := entailsKnown k.indices (.le [(.value x, -1)] 0)
+                  let nonpos := entailsKnown k.indices (.le [(.value x, 1)] 0)
+                  let ltDiv := entailsKnown k.indices (.le [(.value x, 1), (.value y, -1)] (-1))
+                  let leDiv := entailsKnown k.indices (.le [(.value x, 1), (.value y, -1)] 0)
+                  divDynAtoms (some x) 0 nonneg nonpos ge2 ltDiv leDiv
+                else []
+              | _ => []
+          else []
+        | _ => []
+    else []
+  | _ => []
+
+private theorem ediv_mul_le {a b : Int} (hb : 0 < b) : a / b * b ≤ a := by
+  have h1 := Int.emod_add_mul_ediv a b
+  have h2 := Int.emod_nonneg a (by omega : b ≠ 0)
+  rw [Int.mul_comm] at h1; omega
+
+private theorem lt_ediv_add_one_mul {a b : Int} (hb : 0 < b) : a < (a / b + 1) * b := by
+  have h1 := Int.emod_add_mul_ediv a b
+  have h2 := Int.emod_lt_of_pos a hb
+  rw [Int.mul_comm] at h1; rw [Int.add_mul, Int.one_mul]; omega
+
+private theorem divConstAtoms_holds {d : Int} {x : Nat} {nonneg nonpos : Bool}
+    {bx by_ : UInt64} {a : Int} {ρ : Env} {h : Heap}
+    (hd : 1 ≤ d) (hsa : SafeIntegers.SafeInt bx a) (hsd : SafeIntegers.SafeInt by_ d)
+    (hx : ρ x = .num bx)
+    (hnn : nonneg = true → 0 ≤ a) (hnp : nonpos = true → a ≤ 0) :
+    IndexHolds ε (divConstAtoms d x nonneg nonpos) (push (.num (arithBits .div bx by_)) ρ) h := by
+  have hpos : 0 < d := by omega
+  let ρ' := push (.num (arithBits .div bx by_)) ρ
+  have hvx : termValue ε ρ' h (.value (x + 1)) = some a := by
+    simp only [ρ', termValue_value, push, hx, intValue_num hsa]
+  have hfl : termValue ε ρ' h (.now .floor 0 []) = some (a / d) := by
+    simp only [ρ', termValue_nil, push, kindValue, floorOf, SafeIntegers.div_floorIntOfBits hsa hsd hpos]
+  have hcl : termValue ε ρ' h (.now .ceil 0 []) = some (-((-a) / d)) := by
+    simp only [ρ', termValue_nil, push, kindValue, ceilOf, SafeIntegers.div_ceilIntOfBits hsa hsd hpos]
+  have htr : termValue ε ρ' h (.now .trunc 0 []) = some (a.tdiv d) := by
+    simp only [ρ', termValue_nil, push, kindValue, truncOf, SafeIntegers.div_truncIntOfBits hsa hsd hpos]
+  have hf1 : d * (a / d) ≤ a := by rw [Int.mul_comm]; exact ediv_mul_le hpos
+  have hf2 : a ≤ d * (a / d) + (d - 1) := by
+    have := lt_ediv_add_one_mul (a := a) hpos; rw [Int.add_mul, Int.one_mul, Int.mul_comm] at this; omega
+  have hc1 : a ≤ d * (-((-a) / d)) := by
+    have h1 := ediv_mul_le (a := -a) hpos
+    rw [Int.mul_comm] at h1
+    rw [Int.mul_neg]; omega
+  have hc2 : d * (-((-a) / d)) ≤ a + (d - 1) := by
+    have h1 := lt_ediv_add_one_mul (a := -a) hpos
+    rw [Int.add_mul, Int.one_mul, Int.mul_comm ((-a) / d) d] at h1
+    rw [Int.mul_neg]; omega
+  have ht_nonneg : 0 ≤ a → a.tdiv d = a / d := fun h0 => Int.tdiv_eq_ediv_of_nonneg h0
+  have ht_nonpos : a ≤ 0 → a.tdiv d = -((-a) / d) := fun h0 => by
+    have h1 : (-a).tdiv d = (-a) / d := Int.tdiv_eq_ediv_of_nonneg (by omega)
+    rw [Int.neg_tdiv] at h1; omega
+  unfold divConstAtoms
+  refine indexHolds_cat ?_ ?_
+  · exact indexHolds_cons (linAtom_holds_2 hfl hvx (by omega))
+      (indexHolds_cons (linAtom_holds_2 hvx hfl (by rw [Int.neg_mul]; omega))
+      (indexHolds_cons (linAtom_holds_2 hvx hcl (by rw [Int.neg_mul]; omega))
+        (linAtom_holds_2 hcl hvx (by omega))))
+  · split
+    · rename_i h1
+      have ht := ht_nonneg (hnn h1)
+      exact indexHolds_cons (linAtom_holds_2 htr hvx (by rw [ht]; omega))
+        (linAtom_holds_2 hvx htr (by rw [ht, Int.neg_mul]; omega))
+    · split
+      · rename_i h2
+        have ht := ht_nonpos (hnp h2)
+        exact indexHolds_cons (linAtom_holds_2 hvx htr (by rw [ht, Int.neg_mul]; omega))
+          (linAtom_holds_2 htr hvx (by rw [ht]; omega))
+      · rcases Int.le_total 0 a with h0 | h0
+        · have ht := ht_nonneg h0
+          exact indexHolds_cons (linAtom_holds_2 htr hvx (by rw [ht]; omega))
+            (linAtom_holds_2 hvx htr (by rw [ht, Int.neg_mul]; omega))
+        · have ht := ht_nonpos h0
+          exact indexHolds_cons (linAtom_holds_2 htr hvx (by rw [ht]; omega))
+            (linAtom_holds_2 hvx htr (by rw [ht, Int.neg_mul]; omega))
+
+private theorem divDynAtoms_holds {x : Option Nat} {c : Int} {nonneg nonpos ge2 ltDiv leDiv : Bool}
+    {bx by_ : UInt64} {a b : Int} {ρ : Env} {h : Heap}
+    (hb : 1 ≤ b) (hsa : SafeIntegers.SafeInt bx a) (hsb : SafeIntegers.SafeInt by_ b)
+    (hx : match x with | some s => ρ s = .num bx | none => a = c)
+    (hnn : nonneg = true → 0 ≤ a) (hnp : nonpos = true → a ≤ 0)
+    (hge2 : ge2 = true → 2 ≤ b) (hlt : ltDiv = true → a < b) (hle : leDiv = true → a ≤ b) :
+    IndexHolds ε (divDynAtoms x c nonneg nonpos ge2 ltDiv leDiv)
+      (push (.num (arithBits .div bx by_)) ρ) h := by
+  have hpos : 0 < b := by omega
+  let ρ' := push (.num (arithBits .div bx by_)) ρ
+  have hfl : termValue ε ρ' h (.now .floor 0 []) = some (a / b) := by
+    simp only [ρ', termValue_nil, push, kindValue, floorOf, SafeIntegers.div_floorIntOfBits hsa hsb hpos]
+  have hcl : termValue ε ρ' h (.now .ceil 0 []) = some (-((-a) / b)) := by
+    simp only [ρ', termValue_nil, push, kindValue, ceilOf, SafeIntegers.div_ceilIntOfBits hsa hsb hpos]
+  have htr : termValue ε ρ' h (.now .trunc 0 []) = some (a.tdiv b) := by
+    simp only [ρ', termValue_nil, push, kindValue, truncOf, SafeIntegers.div_truncIntOfBits hsa hsb hpos]
+  let fl := a / b
+  let cl := -((-a) / b)
+  let tr := a.tdiv b
+  have hf1 : fl * b ≤ a := ediv_mul_le hpos
+  have hf2 : a < (fl + 1) * b := lt_ediv_add_one_mul hpos
+  have hc1 : a ≤ cl * b := by
+    have := ediv_mul_le (a := -a) hpos; simp only [cl, Int.neg_mul]; omega
+  have hc2 : (cl - 1) * b < a := by
+    have := lt_ediv_add_one_mul (a := -a) hpos
+    have hneg : (cl - 1) * b = -(((-a) / b + 1) * b) := by rw [← Int.neg_mul]; congr 1; simp only [cl]; omega
+    omega
+  have hfl_le_cl : fl ≤ cl := by
+    have : fl * b < (cl + 1) * b := by
+      have : cl * b < (cl + 1) * b := by rw [Int.add_mul, Int.one_mul]; omega
+      omega
+    have := (Int.mul_lt_mul_right hpos).mp this; omega
+  have hcl_le_fl1 : cl ≤ fl + 1 := by
+    have : (cl - 1) * b < (fl + 1) * b := Int.lt_trans hc2 hf2
+    have := (Int.mul_lt_mul_right hpos).mp this; omega
+  have htr_bounds : fl ≤ tr ∧ tr ≤ cl := by
+    rcases Int.le_total 0 a with h0 | h0
+    · have : tr = fl := Int.tdiv_eq_ediv_of_nonneg h0
+      omega
+    · have : tr = cl := by
+        have h1 : (-a).tdiv b = (-a) / b := Int.tdiv_eq_ediv_of_nonneg (by omega)
+        rw [Int.neg_tdiv] at h1; simp only [tr, cl]; omega
+      omega
+  have hupper_holds : ∀ (t : Term) (coef z : Int), termValue ε ρ' h t = some z → coef * z ≤ a →
+      IndexHolds ε [divDynUpperAtom x c t coef] ρ' h := by
+    intro t coef z ht hle'
+    cases x with
+    | some s =>
+      have hvx : termValue ε ρ' h (.value (s + 1)) = some a := by
+        simp only [ρ', termValue_value, push, hx, intValue_num hsa]
+      exact linAtom_holds_2 ht hvx (by omega)
+    | none =>
+      subst hx
+      exact linAtom_holds_1 ht hle'
+  have hlower_holds : ∀ (t : Term) (z : Int), termValue ε ρ' h t = some z → a ≤ z →
+      IndexHolds ε [divDynLowerAtom x c t] ρ' h := by
+    intro t z ht hle'
+    cases x with
+    | some s =>
+      have hvx : termValue ε ρ' h (.value (s + 1)) = some a := by
+        simp only [ρ', termValue_value, push, hx, intValue_num hsa]
+      exact linAtom_holds_2 hvx ht (by omega)
+    | none =>
+      subst hx
+      exact linAtom_holds_1 ht (by omega)
+  unfold divDynAtoms
+  refine indexHolds_cat (indexHolds_cat ?_ ?_) ?_
+  · exact indexHolds_cons (linAtom_holds_2 hfl htr (by omega))
+      (indexHolds_cons (linAtom_holds_2 htr hcl (by omega))
+        (linAtom_holds_2 hcl hfl (by omega)))
+  · split
+    · rename_i h1
+      have ha0 : 0 ≤ a := hnn h1
+      have hfl0 : 0 ≤ fl := Int.ediv_nonneg ha0 (by omega)
+      have htr_eq : tr = fl := Int.tdiv_eq_ediv_of_nonneg ha0
+      have hfl_le_a : fl ≤ a := by
+        have : fl * 1 ≤ fl * b := Int.mul_le_mul_of_nonneg_left hb hfl0; omega
+      have hcl_le_a : cl ≤ a := by
+        have ha_le : a ≤ a * b := by
+          have : a * 1 ≤ a * b := Int.mul_le_mul_of_nonneg_left hb ha0; omega
+        have : (cl - 1) * b < a * b := Int.lt_of_lt_of_le hc2 ha_le
+        have := (Int.mul_lt_mul_right hpos).mp this; omega
+      refine indexHolds_cat (indexHolds_cat ?_ ?_) ?_
+      · exact indexHolds_cons (linAtom_holds_1 hfl (by omega))
+          (indexHolds_cons (hupper_holds _ 1 _ hfl (by omega))
+          (indexHolds_cons (linAtom_holds_1 hcl (by omega))
+          (indexHolds_cons (hupper_holds _ 1 _ hcl (by omega))
+          (indexHolds_cons (linAtom_holds_1 htr (by omega))
+            (hupper_holds _ 1 _ htr (by omega))))))
+      · split
+        · rename_i hg2
+          have hb2 : 2 ≤ b := hge2 hg2
+          have h2fl : 2 * fl ≤ a := by
+            have : fl * 2 ≤ fl * b := Int.mul_le_mul_of_nonneg_left hb2 hfl0; omega
+          exact indexHolds_cons (hupper_holds _ 2 _ hfl h2fl)
+            (hupper_holds _ 2 _ htr (show 2 * tr ≤ a by rw [htr_eq]; exact h2fl))
+        · exact indexHolds_nil _ _
+      · split
+        · rename_i hlt'
+          have hab : a < b := hlt hlt'
+          have hfl_eq : fl = 0 := Int.ediv_eq_zero_of_lt ha0 hab
+          have hcl1 : cl ≤ 1 := by
+            have : (cl - 1) * b < 1 * b := by omega
+            have := (Int.mul_lt_mul_right hpos).mp this; omega
+          exact indexHolds_cons (linAtom_holds_1 hfl (by omega))
+            (indexHolds_cons (linAtom_holds_1 htr (show 1 * tr ≤ 0 by rw [htr_eq]; omega))
+              (linAtom_holds_1 hcl (by omega)))
+        · split
+          · rename_i hle'
+            have hab : a ≤ b := hle hle'
+            have hcl1 : cl ≤ 1 := by
+              have : (cl - 1) * b < 1 * b := by omega
+              have := (Int.mul_lt_mul_right hpos).mp this; omega
+            exact linAtom_holds_1 hcl (by omega)
+          · exact indexHolds_nil _ _
+    · exact indexHolds_nil _ _
+  · split
+    · rename_i h2
+      have ha0 : a ≤ 0 := hnp h2
+      have hcl0 : cl ≤ 0 := by
+        have := Int.ediv_nonneg (a := -a) (b := b) (by omega) (by omega); simp only [cl]; omega
+      have htr_eq : tr = cl := by
+        have h1 : (-a).tdiv b = (-a) / b := Int.tdiv_eq_ediv_of_nonneg (by omega)
+        rw [Int.neg_tdiv] at h1; simp only [tr, cl]; omega
+      have ha_le_fl : a ≤ fl := by
+        have : a * b ≤ a * 1 := Int.mul_le_mul_of_nonpos_left ha0 hb
+        have : a * b < (fl + 1) * b := Int.lt_of_le_of_lt (by omega) hf2
+        have := (Int.mul_lt_mul_right hpos).mp this; omega
+      have ha_le_cl : a ≤ cl := by omega
+      exact indexHolds_cons (hlower_holds _ _ hfl ha_le_fl)
+        (indexHolds_cons (linAtom_holds_1 hfl (by omega))
+        (indexHolds_cons (hlower_holds _ _ hcl ha_le_cl)
+        (indexHolds_cons (linAtom_holds_1 hcl (by omega))
+        (indexHolds_cons (hlower_holds _ _ htr (show a ≤ tr by rw [htr_eq]; exact ha_le_cl))
+          (linAtom_holds_1 htr (by omega))))))
+    · exact indexHolds_nil _ _
+
+/-- **Soundness of `divAtoms`**. -/
+theorem divAtoms_holds {G : NormalGraph ι} {Γ : List (Ty ι)} {k : Knowledge} {t : Tm}
+    {Ξ T : Fam} {Q : Post} {ρ n W h}
+    (he : EnvOk G Γ ρ n W) (hk : Holds k ε ρ h) (hs : SafePost Ξ T Q n W h (instantiate 0 ρ t)) :
+    SafePost Ξ T (fun h' u => Q h' u ∧ IndexHolds ε (divAtoms Γ k t) (push u ρ) h') n W h
+      (instantiate 0 ρ t) := by
+  have hval : ∀ i, i < Γ.length → isVal (ρ i) = true := fun i hi =>
+    (meaning_value (he.2 i _ (List.getElem?_eq_getElem hi))).1
+  have none_case : SafePost Ξ T (fun h' u => Q h' u ∧ IndexHolds ε [] (push u ρ) h') n W h (instantiate 0 ρ t) :=
+    weaken (fun _ _ hq => ⟨hq, indexHolds_nil _ _⟩) hs
+  cases t with
+  | num b =>
+    simp only [divAtoms]
+    split
+    · simp only [instantiate] at hs ⊢
+      refine weaken (fun h' u hq => ⟨hq.1, ?_⟩) (value_run rfl hs)
+      obtain ⟨-, rfl, rfl⟩ := hq
+      refine indexHolds_cat (indexHolds_cat ?_ ?_) ?_
+      · cases hfl : SafeIntegers.floorIntOfBits b with
+        | none => exact indexHolds_nil _ _
+        | some z => exact termConstAtoms_holds (by simp [termValue_nil, push, kindValue, floorOf, hfl])
+      · cases hcl : SafeIntegers.ceilIntOfBits b with
+        | none => exact indexHolds_nil _ _
+        | some z => exact termConstAtoms_holds (by simp [termValue_nil, push, kindValue, ceilOf, hcl])
+      · cases htr : SafeIntegers.truncIntOfBits b with
+        | none => exact indexHolds_nil _ _
+        | some z => exact termConstAtoms_holds (by simp [termValue_nil, push, kindValue, truncOf, htr])
+    · exact none_case
+  | var a =>
+    simp only [divAtoms]
+    split
+    · rename_i ha
+      simp only [instantiate, Nat.not_lt_zero, ite_false, Nat.sub_zero] at hs ⊢
+      refine weaken (fun h' u hq => ⟨hq.1, ?_⟩) (value_run (hval a ha) hs)
+      obtain ⟨-, rfl, rfl⟩ := hq
+      intro atom hat hcd
+      obtain ⟨knd, -, hma⟩ := List.mem_flatMap.mp hat
+      split at hma
+      · rename_i hd
+        have htd : termDefined k.indices (.now knd a []) = true := by
+          unfold termDefined; exact Bool.or_eq_true_iff.mpr (.inr hd)
+        obtain ⟨z, hz⟩ := Option.isSome_iff_exists.mp (termDefined_sound hk.2.2.2.2.2 htd)
+        have h0 : termValue ε (push (ρ a) ρ) h' (.now knd 0 []) = some z := hz
+        have ha1 : termValue ε (push (ρ a) ρ) h' (.now knd (a + 1) []) = some z := hz
+        exact termEqAtoms_holds h0 ha1 atom hma hcd
+      · cases hma
+    · exact none_case
+  | arith op a b =>
+    cases op with
+    | div =>
+      simp only [divAtoms]
+      split
+      · rename_i hin
+        simp only [Bool.and_eq_true] at hin
+        simp only [instantiate] at hs ⊢
+        refine weaken (fun h' u hq => ⟨hq.1, ?_⟩)
+          (arith_run (operandIn_value hval hin.1) (operandIn_value hval hin.2) hs)
+        obtain ⟨-, rfl, hu⟩ := hq
+        cases hob : operandConst k b with
+        | some d =>
+          dsimp only
+          split
+          · rename_i hd1
+            obtain ⟨by_, hby, hsd⟩ := operandConst_sound hob hk
+            cases hoa : operandConst k a with
+            | some c =>
+              dsimp only
+              obtain ⟨bx, hbx, hsc⟩ := operandConst_sound hoa hk
+              rw [hbx, hby] at hu
+              have hdiv : u = .num (arithBits .div bx by_) := by
+                simp only [binop, Arith.relational, reduceCtorEq, ite_false, Option.some.injEq] at hu
+                exact hu.symm
+              subst hdiv
+              have hpos : 0 < d := by omega
+              refine indexHolds_cat (indexHolds_cat ?_ ?_) ?_
+              · exact termConstAtoms_holds (by simp [termValue_nil, push, kindValue, floorOf, SafeIntegers.div_floorIntOfBits hsc hsd hpos])
+              · exact termConstAtoms_holds (by simp [termValue_nil, push, kindValue, ceilOf, SafeIntegers.div_ceilIntOfBits hsc hsd hpos])
+              · exact termConstAtoms_holds (by simp [termValue_nil, push, kindValue, truncOf, SafeIntegers.div_truncIntOfBits hsc hsd hpos])
+            | none =>
+              dsimp only
+              cases a with
+              | var x =>
+                dsimp only
+                split
+                · rename_i hix
+                  obtain ⟨va, hva⟩ := Option.isSome_iff_exists.mp (intSlot_sound hk.2.2.2.2.2 hix)
+                  obtain ⟨bx, hbx, hs1, hs2⟩ := intValue_safe hva
+                  have hsa : SafeIntegers.SafeInt bx va := ⟨hs1, hs2⟩
+                  have hia : instantiate 0 ρ (.var x) = .num bx := by simp [instantiate, hbx]
+                  rw [hia, hby] at hu
+                  have hdiv : u = .num (arithBits .div bx by_) := by
+                    simp only [binop, Arith.relational, reduceCtorEq, ite_false, Option.some.injEq] at hu
+                    exact hu.symm
+                  subst hdiv
+                  have htvx : termValue ε ρ h' (.value x) = some va := by
+                    simp only [termValue_value, hva]
+                  refine divConstAtoms_holds hd1 hsa hsd hbx ?_ ?_
+                  · intro hnn
+                    have hf := entailsKnown_sound hk.2.2.2.2.2 hnn
+                    simp only [Linear.Fact.Holds, Linear.Form.eval, termValuation, htvx, Option.getD_some] at hf; omega
+                  · intro hnp
+                    have hf := entailsKnown_sound hk.2.2.2.2.2 hnp
+                    simp only [Linear.Fact.Holds, Linear.Form.eval, termValuation, htvx, Option.getD_some] at hf; omega
+                · exact indexHolds_nil _ _
+              | _ => exact indexHolds_nil _ _
+          · exact indexHolds_nil _ _
+        | none =>
+          dsimp only
+          cases b with
+          | var y =>
+            dsimp only
+            split
+            · rename_i hyc
+              simp only [Bool.and_eq_true] at hyc
+              obtain ⟨hiy, hge1⟩ := hyc
+              obtain ⟨vb, hvb⟩ := Option.isSome_iff_exists.mp (intSlot_sound hk.2.2.2.2.2 hiy)
+              obtain ⟨by_, hby, hsb1, hsb2⟩ := intValue_safe hvb
+              have hsb : SafeIntegers.SafeInt by_ vb := ⟨hsb1, hsb2⟩
+              have htvy : termValue ε ρ h' (.value y) = some vb := by simp only [termValue_value, hvb]
+              have hvb1 : 1 ≤ vb := by
+                have hf := entailsKnown_sound hk.2.2.2.2.2 hge1
+                simp only [Linear.Fact.Holds, Linear.Form.eval, termValuation, htvy, Option.getD_some] at hf; omega
+              have hge2_fn : entailsKnown k.indices (.le [(.value y, -1)] (-2)) = true → 2 ≤ vb := fun h => by
+                have hf := entailsKnown_sound hk.2.2.2.2.2 h
+                simp only [Linear.Fact.Holds, Linear.Form.eval, termValuation, htvy, Option.getD_some] at hf; omega
+              have hib : instantiate 0 ρ (.var y) = .num by_ := by simp [instantiate, hby]
+              cases hoa : operandConst k a with
+              | some c =>
+                dsimp only
+                obtain ⟨bx, hbx, hsc⟩ := operandConst_sound hoa hk
+                rw [hbx, hib] at hu
+                have hdiv : u = .num (arithBits .div bx by_) := by
+                  simp only [binop, Arith.relational, reduceCtorEq, ite_false, Option.some.injEq] at hu
+                  exact hu.symm
+                subst hdiv
+                refine divDynAtoms_holds (x := none) (c := c) hvb1 hsc hsb rfl
+                  (fun h => decide_eq_true_eq.mp h) (fun h => decide_eq_true_eq.mp h) hge2_fn ?_ ?_
+                · intro h
+                  have hf := entailsKnown_sound hk.2.2.2.2.2 h
+                  simp only [Linear.Fact.Holds, Linear.Form.eval, termValuation, htvy, Option.getD_some] at hf; omega
+                · intro h
+                  have hf := entailsKnown_sound hk.2.2.2.2.2 h
+                  simp only [Linear.Fact.Holds, Linear.Form.eval, termValuation, htvy, Option.getD_some] at hf; omega
+              | none =>
+                dsimp only
+                cases a with
+                | var x =>
+                  dsimp only
+                  split
+                  · rename_i hix
+                    obtain ⟨va, hva⟩ := Option.isSome_iff_exists.mp (intSlot_sound hk.2.2.2.2.2 hix)
+                    obtain ⟨bx, hbx, hsa1, hsa2⟩ := intValue_safe hva
+                    have hsa : SafeIntegers.SafeInt bx va := ⟨hsa1, hsa2⟩
+                    have htvx : termValue ε ρ h' (.value x) = some va := by simp only [termValue_value, hva]
+                    have hia : instantiate 0 ρ (.var x) = .num bx := by simp [instantiate, hbx]
+                    rw [hia, hib] at hu
+                    have hdiv : u = .num (arithBits .div bx by_) := by
+                      simp only [binop, Arith.relational, reduceCtorEq, ite_false, Option.some.injEq] at hu
+                      exact hu.symm
+                    subst hdiv
+                    refine divDynAtoms_holds (x := some x) (c := 0) hvb1 hsa hsb hbx ?_ ?_ hge2_fn ?_ ?_
+                    · intro h
+                      have hf := entailsKnown_sound hk.2.2.2.2.2 h
+                      simp only [Linear.Fact.Holds, Linear.Form.eval, termValuation, htvx, Option.getD_some] at hf; omega
+                    · intro h
+                      have hf := entailsKnown_sound hk.2.2.2.2.2 h
+                      simp only [Linear.Fact.Holds, Linear.Form.eval, termValuation, htvx, Option.getD_some] at hf; omega
+                    · intro h
+                      have hf := entailsKnown_sound hk.2.2.2.2.2 h
+                      simp only [Linear.Fact.Holds, Linear.Form.eval, termValuation, htvx, htvy, Option.getD_some] at hf; omega
+                    · intro h
+                      have hf := entailsKnown_sound hk.2.2.2.2.2 h
+                      simp only [Linear.Fact.Holds, Linear.Form.eval, termValuation, htvx, htvy, Option.getD_some] at hf; omega
+                  · exact indexHolds_nil _ _
+                | _ => exact indexHolds_nil _ _
+            · exact indexHolds_nil _ _
+          | _ => exact indexHolds_nil _ _
+      · exact none_case
+    | _ => exact none_case
+  | _ => exact none_case
+
 /-! ## The write at a checked index -/
 
 /-- **A write at an index at most the spine's length** (`setElem-bounded`),
@@ -4464,7 +5014,7 @@ value, a string's length, or the length of an array whose region the one
 disjointness check keeps apart (`apartFrom`). -/
 def termApart (k : Knowledge) (a : Nat) (t : Term) : Bool :=
   t.atEntry || t.path.isEmpty && match t.kind with
-    | .value | .strLength | .bitMask _ => true
+    | .value | .strLength | .bitMask _ | .floor | .ceil | .trunc => true
     | .length => apartFrom k a t.slot
     | .view => false
 
@@ -6139,7 +6689,7 @@ private theorem guardTag_arr_iff {tag : GuardTag} {ls ls' : List (Option Nat)} {
 private theorem kindValue_arr_none {h : Heap} {kd : Term.Kind} {xs : List (Option Nat)} :
     kindValue h kd (.arr xs) = none := by
   cases kd <;> simp [kindValue, intValue, strLengthOf, lengthOf, Footprints.spineOf,
-    Footprints.fieldsOf, viewLengthOf, bitMaskOf]
+    Footprints.fieldsOf, viewLengthOf, bitMaskOf, floorOf, ceilOf, truncOf]
 
 /-- A value read of kind `kd` is kept, provided a length read of the written
 spine finds its length kept. -/
@@ -6151,7 +6701,7 @@ private theorem ElementWriteHeap.kindValue_kept {n : Nat} {W : WorldT n} {h h' :
     (hk : kindValue h kd w = some z) :
     kindValue h' kd w = some z := by
   cases kd with
-  | value | strLength | view | bitMask _ => exact hk
+  | value | strLength | view | bitMask _ | floor | ceil | trunc => exact hk
   | length =>
     obtain ⟨st, ys, hst, hys, rfl, hmax⟩ := lengthOf_spine hk
     by_cases hstEq : st = target
@@ -6583,7 +7133,7 @@ private theorem termValue_undef_none {kd : Term.Kind} {ep : List String} {h : He
   cases ep with
   | nil =>
     cases kd <;> simp [readPath, kindValue, intValue, strLengthOf, lengthOf,
-      Footprints.spineOf, Footprints.fieldsOf, viewLengthOf, bitMaskOf]
+      Footprints.spineOf, Footprints.fieldsOf, viewLengthOf, bitMaskOf, floorOf, ceilOf, truncOf]
   | cons _ _ => simp [readPath]
 
 /-- Instantiate a bound variable at the written index `i` (with written value `v`). -/
@@ -9006,7 +9556,7 @@ only `target`, an array spine). -/
 @[nospecialize] def termKeptByDenseAppend [DecidableEq ι] (G : NormalGraph ι) (Γ : List (Ty ι))
     (k : Knowledge) (a : Nat) (t : Term) : Bool :=
   t.atEntry || (t.path.all (· != "[]") && match t.kind with
-    | .value | .strLength | .view | .bitMask _ => true
+    | .value | .strLength | .view | .bitMask _ | .floor | .ceil | .trunc => true
     | .length => spineDisjointFromA G Γ k a t.slot t.path)
 
 /-- Whether a quantified body clause over array slot `s` is preserved at existing
@@ -9406,7 +9956,7 @@ private theorem assumeGuardFalse_eq_of_len {k : Knowledge} {g : Nat} {tag : Guar
 @[nospecialize] def termKeptByDenseAppendQ [DecidableEq ι] (G : NormalGraph ι) (Γ : List (Ty ι))
     (q : Footprints.SepQuery) (a : Nat) (t : Term) : Bool :=
   t.atEntry || (t.path.all (· != "[]") && match t.kind with
-    | .value | .strLength | .view | .bitMask _ => true
+    | .value | .strLength | .view | .bitMask _ | .floor | .ceil | .trunc => true
     | .length => spineDisjointFromAQ G Γ q a t.slot t.path)
 
 @[nospecialize] def bodyClauseKeptByDenseAppendQ [DecidableEq ι] (G : NormalGraph ι) (Γ : List (Ty ι))
@@ -9899,7 +10449,7 @@ private theorem termKeptByDenseAppend_holds [DecidableEq ι] {G : NormalGraph ι
     obtain ⟨w, hrp, hkv⟩ := ht
     refine ⟨w, readPath_denseAppend hda hh htarg hp (hρ s) hrp, ?_⟩
     cases kd with
-    | value | strLength | view | bitMask _ => exact hkv
+    | value | strLength | view | bitMask _ | floor | ceil | trunc => exact hkv
     | length =>
       obtain ⟨st, ls, hsw, hls, rfl, hmax⟩ := lengthOf_spine hkv
       have hne := spineDisjointFromA_ne he hk hh hρ hsa hrp hsw hkd
@@ -10066,7 +10616,7 @@ private theorem bodyClauseKeptByDenseAppend_holds [DecidableEq ι] {G : NormalGr
           obtain ⟨w, hrp, hkv⟩ := htv
           refine ⟨w, readPath_denseAppend hda hh htarg hep (hh.refs_at hv) hrp, ?_⟩
           cases kd with
-          | value | strLength | view | bitMask _ => exact hkv
+          | value | strLength | view | bitMask _ | floor | ceil | trunc => exact hkv
           | length =>
             rcases hlen with hne | ⟨rfl, hed⟩
             · exact absurd rfl hne
@@ -10106,7 +10656,7 @@ private theorem bodyClauseKeptByDenseAppend_holds [DecidableEq ι] {G : NormalGr
             obtain ⟨w, hrp, hkv⟩ := htv
             refine ⟨w, readPath_denseAppend hda hh htarg hep (hh.refs_at hv) hrp, ?_⟩
             cases kd with
-            | value | strLength | view | bitMask _ => exact hkv
+            | value | strLength | view | bitMask _ | floor | ceil | trunc => exact hkv
             | length =>
               rcases hlen with hne | ⟨⟨-, rfl⟩, hed⟩
               · exact absurd rfl hne
@@ -10154,7 +10704,7 @@ private theorem bodyClauseKeptByDenseAppend_holds [DecidableEq ι] {G : NormalGr
                     obtain ⟨w, hrpw, hkv⟩ := htv
                     refine ⟨w, readPath_denseAppend hda hh htarg hep (hh.refs_at hv) hrpw, ?_⟩
                     cases kd with
-                    | value | strLength | view | bitMask _ => exact hkv
+                    | value | strLength | view | bitMask _ | floor | ceil | trunc => exact hkv
                     | length =>
                       rcases hlen with hne | ⟨⟨rfl, rfl⟩, hed⟩
                       · exact absurd rfl hne
@@ -10485,7 +11035,7 @@ private theorem atIndexAppendVal_sound [DecidableEq ι] {K : Linear.Known Term} 
         rw [termValue_now rfl] at htu ⊢
         simp only [termAt, readPath, Option.bind_some] at htu ⊢
         cases kd with
-        | value | strLength | view | bitMask _ => exact htu
+        | value | strLength | view | bitMask _ | floor | ceil | trunc => exact htu
         | length =>
           simp only [bne_self_eq_false, Bool.false_or] at hkd_len
           obtain ⟨st_u, ls_u, hsu, hlsu, rfl, hmax⟩ := lengthOf_spine htu
@@ -11268,21 +11818,22 @@ theorem indexHolds_append {as bs : List HeapKnowledge.IndexAtom} {ρ h}
   run := fun j k e codes sums => (base.emptyArrays.run j k e codes sums).map fun out =>
     { out with indices := out.indices ++ (IndexWrites.stepAtoms G j.context k j.term ++
         IndexWrites.linearAtoms G j.context k j.term ++ IndexWrites.lengthAtoms k j.context j.term ++
-        IndexWrites.bitMaskAtoms j.context k j.term) }
+        IndexWrites.bitMaskAtoms j.context k j.term ++ IndexWrites.divAtoms j.context k j.term) }
   select := fun j k e codes sums => (base.emptyArrays.select j k e codes sums).map fun out =>
     { out with indices := out.indices ++ (IndexWrites.stepAtoms G j.context k j.term ++
         IndexWrites.linearAtoms G j.context k j.term ++ IndexWrites.lengthAtoms k j.context j.term ++
-        IndexWrites.bitMaskAtoms j.context k j.term) }
+        IndexWrites.bitMaskAtoms j.context k j.term ++ IndexWrites.divAtoms j.context k j.term) }
   sound := by
     intro j k e out codes sums hc hcodes hsums ε ρ n W h he hk hw hh href hρ
     simp only [CheckResult.map, Option.map_eq_some_iff] at hc
     obtain ⟨out0, hrun, rfl⟩ := hc
     have hs := base.emptyArrays.sound hrun hcodes hsums he hk hw hh href hρ
-    exact weaken (fun h' u hq => ⟨hq.1.1.1.1.1, hq.1.1.1.1.2.1, hq.1.1.1.1.2.2.1, hq.1.1.1.1.2.2.2.1, hq.1.1.1.1.2.2.2.2.1,
-      indexHolds_append hq.1.1.1.1.2.2.2.2.2
-        (indexHolds_append (indexHolds_append (indexHolds_append hq.1.1.1.2 hq.1.1.2) hq.1.2) hq.2)⟩)
-      (IndexWrites.bitMaskAtoms_holds he hk
-        (IndexWrites.lengthAtoms_holds he hk (IndexWrites.linearAtoms_holds he hk (IndexWrites.stepAtoms_holds he hk hs))))
+    exact weaken (fun h' u hq => ⟨hq.1.1.1.1.1.1, hq.1.1.1.1.1.2.1, hq.1.1.1.1.1.2.2.1, hq.1.1.1.1.1.2.2.2.1, hq.1.1.1.1.1.2.2.2.2.1,
+      indexHolds_append hq.1.1.1.1.1.2.2.2.2.2
+        (indexHolds_append (indexHolds_append (indexHolds_append (indexHolds_append hq.1.1.1.1.2 hq.1.1.1.2) hq.1.1.2) hq.1.2) hq.2)⟩)
+      (IndexWrites.divAtoms_holds he hk
+        (IndexWrites.bitMaskAtoms_holds he hk
+          (IndexWrites.lengthAtoms_holds he hk (IndexWrites.linearAtoms_holds he hk (IndexWrites.stepAtoms_holds he hk hs)))))
   normal := base.emptyArrays.normal
   normal_sound := by
     intro j k e out codes sums hc hcodes hsums ε ρ n W h he hk hw hh href hn

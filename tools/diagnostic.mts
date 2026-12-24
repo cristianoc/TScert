@@ -171,7 +171,7 @@ export type BodyVariable =
 /** A linear fact's term: a root slot, the named data fields read from it
  * (`path`), and what it reads of the value they end at: the value, the length
  * of its array spine, or the length of its typed array. */
-export type LinearTermKind = "value" | "length" | "view" | "strLength" | { bitMask: { mask: number } };
+export type LinearTermKind = "value" | "length" | "view" | "strLength" | "floor" | "ceil" | "trunc" | { bitMask: { mask: number } };
 export type LinearTerm = { kind: LinearTermKind; slot: number; path: string[]; atEntry?: true };
 /** A property key (`PropKey`): a string, or a well-known symbol by its
  * number. */
@@ -814,7 +814,8 @@ function linearTerm(t: Json | undefined): LinearTerm {
   const term = record(t, ["kind", "slot", "path"], ["atEntry"]);
   const rawKind = term.kind;
   let kind: LinearTermKind;
-  if (rawKind === "value" || rawKind === "length" || rawKind === "view" || rawKind === "strLength") kind = rawKind;
+  if (rawKind === "value" || rawKind === "length" || rawKind === "view" || rawKind === "strLength" ||
+      rawKind === "floor" || rawKind === "ceil" || rawKind === "trunc") kind = rawKind;
   else if (isParsedObject(rawKind) && "bitMask" in rawKind) {
     const bm = record(record(rawKind, ["bitMask"]).bitMask, ["mask"]);
     kind = { bitMask: { mask: nat(bm.mask) } };

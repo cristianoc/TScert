@@ -769,7 +769,7 @@ theorem termAt_var {η : Env} {h : Heap} {t : Term} (ht : t.path = []) :
 /-- A defined term reads a value neither `null` nor `undefined`. -/
 theorem kindValue_nonNullish {h : Heap} {k : Term.Kind} {v : Val} (hk : (kindValue h k v).isSome) :
     nullish v = false := by
-  cases k <;> cases v <;> simp_all [kindValue, intValue, lengthOf, viewLengthOf, strLengthOf, bitMaskOf, nullish, spineOf, fieldsOf]
+  cases k <;> cases v <;> simp_all [kindValue, intValue, lengthOf, viewLengthOf, strLengthOf, bitMaskOf, floorOf, ceilOf, truncOf, nullish, spineOf, fieldsOf]
 
 /-- **A fact stays true when the term increases** (the note, §5, Definition
 "Support", the row of a length in an inequality: `δ` is `grow` where the
@@ -941,13 +941,13 @@ private theorem readPath_init {η : Env} {s s' : IndexedHeap} (hS : SupportedBy 
               cases p with
               | nil =>
                 simp only [readPath, Option.some.injEq] at h; subst h
-                cases k <;> simp [kindValue, intValue, lengthOf, viewLengthOf, strLengthOf, bitMaskOf, spineOf, fieldsOf] at hk
+                cases k <;> simp [kindValue, intValue, lengthOf, viewLengthOf, strLengthOf, bitMaskOf, floorOf, ceilOf, truncOf, spineOf, fieldsOf] at hk
               | cons g p => simp [readPath] at h
             | viewSpine _ _ _ =>
               cases p with
               | nil =>
                 simp only [readPath, Option.some.injEq] at h; subst h
-                cases k <;> simp [kindValue, intValue, lengthOf, viewLengthOf, strLengthOf, bitMaskOf, spineOf, fieldsOf] at hk
+                cases k <;> simp [kindValue, intValue, lengthOf, viewLengthOf, strLengthOf, bitMaskOf, floorOf, ceilOf, truncOf, spineOf, fieldsOf] at hk
               | cons g p => simp [readPath] at h
             | _ => simp [Region.mem, hu, Selector.selects, contentsCategory, Selector.has]
           obtain ⟨u', hu', hc⟩ := hS _ (List.mem_cons_self ..) l u hin hu

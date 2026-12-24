@@ -53,7 +53,7 @@ function isTypedView(value: unknown): value is AnyTypedView {
     value instanceof Int32Array || value instanceof Float64Array;
 }
 
-function readTerm(kind: string, value: unknown): number {
+function readTerm(kind: string, value: unknown): number | undefined {
   if (kind === "strLength") {
     assert.ok(typeof value === "string");
     return value.length;
@@ -65,6 +65,11 @@ function readTerm(kind: string, value: unknown): number {
   if (kind === "view") {
     assert.ok(isTypedView(value), "expected a typed array view");
     return value.length;
+  }
+  if (kind === "floor" || kind === "ceil" || kind === "trunc") {
+    if (typeof value !== "number") return undefined;
+    const r = kind === "floor" ? Math.floor(value) : kind === "ceil" ? Math.ceil(value) : Math.trunc(value);
+    return Number.isSafeInteger(r) ? r : undefined;
   }
   assert.equal(kind, "value");
   assert.ok(typeof value === "number" && Number.isSafeInteger(value));
@@ -101,7 +106,9 @@ function holds(f: IndexFact, slots: readonly unknown[]): boolean {
       assert.equal(term.path.length, 0);
       assert.equal(term.atEntry, undefined);
       assert.equal(typeof term.kind, "string");
-      sum += BigInt(coefficient) * BigInt(readTerm(String(term.kind), slots[term.slot]));
+      const v = readTerm(String(term.kind), slots[term.slot]);
+      if (v === undefined) return false;
+      sum += BigInt(coefficient) * BigInt(v);
     }
     return sum <= BigInt(comparison.bound);
   }
@@ -113,7 +120,7 @@ function holds(f: IndexFact, slots: readonly unknown[]): boolean {
       if (b.base === null) return b.offset;
       assert.equal(b.base.path.length, 0);
       assert.equal(typeof b.base.kind, "string");
-      return readTerm(String(b.base.kind), slots[b.base.slot]) + b.offset;
+      return must(readTerm(String(b.base.kind), slots[b.base.slot]), "bound term") + b.offset;
     };
     const start = bound(f.every.start);
     const stop = bound(f.every.stop);
@@ -135,7 +142,7 @@ function holds(f: IndexFact, slots: readonly unknown[]): boolean {
     const first = must(indexTerms[0], "element index term");
     assert.equal(first[1], 1);
     assert.equal(typeof first[0].kind, "string");
-    const idx = readTerm(String(first[0].kind), slots[first[0].slot]) + Number(f.element.index.offset);
+    const idx = must(readTerm(String(first[0].kind), slots[first[0].slot]), "element index term") + Number(f.element.index.offset);
     const expected: unknown = Array.isArray(seq) ? seq[idx]
       : isTypedView(seq) ? seq[idx] : assert.fail("expected array or typed array");
     return Object.is(slots[f.element.value], expected);
@@ -341,6 +348,18 @@ const boundChecks: Readonly<Record<string, (effects: readonly CallEffect[]) => v
     const samples: [number, number][] = [];
     for (const a of nums) for (const b of nums) samples.push([a, b]);
     checkEffects("Math.max", effects, samples, ([a, b]) => Math.max(a, b), { hasReceiver: false, requireAllCovered: false });
+  },
+  "Math.floor": effects => {
+    const nums = [-Infinity, -9007199254740992, -9007199254740991, -1.5, -1, -0.5, -0, 0, 0.5, 1, 1.5, 9007199254740991, 9007199254740992, Infinity, NaN];
+    checkEffects("Math.floor", effects, nums.map((x): [number] => [x]), ([x]) => Math.floor(x), { hasReceiver: false, requireAllCovered: false });
+  },
+  "Math.ceil": effects => {
+    const nums = [-Infinity, -9007199254740992, -9007199254740991, -1.5, -1, -0.5, -0, 0, 0.5, 1, 1.5, 9007199254740991, 9007199254740992, Infinity, NaN];
+    checkEffects("Math.ceil", effects, nums.map((x): [number] => [x]), ([x]) => Math.ceil(x), { hasReceiver: false, requireAllCovered: false });
+  },
+  "Math.trunc": effects => {
+    const nums = [-Infinity, -9007199254740992, -9007199254740991, -1.5, -1, -0.5, -0, 0, 0.5, 1, 1.5, 9007199254740991, 9007199254740992, Infinity, NaN];
+    checkEffects("Math.trunc", effects, nums.map((x): [number] => [x]), ([x]) => Math.trunc(x), { hasReceiver: false, requireAllCovered: false });
   },
   "Object.hasOwn": effects => {
     const sym = Symbol("k");

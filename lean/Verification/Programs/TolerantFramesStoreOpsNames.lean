@@ -343,6 +343,9 @@ theorem termDefined_named {as : List IndexAtom} {t : Term} (h : termDefined as t
       · rename_i y n hk; simp only [beq_iff_eq] at hf; simp [IndexFact.slots, hk, hf]
       · cases hf
     · exact hint (Bool.and_eq_true_iff.mp hk).2
+    · exact hint hk
+    · exact hint hk
+    · exact hint hk
   · refine namedIn_of_slots ha ?_
     split at hf
     · rename_i F hk
