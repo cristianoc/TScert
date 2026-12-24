@@ -1,0 +1,550 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Commit Records</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700&display=swap"><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap"><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Source+Code+Pro:wght@400;600&display=swap"><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=STIX+Two+Text:ital,wght@0,400;0,600;1,400&display=swap">
+<style>
+:root { --bg:#fbfcfd; --surface:#ffffff; --ink:#0b1a2e; --muted:#56627a; --rule:#d5dce6; --accent:#8a6410; --code-bg:#eef2f7; --math-bg:#f2f4f8; --ok:#2f6b47; --ok-bg:#e2efe4; --principled:#a0521a; --principled-bg:#f7e6d6; --gap:#6b6f78; --gap-bg:#ecebe6; --neutral:#2c4f7c; --neutral-bg:#e6ebf2; --trust:#7c2f4a; --trust-bg:#f2e1e7; --neg:#9b3524; --neg-bg:#f5e1da; --run:#7a5414; --run-bg:#f3e7cc; --brand-ink:#0b1a2e; --brand-gold:#b8840f;
+  --display:"Bricolage Grotesque","Helvetica Neue",Arial,sans-serif; --body:"Inter","Helvetica Neue",Arial,sans-serif; --mono:"Source Code Pro",Menlo,Consolas,monospace; --math:"STIX Two Text","STIX Two Math","STIXGeneral","Cambria Math","Apple Symbols",Georgia,serif; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --bg:#0e1626; --surface:#16213a; --ink:#efe7d4; --muted:#9aa3b5; --rule:#2a3756; --accent:#e0ac4a; --code-bg:#131d33; --math-bg:#1a2540; --ok:#7fd0a2; --ok-bg:#17322a; --principled:#f0a868; --principled-bg:#3a2a1c; --gap:#9aa3b5; --gap-bg:#1c2639; --neutral:#8fb4e8; --neutral-bg:#1b2b49; --trust:#e79bb6; --trust-bg:#3a2131; --neg:#f0907d; --neg-bg:#3a1f22; --run:#e0ac4a; --run-bg:#2e2a24; --brand-ink:#efe7d4; --brand-gold:#e0ac4a; color-scheme:dark } }
+:root[data-theme="dark"] { --bg:#0e1626; --surface:#16213a; --ink:#efe7d4; --muted:#9aa3b5; --rule:#2a3756; --accent:#e0ac4a; --code-bg:#131d33; --math-bg:#1a2540; --ok:#7fd0a2; --ok-bg:#17322a; --principled:#f0a868; --principled-bg:#3a2a1c; --gap:#9aa3b5; --gap-bg:#1c2639; --neutral:#8fb4e8; --neutral-bg:#1b2b49; --trust:#e79bb6; --trust-bg:#3a2131; --neg:#f0907d; --neg-bg:#3a1f22; --run:#e0ac4a; --run-bg:#2e2a24; --brand-ink:#efe7d4; --brand-gold:#e0ac4a; color-scheme:dark }
+* { box-sizing:border-box } body { margin:0; background:var(--bg); color:var(--ink); font:15px/1.6 var(--body) }
+main { max-width:900px; margin:0 auto; padding-inline:20px; padding-block:32px 64px; display:flex; flex-direction:column; gap:22px }
+h1 { font:600 32px/1.15 var(--display); margin:0 } h2 { font:600 22px/1.2 var(--display); margin:12px 0 8px; padding-top:12px; border-top:2px solid var(--ink) }
+h3 { font:600 19px/1.3 var(--display); margin:2px 0 0; text-wrap:balance }
+h4 { font:600 11px/1 var(--body); letter-spacing:.08em; text-transform:uppercase; color:var(--muted); margin:12px 0 4px }
+p { margin:2px 0; max-width:72ch } .lede { color:var(--muted) }
+code { font:13px/1.5 var(--mono); background:var(--code-bg); padding:1px 4px; border-radius:3px }
+pre { margin:4px 0; padding:12px 14px; border-radius:6px; overflow-x:auto }
+pre.code { font:13px/1.55 var(--mono); background:var(--code-bg) }
+.rules { display:flex; flex-direction:column; gap:14px; background:var(--math-bg); border-left:3px solid var(--accent); border-radius:6px; padding:14px 18px; overflow-x:auto; font:16px/1.6 var(--math) }
+.rules sub, .rules sup { font-size:.72em; line-height:0 }
+.formulas { display:flex; flex-direction:column; gap:4px }
+.formulas .row { display:flex; flex-wrap:wrap; gap:4px 28px } .formulas .row.cont { padding-left:2em }
+.infer { display:flex; align-items:center; gap:12px }
+.frac { display:inline-flex; flex-direction:column; align-items:center; min-width:0 }
+.premises { display:flex; flex-wrap:wrap; justify-content:center; gap:4px 26px; padding:0 6px 3px }
+.bar { align-self:stretch; border-top:1.5px solid var(--ink) }
+.conclusion { padding:3px 6px 0; text-align:center }
+.rule-name { font:15px/1 var(--math); font-variant:small-caps; letter-spacing:.02em; color:var(--accent); white-space:nowrap }
+.card { background:var(--surface); border:1px solid var(--rule); border-radius:8px; padding:20px 22px; display:flex; flex-direction:column; gap:6px; min-width:0 }
+.card > header { display:flex; justify-content:space-between; gap:12px; align-items:flex-start }
+.sha { font:12px/1.4 var(--mono); color:var(--muted) }
+.pill { font:600 11px/1 var(--body); letter-spacing:.06em; text-transform:uppercase; padding:6px 9px; border-radius:99px; white-space:nowrap }
+.pill.ok { color:var(--ok); background:var(--ok-bg) } .pill.principled { color:var(--principled); background:var(--principled-bg) }
+.pill.gap { color:var(--gap); background:var(--gap-bg) } .pill.neutral { color:var(--neutral); background:var(--neutral-bg) }
+.units { display:flex; flex-wrap:wrap; gap:6px } .units span { font:12px/1 var(--mono); border:1px solid var(--rule); border-radius:4px; padding:5px 7px }
+dl.facts { display:grid; grid-template-columns:max-content minmax(0,1fr); gap:6px 16px; margin:12px 0 0; padding-top:12px; border-top:1px solid var(--rule); font-size:13.5px }
+dt { font:600 11px/1.9 var(--body); letter-spacing:.06em; text-transform:uppercase; color:var(--muted) }
+dd { margin:0; min-width:0; display:flex; flex-wrap:wrap; gap:5px; align-items:baseline }
+.chip { font:500 12px/1 var(--body); border:1px solid var(--rule); border-radius:4px; padding:4px 7px } .chip.strong { color:var(--accent); border-color:var(--accent) }
+.trust { color:var(--trust); background:var(--trust-bg); padding:2px 6px; border-radius:4px } .none { color:var(--muted) }
+.test { font:12px/1 var(--mono); padding:4px 7px; border-radius:4px }
+.test.pos { color:var(--ok); background:var(--ok-bg) } .test.pos::before { content:"✓ " }
+.test.neg { color:var(--neg); background:var(--neg-bg) } .test.neg::before { content:"✗ " }
+.test.forged { color:var(--principled); background:var(--principled-bg) } .test.forged::before { content:"forged " }
+.test.forced { color:var(--principled); background:var(--principled-bg) } .test.forced::before { content:"forced " }
+details { margin-top:8px; font-size:13px; color:var(--muted) } summary { cursor:pointer }
+.table-wrap { overflow-x:auto; border:1px solid var(--rule); border-radius:8px; background:var(--surface) }
+table { border-collapse:collapse; width:100%; font-size:13px } th, td { text-align:left; vertical-align:top; padding:8px 10px; border-bottom:1px solid var(--rule) }
+th { font:600 11px/1.2 var(--body); letter-spacing:.06em; text-transform:uppercase; color:var(--muted); white-space:nowrap } td.num { font-variant-numeric:tabular-nums }
+h4.change { display:flex; align-items:center; gap:8px; text-transform:none; letter-spacing:0; font:600 14px/1.3 var(--body); color:var(--ink); margin:16px 0 6px }
+h4.change .target { font-weight:400; color:var(--muted) }
+.act { font:600 10.5px/1 var(--body); letter-spacing:.06em; text-transform:uppercase; padding:4px 7px; border-radius:4px }
+.act.added { color:var(--ok); background:var(--ok-bg) } .act.removed { color:var(--neg); background:var(--neg-bg) }
+.act.modified, .act.replaced { color:var(--principled); background:var(--principled-bg) }
+.versions { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:10px }
+.versions figure { margin:0; min-width:0 } .versions figcaption { font:600 11px/1 var(--body); letter-spacing:.06em; text-transform:uppercase; color:var(--muted); margin:0 0 4px }
+.versions .rules { height:calc(100% - 18px); box-sizing:border-box }
+pre.code .ln { display:block; white-space:pre } pre.code .ln.add { background:var(--ok-bg) } pre.code .ln.del { background:var(--neg-bg) }
+.tk-k { color:#7a3b8c } .tk-s { color:#2f6b47 } .tk-n { color:#a35a12 } .tk-c { color:var(--muted); font-style:italic } .tk-t { color:#2c4f7c }
+.prose p { margin:4px 0 }
+ul.effect, ul.summary { margin:4px 0; padding-left:20px } ul.effect li, ul.summary li { margin:3px 0 } ul.summary ul { padding-left:18px; color:var(--muted) }
+ul.effect .arrow { color:var(--accent); font-weight:600 }
+ul.effect details { margin:0; color:inherit; font-size:inherit } ul.effect summary { list-style-position:outside }
+ul.effect .kind { font-size:11px; text-transform:uppercase; letter-spacing:.04em; padding:1px 6px; border-radius:4px; background:var(--chip, #eee) }
+ul.effect .kind.negative { color:#8a3b12 } ul.effect .kind.positive { color:#22663a } ul.effect .kind.gap { color:#7a5b00 }
+ul.effect .was.unsound { color:#b3261e; font-weight:600 } ul.effect .now { font-weight:500 } ul.effect .why { color:var(--muted) }
+ul.effect mark { background:#ffe08a; color:inherit; border-radius:2px }
+@media (max-width:720px) { .versions { grid-template-columns:minmax(0,1fr) } }
+.lowering { display:flex; flex-direction:column; gap:6px; background:var(--math-bg); border-left:3px solid var(--accent); border-radius:6px; padding:12px 16px; overflow-x:auto }
+.lowering .map, .lowering .cond, .lowering .result { display:flex; flex-wrap:wrap; align-items:baseline; gap:6px 10px }
+.lowering .map:not(:has(.sem)) { flex-direction:column; align-items:stretch; gap:4px }
+.lowering .result { display:grid; grid-template-columns:auto minmax(0,1fr); align-items:baseline; gap:2px 10px; padding-left:1em } .lowering .result .note { grid-column:2 }
+.m-intr { font:14px/1.5 var(--mono); color:#2c4f7c } .m-lit { font:13px/1.5 var(--mono); color:#7a3b8c }
+.lowering code.src { font:13px/1.5 var(--mono); background:var(--surface); border:1px solid var(--rule); padding:2px 6px; border-radius:4px }
+.lowering .to { color:var(--accent); font-weight:600; font-size:17px }
+.lowering .tgt { font:16px/1.5 var(--math) } .rules .lowering { background:none; border:0; padding:0 } .lowering .sem code.src { margin:0 2px }
+var { font-style:italic } .m-op { color:#2c4f7c; font-style:normal } .m-con { color:#8f6416; font-style:normal; font-variant:small-caps }
+.m-kw { color:#7a3b8c; font-weight:600; font-style:normal } .m-bind { color:#7a3b8c } .m-rel { color:var(--accent); padding:0 .12em }
+.m-text { font:14px/1.5 var(--body); color:var(--muted) } code.m-code { font:13px/1.5 var(--mono); background:var(--surface); border:1px solid var(--rule); padding:1px 5px; border-radius:4px }
+.refused { color:var(--neg); font-weight:600 }
+.lowering .refused { color:var(--neg); font-weight:600 }
+.lowering .label { font:600 11px/1 var(--body); letter-spacing:.05em; text-transform:uppercase; color:var(--muted); min-width:7em }
+.lowering .cond { padding-left:1.5em } .lowering .note { color:var(--muted); font:italic 13px/1.4 var(--body) }
+.obligations { display:flex; flex-direction:column; gap:6px; background:var(--math-bg); border-left:3px solid var(--accent); border-radius:6px; padding:12px 16px; overflow-x:auto }
+.obligation { display:flex; flex-wrap:wrap; align-items:baseline; gap:4px 10px } .obligation .tgt { font:16px/1.5 var(--math) } .obligation .m-text { color:var(--ink) }
+.obligation .where { font:500 13px/1.5 var(--body); color:var(--muted) } .obligation .where::after { content:":" } .obligation .at { color:var(--accent); font-weight:600 }
+.control { border:1px solid var(--rule); border-left:3px solid var(--principled); border-radius:6px; padding:10px 14px; display:flex; flex-direction:column; gap:6px; background:var(--surface) }
+.control-head { display:flex; flex-wrap:wrap; align-items:center; gap:8px }
+.control .outcomes { display:flex; flex-wrap:wrap; align-items:baseline; gap:4px 8px } .control .label { font:600 11px/1 var(--body); letter-spacing:.05em; text-transform:uppercase; color:var(--muted) }
+.control .arrow { color:var(--accent); font-weight:600 } .control .why { color:var(--muted) }
+.unit { font:12px/1 var(--mono); border:1px solid var(--rule); border-radius:4px; padding:3px 6px }
+.verdict { font-weight:600 } .verdict.ok { color:var(--ok) } .verdict.principled { color:var(--principled) } .verdict.gap { color:var(--gap) }
+ul.effect .pipeline { color:var(--muted) } ul.effect .now.unsound { color:#b3261e; font-weight:600 }
+.pill.neg { color:var(--neg); background:var(--neg-bg) }
+.versions.stacked { grid-template-columns:minmax(0,1fr) }
+.ins-src { margin:0 0 8px } .ins-src summary { font:500 12.5px/1.4 var(--body); color:var(--muted) }
+.ins-delta { display:flex; flex-wrap:wrap; gap:6px; margin:0 0 8px }
+.ins-delta-chip { display:inline-flex; align-items:baseline; gap:5px; font:500 12px/1.3 var(--mono); padding:4px 8px; border-radius:6px; border:1px solid var(--rule); background:var(--surface) }
+.ins-delta-chip.ok { color:var(--ok); background:var(--ok-bg); border-color:transparent }
+.ins-delta-chip.neg { color:var(--neg); background:var(--neg-bg); border-color:transparent }
+.ins-delta-chip.neutral { color:var(--neutral); background:var(--neutral-bg); border-color:transparent }
+.ins-delta-chip .ins-delta-label { font:600 10px/1 var(--body); letter-spacing:.06em; text-transform:uppercase; opacity:.8 }
+.ins-delta-chip .arrow { font-weight:700 }
+.inspection { display:flex; flex-direction:column; gap:8px; border:1px solid var(--rule); border-radius:8px; background:var(--code-bg); padding:10px 12px; font:12.5px/1.5 var(--mono); overflow-x:auto }
+.ins-panel { display:flex; flex-direction:column; gap:3px }
+.ins-panel + .ins-panel { padding-top:8px; border-top:1px solid var(--rule) }
+.ins-panel.contracts { border-left:3px solid var(--trust); padding-left:10px }
+.ins-panel-head { font:600 11px/1.2 var(--body); letter-spacing:.07em; text-transform:uppercase; color:var(--accent); margin:0 0 4px }
+.ins-banner { display:flex; flex-wrap:wrap; align-items:center; gap:6px 10px; padding:6px 8px; border-radius:6px; background:var(--surface); border:1px solid var(--rule) }
+.ins-banner.ok { border-left:3px solid var(--ok) } .ins-banner.fail { border-left:3px solid var(--neg) }
+.ins-file { background:none; padding:0; font-weight:600 }
+.ins-metrics { display:inline-flex; flex-wrap:wrap; gap:5px; margin-left:auto }
+.ins-metric { font:500 11.5px/1.2 var(--mono); color:var(--muted); background:var(--code-bg); border:1px solid var(--rule); border-radius:4px; padding:2px 6px; font-variant-numeric:tabular-nums }
+.ins-unit { display:flex; flex-wrap:wrap; align-items:baseline; gap:5px 8px; padding:4px 6px; border-radius:5px; background:var(--surface) }
+.ins-mark.ok { color:var(--ok); font-weight:700 } .ins-mark.fail { color:var(--neg); font-weight:700 }
+.ins-chip { font:600 10.5px/1.2 var(--body); letter-spacing:.03em; padding:2px 6px; border-radius:4px; white-space:nowrap }
+.ins-chip.ok { color:var(--ok); background:var(--ok-bg) } .ins-chip.neg { color:var(--neg); background:var(--neg-bg) }
+.ins-chip.gap { color:var(--gap); background:var(--gap-bg) } .ins-chip.neutral { color:var(--neutral); background:var(--neutral-bg) }
+.ins-chip.run { color:var(--run); background:var(--run-bg) }
+.ins-eff-text { color:var(--ink) }
+.ins-inline-meta { display:inline-flex; flex-wrap:wrap; align-items:baseline; gap:4px; font-size:12px }
+.ins-meta-tag { font:600 10.5px/1 var(--body); letter-spacing:.04em; text-transform:uppercase; color:var(--muted) }
+.ins-ens { font-size:11.5px }
+.ins-sub { display:flex; gap:8px; align-items:baseline; padding:2px 6px 2px 24px; font-size:12px }
+.ins-work-line .ins-v { color:var(--muted); font-variant-numeric:tabular-nums }
+.ins-reason { color:var(--neg); background:var(--neg-bg); border-radius:4px; padding:4px 8px 4px 24px }
+.ins-k { font:600 10.5px/1.3 var(--body); letter-spacing:.05em; text-transform:uppercase; color:var(--muted); min-width:5.2em; flex-shrink:0 }
+.ins-legend { font:12px/1.4 var(--body); color:var(--muted); padding:2px 0 4px }
+.ins-fn-head { display:flex; flex-wrap:wrap; align-items:baseline; gap:6px 8px; padding:5px 8px; border-radius:6px; background:var(--surface); border:1px solid var(--rule); margin-top:4px }
+.ins-sig { background:none; padding:0; font-size:12px; overflow-wrap:anywhere }
+.ins-fn-meta { display:flex; gap:8px; align-items:baseline; padding:1px 8px; font-size:12px }
+.ins-graph-head { display:flex; flex-wrap:wrap; align-items:center; gap:6px 8px; padding:6px 4px 2px; font-weight:600; color:var(--ink) }
+.ins-graph-name { font:600 13px/1.3 var(--body) }
+.ins-subhead { font:600 11px/1.3 var(--body); letter-spacing:.05em; text-transform:uppercase; color:var(--muted); padding:4px 4px 1px }
+.ins-eff-row, .ins-callee { display:flex; flex-wrap:wrap; align-items:baseline; gap:5px 8px; padding:4px 8px; border-radius:5px; background:var(--surface) }
+.ins-callee { margin-left:12px; border-left:2px solid var(--run) }
+.ins-bullet { color:var(--run); font-weight:700 }
+.ins-node { display:flex; flex-wrap:wrap; align-items:baseline; gap:4px 8px; padding:4px 8px; border-radius:5px; background:var(--surface); border-left:2px solid var(--rule); margin-top:3px }
+.ins-node.entry { border-left:3px solid var(--accent) }
+.ins-node.stopped { border-left:3px solid var(--neg); background:var(--neg-bg) }
+.ins-node.unvisited { opacity:.6 }
+.ins-nmark { width:1em; text-align:center; font-weight:700; color:var(--accent) }
+.ins-node.stopped .ins-nmark { color:var(--neg) }
+.ins-nid { font-weight:700; color:var(--neutral); min-width:2.6em }
+.ins-term { color:var(--ink); overflow-wrap:anywhere }
+.ins-slot { color:var(--neutral); font-weight:600 }
+.ins-ty-colon { color:var(--muted) } .ins-ty { color:#2c4f7c }
+.ins-cont { font-size:11.5px; color:var(--run); background:var(--run-bg); padding:1px 6px; border-radius:4px }
+.ins-role { font:500 10.5px/1.2 var(--body); color:var(--muted); background:var(--code-bg); padding:1px 5px; border-radius:4px }
+.ins-loc { display:inline-flex; align-items:baseline; gap:4px; margin-left:auto; font-size:11.5px; background:var(--code-bg); border:1px solid var(--rule); border-radius:4px; padding:1px 6px }
+.ins-loc code { background:none; padding:0; font-size:11.5px }
+.ins-line { font-weight:700; color:var(--accent) }
+.ins-detail { display:flex; gap:8px; align-items:baseline; padding:1px 8px 1px 28px; font-size:11.5px; color:var(--muted) }
+.ins-detail-assert { color:var(--ink); border-left:2px solid var(--accent); margin-left:24px; padding-left:8px }
+.ins-impl { display:flex; gap:6px; align-items:baseline; margin-left:24px; padding:2px 8px; border-radius:4px; background:var(--math-bg); border-left:2px solid var(--accent); font-size:12px }
+.ins-impl-arrow { color:var(--accent); font-weight:700 }
+.ins-facts-head { display:flex; gap:6px; align-items:baseline; padding:2px 8px 0 28px; font-size:11.5px; color:var(--muted) }
+.ins-fcount { font-weight:600; padding:0 4px; border-radius:3px }
+.ins-fcount.add { color:var(--ok); background:var(--ok-bg) } .ins-fcount.drop { color:var(--neg); background:var(--neg-bg) }
+.ins-fact { display:flex; gap:6px; align-items:baseline; margin-left:36px; padding:1px 7px; border-radius:4px; font-size:12px }
+.ins-fact.add { background:var(--ok-bg); color:var(--ink) } .ins-fact.add .ins-fsign { color:var(--ok); font-weight:700 }
+.ins-fact.drop { background:var(--neg-bg); color:var(--ink) } .ins-fact.drop .ins-fsign { color:var(--neg); font-weight:700 }
+.ins-fkind { font:600 10px/1.2 var(--body); text-transform:uppercase; letter-spacing:.04em; color:var(--muted); background:var(--surface); border:1px solid var(--rule); padding:0 4px; border-radius:3px }
+.ins-edge { display:flex; flex-wrap:wrap; gap:6px; align-items:baseline; padding:2px 8px 2px 28px; font-size:11.5px }
+.ins-stop { display:flex; flex-wrap:wrap; gap:8px; align-items:baseline; margin:3px 0 3px 24px; padding:5px 10px; border-radius:5px; background:var(--neg-bg); border-left:3px solid var(--neg); color:var(--neg); font-weight:600 }
+.ins-stop-why { font-weight:400; color:var(--ink) }
+.ins-elide { text-align:center; color:var(--muted); font:italic 12px/1.4 var(--body); padding:4px 0 }
+.ins-plan { padding:1px 8px 1px 32px; font-size:12px; color:var(--ink) }
+.ins-plan.pad-1 { padding-left:44px } .ins-plan.pad-2 { padding-left:56px } .ins-plan.pad-3 { padding-left:68px }
+.ins-plan.pad-4 { padding-left:80px } .ins-plan.pad-5 { padding-left:92px } .ins-plan.pad-6 { padding-left:104px }
+.ins-contract-line { white-space:pre-wrap; font-size:12px; color:var(--ink) }
+.ins-raw { padding:1px 8px; font-size:12px; color:var(--muted) }
+.ins-work-table { font:11.5px/1.35 var(--mono) } .ins-work-table th, .ins-work-table td { padding:5px 6px; white-space:nowrap }
+.ins-work-table th { font-size:10px } .ins-work-table th[title] { cursor:help; text-decoration:underline dotted; text-underline-offset:3px }
+.ins-work-table th.num, .ins-work-table td.num { text-align:right }
+.ins-work-table tr.ins-total td { font-weight:700; border-top:1.5px solid var(--ink); border-bottom:0 }
+.ins-diff-add { box-shadow:inset 3px 0 0 var(--ok) } .ins-diff-del { box-shadow:inset 3px 0 0 var(--neg) }
+.ins-unit.ins-diff-add, .ins-unit.ins-diff-del, .ins-graph-head.ins-diff-add, .ins-graph-head.ins-diff-del { padding-left:10px }
+.ins-facts-head.ins-diff-add, .ins-facts-head.ins-diff-del { padding-left:12px; margin-left:20px }
+.ins-banner.ins-diff-add, .ins-banner.ins-diff-del, .ins-node.stopped.ins-diff-del, .ins-stop.ins-diff-del, .ins-fact.ins-diff-add, .ins-fact.ins-diff-del { box-shadow:none }
+a { color:var(--accent) } :focus-visible { outline:2px solid var(--accent); outline-offset:2px }
+@media (max-width:520px) { dl.facts { grid-template-columns:minmax(0,1fr) } .card > header { flex-direction:column } }</style></head><body><main><header><h1>Commit Records</h1><p class="lede">2 commits, rendered from their records.</p></header>
+<section><h2>Branches</h2><ul class="summary"><li><a href="#g-pr-512"><code>0cb53b3c01f0133fd3ec016c2564243445b265fe..pr-512</code></a><ul><li>2 commits, units 10 verified</li><li>changes: 2 Semantics, 2 Definition, 4 Rule, 2 Trust, 3 Proposal, 2 Wire</li><li>parts: <span class="chip strong">lean-semantics</span> <span class="chip">lean-rules</span> <span class="chip">lean-proofs</span> <span class="chip">parser</span> <span class="chip strong">wire</span> <span class="chip strong">trust</span> <span class="chip">docs</span> <span class="chip">tests</span> <span class="chip">tools</span> <span class="chip">lean-lowering</span></li><li>new trust: <span class="trust">Math.floor, Math.ceil, and Math.trunc return exact safe integer rounding of finite inputs when the rounded result is a safe integer (ECMA-262)</span></li><li>new trust: <span class="trust">Exact&lt;T&gt; own-key bound and @resultElementsFrom on Array.from (pure Exact length record, effectful KeepSpines Exact record without post-call length equality, and Dense array) and Array.prototype.map, checked under Node</span></li><li>wire: LinearTermKind adds &quot;floor&quot; | &quot;ceil&quot; | &quot;trunc&quot;</li><li>wire: CallEffect.resultElementsFrom?: Nat; TypeTerm(object).exact?: true</li></ul></li></ul></section>
+<h2 id="g-pr-512"><code>0cb53b3c01f0133fd3ec016c2564243445b265fe..pr-512</code></h2><article class="card" id="c-e77f0b20b"><header><div><div class="sha">e77f0b20b · Cristiano Calcagno · Dec 24, 14:51</div><h3>Add IEEE-754 division rounding terms, Math.floor/ceil/trunc contracts, and unsigned right shift</h3></div><span class="pill ok">verified</span></header>
+<div class="units"><span>binary-search-midpoint.ts#lowerBound</span><span>heap-sift-up.ts#pushHeap</span><span>div-rounding-and-ushr.ts#thirdIndex</span><span>div-rounding-and-ushr.ts#ceilHalfIndex</span><span>div-rounding-and-ushr.ts#truncQuarterIndex</span><span>div-rounding-and-ushr.ts#dynamicDivIndex</span><span>div-rounding-and-ushr.ts#ushrMidpoint</span></div>
+<h4 class="change">Why</h4><div class="prose"><p>Midpoint and parent-index calculations such as <code>Math.floor((lo + hi) / 2)</code> (<code>binary-search-midpoint</code>) and <code>Math.floor((i - 1) / 2)</code> (<code>heap-sift-up</code>) failed verification (<code>evidence search failed: no derivation of its binding-annotation claim</code>) because the verifier discarded all integer bounds on IEEE-754 floating-point division <code>a / b</code>, had no linear term kinds for <code>floor</code>/<code>ceil</code>/<code>trunc</code> of a double, lacked the unsigned right shift rule <code>&gt;&gt;&gt;</code>, and loop-head inference did not propose <code>items.length &gt;= 1</code> after <code>items.push(value)</code> or both lower and upper entry bounds on reassigned indices.</p></div>
+<h4 class="change"><span class="act added">added</span>Semantics <span class="target">IEEE-754 division rounding bounds</span></h4><div class="rules"><div class="formulas"><div class="row"><span><span class="m-text">For safe integers a</span>, <var>b</var> <span class="m-text">with</span> |<var>a</var>| &lt; 2^53 <span class="m-text">and</span> 0 &lt; <var>b</var> &lt; 2^53, <span class="m-con">IEEE-754</span> <span class="m-op">binary64</span></span></div><div class="row"><span><span class="m-text">division</span> <var>r</var> <span class="m-rel">=</span> <var>a</var> / <var>b</var> <span class="m-text">never crosses an integer boundary</span><span class="m-rel">:</span></span></div><div class="row cont"><span><span class="m-op">floor</span>(<var>r</var>) <span class="m-rel">=</span> <span class="m-con">floor</span>(<var>a</var> / <var>b</var>), <span class="m-op">ceil</span>(<var>r</var>) <span class="m-rel">=</span> <span class="m-con">ceil</span>(<var>a</var> / <var>b</var>), <span class="m-op">trunc</span>(<var>r</var>) <span class="m-rel">=</span> <span class="m-con">trunc</span>(<var>a</var> / <var>b</var>),</span></div><div class="row"><span><span class="m-text">all three exact safe integers proved directly from</span> <span class="m-op">binary64</span> <span class="m-op">round-to-nearest-even</span>.</span></div></div></div>
+<h4 class="change"><span class="act added">added</span>Definition <span class="target">rounding linear term kinds</span></h4><div class="rules"><div class="formulas"><div class="row"><span><span class="m-text">Linear term kinds extended with <code class="m-code">floor</code>, <code class="m-code">ceil</code>, and <code class="m-code">trunc</code>, each denoting</span></span></div><div class="row"><span><span class="m-text">the corresponding safe integer of a finite</span> <span class="m-con">IEEE-754</span> <span class="m-text">number</span> (<span class="m-lit">undefined</span> <span class="m-text">for</span></span></div><div class="row"><span><span class="m-lit">NaN</span>, <span class="m-text">infinities, or values outside</span> (-2^53, 2^53)).</span></div></div></div>
+<h4 class="change"><span class="act added">added</span>Rule <span class="target">division rounding atoms</span></h4><div class="rules"><div class="formulas"><div class="row"><span><span class="m-text">For <code class="m-code">r = a / b</code> with safe integers a and</span> <var>b</var> &gt;<span class="m-rel">=</span> 1<span class="m-rel">:</span></span></div><div class="row"><span>- <span class="m-text">constant divisor</span> <var>d</var> &gt;<span class="m-rel">=</span> 1<span class="m-rel">:</span> <code class="m-code">d * floor(r) &lt;= a &lt;= d * floor(r) + d - <span class="tk-n">1</span></code>,</span></div><div class="row cont"><span><code class="m-code">d * ceil(r) - (d - <span class="tk-n">1</span>) &lt;= a &lt;= d * ceil(r)</code>, <span class="m-text">and sign-refined bounds for</span></span></div><div class="row cont"><span><code class="m-code">trunc(r)</code> <span class="m-text">(plus exact constants when both operands are constants)</span>;</span></div><div class="row"><span>- <span class="m-text">dynamic divisor</span> <var>b</var> &gt;<span class="m-rel">=</span> 1<span class="m-rel">:</span> <code class="m-code">floor(r) &lt;= trunc(r) &lt;= ceil(r) &lt;= floor(r) + <span class="tk-n">1</span></code>,</span></div><div class="row cont"><span><span class="m-text">sign-preserving bounds <code class="m-code"><span class="tk-n">0</span> &lt;= floor(r), ceil(r), trunc(r) &lt;= a</code> when</span></span></div><div class="row cont"><span><code class="m-code">a &gt;= <span class="tk-n">0</span></code> <span class="m-text">(and <code class="m-code"><span class="tk-n">2</span> * floor(r) &lt;= a</code> when <code class="m-code">b &gt;= <span class="tk-n">2</span></code>, <code class="m-code">floor(r) = <span class="tk-n">0</span></code> when</span></span></div><div class="row cont"><span><code class="m-code">a &lt; b</code>), <span class="m-text">and dual bounds when</span> <code class="m-code">a &lt;= <span class="tk-n">0</span></code>.</span></div></div></div>
+<h4 class="change"><span class="act added">added</span>Rule <span class="target">Ushr</span></h4><div class="rules"><div class="formulas"><div class="row"><span><span class="m-text">For <code class="m-code">r = a &gt;&gt;&gt; b</code> with <code class="m-code">int(a)</code>, <code class="m-code">b = d</code>, <code class="m-code">d' = d mod <span class="tk-n">32</span></code>, and</span></span></div><div class="row"><span><code class="m-code"><span class="tk-n">0</span> &lt;= a &lt; <span class="tk-n">2</span>^<span class="tk-n">32</span></code><span class="m-rel">:</span> <code class="m-code">int(r)</code> <span class="m-text">and</span> <code class="m-code"><span class="tk-n">2</span>^(d<span class="tk-s">') * r &lt;= a &lt;= 2^(d'</span>) * r + <span class="tk-n">2</span>^(d') - <span class="tk-n">1</span></code>.</span></div></div></div>
+<h4 class="change"><span class="act added">added</span>Trust <span class="target">Math.floor, Math.ceil, Math.trunc rounding overloads</span></h4><div class="prose"><p>Audited overloads on <code>Math.floor</code>, <code>Math.ceil</code>, and <code>Math.trunc</code> in <code>tools/contracts/globals.d.ts</code> (ECMA-262): - <code>@requires safeInteger(x)</code> -&gt; <code>@ensures safeInteger(result) &amp;&amp; result === x</code> - <code>@requires safeInteger(Math.floor(x))</code> -&gt; <code>@ensures safeInteger(result) &amp;&amp; result === Math.floor(x)</code> (and symmetrically for <code>Math.ceil</code> and <code>Math.trunc</code>), checked under Node.</p></div>
+<h4 class="change"><span class="act modified">modified</span>Proposal <span class="target">loop-head inference for push and reassigned bounds</span></h4><div class="versions"><figure><figcaption>Before</figcaption><div class="prose"><p><code>xs.push(...)</code> recorded only <code>xs.length &gt;= old(xs.length)</code>, and loop-head proposal kept only one direction of entry bounds on reassigned indices.</p></div></figure><figure><figcaption>After</figcaption><div class="prose"><p><code>xs.push(e1, ..., ek)</code> also records <code>xs.length &gt;= k</code>, and loop-head proposal keeps both lower and upper entry bounds plus <code>x &gt;= 0</code> when established at loop entry.</p></div></figure></div>
+<h4 class="change"><span class="act modified">modified</span>Wire <span class="target">LinearTermKind</span></h4><div class="versions"><figure><figcaption>Before</figcaption><div class="prose"><p><code>&quot;value&quot; | &quot;length&quot; | &quot;view&quot; | &quot;strLength&quot; | { bitMask: { mask } }</code></p></div></figure><figure><figcaption>After</figcaption><div class="prose"><p><code>&quot;value&quot; | &quot;length&quot; | &quot;view&quot; | &quot;strLength&quot; | &quot;floor&quot; | &quot;ceil&quot; | &quot;trunc&quot; | { bitMask: { mask } }</code></p></div></figure></div>
+<h4 class="change">Effect</h4><ul class="effect"><li><details><summary><code>binary-search-midpoint</code> <span class="kind positive">positive</span> <span class="was">gap (unverified)</span> <span class="arrow">→</span> <span class="now">verified</span> <span class="why">floor((lo + hi) / 2) proves 0 &lt;= mid &lt; hi &lt;= xs.length</span></summary><pre class="code"><span class="tk-k">export</span> <span class="tk-k">function</span> lowerBound(xs: <span class="tk-k">readonly</span> number[], target: number): number {
+  <span class="tk-k">let</span> lo: number = <span class="tk-n">0</span>;
+  <span class="tk-k">let</span> hi: number = xs.length;
+  <span class="tk-k">while</span> (lo &lt; hi) {
+    <span class="tk-k">const</span> mid: number = <span class="tk-t">Math</span>.floor((lo + hi) / <span class="tk-n">2</span>);
+    <span class="tk-k">const</span> val: number = xs[mid];
+    <span class="tk-k">if</span> (val &lt; target) {
+      lo = mid + <span class="tk-n">1</span>;
+    } <span class="tk-k">else</span> {
+      hi = mid;
+    }
+  }
+  <span class="tk-k">return</span> lo;
+}</pre></details></li><li><details><summary><code>heap-sift-up</code> <span class="kind positive">positive</span> <span class="was">gap (unverified)</span> <span class="arrow">→</span> <span class="now">verified</span> <span class="why">items.push + floor((i - 1) / 2) proves 0 &lt;= parent &lt; i &lt; items.length</span></summary><pre class="code"><span class="tk-k">export</span> <span class="tk-k">function</span> pushHeap(items: number[], value: number): <span class="tk-k">void</span> {
+  items.push(value);
+  <span class="tk-k">let</span> i: number = items.length - <span class="tk-n">1</span>;
+  <span class="tk-k">while</span> (i &gt; <span class="tk-n">0</span>) {
+    <span class="tk-k">const</span> parent: number = <span class="tk-t">Math</span>.floor((i - <span class="tk-n">1</span>) / <span class="tk-n">2</span>);
+    <span class="tk-k">const</span> parentVal: number = items[parent];
+    <span class="tk-k">if</span> (parentVal &lt;= value) {
+      <span class="tk-k">break</span>;
+    }
+    items[i] = parentVal;
+    i = parent;
+  }
+  items[i] = value;
+}</pre></details></li><li><details><summary><code>div-rounding-and-ushr</code> <span class="kind positive">positive</span> <span class="was">added</span> <span class="arrow">→</span> <span class="now">verified</span> <span class="why">constant/dynamic floor/ceil/trunc division and &gt;&gt;&gt; keep indices in bounds</span></summary><pre class="code"><span class="tk-k">export</span> <span class="tk-k">function</span> thirdIndex(xs: <span class="tk-k">readonly</span> number[], i: number): number {
+  <span class="tk-k">if</span> (<span class="tk-t">Number</span>.isSafeInteger(i) &amp;&amp; i &gt;= <span class="tk-n">0</span> &amp;&amp; i &lt; xs.length) {
+    <span class="tk-k">const</span> k: number = <span class="tk-t">Math</span>.floor(i / <span class="tk-n">3</span>);
+    <span class="tk-k">return</span> xs[k];
+  }
+  <span class="tk-k">return</span> <span class="tk-n">0</span>;
+}
+
+<span class="tk-k">export</span> <span class="tk-k">function</span> ceilHalfIndex(xs: <span class="tk-k">readonly</span> number[]): number {
+  <span class="tk-k">if</span> (xs.length &gt;= <span class="tk-n">2</span>) {
+    <span class="tk-k">const</span> k: number = <span class="tk-t">Math</span>.ceil(xs.length / <span class="tk-n">2</span>);
+    <span class="tk-k">return</span> xs[k - <span class="tk-n">1</span>];
+  }
+  <span class="tk-k">return</span> <span class="tk-n">0</span>;
+}
+
+<span class="tk-k">export</span> <span class="tk-k">function</span> truncQuarterIndex(xs: <span class="tk-k">readonly</span> number[], i: number): number {
+  <span class="tk-k">if</span> (<span class="tk-t">Number</span>.isSafeInteger(i) &amp;&amp; i &gt;= <span class="tk-n">0</span> &amp;&amp; i &lt; xs.length) {
+    <span class="tk-k">const</span> k: number = <span class="tk-t">Math</span>.trunc(i / <span class="tk-n">4</span>);
+    <span class="tk-k">return</span> xs[k];
+  }
+  <span class="tk-k">return</span> <span class="tk-n">0</span>;
+}
+
+<span class="tk-k">export</span> <span class="tk-k">function</span> dynamicDivIndex(xs: <span class="tk-k">readonly</span> number[], i: number, stride: number): number {
+  <span class="tk-k">if</span> (
+    <span class="tk-t">Number</span>.isSafeInteger(i) &amp;&amp;
+    <span class="tk-t">Number</span>.isSafeInteger(stride) &amp;&amp;
+    i &gt;= <span class="tk-n">0</span> &amp;&amp;
+    i &lt; xs.length &amp;&amp;
+    stride &gt;= <span class="tk-n">1</span>
+  ) {
+    <span class="tk-k">const</span> row: number = <span class="tk-t">Math</span>.floor(i / stride);
+    <span class="tk-k">return</span> xs[row];
+  }
+  <span class="tk-k">return</span> <span class="tk-n">0</span>;
+}
+
+<span class="tk-k">export</span> <span class="tk-k">function</span> ushrMidpoint(xs: <span class="tk-k">readonly</span> number[], target: number): number {
+  <span class="tk-k">if</span> (xs.length &gt;= <span class="tk-n">1073741824</span>) {
+    <span class="tk-k">return</span> -<span class="tk-n">1</span>;
+  }
+  <span class="tk-k">let</span> lo: number = <span class="tk-n">0</span>;
+  <span class="tk-k">let</span> hi: number = xs.length;
+  <span class="tk-k">while</span> (lo &lt; hi) {
+    <span class="tk-k">const</span> mid: number = (lo + hi) &gt;&gt;&gt; <span class="tk-n">1</span>;
+    <span class="tk-k">const</span> val: number = xs[mid];
+    <span class="tk-k">if</span> (val &lt; target) {
+      lo = mid + <span class="tk-n">1</span>;
+    } <span class="tk-k">else</span> {
+      hi = mid;
+    }
+  }
+  <span class="tk-k">return</span> lo;
+}</pre></details></li><li><details><summary><code>invalid-div-rounding-negative-divisor</code> <span class="kind negative">negative</span> <span class="was">added</span> <span class="arrow">→</span> <span class="now">refused</span> <span class="why">unguarded divisor allows negative/zero division</span></summary><pre class="code"><span class="tk-k">export</span> <span class="tk-k">function</span> badDivisor(xs: <span class="tk-k">readonly</span> number[], i: number, d: number): number {
+  <span class="tk-k">if</span> (<span class="tk-t">Number</span>.isSafeInteger(i) &amp;&amp; <span class="tk-t">Number</span>.isSafeInteger(d) &amp;&amp; i &gt;= <span class="tk-n">0</span> &amp;&amp; i &lt; xs.length) {
+    <span class="tk-k">const</span> k: number = <span class="tk-t">Math</span>.floor(i / d);
+    <span class="tk-k">return</span> xs[k];
+  }
+  <span class="tk-k">return</span> <span class="tk-n">0</span>;
+}</pre></details></li><li><details><summary><code>invalid-ushr-negative-index</code> <span class="kind negative">negative</span> <span class="was">added</span> <span class="arrow">→</span> <span class="now">refused</span> <span class="why">negative left operand wraps under &gt;&gt;&gt;</span></summary><pre class="code"><span class="tk-k">export</span> <span class="tk-k">function</span> badUshr(xs: <span class="tk-k">readonly</span> number[], x: number): number {
+  <span class="tk-k">if</span> (<span class="tk-t">Number</span>.isSafeInteger(x) &amp;&amp; x &lt; xs.length) {
+    <span class="tk-k">const</span> k: number = x &gt;&gt;&gt; <span class="tk-n">1</span>;
+    <span class="tk-k">return</span> xs[k];
+  }
+  <span class="tk-k">return</span> <span class="tk-n">0</span>;
+}</pre></details></li></ul>
+<h4 class="change">Inspection <span class="target">heap-sift-up#pushHeap -dcalculus -dfacts</span></h4><details class="ins-src"><summary>Source: <code>pipeline/examples/heap-sift-up.ts</code></summary><pre class="code"><span class="tk-k">export</span> <span class="tk-k">function</span> pushHeap(items: number[], value: number): <span class="tk-k">void</span> {
+  items.push(value);
+  <span class="tk-k">let</span> i: number = items.length - <span class="tk-n">1</span>;
+  <span class="tk-k">while</span> (i &gt; <span class="tk-n">0</span>) {
+    <span class="tk-k">const</span> parent: number = <span class="tk-t">Math</span>.floor((i - <span class="tk-n">1</span>) / <span class="tk-n">2</span>);
+    <span class="tk-k">const</span> parentVal: number = items[parent];
+    <span class="tk-k">if</span> (parentVal &lt;= value) {
+      <span class="tk-k">break</span>;
+    }
+    items[i] = parentVal;
+    i = parent;
+  }
+  items[i] = value;
+}</pre></details><div class="versions stacked"><figure><figcaption>Before</figcaption><div class="inspection"><div class="ins-panel summary"><div class="ins-node stopped ins-diff-del"><span class="ins-nmark">✗</span><span class="ins-nid">n10:</span><span class="ins-term"><span class="ins-slot">%parentVal</span> = <span class="ins-slot">%8</span>.call(<span class="tk-k">undefined</span>, <span class="ins-slot">%items.1</span>, <span class="ins-slot">%parent</span>) : <span class="tk-k">undefined</span> | number</span></div><div class="ins-node stopped ins-diff-del"><span class="ins-nmark">✗</span><span class="ins-nid">n9:</span><span class="ins-term"><span class="ins-slot">%parentVal</span> : number  refused: <span class="tk-k">undefined</span> | number &lt;: number</span></div></div></div></figure><figure><figcaption>After</figcaption><div class="inspection"><div class="ins-panel summary"><div class="ins-node ins-diff-add"><span class="ins-nmark"> </span><span class="ins-nid">n13:</span><span class="ins-term"><span class="ins-slot">%17</span> = (<span class="ins-slot">%15</span> / <span class="ins-slot">%16</span>) : number</span><span class="ins-cont">→ n12</span><span class="ins-loc"><span class="ins-line">line 5</span> <code>(i - <span class="tk-n">1</span>) / <span class="tk-n">2</span></code></span></div><div class="ins-fact add ins-diff-add"><span class="ins-fsign">+</span> <span><span class="tk-n">2</span>·floor(<span class="ins-slot">%17</span>) + -<span class="ins-slot">%15</span> ≤ <span class="tk-n">0</span>, <span class="ins-slot">%15</span> + <span class="tk-n">-2</span>·floor(<span class="ins-slot">%17</span>) ≤ <span class="tk-n">1</span></span></div><div class="ins-node ins-diff-add"><span class="ins-nmark"> </span><span class="ins-nid">n12:</span><span class="ins-term"><span class="ins-slot">%parent</span> = <span class="ins-slot">%13</span>.call(<span class="ins-slot">%Math.1</span>, <span class="ins-slot">%17</span>) : number</span><span class="ins-cont">→ n11</span><span class="ins-loc"><span class="ins-line">line 5</span> <code><span class="tk-t">Math</span>.floor((i - <span class="tk-n">1</span>) / <span class="tk-n">2</span>)</code></span></div><div class="ins-fact add ins-diff-add"><span class="ins-fsign">+</span> <span>int(<span class="ins-slot">%parent</span>), <span class="ins-slot">%parent</span> = floor(<span class="ins-slot">%17</span>)</span></div><div class="ins-edge ins-diff-add"><span class="ins-k">edge</span> <span class="ins-cont">→ n11:</span> <span>-<span class="ins-slot">%i</span> + <span class="tk-n">2</span>·<span class="ins-slot">%parent</span> ≤ <span class="tk-n">-1</span>, <span class="ins-slot">%i</span> + <span class="tk-n">-2</span>·<span class="ins-slot">%parent</span> ≤ <span class="tk-n">2</span></span></div><div class="ins-node ins-diff-add"><span class="ins-nmark"> </span><span class="ins-nid">n9:</span><span class="ins-term"><span class="ins-slot">%parentVal</span> : number</span><span class="ins-cont">→ n8</span><span class="ins-role">verified</span></div></div></div></figure></div>
+<h4 class="change">Soundness</h4><div class="prose"><p>IEEE-754 division integer-boundary preservation (<code>div_doubleIntOrder</code>, <code>div_floorIntOfBits</code>, <code>div_ceilIntOfBits</code>, <code>div_truncIntOfBits</code>), <code>divAtoms_holds</code>, and <code>ushr_sound</code> are proved in Lean without axioms or <code>sorry</code>. The <code>Math.floor</code>/<code>ceil</code>/<code>trunc</code> contracts are audited against ECMA-262 and checked under Node in <code>tests/native-contracts.mts</code>, and wire decoding plus contract boundaries are checked by a forged-fragment control in <code>tests/single-pass-controls.mts</code>.</p></div>
+<dl class="facts"><dt>Parts</dt><dd><span class="chip strong">lean-semantics</span> <span class="chip">lean-rules</span> <span class="chip">lean-proofs</span> <span class="chip">parser</span> <span class="chip strong">wire</span> <span class="chip strong">trust</span> <span class="chip">docs</span> <span class="chip">tests</span> <span class="chip">tools</span></dd><dt>Lean</dt><dd>SafeIntegers.div_doubleIntOrder · SafeIntegers.div_floorIntOfBits · SafeIntegers.div_ceilIntOfBits · SafeIntegers.div_truncIntOfBits · ArithmeticRules.ushr_sound · IndexWrites.divAtoms_holds</dd><dt>Wire</dt><dd>LinearTermKind adds &quot;floor&quot; | &quot;ceil&quot; | &quot;trunc&quot;</dd><dt>Trust</dt><dd><span class="trust">Math.floor, Math.ceil, and Math.trunc return exact safe integer rounding of finite inputs when the rounded result is a safe integer (ECMA-262)</span></dd><dt>Measured</dt><dd>tools/bound-annotations.mts (order, splitRounding) 2/2 verified (100%) · tools/type-graph.mts (decodeLinearTermKind) 1/1 verified (100%) · binary-search-midpoint 70 ms CPU</dd><dt>Tests</dt><dd><span class="test pos">binary-search-midpoint</span> <span class="test pos">heap-sift-up</span> <span class="test pos">div-rounding-and-ushr</span> <span class="test neg">invalid-div-rounding-negative-divisor</span> <span class="test neg">invalid-ushr-negative-index</span> <span class="test forged">rounding-term-kind</span></dd></dl>
+<details><summary>37 files changed, 2312 insertions(+), 133 deletions(-)</summary><pre class="code"> docs/ANNOTATIONS.md                                |    9 +-
+ docs/ARITHMETIC.md                                 |   14 +-
+ docs/REQUEST-PROTOCOL.md                           |    2 +-
+ docs/RULES.md                                      |   12 +-
+ docs/drafts/float-div-rounding-terms.md            |  131 +++
+ docs/drafts/tolerant-frames-note/note.tex          |    1 +
+ .../TolerantFrames/ParityEvidence.lean             |    6 +-
+ lean/Verification/Programs/DebugText.lean          |    3 +
+ .../Programs/HeapExpressionRules/Defs.lean         |    2 +-
+ lean/Verification/Programs/IndexWrites.lean        |  587 ++++++++++-
+ lean/Verification/Programs/PromiseCalls.lean       |   18 +-
+ .../Programs/TolerantFramesPoly/Helpers.lean       |    2 +-
+ .../Programs/TolerantFramesStoreOpsNames.lean      |    3 +
+ .../Semantics/Calculus/SafeIntegers.lean           | 1027 ++++++++++++++++++++
+ .../Semantics/Facts/HeapKnowledge.lean             |   43 +-
+ .../Semantics/Footprints/ArithmeticRules.lean      |   70 +-
+ .../Semantics/Footprints/ElementWrites.lean        |   50 +-
+ .../Semantics/Footprints/IndexFacts.lean           |   83 +-
+ lean/Verification/Semantics/Framing/Survival.lean  |   27 +-
+ lean/Verification/Source/Claims/HeadInference.lean |   73 +-
+ lean/Verification/Source/EffectCodec.lean          |    4 +
+ lean/Verification/Source/RuleExport.lean           |    2 +-
+ pipeline/cases.mts                                 |    7 +-
+ ...dpoint-refused.ts =&gt; binary-search-midpoint.ts} |    0
+ pipeline/examples/div-rounding-and-ushr.ts         |   55 ++
+ .../{heap-sift-up-refused.ts =&gt; heap-sift-up.ts}   |    0
+ .../invalid-div-rounding-negative-divisor.ts       |    7 +
+ pipeline/examples/invalid-ushr-negative-index.ts   |    7 +
+ tests/native-contracts.mts                         |   27 +-
+ tests/node-runs.mts                                |   15 +
+ tests/single-pass-controls.mts                     |   43 +
+ tools/bound-annotations.mts                        |   72 +-
+ tools/contracts/globals.d.ts                       |   30 +
+ tools/declaration-types.mts                        |    2 +-
+ tools/diagnostic.mts                               |    5 +-
+ tools/fact-text.mts                                |    1 +
+ tools/type-graph.mts                               |    5 +-</pre></details>
+</article>
+<article class="card" id="c-3c9194f64"><header><div><div class="sha">3c9194f64 · Cristiano Calcagno · Dec 24, 20:57</div><h3>Add callback-postcondition lifting, Exact&lt;T&gt; contracts, and constant-index every instantiation</h3></div><span class="pill ok">verified</span></header>
+<div class="units"><span>pipeline/examples/descending-loop-2d-dp.ts#lcsTable</span><span>pipeline/examples/array-map-2d-rows.ts#fillGridFromMap</span><span>pipeline/examples/array-map-2d-rows.ts#copyGridFromArray</span></div>
+<h4 class="change">Why</h4><div class="prose"><p>Two-dimensional array tables constructed with <code>Array.from({ length: m + 1 }, () =&gt; new Array&lt;number&gt;(n + 1).fill(0))</code> or <code>rows.map((seed) =&gt; new Array&lt;number&gt;(n + 1).fill(seed))</code> and indexed as <code>dp[i][j]</code> / <code>dp[0][0]</code> (<code>descending-loop-2d-dp</code>) failed verification (<code>a numeric array key needs a proved array-index singleton</code>, then <code>evidence search failed: no derivation of its node-typing claim</code>) for four coupled reasons: 1. <code>Array.from({ length: m + 1 }, f)</code> had no contract distinguishing an exact <code>{ length }</code> record from an open record that may carry a custom <code>[Symbol.iterator]</code> (<code>invalid-array-from-iterator</code>). 2. Higher-order array factories (<code>Array.from</code>, <code>Array.prototype.map</code>) could not lift a callback's proved return postcondition (such as <code>result.length === n + 1</code>) to a quantified <code>every</code> invariant over the returned array. 3. Nested element reads/writes (<code>dp[i][j]</code>, <code>dp[i][j] = ...</code>) proposed <code>number[] | undefined</code> for the inner array <code>dp[i]</code> when the outer call required a defined array argument. 4. Constant-index bounded reads (<code>dp[0]</code>) did not emit an element witness for <code>every</code> instantiation (<code>dp[0][0]</code>).</p></div>
+<h4 class="change"><span class="act added">added</span>Semantics <span class="target">Callback-Post on CallEffect</span></h4><div class="rules"><div class="formulas"><div class="row"><span><span class="m-text">An effect may name a</span> 0-<span class="m-text">based callback parameter</span> <code class="m-code">resultElementsFrom = p</code>.</span></div><div class="row"><span><span class="m-text">On normal return with a dense array spine <code class="m-code">s</code>, for every element predicate</span></span></div><div class="row"><span><code class="m-code"><span class="tk-t">Q</span>(v, h)</code> <span class="m-text">preserved by the call's normal frame and established on every</span></span></div><div class="row"><span><span class="m-text">normal return of argument <code class="m-code">p</code> (under a callback signature admitted by the</span></span></div><div class="row"><span><span class="m-text">argument contract), every index <code class="m-code"><span class="tk-n">0</span> &lt;= k &lt; |s|</code> is present and satisfies</span></span></div><div class="row"><span><code class="m-code"><span class="tk-t">Q</span>(s[k], h')</code>.</span></div></div></div>
+<h4 class="change"><span class="act added">added</span>Definition <span class="target">internal closure-identity fact</span></h4><div class="rules"><div class="formulas"><div class="row"><span><span class="m-text">A heap-independent internal fact <code class="m-code">closure(slot, code, caps)</code> states that</span></span></div><div class="row"><span><code class="m-code">slot</code> <span class="m-text">holds the graph closure <code class="m-code">code</code> with captured environment</span> <code class="m-code">caps</code>.</span></div><div class="row"><span><span class="m-text">It is emitted at closure allocation, rejected on the request wire, and</span></span></div><div class="row"><span><span class="m-text">filtered out of serialized diagnostics</span>.</span></div></div></div>
+<h4 class="change"><span class="act added">added</span>Rule <span class="target">callback-postcondition lifting</span></h4><div class="rules"><div class="formulas"><div class="row"><span><span class="m-text">When a call's effect has <code class="m-code">resultElementsFrom = p</code> with a closed normal</span></span></div><div class="row"><span><span class="m-text">frame <code class="m-code"><span class="tk-t">C</span></code>, argument <code class="m-code">p</code> carries <code class="m-code">closure(cb, code, caps)</code> for a certified</span></span></div><div class="row"><span><span class="m-text">callback entry whose capture preconditions are entailed at the call site</span>,</span></div><div class="row"><span><span class="m-text">and every clause <code class="m-code"><span class="tk-t">B</span></code> of the callback's certified return body is preserved</span></span></div><div class="row"><span><span class="m-text">by <code class="m-code"><span class="tk-t">C</span></code>, each lifted clause emits an <code class="m-code">every</code> fact over <code class="m-code">[<span class="tk-n">0</span>, |result|)</code> of</span></span></div><div class="row"><span><span class="m-text">the returned array</span>.</span></div></div></div>
+<h4 class="change"><span class="act added">added</span>Rule <span class="target">constant-index bounded-read witness and every instantiation</span></h4><div class="rules"><div class="formulas"><div class="row"><span><span class="m-text">A checked bounded read <code class="m-code">a[c]</code> at a non-negative integer constant <code class="m-code">c</code> emits</span></span></div><div class="row"><span><span class="m-text">an element witness <code class="m-code">element(r, a, c)</code>, and <code class="m-code">every</code> instantiation discharges</span></span></div><div class="row"><span><span class="m-text">element properties at both variable slots and constant indices</span> <code class="m-code">c &gt;= <span class="tk-n">0</span></code>.</span></div></div></div>
+<h4 class="change"><span class="act modified">modified</span>Proposal <span class="target">defined-overload refinement on required-defined call arguments</span></h4><div class="versions"><figure><figcaption>Before</figcaption><div class="prose"><p>A call actual in a position whose callee signatures exclude <code>undefined</code> (such as the array argument of an element read) received <code>T | undefined</code> when an unchecked overload returned <code>T | undefined</code>, causing nested <code>dp[i][j]</code> lowering to refuse before the single pass ran.</p></div></figure><figure><figcaption>After</figcaption><div class="prose"><p>When every fitting signature of a callee excludes <code>undefined</code> at argument position <code>k</code>, that actual is walked with a required-defined flag (when no explicit expected type is given); if a fitting overload returns the defined slice, the call proposes that defined type and the single pass independently discharges the overload's bounds preconditions.</p></div></figure></div>
+<h4 class="change"><span class="act modified">modified</span>Proposal <span class="target">loop-head seeding for callback-lifted invariants</span></h4><div class="versions"><figure><figcaption>Before</figcaption><div class="prose"><p>Loop-head proposals ran before callback postconditions were certified and carried no quantified <code>every</code> or separation facts from <code>Array.from</code> / <code>map</code> across loop heads.</p></div></figure><figure><figcaption>After</figcaption><div class="prose"><p>For units with loop heads and a <code>resultElementsFrom</code> call, a start-first provisional walk extracts capture preconditions and return clauses (including Fourier-Motzkin capture-free bounds), certifies eligible closures via the single pass, and seeds arriving <code>every</code>, separation, and array-length linear facts into loop-head candidates before settling.</p></div></figure></div>
+<h4 class="change"><span class="act added">added</span>Trust <span class="target">Exact&lt;T&gt; contract wrapper and Array.from / map contracts</span></h4><div class="prose"><p>- <code>Exact&lt;T&gt;</code> in declarative foreign contracts lowers to an exact own-key bound on plain required records (excluding <code>[Symbol.iterator]</code>, custom prototypes, host keys, and numeric indices). - <code>Array.from</code> gains audited overloads on <code>Exact&lt;{ readonly length: number }&gt;</code> (pure callback with <code>result.length === items.length</code> and <code>@resultElementsFrom mapfn</code>; effectful <code>AtMost&lt;KeepSpines&gt;</code> callback without post-call <code>result.length === items.length</code> so mutating an aliased <code>length</code> field cannot forge a length bound) and on <code>Dense&lt;readonly V[]&gt;</code> with <code>@resultElementsFrom mapfn</code>, all checked under Node. - <code>Array.prototype.map</code>'s <code>KeepSpines</code> overload adds <code>@resultElementsFrom callbackfn</code>.</p></div>
+<h4 class="change"><span class="act modified">modified</span>Wire <span class="target">CallEffect and object TypeTerm</span></h4><div class="versions"><figure><figcaption>Before</figcaption><div class="prose"><p><code>CallEffect</code> carried <code>exits</code>, <code>promise</code>, <code>requires</code>, <code>pre</code>, optional <code>preClean</code>, <code>spec</code>, <code>poly</code>, and confinement flags; object type terms had no <code>exact</code> flag.</p></div></figure><figure><figcaption>After</figcaption><div class="prose"><p><code>CallEffect</code> adds optional <code>resultElementsFrom?: Nat</code> (canonical key order between <code>requires</code> and <code>spec</code>), and object type terms add optional <code>exact?: true</code> (accepted only on plain required records with no optional fields, methods, host marker, prototype, or index/call signatures).</p></div></figure></div>
+<h4 class="change">Effect</h4><ul class="effect"><li><details><summary><code>descending-loop-2d-dp</code> <span class="kind gap">gap</span> <span class="was">unverified</span> <span class="arrow">→</span> <span class="now">verified</span> <span class="why">Exact Array.from + Callback-Post + loop-head seeding + constant-index every</span></summary><pre class="code"><span class="tk-k">export</span> <span class="tk-k">function</span> lcsTable(a: <span class="tk-k">readonly</span> string[], b: <span class="tk-k">readonly</span> string[]): number {
+  <span class="tk-k">const</span> m: number = a.length;
+  <span class="tk-k">const</span> n: number = b.length;
+  <span class="tk-k">const</span> dp: number[][] = <span class="tk-t">Array</span>.<span class="tk-k">from</span>({ length: m + <span class="tk-n">1</span> }, (): number[] =&gt;
+    <span class="tk-k">new</span> <span class="tk-t">Array</span>&lt;number&gt;(n + <span class="tk-n">1</span>).fill(<span class="tk-n">0</span>),
+  );
+  <span class="tk-k">for</span> (<span class="tk-k">let</span> i: number = m - <span class="tk-n">1</span>; i &gt;= <span class="tk-n">0</span>; i -= <span class="tk-n">1</span>) {
+    <span class="tk-k">for</span> (<span class="tk-k">let</span> j: number = n - <span class="tk-n">1</span>; j &gt;= <span class="tk-n">0</span>; j -= <span class="tk-n">1</span>) {
+      <span class="tk-k">if</span> (a[i] === b[j]) {
+        dp[i][j] = dp[i + <span class="tk-n">1</span>][j + <span class="tk-n">1</span>] + <span class="tk-n">1</span>;
+      } <span class="tk-k">else</span> {
+        <span class="tk-k">const</span> down: number = dp[i + <span class="tk-n">1</span>][j];
+        <span class="tk-k">const</span> right: number = dp[i][j + <span class="tk-n">1</span>];
+        dp[i][j] = down &gt;= right ? down : right;
+      }
+    }
+  }
+  <span class="tk-k">return</span> dp[<span class="tk-n">0</span>][<span class="tk-n">0</span>];
+}</pre></details></li><li><details><summary><code>array-map-2d-rows</code> <span class="kind positive">positive</span> <span class="was">positive new</span> <span class="arrow">→</span> <span class="now">verified</span> <span class="why">uniform Callback-Post on Array.prototype.map and Array.from(rows, mapfn)</span></summary><pre class="code"><span class="tk-c">// Callback-postcondition lifting (`@resultElementsFrom`) applies uniformly to</span>
+<span class="tk-c">// both `Array.prototype.map` and `Array.from`: each row's length is known to</span>
+<span class="tk-c">// equal `n + 1`, so indexed reads/writes and constant `[0][0]` access verify.</span>
+<span class="tk-k">export</span> <span class="tk-k">function</span> fillGridFromMap(
+  rows: <span class="tk-k">readonly</span> number[],
+  cols: <span class="tk-k">readonly</span> number[],
+): number {
+  <span class="tk-k">const</span> n: number = cols.length;
+  <span class="tk-k">if</span> (rows.length === <span class="tk-n">0</span>) {
+    <span class="tk-k">return</span> <span class="tk-n">0</span>;
+  }
+  <span class="tk-k">const</span> grid: number[][] = rows.map((seed: number): number[] =&gt;
+    <span class="tk-k">new</span> <span class="tk-t">Array</span>&lt;number&gt;(n + <span class="tk-n">1</span>).fill(seed),
+  );
+  <span class="tk-k">for</span> (<span class="tk-k">let</span> i: number = <span class="tk-n">0</span>; i &lt; grid.length; i += <span class="tk-n">1</span>) {
+    <span class="tk-k">for</span> (<span class="tk-k">let</span> j: number = <span class="tk-n">0</span>; j &lt; n; j += <span class="tk-n">1</span>) {
+      grid[i][j + <span class="tk-n">1</span>] = grid[i][j] + <span class="tk-n">1</span>;
+    }
+  }
+  <span class="tk-k">return</span> grid[<span class="tk-n">0</span>][<span class="tk-n">0</span>];
+}
+
+<span class="tk-k">export</span> <span class="tk-k">function</span> copyGridFromArray(
+  rows: <span class="tk-k">readonly</span> number[],
+  cols: <span class="tk-k">readonly</span> number[],
+): number {
+  <span class="tk-k">const</span> n: number = cols.length;
+  <span class="tk-k">if</span> (rows.length === <span class="tk-n">0</span>) {
+    <span class="tk-k">return</span> <span class="tk-n">0</span>;
+  }
+  <span class="tk-k">const</span> grid: number[][] = <span class="tk-t">Array</span>.<span class="tk-k">from</span>(rows, (seed: number): number[] =&gt;
+    <span class="tk-k">new</span> <span class="tk-t">Array</span>&lt;number&gt;(n + <span class="tk-n">1</span>).fill(seed),
+  );
+  <span class="tk-k">for</span> (<span class="tk-k">let</span> i: number = <span class="tk-n">0</span>; i &lt; grid.length; i += <span class="tk-n">1</span>) {
+    grid[i][n] = grid[i][<span class="tk-n">0</span>];
+  }
+  <span class="tk-k">return</span> grid[<span class="tk-n">0</span>][n];
+}</pre></details></li><li><details><summary><code>invalid-descending-loop-2d-dp-underflow</code> <span class="kind negative">negative</span> <span class="was">negative new</span> <span class="arrow">→</span> <span class="now">unverified</span> <span class="why">i = -1 underflows dp[-1] (TypeError under Node)</span></summary><pre class="code"><span class="tk-c">// Descending loop goes down to `i = -1`: `dp[-1]` is `undefined`, so</span>
+<span class="tk-c">// `dp[-1][0] = 1` throws a `TypeError` under Node.</span>
+<span class="tk-k">export</span> <span class="tk-k">function</span> lcsUnderflow(a: <span class="tk-k">readonly</span> string[], b: <span class="tk-k">readonly</span> string[]): number {
+  <span class="tk-k">const</span> m: number = a.length;
+  <span class="tk-k">const</span> n: number = b.length;
+  <span class="tk-k">const</span> dp: number[][] = <span class="tk-t">Array</span>.<span class="tk-k">from</span>({ length: m + <span class="tk-n">1</span> }, (): number[] =&gt;
+    <span class="tk-k">new</span> <span class="tk-t">Array</span>&lt;number&gt;(n + <span class="tk-n">1</span>).fill(<span class="tk-n">0</span>),
+  );
+  <span class="tk-k">for</span> (<span class="tk-k">let</span> i: number = m - <span class="tk-n">1</span>; i &gt;= -<span class="tk-n">1</span>; i -= <span class="tk-n">1</span>) {
+    dp[i][<span class="tk-n">0</span>] = <span class="tk-n">1</span>;
+  }
+  <span class="tk-k">return</span> dp[<span class="tk-n">0</span>][<span class="tk-n">0</span>];
+}</pre></details></li><li><details><summary><code>invalid-callback-post-nonuniform</code> <span class="kind negative">negative</span> <span class="was">negative new</span> <span class="arrow">→</span> <span class="now">unverified</span> <span class="why">idx-dependent row length yields undefined at dp[0][0] under Node</span></summary><pre class="code"><span class="tk-c">// Row `idx` has length `idx`, so `dp[0]` has length `0` and `dp[0][0]` reads</span>
+<span class="tk-c">// `undefined` at type `number` under Node. The callback's return length depends</span>
+<span class="tk-c">// on its parameter `idx`, not captures, so no uniform `every` fact is lifted.</span>
+<span class="tk-k">export</span> <span class="tk-k">function</span> nonuniformRows(m: number): number {
+  <span class="tk-k">if</span> (m &lt;= <span class="tk-n">0</span>) {
+    <span class="tk-k">return</span> <span class="tk-n">0</span>;
+  }
+  <span class="tk-k">const</span> dp: number[][] = <span class="tk-t">Array</span>.<span class="tk-k">from</span>({ length: m }, (_: <span class="tk-k">undefined</span>, idx: number): number[] =&gt;
+    <span class="tk-k">new</span> <span class="tk-t">Array</span>&lt;number&gt;(idx).fill(<span class="tk-n">0</span>),
+  );
+  <span class="tk-k">return</span> dp[<span class="tk-n">0</span>][<span class="tk-n">0</span>];
+}</pre></details></li><li><details><summary><code>invalid-array-from-mutates-length</code> <span class="kind negative">negative</span> <span class="was">negative new</span> <span class="arrow">→</span> <span class="now">unverified</span> <span class="why">impure length mutation invalidates post-call length (undefined under Node)</span></summary><pre class="code"><span class="tk-c">// Mutating an aliased `{ length }` record inside `Array.from`'s callback</span>
+<span class="tk-c">// changes `spec.length` AFTER `Array.from` captured the initial length `1`,</span>
+<span class="tk-c">// so `arr.length` is `1` while `spec.length` is `5` and `arr[4]` reads</span>
+<span class="tk-c">// `undefined` at type `number` under Node.</span>
+<span class="tk-k">export</span> <span class="tk-k">function</span> mutatedLengthRecord(): number {
+  <span class="tk-k">const</span> spec = { length: <span class="tk-n">1</span> };
+  <span class="tk-k">const</span> arr: number[] = <span class="tk-t">Array</span>.<span class="tk-k">from</span>(spec, (): number =&gt; {
+    spec.length = <span class="tk-n">5</span>;
+    <span class="tk-k">return</span> <span class="tk-n">7</span>;
+  });
+  <span class="tk-k">return</span> arr[spec.length - <span class="tk-n">1</span>];
+}</pre></details></li></ul>
+<h4 class="change">Inspection <span class="target">descending-loop-2d-dp#lcsTable -dcalculus -dfacts</span></h4><details class="ins-src"><summary>Source: <code>pipeline/examples/descending-loop-2d-dp.ts</code></summary><pre class="code"><span class="tk-k">export</span> <span class="tk-k">function</span> lcsTable(a: <span class="tk-k">readonly</span> string[], b: <span class="tk-k">readonly</span> string[]): number {
+  <span class="tk-k">const</span> m: number = a.length;
+  <span class="tk-k">const</span> n: number = b.length;
+  <span class="tk-k">const</span> dp: number[][] = <span class="tk-t">Array</span>.<span class="tk-k">from</span>({ length: m + <span class="tk-n">1</span> }, (): number[] =&gt;
+    <span class="tk-k">new</span> <span class="tk-t">Array</span>&lt;number&gt;(n + <span class="tk-n">1</span>).fill(<span class="tk-n">0</span>),
+  );
+  <span class="tk-k">for</span> (<span class="tk-k">let</span> i: number = m - <span class="tk-n">1</span>; i &gt;= <span class="tk-n">0</span>; i -= <span class="tk-n">1</span>) {
+    <span class="tk-k">for</span> (<span class="tk-k">let</span> j: number = n - <span class="tk-n">1</span>; j &gt;= <span class="tk-n">0</span>; j -= <span class="tk-n">1</span>) {
+      <span class="tk-k">if</span> (a[i] === b[j]) {
+        dp[i][j] = dp[i + <span class="tk-n">1</span>][j + <span class="tk-n">1</span>] + <span class="tk-n">1</span>;
+      } <span class="tk-k">else</span> {
+        <span class="tk-k">const</span> down: number = dp[i + <span class="tk-n">1</span>][j];
+        <span class="tk-k">const</span> right: number = dp[i][j + <span class="tk-n">1</span>];
+        dp[i][j] = down &gt;= right ? down : right;
+      }
+    }
+  }
+  <span class="tk-k">return</span> dp[<span class="tk-n">0</span>][<span class="tk-n">0</span>];
+}</pre></details><div class="versions"><figure><figcaption>Before</figcaption><div class="inspection"><div class="ins-panel summary"><div class="ins-raw ins-diff-del">refused: a numeric array key needs a proved array-index singleton</div></div></div></figure><figure><figcaption>After</figcaption><div class="inspection"><div class="ins-panel summary"><div class="ins-node ins-diff-add"><span class="ins-nmark"> </span><span class="ins-nid">n67:</span><span class="ins-term"><span class="ins-slot">%83</span> = {[[code]]: <span class="tk-k">null</span>} : (<span class="tk-k">undefined</span>, number) =&gt; …[]</span><span class="ins-cont">→ n66</span></div><div class="ins-facts-head ins-diff-add"><span class="ins-k">facts</span> <span>20 active</span> <span class="ins-fcount add">+1</span> <span class="ins-fcount drop">-0</span></div><div class="ins-fact add ins-diff-add"><span class="ins-fsign">+</span> <span>closure(<span class="ins-slot">%83</span>, ar=<span class="tk-n">0</span>, start=<span class="ins-slot">n6</span>, caps=[<span class="ins-slot">%n.2</span>, <span class="ins-slot">%2</span>, <span class="ins-slot">%5</span>])</span></div><div class="ins-node ins-diff-add"><span class="ins-nmark"> </span><span class="ins-nid">n66:</span><span class="ins-term"><span class="ins-slot">%dp.2</span> = <span class="ins-slot">%79</span>.call(<span class="ins-slot">%Array</span>, <span class="ins-slot">%82</span>, <span class="ins-slot">%83</span>) : …[][]</span><span class="ins-cont">→ n65</span></div><div class="ins-facts-head ins-diff-add"><span class="ins-k">facts</span> <span>33 active</span> <span class="ins-fcount add">+13</span> <span class="ins-fcount drop">-0</span></div><div class="ins-fact add ins-diff-add"><span class="ins-fsign">+</span> <span><span class="tk-k">len</span>(<span class="ins-slot">%dp.2</span>) + -<span class="ins-slot">%82</span>.length ≤ <span class="tk-n">0</span></span></div><div class="ins-fact add ins-diff-add"><span class="ins-fsign">+</span> <span>-<span class="tk-k">len</span>(<span class="ins-slot">%dp.2</span>) + <span class="ins-slot">%82</span>.length ≤ <span class="tk-n">0</span></span></div><div class="ins-fact add ins-diff-add"><span class="ins-fsign">+</span> <span>∀k ∈ [<span class="tk-n">0</span>, <span class="tk-k">len</span>(<span class="ins-slot">%dp.2</span>)) of <span class="ins-slot">v84</span>: -<span class="tk-k">len</span>(elem) ≤ <span class="tk-n">-1</span></span></div><div class="ins-fact add ins-diff-add"><span class="ins-fsign">+</span> <span>∀k ∈ [<span class="tk-n">0</span>, <span class="tk-k">len</span>(<span class="ins-slot">%dp.2</span>)) of <span class="ins-slot">v84</span>: <span class="ins-slot">%n.2</span> + -<span class="tk-k">len</span>(elem) ≤ <span class="tk-n">-1</span></span></div><div class="ins-fact add ins-diff-add"><span class="ins-fsign">+</span> <span>∀k ∈ [<span class="tk-n">0</span>, <span class="tk-k">len</span>(<span class="ins-slot">%dp.2</span>)) of <span class="ins-slot">v84</span>: -<span class="ins-slot">%n.2</span> + <span class="tk-k">len</span>(elem) ≤ <span class="tk-n">1</span></span></div><div class="ins-raw ins-diff-add">… (<span class="tk-n">76</span>/<span class="tk-n">76</span> nodes visited; lcsTable verified)</div></div></div></figure></div>
+<h4 class="change">Soundness</h4><div class="prose"><p><code>unitAccepted_sound</code> and <code>PassUnitSafe</code> are unchanged in statement and proved with zero <code>sorry</code> and no new axioms (<code>AxiomCheck</code> verified). <code>Callback-Post</code> is proved end-to-end from <code>CallEffects.Effect.resultElementsPost</code> through <code>PromiseCalls.callbackResultEveryAtoms_holds</code>, <code>CodeEntry</code> certification via <code>SinglePass.run</code>, and <code>PassChecker.ordinary</code>; loop-head seeding preserves <code>Recandidated</code> (<code>seedCutEvery_recandidated</code>), so every seeded candidate is independently verified on every incoming and back edge. Also replaces the 3x linear-term scan on variable copies with a single zero-allocation <code>roundingKindsAt</code> scan and updates shifted arithmetic rule indices in parity derivation tests.</p></div>
+<dl class="facts"><dt>Parts</dt><dd><span class="chip strong">lean-semantics</span> <span class="chip">lean-rules</span> <span class="chip">lean-proofs</span> <span class="chip">lean-lowering</span> <span class="chip">parser</span> <span class="chip strong">wire</span> <span class="chip strong">trust</span> <span class="chip">docs</span> <span class="chip">tests</span> <span class="chip">tools</span></dd><dt>Lean</dt><dd>CallEffects.Effect.resultElementsPost · PromiseCalls.callbackResultEveryAtoms_holds · HeapKnowledge.instantiateEveryConst_holds · IndexWrites.boundedReadOutput_holds · IndexWrites.roundingKindsAtGo_sound · SourceClaimJson.PassUnit.seedCutEvery_recandidated · SourceClaimJson.PassUnit.unitAccepted_sound</dd><dt>Wire</dt><dd>CallEffect.resultElementsFrom?: Nat · TypeTerm(object).exact?: true</dd><dt>Trust</dt><dd><span class="trust">Exact&lt;T&gt; own-key bound and @resultElementsFrom on Array.from (pure Exact length record, effectful KeepSpines Exact record without post-call length equality, and Dense array) and Array.prototype.map, checked under Node</span></dd><dt>Tests</dt><dd><span class="test pos">descending-loop-2d-dp</span> <span class="test pos">array-map-2d-rows</span> <span class="test neg">invalid-descending-loop-2d-dp-underflow</span> <span class="test neg">invalid-callback-post-nonuniform</span> <span class="test neg">invalid-array-from-mutates-length</span> <span class="test forged">resultElementsFrom-and-Exact</span></dd></dl>
+<details><summary>86 files changed, 4980 insertions(+), 829 deletions(-)</summary><pre class="code"> docs/ANNOTATIONS.md                                |    4 +-
+ docs/ARITHMETIC.md                                 |    4 +-
+ docs/FOOTPRINTS.md                                 |    6 +
+ docs/REQUEST-PROTOCOL.md                           |   10 +-
+ docs/RULES.md                                      |    6 +-
+ docs/SOURCE-CONTRACTS.md                           |   33 +-
+ .../callback-every-and-nested-array-writes.md      |  227 ++++
+ .../Tests/ParityDerivationTests.lean               |    6 +-
+ lean/Verification/Programs/CodeConditions.lean     |   26 +-
+ lean/Verification/Programs/DebugText.lean          |    3 +
+ lean/Verification/Programs/ExpressionEffects.lean  |  244 +++++
+ lean/Verification/Programs/IndexWrites.lean        |  500 +++++++--
+ lean/Verification/Programs/Parametricity.lean      |   66 +-
+ .../Verification/Programs/ProgramCertificates.lean |   10 +-
+ lean/Verification/Programs/PromiseCalls.lean       | 1143 +++++++++++++++++++-
+ lean/Verification/Programs/ScopedCallbacks.lean    |    3 +
+ lean/Verification/Programs/SinglePass.lean         |   22 +-
+ .../Programs/TolerantFramesExitAux.lean            |    2 +-
+ .../Programs/TolerantFramesGuaranteeTarget.lean    |    2 +-
+ .../Programs/TolerantFramesMergeGuarded.lean       |    2 +-
+ .../Programs/TolerantFramesPoly/Helpers.lean       |  101 +-
+ .../Programs/TolerantFramesPoly/WalkSound.lean     |   22 +-
+ .../Programs/TolerantFramesRegionalTyping.lean     |    4 +-
+ .../Programs/TolerantFramesRunSound.lean           |    2 +-
+ .../Programs/TolerantFramesSelect.lean             |   33 +-
+ lean/Verification/Programs/TolerantFramesSpec.lean |   66 +-
+ .../Programs/TolerantFramesStepLink.lean           |   22 +-
+ .../Programs/TolerantFramesStepLinkSound.lean      |   18 +-
+ .../Programs/TolerantFramesStepSummaries.lean      |    6 +-
+ .../Programs/TolerantFramesStoreOpsNames.lean      |   23 +
+ .../Programs/TolerantFramesWalkReassignSelect.lean |   34 +-
+ .../Programs/TolerantFramesWalkReassignStep.lean   |   20 +-
+ lean/Verification/Programs/TypingBasics.lean       |   74 +-
+ lean/Verification/Programs/VariadicTyping.lean     |   24 +-
+ lean/Verification/Semantics/Exits/CallEffects.lean |  143 ++-
+ .../Semantics/Exits/ContractExits.lean             |   13 +-
+ .../Semantics/Exits/EffectSignatures.lean          |    3 +-
+ .../Semantics/Exits/ExitSummaries.lean             |    7 +-
+ .../Semantics/Exits/ForgetActuals.lean             |    3 +-
+ .../Semantics/Facts/HeapKnowledge.lean             |  305 +++++-
+ .../Semantics/Footprints/IndexFacts.lean           |  364 ++++++-
+ .../Semantics/Footprints/StepRelations.lean        |    2 +-
+ lean/Verification/Semantics/Framing/Survival.lean  |    6 +-
+ .../Semantics/Framing/SurvivalSeparation.lean      |    6 +-
+ lean/Verification/Source/Claims/FragmentFront.lean |    2 +-
+ lean/Verification/Source/Claims/HeadDiagnosis.lean |  106 +-
+ lean/Verification/Source/Claims/HeadInference.lean |   24 +-
+ lean/Verification/Source/Claims/Json.lean          |  566 ++++++++--
+ lean/Verification/Source/Claims/MemberSettle.lean  |  163 ++-
+ lean/Verification/Source/Claims/PassProposals.lean |   18 +-
+ lean/Verification/Source/Claims/PassUnitCodes.lean |  169 ++-
+ .../Source/Claims/PassUnitHeadline.lean            |   57 +-
+ .../Source/Claims/PassUnitInferred.lean            |   44 +-
+ .../Verification/Source/Claims/PassUnitMember.lean |   39 +-
+ .../Source/Claims/PassUnitMemberRun.lean           |  229 +++-
+ .../Source/Claims/PassUnitObligations.lean         |    4 +-
+ .../Source/Claims/PassUnitRealize.lean             |   58 +-
+ lean/Verification/Source/EffectCodec.lean          |  114 +-
+ lean/Verification/Source/EffectJson.lean           |    3 +
+ lean/Verification/Source/Equations/Core.lean       |   11 +-
+ .../Source/Equations/Declarations.lean             |    3 +-
+ lean/Verification/Source/Lowering/Closures.lean    |    2 +-
+ lean/Verification/Source/ReplayEffectCodec.lean    |   15 +-
+ lean/Verification/Source/RequestJson.lean          |   10 +-
+ lean/Verification/Source/Synthesis.lean            |  135 ++-
+ lean/Verification/Types/PositiveCertificates.lean  |    4 +-
+ lean/Verification/Types/PositiveRules.lean         |   23 +-
+ pipeline/cases.mts                                 |    6 +-
+ pipeline/examples/array-map-2d-rows.ts             |   38 +
+ ...p-2d-dp-refused.ts =&gt; descending-loop-2d-dp.ts} |    0
+ .../examples/invalid-array-from-mutates-length.ts  |   12 +
+ .../examples/invalid-callback-post-nonuniform.ts   |   12 +
+ .../invalid-descending-loop-2d-dp-underflow.ts     |   13 +
+ tests/native-contracts.mts                         |   40 +-
+ tests/node-runs.mts                                |   15 +
+ tests/rule-inventory.snap                          |    6 +-
+ tests/single-pass-controls.mts                     |   58 +
+ tools/bound-annotations.mts                        |    6 +-
+ tools/contracts/README.md                          |    2 +-
+ tools/contracts/arrays.d.ts                        |    1 +
+ tools/contracts/globals.d.ts                       |   26 +
+ tools/contracts/helpers.d.ts                       |    4 +
+ tools/declaration-types.mts                        |    6 +-
+ tools/foreign-contracts.mts                        |   84 +-
+ tools/named-record.mts                             |    3 +-
+ tools/type-graph.mts                               |   58 +-</pre></details>
+</article>
+</main></body></html>
