@@ -179,8 +179,8 @@ ul.effect .pipeline { color:var(--muted) } ul.effect .now.unsound { color:#b3261
 .ins-facts-head.ins-diff-add, .ins-facts-head.ins-diff-del { padding-left:12px; margin-left:20px }
 .ins-banner.ins-diff-add, .ins-banner.ins-diff-del, .ins-node.stopped.ins-diff-del, .ins-stop.ins-diff-del, .ins-fact.ins-diff-add, .ins-fact.ins-diff-del { box-shadow:none }
 a { color:var(--accent) } :focus-visible { outline:2px solid var(--accent); outline-offset:2px }
-@media (max-width:520px) { dl.facts { grid-template-columns:minmax(0,1fr) } .card > header { flex-direction:column } }</style></head><body><main><header><h1>Commit Records</h1><p class="lede">1 commit, rendered from their records.</p></header>
-<section><h2>Branches</h2><ul class="summary"><li><a href="#g-pr-510"><code>a812bd01e7978f377fd114e29e7e06bf6a8bacd3..pr-510</code></a><ul><li>1 commit</li><li>changes: 1 Example</li><li>parts: <span class="chip">tests</span></li></ul></li></ul></section>
+@media (max-width:520px) { dl.facts { grid-template-columns:minmax(0,1fr) } .card > header { flex-direction:column } }</style></head><body><main><header><h1>Commit Records</h1><p class="lede">2 commits, rendered from their records.</p></header>
+<section><h2>Branches</h2><ul class="summary"><li><a href="#g-pr-510"><code>a812bd01e7978f377fd114e29e7e06bf6a8bacd3..pr-510</code></a><ul><li>2 commits, units 10 verified</li><li>changes: 1 Example, 3 Definition, 1 Theorem, 1 Proposal, 1 Trust, 1 Wire</li><li>parts: <span class="chip">tests</span> <span class="chip strong">lean-semantics</span> <span class="chip">lean-rules</span> <span class="chip">lean-proofs</span> <span class="chip strong">wire</span> <span class="chip strong">trust</span> <span class="chip">docs</span> <span class="chip">tools</span></li><li>new trust: <span class="trust">`%ElementAt%` adds a `preClean: [1]` clean-array overload stating `result !== undefined → safeInteger(k) &amp;&amp; 0 &lt;= k &amp;&amp; k &lt; xs.length` (sound under JS `-0 === 0` property-key conversion on arrays with no non-index own properties); `Array.prototype.at` and `String.prototype.at` add non-negative (`index &lt; length`) and negative (`0 &lt;= length + index`) index-bound overloads per ECMA-262</span></li><li>wire: optional non-empty <code>preClean?: readonly number[]</code> on <code>CallEffect</code> (<code>EffectCodec.encode</code>/<code>decode</code>/<code>effectsRead</code>)</li></ul></li></ul></section>
 <h2 id="g-pr-510"><code>a812bd01e7978f377fd114e29e7e06bf6a8bacd3..pr-510</code></h2><article class="card" id="c-055f01206"><header><div><div class="sha">055f01206 · cristianocalcagno-m · Dec 23, 20:42</div><h3>Add minimal gap cases for four sound patterns currently refused</h3></div><span class="pill neutral">no-behaviour-change</span></header>
 <h4 class="change">Why</h4><div class="prose"><p>Four sound TypeScript patterns fail verification despite admitting general, principled verifier rules or library postconditions: - A non-<code>undefined</code> read of <code>xs[xs.length - 1]</code> on a fresh, unescaped local array (<code>local-array-read-proves-write-bounds-refused</code>) cannot establish <code>0 &lt;= xs.length - 1 &lt; xs.length</code> for an in-bounds overwrite even in straight-line code without a loop. - A non-<code>undefined</code> read of <code>xs.at(-1)</code> (<code>array-at-read-proves-write-bounds-refused</code>) cannot establish <code>1 &lt;= xs.length</code>, even though <code>Array.prototype.at</code> checks bounds before any property access and never reads non-index own keys on any array. - Guarding <code>typeof node === &quot;object&quot; &amp;&amp; node !== null &amp;&amp; node instanceof Map</code> on a union whose only object arm is <code>ReadonlyMap&lt;string, TreeNode&gt;</code> (<code>instanceof-map-after-object-check-refused</code>) drops <code>ReadonlyMap</code> members because <code>factRefine</code> skips <code>fromSlot</code> when <code>A</code> is already narrowed to one arm. - Two-argument <code>Array.from(xs, mapfn)</code> (<code>array-from-union-mapfn-param-refused</code>) fails <code>bindMember</code> whenever <code>mapfn</code> has a union-typed parameter such as <code>string | number</code>.</p></div>
 <h4 class="change"><span class="act added">added</span>Example</h4><pre class="code"><span class="ln">- <span class="tk-s">`local-array-read-proves-write-bounds-refused.ts`</span>: straight-line fresh</span><span class="ln">  local array read proving write bounds.</span><span class="ln">- <span class="tk-s">`array-at-read-proves-write-bounds-refused.ts`</span>: <span class="tk-s">`xs.at(-1) !== undefined`</span></span><span class="ln">  proving <span class="tk-s">`xs[xs.length - 1]`</span> write bounds on any array.</span><span class="ln">- <span class="tk-s">`instanceof-map-after-object-check-refused.ts`</span>: <span class="tk-s">`instanceof Map`</span> after</span><span class="ln">  <span class="tk-s">`typeof === &quot;object&quot; &amp;&amp; !== null`</span> on <span class="tk-s">`TreeNode`</span>.</span><span class="ln">- <span class="tk-s">`array-from-union-mapfn-param-refused.ts`</span>: <span class="tk-s">`Array.from(xs, (v: string | number) =&gt; &quot;x&quot;)`</span>.</span></pre>
@@ -223,5 +223,234 @@ a { color:var(--accent) } :focus-visible { outline:2px solid var(--accent); outl
  .../examples/instanceof-map-after-object-check-refused.ts  | 14 ++++++++++++++
  .../local-array-read-proves-write-bounds-refused.ts        | 11 +++++++++++</pre></details>
 <div class="sha">with Mistral Vibe</div>
+</article>
+<article class="card" id="c-001fdb933"><header><div><div class="sha">001fdb933 · Cristiano Calcagno · Dec 24, 08:21</div><h3>Close five verification gaps: clean-array reads, at() bounds, record refinement, nested meets</h3></div><span class="pill ok">verified</span></header>
+<div class="units"><span>local-array-read-proves-write-bounds.ts#bumpLast</span><span>local-array-read-proves-write-bounds.ts#bumpAt</span><span>array-read-proves-write-bounds.ts#appendOrExtend</span><span>array-at-read-proves-write-bounds.ts#overwriteLast</span><span>array-at-read-proves-write-bounds.ts#overwriteSecondLast</span><span>array-at-read-proves-write-bounds.ts#overwriteAt</span><span>array-at-read-proves-write-bounds.ts#secondLastLen</span><span>instanceof-map-after-object-check.ts#isMapNode</span><span>instanceof-map-after-object-check.ts#lookup</span><span>array-from-union-mapfn-param.ts#mapUnion</span></div>
+<h4 class="change">Why</h4><div class="prose"><p>Five ordinary TypeScript patterns were refused as named verification gaps: 1. Reading <code>xs[xs.length - 1]</code> or <code>xs[i]</code> on a fresh unescaped local array and checking <code>!== undefined</code> did not prove <code>0 &lt;= i &lt; xs.length</code> for a subsequent write (<code>local-array-read-proves-write-bounds</code>, <code>array-read-proves-write-bounds</code>), because <code>%ElementAt%</code> had no clean-array precondition distinguishing unescaped local arrays from external arrays that may carry own non-index properties (<code>xs[-1] = 99</code>), and dead temporary indices were dropped from guarded linear facts across control-flow edges. 2. <code>Array.prototype.at(i)</code> and <code>String.prototype.at(i)</code> only stated <code>1 &lt;= length</code> on non-undefined return (<code>array-at-read-proves-write-bounds</code>), omitting the exact index-dependent bounds <code>i &lt; length</code> (for <code>0 &lt;= i</code>) and <code>0 &lt;= length + i</code> (for <code>i &lt; 0</code>) required by ECMA-262. 3. Guard chains <code>typeof node === &quot;object&quot; &amp;&amp; node !== null &amp;&amp; node instanceof Map</code> (<code>instanceof-map-after-object-check</code>) narrowed <code>node</code> to the single arm <code>ReadonlyMap&lt;string, TreeNode&gt;</code> before <code>instanceof Map</code>, where <code>factRefine</code> only kept the slot arm when <code>|fromSlot| &lt; |A|</code>, replacing <code>ReadonlyMap</code> with <code>NativeMapView&lt;unknown, unknown&gt;</code> and dropping <code>get</code>/<code>has</code>/<code>forEach</code>. 4. <code>Array.from(xs, (v: string | number): string =&gt; &quot;x&quot;)</code> (<code>array-from-union-mapfn-param</code>) refused the union-typed callback parameter because <code>calleeAtCall</code> only searched top-level labels of a generic signature for <code>.meet</code> nodes, missing <code>.meet</code> rows nested inside callback argument types.</p></div>
+<h4 class="change"><span class="act added">added</span>Definition <span class="target">footprints: clean array value</span></h4><div class="rules"><div class="formulas"><div class="row"><span><span class="m-op">NoNonIndexOwnFields</span>(<var>v</var>) ⟺</span></div><div class="row cont"><span><span class="m-bind">∀</span> <var>k</var>, <var>l</var>. <span class="m-op">fieldsOf</span>(<var>v</var>)[<var>k</var>] <span class="m-rel">=</span> <span class="m-con">some</span> <var>l</var> ⟹ <var>k</var> <span class="m-rel">=</span> <span class="m-op">arraySpineKey</span> ∨ <var>k</var> <span class="m-rel">=</span> <span class="m-op">protoKey</span></span></div><div class="row"><span><span class="m-text">Strengthens <code class="m-code"><span class="tk-t">FreshRegionAt</span></code> and <code class="m-code"><span class="tk-t">Confinement</span>.<span class="tk-t">OwnedArrays</span></code> so every locally</span></span></div><div class="row"><span><span class="m-text">confined <code class="m-code">ownedArr</code> slot is proved free of own non-index properties while</span></span></div><div class="row"><span><span class="m-text">unedited by external code and revoked on escape</span>.</span></div></div></div>
+<h4 class="change"><span class="act modified">modified</span>Definition <span class="target">call effects: clean-array precondition positions</span></h4><div class="versions"><figure><figcaption>Before</figcaption><div class="rules"><div class="formulas"><div class="row"><span><span class="m-con">Effect</span>.<span class="m-op">Requires</span>(<var>e</var>, <var>r</var>, <span class="m-text">args</span>, <var>h</var>) ⟺</span></div><div class="row cont"><span>(<span class="m-bind">∀</span> <var>R</var>. <var>e</var>.<span class="m-text">requires</span> <span class="m-rel">=</span> <span class="m-con">some</span> <var>R</var> ⟹ <span class="m-op">ElemsAt</span>(<var>R</var>, <var>r</var>, <var>h</var>)) ∧</span></div><div class="row cont"><span>(<span class="m-bind">∀</span> <var>F</var> <span class="m-rel">∈</span> <var>e</var>.<span class="m-text">pre</span>. <span class="m-op">callEnv</span>(<var>r</var>, <span class="m-text">args</span>), <var>h</var> <span class="m-rel">⊨</span> <var>F</var>)</span></div></div></div></figure><figure><figcaption>After</figcaption><div class="rules"><div class="formulas"><div class="row"><span><span class="m-con">Effect</span>.<span class="m-op">Requires</span>(<var>e</var>, <var>r</var>, <span class="m-text">args</span>, <var>h</var>) ⟺</span></div><div class="row cont"><span>(<span class="m-bind">∀</span> <var>R</var>. <var>e</var>.<span class="m-text">requires</span> <span class="m-rel">=</span> <span class="m-con">some</span> <var>R</var> ⟹ <span class="m-op">ElemsAt</span>(<var>R</var>, <var>r</var>, <var>h</var>)) ∧</span></div><div class="row cont"><span>(<span class="m-bind">∀</span> <var>F</var> <span class="m-rel">∈</span> <var>e</var>.<span class="m-text">pre</span>. <span class="m-op">callEnv</span>(<var>r</var>, <span class="m-text">args</span>), <var>h</var> <span class="m-rel">⊨</span> <var>F</var>) ∧</span></div><div class="row cont"><span>(<span class="m-bind">∀</span> <var>p</var> <span class="m-rel">∈</span> <var>e</var>.<span class="m-op">preClean</span>. <span class="m-op">NoNonIndexOwnFields</span>(<span class="m-op">callEnv</span>(<var>r</var>, <span class="m-text">args</span>)(<var>p</var>)))</span></div><div class="row"><span><code class="m-code"><span class="tk-t">Effect</span>.plain</code> <span class="m-text">requires <code class="m-code">preClean = []</code>; <code class="m-code"><span class="tk-t">Effect</span>.covers</code> checks</span></span></div><div class="row"><span><code class="m-code">e1.preClean ⊆ e2.preClean</code> <span class="m-text">contravariantly; <code class="m-code">preconditionHolds</code> discharges</span></span></div><div class="row"><span><code class="m-code">preClean</code> <span class="m-text">from the node's checked <code class="m-code"><span class="tk-t">LocalConfinement</span>.ownedArr</code> slots</span>.</span></div></div></div></figure></div>
+<h4 class="change"><span class="act modified">modified</span>Theorem <span class="target">heap knowledge: eliminateEithers_holds</span></h4><div class="versions"><figure><figcaption>Before</figcaption><div class="rules"><div class="formulas"><div class="row"><span><span class="m-text">Eliminating a dead slot <code class="m-code">x</code> projected <code class="m-code">x</code> out of <code class="m-code">.either</code> disjunctions of</span></span></div><div class="row"><span><span class="m-text">linear facts only, dropping <code class="m-code">.guarded</code> linear facts mentioning</span> <code class="m-code">x</code>.</span></div></div></div></figure><figure><figcaption>After</figcaption><div class="rules"><div class="formulas"><div class="row"><span><span class="m-text">Eliminating a dead slot <code class="m-code">x</code> also projects <code class="m-code">x</code> out of arbitrarily nested</span></span></div><div class="row"><span><code class="m-code">.guarded</code> <span class="m-text">linear facts against active unconditional linear facts, so</span></span></div><div class="row"><span><code class="m-code">(last === <span class="tk-k">undefined</span>) ∨ (<span class="tk-n">0</span> &lt;= i)</code> <span class="m-text">with <code class="m-code">i = xs.length - <span class="tk-n">1</span></code> projects to</span></span></div><div class="row"><span><code class="m-code">(last === <span class="tk-k">undefined</span>) ∨ (<span class="tk-n">1</span> &lt;= xs.length)</code> <span class="m-text">when temporary <code class="m-code">i</code> dies on edge</span>.</span></div></div></div></figure></div>
+<h4 class="change"><span class="act modified">modified</span>Definition <span class="target">branch refinement: slotCoversFactFields in factRefine</span></h4><div class="versions"><figure><figcaption>Before</figcaption><div class="rules"><div class="formulas"><div class="row"><span><code class="m-code">factRefine(<span class="tk-t">G</span>, <span class="tk-t">A</span>, <span class="tk-t">B</span>)</code> <span class="m-text">kept <code class="m-code">fromSlot = factFilter(<span class="tk-t">G</span>, <span class="tk-t">B</span>, <span class="tk-t">A</span>)</code> only when</span></span></div><div class="row"><span><code class="m-code">|<span class="tk-t">A</span>| &gt; <span class="tk-n">1</span></code> <span class="m-text">and <code class="m-code">|fromSlot| &lt; |<span class="tk-t">A</span>|</code> (plus</span> <code class="m-code">slotHasExtraKey</code>).</span></div></div></div></figure><figure><figcaption>After</figcaption><div class="rules"><div class="formulas"><div class="row"><span><code class="m-code">factRefine(<span class="tk-t">G</span>, <span class="tk-t">A</span>, <span class="tk-t">B</span>)</code> <span class="m-text">also keeps <code class="m-code">fromSlot</code> when <code class="m-code">slotHasExtraKey</code> and</span></span></div><div class="row"><span><code class="m-code">slotCoversFactFields(<span class="tk-t">G</span>, fromSlot, fromFact)</code> <span class="m-text">hold</span> — <span class="m-text">every stored field</span></span></div><div class="row"><span><span class="m-text">(with matching role), string view, method (including symbol methods such as</span></span></div><div class="row"><span><code class="m-code"><span class="tk-t">Symbol</span>.iterator</code>), <span class="m-text">optional field, key bound, and stable key of every</span></span></div><div class="row"><span><code class="m-code">.refs</code> <span class="m-text">clause in <code class="m-code">fromFact</code> is covered by <code class="m-code">fromSlot</code>, returning <code class="m-code"><span class="tk-k">false</span></code> on</span></span></div><div class="row"><span><span class="m-text">non-<code class="m-code">.refs</code> fact clauses</span>.</span></div></div></div></figure></div>
+<h4 class="change"><span class="act modified">modified</span>Proposal <span class="target">type synthesis: nested meet substitution in calleeAtCall</span></h4><div class="versions"><figure><figcaption>Before</figcaption><div class="prose"><p>Generic call instantiation scanned only top-level <code>Ty</code> labels of signature positions for <code>.meet</code> nodes when computing bounded-binder meet images.</p></div></figure><figure><figcaption>After</figcaption><div class="prose"><p><code>meetsIn</code> walks nested <code>Tree</code> structure (arrows, records, views, arrays) so nested <code>.meet</code> rows inside callback parameter types are substituted with their computed meet images.</p></div></figure></div>
+<h4 class="change"><span class="act modified">modified</span>Trust <span class="target">native contracts: %ElementAt% clean overload and at() bounds</span></h4><div class="versions"><figure><figcaption>Before</figcaption><div class="prose"><p><code>%ElementAt%</code> had two overloads (plain <code>T | undefined</code>, bounded <code>T</code>). <code>Array.prototype.at</code> and <code>String.prototype.at</code> had one overload stating only <code>result !== undefined → 1 &lt;= this.length</code>.</p></div></figure><figure><figcaption>After</figcaption><div class="prose"><p><code>%ElementAt%</code> adds a third overload with <code>preClean: [1]</code> (clean confined array) stating <code>result !== undefined → safeInteger(k) &amp;&amp; 0 &lt;= k &amp;&amp; k &lt; xs.length</code> while leaving arbitrary/escaped arrays at the plain overload. <code>Array.prototype.at</code> and <code>String.prototype.at</code> add two sign-split overloads (<code>@requires safeInteger(index) &amp;&amp; 0 &lt;= index</code> ensuring <code>index &lt; length</code>; <code>@requires safeInteger(index) &amp;&amp; index &lt; 0</code> ensuring <code>0 &lt;= length + index</code>), witnessed under Node in <code>tests/native-contracts.mts</code>.</p></div></figure></div>
+<h4 class="change"><span class="act modified">modified</span>Wire <span class="target">call effects: optional preClean field</span></h4><div class="versions"><figure><figcaption>Before</figcaption><div class="prose"><p><code>CallEffect</code> encoded <code>exits</code>, <code>promise</code>, <code>requires</code>, <code>pre</code>, and optional <code>spec</code>/<code>poly</code>/boolean flags.</p></div></figure><figure><figcaption>After</figcaption><div class="prose"><p><code>CallEffect</code> adds optional non-empty <code>preClean?: readonly number[]</code> (omitted when empty; canonical decode rejects <code>&quot;preClean&quot;: []</code>; <code>EffectCodec.effectsRead</code> validates all optional effect fields including boolean flags; <code>verify-source.mts --contracts</code> renders <code>clean(slot)</code>).</p></div></figure></div>
+<h4 class="change">Effect</h4><ul class="effect"><li><details><summary><code>local-array-read-proves-write-bounds</code> <span class="kind positive">positive</span> <span class="was">gap</span> <span class="arrow">→</span> <span class="now">verified</span> <span class="why">preClean: [1] overload + guarded linear elimination on local array</span></summary><pre class="code"><span class="tk-k">export</span> <span class="tk-k">function</span> bumpLast(flag: boolean): number[] {
+  <span class="tk-k">const</span> xs: number[] = [];
+  <span class="tk-k">if</span> (flag) {
+    xs.push(<span class="tk-n">1</span>);
+  }
+  <span class="tk-k">const</span> last: number | <span class="tk-k">undefined</span> = xs[xs.length - <span class="tk-n">1</span>];
+  <span class="tk-k">if</span> (last !== <span class="tk-k">undefined</span>) {
+    xs[xs.length - <span class="tk-n">1</span>] = last + <span class="tk-n">1</span>;
+  }
+  <span class="tk-k">return</span> xs;
+}
+
+<span class="tk-k">export</span> <span class="tk-k">function</span> bumpAt(flag: boolean, i: number): number[] {
+  <span class="tk-k">const</span> xs: number[] = [];
+  <span class="tk-k">if</span> (flag) {
+    xs.push(<span class="tk-n">10</span>, <span class="tk-n">20</span>);
+  }
+  <span class="tk-k">const</span> v: number | <span class="tk-k">undefined</span> = xs[i];
+  <span class="tk-k">if</span> (v !== <span class="tk-k">undefined</span>) {
+    xs[i] = v + <span class="tk-n">1</span>;
+  }
+  <span class="tk-k">return</span> xs;
+}</pre></details></li><li><details><summary><code>array-read-proves-write-bounds</code> <span class="kind positive">positive</span> <span class="was">gap</span> <span class="arrow">→</span> <span class="now">verified</span> <span class="why">loop-carried fresh local array read proves write bounds</span></summary><pre class="code"><span class="tk-k">export</span> <span class="tk-k">type</span> <span class="tk-t">Interval</span> = { <span class="tk-k">readonly</span> start: number; <span class="tk-k">readonly</span> end: number };
+
+<span class="tk-k">export</span> <span class="tk-k">function</span> appendOrExtend(intervals: <span class="tk-k">readonly</span> <span class="tk-t">Interval</span>[]): <span class="tk-t">Interval</span>[] {
+  <span class="tk-k">const</span> merged: <span class="tk-t">Interval</span>[] = [];
+  <span class="tk-k">for</span> (<span class="tk-k">const</span> item <span class="tk-k">of</span> intervals) {
+    <span class="tk-k">const</span> last: <span class="tk-t">Interval</span> | <span class="tk-k">undefined</span> = merged[merged.length - <span class="tk-n">1</span>];
+    <span class="tk-k">if</span> (last === <span class="tk-k">undefined</span> || item.start &gt; last.end) {
+      merged.push({ start: item.start, end: item.end });
+    } <span class="tk-k">else</span> {
+      <span class="tk-k">const</span> nextEnd: number = item.end &gt; last.end ? item.end : last.end;
+      merged[merged.length - <span class="tk-n">1</span>] = { start: last.start, end: nextEnd };
+    }
+  }
+  <span class="tk-k">return</span> merged;
+}</pre></details></li><li><details><summary><code>array-at-read-proves-write-bounds</code> <span class="kind positive">positive</span> <span class="was">gap</span> <span class="arrow">→</span> <span class="now">verified</span> <span class="why">Array.prototype.at and String.prototype.at sign-split index bounds</span></summary><pre class="code"><span class="tk-k">export</span> <span class="tk-k">function</span> overwriteLast(xs: number[]): <span class="tk-k">void</span> {
+  <span class="tk-k">const</span> last: number | <span class="tk-k">undefined</span> = xs.at(-<span class="tk-n">1</span>);
+  <span class="tk-k">if</span> (last !== <span class="tk-k">undefined</span>) {
+    xs[xs.length - <span class="tk-n">1</span>] = last;
+  }
+}
+
+<span class="tk-k">export</span> <span class="tk-k">function</span> overwriteSecondLast(xs: number[]): <span class="tk-k">void</span> {
+  <span class="tk-k">const</span> v: number | <span class="tk-k">undefined</span> = xs.at(-<span class="tk-n">2</span>);
+  <span class="tk-k">if</span> (v !== <span class="tk-k">undefined</span>) {
+    xs[xs.length - <span class="tk-n">2</span>] = v + <span class="tk-n">1</span>;
+  }
+}
+
+<span class="tk-k">export</span> <span class="tk-k">function</span> overwriteAt(xs: number[], i: number): <span class="tk-k">void</span> {
+  <span class="tk-k">if</span> (<span class="tk-t">Number</span>.isSafeInteger(i) &amp;&amp; i &gt;= <span class="tk-n">0</span>) {
+    <span class="tk-k">const</span> v: number | <span class="tk-k">undefined</span> = xs.at(i);
+    <span class="tk-k">if</span> (v !== <span class="tk-k">undefined</span>) {
+      xs[i] = v + <span class="tk-n">1</span>;
+    }
+  }
+}
+
+<span class="tk-c">/** @ensures result === undefined || (safeInteger(result) &amp;&amp; 2 &lt;= result) */</span>
+<span class="tk-k">export</span> <span class="tk-k">function</span> secondLastLen(s: string): number | <span class="tk-k">undefined</span> {
+  <span class="tk-k">const</span> ch: string | <span class="tk-k">undefined</span> = s.at(-<span class="tk-n">2</span>);
+  <span class="tk-k">if</span> (ch !== <span class="tk-k">undefined</span>) {
+    <span class="tk-k">return</span> s.length;
+  }
+  <span class="tk-k">return</span> <span class="tk-k">undefined</span>;
+}</pre></details></li><li><details><summary><code>instanceof-map-after-object-check</code> <span class="kind positive">positive</span> <span class="was">gap</span> <span class="arrow">→</span> <span class="now">verified</span> <span class="why">clauseCoversRefs keeps ReadonlyMap arm past instanceof Map</span></summary><pre class="code"><span class="tk-k">export</span> <span class="tk-k">type</span> <span class="tk-t">TreeNode</span> =
+  | string
+  | number
+  | boolean
+  | <span class="tk-k">null</span>
+  | <span class="tk-t">ReadonlyMap</span>&lt;string, <span class="tk-t">TreeNode</span>&gt;;
+
+<span class="tk-k">function</span> isMapNode(node: <span class="tk-t">TreeNode</span>): node is <span class="tk-t">ReadonlyMap</span>&lt;string, <span class="tk-t">TreeNode</span>&gt; {
+  <span class="tk-k">return</span> <span class="tk-k">typeof</span> node === <span class="tk-s">&quot;object&quot;</span> &amp;&amp; node !== <span class="tk-k">null</span> &amp;&amp; node <span class="tk-k">instanceof</span> <span class="tk-t">Map</span>;
+}
+
+<span class="tk-k">export</span> <span class="tk-k">function</span> lookup(node: <span class="tk-t">TreeNode</span>, key: string): <span class="tk-t">TreeNode</span> | <span class="tk-k">undefined</span> {
+  <span class="tk-k">return</span> isMapNode(node) ? node.<span class="tk-k">get</span>(key) : <span class="tk-k">undefined</span>;
+}</pre></details></li><li><details><summary><code>array-from-union-mapfn-param</code> <span class="kind positive">positive</span> <span class="was">gap</span> <span class="arrow">→</span> <span class="now">verified</span> <span class="why">nested .meet substitution in Array.from callback parameter</span></summary><pre class="code"><span class="tk-k">export</span> <span class="tk-k">function</span> mapUnion(xs: <span class="tk-k">readonly</span> (string | number)[]): string[] {
+  <span class="tk-k">return</span> <span class="tk-t">Array</span>.<span class="tk-k">from</span>(xs, (v: string | number): string =&gt; <span class="tk-s">&quot;x&quot;</span>);
+}</pre></details></li><li><details><summary><code>invalid-escaped-array-read-defined</code> <span class="kind negative">negative</span> <span class="was">new</span> <span class="arrow">→</span> <span class="now">refused</span> <span class="why">escaping local array evicts ownedArr (Node returns [0, 100])</span></summary><pre class="code"><span class="tk-k">export</span> <span class="tk-k">function</span> badEscapedArrayReadDefined(
+  leak: (a: number[]) =&gt; <span class="tk-k">void</span>,
+): number[] {
+  <span class="tk-k">const</span> xs: number[] = [];
+  leak(xs);
+  <span class="tk-k">const</span> last: number | <span class="tk-k">undefined</span> = xs[xs.length - <span class="tk-n">1</span>];
+  <span class="tk-k">if</span> (last !== <span class="tk-k">undefined</span>) {
+    xs[xs.length - <span class="tk-n">1</span>] = last + <span class="tk-n">1</span>;
+  }
+  <span class="tk-k">return</span> xs;
+}</pre></details></li><li><code>invalid-local-array-read-write-after-pop negative new → refused</code> <span class="why">pop() invalidates local length bound (Node returns [0, 11])</span></li></ul>
+<h4 class="change">Inspection <span class="target">local-array-read-proves-write-bounds#bumpLast -dcalculus -dfacts -dcontracts -dwork</span></h4><details class="ins-src"><summary>Source: <code>pipeline/examples/local-array-read-proves-write-bounds.ts</code></summary><pre class="code"><span class="tk-k">export</span> <span class="tk-k">function</span> bumpLast(flag: boolean): number[] {
+  <span class="tk-k">const</span> xs: number[] = [];
+  <span class="tk-k">if</span> (flag) {
+    xs.push(<span class="tk-n">1</span>);
+  }
+  <span class="tk-k">const</span> last: number | <span class="tk-k">undefined</span> = xs[xs.length - <span class="tk-n">1</span>];
+  <span class="tk-k">if</span> (last !== <span class="tk-k">undefined</span>) {
+    xs[xs.length - <span class="tk-n">1</span>] = last + <span class="tk-n">1</span>;
+  }
+  <span class="tk-k">return</span> xs;
+}
+
+<span class="tk-k">export</span> <span class="tk-k">function</span> bumpAt(flag: boolean, i: number): number[] {
+  <span class="tk-k">const</span> xs: number[] = [];
+  <span class="tk-k">if</span> (flag) {
+    xs.push(<span class="tk-n">10</span>, <span class="tk-n">20</span>);
+  }
+  <span class="tk-k">const</span> v: number | <span class="tk-k">undefined</span> = xs[i];
+  <span class="tk-k">if</span> (v !== <span class="tk-k">undefined</span>) {
+    xs[i] = v + <span class="tk-n">1</span>;
+  }
+  <span class="tk-k">return</span> xs;
+}</pre></details><div class="ins-delta"><span class="ins-delta-chip ok"><span class="ins-delta-label">verdict</span> unverified <span class="arrow">→</span> verified</span></div><div class="versions stacked"><figure><figcaption>Before</figcaption><div class="inspection"><div class="ins-panel summary"><div class="ins-banner fail ins-diff-del"><span class="pill neg">✗ unverified</span><code class="ins-file">pipeline/examples/local-array-read-proves-write-bounds-refused.ts</code></div><div class="ins-unit ins-diff-del"><span class="ins-mark fail">✗</span><span class="unit">bumpLast@16</span><span class="verdict principled">[unverified]</span></div></div><div class="ins-panel calculus"><div class="ins-panel-head">calculus &amp; facts</div><div class="ins-node stopped ins-diff-del"><span class="ins-nmark">✗</span><span class="ins-nid">n5:</span><span class="ins-term"><span class="ins-slot">%xs</span>.[] := <span class="ins-slot">%xs</span>.[][<span class="ins-slot">%18</span>] := <span class="ins-slot">%20</span></span><span class="ins-loc"><span class="ins-line">line 8</span> <code>xs[xs.length - <span class="tk-n">1</span>] = last + <span class="tk-n">1</span></code></span></div><div class="ins-stop ins-diff-del"><span class="ins-stop-badge">✗ STOPPED AT n5</span> <span class="ins-stop-why">refused: expression at node 5 (0 ≤ %18 unproven)</span></div></div></div></figure><figure><figcaption>After</figcaption><div class="inspection"><div class="ins-panel summary"><div class="ins-banner ok ins-diff-add"><span class="pill ok">✓ verified</span><code class="ins-file">pipeline/examples/local-array-read-proves-write-bounds.ts</code><span class="ins-metrics"><span class="ins-metric">1 units</span><span class="ins-metric">423.2k heartbeats</span><span class="ins-metric">50 ms CPU</span></span></div><div class="ins-unit ins-diff-add"><span class="ins-mark ok">✓</span><span class="unit">bumpLast@16</span><span class="verdict ok">[verified]</span></div></div><div class="ins-panel calculus"><div class="ins-panel-head">calculus &amp; facts</div><div class="ins-elide">⋯ unchanged nodes elided ⋯</div><div class="ins-node ins-diff-add"><span class="ins-nmark"> </span><span class="ins-nid">n13:</span><span class="ins-term"><span class="ins-slot">%last</span> = <span class="ins-slot">%2</span>.call(<span class="tk-k">undefined</span>, <span class="ins-slot">%xs</span>, <span class="ins-slot">%12</span>) : <span class="tk-k">undefined</span> | number</span><span class="ins-cont">→ n12</span><span class="ins-loc"><span class="ins-line">line 6</span> <code>xs[xs.length - <span class="tk-n">1</span>]</code></span></div><div class="ins-facts-head ins-diff-add"><span class="ins-k">facts</span> <span>21 active</span> <span class="ins-fcount add">+4</span> <span class="ins-fcount drop">-0</span></div><div class="ins-fact add ins-diff-add"><span class="ins-fsign">+</span> <span>(<span class="ins-slot">%last</span> === <span class="tk-k">undefined</span>) ∨ (-<span class="tk-k">len</span>(<span class="ins-slot">%xs</span>) + <span class="ins-slot">%12</span> ≤ <span class="tk-n">-1</span>)</span></div><div class="ins-fact add ins-diff-add"><span class="ins-fsign">+</span> <span>(<span class="ins-slot">%last</span> === <span class="tk-k">undefined</span>) ∨ (-<span class="ins-slot">%12</span> ≤ <span class="tk-n">0</span>)</span></div><div class="ins-fact add ins-diff-add"><span class="ins-fsign">+</span> <span>(<span class="ins-slot">%last</span> === <span class="tk-k">undefined</span>) ∨ (int(<span class="ins-slot">%12</span>))</span></div><div class="ins-edge ins-diff-add"><span class="ins-k">edge</span> <span class="ins-cont">→ n12</span> <span>(+<span class="tk-n">3</span> <span class="tk-n">-8</span>)</span></div><div class="ins-fact add ins-diff-add"><span class="ins-fsign">+</span> <span>(<span class="ins-slot">%last</span> === <span class="tk-k">undefined</span>) ∨ (-<span class="tk-k">len</span>(<span class="ins-slot">%xs</span>) ≤ <span class="tk-n">-1</span>)</span></div><div class="ins-node ins-diff-add"><span class="ins-nmark"> </span><span class="ins-nid">n12:</span><span class="ins-term">if (<span class="ins-slot">%last</span> === <span class="tk-k">undefined</span>) → <span class="ins-slot">n3</span> else → <span class="ins-slot">n2</span></span><span class="ins-role">tag-dispatch</span><span class="ins-loc"><span class="ins-line">line 7</span> <code>last !== <span class="tk-k">undefined</span></code></span></div><div class="ins-edge ins-diff-add"><span class="ins-k">edge</span> <span class="ins-cont">→ n2</span> <span>(+<span class="tk-n">3</span> <span class="tk-n">-1</span>)</span></div><div class="ins-fact add ins-diff-add"><span class="ins-fsign">+</span> <span>-<span class="tk-k">len</span>(<span class="ins-slot">%xs</span>) ≤ <span class="tk-n">-1</span></span></div><div class="ins-elide">⋯ unchanged nodes elided ⋯</div><div class="ins-node ins-diff-add"><span class="ins-nmark"> </span><span class="ins-nid">n5:</span><span class="ins-term"><span class="ins-slot">%xs</span>.[] := <span class="ins-slot">%xs</span>.[][<span class="ins-slot">%18</span>] := <span class="ins-slot">%20</span></span><span class="ins-cont">→ n3</span><span class="ins-loc"><span class="ins-line">line 8</span> <code>xs[xs.length - <span class="tk-n">1</span>] = last + <span class="tk-n">1</span></code></span></div></div><div class="ins-panel contracts"><div class="ins-panel-head">external contracts relied on</div><div class="ins-contract-line ins-diff-add">  %ElementAt%:</div><div class="ins-contract-line ins-diff-add">      &lt;T&gt;(p0: readonly T[], p1: number) =&gt; T | undefined</div><div class="ins-contract-line ins-diff-add">      &lt;T&gt;(p0: readonly T[], p1: number) =&gt; T /* requires index(p1) &amp;&amp; p1 &lt; p0.length; ensures result === p0[p1] */</div><div class="ins-contract-line ins-diff-add">      &lt;T&gt;(p0: readonly T[], p1: number) =&gt; T | undefined /* requires clean(p0); ensures result !== undefined → safeInteger(p1) &amp;&amp; result !== undefined → 0 &lt;= p1 &amp;&amp; result !== undefined → p1 + 1 &lt;= p0.length */</div></div></div></figure></div>
+<h4 class="change">Inspection <span class="target">instanceof-map-after-object-check#isMapNode -dcalculus -dfacts -dwork</span></h4><details class="ins-src"><summary>Source: <code>pipeline/examples/instanceof-map-after-object-check.ts</code></summary><pre class="code"><span class="tk-k">export</span> <span class="tk-k">type</span> <span class="tk-t">TreeNode</span> =
+  | string
+  | number
+  | boolean
+  | <span class="tk-k">null</span>
+  | <span class="tk-t">ReadonlyMap</span>&lt;string, <span class="tk-t">TreeNode</span>&gt;;
+
+<span class="tk-k">function</span> isMapNode(node: <span class="tk-t">TreeNode</span>): node is <span class="tk-t">ReadonlyMap</span>&lt;string, <span class="tk-t">TreeNode</span>&gt; {
+  <span class="tk-k">return</span> <span class="tk-k">typeof</span> node === <span class="tk-s">&quot;object&quot;</span> &amp;&amp; node !== <span class="tk-k">null</span> &amp;&amp; node <span class="tk-k">instanceof</span> <span class="tk-t">Map</span>;
+}
+
+<span class="tk-k">export</span> <span class="tk-k">function</span> lookup(node: <span class="tk-t">TreeNode</span>, key: string): <span class="tk-t">TreeNode</span> | <span class="tk-k">undefined</span> {
+  <span class="tk-k">return</span> isMapNode(node) ? node.<span class="tk-k">get</span>(key) : <span class="tk-k">undefined</span>;
+}</pre></details><div class="versions stacked"><figure><figcaption>Before</figcaption><div class="inspection"><div class="ins-panel summary"><div class="ins-node stopped ins-diff-del"><span class="ins-nmark">✗</span><span class="ins-nid">n0:</span><span class="ins-term">return <span class="ins-slot">%1</span>.call(<span class="tk-k">undefined</span>, <span class="ins-slot">%node</span>)</span><span class="ins-loc"><span class="ins-line">line 9</span> <code>node <span class="tk-k">instanceof</span> <span class="tk-t">Map</span></code></span></div><div class="ins-stop ins-diff-del"><span class="ins-stop-badge">✗ STOPPED AT n0</span> <span class="ins-stop-why">refused: return at node 0: the promise</span></div><div class="ins-raw ins-diff-del">subtype [promise]: { readonly [<span class="tk-k">sym</span><span class="ins-slot">#1863489035553</span>]: string; readonly size: number } &lt;: { readonly size: number } ✗</div></div></div></figure><figure><figcaption>After</figcaption><div class="inspection"><div class="ins-panel summary"><div class="ins-banner ok ins-diff-add"><span class="pill ok">✓ verified</span><code class="ins-file">pipeline/examples/instanceof-map-after-object-check.ts</code><span class="ins-metrics"><span class="ins-metric">1 units</span><span class="ins-metric">381.4k heartbeats</span><span class="ins-metric">50 ms CPU</span></span></div><div class="ins-node ins-diff-add"><span class="ins-nmark"> </span><span class="ins-nid">n0:</span><span class="ins-term"><span class="ins-slot">%8</span> = <span class="ins-slot">%1</span>.call(<span class="tk-k">undefined</span>, <span class="ins-slot">%node</span>) : <span class="tk-k">true</span> | <span class="tk-k">false</span>;  return <span class="ins-slot">%8</span></span><span class="ins-loc"><span class="ins-line">line 9</span> <code>node <span class="tk-k">instanceof</span> <span class="tk-t">Map</span></code></span></div></div></div></figure></div>
+<h4 class="change">Soundness</h4><div class="prose"><p><code>NoNonIndexOwnFields</code>, strengthened <code>FreshRegionAt</code>/<code>OwnedArrays</code>, <code>Effect.preClean</code> (<code>Effect.Requires</code>, <code>Effect.covers</code>, <code>preconditionHolds_sound_clean</code>, <code>requiresTree_sound_clean</code>, <code>LocalConfinement</code> soundness, <code>PolyCalls.polyApp</code> <code>preClean.isEmpty</code> guard, full <code>TolerantFrames</code> soundness chain), <code>eliminateEithers_holds</code> on nested guarded facts, and <code>factRefine_sound</code> are proved in Lean with zero <code>sorry</code> and zero new axioms (<code>AxiomCheck</code> and <code>TolerantFrames.Tests.AxiomCheck</code> pass). <code>checkNodeFast</code> short-circuits <code>dOkClean</code> via <code>derivChecked_nil_mono</code>. Negative controls and Node witnesses confirm escaped local arrays, external arrays, and post-<code>pop()</code> writes remain refused, and forged-fragment controls verify non-canonical empty <code>preClean</code> and non-owned-array <code>preClean</code> slots are rejected.</p></div>
+<h4 class="change">Validation</h4><div class="prose"><p>Local <code>lake build verifier Verification.Tests.AxiomCheck</code> (1249/1249 jobs) and <code>make rules-pdf</code> (1294/1294 jobs, including <code>TolerantFrames.Tests.AxiomCheck</code>), 28/28 targeted pipeline cases, all 181 single-pass controls (including <code>preClean</code> forged-fragment control), <code>tests/native-contracts.mts</code> (25/25 under Node), <code>tests/node-runs.mts</code>, <code>tests/rule-inventory.mts</code> (152 signatures), <code>tests/perf-work.mts</code> (0% variance, 5.01x scaling), <code>tests/cli-inspection.mts</code>, <code>tests/docs.mts</code> (101 docs, 872 citations, 0 problems), <code>dev/generated-sections.mts --check</code>, and targeted census on <code>tools/type-graph.mts</code> (9/9 functions, 132/132 units, 100.0%).</p></div>
+<dl class="facts"><dt>Parts</dt><dd><span class="chip strong">lean-semantics</span> <span class="chip">lean-rules</span> <span class="chip">lean-proofs</span> <span class="chip strong">wire</span> <span class="chip strong">trust</span> <span class="chip">docs</span> <span class="chip">tests</span> <span class="chip">tools</span></dd><dt>Lean</dt><dd>Verification.Footprints.NoNonIndexOwnFields · Verification.Confinement.OwnedArrays · Verification.CallEffects.Effect.preClean · Verification.CallEffects.Effect.Requires · Verification.PromiseCalls.preconditionHolds_sound_clean · Verification.PromiseCalls.requiresTree_sound_clean · Verification.LocalConfinement.derivChecked_nil_mono · Verification.HeapKnowledge.eliminateEithers_holds · Verification.BranchRefinement.clauseCoversRefs · Verification.BranchRefinement.slotCoversFactFields · Verification.BranchRefinement.factRefine_sound · Verification.SourceSynthesis.meetsIn</dd><dt>Wire</dt><dd>optional non-empty <code>preClean?: readonly number[]</code> on <code>CallEffect</code> (<code>EffectCodec.encode</code>/<code>decode</code>/<code>effectsRead</code>)</dd><dt>Trust</dt><dd><span class="trust">`%ElementAt%` adds a `preClean: [1]` clean-array overload stating `result !== undefined → safeInteger(k) &amp;&amp; 0 &lt;= k &amp;&amp; k &lt; xs.length` (sound under JS `-0 === 0` property-key conversion on arrays with no non-index own properties); `Array.prototype.at` and `String.prototype.at` add non-negative (`index &lt; length`) and negative (`0 &lt;= length + index`) index-bound overloads per ECMA-262</span></dd><dt>Tests</dt><dd><span class="test pos">local-array-read-proves-write-bounds</span> <span class="test pos">array-read-proves-write-bounds</span> <span class="test pos">array-at-read-proves-write-bounds</span> <span class="test pos">instanceof-map-after-object-check</span> <span class="test pos">array-from-union-mapfn-param</span> <span class="test neg">invalid-escaped-array-read-defined</span> <span class="test neg">invalid-local-array-read-write-after-pop</span> <span class="test forged">preClean-empty-and-non-owned-slot</span></dd></dl>
+<details><summary>86 files changed, 2105 insertions(+), 767 deletions(-)</summary><pre class="code"> docs/FOOTPRINTS.md                                 |   8 +-
+ docs/REQUEST-PROTOCOL.md                           |   8 +-
+ docs/SOURCE-CONTRACTS.md                           |   3 +-
+ docs/drafts/clean-array-element-reads.md           | 108 +++++++
+ lean/Verification/Programs/BranchRefinement.lean   |  62 +++-
+ .../Verification/Programs/CertificateProducer.lean |   2 +-
+ .../Programs/EffectSpecCheck/Preservation.lean     |  19 +-
+ .../Programs/EffectSpecCheck/SoundnessNode.lean    |   4 +-
+ .../Programs/EffectSpecCheck/SoundnessStep.lean    |  22 +-
+ lean/Verification/Programs/ExpressionEffects.lean  |  14 +-
+ .../Programs/LocalConfinement/Defs.lean            | 119 +++++--
+ .../Programs/LocalConfinement/Soundness.lean       |  73 +++--
+ lean/Verification/Programs/Parametricity.lean      |  22 +-
+ lean/Verification/Programs/PolyCalls/Checkers.lean |   4 +-
+ .../Programs/PolyCalls/GoalCheckers.lean           |   2 +-
+ .../Verification/Programs/ProgramCertificates.lean |   6 +-
+ lean/Verification/Programs/PromiseCalls.lean       | 352 ++++++++++++++++-----
+ lean/Verification/Programs/SinglePass.lean         | 114 ++++---
+ .../Programs/TolerantFramesComposeRunSound.lean    |   2 +-
+ .../Programs/TolerantFramesComposeYields.lean      |  54 ++--
+ .../Programs/TolerantFramesConfined.lean           |  52 ++-
+ .../Programs/TolerantFramesDriverChecks.lean       |   7 +-
+ .../Programs/TolerantFramesDriverEntry.lean        |  22 +-
+ .../Programs/TolerantFramesDriverRecords.lean      |   8 +-
+ .../Programs/TolerantFramesDriverSettle.lean       |  10 +-
+ .../Programs/TolerantFramesDriverSetup.lean        |   5 +-
+ .../Programs/TolerantFramesDriverSummaries.lean    |  35 +-
+ .../Programs/TolerantFramesDriverVisitRest.lean    |  10 +-
+ .../Programs/TolerantFramesDriverWalk.lean         | 115 +++++--
+ .../Programs/TolerantFramesExitAux.lean            |   7 +-
+ .../Programs/TolerantFramesExitExecution.lean      |   2 +-
+ .../Programs/TolerantFramesGuaranteeTarget.lean    |   6 +
+ .../Programs/TolerantFramesNodeCallFresh.lean      |  51 +--
+ .../Programs/TolerantFramesNodeExitTrace.lean      |   2 +-
+ .../Programs/TolerantFramesNodeLabels.lean         |   6 +-
+ .../Programs/TolerantFramesNodePromise.lean        |   4 +-
+ .../Programs/TolerantFramesNodeReturns.lean        |   8 +-
+ .../Programs/TolerantFramesPoly/Helpers.lean       | 122 ++++---
+ .../Programs/TolerantFramesPoly/WalkSound.lean     | 101 +++---
+ .../Programs/TolerantFramesRegionalHeld.lean       |  16 +-
+ .../Programs/TolerantFramesRegionalRecorded.lean   |   8 +-
+ .../Programs/TolerantFramesRegionalTyping.lean     |  71 +++--
+ .../Programs/TolerantFramesRunSound.lean           |   2 +-
+ .../Programs/TolerantFramesSinglePassSound.lean    |   5 +-
+ lean/Verification/Programs/TolerantFramesSpec.lean |  47 ++-
+ .../Programs/TolerantFramesStepLink.lean           | 147 ++++++---
+ .../Programs/TolerantFramesStepLinkSound.lean      | 213 +++++++++----
+ .../Programs/TolerantFramesStepSummaries.lean      |  10 +-
+ .../Programs/TolerantFramesStoreOpsNames.lean      |  21 ++
+ .../Programs/TolerantFramesVisitSummaries.lean     |   4 +-
+ .../Programs/TolerantFramesWalkReassignStep.lean   |  52 ++-
+ .../Programs/TolerantFramesWalkReassignWalk.lean   |  25 +-
+ lean/Verification/Programs/TypingBasics.lean       |   4 +-
+ lean/Verification/Programs/VariadicTyping.lean     |   6 +-
+ lean/Verification/Semantics/Exits/CallEffects.lean |  42 ++-
+ .../Semantics/Exits/ContractExits.lean             |   2 +-
+ .../Semantics/Exits/EffectSignatures.lean          |  67 ++--
+ .../Semantics/Exits/ExitSummaries.lean             |   9 +-
+ .../Semantics/Facts/HeapKnowledge.lean             | 102 +++++-
+ .../Semantics/Footprints/ClosedFootprints.lean     |  31 +-
+ lean/Verification/Semantics/Reach/Confinement.lean |  28 +-
+ .../Semantics/Reach/ModuleOwnership.lean           |   2 +-
+ lean/Verification/Source/Claims/Json.lean          |  17 +-
+ .../Source/Claims/PassUnitRealize.lean             |  10 +-
+ .../Verification/Source/Claims/TypeComparison.lean |   2 +-
+ lean/Verification/Source/EffectCodec.lean          | 105 +++---
+ lean/Verification/Source/Synthesis.lean            |   6 +-
+ lean/Verification/Types/PositiveRules.lean         |   2 +-
+ pipeline/cases.mts                                 |  12 +-
+ .../array-at-read-proves-write-bounds-refused.ts   |   6 -
+ .../examples/array-at-read-proves-write-bounds.ts  |  31 ++
+ ...-refused.ts =&gt; array-from-union-mapfn-param.ts} |   0
+ ...efused.ts =&gt; array-read-proves-write-bounds.ts} |   0
+ ...sed.ts =&gt; instanceof-map-after-object-check.ts} |   0
+ .../examples/invalid-escaped-array-read-defined.ts |  11 +
+ ...=&gt; invalid-local-array-read-write-after-pop.ts} |   5 +-
+ .../local-array-read-proves-write-bounds.ts        |  23 ++
+ pipeline/verify-source.mts                         |   1 +
+ tests/native-contracts.mts                         |  15 +
+ tests/node-runs.mts                                |  21 ++
+ tests/single-pass-controls.mts                     |  32 ++
+ tools/contracts/arrays.d.ts                        |  11 +
+ tools/contracts/primitives.d.ts                    |  18 +-
+ tools/declaration-types.mts                        |   1 +
+ tools/intrinsics.mts                               |  11 +-
+ tools/type-graph.mts                               |  47 ++-</pre></details>
 </article>
 </main></body></html>
