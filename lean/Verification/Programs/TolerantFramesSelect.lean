@@ -333,33 +333,37 @@ pass's tree check holds. -/
     · cases hc
 
 /-- The layers of `Checker.ordinary` over a base checker. -/
-@[nospecialize] def ordinaryOver {G : NormalGraph ι} {images : InstanceImageCheck G} (base : Checker G images) :
+@[nospecialize] def ordinaryOver {G : NormalGraph ι} {images : InstanceImageCheck G} (base : Checker G images)
+    (cbPosts : List (CodeEntry ι) := []) :
     Checker G images :=
-  base.keepingCalls.keepingOwnCalls.allocatingCalls.requiringCalls.elementCalls.ensuringCalls
+  (base.keepingCalls.keepingOwnCalls.allocatingCalls.requiringCalls.elementCalls.ensuringCalls.callbackResultCalls cbPosts)
     |>.negatingSlots.indexing.boundedWrites.keepingStable
 
 /-- `Checker.ordinary`'s layers over `passSteps`. -/
-@[nospecialize] def passOrdinary (G : NormalGraph ι) (images : InstanceImageCheck G) : Checker G images :=
-  ordinaryOver (passSteps G images)
+@[nospecialize] def passOrdinary (G : NormalGraph ι) (images : InstanceImageCheck G)
+    (cbPosts : List (CodeEntry ι) := []) : Checker G images :=
+  ordinaryOver (passSteps G images) cbPosts
 
 /-- **Under the pass's tree check, `Checker.ordinary`'s `select` is
 `passOrdinary`'s `run`**: every layer reads its base at the same step. -/
 theorem ordinary_select_eq {G : NormalGraph ι} {images : InstanceImageCheck G} {j : Sequent ι}
     {k : HeapKnowledge.Knowledge} {e : StepEvidence ι} {codes : CodeEntry ι → Bool} {sums : List (ReadSummary ι)}
+    {cbPosts : List (CodeEntry ι)}
     (hok : passTreeOk G images k codes sums e = true) :
-    (Checker.ordinary G images).select j k e codes sums = (passOrdinary G images).run j k e codes sums := by
+    (Checker.ordinary G images cbPosts).select j k e codes sums = (passOrdinary G images cbPosts).run j k e codes sums := by
   simp only [Checker.ordinary, passOrdinary, ordinaryOver, Checker.keepingStable, Checker.boundedWrites,
-    Checker.indexing, Checker.emptyArrays, Checker.negatingSlots, Checker.ensuringCalls, Checker.elementCalls,
-    Checker.requiringCalls, Checker.allocatingCalls, Checker.keepingOwnCalls, Checker.keepingCalls,
-    Checker.steps, passSteps, hok, ite_true]
+    Checker.indexing, Checker.emptyArrays, Checker.negatingSlots, Checker.callbackResultCalls,
+    Checker.ensuringCalls, Checker.elementCalls, Checker.requiringCalls, Checker.allocatingCalls,
+    Checker.keepingOwnCalls, Checker.keepingCalls, Checker.steps, passSteps, hok, ite_true]
 
 /-- **The pass's selected output is `passOrdinary`'s `run`**: the premise
 every step theorem of this development takes of a checker's `run`. -/
 theorem select_run {G : NormalGraph ι} {images : InstanceImageCheck G} {j : Sequent ι}
     {k out : HeapKnowledge.Knowledge} {e : StepEvidence ι} {codes : CodeEntry ι → Bool} {sums : List (ReadSummary ι)}
+    {cbPosts : List (CodeEntry ι)}
     (hok : passTreeOk G images k codes sums e = true)
-    (hsel : ((Checker.ordinary G images).select j k e codes sums).value = some out) :
-    ((passOrdinary G images).run j k e codes sums).value = some out := by
+    (hsel : ((Checker.ordinary G images cbPosts).select j k e codes sums).value = some out) :
+    ((passOrdinary G images cbPosts).run j k e codes sums).value = some out := by
   rw [← ordinary_select_eq hok]; exact hsel
 
 /-- **The pass's selected output is sound**: from the Boolean conditions the
@@ -367,15 +371,16 @@ pass evaluates (`select` at line 1260 or 1335, the tree check at 1276–1282),
 the conclusion `Checker.sound` states for `run`. -/
 theorem ordinary_select_sound {G : NormalGraph ι} {images : InstanceImageCheck G} {j : Sequent ι}
     {k out : HeapKnowledge.Knowledge} {e : StepEvidence ι} {codes : CodeEntry ι → Bool} {sums : List (ReadSummary ι)}
+    {cbPosts : List (CodeEntry ι)}
     (hok : passTreeOk G images k codes sums e = true)
-    (hsel : ((Checker.ordinary G images).select j k e codes sums).value = some out)
+    (hsel : ((Checker.ordinary G images cbPosts).select j k e codes sums).value = some out)
     (hcodes : CodesSound G codes) (hsums : SummariesSound G images sums)
     {ρ : Env} {n : Nat} {W : WorldT n} {h : Heap}
     (he : EnvOk G j.context ρ n W) (hk : HeapKnowledge.Holds k ε ρ h) (hw : WorldAdm W) (hh : HeapOk n W h)
     (href : RefsOk W (instantiate 0 ρ j.term)) (hρ : RootsOk W ρ) :
     SafePost (excOf G) (meaning G j.type) (fun h' v => HeapKnowledge.Holds out ε (push v ρ) h') n W h
       (instantiate 0 ρ j.term) :=
-  (passOrdinary G images).sound (select_run hok hsel) hcodes hsums he hk hw hh href hρ
+  (passOrdinary G images cbPosts).sound (select_run hok hsel) hcodes hsums he hk hw hh href hρ
 
 /-- **A qualified body's `select` is its `run`** (`selectChecks`, line 1276). -/
 theorem withSubtyping_select {G : NormalGraph ι} {images : InstanceImageCheck G} (subtyping : BodySubtyping G)
@@ -416,7 +421,7 @@ def passWholeCheck (G : NormalGraph ι) (images : InstanceImageCheck G) (kE' : H
 /-- The checker whose `run` the pass's selected output is: `passOrdinary`
 for the ordinary checker, the qualified body's checker itself. -/
 @[nospecialize] def passRunChecker : SinglePass.PassChecker G images → Checker G images
-  | .ordinary => passOrdinary G images
+  | .ordinary cbPosts => passOrdinary G images cbPosts
   | .qualified s o => Checker.withSubtyping G images s o
 
 /-- **The pass's tree check gives `passTreeOk` at the step's facts**, for the
@@ -471,7 +476,7 @@ theorem pass_select_run {pc : SinglePass.PassChecker G images} {j : Sequent ι} 
     (hsel : (pc.checker.select j k e codes sums).value = some out) :
     ((passRunChecker pc).run j k e codes sums).value = some out := by
   cases pc with
-  | ordinary => exact select_run (hok rfl) hsel
+  | ordinary _ => exact select_run (hok rfl) hsel
   | qualified s o => exact hsel
 
 /-- **The output the pass applies at a step over its own facts is its

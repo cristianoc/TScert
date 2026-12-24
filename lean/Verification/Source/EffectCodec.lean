@@ -1120,6 +1120,7 @@ def factJ : IndexFact → Json
       (obj ["slot", "path", "other", "otherPath"] [natJ a, strsJ p, natJ b, strsJ q])
   | .same a b => tagged "same" (obj ["slot", "other"] [natJ a, natJ b])
   | .ownKey a b => tagged "ownKey" (obj ["object", "key"] [natJ a, natJ b])
+  | .closure .. => Json.null
 
 def factOf : Nat → Json → Except String IndexFact
   | 0, _ => .error "a fact nested beyond the limit"
@@ -1190,18 +1191,19 @@ def factOf : Nat → Json → Except String IndexFact
       pure (.ownKey (← under "object" (natOf a)) (← under "key" (natOf b)))
     | _ => throw "no index fact"
 
-theorem factOf_factJ (F : IndexFact) : ∀ n, factDepth F ≤ n → factOf n (factJ F) = .ok F := by
+theorem factOf_factJ (F : IndexFact) (hw : F.wireOk = true) : ∀ n, factDepth F ≤ n → factOf n (factJ F) = .ok F := by
   induction F with
   | either a b iha ihb =>
     intro n hn
+    simp only [IndexFact.wireOk, Bool.and_eq_true] at hw
     obtain ⟨m, rfl⟩ : ∃ m, n = m + 1 := ⟨n - 1, by simp [factDepth] at hn; omega⟩
-    have ha := iha m (by simp [factDepth] at hn; omega)
-    have hb := ihb m (by simp [factDepth] at hn; omega)
+    have ha := iha hw.1 m (by simp [factDepth] at hn; omega)
+    have hb := ihb hw.2 m (by simp [factDepth] at hn; omega)
     simp [factJ, factOf, fields_obj, ha, hb] <;> try rfl
   | guarded k p g b ih =>
     intro n hn
     obtain ⟨m, rfl⟩ : ∃ m, n = m + 1 := ⟨n - 1, by simp [factDepth] at hn; omega⟩
-    have hb := ih m (by simp [factDepth] at hn; omega)
+    have hb := ih hw m (by simp [factDepth] at hn; omega)
     simp [factJ, factOf, fields_obj, hb] <;> try rfl
   | every k p start stop body =>
     intro n hn
@@ -1220,6 +1222,7 @@ theorem factOf_factJ (F : IndexFact) : ∀ n, factDepth F ≤ n → factOf n (fa
     intro n hn
     obtain ⟨m, rfl⟩ : ∃ m, n = m + 1 := ⟨n - 1, by simp [factDepth] at hn; omega⟩
     simp [factJ, factOf, fields_obj, linearOf_linearJ termOf termJ termOf_termJ] <;> try rfl
+  | closure _ _ _ => simp [IndexFact.wireOk] at hw
   | _ =>
     intro n hn
     obtain ⟨m, rfl⟩ : ∃ m, n = m + 1 := ⟨n - 1, by simp [factDepth] at hn; omega⟩
@@ -1237,6 +1240,7 @@ def postLitOk : OperationPostF WitnessSeq → Bool
   | .arith _ l r _ => witnessLitOk l && witnessLitOk r
   | .stringRead _ i _ => witnessLitOk i
   | .push _ _ args => seqLitOk args
+  | .fact _ _ F => F.wireOk
   | .elementsWhen _ v _ _ => v.isLiteral
   | _ => true
 
@@ -1332,7 +1336,7 @@ theorem postOf_postJ (q : OperationPostF WitnessSeq) (hl : postLitOk q = true) (
     simp [postJ, postOf, fields_obj, seqOf_seqJ args (by simpa [postLitOk] using hl) n (by simpa [postDepth] using hn)]
       <;> try rfl
   | fact ph l F =>
-    simp [postJ, postOf, fields_obj, factOf_factJ F n (by simpa [postDepth] using hn)] <;> try rfl
+    simp [postJ, postOf, fields_obj, factOf_factJ F (by simpa [postLitOk] using hl) n (by simpa [postDepth] using hn)] <;> try rfl
   | elementsWhen x v y R =>
     simp [postJ, postOf, fields_obj, litOf_litJ (by simpa [postLitOk] using hl)] <;> try rfl
   | viewWrite x i v g =>
@@ -1499,30 +1503,36 @@ def polyEffectOf (d : Nat) (j : Json) : Except String PolyEffect := do
     ← under "callbacks" (listOf (callbackParamOf d) cbs), ← under "ownConfined" (boolOf oc)⟩
 
 private theorem callbackPreOf_callbackPreJ (p : Nat × List IndexFact) (d : Nat)
+    (hw : p.2.all IndexFact.wireOk = true)
     (h : maxOf factDepth p.2 ≤ d) : callbackPreOf d (callbackPreJ p) = .ok p := by
   have h1 := listOf_listJ (factOf d) factJ p.2 fun F hF =>
-    factOf_factJ F d (Nat.le_trans (le_maxOf factDepth hF) h)
+    factOf_factJ F (List.all_eq_true.mp hw F hF) d (Nat.le_trans (le_maxOf factDepth hF) h)
   simp [callbackPreOf, callbackPreJ, fields_obj, h1]
 
 private theorem callbackParamOf_callbackParamJ (c : CallbackParamSpec) (d : Nat)
+    (hw : c.callbackPre.all (fun p => p.2.all IndexFact.wireOk) = true)
     (h : callbackPreDepth c.callbackPre ≤ d) : callbackParamOf d (callbackParamJ c) = .ok c := by
   have hpre : optOf (callbackPreOf d) (optJ callbackPreJ c.callbackPre) = .ok c.callbackPre := by
     apply optOf_optJ (callbackPreOf d) callbackPreJ c.callbackPre (fun _ => by simp [callbackPreJ, obj, Json.mkObj])
     intro a ha
-    rw [ha] at h
-    exact callbackPreOf_callbackPreJ a d h
+    rw [ha] at h hw
+    exact callbackPreOf_callbackPreJ a d (by simpa using hw) h
   simp [callbackParamOf, callbackParamJ, fields_obj, hpre]
 
 private theorem polyEffectOf_polyEffectJ (pe : PolyEffect) (d : Nat)
+    (hw : pe.callbacks.all (fun c => c.callbackPre.all (fun p => p.2.all IndexFact.wireOk)) = true)
     (h : maxOf (fun c => callbackPreDepth c.callbackPre) pe.callbacks ≤ d) :
     polyEffectOf d (polyEffectJ pe) = .ok pe := by
   have hbs := listOf_listJ effectSpecOf effectSpecJ pe.bounds (fun s _ => effectSpecOf_effectSpecJ s)
   have hcbs := listOf_listJ (callbackParamOf d) callbackParamJ pe.callbacks fun c hc =>
-    callbackParamOf_callbackParamJ c d (Nat.le_trans (le_maxOf (fun x => callbackPreDepth x.callbackPre) hc) h)
+    callbackParamOf_callbackParamJ c d (List.all_eq_true.mp hw c hc)
+      (Nat.le_trans (le_maxOf (fun x => callbackPreDepth x.callbackPre) hc) h)
   simp [polyEffectOf, polyEffectJ, fields_obj, hbs, hcbs]
 
 def serializable (e : Effect) : Bool :=
   e.exits.normal.ensures.all formulaOk && e.exits.exceptional.ensures.all formulaOk &&
+    e.pre.all IndexFact.wireOk &&
+    e.poly.all (fun pe => pe.callbacks.all fun c => c.callbackPre.all fun p => p.2.all IndexFact.wireOk) &&
     e.specWf && e.polyWf && e.modOwner.isNone &&
     decide (max (max (max (exitDepth e.exits.normal) (exitDepth e.exits.exceptional)) (maxOf factDepth e.pre))
       (polyDepth e.poly) ≤ nestingLimit)
@@ -1542,7 +1552,8 @@ empty), optional closed effect specification (`spec`, omitted when
 `none`), optional polymorphic effect (`poly`, omitted when `none`), optional
 `preservesPublic` flag (omitted when `false`), optional `publicResult`
 flag (omitted when `false`), optional `preservesPublicHeap` flag
-(omitted when `false`), and optional `noPrivLeak` flag (omitted when `false`). -/
+(omitted when `false`), optional `noPrivLeak` flag (omitted when `false`), and
+optional `resultElementsFrom` callback parameter index (omitted when `none`). -/
 def encode (e : Effect) : Json :=
   let ks := ["exits", "promise", "requires", "pre"] ++
     (if e.preClean.isEmpty then [] else ["preClean"]) ++
@@ -1551,7 +1562,8 @@ def encode (e : Effect) : Json :=
     (if e.preservesPublic then ["preservesPublic"] else []) ++
     (if e.publicResult then ["publicResult"] else []) ++
     (if e.preservesPublicHeap then ["preservesPublicHeap"] else []) ++
-    (if e.noPrivLeak then ["noPrivLeak"] else [])
+    (if e.noPrivLeak then ["noPrivLeak"] else []) ++
+    e.resultElementsFrom.elim [] (fun _ => ["resultElementsFrom"])
   let vs := [exitsJ e.exits, optJ promiseJ e.promise, optJ predJ e.requires, listJ factJ e.pre] ++
     (if e.preClean.isEmpty then [] else [listJ natJ e.preClean]) ++
     e.spec.elim [] (fun sp => [effectSpecJ sp]) ++
@@ -1559,7 +1571,8 @@ def encode (e : Effect) : Json :=
     (if e.preservesPublic then [Json.bool true] else []) ++
     (if e.publicResult then [Json.bool true] else []) ++
     (if e.preservesPublicHeap then [Json.bool true] else []) ++
-    (if e.noPrivLeak then [Json.bool true] else [])
+    (if e.noPrivLeak then [Json.bool true] else []) ++
+    e.resultElementsFrom.elim [] (fun p => [natJ p])
   obj ks vs
 
 def parseOptField {α : Type} (tag : String) (f : Json → Except String α) (r : Except String Json) :
@@ -1589,8 +1602,9 @@ def parse (j : Json) : Except String Effect := do
   let pr ← parseOptBool "publicResult" (j.getObjVal? "publicResult")
   let pph ← parseOptBool "preservesPublicHeap" (j.getObjVal? "preservesPublicHeap")
   let npl ← parseOptBool "noPrivLeak" (j.getObjVal? "noPrivLeak")
+  let ref ← parseOptField "resultElementsFrom" natOf (j.getObjVal? "resultElementsFrom")
   pure ⟨← under "exits" (exitsOf x), ← under "promise" (optOf promiseOf p), ← under "requires" (optOf predOf r),
-    ← under "pre" (listOf (factOf nestingLimit) pre), pc, sp, pe, pp, pr, pph, npl, none⟩
+    ← under "pre" (listOf (factOf nestingLimit) pre), pc, sp, pe, pp, pr, pph, npl, none, ref⟩
 
 private theorem getObjVal_obj_none {ks : List String} {vs : List Json} {k : String}
     (hlen : ks.length = vs.length) (hnot : k ∉ ks) :
@@ -1668,20 +1682,20 @@ private theorem zip_append_eq {α β : Type} {xs₁ xs₂ : List α} {ys₁ ys�
     | cons b ys₁ => simp [ih (by simpa using h)]
 
 theorem parse_encode {e : Effect} (h : Serializable e) : parse (encode e) = .ok e := by
-  obtain ⟨⟨qn, qe⟩, p, r, pre, pc, sp, po, pp, pr, pph, npl, mo⟩ := e
+  obtain ⟨⟨qn, qe⟩, p, r, pre, pc, sp, po, pp, pr, pph, npl, mo, ref⟩ := e
   simp only [Serializable, serializable, Bool.and_eq_true, Option.isNone_iff_eq_none, decide_eq_true_eq] at h
-  obtain ⟨⟨⟨⟨⟨hn, he⟩, _hsp⟩, _hpo⟩, rfl⟩, hd⟩ := h
+  obtain ⟨⟨⟨⟨⟨⟨⟨hn, he⟩, hprew⟩, hpow⟩, _hsp⟩, _hpo⟩, rfl⟩, hd⟩ := h
   clear _hsp _hpo
   have h1 := exitOf_exitJ qn hn nestingLimit (by simp at hd; omega)
   have h2 := exitOf_exitJ qe he nestingLimit (by simp at hd; omega)
   have h3 := optOf_optJ promiseOf promiseJ p promiseJ_ne_null (fun a _ => promiseOf_promiseJ a)
   have h4 := optOf_optJ predOf predJ r predJ_ne_null (fun a _ => predOf_predJ a)
   have h5 := listOf_listJ (factOf nestingLimit) factJ pre fun F hF =>
-    factOf_factJ F nestingLimit (Nat.le_trans (le_maxOf factDepth hF) (by simp at hd; omega))
+    factOf_factJ F (List.all_eq_true.mp hprew F hF) nestingLimit (Nat.le_trans (le_maxOf factDepth hF) (by simp at hd; omega))
   have hpo_round : ∀ pe, po = some pe → polyEffectOf nestingLimit (polyEffectJ pe) = .ok pe := by
     intro pe hpe; subst hpe
-    exact polyEffectOf_polyEffectJ pe nestingLimit (by simp [polyDepth] at hd; omega)
-  clear hd hn he
+    exact polyEffectOf_polyEffectJ pe nestingLimit (by simpa using hpow) (by simp [polyDepth] at hd; omega)
+  clear hd hn he hprew hpow
   let baseKs : List String := ["exits", "promise", "requires", "pre"]
   let baseVs : List Json := [exitsJ ⟨qn, qe⟩, optJ promiseJ p, optJ predJ r, listJ factJ pre]
   let kPc : List String := if pc.isEmpty then [] else ["preClean"]
@@ -1698,12 +1712,14 @@ theorem parse_encode {e : Effect} (h : Serializable e) : parse (encode e) = .ok 
   let vPph : List Json := if pph then [Json.bool true] else []
   let kNpl : List String := if npl then ["noPrivLeak"] else []
   let vNpl : List Json := if npl then [Json.bool true] else []
-  let extKs := kPc ++ kSp ++ kPo ++ kPp ++ kPr ++ kPph ++ kNpl
-  let extVs := vPc ++ vSp ++ vPo ++ vPp ++ vPr ++ vPph ++ vNpl
+  let kRef : List String := ref.elim [] (fun _ => ["resultElementsFrom"])
+  let vRef : List Json := ref.elim [] (fun p => [natJ p])
+  let extKs := kPc ++ kSp ++ kPo ++ kPp ++ kPr ++ kPph ++ kNpl ++ kRef
+  let extVs := vPc ++ vSp ++ vPo ++ vPp ++ vPr ++ vPph ++ vNpl ++ vRef
   let allKs := baseKs ++ extKs
   let allVs := baseVs ++ extVs
-  have henc : encode ⟨⟨qn, qe⟩, p, r, pre, pc, sp, po, pp, pr, pph, npl, none⟩ = obj allKs allVs := by
-    dsimp only [encode, allKs, allVs, extKs, extVs, baseKs, baseVs, kPc, vPc, kSp, vSp, kPo, vPo, kPp, vPp, kPr, vPr, kPph, vPph, kNpl, vNpl]
+  have henc : encode ⟨⟨qn, qe⟩, p, r, pre, pc, sp, po, pp, pr, pph, npl, none, ref⟩ = obj allKs allVs := by
+    dsimp only [encode, allKs, allVs, extKs, extVs, baseKs, baseVs, kPc, vPc, kSp, vSp, kPo, vPo, kPp, vPp, kPr, vPr, kPph, vPph, kNpl, vNpl, kRef, vRef]
     simp only [List.append_assoc]
   have hlPc : kPc.length = vPc.length := by cases pc <;> rfl
   have hlSp : kSp.length = vSp.length := by cases sp <;> rfl
@@ -1712,11 +1728,12 @@ theorem parse_encode {e : Effect} (h : Serializable e) : parse (encode e) = .ok 
   have hlPr : kPr.length = vPr.length := by cases pr <;> rfl
   have hlPph : kPph.length = vPph.length := by cases pph <;> rfl
   have hlNpl : kNpl.length = vNpl.length := by cases npl <;> rfl
+  have hlRef : kRef.length = vRef.length := by cases ref <;> rfl
   have hlExt : extKs.length = extVs.length := by
-    simp only [extKs, extVs, List.length_append, hlPc, hlSp, hlPo, hlPp, hlPr, hlPph, hlNpl]
+    simp only [extKs, extVs, List.length_append, hlPc, hlSp, hlPo, hlPp, hlPr, hlPph, hlNpl, hlRef]
   have hlAll : allKs.length = allVs.length := by
     simp only [allKs, allVs, List.length_append, hlExt]; rfl
-  have hsubAll : allKs.Sublist ["exits", "promise", "requires", "pre", "preClean", "spec", "poly", "preservesPublic", "publicResult", "preservesPublicHeap", "noPrivLeak"] := by
+  have hsubAll : allKs.Sublist ["exits", "promise", "requires", "pre", "preClean", "spec", "poly", "preservesPublic", "publicResult", "preservesPublicHeap", "noPrivLeak", "resultElementsFrom"] := by
     have hpcS : kPc.Sublist ["preClean"] := by cases pc <;> simp [kPc]
     have hspS : kSp.Sublist ["spec"] := by cases sp <;> simp [kSp]
     have hpoS : kPo.Sublist ["poly"] := by cases po <;> simp [kPo]
@@ -1724,12 +1741,13 @@ theorem parse_encode {e : Effect} (h : Serializable e) : parse (encode e) = .ok 
     have hprS : kPr.Sublist ["publicResult"] := by cases pr <;> simp [kPr]
     have hpphS : kPph.Sublist ["preservesPublicHeap"] := by cases pph <;> simp [kPph]
     have hnplS : kNpl.Sublist ["noPrivLeak"] := by cases npl <;> simp [kNpl]
+    have hrefS : kRef.Sublist ["resultElementsFrom"] := by cases ref <;> simp [kRef]
     have h0 := (List.Sublist.refl baseKs).append hpcS
     have h1 := (h0.append hspS).append hpoS
-    have h2 := ((h1.append hppS).append hprS).append hpphS |>.append hnplS
+    have h2 := ((h1.append hppS).append hprS).append hpphS |>.append hnplS |>.append hrefS
     simpa only [allKs, extKs, baseKs, List.append_assoc, List.cons_append, List.nil_append] using h2
   have hnd : allKs.Nodup := List.Nodup.sublist hsubAll (by decide)
-  have hzipAll : allKs.zip allVs = baseKs.zip baseVs ++ kPc.zip vPc ++ kSp.zip vSp ++ kPo.zip vPo ++ kPp.zip vPp ++ kPr.zip vPr ++ kPph.zip vPph ++ kNpl.zip vNpl := by
+  have hzipAll : allKs.zip allVs = baseKs.zip baseVs ++ kPc.zip vPc ++ kSp.zip vSp ++ kPo.zip vPo ++ kPp.zip vPp ++ kPr.zip vPr ++ kPph.zip vPph ++ kNpl.zip vNpl ++ kRef.zip vRef := by
     dsimp only [allKs, allVs, extKs, extVs]
     have hlBase : baseKs.length = baseVs.length := rfl
     have h0 : (kPc ++ kSp).length = (vPc ++ vSp).length := by simp [hlPc, hlSp]
@@ -1737,56 +1755,62 @@ theorem parse_encode {e : Effect} (h : Serializable e) : parse (encode e) = .ok 
     have h2 : (kPc ++ kSp ++ kPo ++ kPp).length = (vPc ++ vSp ++ vPo ++ vPp).length := by simp [hlPc, hlSp, hlPo, hlPp]
     have h3 : (kPc ++ kSp ++ kPo ++ kPp ++ kPr).length = (vPc ++ vSp ++ vPo ++ vPp ++ vPr).length := by simp [hlPc, hlSp, hlPo, hlPp, hlPr]
     have h4 : (kPc ++ kSp ++ kPo ++ kPp ++ kPr ++ kPph).length = (vPc ++ vSp ++ vPo ++ vPp ++ vPr ++ vPph).length := by simp [hlPc, hlSp, hlPo, hlPp, hlPr, hlPph]
+    have h5 : (kPc ++ kSp ++ kPo ++ kPp ++ kPr ++ kPph ++ kNpl).length = (vPc ++ vSp ++ vPo ++ vPp ++ vPr ++ vPph ++ vNpl).length := by simp [hlPc, hlSp, hlPo, hlPp, hlPr, hlPph, hlNpl]
     rw [zip_append_eq hlBase,
-      zip_append_eq h4, zip_append_eq h3, zip_append_eq h2, zip_append_eq h1, zip_append_eq h0, zip_append_eq hlPc]
+      zip_append_eq h5, zip_append_eq h4, zip_append_eq h3, zip_append_eq h2, zip_append_eq h1, zip_append_eq h0, zip_append_eq hlPc]
     simp only [List.append_assoc]
-  have hnot_in : ∀ k : String, k ∉ baseKs → k ∉ kPc → k ∉ kSp → k ∉ kPo → k ∉ kPp → k ∉ kPr → k ∉ kPph → k ∉ kNpl → k ∉ allKs := by
-    intro k h0 hpc h1 h2 h3 h4 h5 h6 hm
+  have hnot_in : ∀ k : String, k ∉ baseKs → k ∉ kPc → k ∉ kSp → k ∉ kPo → k ∉ kPp → k ∉ kPr → k ∉ kPph → k ∉ kNpl → k ∉ kRef → k ∉ allKs := by
+    intro k h0 hpc h1 h2 h3 h4 h5 h6 h7 hm
     simp only [allKs, extKs, List.mem_append] at hm
-    rcases hm with h | ((((((h | h) | h) | h) | h) | h) | h) <;> contradiction
+    rcases hm with h | (((((((h | h) | h) | h) | h) | h) | h) | h) <;> contradiction
   have hbase : fields (obj allKs allVs) baseKs = .ok baseVs :=
     fields_obj_prefix hnd rfl hlExt
   have hpc_get : (obj allKs allVs).getObjVal? "preClean" =
       if pc.isEmpty then .error "property not found: preClean" else .ok (listJ natJ pc) := by
     cases pc with
-    | nil => exact getObjVal_obj_none hlAll (hnot_in _ (by decide) (by simp [kPc]) (by cases sp <;> simp [kSp]) (by cases po <;> simp [kPo]) (by cases pp <;> simp [kPp]) (by cases pr <;> simp [kPr]) (by cases pph <;> simp [kPph]) (by cases npl <;> simp [kNpl]))
+    | nil => exact getObjVal_obj_none hlAll (hnot_in _ (by decide) (by simp [kPc]) (by cases sp <;> simp [kSp]) (by cases po <;> simp [kPo]) (by cases pp <;> simp [kPp]) (by cases pr <;> simp [kPr]) (by cases pph <;> simp [kPph]) (by cases npl <;> simp [kNpl]) (by cases ref <;> simp [kRef]))
     | cons a as => exact getObjVal_obj_some hnd (by rw [hzipAll]; simp [kPc, vPc])
   have hsp_get : (obj allKs allVs).getObjVal? "spec" =
       sp.elim (.error "property not found: spec") (fun s => .ok (effectSpecJ s)) := by
     cases sp with
-    | none => exact getObjVal_obj_none hlAll (hnot_in _ (by decide) (by cases pc <;> simp [kPc]) (by simp [kSp]) (by cases po <;> simp [kPo]) (by cases pp <;> simp [kPp]) (by cases pr <;> simp [kPr]) (by cases pph <;> simp [kPph]) (by cases npl <;> simp [kNpl]))
+    | none => exact getObjVal_obj_none hlAll (hnot_in _ (by decide) (by cases pc <;> simp [kPc]) (by simp [kSp]) (by cases po <;> simp [kPo]) (by cases pp <;> simp [kPp]) (by cases pr <;> simp [kPr]) (by cases pph <;> simp [kPph]) (by cases npl <;> simp [kNpl]) (by cases ref <;> simp [kRef]))
     | some s => exact getObjVal_obj_some hnd (by rw [hzipAll]; simp [kSp, vSp])
   have hpo_get : (obj allKs allVs).getObjVal? "poly" =
       po.elim (.error "property not found: poly") (fun pe => .ok (polyEffectJ pe)) := by
     cases po with
-    | none => exact getObjVal_obj_none hlAll (hnot_in _ (by decide) (by cases pc <;> simp [kPc]) (by cases sp <;> simp [kSp]) (by simp [kPo]) (by cases pp <;> simp [kPp]) (by cases pr <;> simp [kPr]) (by cases pph <;> simp [kPph]) (by cases npl <;> simp [kNpl]))
+    | none => exact getObjVal_obj_none hlAll (hnot_in _ (by decide) (by cases pc <;> simp [kPc]) (by cases sp <;> simp [kSp]) (by simp [kPo]) (by cases pp <;> simp [kPp]) (by cases pr <;> simp [kPr]) (by cases pph <;> simp [kPph]) (by cases npl <;> simp [kNpl]) (by cases ref <;> simp [kRef]))
     | some pe => exact getObjVal_obj_some hnd (by rw [hzipAll]; simp [kPo, vPo])
   have hpp_get : (obj allKs allVs).getObjVal? "preservesPublic" =
       if pp then .ok (Json.bool true) else .error "property not found: preservesPublic" := by
     cases pp with
-    | false => exact getObjVal_obj_none hlAll (hnot_in _ (by decide) (by cases pc <;> simp [kPc]) (by cases sp <;> simp [kSp]) (by cases po <;> simp [kPo]) (by simp [kPp]) (by cases pr <;> simp [kPr]) (by cases pph <;> simp [kPph]) (by cases npl <;> simp [kNpl]))
+    | false => exact getObjVal_obj_none hlAll (hnot_in _ (by decide) (by cases pc <;> simp [kPc]) (by cases sp <;> simp [kSp]) (by cases po <;> simp [kPo]) (by simp [kPp]) (by cases pr <;> simp [kPr]) (by cases pph <;> simp [kPph]) (by cases npl <;> simp [kNpl]) (by cases ref <;> simp [kRef]))
     | true => exact getObjVal_obj_some hnd (by rw [hzipAll]; simp [kPp, vPp])
   have hpr_get : (obj allKs allVs).getObjVal? "publicResult" =
       if pr then .ok (Json.bool true) else .error "property not found: publicResult" := by
     cases pr with
-    | false => exact getObjVal_obj_none hlAll (hnot_in _ (by decide) (by cases pc <;> simp [kPc]) (by cases sp <;> simp [kSp]) (by cases po <;> simp [kPo]) (by cases pp <;> simp [kPp]) (by simp [kPr]) (by cases pph <;> simp [kPph]) (by cases npl <;> simp [kNpl]))
+    | false => exact getObjVal_obj_none hlAll (hnot_in _ (by decide) (by cases pc <;> simp [kPc]) (by cases sp <;> simp [kSp]) (by cases po <;> simp [kPo]) (by cases pp <;> simp [kPp]) (by simp [kPr]) (by cases pph <;> simp [kPph]) (by cases npl <;> simp [kNpl]) (by cases ref <;> simp [kRef]))
     | true => exact getObjVal_obj_some hnd (by rw [hzipAll]; simp [kPr, vPr])
   have hpph_get : (obj allKs allVs).getObjVal? "preservesPublicHeap" =
       if pph then .ok (Json.bool true) else .error "property not found: preservesPublicHeap" := by
     cases pph with
-    | false => exact getObjVal_obj_none hlAll (hnot_in _ (by decide) (by cases pc <;> simp [kPc]) (by cases sp <;> simp [kSp]) (by cases po <;> simp [kPo]) (by cases pp <;> simp [kPp]) (by cases pr <;> simp [kPr]) (by simp [kPph]) (by cases npl <;> simp [kNpl]))
+    | false => exact getObjVal_obj_none hlAll (hnot_in _ (by decide) (by cases pc <;> simp [kPc]) (by cases sp <;> simp [kSp]) (by cases po <;> simp [kPo]) (by cases pp <;> simp [kPp]) (by cases pr <;> simp [kPr]) (by simp [kPph]) (by cases npl <;> simp [kNpl]) (by cases ref <;> simp [kRef]))
     | true => exact getObjVal_obj_some hnd (by rw [hzipAll]; simp [kPph, vPph])
   have hnpl_get : (obj allKs allVs).getObjVal? "noPrivLeak" =
       if npl then .ok (Json.bool true) else .error "property not found: noPrivLeak" := by
     cases npl with
-    | false => exact getObjVal_obj_none hlAll (hnot_in _ (by decide) (by cases pc <;> simp [kPc]) (by cases sp <;> simp [kSp]) (by cases po <;> simp [kPo]) (by cases pp <;> simp [kPp]) (by cases pr <;> simp [kPr]) (by cases pph <;> simp [kPph]) (by simp [kNpl]))
+    | false => exact getObjVal_obj_none hlAll (hnot_in _ (by decide) (by cases pc <;> simp [kPc]) (by cases sp <;> simp [kSp]) (by cases po <;> simp [kPo]) (by cases pp <;> simp [kPp]) (by cases pr <;> simp [kPr]) (by cases pph <;> simp [kPph]) (by simp [kNpl]) (by cases ref <;> simp [kRef]))
     | true => exact getObjVal_obj_some hnd (by rw [hzipAll]; simp [kNpl, vNpl])
+  have href_get : (obj allKs allVs).getObjVal? "resultElementsFrom" =
+      ref.elim (.error "property not found: resultElementsFrom") (fun p => .ok (natJ p)) := by
+    cases ref with
+    | none => exact getObjVal_obj_none hlAll (hnot_in _ (by decide) (by cases pc <;> simp [kPc]) (by cases sp <;> simp [kSp]) (by cases po <;> simp [kPo]) (by cases pp <;> simp [kPp]) (by cases pr <;> simp [kPr]) (by cases pph <;> simp [kPph]) (by cases npl <;> simp [kNpl]) (by simp [kRef]))
+    | some p => exact getObjVal_obj_some hnd (by rw [hzipAll]; simp [kRef, vRef])
   have hex : exitsOf (exitsJ ⟨qn, qe⟩) = .ok ⟨qn, qe⟩ := by
     simp [exitsJ, exitsOf, fields_obj, h1, h2]
   rw [henc]; unfold parse
   have hbase' : fields (obj allKs allVs) ["exits", "promise", "requires", "pre"] =
       .ok [exitsJ ⟨qn, qe⟩, optJ promiseJ p, optJ predJ r, listJ factJ pre] := hbase
-  rw [hbase', ok_bind, hpc_get, hsp_get, hpo_get, hpp_get, hpr_get, hpph_get, hnpl_get]
+  rw [hbase', ok_bind, hpc_get, hsp_get, hpo_get, hpp_get, hpr_get, hpph_get, hnpl_get, href_get]
   have hpc_ok : parseOptNatList "preClean"
       (if pc.isEmpty then .error "property not found: preClean" else .ok (listJ natJ pc)) = .ok pc := by
     cases pc with
@@ -1802,10 +1826,13 @@ theorem parse_encode {e : Effect} (h : Serializable e) : parse (encode e) = .ok 
     cases po with
     | none => rfl
     | some pe => simp [parseOptField, under_ok, hpo_round pe rfl]
+  have href_ok : parseOptField "resultElementsFrom" natOf
+      (ref.elim (.error "property not found: resultElementsFrom") (fun p => .ok (natJ p))) = .ok ref := by
+    cases ref <;> simp [parseOptField, under_ok, natOf_natJ, pure_ok]
   have hbool_ok : ∀ (b : Bool) (nm msg : String),
       parseOptBool nm (if b = true then Except.ok (Json.bool true) else Except.error msg) = .ok b := by
     intro b nm msg; cases b <;> rfl
-  simp only [hpc_ok, hsp_ok, hpo_ok, hbool_ok, under_ok, hex, h3, h4, h5, ok_bind, pure_ok]
+  simp only [hpc_ok, hsp_ok, hpo_ok, href_ok, hbool_ok, under_ok, hex, h3, h4, h5, ok_bind, pure_ok]
 
 /-- The first place two JSON values differ, by its path. -/
 partial def firstDifference (path : String) (a b : Json) : String :=
@@ -1885,7 +1912,7 @@ def exactly {α : Type} (enc : α → Json) (parse : Json → Except String α) 
   else throw s!"a value differs from its writing at {firstDifference "" (enc a) j}"
 
 /-- Whether a callable's exits serialize (`serializable`). -/
-def exitsSerializable (x : Exits ExitSchema) : Bool := serializable ⟨x, none, none, [], [], none, none, false, false, false, false, none⟩
+def exitsSerializable (x : Exits ExitSchema) : Bool := serializable ⟨x, none, none, [], [], none, none, false, false, false, false, none, none⟩
 
 /-- **A callable's exits, read exactly** (a statement's, a claim's): the
 exits of the serialized effect. -/
@@ -1916,7 +1943,7 @@ def effectFields : List String := ["exits", "promise", "requires", "pre"]
 
 /-- The optional fields of a serialized effect (`encode`). -/
 def effectOptionalFields : List String :=
-  ["preClean", "spec", "poly", "preservesPublic", "publicResult", "preservesPublicHeap", "noPrivLeak"]
+  ["preClean", "spec", "poly", "preservesPublic", "publicResult", "preservesPublicHeap", "noPrivLeak", "resultElementsFrom"]
 
 /-- **Every effect a document holds reads back as an effect**: each object
 of exactly the effect's fields (`effectFields`, optionally plus any field in
@@ -2016,7 +2043,7 @@ private def sample : Effect :=
       .guarded (.self []) .null (.guarded (.parallel 2 ["y"] ⟨[(.value 3, 1)], -1⟩ []) .null
         (.clause (.atom (.le [(.project .length [], 1), (.parallel 2 ["y"] ⟨[(.value 3, 1)], -1⟩ .length [], -1)] 0))))],
      .fieldRead 1 2 "f",
-      .apart 1 [] 2 [], .same 0 2], [1], none, none, false, false, false, false, none⟩
+      .apart 1 [] 2 [], .same 0 2], [1], none, none, false, false, false, false, none, none⟩
 
 -- An assertion-arena reference does not serialize, at any depth.
 #guard !serializable { sample with exits := ⟨⟨[], [.and .truth (.at .after ⟨0⟩)]⟩, ⟨[], []⟩⟩ }
@@ -2042,5 +2069,8 @@ private def badSpec : EffectSpec :=
 #guard (decode (encode { sample with spec := some badSpec })) matches .error _
 #guard (match decodeSpec (effectSpecJ sampleSpec) with | .ok sp => sp == sampleSpec | .error _ => false)
 #guard (decodeSpec (effectSpecJ badSpec)) matches .error _
+#guard (match decode (encode { sample with resultElementsFrom := some 1 }) with
+  | .ok e => e == { sample with resultElementsFrom := some 1 }
+  | .error _ => false)
 
 end Verification.EffectCodec

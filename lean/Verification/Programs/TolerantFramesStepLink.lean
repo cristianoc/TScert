@@ -364,7 +364,7 @@ macro "step_rest" : tactic => `(tactic| (
               · first
                   | (simp [PassChecker.selectChecks] at hTV; done)
                   | (cases hpc : passChecker with
-                     | ordinary => simpa [PassChecker.withAnswered, kOf] using hPW
+                     | ordinary _ => simpa [PassChecker.withAnswered, kOf] using hPW
                      | qualified _ _ => simp [hpc, PassChecker.selectChecks] at hTV)
             · close_errors
         · step_tail_clean p,
@@ -407,21 +407,22 @@ private theorem checkResult_map_some_ex {α β : Type} {r : ProgramCertificates.
 private theorem ordinaryStepFusedLazy_ex_none {G : NormalGraph ι} {images : InstanceImageCheck G}
     {j : Sequent ι} {k : HeapKnowledge.Knowledge} {kPre : Thunk HeapKnowledge.Knowledge}
     {p : ProgramCertificates.Evidence ι} {codes : CodeEntry ι → Bool} {sums : List (ReadSummary ι)}
-    {t : Thunk HeapKnowledge.Knowledge}
-    (hv : (PromiseCalls.ordinaryStepFusedLazy G images j k kPre p codes sums).1.value = some t) :
-    (PromiseCalls.ordinaryStepFusedLazy G images j k kPre p codes sums).1.exhaustion = none := by
+    {t : Thunk HeapKnowledge.Knowledge} {cbPosts : List (CodeEntry ι)}
+    (hv : (PromiseCalls.ordinaryStepFusedLazy G images j k kPre p codes sums cbPosts).1.value = some t) :
+    (PromiseCalls.ordinaryStepFusedLazy G images j k kPre p codes sums cbPosts).1.exhaustion = none := by
   unfold PromiseCalls.ordinaryStepFusedLazy at hv ⊢
   exact checkResult_map_some_ex hv
 
 private theorem ordinaryStepFusedLazy_eq_pure {G : NormalGraph ι} {images : InstanceImageCheck G}
     {j : Sequent ι} {k : HeapKnowledge.Knowledge} {kPre : Thunk HeapKnowledge.Knowledge}
-    {p : ProgramCertificates.Evidence ι} {codes : CodeEntry ι → Bool} {sums : List (ReadSummary ι)} :
-    PromiseCalls.ordinaryStepFusedLazy G images j k kPre p codes sums =
-      let r := PromiseCalls.ordinaryStepFused G images j k kPre p codes sums
+    {p : ProgramCertificates.Evidence ι} {codes : CodeEntry ι → Bool} {sums : List (ReadSummary ι)}
+    {cbPosts : List (CodeEntry ι)} :
+    PromiseCalls.ordinaryStepFusedLazy G images j k kPre p codes sums cbPosts =
+      let r := PromiseCalls.ordinaryStepFused G images j k kPre p codes sums cbPosts
       (r.1.map Thunk.pure, r.2) := by
   have h := PromiseCalls.ordinaryStepFusedLazy_eq (G := G) (images := images) (j := j) (k := k)
-    (kPre := kPre) (p := p) (codes := codes) (sums := sums)
-  cases hL : PromiseCalls.ordinaryStepFusedLazy G images j k kPre p codes sums with
+    (kPre := kPre) (p := p) (codes := codes) (sums := sums) (cbPosts := cbPosts)
+  cases hL : PromiseCalls.ordinaryStepFusedLazy G images j k kPre p codes sums cbPosts with
   | mk res rest =>
     rw [hL] at h
     rw [← h]
@@ -514,7 +515,8 @@ theorem checkedStep_ok {G : NormalGraph ι} {images : InstanceImageCheck G} {poo
         hS.symm⟩, ?_⟩
     step_rest
   · cases passChecker with
-    | ordinary =>
+    | ordinary cbPosts =>
+      dsimp only at h
       rw [ordinaryStepFusedLazy_eq_pure, PromiseCalls.ordinaryStepFused_eq rfl] at h
       dsimp only at h
       gen_discr h as RV with hRV

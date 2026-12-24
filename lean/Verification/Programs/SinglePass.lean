@@ -1792,18 +1792,18 @@ whose `select` takes a derivation as given, so the pass checks the step's
 tree; or a qualified body's (`Checker.withSubtyping`), whose `select` is its
 `run` (`select_eq_run`). -/
 inductive PassChecker (G : NormalGraph ι) (images : InstanceImageCheck G) where
-  | ordinary
+  | ordinary (cbPosts : List (CodeEntry ι) := [])
   | qualified (subtyping : BodySubtyping G)
       (ord : ∀ {A B p}, PositiveCertificates.checkUsing G images A B p = true → subtyping.check A B p = true)
 
 def PassChecker.checker {G : NormalGraph ι} {images : InstanceImageCheck G} :
     PassChecker G images → HeapExpressionRules.Checker G images
-  | .ordinary => HeapExpressionRules.Checker.ordinary G images
+  | .ordinary cbPosts => HeapExpressionRules.Checker.ordinary G images cbPosts
   | .qualified s o => HeapExpressionRules.Checker.withSubtyping G images s o
 
 /-- Whether the checker's `select` checks the step itself. -/
 def PassChecker.selectChecks {G : NormalGraph ι} {images : InstanceImageCheck G} : PassChecker G images → Bool
-  | .ordinary => false
+  | .ordinary _ => false
   | .qualified .. => true
 
 /-- For the ordinary checker, the instance check augmented with the inclusions
@@ -1812,7 +1812,7 @@ already proved in `a`; other checkers stay on their given check. -/
     (pc : PassChecker G images) (a : Answered G) :
     Σ' img : InstanceImageCheck G, PassChecker G img :=
   match pc with
-  | .ordinary => ⟨a.images images, .ordinary⟩
+  | .ordinary cbPosts => ⟨a.images images, .ordinary cbPosts⟩
   | .qualified s o => ⟨images, .qualified s o⟩
 
 /-- Non-dependent accessors for `PassChecker.withAnswered`: used by `checkedStep`
@@ -1845,9 +1845,9 @@ so its `select`, `normal`, and tree checks do not carry a dependent pair. -/
     (effect : HeapExpressionRules.StepEvidence ι) (codes : CodeEntry ι → Bool) (sums : List (ReadSummary ι)) :
     ProgramCertificates.CheckResult ι Knowledge :=
   match pc, effect with
-  | .ordinary, .ordinary p =>
+  | .ordinary cbPosts, .ordinary p =>
     PromiseCalls.ordinaryStepSelectOnly G (a.images images) j kE
-      (Thunk.mk fun _ => HeapKnowledge.unguardedByTypes G j.context kE) p codes sums
+      (Thunk.mk fun _ => HeapKnowledge.unguardedByTypes G j.context kE) p codes sums cbPosts
   | _, _ => pc.stepSelect a j kE effect codes sums
 
 omit [Instantiates ι] in
@@ -1874,9 +1874,9 @@ evidence, proved equal to `passChecker.checker.select` by `selectWhole_eq`. -/
     (effect : HeapExpressionRules.StepEvidence ι) (codes : CodeEntry ι → Bool) (sums : List (ReadSummary ι)) :
     ProgramCertificates.CheckResult ι Knowledge :=
   match passChecker, effect with
-  | .ordinary, .ordinary p =>
+  | .ordinary cbPosts, .ordinary p =>
     PromiseCalls.ordinaryStepSelectOnly G images j kE
-      (Thunk.mk fun _ => HeapKnowledge.unguardedByTypes G j.context kE) p codes sums
+      (Thunk.mk fun _ => HeapKnowledge.unguardedByTypes G j.context kE) p codes sums cbPosts
   | _, _ => passChecker.checker.select j kE effect codes sums
 
 omit [Hashable ι] [Instantiates ι] in
@@ -1956,7 +1956,7 @@ def startIdentities : HeapKnowledge.IndexFact → List (List HeapKnowledge.Index
   | .guarded (s + 1) p tag B =>
     (startIdentities B).map fun (c, r) => (c ++ (c.getLast?.map (.guarded s p tag ·)).toList, r)
   | .index _ | .length _ _ | .bound _ _ _ | .int _ | .pastSafe _ | .element _ _ _ | .fieldRead _ _ _ | .apart _ _ _ _
-  | .spineApart _ _ _ _ | .elemSpineApart _ _ _ _ | .bufferApart _ _ _ _ | .same _ _ | .ownKey _ _ => []
+  | .spineApart _ _ _ _ | .elemSpineApart _ _ _ _ | .bufferApart _ _ _ _ | .same _ _ | .ownKey _ _ | .closure _ _ _ => []
 
 /-- The start's identity facts (`startIdentities`) for the postcondition
 `ens`: of each statement list, the first the entry facts entail
@@ -3586,9 +3586,9 @@ def checkedStep (G : NormalGraph ι) (images : InstanceImageCheck G) (pool : Lis
           -- `ordinary` step over the facts it names.
           let step : HeapExpressionRules.StepEvidence ι := .ordinary e
           match passChecker with
-          | .ordinary =>
+          | .ordinary cbPosts =>
             let (res, derivOk, precond, pres) := timedKind "direct call output" fun _ =>
-              PromiseCalls.ordinaryStepFusedLazy G (a0'.images images) j kE kPre e codes sums
+              PromiseCalls.ordinaryStepFusedLazy G (a0'.images images) j kE kPre e codes sums cbPosts
             (direct, res.map fun (out : Thunk Knowledge) => (some e, step, if pres then out.get else ({} : Knowledge)), a0', some (derivOk, precond, pres))
           | _ =>
             (direct, timedKind "direct call output" fun _ => (checker.select j kE step codes sums).map fun out =>

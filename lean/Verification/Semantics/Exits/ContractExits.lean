@@ -337,20 +337,21 @@ the receiver and the first `n` parameters, the ones code of arity `n` binds.
 Whether a body establishes what the schema states is body certification's
 decision (`ProgramTyping.codeObligations`). -/
 def Effect.belowRow (n : Nat) (e : Effect) : Bool :=
-  e.entryBelow n && e.schema.belowRow n && e.specBelow n && e.polyBelow n
+  e.entryBelow n && e.schema.belowRow n && e.specBelow n && e.polyBelow n &&
+    e.resultElementsFrom.all (· < n)
 
 theorem Effect.belowRow_entry {e : Effect} {n : Nat} (h : e.belowRow n = true) : e.entryBelow n = true := by
-  simp only [Effect.belowRow, Bool.and_eq_true] at h; exact h.1.1.1
+  simp only [Effect.belowRow, Bool.and_eq_true] at h; exact h.1.1.1.1
 
 /-- **A signature scoped at arity `n` has a schema scoped there**. -/
 theorem Effect.schema_belowRow {e : Effect} {n : Nat} (h : e.belowRow n = true) : e.schema.belowRow n = true := by
-  simp only [Effect.belowRow, Bool.and_eq_true] at h; exact h.1.1.2
+  simp only [Effect.belowRow, Bool.and_eq_true] at h; exact h.1.1.1.2
 
 theorem Effect.belowRow_spec {e : Effect} {n : Nat} (h : e.belowRow n = true) : e.specBelow n = true := by
-  simp only [Effect.belowRow, Bool.and_eq_true] at h; exact h.1.2
+  simp only [Effect.belowRow, Bool.and_eq_true] at h; exact h.1.1.2
 
 theorem Effect.belowRow_poly {e : Effect} {n : Nat} (h : e.belowRow n = true) : e.polyBelow n = true := by
-  simp only [Effect.belowRow, Bool.and_eq_true] at h; exact h.2
+  simp only [Effect.belowRow, Bool.and_eq_true] at h; exact h.1.2
 
 /-- **A signature's summary at its code's arity reads its own positions**
 (`Exits.belowRow`): at arity `n` the summary is the schema at the code's
@@ -437,7 +438,7 @@ def Effect.drop (n : Nat) (e : Effect) : Effect :=
   let x := e.exits.dropWeak n
   ⟨⟨dropClosedPublicOps x.normal, x.exceptional⟩, e.promise.map (TypePromise.drop n), e.requires,
     e.pre.map (Effect.dropPre n), e.preClean.map (· - n),
-    none, none, false, false, e.preservesClosedPublicHeap, false, none⟩
+    none, none, false, false, e.preservesClosedPublicHeap, false, none, none⟩
 
 private theorem callEnv_drop_gt {pre args : List Tm} {r rv : Tm} {s : Nat} (hs : pre.length < s) :
     callEnv r args (s - pre.length) = callEnv rv (pre ++ args) s := by

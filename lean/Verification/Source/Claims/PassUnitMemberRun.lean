@@ -419,6 +419,177 @@ private theorem computeFreshCodes_accepted {σ ι : Type} [Labels ι] [StoreView
   · exact checkFreshCodes_accepted r vocabBase fuel knownEv codes r.codes.zipIdx a
   · rfl
 
+private theorem codeConfinement_props {σ ι : Type} [Labels ι] [StoreView σ ι]
+    {G : NormalGraph ι} {rq : Request σ ι} {eff : CallEffects.Effect} {codeConf : Option LocalConfinement.Table}
+    (hcc : SourceClaimJson.codeConfinement G rq eff = some codeConf) :
+    Verification.TolerantFrames.Target.publicEntryOf codeConf = none ∧
+    Verification.TolerantFrames.Target.modClosureOf codeConf = [] ∧
+    (eff.preservesPublicHeap = true →
+      Verification.TolerantFrames.Target.preservesPublicOf codeConf = some (0, false) ∧
+      Verification.TolerantFrames.Target.modConfinedOf codeConf = [] ∧
+      Verification.TolerantFrames.Target.modCellsOf codeConf = []) := by
+  unfold SourceClaimJson.codeConfinement at hcc
+  cases hpph : eff.preservesPublicHeap with
+  | false =>
+    rw [hpph] at hcc; simp only [Bool.not_false, ↓reduceIte, Option.some.injEq] at hcc
+    subst hcc
+    exact ⟨rfl, rfl, fun h => by cases h⟩
+  | true =>
+    rw [hpph] at hcc; simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte] at hcc
+    split at hcc
+    · rename_i hok
+      cases hcc
+      simp only [Bool.and_eq_true, Option.isNone_iff_eq_none, beq_iff_eq, List.isEmpty_iff] at hok
+      exact ⟨by simp [Verification.TolerantFrames.Target.publicEntryOf, hok.1.1.1.1],
+        by simp [Verification.TolerantFrames.Target.modClosureOf, hok.2],
+        fun _ => ⟨by simp [Verification.TolerantFrames.Target.preservesPublicOf, hok.1.1.1.2],
+          by simp [Verification.TolerantFrames.Target.modConfinedOf, hok.1.1.2],
+          by simp [Verification.TolerantFrames.Target.modCellsOf, hok.1.2]⟩⟩
+    · cases hcc
+
+private theorem checkCbPostCodeOne_accepted {σ ι : Type} [Labels ι] [StoreView σ ι]
+    {G : NormalGraph ι} {I : PositiveCertificates.InstanceImageCheck G}
+    (r : SourceRequest σ ι) (vocabBase : CertificateProducer.VocabularyBase ι) (fuel : Nat)
+    (knownEv : List (ProgramCertificates.Evidence ι)) (baseCodes : CodeEntry ι → Bool)
+    (targetClosed : Footprints.Closed)
+    (capPreOf : CodeEntry ι → List HeapKnowledge.IndexFact)
+    (a : CertificateProducer.Answered G) (cand : CodeRequest ι × Nat)
+    {ce? : Option (CodeEntry ι)} {a' : CertificateProducer.Answered G}
+    (h : SourceClaimJson.checkCbPostCodeOne G I r vocabBase fuel knownEv baseCodes targetClosed capPreOf a cand = (ce?, a')) :
+    match ce? with
+    | some ce => CbPostCodeAccepted G I baseCodes ce a a'
+    | none => a' = a := by
+  rcases cand with ⟨q, ci⟩
+  unfold SourceClaimJson.checkCbPostCodeOne at h
+  dsimp only at h
+  split at h
+  · cases h; rfl
+  rename_i hpre0
+  have hsp : q.entry.spine = none := by
+    simp only [Bool.or_eq_true, not_or, Bool.not_eq_true, Bool.not_eq_false', Option.isNone_iff_eq_none] at hpre0
+    exact hpre0.1.1.1.1.1
+  let rq := q.asRequest r.toRequest
+  cases hcc : SourceClaimJson.codeConfinement G rq q.entry.row.effect with
+  | none =>
+    rw [hcc] at h; cases h; rfl
+  | some codeConf =>
+    rw [hcc] at h
+    dsimp only at h
+    have hcc_props := codeConfinement_props hcc
+    let codeFramed := (codeConf.map (·.framedFull)).getD []
+    let codeBnd := ProgramTyping.codeBound (SourceClaimJson.cbPostBase q.entry)
+    let hints := (r.codeHints[ci]?).getD {}
+    let codePool := CertificateProducer.vocabularyFrom vocabBase rq.claims rq.inputs
+    let tryWith : List HeapKnowledge.IndexFact → Option (CodeEntry ι) × CertificateProducer.Answered G :=
+      fun capPre =>
+        let ce0 : CodeEntry ι := { q.entry with capturePre := capPre, returnBody := [] }
+        match SinglePass.runWalk G I codePool fuel rq.program rq.claims rq.start rq.inputs
+            q.entry.goal hints.requirements hints.cuts hints.candidates (SourceClaimJson.cbPostEntryIndices ce0) [] knownEv
+            baseCodes r.aliases .ordinary a #[] 1000000000 codeBnd #[] #[] [] #[] {}
+            none false false none false codeFramed with
+        | .ok (σ, _) =>
+          let rb := SourceClaimJson.extractReturnBody G rq ce0 codeFramed targetClosed σ.walk
+          let ce : CodeEntry ι := { q.entry with capturePre := capPre, returnBody := rb }
+          if SourceClaimJson.cbPostConditions ce then
+            let (o, _, a₁, _) := SinglePass.run G I codePool fuel rq.program rq.claims rq.start rq.inputs
+              ce.goal hints.requirements hints.cuts hints.candidates (SourceClaimJson.cbPostEntryIndices ce) [] knownEv
+              baseCodes r.aliases .ordinary a #[] 1000000000 codeBnd #[] #[] (SourceClaimJson.cbPostEnsures ce) #[] {}
+              none false false none false codeFramed codeConf
+            match o with
+            | .accepted => (some ce, a₁)
+            | _ => (none, a)
+          else (none, a)
+        | .error _ => (none, a)
+    have htry : ∀ (capPre : List HeapKnowledge.IndexFact) (ce?' : Option (CodeEntry ι)) (a'' : CertificateProducer.Answered G),
+        tryWith capPre = (ce?', a'') →
+        match ce?' with
+        | some ce => CbPostCodeAccepted G I baseCodes ce a a''
+        | none => a'' = a := by
+      intro capPre ce?' a'' ht
+      dsimp only [tryWith] at ht
+      split at ht
+      · split at ht
+        · rename_i hcond
+          generalize hrun : SinglePass.run G I codePool fuel rq.program rq.claims rq.start rq.inputs
+            ({ q.entry with capturePre := capPre, returnBody := _ } : CodeEntry ι).goal
+            hints.requirements hints.cuts hints.candidates
+            (SourceClaimJson.cbPostEntryIndices { q.entry with capturePre := capPre, returnBody := _ }) [] knownEv
+            baseCodes r.aliases .ordinary a #[] 1000000000 codeBnd #[] #[]
+            (SourceClaimJson.cbPostEnsures { q.entry with capturePre := capPre, returnBody := _ }) #[] {}
+            none false false none false codeFramed codeConf = runRes at ht
+          obtain ⟨o, cnt, a₁, tr⟩ := runRes
+          cases o with
+          | accepted =>
+            cases ht
+            have hfr_or : codeConf.isSome ∨ codeFramed = [] := by
+              cases codeConf <;> simp [codeFramed]
+            refine ⟨hcond, {
+              pool := codePool, fuel, P := rq.program, claims := rq.claims, start := rq.start, inputs := rq.inputs,
+              goal := ({ q.entry with capturePre := capPre, returnBody := _ } : CodeEntry ι).goal,
+              assertions := hints.requirements, cuts := hints.cuts, candidates := hints.candidates,
+              entryIndices := SourceClaimJson.cbPostEntryIndices { q.entry with capturePre := capPre, returnBody := _ },
+              suggestions := [], known := knownEv, codes := baseCodes, aliases := r.aliases,
+              passChecker := .ordinary, answers := a, reference := #[], debugNode := 1000000000,
+              bound := codeBnd, givenImplies := #[], givenArgs := #[],
+              ensures := SourceClaimJson.cbPostEnsures { q.entry with capturePre := capPre, returnBody := _ },
+              givenInputs := #[], entrySeparation := {}, observe := none, tracing := false, observeEntry := false,
+              regional := none, framed := codeFramed, confinement := codeConf, givenFresh := #[], effectSpec := none
+            }, rfl, rfl, (by simp [rq, CodeRequest.asRequest, hsp]), rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl,
+              hcc_props.1, hcc_props.2.1, hcc_props.2.2, rfl, ⟨⟨cnt, tr, ?_⟩, hfr_or, rfl⟩⟩
+            unfold RunCall.result
+            exact hrun
+          | _ => cases ht; rfl
+        · cases ht; rfl
+      · cases ht; rfl
+    change (if (tryWith (capPreOf q.entry)).1.isSome || (capPreOf q.entry).isEmpty then tryWith (capPreOf q.entry) else tryWith []) = (ce?, a') at h
+    by_cases hbranch : ((tryWith (capPreOf q.entry)).1.isSome || (capPreOf q.entry).isEmpty) = true
+    · rw [ite_eq_left hbranch] at h
+      have hres := htry (capPreOf q.entry) ce? a' h
+      cases ce? <;> exact hres
+    · rw [ite_eq_right hbranch] at h
+      have hres := htry [] ce? a' h
+      cases ce? <;> exact hres
+
+private theorem checkCbPostCodes_accepted {σ ι : Type} [Labels ι] [StoreView σ ι]
+    {G : NormalGraph ι} {I : PositiveCertificates.InstanceImageCheck G}
+    (r : SourceRequest σ ι) (vocabBase : CertificateProducer.VocabularyBase ι) (fuel : Nat)
+    (knownEv : List (ProgramCertificates.Evidence ι)) (baseCodes : CodeEntry ι → Bool)
+    (targetClosed : Footprints.Closed)
+    (capPreOf : CodeEntry ι → List HeapKnowledge.IndexFact) :
+    ∀ (cands : List (CodeRequest ι × Nat)) (a : CertificateProducer.Answered G),
+      let res := SourceClaimJson.checkCbPostCodes
+        (SourceClaimJson.checkCbPostCodeOne G I r vocabBase fuel knownEv baseCodes targetClosed capPreOf) cands a
+      CbPostCodesAccepted G I baseCodes res.1 a res.2
+  | [], _ => rfl
+  | x :: rest, a => by
+    dsimp only [SourceClaimJson.checkCbPostCodes]
+    generalize h1 : SourceClaimJson.checkCbPostCodeOne G I r vocabBase fuel knownEv baseCodes targetClosed capPreOf a x = p1
+    obtain ⟨ce?, a₁⟩ := p1
+    have hacc1 := checkCbPostCodeOne_accepted r vocabBase fuel knownEv baseCodes targetClosed capPreOf a x h1
+    have hrest := checkCbPostCodes_accepted (I := I) r vocabBase fuel knownEv baseCodes targetClosed capPreOf rest a₁
+    cases ce? with
+    | none =>
+      dsimp only at hacc1 ⊢
+      subst hacc1
+      exact hrest
+    | some ce =>
+      dsimp only at hacc1 ⊢
+      exact ⟨a₁, hacc1, hrest⟩
+
+private theorem computeCbPostCodes_accepted {σ ι : Type} [Labels ι] [StoreView σ ι]
+    {G : NormalGraph ι} {I : PositiveCertificates.InstanceImageCheck G}
+    (r : SourceRequest σ ι) (vocabBase : CertificateProducer.VocabularyBase ι)
+    (pool : List (Ty ι)) (fuel : Nat)
+    (knownEv : List (ProgramCertificates.Evidence ι)) (baseCodes : CodeEntry ι → Bool)
+    (accCodes : List (CodeRequest ι × Nat))
+    (a : CertificateProducer.Answered G) (givenFresh : Array (List Nat)) :
+    let res := SourceClaimJson.computeCbPostCodes G I r vocabBase pool fuel knownEv baseCodes accCodes a givenFresh
+    CbPostCodesAccepted G I baseCodes res.1 a res.2 := by
+  unfold SourceClaimJson.computeCbPostCodes
+  split
+  · rfl
+  · exact checkCbPostCodes_accepted r vocabBase fuel knownEv baseCodes _ _ accCodes a
+
 private theorem passPolyMember_accepted {σ ι : Type} [Labels ι] [StoreView σ ι]
     {G : NormalGraph ι} {I : PositiveCertificates.InstanceImageCheck G}
     (name : String) (r : SourceRequest σ ι) (vocabBase : CertificateProducer.VocabularyBase ι) (pool : List (Ty ι))
@@ -430,9 +601,10 @@ private theorem passPolyMember_accepted {σ ι : Type} [Labels ι] [StoreView σ
     (givenArgs : Array (List Nat)) (givenInputs : Array (List (Nat × Nat)))
     (givenFresh : Array (List Nat)) (counting : Bool)
     (fr : List (Nat × List Confinement.FrameSpec)) (fb : Bool)
+    (cbPostCodes : List (CodeEntry ι))
     (hacc : (SourceClaimJson.passPolyMember G I name r vocabBase pool fuel debugNode e rendered codeRuns
-      codes sumsAnswers reference givenImplies givenArgs givenInputs givenFresh counting false).accepted = true) :
-    r.regional = none ∧ MainAcceptedAt G I r codes fr fb sumsAnswers := by
+      codes sumsAnswers reference givenImplies givenArgs givenInputs givenFresh counting false none cbPostCodes).accepted = true) :
+    r.regional = none ∧ MainAcceptedAt G I r codes fr fb sumsAnswers cbPostCodes := by
   unfold SourceClaimJson.passPolyMember at hacc
   split at hacc
   · simp [SourceClaimJson.MemberRun.accepted] at hacc
@@ -490,7 +662,7 @@ private theorem passPolyMember_accepted {σ ι : Type} [Labels ι] [StoreView σ
          let specG := if r.poly.isNone then SourceClaimJson.buildSpecGoal G r (skipNodes := fun l => gPoly.callInsts.any (·.node == l)) (polyMode := true) else none
          let (o, counts, after, trace) := SinglePass.run G I pool fuel r.program r.claims r.start r.inputs
            r.goal r.assertions r.cuts r.candidates r.entryIndices [] (e ++ rendered) codes r.aliases
-           .ordinary
+           (.ordinary cbPostCodes)
            polyAnswers reference debugNode none givenImplies givenArgs r.ensures givenInputs r.entrySeparation
            none false false none false
            (SinglePass.combinedFramed confPoly (some gPoly)) (some confPoly) givenFresh specG (some gPoly) polyCodes
@@ -504,13 +676,13 @@ private theorem passPolyMember_accepted {σ ι : Type} [Labels ι] [StoreView σ
            | other => other
          { name, codes := codeRuns, main := some mainRun, summaries := some sumsOk,
            obligations := some obligations.accepted, outcome := finalO, line := SourceClaimJson.countsLine counting name counts }).accepted = true →
-      r.regional = none ∧ MainAcceptedAt G I r codes fr fb sumsAnswers from
+      r.regional = none ∧ MainAcceptedAt G I r codes fr fb sumsAnswers cbPostCodes from
     this gPolyRaw hacc
   intro gPoly hacc
   dsimp only at hacc
   generalize hrun : SinglePass.run G I pool fuel r.program r.claims r.start r.inputs
       r.goal r.assertions r.cuts r.candidates r.entryIndices [] (e ++ rendered) codes r.aliases
-      .ordinary
+      (.ordinary cbPostCodes)
       polyAnswers reference debugNode none givenImplies givenArgs r.ensures givenInputs r.entrySeparation
       none false false none false
       (SinglePass.combinedFramed confPoly (some gPoly)) (some confPoly) givenFresh
@@ -591,7 +763,7 @@ private theorem passPolyMember_accepted {σ ι : Type} [Labels ι] [StoreView σ
     { pool := pool, fuel := fuel, P := r.program, claims := r.claims, start := r.start, inputs := r.inputs,
       goal := r.goal, assertions := r.assertions, cuts := r.cuts, candidates := r.candidates,
       entryIndices := r.entryIndices, suggestions := [], known := e ++ rendered, codes := codes,
-      aliases := r.aliases, passChecker := .ordinary, answers := polyAnswers, reference := reference,
+      aliases := r.aliases, passChecker := .ordinary cbPostCodes, answers := polyAnswers, reference := reference,
       debugNode := debugNode, bound := none, givenImplies := givenImplies, givenArgs := givenArgs,
       ensures := r.ensures, givenInputs := givenInputs, entrySeparation := r.entrySeparation,
       observe := none, tracing := false, observeEntry := false, regional := none,
@@ -813,19 +985,24 @@ theorem passMemberGraph_accepted (f : FilePlans) (fuel : Nat) (compare : Bool) (
         obtain ⟨rfl, rfl, rfl, rfl⟩ := hcio
         obtain ⟨hca, ht⟩ := codesInOrder_accepted (I := I) r codeStep hstep _ _ _ _ _ _ hc0 hall
         exact ⟨hca, by rwa [List.nil_append] at ht, fun p hp => .inl hp⟩
-    extract_lets codes freshPair walk mainRun counts trace obligations sumsOk o₁ o₂ checked jp₂ _ _ _ _ _ _ _ _ _ _ _ jp at h
+    extract_lets baseCodes cbPair cbPostCodes cbAnswers codes freshPair walk mainRun counts trace obligations sumsOk o₁ o₂ checked jp₂ _ _ _ _ _ _ _ _ _ _ _ jp at h
+    have hbaseCodesEq : baseCodes = GraphCode.admits (accCodes.map (·.1.entry)) := by simp only [baseCodes, htable']
+    have hcbAcc : CbPostCodesAccepted G I (GraphCode.admits (accCodes.map (·.1.entry))) cbPostCodes sumsAnswers cbAnswers := by
+      rw [← hbaseCodesEq]
+      exact computeCbPostCodes_accepted r vocabBase pool fuel (e ++ rendered) baseCodes accCodes sumsAnswers givenFresh
+    have hcodesEq : codes = GraphCode.admits (accCodes.map (·.1.entry) ++ cbPostCodes) := by
+      simp only [codes, htable']
     split at h
     · have := except_pure_ok h; subst this; simp [MemberRun.accepted] at hacc
     obtain ⟨u, hfor, h⟩ := except_bind_ok h
     have hq' : r.qualification = none := Option.eq_none_iff_forall_ne_some.mpr fun q h => hq q h
     split at h
     · have hm_eq := except_pure_ok h; subst hm_eq
-      obtain ⟨hregNone, hmainPoly⟩ := passPolyMember_accepted name r vocabBase pool fuel debugNode e rendered codeRuns codes sumsAnswers
-        reference givenImplies givenArgs givenInputs givenFresh counting fr fb hacc
-      have hcodesEq : codes = GraphCode.admits (accCodes.map (·.1.entry)) := by simp only [codes, htable']
+      obtain ⟨hregNone, hmainPoly⟩ := passPolyMember_accepted name r vocabBase pool fuel debugNode e rendered codeRuns codes cbAnswers
+        reference givenImplies givenArgs givenInputs givenFresh counting fr fb cbPostCodes hacc
       rw [hcodesEq] at hmainPoly
-      exact GraphAccepted.ordinary name pos r accCodes _ sumsAnswers hplanAt hq' hdecl'
-        (fun _ _ hr => by rw [hregNone] at hr; cases hr) hcov hcodesAcc hmainPoly
+      exact GraphAccepted.ordinary name pos r accCodes cbPostCodes _ sumsAnswers cbAnswers hplanAt hq' hdecl'
+        (fun _ _ hr => by rw [hregNone] at hr; cases hr) hcov hcodesAcc hcbAcc hmainPoly
     rename_i hnotPoly
     have hpolyNone : r.poly = none := by
       simp only [SourceClaimJson.isPolyUnit, Bool.or_eq_true, not_or, Bool.not_eq_true,
@@ -874,12 +1051,11 @@ theorem passMemberGraph_accepted (f : FilePlans) (fuel : Nat) (compare : Bool) (
       have hsok' : SourceClaimJson.summariesChecked r mainRun.after.summaries.toList = true ∧
           mainRun.fallbackAfter.all (fun a => SourceClaimJson.summariesChecked r a.summaries.toList) = true := by
         simpa only [sumsOk, Bool.and_eq_true] using hsok
-      have hcodesEq : codes = GraphCode.admits (accCodes.map (·.1.entry)) := by simp only [codes, htable']
-      have hfreshAcc : FreshCodesAccepted G I (GraphCode.admits (accCodes.map (·.1.entry))) freshPair.1 sumsAnswers freshPair.2 := by
+      have hfreshAcc : FreshCodesAccepted G I (GraphCode.admits (accCodes.map (·.1.entry) ++ cbPostCodes)) freshPair.1 cbAnswers freshPair.2 := by
         rw [← hcodesEq]
-        exact computeFreshCodes_accepted r vocabBase fuel (e ++ rendered) codes sumsAnswers
+        exact computeFreshCodes_accepted r vocabBase fuel (e ++ rendered) codes cbAnswers
       have mk : ∀ k bnd rg sg fc fa, (walk k bnd rg sg fc fa).1 = .accepted → ∃ c : RunCall G I,
-          MainCall r c (GraphCode.admits (accCodes.map (·.1.entry))) .ordinary fa ∧
+          MainCall r c (GraphCode.admits (accCodes.map (·.1.entry) ++ cbPostCodes)) (.ordinary cbPostCodes) fa ∧
           c.bound = bnd ∧ c.regional = rg ∧ c.effectSpec = sg ∧ c.poly = none ∧ c.freshCodes = fc ∧
           (c.confinement.isSome ∨ c.framed = fr) ∧ c.result = walk k bnd rg sg fc fa := by
         intro k bnd rg sg fc fa hwalkAcc
@@ -888,7 +1064,7 @@ theorem passMemberGraph_accepted (f : FilePlans) (fuel : Nat) (compare : Bool) (
             { pool := pool, fuel := fuel, P := r.program, claims := r.claims, start := r.start, inputs := r.inputs,
               goal := r.goal, assertions := r.assertions, cuts := r.cuts, candidates := r.candidates,
               entryIndices := r.entryIndices, suggestions := [], known := e ++ rendered, codes := codes,
-              aliases := r.aliases, passChecker := .ordinary, answers := fa, reference := reference, debugNode := debugNode,
+              aliases := r.aliases, passChecker := .ordinary cbPostCodes, answers := fa, reference := reference, debugNode := debugNode,
               bound := bnd, givenImplies := givenImplies, givenArgs := givenArgs, ensures := r.ensures,
               givenInputs := givenInputs,
               entrySeparation := r.entrySeparation, observe := SourceClaimJson.observedIn observe k observed, tracing := tracing, observeEntry := false,
@@ -904,7 +1080,7 @@ theorem passMemberGraph_accepted (f : FilePlans) (fuel : Nat) (compare : Bool) (
               (∀ i ∈ Verification.TolerantFrames.Target.modCellsOf conf', i ∈ r.confinedEntry.modCells)) →
             (r.noPrivLeak = true →
               Verification.TolerantFrames.Target.noPrivLeakOf conf' = some (r.inputs.length - r.siblings.length)) →
-            MainCall r (mkCall fr' conf') (GraphCode.admits (accCodes.map (·.1.entry))) .ordinary fa :=
+            MainCall r (mkCall fr' conf') (GraphCode.admits (accCodes.map (·.1.entry) ++ cbPostCodes)) (.ordinary cbPostCodes) fa :=
           fun _ _ hpe hmcl hpp hnpl => ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, hcodesEq, rfl, rfl, rfl, rfl, hpe, hmcl, hpp, hnpl⟩
         have hwalk_eq : walk k bnd rg sg fc fa = SourceClaimJson.runWithConfinement
             (fun fr' conf' => (mkCall fr' conf').result) fr [] confProp (r.preservesPublic || r.preservesPublicHeap || r.noPrivLeak) := by
@@ -1003,7 +1179,7 @@ theorem passMemberGraph_accepted (f : FilePlans) (fuel : Nat) (compare : Bool) (
         cases specGoalOf r with
         | none => rfl
         | some x => rfl
-      refine GraphAccepted.ordinary name pos r accCodes _ sumsAnswers hplanAt hq' hdecl' hregs hcov hcodesAcc ?_
+      refine GraphAccepted.ordinary name pos r accCodes cbPostCodes _ sumsAnswers cbAnswers hplanAt hq' hdecl' hregs hcov hcodesAcc hcbAcc ?_
       have hs1 := hsok'.1
       have hs2 := hsok'.2
       have hmo' := hmo
@@ -1038,10 +1214,10 @@ theorem passMemberGraph_accepted (f : FilePlans) (fuel : Nat) (compare : Bool) (
           · simp only [hcond, ↓reduceIte] at hs1 hmo'
             simp only [Bool.and_eq_true, Bool.not_eq_true', beq_iff_eq, Option.isNone_iff_eq_none] at hcond
             obtain ⟨⟨⟨⟨_, _⟩, hceEmpty⟩, hspNone⟩, hregNone'⟩ := hcond
-            let closedFresh := SourceClaimJson.computeFreshCodes G I r vocabBase fuel (e ++ rendered) codes sumsAnswers true
-            have hclosedAcc : FreshCodesAccepted G I (GraphCode.admits (accCodes.map (·.1.entry))) closedFresh.1 sumsAnswers closedFresh.2 := by
+            let closedFresh := SourceClaimJson.computeFreshCodes G I r vocabBase fuel (e ++ rendered) codes cbAnswers true
+            have hclosedAcc : FreshCodesAccepted G I (GraphCode.admits (accCodes.map (·.1.entry) ++ cbPostCodes)) closedFresh.1 cbAnswers closedFresh.2 := by
               rw [← hcodesEq]
-              exact computeFreshCodes_accepted r vocabBase fuel (e ++ rendered) codes sumsAnswers true
+              exact computeFreshCodes_accepted r vocabBase fuel (e ++ rendered) codes cbAnswers true
             generalize hw2 : walk .fallback none none (some (closedSpecFallbackGoal G r confOwned closedFresh.1 true)) closedFresh.1 closedFresh.2 = W2 at hs1 hmo'
             obtain ⟨o2, n2, a2, t2⟩ := W2
             cases o2 with
@@ -1103,10 +1279,10 @@ theorem passMemberGraph_accepted (f : FilePlans) (fuel : Nat) (compare : Bool) (
               · simp only [hcond, ↓reduceIte] at hs1 hmo'
                 simp only [Bool.and_eq_true, Bool.not_eq_true', beq_iff_eq, Option.isNone_iff_eq_none] at hcond
                 obtain ⟨⟨⟨⟨_, _⟩, hceEmpty⟩, hspNone⟩, hregNone⟩ := hcond
-                let closedFresh := SourceClaimJson.computeFreshCodes G I r vocabBase fuel (e ++ rendered) codes sumsAnswers true
-                have hclosedAcc : FreshCodesAccepted G I (GraphCode.admits (accCodes.map (·.1.entry))) closedFresh.1 sumsAnswers closedFresh.2 := by
+                let closedFresh := SourceClaimJson.computeFreshCodes G I r vocabBase fuel (e ++ rendered) codes cbAnswers true
+                have hclosedAcc : FreshCodesAccepted G I (GraphCode.admits (accCodes.map (·.1.entry) ++ cbPostCodes)) closedFresh.1 cbAnswers closedFresh.2 := by
                   rw [← hcodesEq]
-                  exact computeFreshCodes_accepted r vocabBase fuel (e ++ rendered) codes sumsAnswers true
+                  exact computeFreshCodes_accepted r vocabBase fuel (e ++ rendered) codes cbAnswers true
                 generalize hw2 : walk .fallback none none (some (closedSpecFallbackGoal G r confOwned closedFresh.1 true)) closedFresh.1 closedFresh.2 = W2 at hs1 hmo'
                 obtain ⟨o2, n2, a2, t2⟩ := W2
                 cases o2 with
@@ -1151,7 +1327,8 @@ theorem passMemberGraph_sound (f : FilePlans) (fuel : Nat) (compare : Bool) (deb
     (h : f.passMemberGraph fuel j compare debugNode repeats given observe counting = .ok m) (hacc : m.accepted = true) :
     MemberAccepted f j := by
   cases passMemberGraph_accepted f fuel compare debugNode repeats given observe counting j [] true m h hacc with
-  | ordinary name pos r accCodes a₀ a₁ hp hq hd hr hcov hc hm => exact .ordinary name pos r accCodes a₀ a₁ hp hq hd hr hcov hc hm
+  | ordinary name pos r accCodes cbPostCodes a₀ a₁ a₂ hp hq hd hr hcov hc hcb hm =>
+    exact .ordinary name pos r accCodes cbPostCodes a₀ a₁ a₂ hp hq hd hr hcov hc hcb hm
   | qualified name pos r q c a₀ after hp hq hd hf ho hfr he hr hsp hfrReg hfrObj hfrAF hpp hpph hnpl hpoly hc hm hb hrg hspC hfc hacc hs =>
     exact .qualified name pos r q c a₀ after hp hq hd hf ho hfr he hr hsp hfrReg hfrObj hfrAF hpp hpph hnpl hpoly hc hm hb hrg hspC hfc hacc hs
 

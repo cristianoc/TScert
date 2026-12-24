@@ -72,7 +72,7 @@ function readTerm(kind: string, value: unknown): number | undefined {
     return Number.isSafeInteger(r) ? r : undefined;
   }
   assert.equal(kind, "value");
-  assert.ok(typeof value === "number" && Number.isSafeInteger(value));
+  if (typeof value !== "number" || !Number.isSafeInteger(value)) return undefined;
   return value;
 }
 
@@ -103,10 +103,14 @@ function holds(f: IndexFact, slots: readonly unknown[]): boolean {
     const comparison = must(f.linear.fact.le, "expected an integer upper bound");
     let sum = 0n;
     for (const [term, coefficient] of comparison.form) {
-      assert.equal(term.path.length, 0);
       assert.equal(term.atEntry, undefined);
       assert.equal(typeof term.kind, "string");
-      const v = readTerm(String(term.kind), slots[term.slot]);
+      let cur: unknown = slots[term.slot];
+      for (const key of term.path) {
+        if (typeof cur !== "object" || cur === null) return false;
+        cur = Reflect.get(cur, key);
+      }
+      const v = readTerm(String(term.kind), cur);
       if (v === undefined) return false;
       sum += BigInt(coefficient) * BigInt(v);
     }
@@ -331,6 +335,36 @@ const boundChecks: Readonly<Record<string, (effects: readonly CallEffect[]) => v
     assert.equal(keepEffects.length + growEffects.length, effects.length);
     checkEffects("Array.prototype.map(keep)", keepEffects, arrays.map((a): [number[]] => [a]), ([a]) => a.map(x => x + 1));
     checkEffects("Array.prototype.map(grow)", growEffects, arrays.map((a): [number[]] => [[...a]]), ([a]) => a.map(x => { a.push(x); return x; }));
+  },
+  "Array.from": effects => {
+    const exactEffects = effects.filter(e => e.pre.length > 0);
+    const exactPureEffects = exactEffects.filter(e => afterFacts(e).length > 0);
+    const exactImpureEffects = exactEffects.filter(e => afterFacts(e).length === 0);
+    const arrayEffects = effects.filter(e => e.pre.length === 0);
+    assert.ok(exactPureEffects.length > 0 && exactImpureEffects.length > 0 && arrayEffects.length > 0,
+      "Array.from exposes pure Exact (with length ensures), effectful Exact (without post-call length ensures), and Dense array bounded effects");
+    const lengthInputs: [{ length: number }][] = [-Infinity, -1, -0, 0, 1, 1.5, 2, 5, NaN, Infinity, 2 ** 32].map(n => [{ length: n }]);
+    checkEffects(
+      "Array.from(exact-length-pure)",
+      exactPureEffects,
+      lengthInputs,
+      ([o]) => Array.from(o, (_v, k) => k),
+      { hasReceiver: false, requireAllCovered: false, allowThrow: true },
+    );
+    checkEffects(
+      "Array.from(exact-length-mutating)",
+      exactImpureEffects,
+      [0, 1, 2].map((n): [{ length: number }] => [{ length: n }]),
+      ([o]) => Array.from(o, (_v, k) => { o.length = 100; return k; }),
+      { hasReceiver: false },
+    );
+    checkEffects(
+      "Array.from(dense-array)",
+      arrayEffects,
+      arrays.map((a): [number[]] => [a]),
+      ([a]) => Array.from(a, (v) => v + 1),
+      { hasReceiver: false },
+    );
   },
   "Number.isSafeInteger": effects => {
     const values: unknown[] = [-Infinity, -9007199254740992, -9007199254740991, -1, -0, 0, 1, 1.5, 9007199254740991, 9007199254740992, Infinity, NaN, "1", null, undefined, true, false, {}];

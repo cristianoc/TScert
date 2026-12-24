@@ -341,8 +341,8 @@ def StepChecked (G : NormalGraph ι) (images : InstanceImageCheck G) (pc : PassC
       st.fresh = fresh ∧ st.copied = true ∧ st.stepK = {} ∧ st.stepOut = {} ∧ ans = answers) ∨
     (copiedOf G c entry node.expression = none ∧ ∃ (effect : StepEvidence ι) (a0 : Answered G),
       (StepAccepted G images pc codes c node entry ms fresh effect ans.summaries.toList st allowPoly ownedArr ∨
-        ∃ images', KnownExt images images' ∧
-          StepAccepted G images' .ordinary codes c node entry ms fresh effect ans.summaries.toList st allowPoly ownedArr) ∧
+        ∃ images' cbPosts, KnownExt images images' ∧
+          StepAccepted G images' (.ordinary cbPosts) codes c node entry ms fresh effect ans.summaries.toList st allowPoly ownedArr) ∧
       (SummariesSound G images answers.summaries.toList →
         SummariesSound G images a0.summaries.toList ∧ SummariesSound G images ans.summaries.toList))
 
@@ -375,10 +375,10 @@ theorem stepChecked_of_step {G : NormalGraph ι} {images : InstanceImageCheck G}
   · exact .inl hcopy
   · subst hans
     have hacc' : StepAccepted G images pc codes c node entry ms fresh effect ans.summaries.toList st allowPoly ownedArr ∨
-        ∃ images', KnownExt images images' ∧
-          StepAccepted G images' .ordinary codes c node entry ms fresh effect ans.summaries.toList st allowPoly ownedArr := by
+        ∃ images' cbPosts, KnownExt images images' ∧
+          StepAccepted G images' (.ordinary cbPosts) codes c node entry ms fresh effect ans.summaries.toList st allowPoly ownedArr := by
       cases pc with
-      | ordinary => exact .inr ⟨ans.images images, ans.images_knownExt images, hacc⟩
+      | ordinary cbPosts => exact .inr ⟨ans.images images, cbPosts, ans.images_knownExt images, hacc⟩
       | qualified _ _ => exact .inl hacc
     refine .inr ⟨hc, effect, a0, hacc', fun hsum => ?_⟩
     have hs0 : SummariesSound G images a0.summaries.toList := by
@@ -442,9 +442,9 @@ theorem stepChecked_parts_clean {G : NormalGraph ι} {images : InstanceImageChec
     have hacc' : ∃ (images' : InstanceImageCheck G) (pc' : PassChecker G images'),
         SummariesSound G images' ans.summaries.toList ∧
         StepAccepted G images' pc' codes c node entry ms fresh effect ans.summaries.toList st false ownedArr := by
-      rcases hacc with hacc | ⟨images', hext, hacc⟩
+      rcases hacc with hacc | ⟨images', cbPosts, hext, hacc⟩
       · exact ⟨images, pc, hs1, hacc⟩
-      · exact ⟨images', .ordinary, summariesSound_knownExt hext hs1, hacc⟩
+      · exact ⟨images', .ordinary cbPosts, summariesSound_knownExt hext hs1, hacc⟩
     obtain ⟨images', pc', hs1', hacc''⟩ := hacc'
     -- The result's name helper (shared by ordinary and clean-array branches).
     have hkv_of : st.result = (resultOf node.expression entry.names entry.store fresh).1 →
@@ -593,9 +593,9 @@ theorem stepChecked_stepK_holds {G : NormalGraph ι} {images : InstanceImageChec
   · rw [hK]; exact holds_empty
   · have hacc' : ∃ (images' : InstanceImageCheck G) (pc' : PassChecker G images'),
         StepAccepted G images' pc' codes c node entry ms fresh effect ans.summaries.toList st allowPoly ownedArr := by
-      rcases hacc with hacc | ⟨images', -, hacc⟩
+      rcases hacc with hacc | ⟨images', cbPosts, -, hacc⟩
       · exact ⟨images, pc, hacc⟩
-      · exact ⟨images', .ordinary, hacc⟩
+      · exact ⟨images', .ordinary cbPosts, hacc⟩
     obtain ⟨images', pc', hacc''⟩ := hacc'
     rcases hacc'' with ⟨out, pre, -, -, -, -, -, -, hpres, hwrit⟩ |
       ⟨-, ⟨p, -, -, -, -, -, -, -, -, -, hK, -⟩ | ⟨-, -, -, -, -, hK, -⟩⟩ |

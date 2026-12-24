@@ -2,6 +2,7 @@ module
 
 public import Verification.Source.Claims.PassUnit
 public import Verification.Programs.CodeConditions
+import all Verification.Source.Claims.Json
 
 @[expose] public section
 
@@ -158,6 +159,42 @@ def FreshCodesAccepted (G : NormalGraph ι) (I : InstanceImageCheck G)
   | ce :: rest, a, a' => ∃ a₁, FreshCodeRunAccepted G I codes ce a a₁ ∧
       FreshCodesAccepted G I codes rest a₁ a'
 
+/-- One certified callback-postcondition code entry, accepted by `SinglePass.run`
+from `cbPostEntryIndices` with return postconditions `cbPostEnsures`. -/
+def CbPostCodeAccepted (G : NormalGraph ι) (I : InstanceImageCheck G)
+    (codes : CodeEntry ι → Bool) (ce : CodeEntry ι) (a a' : Answered G) : Prop :=
+  cbPostConditions ce = true ∧
+  ∃ c : RunCall G I,
+    c.P = GraphCode.program ce.exprs ce.conts ∧
+    c.start = ce.start ∧
+    c.inputs = codeFrame ce.arity ce.row ce.captures none ∧
+    c.goal = ce.goal ∧
+    c.entryIndices = cbPostEntryIndices ce ∧
+    c.entrySeparation = {} ∧
+    c.codes = codes ∧
+    c.passChecker = .ordinary ∧
+    c.answers = a ∧
+    c.bound = codeBound (cbPostBase ce) ∧
+    c.ensures = cbPostEnsures ce ∧
+    c.regional = none ∧
+    c.effectSpec = none ∧
+    Verification.TolerantFrames.Target.publicEntryOf c.confinement = none ∧
+    Verification.TolerantFrames.Target.modClosureOf c.confinement = [] ∧
+    (ce.row.effect.preservesPublicHeap = true →
+      Verification.TolerantFrames.Target.preservesPublicOf c.confinement = some (0, false) ∧
+      Verification.TolerantFrames.Target.modConfinedOf c.confinement = [] ∧
+      Verification.TolerantFrames.Target.modCellsOf c.confinement = []) ∧
+    c.freshCodes = [] ∧
+    c.Accepts a'
+
+/-- Callback-postcondition code entries accepted in order, threading read summaries. -/
+def CbPostCodesAccepted (G : NormalGraph ι) (I : InstanceImageCheck G)
+    (codes : CodeEntry ι → Bool) :
+    List (CodeEntry ι) → Answered G → Answered G → Prop
+  | [], a, a' => a' = a
+  | ce :: rest, a, a' => ∃ a₁, CbPostCodeAccepted G I codes ce a a₁ ∧
+      CbPostCodesAccepted G I codes rest a₁ a'
+
 end
 
 section
@@ -296,7 +333,7 @@ theorem codeSpec_of_clauses {G : NormalGraph ι} {c : CodeEntry ι}
         (fun _ _ _ _ => True) n W h (.goto c.exprs c.conts c.start L d comp)) :
     ∀ η, c.Spec (reassign G η) := by
   intro η
-  obtain ⟨harity, hbelow, _hreq, hpoly, hnpl, hx, hfr⟩ := codeConditions_spec hcond
+  obtain ⟨harity, hbelow, _hreq, hpoly, hre, hnpl, hx, hcp, hrb, hfr⟩ := codeConditions_spec hcond
   have hpco : c.row.effect.preservesClosedOut = false := by
     simp [CallEffects.Effect.preservesClosedOut, hnpl]
   obtain ⟨o, ho⟩ := Option.isSome_iff_exists.mp hcond
@@ -305,8 +342,8 @@ theorem codeSpec_of_clauses {G : NormalGraph ι} {c : CodeEntry ι}
     unfold codeObligations at ho'
     split at ho' <;> cases ho'
     rfl
-  refine ⟨harity, hbelow, hpoly, fun hs => ⟨allocStable_of_established hx (hfr hs), framesAtLocation_spec_none (hfr hs), framesAtLocation_preservesClosedPublic_false hx (hfr hs), framesAtLocation_preservesClosedPublicHeap_false (hfr hs), hpco⟩, ?_⟩
-  intro n W heap L comp he hw hh href hvalues hpre r args _hframe
+  refine ⟨harity, hbelow, hpoly, hre, fun hs => ⟨allocStable_of_established hx (hfr hs), framesAtLocation_spec_none (hfr hs), framesAtLocation_preservesClosedPublic_false hx (hfr hs), framesAtLocation_preservesClosedPublicHeap_false (hfr hs), hpco, hcp, hrb⟩, ?_⟩
+  intro n W heap L comp he hw hh href hvalues hpre _hcapPre r args _hframe
   have hentry : EntryHolds (reassign G η) (codeFrame c.arity c.row c.captures c.spine) {} (GraphCode.codeEntryIndices c)
       (envOf L .nul) n W heap :=
     ⟨he, HeapSeparation.empty_holds _, GraphCode.codeEntryIndices_holds hpre, hw, hh⟩
@@ -321,7 +358,7 @@ theorem codeSpec_of_clauses {G : NormalGraph ι} {c : CodeEntry ι}
     have hp := hpubHG hpph η n W heap L .nul comp hentry href
     rwa [code_goal] at hp
   exact HeapObservations.SafePostExcV.weaken
-    (fun _ _ _ _ hq => ⟨hq, fun h => by rw [hpco] at h; cases h⟩)
+    (fun _ _ _ _ hq => ⟨hq, (fun h => by rw [hpco] at h; cases h), fun B hB => by rw [hrb] at hB; cases hB⟩)
     (fun _ _ _ _ h => h) hobs
 
 /-- **A code whose run guarantees its graph meets its signature** (proved):
@@ -799,6 +836,130 @@ theorem freshCodesAccepted_sound {G : NormalGraph ι} {I : InstanceImageCheck G}
         (fun _ _ _ _ _ hq => hq.1) (fun _ _ _ _ _ _ => trivial)
         hsp_run
     · exact hrestS p hp
+
+omit [Labels ι] in
+/-- **A callback code entry whose run guarantees its graph with `cbPostEntryIndices`
+and `cbPostEnsures` meets its `CodeEntry.Spec`** (proved). -/
+theorem cbPostSpec_of_guarantee {G : NormalGraph ι} {ce : CodeEntry ι}
+    {assertions : List (Nat × HeapKnowledge.Knowledge)}
+    {pp : Option (Nat × Bool)} {mc mcells : List Nat} {npl : Option Nat}
+    (hcond : cbPostConditions ce = true)
+    (hpp : ce.row.effect.preservesPublicHeap = true → pp = some (0, false) ∧ mc = [] ∧ mcells = [])
+    (hg : GraphGuarantee G (fun _ => True) (GraphCode.program ce.exprs ce.conts) ce.start ce.goal
+      (codeFrame ce.arity ce.row ce.captures none) {} (cbPostEntryIndices ce) assertions
+      (codeBound (cbPostBase ce)) (cbPostEnsures ce) none none none pp mc mcells [] npl) :
+    ∀ η, ce.Spec (reassign G η) := by
+  simp only [cbPostConditions, Bool.and_eq_true, Option.isNone_iff_eq_none, Bool.not_eq_true',
+    List.isEmpty_eq_false_iff, List.all_eq_true] at hcond
+  obtain ⟨⟨⟨⟨hsp, hbase⟩, hneRb⟩, hcpAll⟩, hrbAll⟩ := hcond
+  obtain ⟨harity, hbelow, _hreq, hpoly, hre, hnpl, hx, -, -, _hfr⟩ := codeConditions_spec hbase
+  have hpco : ce.row.effect.preservesClosedOut = false := by
+    change (cbPostBase ce).row.effect.preservesClosedOut = false
+    simp [CallEffects.Effect.preservesClosedOut, hnpl]
+  obtain ⟨o, ho⟩ := Option.isSome_iff_exists.mp hbase
+  have hof : o.freshResult = (cbPostBase ce).row.effect.schema.normal.freshResult := by
+    have ho' := ho; unfold codeObligations at ho'; split at ho' <;> cases ho'; rfl
+  have hensNe : cbPostEnsures ce ≠ [] := by
+    cases hrb : ce.returnBody with
+    | nil => exact absurd hrb hneRb
+    | cons B Bs =>
+      have hB : (B.toReturnFact (2 + ce.arity)).isSome = true := hrbAll B (by simp [hrb])
+      obtain ⟨F, hF⟩ := Option.isSome_iff_exists.mp hB
+      simp [cbPostEnsures, hrb, hF]
+  intro η
+  show GraphCodeSpec (reassign G η) ce.arity ce.exprs ce.conts ce.start ce.captures ce.row ce.spine ce.capturePre ce.returnBody
+  rw [hsp]
+  refine ⟨harity, hbelow, hpoly, hre, fun hs => by simp at hs, ?_⟩
+  intro n W heap L comp he hw hh href hvalues hpre hcapPre r args _hframe
+  have hentryIdx : HeapKnowledge.IndexHolds ⟨envOf L .nul, heap⟩ (cbPostEntryIndices ce) (envOf L .nul) heap := by
+    intro a ha hcondA
+    simp only [cbPostEntryIndices, List.mem_append, List.mem_map] at ha
+    rcases ha with ha | ⟨F, hF, rfl⟩
+    · exact GraphCode.codeEntryIndices_holds (c := ce) (by rw [hsp]; exact hpre) a ha hcondA
+    · have hFhold := hcapPre F hF
+      have hFent := (hcpAll F hF).2
+      have hFent' : F.HoldsAt ⟨envOf L .nul, heap⟩ (envOf (L.drop (1 + ce.arity)) .nul) heap :=
+        (HeapKnowledge.IndexFact.holdsAt_congr_entryTerms fun t ht => by
+          simp [List.isEmpty_iff.mp hFent] at ht).mp hFhold
+      exact (HeapKnowledge.IndexFact.holdsAt_map (f := (· + (1 + ce.arity))) (fun s _ => by
+        simp [envOf, List.getD_eq_getElem?_getD, List.getElem?_drop, Nat.add_comm])).mpr hFent'
+  have hentry : EntryHolds (reassign G η) (codeFrame ce.arity ce.row ce.captures none) {} (cbPostEntryIndices ce)
+      (envOf L .nul) n W heap :=
+    ⟨he, HeapSeparation.empty_holds _, hentryIdx, hw, hh⟩
+  have hrun := codeRun_of_clauses (c := cbPostBase ce) (inputs := codeFrame ce.arity ce.row ce.captures none)
+    (sep := {}) (indices := cbPostEntryIndices ce) (goal := ce.goal) (comp := comp) (mcl := [])
+    (fun η n W h ρ he _ hP hρ => hg.safe η trivial n W h ρ he trivial (fun _ hi => by cases hi) hP hρ)
+    (fun Φ Ψ fresh hb η n W h L d he _ hgo hvals hd =>
+      hg.bounded Φ Ψ fresh (by rw [codeBound_eq hbase]; exact hb) ce.exprs ce.conts rfl η trivial n W h L d comp he trivial (fun _ hi => by cases hi) hgo hvals hd)
+    η n W heap L .nul hentry (fun _ hi => by cases hi) href hvalues rfl
+  have hcg : GoalHolds (reassign G η) ce.goal (ce.goal.argument (envOf L .nul)) =
+      ce.row.effect.result (meaning (reassign G η) ce.row.result) (framePromised ce.row.effect (frameOffset (none : Option (Ty ι))) L) := by
+    simpa [hsp] using code_goal (reassign G η) ce L
+  rw [hcg] at hrun
+  rw [← hof] at hrun
+  have hobs := codeObligations_sound (c := cbPostBase ce) (r := r) (args := args) ho hw hh hrun fun hpph => by
+    obtain ⟨rfl, rfl, rfl⟩ := hpp hpph
+    have hpub := hg.preservesPub 0 false rfl ce.exprs ce.conts rfl η trivial n W heap L .nul comp hentry trivial
+      (fun _ hi => by cases hi) (fun _ hi => by cases hi) (fun _ hi => by cases hi) href
+    rw [hcg] at hpub
+    exact HeapObservations.SafePostExcV.weaken
+      (fun _ _ _ _ hq Cl₀ hcl₀ => let ⟨Cl', hs, hc, _⟩ := hq.1 Cl₀ hcl₀ (fun _ hi => by omega); ⟨Cl', hs, hc⟩)
+      (fun _ _ _ _ _ => trivial) hpub
+  have hens := hg.ensured hensNe ce.exprs ce.conts rfl η trivial n W heap L .nul comp hentry trivial
+    (fun _ hi => by cases hi) href
+  rw [hcg] at hens
+  have hboth := safePostExcV_conj_exc hobs
+    (HeapObservations.SafePostExc.of_post (R := fun _ => True) (fun _ => trivial) hens)
+  refine HeapObservations.SafePostExcV.weaken (fun _ _ h' u ⟨hq, hensH⟩ => ⟨hq, (fun h => by rw [hpco] at h; cases h), ?_⟩)
+    (fun _ _ _ _ h => h.1) hboth
+  intro B hB
+  obtain ⟨F, hF⟩ := Option.isSome_iff_exists.mp (hrbAll B hB)
+  have hFmem : F ∈ cbPostEnsures ce := List.mem_filterMap.mpr ⟨B, hB, hF⟩
+  have hFholds : F.HoldsAt ⟨envOf L .nul, heap⟩ (push u (envOf L .nul)) h' := hensH F hFmem
+  exact HeapKnowledge.BodyClause.holdsOnVal_of_returnFact rfl (fun ci => by
+    simp [push, envOf, frameOffset, List.getD_eq_getElem?_getD, List.getElem?_drop, Nat.add_comm]) hF hFholds
+
+/-- The callback-postcondition runs keep the read summaries they start from. -/
+theorem cbPostCodesAccepted_keeps {G : NormalGraph ι} {I : InstanceImageCheck G}
+    {codes : CodeEntry ι → Bool} (hkeep : RunKeepsSummaries ι) :
+    ∀ {cbps a a'}, CbPostCodesAccepted G I codes cbps a a' →
+      ∀ s ∈ a.summaries.toList, s ∈ a'.summaries.toList
+  | [], a, a', h => by simp only [CbPostCodesAccepted] at h; subst h; exact fun _ hs => hs
+  | ce :: rest, a, a', ⟨a₁, hrun, hrest⟩ => by
+    intro s hs
+    obtain ⟨-, c, -, -, -, -, -, -, -, -, hans, -, -, -, -, -, -, -, -, ⟨counts, trace, hres⟩, -⟩ := hrun
+    have h1 := hkeep G I c s (hans ▸ hs)
+    rw [hres] at h1
+    exact cbPostCodesAccepted_keeps hkeep hrest s h1
+
+/-- **Every accepted callback-postcondition entry extends the sound code table**
+(proved, under `RunSound` and `RunKeepsSummaries`). -/
+theorem cbPostCodesAccepted_sound {G : NormalGraph ι} {I : InstanceImageCheck G}
+    {table : List (CodeEntry ι)}
+    (hrun : RunSound ι) (hkeep : RunKeepsSummaries ι)
+    (ht : ProgramCertificates.CodesSound G (GraphCode.admits table))
+    {final : List (ProgramCertificates.ReadSummary ι)} (hfinal : ProgramCertificates.SummariesSound G I final) :
+    ∀ {cbps a a'}, CbPostCodesAccepted G I (GraphCode.admits table) cbps a a' →
+      (∀ s ∈ a'.summaries.toList, s ∈ final) →
+      ProgramCertificates.CodesSound G (GraphCode.admits (table ++ cbps))
+  | [], _, _, _, _ => by simpa using ht
+  | ce :: rest, a, a', ⟨a₁, hone, hrest⟩, hsub => by
+    have hsums : ProgramCertificates.SummariesSound G I a₁.summaries.toList :=
+      summariesSound_sub (fun s hs => hsub s (cbPostCodesAccepted_keeps hkeep hrest s hs)) hfinal
+    obtain ⟨hcond, c, hP, hst, hin, hgoal, hidx, hsep, hcd, hchk, _, hbd, hens, hreg, hsp, hpub, hmclos, hpubH, hfc_nil, hacc⟩ := hone
+    have hfc_s : EffectSpecCheck.FreshCodesSound G c.freshCodes := by rw [hfc_nil]; intro _ hx; cases hx
+    have hg := hrun G I c a₁ (fun _ => True) hacc (hchk ▸ .ordinary) (hcd ▸ ht) hfc_s hsums
+      (fun _ _ _ h => by rw [hreg] at h; cases h)
+    rw [hP, hst, hin, hgoal, hsep, hidx, hbd, hens, hreg, hsp, hpub, hmclos] at hg
+    have hspec := cbPostSpec_of_guarantee hcond hpubH hg
+    have hrestS := cbPostCodesAccepted_sound hrun hkeep ht hfinal hrest hsub
+    intro e he η
+    simp only [GraphCode.admits, List.contains_append, List.contains_cons, Bool.or_eq_true,
+      beq_iff_eq, List.contains_iff_mem] at he
+    rcases he with he | rfl | he
+    · exact ht e (by simp [GraphCode.admits, he]) η
+    · exact hspec η
+    · exact hrestS e (by simp [GraphCode.admits, he]) η
 
 end
 

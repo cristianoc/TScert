@@ -77,6 +77,7 @@ interface Array<T> {
    * @from ReadonlyArray
    * @reviewed map<U>(callbackfn: (value: T, index: number, array: readonly T[]) => U, thisArg?: any): U[];
    * @ensures result.length === this.length
+   * @resultElementsFrom callbackfn
    */
   map<U, E extends AtMost<KeepSpines>>(
     this: Dense<readonly T[]>,

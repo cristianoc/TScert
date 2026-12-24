@@ -69,7 +69,7 @@ changes only that domain; combining results states and checks both effects. -/
       (∀ pe, p.effect.poly = some pe → ∀ c ∈ pe.callbacks, q.arguments[c.param]? = p.arguments[c.param]?)) &&
       checkDomainsWith R q.arguments p.arguments
   | .rest s => decide (s ∈ S ∧ q.effect.poly = none) && checkRestFixedWith G R s q
-  | .union pre a b suffix left right => decide (q.arguments = pre ++ (a ++ b) :: suffix ∧ q.effect.poly = none) &&
+  | .union pre a b suffix left right => decide (q.arguments = pre ++ (a ++ b) :: suffix ∧ q.effect.poly = none ∧ q.effect.resultElementsFrom = none) &&
       checkArrowWith G R L S { q with arguments := pre ++ a :: suffix } left &&
       checkArrowWith G R L S { q with arguments := pre ++ b :: suffix } right
   | .recvUnion a b left right => decide (q.receiver = a ++ b) &&
@@ -95,7 +95,7 @@ theorem checkArrowWith_sound [DecidableEq ι] {G : NormalGraph ι} {R : List ι 
     exact .rest h.1.1 h.2 h.1.2
   | union pre a b suffix left right ih ih' =>
     simp only [checkArrowWith, Bool.and_eq_true, decide_eq_true_eq] at h
-    exact .union h.1.1.1 h.1.1.2 (ih h.1.2) (ih' h.2)
+    exact .union h.1.1.1 h.1.1.2.1 h.1.1.2.2 (ih h.1.2) (ih' h.2)
   | recvUnion a b left right ih ih' =>
     simp only [checkArrowWith, Bool.and_eq_true, decide_eq_true_eq] at h
     exact .recvUnion h.1.1 (ih h.1.2) (ih' h.2)

@@ -363,11 +363,12 @@ heap at each location alone where it allocates a rest spine
 from the invocation's entry); then its run's bounds and fresh result. -/
 def codeObligations (c : CodeEntry ι) : Option CodeObligations :=
   if decide (c.arity ≤ c.row.arguments.length) && c.row.effect.belowRow c.arity && c.row.effect.requires.isNone &&
-      c.row.effect.spec.isNone && c.row.effect.poly.isNone &&
+      c.row.effect.spec.isNone && c.row.effect.poly.isNone && c.row.effect.resultElementsFrom.isNone &&
       !c.row.effect.schema.normal.freshRegionResult && !c.row.effect.schema.normal.freshObjectResult &&
       !c.row.effect.schema.normal.freshArrFieldsResult &&
       !c.row.effect.preservesPublic && !c.row.effect.noPrivLeak &&
       exportsEstablished c.row.effect [] &&
+      c.capturePre.isEmpty && c.returnBody.isEmpty &&
       (c.spine.isNone || framesAtLocation c.row.effect) then
     some ⟨runBounds c, c.row.effect.schema.normal.freshResult⟩
   else none
@@ -394,22 +395,24 @@ every exported postcondition established by the run, and, where it
 allocates a rest spine, the frames read at each location alone. -/
 theorem codeConditions_spec {c : CodeEntry ι} (h : codeConditions c = true) :
     c.arity ≤ c.row.arguments.length ∧ c.row.effect.belowRow c.arity = true ∧ c.row.effect.requires = none ∧
-      c.row.effect.poly = none ∧ c.row.effect.noPrivLeak = false ∧ exportsEstablished c.row.effect [] = true ∧
+      c.row.effect.poly = none ∧ c.row.effect.resultElementsFrom = none ∧ c.row.effect.noPrivLeak = false ∧
+      exportsEstablished c.row.effect [] = true ∧
+      c.capturePre = [] ∧ c.returnBody = [] ∧
       (c.spine.isSome → framesAtLocation c.row.effect = true) := by
   unfold codeConditions at h
   obtain ⟨o, ho⟩ := Option.isSome_iff_exists.mp h
   unfold codeObligations at ho
   split at ho
   · rename_i hc
-    simp only [Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq] at hc
-    refine ⟨hc.1.1.1.1.1.1.1.1.1.1.1, hc.1.1.1.1.1.1.1.1.1.1.2, Option.isNone_iff_eq_none.mp hc.1.1.1.1.1.1.1.1.1.2,
-      Option.isNone_iff_eq_none.mp hc.1.1.1.1.1.1.1.2, hc.1.1.2, hc.1.2, fun hs => ?_⟩
-    have h2 := hc.2
+    simp only [Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq, List.isEmpty_iff] at hc
+    obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨ha, hb⟩, hreq⟩, _hsp⟩, hpoly⟩, hre⟩, _hfr⟩, _hfo⟩, _hfaf⟩, _hpp⟩, hnpl⟩, hex⟩, hcp⟩, hrb⟩, h2⟩ := hc
+    refine ⟨ha, hb, Option.isNone_iff_eq_none.mp hreq, Option.isNone_iff_eq_none.mp hpoly,
+      Option.isNone_iff_eq_none.mp hre, hnpl, hex, hcp, hrb, fun hs => ?_⟩
     rw [Option.isNone_eq_false_iff.mpr hs] at h2
     simpa using h2
   · cases ho
 
-private theorem safePostExcV_conj_exc {Ξ T : Fam} {Qv : HeapObservations.WPost} {Rv : HeapObservations.WExcV}
+theorem safePostExcV_conj_exc {Ξ T : Fam} {Qv : HeapObservations.WPost} {Rv : HeapObservations.WExcV}
     {Qe : HeapObservations.Post} {Re : Heap → Prop} :
     ∀ {n W W' h t}, HeapObservations.SafePostExcV Ξ T Qv Rv n W h t →
       HeapObservations.SafePostExc Ξ T Qe Re n W' h t →
@@ -463,12 +466,8 @@ theorem codeObligations_sound {c : CodeEntry ι} {o : CodeObligations} (hc : cod
   · rename_i hx
     cases hc'
     simp only [Bool.and_eq_true, Bool.not_eq_true'] at hx
-    have hsp : c.row.effect.spec = none := Option.isNone_iff_eq_none.mp hx.1.1.1.1.1.1.1.1.2
-    have hfr : c.row.effect.schema.normal.freshRegionResult = false := hx.1.1.1.1.1.1.2
-    have hfo : c.row.effect.schema.normal.freshObjectResult = false := hx.1.1.1.1.1.2
-    have hfaf : c.row.effect.schema.normal.freshArrFieldsResult = false := hx.1.1.1.1.2
-    have hpp : c.row.effect.preservesPublic = false := hx.1.1.1.2
-    have hex : exportsEstablished c.row.effect [] = true := hx.1.2
+    obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨_, _⟩, _⟩, hsp'⟩, _⟩, _⟩, hfr⟩, hfo⟩, hfaf⟩, hpp⟩, _⟩, hex⟩, _⟩, _⟩, _⟩ := hx
+    have hsp : c.row.effect.spec = none := Option.isNone_iff_eq_none.mp hsp'
     have hpcp : c.row.effect.preservesClosedPublic = false :=
       preservesClosedPublic_false_of_established hex hpp
     have hpr : c.row.effect.publicResult = false := by
@@ -514,6 +513,7 @@ established by a run returning with the signature's own facts
 def rowConditions (c : CodeEntry ι) : Bool :=
   decide (c.arity ≤ c.row.arguments.length) && c.row.effect.belowRow c.arity && c.row.effect.requires.isNone &&
     c.row.effect.spec.all (·.wf) && c.row.effect.polyWf && c.row.effect.modOwner.isNone &&
+    c.row.effect.resultElementsFrom.isNone &&
     exportsEstablished c.row.effect c.row.effect.schema.normal.facts
 
 end

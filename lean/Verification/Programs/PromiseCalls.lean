@@ -3328,6 +3328,67 @@ theorem requiresTree_noPrivLeak_sound {G : NormalGraph ι} {images : InstanceIma
       · simpa [requiresTree] using hc
     exact requiresApp_noPrivLeak_sound hcodes hsums p happ hsel he hk hw hh href
 
+theorem requiresApp_resultElements_sound {G : NormalGraph ι} {images : InstanceImageCheck G}
+    {k : HeapKnowledge.Knowledge} {codes : CodeEntry ι → Bool} {sums : List (ReadSummary ι)}
+    (hcodes : CodesSound G codes) (hsums : SummariesSound G images sums)
+    (p : Evidence ι) (hc : requiresApp G images k codes sums p = true)
+    {eff : CallEffects.Effect} (hsel : ExpressionEffects.selectedAppEffect p = some eff)
+    {ρ n W h} (he : EnvOk G (claim p).context ρ n W) (hk : HeapKnowledge.Holds k ε ρ h)
+    (hw : WorldAdm W) (hh : HeapOk n W h) (href : RefsOk W (instantiate 0 ρ (claim p).term)) :
+    SafePost (excOf G) (meaning G (claim p).type)
+      (ExpressionEffects.ResultElementsHolds G (claim p).context eff n W ρ (claim p).term)
+      n W h (instantiate 0 ρ (claim p).term) := by
+  obtain ⟨j, r, ps⟩ := p
+  cases r with
+  | app eff' =>
+      simp only [ExpressionEffects.selectedAppEffect, Option.some.injEq] at hsel
+      subst hsel
+      simp only [requiresApp, Bool.and_eq_true, decide_eq_true_eq] at hc
+      obtain ⟨⟨⟨hvals, hl⟩, ht⟩, hreq⟩ := hc
+      simp only [claim] at he href ⊢
+      have hq := preconditionHolds_sound hreq (HeapKnowledge.unguardedByTypes_holds he hk) (ρ := ρ)
+      have typed : ∀ p ∈ ps.map claim, HasTyUsing G images p.context p.term p.type := by
+        intro p hm
+        obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hm
+        exact checkTreeUsing_sound q (List.all_eq_true.mp ht ⟨q, hq⟩ (List.mem_attach _ _)) hcodes hsums
+      have values : ∀ p ∈ ps.map claim, ExpressionEffects.valueTerm p.term = true ∧
+          checkScope p.context.length p.term = true := by
+        intro p hm
+        obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hm
+        simpa only [Bool.and_eq_true] using List.all_eq_true.mp hvals q hq
+      exact ExpressionEffects.call_local_resultElements hl typed values he hw hh hq href
+  | sub _ => simp [requiresApp] at hc
+  | _ => simp [ExpressionEffects.selectedAppEffect] at hsel
+
+theorem requiresTree_resultElements_sound {G : NormalGraph ι} {images : InstanceImageCheck G}
+    {k : HeapKnowledge.Knowledge} {codes : CodeEntry ι → Bool} {sums : List (ReadSummary ι)}
+    (hcodes : CodesSound G codes) (hsums : SummariesSound G images sums)
+    (p : Evidence ι) (hc : requiresTree G images k codes sums p = true)
+    {eff : CallEffects.Effect} (hsel : ExpressionEffects.selectedAppEffect p = some eff)
+    {ρ n W h} (he : EnvOk G (claim p).context ρ n W) (hk : HeapKnowledge.Holds k ε ρ h)
+    (hw : WorldAdm W) (hh : HeapOk n W h) (href : RefsOk W (instantiate 0 ρ (claim p).term)) :
+    SafePost (excOf G) (meaning G (claim p).type)
+      (ExpressionEffects.ResultElementsHolds G (claim p).context eff n W ρ (claim p).term)
+      n W h (instantiate 0 ρ (claim p).term) := by
+  by_cases hs : ∃ j c q, p = .node j (.sub c) [q]
+  · obtain ⟨j, c, q, rfl⟩ := hs
+    simp only [requiresTree, Bool.and_eq_true, decide_eq_true_eq] at hc
+    obtain ⟨hl, hc⟩ := hc
+    simp only [ExpressionEffects.selectedAppEffect] at hsel
+    obtain ⟨hctx, hterm, hsub⟩ := hl
+    have ih := requiresApp_resultElements_sound hcodes hsums q hc hsel (ρ := ρ) (n := n) (W := W) (h := h)
+      (by rw [hctx]; exact he) hk hw hh (by simp only [claim] at href; rw [hterm]; exact href)
+    rw [hctx, hterm] at ih
+    exact consequence (fun j W v hv => PositiveCertificates.acceptedUsing hsub j W v hv) (fun _ _ hp => hp) ih
+  · have happ : requiresApp G images k codes sums p = true := by
+      obtain ⟨j, r, ps⟩ := p
+      cases r <;> try (simpa [requiresTree] using hc)
+      rcases ps with _ | ⟨q, _ | ⟨q', qs⟩⟩
+      · simpa [requiresTree] using hc
+      · exact absurd ⟨j, _, q, rfl⟩ hs
+      · simpa [requiresTree] using hc
+    exact requiresApp_resultElements_sound hcodes hsums p happ hsel he hk hw hh href
+
 /-- Whether an ordinary step's evidence is a call `call-requires` applies to. -/
 @[nospecialize] def requiresCall (G : NormalGraph ι) (images : InstanceImageCheck G) (j : Sequent ι)
     (k : HeapKnowledge.Knowledge) (e : HeapExpressionRules.StepEvidence ι) (codes : CodeEntry ι → Bool)
@@ -9020,6 +9081,753 @@ theorem freshCall_keeps {G : NormalGraph ι} {images : InstanceImageCheck G} {j 
 
 end Keeps
 
+section CallbackResult
+variable {ι : Type} [DecidableEq ι]
+
+private theorem indexFact_envOnly_heap_entry {ε ε' : HeapKnowledge.EntryState} {ρ : Env} {h h' : Heap} :
+    ∀ {F : HeapKnowledge.IndexFact}, F.envOnly = true → F.entryTerms.isEmpty = true →
+      F.HoldsAt ε ρ h → F.HoldsAt ε' ρ h' := by
+  intro F
+  induction F with
+  | index _ | int _ | pastSafe _ | same _ _ | ownKey _ _ | closure _ _ _ =>
+    intro _ _ hF; exact hF
+  | linear L =>
+    intro henv hent hF
+    have h1 := HeapKnowledge.IndexFact.holdsAt_linear_heap (ε := ε) (h := h) (h' := h') henv hF
+    exact (HeapKnowledge.IndexFact.holdsAt_congr_entryTerms (ε := ε) (ε' := ε')
+      (fun t ht => by simp only [List.isEmpty_iff] at hent; rw [hent] at ht; cases ht)).mp h1
+  | either A B ihA ihB =>
+    intro henv hent hF
+    simp only [HeapKnowledge.IndexFact.envOnly, HeapKnowledge.IndexFact.entryTerms,
+      Bool.and_eq_true, List.isEmpty_iff, List.append_eq_nil_iff] at henv hent
+    exact hF.imp (ihA henv.1 (by simp [hent.1])) (ihB henv.2 (by simp [hent.2]))
+  | guarded s p g B ih =>
+    intro henv hent hF
+    cases p with
+    | cons _ _ => simp [HeapKnowledge.IndexFact.envOnly] at henv
+    | nil =>
+      simp only [HeapKnowledge.IndexFact.envOnly, List.isEmpty_nil, Bool.true_and] at henv
+      obtain ⟨v, hv, hgb⟩ := hF
+      exact ⟨v, hv, hgb.imp id (ih henv hent)⟩
+  | spineApart a p b q =>
+    intro henv _ hF
+    cases p <;> cases q <;> simp [HeapKnowledge.IndexFact.envOnly] at henv
+    exact hF
+  | _ => intro henv; simp [HeapKnowledge.IndexFact.envOnly] at henv
+
+private theorem bodyClause_holdsOnVal_congr_entry {ε ε' : HeapKnowledge.EntryState} {ρ : Env} {h : Heap} {v : Val} :
+    ∀ {B : HeapKnowledge.BodyClause}, B.entryTerms.isEmpty = true →
+      (B.HoldsOnVal ε ρ h v ↔ B.HoldsOnVal ε' ρ h v)
+  | .clause c, hent => by
+    have hval : ∀ x ∈ c.vars, HeapKnowledge.boundValueOnVal ε' ρ h v x = HeapKnowledge.boundValueOnVal ε ρ h v x := by
+      intro x hx
+      cases x with
+      | free t =>
+        have hae : t.atEntry = false := by
+          cases ha : t.atEntry with
+          | false => rfl
+          | true =>
+            have hm : t ∈ (HeapKnowledge.BodyClause.clause c).entryTerms :=
+              List.mem_flatMap.mpr ⟨.free t, hx, by simp [HeapKnowledge.Bound.entryTerms, ha]⟩
+            simp only [List.isEmpty_iff] at hent; rw [hent] at hm; cases hm
+        simp [HeapKnowledge.boundValueOnVal, HeapKnowledge.termValue, hae]
+      | project k p => simp [HeapKnowledge.boundValueOnVal, HeapKnowledge.termValue]
+      | _ => rfl
+    exact ⟨HeapKnowledge.LinearClause.holdsAt_congr hval,
+      HeapKnowledge.LinearClause.holdsAt_congr fun x hx => (hval x hx).symm⟩
+  | .guarded (.self []) g b, hent => by
+    simp only [HeapKnowledge.BodyClause.entryTerms, HeapKnowledge.ElemTarget.entryTerms, List.nil_append] at hent
+    exact or_congr Iff.rfl (bodyClause_holdsOnVal_congr_entry hent)
+  | .guarded (.self (_ :: _)) _ _, _ => Iff.rfl
+  | .guarded (.parallel _ _ _ _) _ _, _ => Iff.rfl
+  | .either a b, hent => by
+    simp only [HeapKnowledge.BodyClause.entryTerms, List.isEmpty_iff, List.append_eq_nil_iff] at hent
+    exact or_congr (bodyClause_holdsOnVal_congr_entry (by simp [hent.1]))
+      (bodyClause_holdsOnVal_congr_entry (by simp [hent.2]))
+
+private theorem bodyClause_holdsOnVal_congr_env {ε : HeapKnowledge.EntryState} {ρ ρ' : Env} {h : Heap} {v : Val} :
+    ∀ {B : HeapKnowledge.BodyClause}, (∀ s ∈ B.slots, ρ' s = ρ s) →
+      (B.HoldsOnVal ε ρ' h v ↔ B.HoldsOnVal ε ρ h v)
+  | .clause c, hρ => by
+    have hval : ∀ x ∈ c.vars, HeapKnowledge.boundValueOnVal ε ρ' h v x = HeapKnowledge.boundValueOnVal ε ρ h v x := by
+      intro x hx
+      cases x with
+      | free t =>
+        cases t with | mk kd sl pa ae =>
+        cases ae with
+        | true => rfl
+        | false =>
+          have hsl : sl ∈ (HeapKnowledge.BodyClause.clause c).slots :=
+            List.mem_flatMap.mpr ⟨.free ⟨kd, sl, pa, false⟩, hx, by simp [HeapKnowledge.Bound.slots, HeapKnowledge.Term.slots]⟩
+          simp [HeapKnowledge.boundValueOnVal, HeapKnowledge.termValue, HeapKnowledge.termAt, hρ sl hsl]
+      | _ => rfl
+    exact ⟨HeapKnowledge.LinearClause.holdsAt_congr fun x hx => (hval x hx).symm,
+      HeapKnowledge.LinearClause.holdsAt_congr hval⟩
+  | .guarded (.self []) g b, hρ => by
+    have hb : ∀ s ∈ b.slots, ρ' s = ρ s := fun s hs => hρ s (by simp [HeapKnowledge.BodyClause.slots, hs])
+    exact or_congr Iff.rfl (bodyClause_holdsOnVal_congr_env hb)
+  | .guarded (.self (_ :: _)) _ _, _ => Iff.rfl
+  | .guarded (.parallel _ _ _ _) _ _, _ => Iff.rfl
+  | .either a b, hρ => by
+    exact or_congr
+      (bodyClause_holdsOnVal_congr_env fun s hs => hρ s (by simp [HeapKnowledge.BodyClause.slots, hs]))
+      (bodyClause_holdsOnVal_congr_env fun s hs => hρ s (by simp [HeapKnowledge.BodyClause.slots, hs]))
+
+/-- Whether `cbTy` represents the exact single plain arrow `row`. -/
+def cbTypeMatchesRow (G : NormalGraph ι) (cbTy : Ty ι) (row : Arrow (Ty ι)) : Bool :=
+  row.effect.poly.isNone && row.effect.resultElementsFrom.isNone &&
+  match expand G cbTy with
+  | [.arrs [r] []] => r == row
+  | _ => false
+
+theorem cbTypeMatchesRow_sound {G : NormalGraph ι} {cbTy : Ty ι} {row : Arrow (Ty ι)}
+    (h : cbTypeMatchesRow G cbTy row = true) {k : Nat} {W : WorldT k} {g : Tm}
+    (hinv : Invocable g)
+    (hprom : CallEffects.PlainPromise (excOf G) row.effect
+      (ArgsShort (row.arguments.map (meaning G))) (meaning G row.receiver) (meaning G row.result) k W g) :
+    meaning G cbTy k W g := by
+  simp only [cbTypeMatchesRow, Bool.and_eq_true, Option.isNone_iff_eq_none] at h
+  obtain ⟨⟨hpoly, hre⟩, hexp⟩ := h
+  split at hexp
+  · rename_i r hrep
+    have hreq : r = row := beq_iff_eq.mp hexp
+    subst hreq
+    refine (represents_back hrep k W g) ⟨⟨hinv, fun s hs => ?_⟩, ⟨hinv, fun _ h => by cases h⟩⟩
+    simp only [List.mem_singleton] at hs
+    subst hs
+    simp only [CallEffects.PromiseWith, hpoly]
+    intro j hj U hx hu heap hh hvr rc hrv hrc hrr args hvals har ha hq
+    rw [CallEffects.PolyArgsShort.eq_none hpoly] at ha
+    obtain ⟨res, hi, hs'⟩ := hprom j hj U hx hu heap hh hvr rc hrv hrc hrr args hvals har ha hq
+    exact ⟨res, hi, HeapObservations.SafePostExcV.weaken
+      (fun _ _ _ _ hq => ⟨hq.1, hq.2, by simp [CallEffects.Effect.resultElementsPost, hre]⟩)
+      (fun _ _ _ _ h => h) hs'⟩
+  · cases hexp
+
+/-- Whether capture types of a certified callback `CodeEntry` match context `Γ` at
+`caps` (with optional trailing recursive self type `cbTy`). -/
+def cbCapturesMatch (Γ : List (Ty ι)) (caps : List Nat) (cbTy : Ty ι) (ce : CodeEntry ι) : Bool :=
+  (caps.zip ce.captures).all (fun (s, T) => Γ[s]? == some T) &&
+  (ce.captures.length == caps.length ||
+    (ce.captures.length == caps.length + 1 && ce.captures[caps.length]? == some cbTy))
+
+/-- Quantified element facts lifted from certified callback postconditions
+(`CodeEntry.returnBody`) for a call whose effect states `resultElementsFrom = some p`. -/
+@[nospecialize] def callbackResultEveryAtoms (G : NormalGraph ι) (Γ : List (Ty ι))
+    (codes : CodeEntry ι → Bool) (cbPosts : List (CodeEntry ι))
+    (eff : Effect) (t : Tm) (k0 : HeapKnowledge.Knowledge) : List HeapKnowledge.IndexAtom :=
+  if cbPosts.isEmpty then [] else
+  match eff.resultElementsFrom, eff.schema.normal.frame.closed? with
+  | some p, some C =>
+    match (ExpressionEffects.actualsOf t)[p]? with
+    | some (.var cbSlot) =>
+      match Γ[cbSlot]? with
+      | some cbTy =>
+        let cbCls := HeapLinks.aliases k0.links cbSlot
+        let am := HeapLinks.aliasesMap k0.links
+        let guardCheck := (HeapKnowledge.GuardTagTable.ofKnowledge k0).check
+        let clauses := k0.indices.flatMap fun a =>
+          if a.cond.isSome then []
+          else match a.fact with
+            | .closure cb' code caps =>
+              if !cbCls.contains cb' || !caps.all (· < Γ.length) then []
+              else cbPosts.flatMap fun ce =>
+                if codes ce && !ce.returnBody.isEmpty && ce.spine.isNone &&
+                    ce.arity == code.arity && ce.exprs == code.exprs &&
+                    ce.conts == code.conts && ce.start == code.start &&
+                    ce.row.effect.pre.isEmpty && ce.row.effect.requires.isNone &&
+                    ce.row.effect.preClean.isEmpty && ce.row.effect.promise.isNone &&
+                    cbTypeMatchesRow G cbTy ce.row &&
+                    cbCapturesMatch Γ caps cbTy ce &&
+                    ce.capturePre.all (fun F => F.envOnly && F.entryTerms.isEmpty && F.slots.all (· < caps.length)) &&
+                    (ce.capturePre.isEmpty ||
+                      HeapKnowledge.indicesCheckWith guardCheck (HeapLinks.aliasesOf am) k0.links k0.indices
+                        (ce.capturePre.map fun F => ⟨F, none, false⟩) (some caps)) &&
+                    ce.returnBody.all (fun B => B.slots.all (· < caps.length) && B.entryTerms.isEmpty && B.preservedByClosed C) then
+                  ce.returnBody.filterMap (·.mapM fun c => some (caps.getD c 0 + 1))
+                else []
+            | _ => []
+        clauses.eraseDups.map fun cl => { fact := .every 0 [] .zero (.ofTerm (.length 0)) [cl] }
+      | none => []
+    | _ => []
+  | _, _ => []
+
+/-- Post-call knowledge augmented with callback-result quantified facts (and their
+instances when any were added). -/
+@[nospecialize] def withCallbackResultEvery (G : NormalGraph ι) (Γ : List (Ty ι))
+    (codes : CodeEntry ι → Bool) (cbPosts : List (CodeEntry ι))
+    (eff : Effect) (t : Tm) (k0 out : HeapKnowledge.Knowledge) : HeapKnowledge.Knowledge :=
+  let atoms := callbackResultEveryAtoms G Γ codes cbPosts eff t k0
+  if atoms.isEmpty then out else { out with indices := out.indices ++ atoms }
+
+theorem callbackResultEveryAtoms_holds {G : NormalGraph ι} {Γ : List (Ty ι)}
+    {codes : CodeEntry ι → Bool} {cbPosts : List (CodeEntry ι)}
+    {eff : Effect} {t : Tm} {k0 : HeapKnowledge.Knowledge} {ρ : Env} {n : Nat} {W : WorldT n}
+    {h h' : Heap} {u : Tm}
+    (hcodes : CodesSound G codes) (he : EnvOk G Γ ρ n W)
+    (hk0 : HeapKnowledge.Holds k0 ε ρ h)
+    (hre : ExpressionEffects.ResultElementsHolds G Γ eff n W ρ t h' u) :
+    HeapKnowledge.IndexHolds ε (callbackResultEveryAtoms G Γ codes cbPosts eff t k0) (push u ρ) h' := by
+  unfold callbackResultEveryAtoms
+  split
+  · exact HeapKnowledge.indexHolds_nil _ _
+  · split
+    · rename_i p C hp hcl
+      split
+      · rename_i cbSlot hargP
+        split
+        · rename_i cbTy hcbTy
+          dsimp only
+          let clauses := (k0.indices.flatMap fun a =>
+            if a.cond.isSome then []
+            else match a.fact with
+              | .closure cb' code caps =>
+                if !(HeapLinks.aliases k0.links cbSlot).contains cb' || !caps.all (· < Γ.length) then []
+                else cbPosts.flatMap fun ce =>
+                  if codes ce && !ce.returnBody.isEmpty && ce.spine.isNone &&
+                      ce.arity == code.arity && ce.exprs == code.exprs &&
+                      ce.conts == code.conts && ce.start == code.start &&
+                      ce.row.effect.pre.isEmpty && ce.row.effect.requires.isNone &&
+                      ce.row.effect.preClean.isEmpty && ce.row.effect.promise.isNone &&
+                      cbTypeMatchesRow G cbTy ce.row &&
+                      cbCapturesMatch Γ caps cbTy ce &&
+                      ce.capturePre.all (fun F => F.envOnly && F.entryTerms.isEmpty && F.slots.all (· < caps.length)) &&
+                      (ce.capturePre.isEmpty ||
+                        HeapKnowledge.indicesCheckWith (HeapKnowledge.GuardTagTable.ofKnowledge k0).check
+                          (HeapLinks.aliasesOf (HeapLinks.aliasesMap k0.links)) k0.links k0.indices
+                          (ce.capturePre.map fun F => ⟨F, none, false⟩) (some caps)) &&
+                      ce.returnBody.all (fun B => B.slots.all (· < caps.length) && B.entryTerms.isEmpty && B.preservedByClosed C) then
+                    ce.returnBody.filterMap (·.mapM fun c => some (caps.getD c 0 + 1))
+                  else []
+              | _ => [])
+          change HeapKnowledge.IndexHolds ε (clauses.eraseDups.map fun cl => ⟨.every 0 [] .zero (.ofTerm (.length 0)) [cl], none, false⟩) (push u ρ) h'
+          intro a ha _
+          obtain ⟨cl, hcl_ed, rfl⟩ := List.mem_map.mp ha
+          · have hne' : ∀ cl, cl ∈ clauses →
+                ∃ (a0 : HeapKnowledge.IndexAtom) (cb' : Nat) (code : HeapKnowledge.ClosureCode) (caps : List Nat) (ce : CodeEntry ι) (B : HeapKnowledge.BodyClause),
+                  a0 ∈ k0.indices ∧ a0.cond = none ∧ a0.fact = .closure cb' code caps ∧
+                  cb' ∈ HeapLinks.aliases k0.links cbSlot ∧ (∀ s ∈ caps, s < Γ.length) ∧
+                  ce ∈ cbPosts ∧ codes ce = true ∧ ce.spine = none ∧
+                  ce.arity = code.arity ∧ ce.exprs = code.exprs ∧ ce.conts = code.conts ∧ ce.start = code.start ∧
+                  ce.row.effect.pre = [] ∧ ce.row.effect.requires = none ∧ ce.row.effect.preClean = [] ∧ ce.row.effect.promise = none ∧
+                  cbTypeMatchesRow G cbTy ce.row = true ∧ cbCapturesMatch Γ caps cbTy ce = true ∧
+                  (∀ F ∈ ce.capturePre, F.envOnly = true ∧ F.entryTerms.isEmpty = true ∧ ∀ s ∈ F.slots, s < caps.length) ∧
+                  (ce.capturePre = [] ∨
+                    HeapKnowledge.indicesCheckWith (HeapKnowledge.GuardTagTable.ofKnowledge k0).check
+                      (HeapLinks.aliasesOf (HeapLinks.aliasesMap k0.links)) k0.links k0.indices
+                      (ce.capturePre.map fun F => ⟨F, none, false⟩) (some caps) = true) ∧
+                  B ∈ ce.returnBody ∧ (∀ s ∈ B.slots, s < caps.length) ∧ B.entryTerms.isEmpty = true ∧
+                  B.preservedByClosed C = true ∧ B.mapM (fun c => some (caps.getD c 0 + 1)) = some cl := by
+              intro cl hcl_mem
+              obtain ⟨a0, ha0, hm0⟩ := List.mem_flatMap.mp hcl_mem
+              split at hm0
+              · cases hm0
+              · rename_i hnc
+                have hcond : a0.cond = none := Option.not_isSome_iff_eq_none.mp (by simpa using hnc)
+                cases hfa : a0.fact with
+                | closure cb' code caps =>
+                  rw [hfa] at hm0
+                  dsimp only at hm0
+                  split at hm0
+                  · cases hm0
+                  · rename_i hskip
+                    simp only [Bool.or_eq_true, Bool.not_eq_true', not_or, Bool.not_eq_false] at hskip
+                    obtain ⟨ce, hce, hm1⟩ := List.mem_flatMap.mp hm0
+                    split at hm1
+                    · rename_i hok2
+                      obtain ⟨B, hB, hmapB⟩ := List.mem_filterMap.mp hm1
+                      simp only [Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', beq_iff_eq,
+                        Option.isNone_iff_eq_none, List.isEmpty_iff, List.all_eq_true, decide_eq_true_eq] at hskip hok2
+                      obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hcd, -⟩, hsp⟩, har⟩, hex⟩, hco⟩, hst⟩, hpre⟩, hreq⟩, hpc⟩, hpr⟩, hmt⟩, hcm⟩, hcp⟩, hchk⟩, hrb⟩ := hok2
+                      have hBinfo := hrb B hB
+                      exact ⟨a0, cb', code, caps, ce, B, ha0, hcond, hfa,
+                        List.contains_iff_mem.mp hskip.1, hskip.2, hce, hcd, hsp, har, hex, hco, hst,
+                        hpre, hreq, hpc, hpr, hmt, hcm,
+                        fun F hF => ⟨(hcp F hF).1.1, List.isEmpty_iff.mpr (hcp F hF).1.2, (hcp F hF).2⟩,
+                        hchk, hB, hBinfo.1.1, List.isEmpty_iff.mpr hBinfo.1.2, hBinfo.2, hmapB⟩
+                    · cases hm1
+                | _ => rw [hfa] at hm0; cases hm0
+            -- Extract one witness from the non-empty clause list to obtain the closure and matching entry.
+            have hneList : ∃ cl0, cl0 ∈ clauses := ⟨cl, List.mem_eraseDups.mp hcl_ed⟩
+            obtain ⟨cl0, hcl0⟩ := hneList
+            -- Pick the first witness's callback row for the `AdmitsCbAt` existential.
+            obtain ⟨_, _, _, _, ce0, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hmt0, _, _, _, _, _, _, _, _⟩ := hne' cl0 hcl0
+            let Q : Tm → Heap → Prop := fun v_el h_el =>
+              ∀ B' ∈ clauses, B'.HoldsOnVal ε (push .undef ρ) h_el v_el
+            -- Every clause in `clauses` is preserved by `C` (and has slots ≥ 1).
+            have hclPres : ∀ B' ∈ clauses, B'.preservedByClosed C = true ∧ ∀ s ∈ B'.slots, 1 ≤ s := by
+              intro B' hB'
+              obtain ⟨_, _, _, caps, _, B, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hpres, hmapB⟩ := hne' B' hB'
+              have hpres' : ∀ (X Y : HeapKnowledge.BodyClause) (f : Nat → Nat),
+                  X.mapM (fun c => some (f c)) = some Y → X.preservedByClosed C = true →
+                  Y.preservedByClosed C = true := by
+                intro X
+                induction X with
+                | clause c =>
+                  intro Y f hY hXp
+                  obtain ⟨c', hc', rfl⟩ := Option.map_eq_some_iff.mp hY
+                  simp only [HeapKnowledge.BodyClause.preservedByClosed, List.all_eq_true] at hXp ⊢
+                  intro y hy
+                  obtain ⟨x, hx, hxy⟩ := HeapKnowledge.LinearClause.mapVars_vars hc' y hy
+                  have hxp := hXp x hx
+                  cases x with
+                  | elem | project _ _ => cases hxy; exact hxp
+                  | free t =>
+                    obtain ⟨t', ht', rfl⟩ := Option.map_eq_some_iff.mp hxy
+                    cases t with | mk kd sl pa ae =>
+                    cases ae with
+                    | false =>
+                      simp only [HeapKnowledge.Term.mapM, Bool.false_eq_true, ↓reduceIte, Option.map_some, Option.some.injEq] at ht'
+                      subst ht'
+                      simpa [HeapKnowledge.Bound.preservedByClosed, HeapKnowledge.Term.envOnly] using hxp
+                    | true =>
+                      simp only [HeapKnowledge.Term.mapM, ↓reduceIte, Option.some.injEq] at ht'
+                      subst ht'
+                      exact hxp
+                  | index | offset _ | parallel _ _ _ _ _ => simp [HeapKnowledge.Bound.preservedByClosed] at hxp
+                | guarded t g b ih =>
+                  intro Y f hY hXp
+                  cases t with
+                  | self ep =>
+                    cases ep with
+                    | nil =>
+                      simp only [HeapKnowledge.BodyClause.mapM, HeapKnowledge.ElemTarget.mapM, Option.pure_def,
+                        Option.bind_eq_bind, Option.bind_some, Option.bind_eq_some_iff, Option.some.injEq] at hY
+                      obtain ⟨b', hb', rfl⟩ := hY
+                      exact ih b' f hb' hXp
+                    | cons _ _ => simp [HeapKnowledge.BodyClause.preservedByClosed] at hXp
+                  | parallel _ _ _ _ => simp [HeapKnowledge.BodyClause.preservedByClosed] at hXp
+                | either a b iha ihb =>
+                  intro Y f hY hXp
+                  simp only [HeapKnowledge.BodyClause.mapM, Option.bind_eq_bind, Option.bind_eq_some_iff,
+                    Option.pure_def, Option.some.injEq] at hY
+                  obtain ⟨a', ha', b', hb', rfl⟩ := hY
+                  simp only [HeapKnowledge.BodyClause.preservedByClosed, Bool.and_eq_true] at hXp ⊢
+                  exact ⟨iha a' f ha' hXp.1, ihb b' f hb' hXp.2⟩
+              have hslots : ∀ (X Y : HeapKnowledge.BodyClause) (f : Nat → Nat),
+                  X.mapM (fun c => some (f c)) = some Y → ∀ s ∈ Y.slots, ∃ c, s = f c := by
+                intro X
+                induction X with
+                | clause c =>
+                  intro Y f hY s hs
+                  obtain ⟨c', hc', rfl⟩ := Option.map_eq_some_iff.mp hY
+                  obtain ⟨y, hy, hsy⟩ := List.mem_flatMap.mp hs
+                  obtain ⟨x, _, hxy⟩ := HeapKnowledge.LinearClause.mapVars_vars hc' y hy
+                  cases x with
+                  | index | elem | offset _ | project _ _ => cases hxy; simp [HeapKnowledge.Bound.slots] at hsy
+                  | free t =>
+                    obtain ⟨t', ht', rfl⟩ := Option.map_eq_some_iff.mp hxy
+                    cases t with | mk kd sl pa ae =>
+                    cases ae with
+                    | false =>
+                      simp only [HeapKnowledge.Term.mapM, Bool.false_eq_true, ↓reduceIte, Option.map_some, Option.some.injEq] at ht'
+                      subst ht'
+                      simp [HeapKnowledge.Bound.slots, HeapKnowledge.Term.slots] at hsy
+                      exact ⟨sl, hsy⟩
+                    | true =>
+                      simp only [HeapKnowledge.Term.mapM, ↓reduceIte, Option.some.injEq] at ht'
+                      subst ht'
+                      simp [HeapKnowledge.Bound.slots, HeapKnowledge.Term.slots] at hsy
+                  | parallel sl pa sh kd ep =>
+                    simp only [HeapKnowledge.Bound.mapM, Option.bind_eq_bind, Option.bind_some, Option.bind_eq_some_iff,
+                      Option.pure_def, Option.some.injEq] at hxy
+                    obtain ⟨sh', hsh', hyEq⟩ := hxy
+                    subst hyEq
+                    simp only [HeapKnowledge.Bound.slots, List.mem_cons] at hsy
+                    rcases hsy with rfl | hsy
+                    · exact ⟨sl, rfl⟩
+                    · cases sh with | mk ts o =>
+                      obtain ⟨ts', hts', rfl⟩ := Option.map_eq_some_iff.mp hsh'
+                      obtain ⟨p, hp, hsp⟩ := List.mem_flatMap.mp hsy
+                      have hmem_map : ∀ (xs ys : List (HeapKnowledge.Term × Int)),
+                          xs.mapM (fun p => (p.1.mapM (fun c => some (f c))).map (·, p.2)) = some ys →
+                          ∀ q ∈ ys, ∀ s ∈ q.1.slots, ∃ c, s = f c := by
+                        intro xs
+                        induction xs with
+                        | nil => intro ys hys; cases hys; intro _ hq; cases hq
+                        | cons x xs ihx =>
+                          intro ys hys q hq s hs'
+                          cases x with | mk tx cx =>
+                          cases tx with | mk kd sl pa ae =>
+                          cases ae with
+                          | false =>
+                            simp only [List.mapM_cons, HeapKnowledge.Term.mapM, Bool.false_eq_true, ↓reduceIte,
+                              Option.map_some, Option.bind_eq_bind, Option.bind_some, Option.bind_eq_some_iff,
+                              Option.pure_def, Option.some.injEq] at hys
+                            obtain ⟨ys', hys', rfl⟩ := hys
+                            rcases List.mem_cons.mp hq with rfl | hq
+                            · simp [HeapKnowledge.Term.slots] at hs'; exact ⟨sl, hs'⟩
+                            · exact ihx ys' hys' q hq s hs'
+                          | true =>
+                            simp only [List.mapM_cons, HeapKnowledge.Term.mapM, ↓reduceIte, Option.map_some,
+                              Option.bind_eq_bind, Option.bind_some, Option.bind_eq_some_iff,
+                              Option.pure_def, Option.some.injEq] at hys
+                            obtain ⟨ys', hys', rfl⟩ := hys
+                            rcases List.mem_cons.mp hq with rfl | hq
+                            · simp [HeapKnowledge.Term.slots] at hs'
+                            · exact ihx ys' hys' q hq s hs'
+                      exact hmem_map ts ts' hts' p hp s hsp
+                | guarded t g b ih =>
+                  intro Y f hY s hs
+                  simp only [HeapKnowledge.BodyClause.mapM, Option.bind_eq_bind, Option.bind_eq_some_iff,
+                    Option.pure_def, Option.some.injEq] at hY
+                  obtain ⟨t', ht', b', hb', rfl⟩ := hY
+                  rcases List.mem_append.mp hs with hs | hs
+                  · cases t with
+                    | self _ => cases ht'; simp [HeapKnowledge.ElemTarget.slots] at hs
+                    | parallel sl pa sh ep =>
+                      simp only [HeapKnowledge.ElemTarget.mapM, Option.bind_eq_bind, Option.bind_some, Option.bind_eq_some_iff,
+                        Option.pure_def, Option.some.injEq] at ht'
+                      obtain ⟨sh', hsh', htEq⟩ := ht'
+                      subst htEq
+                      simp only [HeapKnowledge.ElemTarget.slots, List.mem_cons] at hs
+                      rcases hs with rfl | hs
+                      · exact ⟨sl, rfl⟩
+                      · cases sh with | mk ts o =>
+                        obtain ⟨ts', hts', rfl⟩ := Option.map_eq_some_iff.mp hsh'
+                        obtain ⟨p, hp, hsp⟩ := List.mem_flatMap.mp hs
+                        have hmem_map : ∀ (xs ys : List (HeapKnowledge.Term × Int)),
+                            xs.mapM (fun p => (p.1.mapM (fun c => some (f c))).map (·, p.2)) = some ys →
+                            ∀ q ∈ ys, ∀ s ∈ q.1.slots, ∃ c, s = f c := by
+                          intro xs
+                          induction xs with
+                          | nil => intro ys hys; cases hys; intro _ hq; cases hq
+                          | cons x xs ihx =>
+                            intro ys hys q hq s hs'
+                            cases x with | mk tx cx =>
+                            cases tx with | mk kd sl pa ae =>
+                            cases ae with
+                            | false =>
+                              simp only [List.mapM_cons, HeapKnowledge.Term.mapM, Bool.false_eq_true, ↓reduceIte,
+                                Option.map_some, Option.bind_eq_bind, Option.bind_some, Option.bind_eq_some_iff,
+                                Option.pure_def, Option.some.injEq] at hys
+                              obtain ⟨ys', hys', rfl⟩ := hys
+                              rcases List.mem_cons.mp hq with rfl | hq
+                              · simp [HeapKnowledge.Term.slots] at hs'; exact ⟨sl, hs'⟩
+                              · exact ihx ys' hys' q hq s hs'
+                            | true =>
+                              simp only [List.mapM_cons, HeapKnowledge.Term.mapM, ↓reduceIte, Option.map_some,
+                                Option.bind_eq_bind, Option.bind_some, Option.bind_eq_some_iff,
+                                Option.pure_def, Option.some.injEq] at hys
+                              obtain ⟨ys', hys', rfl⟩ := hys
+                              rcases List.mem_cons.mp hq with rfl | hq
+                              · simp [HeapKnowledge.Term.slots] at hs'
+                              · exact ihx ys' hys' q hq s hs'
+                        exact hmem_map ts ts' hts' p hp s hsp
+                  · exact ih b' f hb' s hs
+                | either a b iha ihb =>
+                  intro Y f hY s hs
+                  simp only [HeapKnowledge.BodyClause.mapM, Option.bind_eq_bind, Option.bind_eq_some_iff,
+                    Option.pure_def, Option.some.injEq] at hY
+                  obtain ⟨a', ha', b', hb', rfl⟩ := hY
+                  rcases List.mem_append.mp hs with hs | hs
+                  · exact iha a' f ha' s hs
+                  · exact ihb b' f hb' s hs
+              refine ⟨hpres' B B' (fun c => caps.getD c 0 + 1) hmapB hpres, fun s hs => ?_⟩
+              obtain ⟨c, rfl⟩ := hslots B B' (fun c => caps.getD c 0 + 1) hmapB s hs
+              omega
+            have hQpres : ∀ h₁ h₂ v, Footprints.Post eff.schema.normal.frame
+                (CallEffects.callEnv (ExpressionEffects.receiverOf (instantiate 0 ρ t)) (ExpressionEffects.actualsOf (instantiate 0 ρ t))) h₁ h₂ →
+                Q v h₁ → Q v h₂ := by
+              intro h₁ h₂ v hpost hQ B' hB'
+              have hC : C.Holds h₁ h₂ :=
+                Footprints.Closed.holds_iff.mpr (Footprints.Closed.post_iff.mp ((Footprints.Footprint.closed?_sound hcl).mp hpost))
+              exact HeapKnowledge.BodyClause.holdsOnVal_preservedByClosed hC (hclPres B' hB').1 (hQ B' hB')
+            have hmt0_parts : ce0.row.effect.poly = none ∧ ce0.row.effect.resultElementsFrom = none := by
+              simp only [cbTypeMatchesRow, Bool.and_eq_true, Option.isNone_iff_eq_none] at hmt0
+              exact hmt0.1
+            have hres := hre p cbSlot cbTy hp hargP hcbTy Q hQpres
+              ⟨ce0.row.effect, meaning G ce0.row.receiver, ArgsShort (ce0.row.arguments.map (meaning G)),
+                meaning G ce0.row.result, hmt0_parts.1, hmt0_parts.2,
+                fun _ _ g hinv _ hprom => cbTypeMatchesRow_sound hmt0 hinv hprom, ?_⟩
+            · obtain ⟨sp, ls, hsp, hls, hmax, hall⟩ := hres
+              have hel_u : HeapKnowledge.elementsOf u = some sp := by
+                cases hu : u <;> simp [Footprints.spineOf, Footprints.fieldsOf, hu] at hsp
+                simp [HeapKnowledge.elementsOf, hsp]
+              have hlenEval : (HeapKnowledge.IndexBound.ofTerm (.length 0)).eval ε (push u ρ) h' = some (ls.length : Int) := by
+                simp [HeapKnowledge.IndexBound.ofTerm, HeapKnowledge.IndexBound.eval,
+                  HeapKnowledge.Term.length, HeapKnowledge.termValue, HeapKnowledge.termAt, HeapKnowledge.readPath,
+                  HeapKnowledge.kindValue, HeapKnowledge.lengthOf, push, hsp, hls, hmax]
+              refine ⟨u, sp, ls, 0, ls.length, rfl, by simpa [push] using hel_u,
+                by simp [hls, spineEntries], by simp [HeapKnowledge.IndexBound.zero, HeapKnowledge.IndexBound.eval],
+                hlenEval, fun i hlo hhi B' hB' => ?_⟩
+              have hB'orig : B' ∈ clauses := List.mem_singleton.mp hB' ▸ List.mem_eraseDups.mp hcl_ed
+              obtain ⟨l, v_el, hli, hlv, hQv⟩ := hall i (by omega)
+              have hB'on : B'.HoldsOnVal ε (push u ρ) h' v_el :=
+                (bodyClause_holdsOnVal_congr_env (fun s hs => by
+                  have hs1 := (hclPres B' hB'orig).2 s hs
+                  cases s with
+                  | zero => omega
+                  | succ s' => rfl)).mpr (hQv B' hB'orig)
+              exact HeapKnowledge.BodyClause.holdsAt_of_holdsOnVal hli hlv
+                (HeapKnowledge.BodyClause.isElemOnly_of_preservedByClosed (hclPres B' hB'orig).1) hB'on
+            · -- Every invocation of `ρ cbSlot` at `(m, V, h1)` establishes `Q`.
+              intro m hm V hx hv h1 hh1 hcbRef r_cb hrv hrc hrref args_cb hvals_cb har_cb hacc_cb
+              -- Obtain the closure representation of `ρ cbSlot` from `cl0`.
+              obtain ⟨a0, cb0, code0, caps0, _, _, ha0, hcond0, hfa0, hcb0, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _⟩ := hne' cl0 hcl0
+              have hclos0 := hk0.2.2.2.2.2 a0 ha0 (fun b hb => by rw [hcond0] at hb; cases hb)
+              rw [hfa0] at hclos0
+              obtain ⟨fs0, oid0, hcbEq0⟩ := hclos0
+              rw [HeapLinks.aliases_eq hk0.2.2.1 hcb0] at hcbEq0
+              refine ⟨.goto code0.exprs code0.conts code0.start (r_cb :: CallArguments.parameters code0.arity args_cb ++ (caps0.map ρ ++ [ρ cbSlot])) .nul code0.comp,
+                by rw [hcbEq0]; exact .graph hrv hvals_cb rfl, ?_⟩
+              -- First show that for any `B' ∈ clauses`, `SafePostExcV` holds for that single `B'`.
+              have hone : ∀ B' ∈ clauses,
+                  HeapObservations.SafePostExcV (fun _ _ _ => True) (meaning G ce0.row.result)
+                    (fun _ _ h_ret v_ret => B'.HoldsOnVal ε (push .undef ρ) h_ret v_ret)
+                    (fun _ _ _ _ => True) m V h1
+                    (.goto code0.exprs code0.conts code0.start
+                      (r_cb :: CallArguments.parameters code0.arity args_cb ++ (caps0.map ρ ++ [ρ cbSlot])) .nul code0.comp) := by
+                intro B' hB'
+                obtain ⟨a1, cb1, code1, caps1, ce, B, ha1, hcond1, hfa1, hcb1, hcapsIn, _, hcd, hsp,
+                  har, hex, hco, hst, hpre, _, _, hpr, hmt, hcm, hcpAll, hchk, hB, hBslots, hBent, _, hmapB⟩ := hne' B' hB'
+                -- `ρ cbSlot` equals both `code0`/`caps0` and `code1`/`caps1`, so their code and mapped captures match!
+                have hclos1 := hk0.2.2.2.2.2 a1 ha1 (fun b hb => by rw [hcond1] at hb; cases hb)
+                rw [hfa1] at hclos1
+                obtain ⟨fs1, oid1, hcbEq1⟩ := hclos1
+                rw [HeapLinks.aliases_eq hk0.2.2.1 hcb1] at hcbEq1
+                rw [hcbEq0] at hcbEq1
+                cases code0 with | mk ar0 ex0 co0 st0 cp0 =>
+                cases code1 with | mk ar1 ex1 co1 st1 cp1 =>
+                injection hcbEq1 with hfsEq hcodeEq hoidEq
+                injection hcodeEq with harEq hexEq hcoEq hstEq hcapsMapEq _ _ hcpEq
+                subst hfsEq hoidEq harEq hexEq hcoEq hstEq hcpEq
+                rw [hcapsMapEq]
+                -- Also `ce.row = ce0.row` since both match `expand G cbTy`!
+                have hrowEq : ce.row = ce0.row := by
+                  simp only [cbTypeMatchesRow, Bool.and_eq_true] at hmt hmt0
+                  cases hE : expand G cbTy with
+                  | nil => simp [hE] at hmt
+                  | cons c cs =>
+                    cases c <;> cases cs <;> simp [hE] at hmt hmt0
+                    rename_i L S
+                    cases L with
+                    | nil => simp at hmt
+                    | cons r rs =>
+                      cases rs <;> cases S <;> simp only [beq_iff_eq] at hmt hmt0 <;> try cases hmt.2
+                      exact hmt.2.symm.trans hmt0.2
+                -- Certify `ce.Spec G`.
+                have hspec : GraphCodeSpec G ce.arity ce.exprs ce.conts ce.start ce.captures ce.row none ce.capturePre ce.returnBody := by
+                  have hreG : reassign G G.env = G := by cases G; rfl
+                  have hs := hcodes ce hcd G.env
+                  rw [hreG] at hs
+                  simpa [CodeEntry.Spec, hsp] using hs
+                -- Build `EnvOk G ce.captures (envOf (caps1.map ρ ++ [ρ cbSlot]) .nul) n W`.
+                have hvs_caps : EnvOk G (ce.captures.take caps1.length) (envOf (caps1.map ρ) .nul) n W := by
+                  simp only [cbCapturesMatch, Bool.and_eq_true, Bool.or_eq_true, List.all_eq_true, beq_iff_eq] at hcm
+                  refine ⟨fun i => ?_, fun i T hT => ?_⟩
+                  · show Scoped 0 ((caps1.map ρ).getD i .nul)
+                    by_cases hi : i < caps1.length
+                    · simp only [List.getD_eq_getElem?_getD, List.getElem?_map, List.getElem?_eq_getElem hi,
+                        Option.map_some, Option.getD_some]
+                      exact he.1 caps1[i]
+                    · have hge : (caps1.map ρ).length ≤ i := by simp only [List.length_map]; omega
+                      simp [List.getD_eq_getElem?_getD, List.getElem?_eq_none hge, Scoped]
+                  · have hi : i < caps1.length ∧ i < ce.captures.length := by
+                      have hlt := (List.getElem?_eq_some_iff.mp hT).1
+                      simp only [List.length_take] at hlt
+                      omega
+                    have hTi : ce.captures[i]? = some T := by
+                      simp [hi.1] at hT; exact hT
+                    have hzipMem : (caps1[i], T) ∈ caps1.zip ce.captures := by
+                      rw [List.mem_iff_getElem]
+                      refine ⟨i, by simp; omega, ?_⟩
+                      simp only [List.getElem_zip, Prod.mk.injEq, true_and]
+                      exact Option.some.inj ((List.getElem?_eq_getElem hi.2).symm.trans hTi)
+                    have hΓi : Γ[caps1[i]]? = some T := hcm.1 _ hzipMem
+                    have hval := he.2 caps1[i] T hΓi
+                    simpa [envOf, List.getD_eq_getElem?_getD, List.getElem?_map, List.getElem?_eq_getElem hi.1] using hval
+                have hselfSc : Scoped 0 (ρ cbSlot) := (meaning_value (he.2 cbSlot cbTy hcbTy)).2
+                have hvs : EnvOk G ce.captures (envOf (caps1.map ρ ++ [ρ cbSlot]) .nul) n W := by
+                  simp only [cbCapturesMatch, Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq] at hcm
+                  rcases hcm.2 with hlen | ⟨hlen, hlast⟩
+                  · have htk : ce.captures.take caps1.length = ce.captures := List.take_of_length_le (by omega)
+                    rw [htk] at hvs_caps
+                    exact hvs_caps.withSelf (by simp [hlen]) hselfSc
+                  · have hcapEq : ce.captures = ce.captures.take caps1.length ++ [cbTy] := by
+                      apply List.ext_getElem (by simp [hlen])
+                      intro i h1 h2
+                      by_cases hi : i < caps1.length
+                      · rw [List.getElem_append_left (by simp [hlen]; omega), List.getElem_take]
+                      · have hiEq : i = caps1.length := by omega
+                        subst hiEq
+                        rw [List.getElem_append_right (by simp [hlen])]
+                        have hsub : caps1.length - (ce.captures.take caps1.length).length = 0 := by simp [hlen]
+                        simp only [hsub, List.getElem_cons_zero]
+                        exact Option.some.inj ((List.getElem?_eq_getElem h1).symm.trans hlast)
+                    rw [hcapEq]
+                    exact hvs_caps.withSelfAt (by simp [hlen]) hselfSc (he.2 cbSlot cbTy hcbTy)
+                have hvals_caps : CallArguments.Values (caps1.map ρ ++ [ρ cbSlot]) := by
+                  apply Values.withSelf _ (meaning_value (he.2 cbSlot cbTy hcbTy)).1
+                  intro v hv'
+                  obtain ⟨s, hs, rfl⟩ := List.mem_map.mp hv'
+                  exact (meaning_value (he.2 s _ (List.getElem?_eq_getElem (hcapsIn s hs)))).1
+                have hcapPre : ∀ F ∈ ce.capturePre,
+                    F.HoldsAt ⟨envOf (caps1.map ρ ++ [ρ cbSlot]) .nul, h1⟩
+                      (envOf (caps1.map ρ ++ [ρ cbSlot]) .nul) h1 := by
+                  intro F hF
+                  rcases hchk with hnil | hchk
+                  · rw [hnil] at hF; cases hF
+                  · have hheld := HeapKnowledge.indicesCheckWith_sound (HeapKnowledge.GuardTagTable.check_sound hk0)
+                      (fun x y hy => HeapLinks.aliases_eq hk0.2.2.1 (by simpa [HeapLinks.aliasesOf_eq_aliases] using hy))
+                      hk0.2.2.1 hchk hk0.2.2.2.2.2 ⟨F, none, false⟩
+                      (List.mem_map_of_mem (f := fun F => (⟨F, none, false⟩ : HeapKnowledge.IndexAtom)) hF)
+                      (fun b hb => by cases hb)
+                    have hcongr : F.HoldsAt ε (envOf (caps1.map ρ ++ [ρ cbSlot]) .nul) h := by
+                      refine (HeapKnowledge.IndexFact.holdsAt_congr fun s hs => ?_).mp hheld
+                      have hslt : s < caps1.length := (hcpAll F hF).2.2 s hs
+                      have hslt' : s < (caps1.map ρ).length := by simp [hslt]
+                      simp [PointClaims.mapEnv, PointClaims.slot, envOf, List.getD_eq_getElem?_getD,
+                        List.getElem?_append_left hslt', List.getElem?_map,
+                        List.getElem?_eq_getElem hslt]
+                    exact indexFact_envOnly_heap_entry (hcpAll F hF).1 (hcpAll F hF).2.1 hcongr
+                have hgoRef : RefsOk V (.goto ce.exprs ce.conts ce.start
+                    (r_cb :: CallArguments.parameters ce.arity args_cb ++ (caps1.map ρ ++ [ρ cbSlot])) .nul cp0) := by
+                  rw [har, hex, hco, hst]
+                  have hcbRef' : RefsOk V (.objAt fs0 (.graph ar0 ex0 co0 st0 (caps1.map ρ) .call false cp0) oid0) := by
+                    rw [← hcapsMapEq, ← hcbEq0]; exact hcbRef
+                  exact goto_entry_refs (graph_code_refs hcbRef').1 (fun a ha => by
+                    rcases List.mem_append.mp ha with ha | ha
+                    · exact (graph_code_refs hcbRef').2 a ha
+                    · rw [List.mem_singleton.mp ha]; exact hcbRef) hrref har_cb
+                have hinv := graph_invoke_body (comp := cp0) hspec hvs hvals_caps hm hx hv hh1
+                  (by rw [hrowEq]; exact hrc) (by rw [hrowEq]; exact hacc_cb)
+                  (fun F hF => by rw [hpre] at hF; cases hF) hcapPre hgoRef
+                rw [CallEffects.Effect.result_none hpr, hrowEq, har, hex, hco, hst] at hinv
+                refine HeapObservations.SafePostExcV.consequence_below' (fun _ _ _ _ _ => trivial)
+                  (fun _ _ _ _ hu => hu) ?_ (fun _ _ _ _ _ _ => trivial) hinv
+                intro _ _ _ hret v_ret hbody
+                have hBhold := hbody B hB
+                have hBentry := (bodyClause_holdsOnVal_congr_entry (ε' := ε) hBent).mp hBhold
+                exact (HeapKnowledge.BodyClause.holdsOnVal_mapM hmapB fun s hs _ ht => by
+                  cases ht
+                  have hslt : s < caps1.length := hBslots s hs
+                  have hslt' : s < (caps1.map ρ).length := by simp [hslt]
+                  simp [push, envOf, List.getD_eq_getElem?_getD,
+                    List.getElem?_append_left hslt', List.getElem?_map,
+                    List.getElem?_eq_getElem hslt]).mpr hBentry
+              -- Combine `hone` across every `B' ∈ clauses` via deterministic conjunction of `SafePostExcV`.
+              have hconj : ∀ (bs : List HeapKnowledge.BodyClause),
+                  (∀ B' ∈ bs, HeapObservations.SafePostExcV (fun _ _ _ => True) (meaning G ce0.row.result)
+                    (fun _ _ h_ret v_ret => B'.HoldsOnVal ε (push .undef ρ) h_ret v_ret)
+                    (fun _ _ _ _ => True) m V h1
+                    (.goto code0.exprs code0.conts code0.start
+                      (r_cb :: CallArguments.parameters code0.arity args_cb ++ (caps0.map ρ ++ [ρ cbSlot])) .nul code0.comp)) →
+                  HeapObservations.SafePostExcV (fun _ _ _ => True) (meaning G ce0.row.result)
+                    (fun _ _ h_ret v_ret => ∀ B' ∈ bs, B'.HoldsOnVal ε (push .undef ρ) h_ret v_ret)
+                    (fun _ _ _ _ => True) m V h1
+                    (.goto code0.exprs code0.conts code0.start
+                      (r_cb :: CallArguments.parameters code0.arity args_cb ++ (caps0.map ρ ++ [ρ cbSlot])) .nul code0.comp) := by
+                intro bs
+                induction bs with
+                | nil =>
+                  intro _
+                  exact HeapObservations.SafePostExcV.weaken (fun _ _ _ _ _ _ h => by cases h)
+                    (fun _ _ _ _ _ => trivial) (hone cl0 hcl0)
+                | cons b rest ih =>
+                  intro hall_b
+                  have hb1 := hall_b b (by simp)
+                  have hrest := ih fun x hx => hall_b x (by simp [hx])
+                  have hpair : ∀ {n0} {W0 W0' : WorldT n0} {h0 t0} {P1 P2 : Heap → Val → Prop},
+                      HeapObservations.SafePostExcV (fun _ _ _ => True) (meaning G ce0.row.result) (fun _ _ => P1) (fun _ _ _ _ => True) n0 W0 h0 t0 →
+                      HeapObservations.SafePostExcV (fun _ _ _ => True) (meaning G ce0.row.result) (fun _ _ => P2) (fun _ _ _ _ => True) n0 W0' h0 t0 →
+                      HeapObservations.SafePostExcV (fun _ _ _ => True) (meaning G ce0.row.result)
+                        (fun _ _ h' u => P1 h' u ∧ P2 h' u) (fun _ _ _ _ => True) n0 W0 h0 t0 := by
+                    intro n0
+                    induction n0 with
+                    | zero => intro _ _ _ _ _ _ h1 _; exact h1
+                    | succ n0 ihn =>
+                      intro W0 W0' h0 t0 P1 P2 h1 h2
+                      obtain ⟨hrf, h1⟩ := h1
+                      refine ⟨hrf, ?_⟩
+                      rcases h1 with (⟨hval, ht, hp1⟩ | hth) | ⟨U, h', t', hx', hu', st1, hh', h1'⟩
+                      · rcases h2.2 with (⟨_, _, hp2⟩ | ⟨v, hr, _⟩) | ⟨_, _, _, _, _, st2, _, _⟩
+                        · exact .inl (.inl ⟨hval, ht, hp1, hp2⟩)
+                        · rw [raises_not_val hr] at hval; cases hval
+                        · exact absurd st2 (value_no_step hval)
+                      · exact .inl (.inr hth)
+                      · rcases h2.2 with (⟨hval, _, _⟩ | ⟨v, hr, _⟩) | ⟨U2, h2', t2', _, _, st2, _, h2'⟩
+                        · exact absurd st1 (value_no_step hval)
+                        · exact absurd st1 (raises_no_step hr)
+                        · obtain ⟨rfl, rfl⟩ := Step_det st1 st2
+                          exact .inr ⟨U, h', t', hx', hu', st1, hh', ihn h1' h2'⟩
+                  exact HeapObservations.SafePostExcV.weaken
+                    (fun _ _ _ _ hq x hx => by rcases List.mem_cons.mp hx with rfl | hx; exact hq.1; exact hq.2 x hx)
+                    (fun _ _ _ _ _ => trivial) (hpair hb1 hrest)
+              exact hconj clauses hone
+        · exact HeapKnowledge.indexHolds_nil _ _
+      · exact HeapKnowledge.indexHolds_nil _ _
+    · exact HeapKnowledge.indexHolds_nil _ _
+
+theorem withCallbackResultEvery_holds {G : NormalGraph ι} {Γ : List (Ty ι)}
+    {codes : CodeEntry ι → Bool} {cbPosts : List (CodeEntry ι)}
+    {eff : Effect} {t : Tm} {k0 out : HeapKnowledge.Knowledge} {ρ : Env} {n : Nat} {W : WorldT n}
+    {h h' : Heap} {u : Tm}
+    (hout : HeapKnowledge.Holds out ε (push u ρ) h')
+    (hcodes : CodesSound G codes) (he : EnvOk G Γ ρ n W)
+    (hk0 : HeapKnowledge.Holds k0 ε ρ h)
+    (hre : ExpressionEffects.ResultElementsHolds G Γ eff n W ρ t h' u) :
+    HeapKnowledge.Holds (withCallbackResultEvery G Γ codes cbPosts eff t k0 out) ε (push u ρ) h' := by
+  unfold withCallbackResultEvery
+  dsimp only
+  split
+  · exact hout
+  · refine ⟨hout.1, hout.2.1, hout.2.2.1, hout.2.2.2.1, hout.2.2.2.2.1, fun a ha hc => ?_⟩
+    rcases List.mem_append.mp ha with ha | ha
+    · exact hout.2.2.2.2.2 a ha hc
+    · exact callbackResultEveryAtoms_holds hcodes he hk0 hre a ha hc
+
+/-- Whether an ordinary step's evidence is a direct `.app` call whose effect
+states `resultElementsFrom = some p` (eligible for `callbackResultEveryAtoms`). -/
+@[nospecialize] def callbackResultCall (G : NormalGraph ι) (images : InstanceImageCheck G) (j : Sequent ι)
+    (k : HeapKnowledge.Knowledge) (e : HeapExpressionRules.StepEvidence ι) (codes : CodeEntry ι → Bool)
+    (sums : List (ReadSummary ι)) : Option Effect :=
+  match e with
+  | .ordinary p =>
+    if decide (claim p = j) then
+      match ExpressionEffects.selectedAppEffect p with
+      | some eff =>
+        if eff.resultElementsFrom.isSome &&
+            ((ExpressionEffects.selectedOperands p && checkTreeUsing G images p codes sums) ||
+              requiresTree G images k codes sums p) then some eff else none
+      | none => none
+    else none
+  | _ => none
+
+theorem callbackResultCall_sound {G : NormalGraph ι} {images : InstanceImageCheck G} {j : Sequent ι}
+    {k : HeapKnowledge.Knowledge} {e : HeapExpressionRules.StepEvidence ι} {codes : CodeEntry ι → Bool}
+    {sums : List (ReadSummary ι)} {eff : Effect}
+    (hc : callbackResultCall G images j k e codes sums = some eff)
+    (hcodes : CodesSound G codes) (hsums : SummariesSound G images sums)
+    {ρ n W h} (he : EnvOk G j.context ρ n W) (hk : HeapKnowledge.Holds k ε ρ h)
+    (hw : WorldAdm W) (hh : HeapOk n W h) (href : RefsOk W (instantiate 0 ρ j.term)) :
+    SafePost (excOf G) (meaning G j.type)
+      (ExpressionEffects.ResultElementsHolds G j.context eff n W ρ j.term)
+      n W h (instantiate 0 ρ j.term) := by
+  unfold callbackResultCall at hc
+  cases e with
+  | ordinary p =>
+    dsimp only at hc
+    split at hc
+    · rename_i hcl
+      have hcl' : claim p = j := of_decide_eq_true hcl
+      subst hcl'
+      split at hc
+      · rename_i eff' heff
+        split at hc
+        · rename_i hcond
+          cases hc
+          simp only [Bool.and_eq_true, Bool.or_eq_true] at hcond
+          rcases hcond.2 with ⟨hops, htree⟩ | hreq
+          · exact ExpressionEffects.selected_resultElements_sound p htree hops heff hcodes hsums he hw hh href
+          · exact requiresTree_resultElements_sound hcodes hsums p hreq heff he hk hw hh href
+        · cases hc
+      · cases hc
+    · cases hc
+  | _ => simp at hc
+
+end CallbackResult
+
 end
 end Verification.PromiseCalls
 
@@ -9311,6 +10119,48 @@ other step is `base`'s. -/
       exact base.normal_sound hrun hcodes hsums he hk hw hh href hn
     · exact base.normal_sound hc hcodes hsums he hk hw hh href hn
 
+/-- A checker whose ordinary steps that are calls stating `resultElementsFrom`
+add quantified element postconditions lifted from certified callback entries
+(`PromiseCalls.callbackResultCall`); every other step is `base`'s. -/
+@[nospecialize] def Checker.callbackResultCalls [DecidableEq ι] {G : NormalGraph ι} {images : InstanceImageCheck G}
+    (base : Checker G images) (cbPosts : List (ProgramTyping.CodeEntry ι)) : Checker G images where
+  run := fun j k e codes sums =>
+    if cbPosts.isEmpty then base.run j k e codes sums
+    else match PromiseCalls.callbackResultCall G images j k e codes sums with
+      | some eff => (base.run j k e codes sums).map fun out =>
+          PromiseCalls.withCallbackResultEvery G j.context codes cbPosts eff j.term k out
+      | none => base.run j k e codes sums
+  select := fun j k e codes sums =>
+    if cbPosts.isEmpty then base.select j k e codes sums
+    else match PromiseCalls.callbackResultCall G images j k e codes sums with
+      | some eff => (base.select j k e codes sums).map fun out =>
+          PromiseCalls.withCallbackResultEvery G j.context codes cbPosts eff j.term k out
+      | none => base.select j k e codes sums
+  sound := by
+    intro j k e out codes sums hc hcodes hsums ε ρ n W h he hk hw hh href hρ
+    split at hc
+    · exact base.sound hc hcodes hsums he hk hw hh href hρ
+    · split at hc
+      · rename_i eff hcb
+        simp only [CheckResult.map, Option.map_eq_some_iff] at hc
+        obtain ⟨out0, hrun, rfl⟩ := hc
+        have hs := base.sound hrun hcodes hsums he hk hw hh href hρ
+        have hp := PromiseCalls.callbackResultCall_sound hcb hcodes hsums he hk hw hh href
+        exact HeapObservations.weaken (fun h' v hq =>
+          PromiseCalls.withCallbackResultEvery_holds hq.1 hcodes he hk hq.2)
+          (HeapObservations.cross_upto n (fun _ _ _ _ _ _ _ _ hb _ => hb) W W h _ hh hh hs hp)
+      · exact base.sound hc hcodes hsums he hk hw hh href hρ
+  normal := base.normal
+  normal_sound := by
+    intro j k e out codes sums hc hcodes hsums ε ρ n W h he hk hw hh href hn
+    split at hc
+    · exact base.normal_sound hc hcodes hsums he hk hw hh href hn
+    · split at hc
+      · simp only [CheckResult.map, Option.map_eq_some_iff] at hc
+        obtain ⟨out0, hrun, -⟩ := hc
+        exact base.normal_sound hrun hcodes hsums he hk hw hh href hn
+      · exact base.normal_sound hc hcodes hsums he hk hw hh href hn
+
 /-- **A qualified body's checker**: its descriptor-aware steps
 (`Checker.subtypingSteps`) under the call layers of `Checker.ordinary`, so a
 call states the same normal effect in a qualified body as in an ordinary one,
@@ -9325,11 +10175,12 @@ each step keeping its input's stable links. -/
 /-- The steps' rules, a call keeping the heap keeping every heap fact, a call
 allocating its result separating it, a call changing only its receiver's own
 locations keeping the facts separated from them, a call stating a postcondition
-adding their atoms, the index atoms a step states and the write at a checked
+adding their atoms, a call stating `resultElementsFrom` lifting its callback's
+return postconditions, the index atoms a step states and the write at a checked
 index (`IndexWrites`), each keeping its input's stable links. -/
 @[nospecialize] def Checker.ordinary [DecidableEq ι] (G : NormalGraph ι)
-    (images : InstanceImageCheck G) : Checker G images :=
-  (Checker.steps G images).keepingCalls.keepingOwnCalls.allocatingCalls.requiringCalls.elementCalls.ensuringCalls
+    (images : InstanceImageCheck G) (cbPosts : List (ProgramTyping.CodeEntry ι) := []) : Checker G images :=
+  ((Checker.steps G images).keepingCalls.keepingOwnCalls.allocatingCalls.requiringCalls.elementCalls.ensuringCalls.callbackResultCalls cbPosts)
     |>.negatingSlots.indexing.boundedWrites.keepingStable
 
 end Verification.HeapExpressionRules
@@ -9411,7 +10262,8 @@ output. -/
           else HeapSeparation.allocate k.separation j.context.length (HeapExpressionRules.contractFields G j.context) }
   let out := { out with indices := out.indices ++ (IndexWrites.stepAtoms G j.context k j.term ++
       IndexWrites.linearAtoms G j.context k j.term ++ IndexWrites.lengthAtoms k j.context j.term ++
-      IndexWrites.bitMaskAtoms j.context k j.term ++ IndexWrites.divAtoms j.context k j.term) }
+      IndexWrites.bitMaskAtoms j.context k j.term ++ IndexWrites.divAtoms j.context k j.term ++
+      IndexWrites.closureAtoms j.context j.term) }
   let out := IndexWrites.growOutput G j k out
   HeapExpressionRules.withStable G j.context k out
 
@@ -9515,10 +10367,11 @@ private theorem effectKeptWith_eq (G : NormalGraph ι) (Γ : List (Ty ι)) (stab
   unfold withEnsures withEnsuresFast
   simp only [frameCellsWith_eq, frameLinksWith_eq, effectKeptWith_eq]
 
-/-- Fused post-call `ensures` + `applyPostCallLayers` transformation for
-`ordinaryStepFused` and `ordinaryStepFusedLazy`. -/
+/-- Fused post-call `ensures` + `callbackResultCalls` + `applyPostCallLayers`
+transformation for `ordinaryStepFused` and `ordinaryStepFusedLazy`. -/
 @[nospecialize] def ordinaryPostOut (G : NormalGraph ι) (j : Sequent ι)
-    (k : HeapKnowledge.Knowledge) (selEff : Option Effect) (callEns : Bool)
+    (k : HeapKnowledge.Knowledge) (codes : CodeEntry ι → Bool) (cbPosts : List (CodeEntry ι))
+    (selEff selAppEff : Option Effect) (callEns callCb : Bool)
     (out : HeapKnowledge.Knowledge) : HeapKnowledge.Knowledge :=
   let ensOut := match selEff with
     | some eff =>
@@ -9560,11 +10413,22 @@ private theorem effectKeptWith_eq (G : NormalGraph ι) (Γ : List (Ty ι)) (stab
           else out'
       else out
     | none => out
-  applyPostCallLayers G j k ensOut
+  let cbOut :=
+    if cbPosts.isEmpty then ensOut
+    else if callCb then
+      match selAppEff with
+      | some eff =>
+        if eff.resultElementsFrom.isSome then
+          withCallbackResultEvery G j.context codes cbPosts eff j.term k ensOut
+        else ensOut
+      | none => ensOut
+    else ensOut
+  applyPostCallLayers G j k cbOut
 
 @[nospecialize] def ordinaryStepFused (G : NormalGraph ι) (images : InstanceImageCheck G)
     (j : Sequent ι) (k : HeapKnowledge.Knowledge) (kPre : Thunk HeapKnowledge.Knowledge)
-    (p : ProgramCertificates.Evidence ι) (codes : CodeEntry ι → Bool) (sums : List (ReadSummary ι)) :
+    (p : ProgramCertificates.Evidence ι) (codes : CodeEntry ι → Bool) (sums : List (ReadSummary ι))
+    (cbPosts : List (CodeEntry ι) := []) :
     CheckResult ι HeapKnowledge.Knowledge × Bool × Option (ProgramCertificates.Evidence ι) × Bool :=
   let claimEq := decide (claim p = j)
   let selOps := ExpressionEffects.selectedOperands p
@@ -9607,8 +10471,10 @@ private theorem effectKeptWith_eq (G : NormalGraph ι) (Γ : List (Ty ι)) (stab
             else
               ((HeapExpressionRules.Checker.steps G images).select j k (.ordinary p) codes sums,
                (HeapExpressionRules.Checker.steps G images).normal j k (.ordinary p) codes sums)
-  let callEns := isCallTerm j.term && claimEq && (selOps && treeOk.get || reqOk.get)
-  let selectRes := baseRes.map (ordinaryPostOut G j k selEff callEns)
+  let callCb := claimEq && (selOps && treeOk.get || reqOk.get)
+  let callEns := isCallTerm j.term && callCb
+  let selAppEff := ExpressionEffects.selectedAppEffect p
+  let selectRes := baseRes.map (ordinaryPostOut G j k codes cbPosts selEff selAppEff callEns callCb)
   let (derivOk, precond) :=
     if treeOk.get then (true, none)
     else if reqOk.get then (true, some p)
@@ -9620,7 +10486,8 @@ private theorem effectKeptWith_eq (G : NormalGraph ι) (Γ : List (Ty ι)) (stab
 evaluation. -/
 @[nospecialize] def ordinaryStepSelectOnly (G : NormalGraph ι) (images : InstanceImageCheck G)
     (j : Sequent ι) (k : HeapKnowledge.Knowledge) (kPre : Thunk HeapKnowledge.Knowledge)
-    (p : ProgramCertificates.Evidence ι) (codes : CodeEntry ι → Bool) (sums : List (ReadSummary ι)) :
+    (p : ProgramCertificates.Evidence ι) (codes : CodeEntry ι → Bool) (sums : List (ReadSummary ι))
+    (cbPosts : List (CodeEntry ι) := []) :
     CheckResult ι HeapKnowledge.Knowledge :=
   let claimEq := decide (claim p = j)
   let selOps := ExpressionEffects.selectedOperands p
@@ -9660,14 +10527,17 @@ evaluation. -/
               treeOk.get
             if keepHit then pure (HeapKnowledge.shift k)
             else (HeapExpressionRules.Checker.steps G images).select j k (.ordinary p) codes sums
-  let callEns := isCallTerm j.term && claimEq && (selOps && treeOk.get || reqOk.get)
-  baseRes.map (ordinaryPostOut G j k selEff callEns)
+  let callCb := claimEq && (selOps && treeOk.get || reqOk.get)
+  let callEns := isCallTerm j.term && callCb
+  let selAppEff := ExpressionEffects.selectedAppEffect p
+  baseRes.map (ordinaryPostOut G j k codes cbPosts selEff selAppEff callEns callCb)
 
 theorem ordinaryStepSelectOnly_eq {G : NormalGraph ι} {images : InstanceImageCheck G}
     {j : Sequent ι} {k : HeapKnowledge.Knowledge} {kPre : Thunk HeapKnowledge.Knowledge}
-    {p : ProgramCertificates.Evidence ι} {codes : CodeEntry ι → Bool} {sums : List (ReadSummary ι)} :
-    ordinaryStepSelectOnly G images j k kPre p codes sums =
-      (ordinaryStepFused G images j k kPre p codes sums).1 := by
+    {p : ProgramCertificates.Evidence ι} {codes : CodeEntry ι → Bool} {sums : List (ReadSummary ι)}
+    {cbPosts : List (CodeEntry ι)} :
+    ordinaryStepSelectOnly G images j k kPre p codes sums cbPosts =
+      (ordinaryStepFused G images j k kPre p codes sums cbPosts).1 := by
   unfold ordinaryStepSelectOnly ordinaryStepFused
   dsimp only
   congr 1
@@ -9711,7 +10581,8 @@ skipping all `ensures` / `applyPostCallLayers` work on partial `kE` for mutating
 calls that immediately re-run `stepWhole`. -/
 @[nospecialize] def ordinaryStepFusedLazy (G : NormalGraph ι) (images : InstanceImageCheck G)
     (j : Sequent ι) (k : HeapKnowledge.Knowledge) (kPre : Thunk HeapKnowledge.Knowledge)
-    (p : ProgramCertificates.Evidence ι) (codes : CodeEntry ι → Bool) (sums : List (ReadSummary ι)) :
+    (p : ProgramCertificates.Evidence ι) (codes : CodeEntry ι → Bool) (sums : List (ReadSummary ι))
+    (cbPosts : List (CodeEntry ι) := []) :
     CheckResult ι (Thunk HeapKnowledge.Knowledge) × Bool × Option (ProgramCertificates.Evidence ι) × Bool :=
   let claimEq := decide (claim p = j)
   let selOps := ExpressionEffects.selectedOperands p
@@ -9759,15 +10630,18 @@ calls that immediately re-run `stepWhole`. -/
     else if reqOk.get then (true, some p)
     else (false, none)
   let selectRes := baseRes.map fun out => Thunk.mk fun _ =>
-    let callEns := isCallTerm j.term && claimEq && (selOps && treeOk.get || reqOk.get)
-    ordinaryPostOut G j k selEff callEns out
+    let callCb := claimEq && (selOps && treeOk.get || reqOk.get)
+    let callEns := isCallTerm j.term && callCb
+    let selAppEff := ExpressionEffects.selectedAppEffect p
+    ordinaryPostOut G j k codes cbPosts selEff selAppEff callEns callCb out
   (selectRes, derivOk, precond, normalEff == Footprints.Closed.empty)
 
 theorem ordinaryStepFusedLazy_eq {G : NormalGraph ι} {images : InstanceImageCheck G}
     {j : Sequent ι} {k : HeapKnowledge.Knowledge} {kPre : Thunk HeapKnowledge.Knowledge}
-    {p : ProgramCertificates.Evidence ι} {codes : CodeEntry ι → Bool} {sums : List (ReadSummary ι)} :
-    let r := ordinaryStepFusedLazy G images j k kPre p codes sums
-    (r.1.map Thunk.get, r.2) = ordinaryStepFused G images j k kPre p codes sums := by
+    {p : ProgramCertificates.Evidence ι} {codes : CodeEntry ι → Bool} {sums : List (ReadSummary ι)}
+    {cbPosts : List (CodeEntry ι)} :
+    let r := ordinaryStepFusedLazy G images j k kPre p codes sums cbPosts
+    (r.1.map Thunk.get, r.2) = ordinaryStepFused G images j k kPre p codes sums cbPosts := by
   unfold ordinaryStepFusedLazy ordinaryStepFused
   dsimp only
   congr 1
@@ -9808,9 +10682,10 @@ theorem ordinaryStepFusedLazy_eq {G : NormalGraph ι} {images : InstanceImageChe
 theorem ordinaryStepFused_eq {G : NormalGraph ι} {images : InstanceImageCheck G}
     {j : Sequent ι} {k : HeapKnowledge.Knowledge} {kPre : Thunk HeapKnowledge.Knowledge}
     (hkPre : kPre.get = HeapKnowledge.unguardedByTypes G j.context k)
-    {p : ProgramCertificates.Evidence ι} {codes : CodeEntry ι → Bool} {sums : List (ReadSummary ι)} :
-    ordinaryStepFused G images j k kPre p codes sums =
-      let c := HeapExpressionRules.Checker.ordinary G images
+    {p : ProgramCertificates.Evidence ι} {codes : CodeEntry ι → Bool} {sums : List (ReadSummary ι)}
+    {cbPosts : List (CodeEntry ι)} :
+    ordinaryStepFused G images j k kPre p codes sums cbPosts =
+      let c := HeapExpressionRules.Checker.ordinary G images cbPosts
       let tOk := checkTreeUsing G images p codes sums
       let rOk := if tOk then true else requiresTree G images k codes sums p
       let pre := if tOk then none else if rOk then some p else none
@@ -9837,7 +10712,8 @@ theorem ordinaryStepFused_eq {G : NormalGraph ι} {images : InstanceImageCheck G
           (CheckResult.map (fun out =>
             { out with indices := out.indices ++ (IndexWrites.stepAtoms G j.context k j.term ++
                 IndexWrites.linearAtoms G j.context k j.term ++ IndexWrites.lengthAtoms k j.context j.term ++
-                IndexWrites.bitMaskAtoms j.context k j.term ++ IndexWrites.divAtoms j.context k j.term) })
+                IndexWrites.bitMaskAtoms j.context k j.term ++ IndexWrites.divAtoms j.context k j.term ++
+                IndexWrites.closureAtoms j.context j.term) })
             (CheckResult.map (fun out =>
               { out with
                 indices := out.indices ++ IndexWrites.literalArrayAtoms j.context.length j.term ++
@@ -9862,9 +10738,10 @@ theorem ordinaryStepFused_eq {G : NormalGraph ι} {images : InstanceImageCheck G
   simp only [HeapExpressionRules.Checker.ordinary, HeapExpressionRules.Checker.keepingStable,
     HeapExpressionRules.Checker.boundedWrites, HeapExpressionRules.Checker.indexing,
     HeapExpressionRules.Checker.emptyArrays, HeapExpressionRules.Checker.negatingSlots,
-    HeapExpressionRules.Checker.ensuringCalls, HeapExpressionRules.Checker.elementCalls,
-    HeapExpressionRules.Checker.requiringCalls, HeapExpressionRules.Checker.allocatingCalls,
-    HeapExpressionRules.Checker.keepingOwnCalls, HeapExpressionRules.Checker.keepingCalls]
+    HeapExpressionRules.Checker.callbackResultCalls, HeapExpressionRules.Checker.ensuringCalls,
+    HeapExpressionRules.Checker.elementCalls, HeapExpressionRules.Checker.requiringCalls,
+    HeapExpressionRules.Checker.allocatingCalls, HeapExpressionRules.Checker.keepingOwnCalls,
+    HeapExpressionRules.Checker.keepingCalls]
   rw [hbase]
   have hens : ensuresCall G images j k (.ordinary p) codes sums =
       match ExpressionEffects.selectedEffect p with
@@ -9889,6 +10766,22 @@ theorem ordinaryStepFused_eq {G : NormalGraph ι} {images : InstanceImageCheck G
     unfold ensuresCall
     dsimp only
     split <;> cases ExpressionEffects.selectedEffect p <;> simp
+  have hcb : callbackResultCall G images j k (.ordinary p) codes sums =
+      if decide (claim p = j) &&
+          (ExpressionEffects.selectedOperands p && checkTreeUsing G images p codes sums ||
+           requiresTree G images k codes sums p) then
+        match ExpressionEffects.selectedAppEffect p with
+        | some eff => if eff.resultElementsFrom.isSome then some eff else none
+        | none => none
+      else none := by
+    unfold callbackResultCall
+    dsimp only
+    cases decide (claim p = j) with
+    | false => simp
+    | true =>
+      cases ExpressionEffects.selectedAppEffect p with
+      | none => simp
+      | some eff => cases hre : eff.resultElementsFrom.isSome <;> simp [hre]
   have hbn :
       (match elementsCall G images j (.ordinary p) codes sums with
       | some (x, R) => (pure (elementsOutput k x R), Footprints.Closed.empty)
@@ -9963,19 +10856,168 @@ theorem ordinaryStepFused_eq {G : NormalGraph ι} {images : InstanceImageCheck G
           | none =>
             if keepsCall G images j (.ordinary p) codes sums then pure (HeapKnowledge.shift k)
             else (HeapExpressionRules.Checker.steps G images).select j k (.ordinary p) codes sums) = br
-    rw [hens]
+    rw [hens, hcb]
     unfold ordinaryPostOut
-    cases ExpressionEffects.selectedEffect p with
-    | none => cases br with | mk v => cases v <;> rfl
-    | some eff =>
-      dsimp only
-      simp only [HeapExpressionRules.stableFirstOf_table_eq, effectKeptWith_eq, frameCellsWith_eq, frameLinksWith_eq]
-      split
-      · split
-        · cases br with | mk v => cases v <;> rfl
-        · by_cases hgr : (statesExtension eff && statesAppend eff) = true <;>
-            cases br with | mk v => cases v <;> simp [CheckResult.map, withEnsures, withGrown, hgr]
-      · cases br with | mk v => cases v <;> rfl
+    have hmap_comp : ∀ (r : CheckResult ι HeapKnowledge.Knowledge) (f g : HeapKnowledge.Knowledge → HeapKnowledge.Knowledge),
+        (r.map f).map g = r.map (fun x => g (f x)) := by
+      intro r f g; cases r with | mk v e => cases v <;> rfl
+    have hmap_congr : ∀ (r : CheckResult ι HeapKnowledge.Knowledge) (f g : HeapKnowledge.Knowledge → HeapKnowledge.Knowledge),
+        (∀ x, f x = g x) → r.map f = r.map g := by
+      intro r f g hfg; cases r with | mk v e => cases v <;> simp [CheckResult.map, hfg]
+    -- Collapse RHS `CheckResult.map` layers into a single `br.map`.
+    have hens_body : ∀ (out : HeapKnowledge.Knowledge),
+        (match ExpressionEffects.selectedEffect p with
+          | some eff =>
+            if isCallTerm j.term && (decide (claim p = j) &&
+                (ExpressionEffects.selectedOperands p && checkTreeUsing G images p codes sums ||
+                 requiresTree G images k codes sums p)) then
+              let stableTbl := HeapExpressionRules.stableFirstTable G j.context
+              let stable := HeapExpressionRules.stableFirstOf stableTbl
+              let arrPath := HeapExpressionRules.arrayPathOf G j.context
+              let q : Footprints.SepQuery := Footprints.knowledgeQuery k
+              let ctx : Thunk Footprints.KeepsUnderCtx := Thunk.mk fun _ => Footprints.KeepsUnderCtx.ofKnowledge k
+              let spPairs : Thunk (Option (CallEffects.EffectSpec × List (Nat × List AccPath × List String))) :=
+                Thunk.mk fun _ => (callerSpec eff j.term).map fun s => (s, knowledgeReachPairs (specKeptReaches s (fun _ => false)) k)
+              let eKept := effectKeptWith G j.context stable arrPath eff j.term k q ctx spPairs
+              let aKept := appendKept G j.context eff j.term k
+              let wKept := writeKept G j.context eff j.term k
+              let lKept := linearAppendKept G j.context eff j.term k
+              let pElems := pushElemAtoms G j.context eff j.term k
+              let fCells := frameCellsWith stable eff j.term k q spPairs
+              let fLinks := frameLinksWith stable eff j.term k q spPairs
+              let sLinks := sameLinks eff j.term
+              if eff.schema.normal.facts.isEmpty && !eff.schema.normal.freshResult &&
+                  !eff.schema.normal.freshRegionResult && !eff.schema.normal.freshBufferResult && !eff.schema.normal.shallowCopyResult &&
+                  eKept.isEmpty && aKept.isEmpty && wKept.isEmpty && lKept.isEmpty &&
+                  pElems.isEmpty && fCells.isEmpty && fLinks.isEmpty && sLinks.isEmpty then
+                out
+              else
+                let kLinks := Std.HashSet.ofList out.links
+                let out' := HeapKnowledge.dischargeGuards <| HeapKnowledge.withElementsAfter out.indices.length out.links.length
+                  { out with
+                    cells := out.cells ++ fCells.filter (!out.cells.contains ·),
+                    links := out.links ++ fLinks.filter (!kLinks.contains ·) ++ sLinks,
+                    indices := out.indices ++ ensuresAtoms eff j.term ++ eKept ++ aKept ++ wKept ++ lKept ++
+                      ensuresComposed stable eff j.term k ++
+                      freshCallSpineApart stable G j.context eff j.term k ++
+                      freshCallApart stable G j.context eff j.term k ++
+                      freshCallBufferApart stable G j.context eff j.term k ++
+                      pElems ++ shallowCopyKept G j.context eff j.term k }
+                if statesExtension eff && statesAppend eff then
+                  withGrown eff out' (IndexWrites.grownRegions G j.context k j.term)
+                else out'
+            else out
+          | none => out) =
+        match (match ExpressionEffects.selectedEffect p with
+          | some eff =>
+            if isCallTerm j.term && decide (claim p = j) &&
+                (ExpressionEffects.selectedOperands p && checkTreeUsing G images p codes sums ||
+                 requiresTree G images k codes sums p) then
+              if eff.schema.normal.facts.isEmpty && !eff.schema.normal.freshResult &&
+                  !eff.schema.normal.freshRegionResult && !eff.schema.normal.freshBufferResult && !eff.schema.normal.shallowCopyResult &&
+                  (effectKept G j.context (HeapExpressionRules.stableFirst G j.context)
+                    (HeapExpressionRules.arrayPathOf G j.context) eff j.term k).isEmpty &&
+                  (appendKept G j.context eff j.term k).isEmpty &&
+                  (writeKept G j.context eff j.term k).isEmpty &&
+                  (linearAppendKept G j.context eff j.term k).isEmpty &&
+                  (pushElemAtoms G j.context eff j.term k).isEmpty &&
+                  (frameCells (HeapExpressionRules.stableFirst G j.context) eff j.term k).isEmpty &&
+                  (frameLinks (HeapExpressionRules.stableFirst G j.context) eff j.term k).isEmpty &&
+                  (sameLinks eff j.term).isEmpty then none
+              else some eff
+            else none
+          | none => none) with
+        | some eff => withGrown eff
+            (withEnsures (HeapExpressionRules.stableFirst G j.context) G j.context eff j.term k out)
+            (IndexWrites.grownRegions G j.context k j.term)
+        | none => out := by
+      intro out
+      cases ExpressionEffects.selectedEffect p with
+      | none => rfl
+      | some eff =>
+        dsimp only
+        simp only [Bool.and_assoc, HeapExpressionRules.stableFirstOf_table_eq, effectKeptWith_eq,
+          frameCellsWith_eq, frameLinksWith_eq]
+        split
+        · split
+          · rfl
+          · by_cases hgr : (statesExtension eff && statesAppend eff) = true <;>
+              simp [withEnsures, withGrown, hgr]
+        · rfl
+    have hrhs_collapse : ∀ (oe : Option Effect) (f : Effect → HeapKnowledge.Knowledge → HeapKnowledge.Knowledge),
+        (match oe with | some e => br.map (f e) | none => br).map (applyPostCallLayers G j k) =
+        br.map (fun out => applyPostCallLayers G j k ((match oe with | some e => f e | none => id) out)) := by
+      intro oe f; cases oe with
+      | none => rfl
+      | some e => exact hmap_comp br (f e) (applyPostCallLayers G j k)
+    have hrhs_collapse2 : ∀ (oe1 oe2 : Option Effect) (f1 f2 : Effect → HeapKnowledge.Knowledge → HeapKnowledge.Knowledge),
+        (match oe1 with
+         | some e1 => (match oe2 with | some e2 => br.map (f2 e2) | none => br).map (f1 e1)
+         | none => (match oe2 with | some e2 => br.map (f2 e2) | none => br)).map (applyPostCallLayers G j k) =
+        br.map (fun out => applyPostCallLayers G j k
+          ((match oe1 with | some e1 => f1 e1 | none => id)
+            ((match oe2 with | some e2 => f2 e2 | none => id) out))) := by
+      intro oe1 oe2 f1 f2
+      cases oe1 with
+      | none => exact hrhs_collapse oe2 f2
+      | some e1 =>
+        cases oe2 with
+        | none => exact hmap_comp br (f1 e1) (applyPostCallLayers G j k)
+        | some e2 => cases br with | mk v e => cases v <;> rfl
+    cases hcbE : cbPosts.isEmpty with
+    | true =>
+      simp only [↓reduceIte]
+      rw [hrhs_collapse]
+      exact hmap_congr br _ _ (fun out => by
+        simp only [hens_body]
+        cases (match ExpressionEffects.selectedEffect p with
+          | some eff =>
+            if isCallTerm j.term && decide (claim p = j) &&
+                (ExpressionEffects.selectedOperands p && checkTreeUsing G images p codes sums ||
+                 requiresTree G images k codes sums p) then
+              if eff.schema.normal.facts.isEmpty && !eff.schema.normal.freshResult &&
+                  !eff.schema.normal.freshRegionResult && !eff.schema.normal.freshBufferResult && !eff.schema.normal.shallowCopyResult &&
+                  (effectKept G j.context (HeapExpressionRules.stableFirst G j.context)
+                    (HeapExpressionRules.arrayPathOf G j.context) eff j.term k).isEmpty &&
+                  (appendKept G j.context eff j.term k).isEmpty &&
+                  (writeKept G j.context eff j.term k).isEmpty &&
+                  (linearAppendKept G j.context eff j.term k).isEmpty &&
+                  (pushElemAtoms G j.context eff j.term k).isEmpty &&
+                  (frameCells (HeapExpressionRules.stableFirst G j.context) eff j.term k).isEmpty &&
+                  (frameLinks (HeapExpressionRules.stableFirst G j.context) eff j.term k).isEmpty &&
+                  (sameLinks eff j.term).isEmpty then none
+              else some eff
+            else none
+          | none => none) <;> rfl)
+    | false =>
+      simp only [Bool.false_eq_true, ↓reduceIte]
+      rw [hrhs_collapse2]
+      refine hmap_congr br _ _ (fun out => ?_)
+      simp only [hens_body]
+      cases (match ExpressionEffects.selectedEffect p with
+        | some eff =>
+          if isCallTerm j.term && decide (claim p = j) &&
+              (ExpressionEffects.selectedOperands p && checkTreeUsing G images p codes sums ||
+               requiresTree G images k codes sums p) then
+            if eff.schema.normal.facts.isEmpty && !eff.schema.normal.freshResult &&
+                !eff.schema.normal.freshRegionResult && !eff.schema.normal.freshBufferResult && !eff.schema.normal.shallowCopyResult &&
+                (effectKept G j.context (HeapExpressionRules.stableFirst G j.context)
+                  (HeapExpressionRules.arrayPathOf G j.context) eff j.term k).isEmpty &&
+                (appendKept G j.context eff j.term k).isEmpty &&
+                (writeKept G j.context eff j.term k).isEmpty &&
+                (linearAppendKept G j.context eff j.term k).isEmpty &&
+                (pushElemAtoms G j.context eff j.term k).isEmpty &&
+                (frameCells (HeapExpressionRules.stableFirst G j.context) eff j.term k).isEmpty &&
+                (frameLinks (HeapExpressionRules.stableFirst G j.context) eff j.term k).isEmpty &&
+                (sameLinks eff j.term).isEmpty then none
+            else some eff
+          else none
+        | none => none) <;>
+        (split <;> first
+          | rfl
+          | (cases ExpressionEffects.selectedAppEffect p with
+             | none => rfl
+             | some eff => cases hre : eff.resultElementsFrom.isSome <;> simp [hre]))
   · cases checkTreeUsing G images p codes sums <;> cases requiresTree G images k codes sums p <;> rfl
   · cases checkTreeUsing G images p codes sums <;> cases requiresTree G images k codes sums p <;> rfl
 
@@ -9992,7 +11034,7 @@ and its equivalence proof). -/
     else false
   | _, _ => false
 
-/-- Fused evaluation of `(Checker.ordinary G images).normal` on an `.ordinary p`
+/-- Fused evaluation of `(Checker.ordinary G images cbPosts).normal` on an `.ordinary p`
 step: evaluates `checkTreeUsing` and `requiresTree` at most once and skips all
 `ensures` frame computation. -/
 @[nospecialize] def ordinaryNormalFused (G : NormalGraph ι) (images : InstanceImageCheck G)
@@ -10026,9 +11068,9 @@ step: evaluates `checkTreeUsing` and `requiresTree` at most once and skips all
 
 theorem ordinaryNormalFused_eq {G : NormalGraph ι} {images : InstanceImageCheck G}
     {j : Sequent ι} {k : HeapKnowledge.Knowledge} {p : ProgramCertificates.Evidence ι}
-    {codes : CodeEntry ι → Bool} {sums : List (ReadSummary ι)} :
+    {codes : CodeEntry ι → Bool} {sums : List (ReadSummary ι)} {cbPosts : List (CodeEntry ι)} :
     ordinaryNormalFused G images j k p codes sums =
-      (HeapExpressionRules.Checker.ordinary G images).normal j k (.ordinary p) codes sums := by
+      (HeapExpressionRules.Checker.ordinary G images cbPosts).normal j k (.ordinary p) codes sums := by
   have hel : ordinaryElemHit G j p (Thunk.mk fun _ => checkTreeUsing G images p codes sums) =
       (elementsCall G images j (.ordinary p) codes sums).isSome := by
     rw [elementsCall_eq_fast]
@@ -10050,15 +11092,16 @@ theorem ordinaryNormalFused_eq {G : NormalGraph ι} {images : InstanceImageCheck
   simp only [HeapExpressionRules.Checker.ordinary, HeapExpressionRules.Checker.keepingStable,
     HeapExpressionRules.Checker.boundedWrites, HeapExpressionRules.Checker.indexing,
     HeapExpressionRules.Checker.emptyArrays, HeapExpressionRules.Checker.negatingSlots,
-    HeapExpressionRules.Checker.ensuringCalls, HeapExpressionRules.Checker.elementCalls,
-    HeapExpressionRules.Checker.requiringCalls, HeapExpressionRules.Checker.allocatingCalls,
-    HeapExpressionRules.Checker.keepingOwnCalls, HeapExpressionRules.Checker.keepingCalls]
-  unfold requiresCall freshCall ownCall ownCallChecked keepsCall
-  dsimp only
+    HeapExpressionRules.Checker.callbackResultCalls, HeapExpressionRules.Checker.ensuringCalls,
+    HeapExpressionRules.Checker.elementCalls, HeapExpressionRules.Checker.requiringCalls,
+    HeapExpressionRules.Checker.allocatingCalls, HeapExpressionRules.Checker.keepingOwnCalls,
+    HeapExpressionRules.Checker.keepingCalls,
+    requiresCall, freshCall, ownCall, ownCallChecked, keepsCall]
   cases elementsCall G images j (.ordinary p) codes sums with
   | some _ => rfl
   | none =>
     simp only [Option.isSome_none, Bool.false_eq_true, ↓reduceIte]
+    rfl
 
 end OrdinaryDirectFast
 

@@ -100,24 +100,32 @@ theorem ensuringCallsSelect_reassign (j : Sequent ι) (k : HeapKnowledge.Knowled
   simp only [Checker.ensuringCalls, elementCallsSelect_reassign, Parametricity.ensuresCall_reassign, Parametricity.stableFirst_reassign, Parametricity.grownRegions_reassign, Parametricity.withEnsures_reassign]
   all_goals rfl
 
-theorem negatingSlotsSelect_reassign (j : Sequent ι) (k : HeapKnowledge.Knowledge) (e : StepEvidence ι)
-    (codes : CodeEntry ι → Bool) (sums : List (ReadSummary ι)) :
-    (Checker.steps (reassign G η) (images.reassign η)).keepingCalls.keepingOwnCalls.allocatingCalls.requiringCalls.elementCalls.ensuringCalls.negatingSlots.select j k e codes sums =
-      (Checker.steps G images).keepingCalls.keepingOwnCalls.allocatingCalls.requiringCalls.elementCalls.ensuringCalls.negatingSlots.select j k e codes sums := by
-  simp only [Checker.negatingSlots, ensuringCallsSelect_reassign]
+theorem callbackResultCallsSelect_reassign (cbPosts : List (CodeEntry ι)) (j : Sequent ι) (k : HeapKnowledge.Knowledge)
+    (e : StepEvidence ι) (codes : CodeEntry ι → Bool) (sums : List (ReadSummary ι)) :
+    (((Checker.steps (reassign G η) (images.reassign η)).keepingCalls.keepingOwnCalls.allocatingCalls.requiringCalls.elementCalls.ensuringCalls.callbackResultCalls cbPosts).select j k e codes sums) =
+      (((Checker.steps G images).keepingCalls.keepingOwnCalls.allocatingCalls.requiringCalls.elementCalls.ensuringCalls.callbackResultCalls cbPosts).select j k e codes sums) := by
+  simp only [Checker.callbackResultCalls, ensuringCallsSelect_reassign, Parametricity.callbackResultCall_reassign,
+    Parametricity.withCallbackResultEvery_reassign]
   all_goals rfl
 
-theorem indexingSelect_reassign (j : Sequent ι) (k : HeapKnowledge.Knowledge) (e : StepEvidence ι)
+theorem negatingSlotsSelect_reassign (cbPosts : List (CodeEntry ι)) (j : Sequent ι) (k : HeapKnowledge.Knowledge) (e : StepEvidence ι)
     (codes : CodeEntry ι → Bool) (sums : List (ReadSummary ι)) :
-    (Checker.steps (reassign G η) (images.reassign η)).keepingCalls.keepingOwnCalls.allocatingCalls.requiringCalls.elementCalls.ensuringCalls.negatingSlots.indexing.select j k e codes sums =
-      (Checker.steps G images).keepingCalls.keepingOwnCalls.allocatingCalls.requiringCalls.elementCalls.ensuringCalls.negatingSlots.indexing.select j k e codes sums := by
+    (((Checker.steps (reassign G η) (images.reassign η)).keepingCalls.keepingOwnCalls.allocatingCalls.requiringCalls.elementCalls.ensuringCalls.callbackResultCalls cbPosts).negatingSlots.select j k e codes sums) =
+      (((Checker.steps G images).keepingCalls.keepingOwnCalls.allocatingCalls.requiringCalls.elementCalls.ensuringCalls.callbackResultCalls cbPosts).negatingSlots.select j k e codes sums) := by
+  simp only [Checker.negatingSlots, callbackResultCallsSelect_reassign]
+  all_goals rfl
+
+theorem indexingSelect_reassign (cbPosts : List (CodeEntry ι)) (j : Sequent ι) (k : HeapKnowledge.Knowledge) (e : StepEvidence ι)
+    (codes : CodeEntry ι → Bool) (sums : List (ReadSummary ι)) :
+    (((Checker.steps (reassign G η) (images.reassign η)).keepingCalls.keepingOwnCalls.allocatingCalls.requiringCalls.elementCalls.ensuringCalls.callbackResultCalls cbPosts).negatingSlots.indexing.select j k e codes sums) =
+      (((Checker.steps G images).keepingCalls.keepingOwnCalls.allocatingCalls.requiringCalls.elementCalls.ensuringCalls.callbackResultCalls cbPosts).negatingSlots.indexing.select j k e codes sums) := by
   simp only [Checker.indexing, negatingSlotsSelect_reassign, Checker.emptyArrays]
   all_goals rfl
 
-theorem boundedWritesSelect_reassign (j : Sequent ι) (k : HeapKnowledge.Knowledge) (e : StepEvidence ι)
+theorem boundedWritesSelect_reassign (cbPosts : List (CodeEntry ι)) (j : Sequent ι) (k : HeapKnowledge.Knowledge) (e : StepEvidence ι)
     (codes : CodeEntry ι → Bool) (sums : List (ReadSummary ι)) :
-    (Checker.steps (reassign G η) (images.reassign η)).keepingCalls.keepingOwnCalls.allocatingCalls.requiringCalls.elementCalls.ensuringCalls.negatingSlots.indexing.boundedWrites.select j k e codes sums =
-      (Checker.steps G images).keepingCalls.keepingOwnCalls.allocatingCalls.requiringCalls.elementCalls.ensuringCalls.negatingSlots.indexing.boundedWrites.select j k e codes sums := by
+    (((Checker.steps (reassign G η) (images.reassign η)).keepingCalls.keepingOwnCalls.allocatingCalls.requiringCalls.elementCalls.ensuringCalls.callbackResultCalls cbPosts).negatingSlots.indexing.boundedWrites.select j k e codes sums) =
+      (((Checker.steps G images).keepingCalls.keepingOwnCalls.allocatingCalls.requiringCalls.elementCalls.ensuringCalls.callbackResultCalls cbPosts).negatingSlots.indexing.boundedWrites.select j k e codes sums) := by
   simp only [Checker.boundedWrites, indexingSelect_reassign, Parametricity.boundedWriteCheck_reassign,
     Parametricity.boundedReadCheck_reassign, Parametricity.ownIndexReadCheck_reassign,
     Parametricity.keepsLengths_reassign, Parametricity.keepsDenseSpine_reassign, Parametricity.writeAtoms_reassign,
@@ -128,10 +136,10 @@ theorem boundedWritesSelect_reassign (j : Sequent ι) (k : HeapKnowledge.Knowled
 
 /-- **The ordinary checker's `select` at a reassigned graph** is its
 `select` at the graph. -/
-theorem ordinarySelect_reassign (j : Sequent ι) (k : HeapKnowledge.Knowledge) (e : StepEvidence ι)
+theorem ordinarySelect_reassign (cbPosts : List (CodeEntry ι) := []) (j : Sequent ι) (k : HeapKnowledge.Knowledge) (e : StepEvidence ι)
     (codes : CodeEntry ι → Bool) (sums : List (ReadSummary ι)) :
-    (Checker.ordinary (reassign G η) (images.reassign η)).select j k e codes sums =
-      (Checker.ordinary G images).select j k e codes sums := by
+    (Checker.ordinary (reassign G η) (images.reassign η) cbPosts).select j k e codes sums =
+      (Checker.ordinary G images cbPosts).select j k e codes sums := by
   simp only [Checker.ordinary, Checker.keepingStable, boundedWritesSelect_reassign, Parametricity.withStable_reassign]
   all_goals rfl
 end

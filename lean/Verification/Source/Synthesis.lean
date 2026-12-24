@@ -2512,6 +2512,21 @@ def expectedElement (O R : Ty Tree) (exp : Option (Ty Tree)) : Compiler (Ty Tree
   if defined == D || within T defined D then return defined
   return R
 
+/-- Propose the defined slice of an element-like read (`array`, `string`,
+`TypedArray`) when the surrounding construct requires a non-`undefined` value
+(such as a non-optional member read/write receiver or a numeric-only operator
+operand). `SinglePass` still discharges the in-bounds check (`%ElementAt%`
+Overload 1 or `boundedRead`). -/
+def expectedDefinedElement (O R : Ty Tree) : Compiler (Ty Tree) := do
+  let defined ← slice R .isUndef false
+  if defined == R || defined.isEmpty then return R
+  let G ← graphNow
+  let O ← (present G O).mapM fun l => boundOf [l]
+  let O := norm O.flatten
+  let G ← graphNow
+  if O.isEmpty || !O.all (fun l => shapeOf G l == some .isStr || (spineOf G [l]).isSome) then return R
+  return defined
+
 /-- The allocations a body returns last: its last statement's `return` of
 an object literal, or of each arm of its last `if`. -/
 partial def tailAllocs : Expr → List Span
@@ -4174,6 +4189,20 @@ def widenActualBinders (c : Callee) (a : CallEffects.Arrow (Ty Tree))
   return σ
 
 
+/-- For each argument position `i < nArgs`, whether every fitting signature of `c`
+excludes `undefined` at parameter `i` (`Answers G P .isUndef false`). -/
+private def calleeReqDefs (G : PositiveGraphs.NormalGraph Tree) (c : Callee) (nArgs : Nat) : List Bool :=
+  let fitsFixed := c.fixed.filter fun a => nArgs ≤ a.arguments.length
+  let fitsRests := c.rests.filter fun r => r.arguments.1.length ≤ nArgs
+  if fitsFixed.isEmpty && fitsRests.isEmpty then []
+  else (List.range nArgs).map fun i =>
+    fitsFixed.all (fun a => match a.arguments[i]? with
+      | some P => decide (Answers G P .isUndef false)
+      | none => false) &&
+    fitsRests.all (fun r => match r.arguments.1[i]? with
+      | some P => decide (Answers G P .isUndef false)
+      | none => false)
+
 set_option maxHeartbeats 250000 in
 mutual
 /-- An expression's type, recorded at its occurrence, and the environment
@@ -4181,14 +4210,14 @@ after it; where a type `exp` is expected of its value (a return's, an
 annotated declaration's, an assignment's, a field's, a parameter's), a
 literal, a function literal or a fresh spine made at it (`fit`), and each
 part of it walked at the part's expected type. -/
-partial def expr (env : Env) (e : Expr) (exp : Option (Ty Tree) := none) : W (Option (Ty Tree) × Env) := do
+partial def expr (env : Env) (e : Expr) (exp : Option (Ty Tree) := none) (requireDefined : Bool := false) : W (Option (Ty Tree) × Env) := do
   let before := (← get).pathEnds.length
   -- An expected type naming a hole guides an array literal, a call's
   -- callback and a function literal's result alone; any other expression
   -- is at no expected type.
   let holes := (← get).holes
   let exp := exp.filter fun P => holeGuided e || !holes.any fun h => P.any (occurs h)
-  let r ← exprAt env e exp
+  let r ← exprAt env e exp requireDefined
   let w ← get
   let written := match e with
     | .assign _ n _ rhs | .nullishAssign _ n _ rhs => [(n, false, rhs)]
@@ -4229,7 +4258,7 @@ partial def expr (env : Env) (e : Expr) (exp : Option (Ty Tree) := none) : W (Op
   return r
 
 /-- `expr` but the record of whether the walk ended a path. -/
-partial def exprAt (env : Env) (e : Expr) (exp : Option (Ty Tree) := none) : W (Option (Ty Tree) × Env) := do
+partial def exprAt (env : Env) (e : Expr) (exp : Option (Ty Tree) := none) (requireDefined : Bool := false) : W (Option (Ty Tree) × Env) := do
   let forceElements := (← get).force.contains "elements"
   let forceSpreads := (← get).force.contains "spreads"
   let forceKeys := (← get).force.contains "keys"
@@ -4499,7 +4528,7 @@ partial def exprAt (env : Env) (e : Expr) (exp : Option (Ty Tree) := none) : W (
       | none => pure r
     return (r, e1)
   | .read _ fld x =>
-    let (O, e1) ← expr env x
+    let (O, e1) ← expr env x none true
     -- A read off a generic module value's name (a generic class's static
     -- field) reads the value at an instance, each binder at its bound,
     -- recorded as a call's (the producer's, `Fragment.Expr.callees`); a
@@ -4551,7 +4580,7 @@ partial def exprAt (env : Env) (e : Expr) (exp : Option (Ty Tree) := none) : W (
     -- (a write of a field reaches the locations of its key, as it ends the
     -- paths through it)
     wrote .any (if fld == lengthKey then .any else .keep) (.field fld)
-    let (O, e1) ← expr env recv
+    let (O, e1) ← expr env recv none true
     -- The reference `recv.fld`, as the read gives it.
     let mut D : Option (Ty Tree) := none
     if let .str f := fld then
@@ -4601,7 +4630,7 @@ partial def exprAt (env : Env) (e : Expr) (exp : Option (Ty Tree) := none) : W (
       | _, _, _ => pure e2
     return (← record e (match R with | some R => .ok R | none => .error "the value undetermined"), e2)
   | .index _ field x key =>
-    let (O, e1) ← expr env x
+    let (O, e1) ← expr env x none true
     let (K, e2) ← expr e1 key
     let r ← attempt e do
       let O ← need O "the receiver"
@@ -4612,13 +4641,13 @@ partial def exprAt (env : Env) (e : Expr) (exp : Option (Ty Tree) := none) : W (
         | some s => readField e2.vars O (.str s)
         | none => do
           let R ← keyedRead e2.vars O K (missing := !forceElements) (firstOnly := forceKeys)
-          expectedElement O R exp
+          if requireDefined && exp.isNone then expectedDefinedElement O R else expectedElement O R exp
     return (r, e2)
-  | .elemWrite p recv key rhs => expr env (.indexWrite p none recv key rhs)
+  | .elemWrite p recv key rhs => expr env (.indexWrite p none recv key rhs) exp requireDefined
   | .indexWrite _ field recv key rhs =>
     -- An element write changes values and grows spines (`writeWithinAt`).
     wrote .any .grow
-    let (O, e1) ← expr env recv
+    let (O, e1) ← expr env recv none true
     let (K, e2) ← expr e1 key
     -- The reference `recv[key]`, read where the write's target is read: the
     -- contents there, as the read gives them.
@@ -4677,12 +4706,12 @@ partial def exprAt (env : Env) (e : Expr) (exp : Option (Ty Tree) := none) : W (
             return (← record e (.ok C), growHolders e3 (← get) n (norm grown))
     return (← record e (match R with | some R => .ok R | none => .error "the value undetermined"), e3)
   | .elemAt _ x key =>
-    let (O, e1) ← expr env x
+    let (O, e1) ← expr env x none true
     let (K, e2) ← expr e1 key
     let r ← attempt e do
       let O ← need O "the receiver"
       let R ← keyedRead e2.vars O (← need K "the key") (missing := !forceElements) (firstOnly := forceKeys)
-      expectedElement O R exp
+      if requireDefined && exp.isNone then expectedDefinedElement O R else expectedElement O R exp
     return (r, e2)
   | .arrayLit _ es spreads =>
     -- Each element walked at the position the expected type states.
@@ -4781,16 +4810,25 @@ partial def exprAt (env : Env) (e : Expr) (exp : Option (Ty Tree) := none) : W (
     env := cellsReached (← get) [.all] (reset env)
     return (← record e (match R with | some R => .ok R | none => .error "the value undetermined"), env)
   | .arith _ op l r =>
-    let (L, e1) ← expr env l
-    let (R, e2) ← expr e1 r
+    let defOp ← match op with
+      | .sub | .mul | .div | .rem | .pow | .shl | .shr | .ushr | .bitAnd | .bitOr | .xor => pure true
+      | .add => match exp with
+        | some D => do
+          let G ← StateT.lift graphNow
+          pure ((BranchRefinement.tagSlice G D .isStr true).isEmpty && (BranchRefinement.tagSlice G D .isUndef true).isEmpty)
+        | none => pure false
+      | _ => pure false
+    let (L, e1) ← expr env l none defOp
+    let (R, e2) ← expr e1 r none defOp
     let A ← attempt e do arithType op (← need L "the left operand") (← need R "the right operand")
     return (A, e2)
   | .comma _ l r =>
     let (_, e1) ← expr env l
-    let (R, e2) ← expr e1 r exp
+    let (R, e2) ← expr e1 r exp requireDefined
     return (← record e (match R with | some R => .ok R | none => .error "the right operand undetermined"), e2)
   | .unary _ op x =>
-    let (A, e1) ← expr env x
+    let defOp := op == .neg || op == .bitNot
+    let (A, e1) ← expr env x none defOp
     let r ← attempt e do
       match op with
       | .typeof => prim .str
@@ -5077,7 +5115,7 @@ partial def exprAt (env : Env) (e : Expr) (exp : Option (Ty Tree) := none) : W (
     if (← get).exprs.contains e.span then return (none, env)
     return (← record e (.error "a function body"), env)
   | .construct .. | .call .. | .callWithReceiver .. | .applyWithReceiver .. | .bindWithReceiver ..
-  | .invoke .. => exprCall env e exp
+  | .invoke .. => exprCall env e exp requireDefined
   | .ifBody _ c t f =>
     let (_, e1) ← expr env c
     let et ← refine e1 c true
@@ -5147,9 +5185,9 @@ partial def exprAt (env : Env) (e : Expr) (exp : Option (Ty Tree) := none) : W (
 
 /-- `exprAt`'s arms of a call: a construction, a call, a call at a receiver,
 an `apply`, a `bind` and an invocation. -/
-partial def exprCall (env : Env) (e : Expr) (exp : Option (Ty Tree)) : W (Option (Ty Tree) × Env) := do
+partial def exprCall (env : Env) (e : Expr) (exp : Option (Ty Tree)) (requireDefined : Bool := false) : W (Option (Ty Tree) × Env) := do
   let w0 ← get
-  let r ← exprCallAt env e exp []
+  let r ← exprCallAt env e exp [] (requireDefined := requireDefined)
   -- An actual its selected parameter does not admit (`misfits`): the call
   -- walked again from its start, each such actual with its parameter
   -- expected, as an annotated binding's initializer is (TypeScript's
@@ -5169,7 +5207,7 @@ partial def exprCall (env : Env) (e : Expr) (exp : Option (Ty Tree)) : W (Option
   let mut restOffered := w1.restOffered
   let exps := (List.range args.length).map fun i => w1.misfits.lookup i
   set { w0 with misfits := [], altMisfits := [], exactMisfits := [], exactAt := w1.exactMisfits ++ w0.exactAt }
-  let r' ← exprCallAt env e exp exps
+  let r' ← exprCallAt env e exp exps (requireDefined := requireDefined)
   modify fun w => { w with exactAt := w0.exactAt }
   let w2 ← get
   offered := mergeList offered w2.offered
@@ -5184,7 +5222,7 @@ partial def exprCall (env : Env) (e : Expr) (exp : Option (Ty Tree)) : W (Option
   for alt in w1.altMisfits do
     let altExps := (List.range args.length).map fun i => alt.lookup i
     set { w0 with misfits := [], altMisfits := [], exactMisfits := [] }
-    let r' ← exprCallAt env e exp altExps (retrying := true)
+    let r' ← exprCallAt env e exp altExps (retrying := true) (requireDefined := requireDefined)
     let w2 ← get
     offered := mergeList offered w2.offered
     ctorOffered := mergeList ctorOffered w2.ctorOffered
@@ -5200,7 +5238,7 @@ partial def exprCall (env : Env) (e : Expr) (exp : Option (Ty Tree)) : W (Option
 
 /-- `exprCall`, each actual walked at its expected type in `exps`. -/
 partial def exprCallAt (env : Env) (e : Expr) (exp : Option (Ty Tree)) (exps : List (Option (Ty Tree)))
-    (retrying : Bool := false) :
+    (retrying : Bool := false) (requireDefined : Bool := false) :
     W (Option (Ty Tree) × Env) := do
   match e with
   | .construct _ callee args spreads typeArgs =>
@@ -5257,15 +5295,26 @@ partial def exprCallAt (env : Env) (e : Expr) (exp : Option (Ty Tree)) (exps : L
       | .var _ n => gs.lookup n
       | _ => none
     let (F, e1) ← expr env callee
-    let (As, e2) ← actuals e1 args exps
+    let c0 ← StateT.lift (tryCatch (do
+        let c ← match generic with
+          | some g => genericCallee g typeArgs
+          | none => calleeOf (← need F "the callee") [Labels.undef] typeArgs
+        return Except.ok c)
+      fun m => pure (.error m))
+    let reqDefs ← match c0 with
+      | .ok c => pure (calleeReqDefs (← StateT.lift graphNow) c args.length)
+      | .error _ => pure []
+    let (As, e2) ← actuals e1 args exps reqDefs
     -- Spread actuals as the call reads them (`spreadCall`).
     let c ← StateT.lift (tryCatch (do
-        let c ← match generic with
-          | some g => tryCatch (genericCallee g typeArgs) fun m => do
+        let c ← match c0 with
+          | .ok c => pure c
+          | .error m => match generic with
+            | some g =>
               if !typeArgs.isEmpty then throw m
               let some c ← packedCallee g As spreads | throw m
               pure c
-          | none => calleeOf (← need F "the callee") [Labels.undef] typeArgs
+            | none => throw m
         return Except.ok (← spreadCall args As spreads c))
       fun m => pure (.error m))
     let (args, As) := match c with
@@ -5273,7 +5322,7 @@ partial def exprCallAt (env : Env) (e : Expr) (exp : Option (Ty Tree)) (exps : L
       | .error _ => (args, As)
     let c := (·.2.2) <$> c
     modify fun w => { w with lastInstance := none, lastResolution := [] }
-    let r ← called e2 c args As e.span exp (retrying := retrying)
+    let r ← called e2 c args As e.span exp (retrying := retrying) (requireDefined := requireDefined)
     -- A generic module function's occurrence, and a scheme-typed local's,
     -- is read at its instance (`Scheme.closureRows`' instances), and a
     -- generic module function's type arguments recorded.
@@ -5290,10 +5339,13 @@ partial def exprCallAt (env : Env) (e : Expr) (exp : Option (Ty Tree)) (exps : L
   | .callWithReceiver _ callee recv args =>
     let (F, e1) ← expr env callee
     let (R, e2) ← expr e1 recv
-    let (As, e3) ← actuals e2 args exps
     let c ← StateT.lift (tryCatch (do
         return Except.ok (← calleeOf (← need F "the callee") (R.getD [Labels.undef]))) fun m => pure (.error m))
-    let r ← called e3 c args As e.span exp (retrying := retrying)
+    let reqDefs ← match c with
+      | .ok c => pure (calleeReqDefs (← StateT.lift graphNow) c args.length)
+      | .error _ => pure []
+    let (As, e3) ← actuals e2 args exps reqDefs
+    let r ← called e3 c args As e.span exp (retrying := retrying) (requireDefined := requireDefined)
     return (← record e ((·.2) <$> r), ← afterCall e3 r)
   | .applyWithReceiver _ callee recv list _ =>
     -- `f.apply(o, list)`, `Reflect.apply(f, o, list)`: the target, the
@@ -5497,7 +5549,7 @@ partial def exprCallAt (env : Env) (e : Expr) (exp : Option (Ty Tree)) (exps : L
     let receiverFresh := match o with
       | .var _ n => anyFresh || fcs.contains n
       | _ => false
-    let r ← called e2 c args As e.span exp receiverFresh retrying
+    let r ← called e2 c args As e.span exp receiverFresh retrying requireDefined
     -- A call dispatched on its receiver's shape is lowered as a test of
     -- each shape, then the object arm (`Plans.dispatchCallTerm`): where that
     -- arm calls a member no contract states (`objectArmUnstated`), the call
@@ -5524,14 +5576,17 @@ partial def exprs (env : Env) (es : List Expr) : W (List (Option (Ty Tree)) × E
 
 /-- A call's actuals in order, a callback left for the signature's pass
 (`applyCall`), none in its place. -/
-partial def actuals (env : Env) (args : List Expr) (exps : List (Option (Ty Tree)) := []) :
+partial def actuals (env : Env) (args : List Expr) (exps : List (Option (Ty Tree)) := [])
+    (reqDefs : List Bool := []) :
     W (List (Option (Ty Tree)) × Env) := do
   let mut env := env
   let mut out := []
   for (x, i) in args.zipIdx do
     if callback x then out := out ++ [none]
     else
-      let (A, e') ← expr env x (exps[i]?.join)
+      let expI := exps[i]?.join
+      let reqI := if expI.isSome then false else reqDefs[i]?.getD false
+      let (A, e') ← expr env x expI reqI
       out := out ++ [A]
       env := e'
   return (out, env)
@@ -5540,7 +5595,7 @@ partial def actuals (env : Env) (args : List Expr) (exps : List (Option (Ty Tree
 where it is not. -/
 partial def called (env : Env) (c : Except String Callee) (args : List Expr) (As : List (Option (Ty Tree)))
     (at_ : Span) (exp : Option (Ty Tree) := none) (receiverFresh : Bool := false)
-    (retrying : Bool := false) :
+    (retrying : Bool := false) (requireDefined : Bool := false) :
     W (Except String (Ty Tree × Ty Tree)) := do
   modify fun w => { w with changedValues := false, changedFrame := [], changedSpec := none, misfits := [], altMisfits := [] }
   match c with
@@ -5549,7 +5604,7 @@ partial def called (env : Env) (c : Except String Callee) (args : List Expr) (As
     let c ← if (← get).generalCalls.contains at_ || expectsMutableGeneralArray (← StateT.lift graphNow) expEff then
         StateT.lift (generalArrayCallee c As)
       else pure c
-    applyCall env c args As expEff receiverFresh retrying
+    applyCall env c args As expEff receiverFresh retrying requireDefined
   | .error m =>
     for x in args do if callback x then let _ ← walkLambda env x none
     return .error m
@@ -5592,7 +5647,8 @@ remains; each literal actual at the parameter's shape (`fit`); each actual
 its parameter does not admit recorded (`misfits`). The callee's type at the
 call and the call's result. -/
 partial def applyCall (env : Env) (c : Callee) (args : List Expr) (As : List (Option (Ty Tree)))
-    (hint : Option (Ty Tree) := none) (receiverFresh : Bool := false) (retrying : Bool := false) :
+    (hint : Option (Ty Tree) := none) (receiverFresh : Bool := false) (retrying : Bool := false)
+    (requireDefined : Bool := false) :
     W (Except String (Ty Tree × Ty Tree)) := do
   let T ← StateT.lift table
   let G := SourceTypes.graph T
@@ -6073,6 +6129,17 @@ partial def applyCall (env : Env) (c : Callee) (args : List Expr) (As : List (Op
   if let some H := hint then
     if inst.effect.schema.normal.freshResult then
       if let some R ← StateT.lift (tryCatch (freshAt H inst.result) fun _ => pure none) then result := R
+  -- When the surrounding expression requires a defined value with no explicit
+  -- expected type (`requireDefined && hint.isNone`) and a fitting overload
+  -- returns `result \ {undefined}`, propose that defined type; `SinglePass`
+  -- independently discharges its preconditions.
+  if requireDefined && hint.isNone then
+    let defined ← StateT.lift (slice result .isUndef false)
+    if !defined.isEmpty && defined != result then
+      let T' ← StateT.lift table
+      let fitSigs := (c.fixed.filter fits).map (·.map sub)
+      if fitSigs.any (fun p => within T' p.result defined) then
+        result := defined
   -- When a generic call's inferred result does not meet its expected type `H`,
   -- an argument passed at a result or resolution-input binder can be re-walked
   -- with the type `H` gives that binder (fitting nested literals to expected

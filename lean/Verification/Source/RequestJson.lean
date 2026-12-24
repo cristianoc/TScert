@@ -264,7 +264,15 @@ deriving instance ToJson for CallEffects.ElemPred
 deriving instance ToJson for HeapKnowledge.ElemAtom
 deriving instance ToJson, FromJson for HeapKnowledge.IndexAtom
 deriving instance ToJson for HeapKnowledge.Candidate
-deriving instance ToJson for HeapKnowledge.Knowledge
+instance : ToJson HeapKnowledge.Knowledge where
+  toJson k := Json.mkObj [
+    ("cells", toJson k.cells),
+    ("values", toJson k.values),
+    ("links", toJson k.links),
+    ("separation", toJson k.separation),
+    ("elems", toJson k.elems),
+    ("indices", toJson (k.indices.filter (·.fact.wireOk)))
+  ]
 deriving instance ToJson, FromJson for PointClaim
 deriving instance ToJson, FromJson for CodeEntry
 

@@ -1049,6 +1049,9 @@ def asSlot? (sh : IndexShift) : Option Nat :=
     | _ => none
   else none
 
+def asConst? (sh : IndexShift) : Option Nat :=
+  if sh.terms.isEmpty && sh.offset ≥ 0 then some sh.offset.toNat else none
+
 def slots (sh : IndexShift) : List Nat := sh.terms.flatMap fun p => p.1.slots
 
 def entrySlots (sh : IndexShift) : List Nat := sh.terms.flatMap fun p => p.1.entrySlots
@@ -1080,6 +1083,16 @@ def eval (ε : EntryState) (ρ : Env) (h : Heap) (i : Nat) (sh : IndexShift) : O
 @[simp] theorem eval_zero (ε : EntryState) (ρ : Env) (h : Heap) (i : Nat) :
     zero.eval ε ρ h i = some i := by
   simp [eval, zero, Linear.Form.eval]
+
+theorem eval_asConst {ε : EntryState} {ρ : Env} {h : Heap} {sh : IndexShift} {c : Nat}
+    (hc : sh.asConst? = some c) : sh.eval ε ρ h 0 = some c := by
+  unfold asConst? at hc
+  split at hc
+  · rename_i hcond
+    simp only [Bool.and_eq_true, List.isEmpty_iff, decide_eq_true_eq] at hcond
+    cases hc
+    simp [eval, hcond.1, Linear.Form.eval, hcond.2]
+  · cases hc
 
 @[simp] theorem isZero_zero : zero.isZero = true := rfl
 
@@ -1593,6 +1606,214 @@ def BodyClause.HoldsAt (ε : EntryState) (ρ : Env) (h : Heap) (ls : List (Optio
     (∃ w, t.read ε ρ h ls i = some w ∧ g.holds w) ∨
     ((t.ownElement = false → ∃ w, t.read ε ρ h ls i = some w) ∧ b.HoldsAt ε ρ h ls i)
   | .either a b => a.HoldsAt ε ρ h ls i ∨ b.HoldsAt ε ρ h ls i
+
+/-- Whether a bound variable reads only the element value itself (or free terms),
+not the loop index, neighbor offsets, or parallel arrays. -/
+def Bound.isElemOnly : Bound → Bool
+  | .elem | .project _ _ | .free _ => true
+  | _ => false
+
+/-- Whether a body clause reads only the element value itself and free terms. -/
+def BodyClause.isElemOnly : BodyClause → Bool
+  | .clause c => c.vars.all Bound.isElemOnly
+  | .guarded (.self []) _ b => b.isElemOnly
+  | .either a b => a.isElemOnly && b.isElemOnly
+  | _ => false
+
+/-- Evaluate an element-only bound variable directly on a single element value `v`. -/
+def boundValueOnVal (ε : EntryState) (ρ : Env) (h : Heap) (v : Val) : Bound → Option Int
+  | .elem => intValue v
+  | .project k p => termValue ε (fun _ => v) h ⟨k, 0, p, false⟩
+  | .free t => termValue ε ρ h t
+  | _ => none
+
+/-- Evaluation of an element-only body clause directly on a single value `v` in heap `h`. -/
+def BodyClause.HoldsOnVal (ε : EntryState) (ρ : Env) (h : Heap) (v : Val) : BodyClause → Prop
+  | .clause c => c.HoldsAt (boundValueOnVal ε ρ h v)
+  | .guarded (.self []) g b => (∃ w, readGuard h v [] = some w ∧ g.holds w) ∨ b.HoldsOnVal ε ρ h v
+  | .either a b => a.HoldsOnVal ε ρ h v ∨ b.HoldsOnVal ε ρ h v
+  | _ => False
+
+theorem boundValue_eq_onVal {ε : EntryState} {ρ : Env} {h : Heap} {ls : List (Option Nat)} {i l : Nat} {v : Val}
+    (hli : ls[i]? = some (some l)) (hlv : h[l]? = some v) {b : Bound} (hb : b.isElemOnly = true) :
+    boundValue ε ρ h ls i b = boundValueOnVal ε ρ h v b := by
+  cases b with
+  | elem => simp [boundValue, boundValueOnVal, elementInt, hli, hlv]
+  | project k p => simp [boundValue, boundValueOnVal, hli, hlv]
+  | free t => rfl
+  | index | offset _ | parallel _ _ _ _ _ => simp [Bound.isElemOnly] at hb
+
+theorem BodyClause.holdsAt_of_holdsOnVal {ε : EntryState} {ρ : Env} {h : Heap} {ls : List (Option Nat)}
+    {i l : Nat} {v : Val} (hli : ls[i]? = some (some l)) (hlv : h[l]? = some v) :
+    ∀ {B : BodyClause}, B.isElemOnly = true → B.HoldsOnVal ε ρ h v → B.HoldsAt ε ρ h ls i
+  | .clause c, heo, hv => by
+    simp only [isElemOnly, List.all_eq_true] at heo
+    exact LinearClause.holdsAt_congr (fun x hx => boundValue_eq_onVal hli hlv (heo x hx)) hv
+  | .guarded (.self []) g b, _, .inl ⟨w, hw, hg⟩ =>
+    .inl ⟨w, by simp [ElemTarget.read, hli, hlv, hw], hg⟩
+  | .guarded (.self []) g b, heo, .inr hb =>
+    .inr ⟨fun h => by simp [ElemTarget.ownElement] at h, holdsAt_of_holdsOnVal hli hlv heo hb⟩
+  | .guarded (.self (_ :: _)) _ _, heo, _ => by simp [isElemOnly] at heo
+  | .guarded (.parallel _ _ _ _) _ _, heo, _ => by simp [isElemOnly] at heo
+  | .either a b, heo, h => by
+    simp only [isElemOnly, Bool.and_eq_true] at heo
+    exact h.imp (holdsAt_of_holdsOnVal hli hlv heo.1) (holdsAt_of_holdsOnVal hli hlv heo.2)
+
+theorem BodyClause.holdsOnVal_mapM {f : Nat → Option Nat} {ρ ρ' : Env} {h : Heap} {v : Val} :
+    ∀ {B B' : BodyClause}, B.mapM f = some B' →
+      (∀ s ∈ B.slots, ∀ t, f s = some t → ρ' t = ρ s) →
+      (B'.HoldsOnVal ε ρ' h v ↔ B.HoldsOnVal ε ρ h v)
+  | .clause c, B', hm, hf => by
+    obtain ⟨c', hc, rfl⟩ := Option.map_eq_some_iff.mp hm
+    refine LinearClause.holdsAt_mapVars hc fun x hx y hy => ?_
+    cases x with
+    | index | elem | offset _ | project _ _ => cases hy; rfl
+    | parallel s p sh k ep =>
+      simp only [Bound.mapM, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at hy
+      obtain ⟨_, _, _, _, rfl⟩ := hy; rfl
+    | free t =>
+      obtain ⟨t', ht', rfl⟩ := Option.map_eq_some_iff.mp hy
+      simp only [boundValueOnVal]
+      refine termValue_mapM ht' fun he j hj => hf t.slot
+        (List.mem_flatMap.mpr ⟨.free t, hx, by simp [Bound.slots, Term.slots, he]⟩) j hj
+  | .guarded (.self []) g b, B', hm, hf => by
+    simp only [BodyClause.mapM, ElemTarget.mapM, Option.pure_def, Option.bind_eq_bind,
+      Option.bind_some, Option.bind_eq_some_iff, Option.some.injEq] at hm
+    obtain ⟨b', hb, rfl⟩ := hm
+    exact or_congr Iff.rfl (holdsOnVal_mapM hb fun s hs => hf s (List.mem_append_right _ hs))
+  | .guarded (.self (_ :: _)) g b, B', hm, _ => by
+    simp only [BodyClause.mapM, ElemTarget.mapM, Option.pure_def, Option.bind_eq_bind,
+      Option.bind_some, Option.bind_eq_some_iff, Option.some.injEq] at hm
+    obtain ⟨_, _, rfl⟩ := hm
+    exact Iff.rfl
+  | .guarded (.parallel _ _ _ _) g b, B', hm, _ => by
+    simp only [BodyClause.mapM, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at hm
+    obtain ⟨t', ht, _, _, rfl⟩ := hm
+    simp only [ElemTarget.mapM, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at ht
+    obtain ⟨_, _, _, _, rfl⟩ := ht
+    exact Iff.rfl
+  | .either a b, B', hm, hf => by
+    simp only [BodyClause.mapM, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at hm
+    obtain ⟨a', ha, b', hb, rfl⟩ := hm
+    exact or_congr (holdsOnVal_mapM ha fun s hs => hf s (List.mem_append_left _ hs))
+      (holdsOnVal_mapM hb fun s hs => hf s (List.mem_append_right _ hs))
+
+/-- Whether an element-only bound variable is preserved across any heap transition
+satisfying closed bound `C` (reading no heap, or reading an empty-path spine
+length when `C.array == .keep`). -/
+def Bound.preservedByClosed (C : Footprints.Closed) : Bound → Bool
+  | .elem => true
+  | .project k [] => k.isNum || k == .strLength || (k == .length && C.array == .keep)
+  | .free t =>
+      t.envOnly ||
+      (t.path.isEmpty && t.kind == .length && C.array == .keep)
+  | _ => false
+
+/-- Whether an element-only body clause is preserved by every heap transition
+meeting closed bound `C`. -/
+def BodyClause.preservedByClosed (C : Footprints.Closed) : BodyClause → Bool
+  | .clause c => c.vars.all (Bound.preservedByClosed C)
+  | .guarded (.self []) _ b => b.preservedByClosed C
+  | .either a b => a.preservedByClosed C && b.preservedByClosed C
+  | _ => false
+
+theorem termValue_preservedByClosed {ε : EntryState} {ρ : Env} {h h' : Heap} {C : Footprints.Closed}
+    (hc : Footprints.Closed.Holds C h h') {t : Term} {z : Int}
+    (hp : (t.envOnly || (t.path.isEmpty && t.kind == .length && C.array == .keep)) = true)
+    (ht : termValue ε ρ h t = some z) : termValue ε ρ h' t = some z := by
+  simp only [Bool.or_eq_true, Bool.and_eq_true, List.isEmpty_iff, beq_iff_eq] at hp
+  rcases hp with henv | ⟨⟨hpath, hk⟩, hsk⟩
+  · simp only [Term.envOnly, Bool.or_eq_true, Bool.and_eq_true, List.isEmpty_iff, beq_iff_eq] at henv
+    rcases henv with hae | ⟨hk, hpath⟩
+    · simp only [termValue, hae] at ht ⊢; exact ht
+    · obtain ⟨k, s, p, a⟩ := t
+      simp only at hpath
+      subst hpath
+      cases a with
+      | true => exact ht
+      | false =>
+        simp only [termValue, Bool.false_eq_true, ↓reduceIte, termAt, readPath, Option.bind_some] at ht ⊢
+        rcases hk with hnum | hstr
+        · cases k <;> simp [Term.Kind.isNum] at hnum <;> exact ht
+        · subst hstr; exact ht
+  · obtain ⟨k, s, p, a⟩ := t
+    simp only at hpath hk
+    subst hpath hk
+    cases a with
+    | true => exact ht
+    | false =>
+      simp only [termValue, Bool.false_eq_true, ↓reduceIte, termAt, readPath, Option.bind_some, kindValue] at ht ⊢
+      unfold lengthOf at ht ⊢
+      cases hso : Footprints.spineOf (ρ s) with
+      | none => simp [hso] at ht
+      | some sp =>
+        simp only [hso] at ht ⊢
+        cases hsl : h[sp]? with
+        | none => simp [hsl] at ht
+        | some u =>
+          simp only [hsl] at ht ⊢
+          cases u with
+          | arr ls =>
+            obtain ⟨_, hall⟩ := Footprints.Closed.holds_iff.mp hc
+            obtain ⟨v', hv', hch⟩ := hall sp (.arr ls) hsl
+            simp only [Footprints.Closed.at, Footprints.isArr, ↓reduceIte, hsk, Footprints.Change.Holds] at hch
+            rw [hch] at hv'; rw [hv']; exact ht
+          | _ => simp at ht
+
+theorem boundValueOnVal_preservedByClosed {ε : EntryState} {ρ : Env} {h h' : Heap} {C : Footprints.Closed}
+    (hc : Footprints.Closed.Holds C h h') {v : Val} {b : Bound} {z : Int}
+    (hp : b.preservedByClosed C = true) (hb : boundValueOnVal ε ρ h v b = some z) :
+    boundValueOnVal ε ρ h' v b = some z := by
+  cases b with
+  | elem => exact hb
+  | project k p =>
+    cases p with
+    | nil =>
+      simp only [Bound.preservedByClosed, Bool.or_eq_true, Bool.and_eq_true, beq_iff_eq] at hp
+      have htp : (Term.envOnly ⟨k, 0, [], false⟩ || (([]: List String).isEmpty && k == .length && C.array == .keep)) = true := by
+        simp only [Term.envOnly, Bool.or_eq_true, Bool.and_eq_true, List.isEmpty_iff, beq_iff_eq, true_and, and_true]
+        rcases hp with (h1 | h2) | ⟨rfl, h3⟩
+        · exact .inl (.inr (.inl h1))
+        · exact .inl (.inr (.inr h2))
+        · exact .inr ⟨rfl, h3⟩
+      exact termValue_preservedByClosed hc htp hb
+    | cons _ _ => simp [Bound.preservedByClosed] at hp
+  | free t => exact termValue_preservedByClosed hc hp hb
+  | index | offset _ | parallel _ _ _ _ _ => simp [Bound.preservedByClosed] at hp
+
+theorem BodyClause.holdsOnVal_preservedByClosed {ε : EntryState} {ρ : Env} {h h' : Heap}
+    {C : Footprints.Closed} (hc : Footprints.Closed.Holds C h h') {v : Val} :
+    ∀ {B : BodyClause}, B.preservedByClosed C = true → B.HoldsOnVal ε ρ h v → B.HoldsOnVal ε ρ h' v
+  | .clause c, hp, hv => by
+    simp only [preservedByClosed, List.all_eq_true] at hp
+    exact LinearClause.holdsAt_extend (fun b hb _ hbv => boundValueOnVal_preservedByClosed hc (hp b hb) hbv) hv
+  | .guarded (.self []) g b, hp, .inl ⟨w, hw, hg⟩ => .inl ⟨w, hw, hg⟩
+  | .guarded (.self []) g b, hp, .inr hb => .inr (holdsOnVal_preservedByClosed hc hp hb)
+  | .guarded (.self (_ :: _)) _ _, hp, _ => by simp [preservedByClosed] at hp
+  | .guarded (.parallel _ _ _ _) _ _, hp, _ => by simp [preservedByClosed] at hp
+  | .either a b, hp, hv => by
+    simp only [preservedByClosed, Bool.and_eq_true] at hp
+    exact hv.imp (holdsOnVal_preservedByClosed hc hp.1) (holdsOnVal_preservedByClosed hc hp.2)
+
+theorem BodyClause.isElemOnly_of_preservedByClosed {C : Footprints.Closed} {B : BodyClause}
+    (hp : B.preservedByClosed C = true) : B.isElemOnly = true := by
+  induction B with
+  | clause c =>
+    simp only [preservedByClosed, isElemOnly, List.all_eq_true] at hp ⊢
+    intro b hb
+    have h := hp b hb
+    cases b <;> simp [Bound.preservedByClosed, Bound.isElemOnly] at h ⊢
+  | guarded t _ b ih =>
+    cases t with
+    | self ep =>
+      cases ep with
+      | nil => exact ih hp
+      | cons _ _ => simp [preservedByClosed] at hp
+    | parallel _ _ _ _ => simp [preservedByClosed] at hp
+  | either a b iha ihb =>
+    simp only [preservedByClosed, isElemOnly, Bool.and_eq_true] at hp ⊢
+    exact ⟨iha hp.1, ihb hp.2⟩
+
 
 theorem ElemTarget.read_extend {h : Heap} (vs : List Val) {ρ : Env} {ls : List (Option Nat)} {i : Nat}
     {t : ElemTarget} {w : Val} (hr : t.read ε ρ h ls i = some w) : t.read ε ρ (h ++ vs) ls i = some w := by
@@ -2306,6 +2527,19 @@ theorem entrySlots_toNow (b : IndexBound) : b.toNow.entrySlots = [] := by
 
 end IndexBound
 
+/-- Immutable code descriptor of a graph closure: arity, CFG expressions,
+continuations/handlers, entry node, and component tag. -/
+structure ClosureCode where
+  arity : Nat
+  exprs : List Tm
+  conts : List (ControlFlow.Continuation × Option ControlFlow.Target)
+  start : Nat
+  comp : ComponentTag
+  deriving DecidableEq, Repr
+
+instance : Hashable ClosureCode where
+  hash c := hash (c.arity, c.exprs.length, c.conts.length, c.start, c.comp)
+
 /-- An index fact (DESIGN of the guarded write, EXPRESSION-TYPING.md, "Writes at
 a checked index"): the slot `k` holds a number that is an array index
 (`index`); the slot `n` holds the length of the spine the array in slot `x`
@@ -2351,9 +2585,17 @@ inductive IndexFact where
   | bufferApart (slot : Nat) (path : List String) (other : Nat) (otherPath : List String)
   | same (slot other : Nat)
   | ownKey (object key : Nat)
+  | closure (slot : Nat) (code : ClosureCode) (caps : List Nat)
   deriving DecidableEq, Repr, Hashable
 
 namespace IndexFact
+
+/-- Whether an index fact is wire-serializable (excludes internal closure-identity witnesses). -/
+def wireOk : IndexFact → Bool
+  | .closure .. => false
+  | .either A B => A.wireOk && B.wireOk
+  | .guarded _ _ _ B => B.wireOk
+  | _ => true
 
 /-- The slots a fact names. -/
 def slots : IndexFact → List Nat
@@ -2375,6 +2617,7 @@ def slots : IndexFact → List Nat
   | .bufferApart a _ b _ => [a, b]
   | .same a b => [a, b]
   | .ownKey a b => [a, b]
+  | .closure cb _ caps => cb :: caps
 
 /-- The slots of the entry environment a fact reads, by its entry terms. -/
 def entrySlots : IndexFact → List Nat
@@ -2439,6 +2682,7 @@ def mapM (f : Nat → Option Nat) : IndexFact → Option IndexFact
   | .bufferApart a p b q => do pure (.bufferApart (← f a) p (← f b) q)
   | .same a b => do pure (.same (← f a) (← f b))
   | .ownKey a b => do pure (.ownKey (← f a) (← f b))
+  | .closure cb code caps => do pure (.closure (← f cb) code (← caps.mapM f))
 
 /-- The fact with each slot renamed. -/
 def map (f : Nat → Nat) (F : IndexFact) : IndexFact := (F.mapM (some ∘ f)).getD F
@@ -2473,6 +2717,8 @@ def HoldsAt (ε : EntryState) : IndexFact → Env → Heap → Prop
   | .bufferApart a p b q, ρ, h => PathBuffersApart h (ρ a) p (ρ b) q
   | .same a b, ρ, _ => ρ a = ρ b
   | .ownKey a b, ρ, _ => ∃ fs c oid f l, ρ a = .objAt fs c oid ∧ propertyKey (ρ b) = some f ∧ fs.lookup f = some l
+  | .closure cb code caps, ρ, _ =>
+      ∃ fs oid, ρ cb = .objAt fs (.graph code.arity code.exprs code.conts code.start (caps.map ρ) .call false code.comp) oid
 
 
 
@@ -2556,6 +2802,22 @@ theorem holdsAt_mapM {F F' : IndexFact} {f : Nat → Option Nat} {ρ ρ' : Env} 
     simp only [mapM, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at hm
     obtain ⟨a', ha, b', hb, rfl⟩ := hm
     simp only [HoldsAt, hf a (by simp [slots]) a' ha, hf b (by simp [slots]) b' hb]
+  | closure cb code caps =>
+    simp only [mapM, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at hm
+    obtain ⟨cb', hcb, caps', hcaps, rfl⟩ := hm
+    have hcm : caps'.map ρ' = caps.map ρ := by
+      have aux : ∀ (xs ys : List Nat), xs.mapM f = some ys →
+          (∀ s ∈ xs, ∀ t, f s = some t → ρ' t = ρ s) → ys.map ρ' = xs.map ρ := by
+        intro xs
+        induction xs with
+        | nil => intro ys hm _; simp [Option.pure_def] at hm; subst hm; rfl
+        | cons x xs ih =>
+          intro ys hm hfx
+          simp only [List.mapM_cons, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at hm
+          obtain ⟨y, hy, ys', hys, rfl⟩ := hm
+          simp only [List.map_cons, hfx x (List.mem_cons_self ..) y hy, ih ys' hys (fun s hs => hfx s (List.mem_cons_of_mem _ hs))]
+      exact aux caps caps' hcaps (fun s hs => hf s (by simp [slots, hs]))
+    simp only [HoldsAt, hf cb (by simp [slots]) cb' hcb, hcm]
   | guarded s p t B ih =>
     simp only [mapM, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at hm
     obtain ⟨s', hs, B', hB, rfl⟩ := hm
@@ -2872,7 +3134,7 @@ def defines : IndexFact → List Term
   | .every _ _ start stop _ => start.terms ++ stop.terms
   | .atIndex _ _ idx _ _ => idx.terms.map (·.1)
   | .index _ | .bound _ _ _ | .pastSafe _ | .either _ _ | .guarded _ _ _ _ | .fieldRead _ _ _ | .apart _ _ _ _
-  | .spineApart _ _ _ _ | .elemSpineApart _ _ _ _ | .bufferApart _ _ _ _ | .same _ _ | .ownKey _ _ => []
+  | .spineApart _ _ _ _ | .elemSpineApart _ _ _ _ | .bufferApart _ _ _ _ | .same _ _ | .ownKey _ _ | .closure _ _ _ => []
 
 /-- **A fact that holds defines its terms** (proved, by every form): each
 term `defines` names denotes an integer wherever the fact holds. -/
@@ -2915,7 +3177,7 @@ theorem defines_holds {F : IndexFact} {ρ : Env} {h : Heap} (hF : F.HoldsAt ε �
     obtain ⟨w, sto, ls, i, -, -, -, hi, -⟩ := hF
     obtain ⟨q, hq, rfl⟩ := List.mem_map.mp ht
     exact IndexShift.eval_defines hi q hq
-  | index _ | bound _ _ _ | pastSafe _ | either _ _ | guarded _ _ _ _ | fieldRead _ _ _ | apart _ _ _ _ | spineApart _ _ _ _ | elemSpineApart _ _ _ _ | bufferApart _ _ _ _ | same _ _ | ownKey _ _ =>
+  | index _ | bound _ _ _ | pastSafe _ | either _ _ | guarded _ _ _ _ | fieldRead _ _ _ | apart _ _ _ _ | spineApart _ _ _ _ | elemSpineApart _ _ _ _ | bufferApart _ _ _ _ | same _ _ | ownKey _ _ | closure _ _ _ =>
     simp [defines] at ht
 
 /-- A total renaming renames every fact. -/
@@ -2954,6 +3216,12 @@ theorem mapM_total (f : Nat → Nat) : ∀ F : IndexFact, ∃ G, F.mapM (some �
   | .bufferApart a p b q => ⟨_, rfl⟩
   | .same a b => ⟨_, rfl⟩
   | .ownKey a b => ⟨_, rfl⟩
+  | .closure cb code caps => by
+    have hc : caps.mapM (some ∘ f) = some (caps.map f) := by
+      induction caps with
+      | nil => rfl
+      | cons c cs ih => simp [List.mapM_cons, ih]
+    exact ⟨.closure (f cb) code (caps.map f), by simp only [mapM, hc]; rfl⟩
 
 /-- A fact reads its slots' values alone. -/
 theorem holdsAt_map {F : IndexFact} {f : Nat → Nat} {ρ ρ' : Env} {h : Heap}
@@ -2975,6 +3243,7 @@ theorem holdsAt_extend {F : IndexFact} {ρ : Env} {h : Heap} (vs : List Val) (hF
   | bufferApart a p b q => exact PathBuffersApart.extend vs hF
   | same _ _ => exact hF
   | ownKey _ _ => exact hF
+  | closure _ _ _ => exact hF
   | guarded s p t B ih =>
     obtain ⟨v, hv, hor⟩ := hF
     exact ⟨v, readGuard_extend vs hv, hor.imp id ih⟩
@@ -3047,6 +3316,10 @@ theorem holdsAt_congr {F : IndexFact} {ρ ρ' : Env} {h : Heap} (hs : ∀ s ∈ 
   | ownKey a b =>
     simp only [slots, List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq] at hs
     simp only [HoldsAt, hs.1, hs.2]
+  | closure cb code caps =>
+    have hcb : ρ cb = ρ' cb := hs cb (by simp [slots])
+    have hcaps : caps.map ρ = caps.map ρ' := List.map_congr_left fun c hc => hs c (by simp [slots, hc])
+    simp only [HoldsAt, hcb, hcaps]
   | guarded s p t B ih =>
     simp only [slots, List.mem_cons, forall_eq_or_imp] at hs
     simp only [HoldsAt, hs.1, ih hs.2]
@@ -3361,6 +3634,7 @@ theorem holdsAt_mapEntry {F F' : IndexFact} {g : Nat → Option Nat} {ε' : Entr
   | bufferApart a p b q => cases hm; exact Iff.rfl
   | same a b => cases hm; exact Iff.rfl
   | ownKey a b => cases hm; exact Iff.rfl
+  | closure _ _ _ => cases hm; exact Iff.rfl
 
 /-- **A change of frame**: the fact with its current slots renamed by `f`
 (`mapM`) and its entry slots translated by `g` (`mapEntry`), each by its own
@@ -4377,7 +4651,7 @@ def keptBy (c : Changes) (first : Nat → String → Bool) : IndexFact → Bool
   | .element .. | .every .. | .atIndex .. | .elemSpineApart .. | .bufferApart .. => false
   | .apart a p b q => c.spine == .keep && guardKept first a p && guardKept first b q
   | .spineApart a p b q => guardKept first a p && guardKept first b q
-  | .same .. | .ownKey .. => true
+  | .same .. | .ownKey .. | .closure .. => true
 
 theorem holdsAt_kept {c : Changes} {first : Nat → String → Bool} {F : IndexFact} {ρ : Env} {h h' : Heap}
     (hc : c.Holds h h') (hf : FirstKept first ρ h h') (hk : F.keptBy c first = true) (hF : F.HoldsAt ε ρ h) :
@@ -4421,6 +4695,7 @@ theorem holdsAt_kept {c : Changes} {first : Nat → String → Bool} {F : IndexF
   | bufferApart _ _ _ _ => simp [keptBy] at hk
   | same _ _ => exact hF
   | ownKey _ _ => exact hF
+  | closure _ _ _ => exact hF
   | guarded s p t B ih =>
     simp only [keptBy, Bool.and_eq_true] at hk
     obtain ⟨v, hv, hor⟩ := hF
@@ -4552,8 +4827,91 @@ theorem holdsAt_keptWith {c : Changes} {first : Nat → String → Bool} {F : In
   | bufferApart _ _ _ _ => exact holdsAt_kept hc hf (by simpa [keptWith] using hk) hF
   | same _ _ => exact holdsAt_kept hc hf (by simpa [keptWith] using hk) hF
   | ownKey _ _ => exact holdsAt_kept hc hf (by simpa [keptWith] using hk) hF
+  | closure _ _ _ => exact holdsAt_kept hc hf (by simpa [keptWith] using hk) hF
 
 end IndexFact
 
+/-- Translate an element-only bound variable (referring to captures at slots `0, 1, ...`)
+to a term in a closure's return frame, where slot `0` is the returned value and
+slot `capOffset + c` is capture `c`. -/
+def Bound.toReturnTerm (capOffset : Nat) : Bound → Option Term
+  | .elem => some ⟨.value, 0, [], false⟩
+  | .project k p => some ⟨k, 0, p, false⟩
+  | .free t => if t.atEntry then none else some ⟨t.kind, capOffset + t.slot, t.path, false⟩
+  | _ => none
+
+/-- Translate a linear clause over element-only bounds into a return-frame `IndexFact`. -/
+def LinearClause.toReturnFact (capOffset : Nat) : LinearClause Bound → Option IndexFact
+  | .atom f => (f.mapVars (Bound.toReturnTerm capOffset)).map IndexFact.linear
+  | .either a b => do
+    let a' ← a.toReturnFact capOffset
+    let b' ← b.toReturnFact capOffset
+    pure (.either a' b')
+
+/-- Translate an element-only `BodyClause` into a return-frame `IndexFact` suitable
+for `SinglePass.run` `ensures`. -/
+def BodyClause.toReturnFact (capOffset : Nat) : BodyClause → Option IndexFact
+  | .clause c => c.toReturnFact capOffset
+  | .guarded (.self []) g b => (b.toReturnFact capOffset).map (.guarded 0 [] g)
+  | .either a b => do
+    let a' ← a.toReturnFact capOffset
+    let b' ← b.toReturnFact capOffset
+    pure (.either a' b')
+  | _ => none
+
+theorem boundValueOnVal_eq_returnTerm {ε ε' : EntryState} {ρ ρCap : Env} {h : Heap} {v : Val}
+    {capOffset : Nat} {b : Bound} {t : Term}
+    (ht : b.toReturnTerm capOffset = some t)
+    (hres : ρ 0 = v)
+    (hcap : ∀ c, ρ (capOffset + c) = ρCap c) :
+    boundValueOnVal ε' ρCap h v b = termValue ε ρ h t := by
+  cases b with
+  | elem =>
+    cases ht
+    simp [boundValueOnVal, termValue, termAt, readPath, kindValue, hres]
+  | project k p =>
+    cases ht
+    simp [boundValueOnVal, termValue, termAt, hres]
+  | free t0 =>
+    simp only [Bound.toReturnTerm] at ht
+    split at ht
+    · cases ht
+    · rename_i hae
+      cases ht
+      simp only [Bool.not_eq_true] at hae
+      simp [boundValueOnVal, termValue, hae, termAt, hcap]
+  | index | offset _ | parallel _ _ _ _ _ => cases ht
+
+theorem LinearClause.holdsOnVal_of_returnFact {ε ε' : EntryState} {ρ ρCap : Env} {h : Heap} {v : Val}
+    {capOffset : Nat} (hres : ρ 0 = v) (hcap : ∀ c, ρ (capOffset + c) = ρCap c) :
+    ∀ {c : LinearClause Bound} {F : IndexFact},
+      c.toReturnFact capOffset = some F → F.HoldsAt ε ρ h → c.HoldsAt (boundValueOnVal ε' ρCap h v)
+  | .atom f, F, hm, hF => by
+    obtain ⟨f', hf', rfl⟩ := Option.map_eq_some_iff.mp hm
+    exact (factAt_mapVars hf' (fun x _ t ht =>
+      (boundValueOnVal_eq_returnTerm ht hres hcap).symm)).mp hF
+  | .either a b, F, hm, hF => by
+    simp only [toReturnFact, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at hm
+    obtain ⟨a', ha', b', hb', rfl⟩ := hm
+    exact hF.imp (holdsOnVal_of_returnFact hres hcap ha') (holdsOnVal_of_returnFact hres hcap hb')
+
+theorem BodyClause.holdsOnVal_of_returnFact {ε ε' : EntryState} {ρ ρCap : Env} {h : Heap} {v : Val}
+    {capOffset : Nat} (hres : ρ 0 = v) (hcap : ∀ c, ρ (capOffset + c) = ρCap c) :
+    ∀ {B : BodyClause} {F : IndexFact},
+      B.toReturnFact capOffset = some F → F.HoldsAt ε ρ h → B.HoldsOnVal ε' ρCap h v
+  | .clause c, F, hm, hF => LinearClause.holdsOnVal_of_returnFact hres hcap hm hF
+  | .guarded (.self []) g b, F, hm, hF => by
+    obtain ⟨b', hb', rfl⟩ := Option.map_eq_some_iff.mp hm
+    obtain ⟨w, hw, hgb⟩ := hF
+    rw [hres] at hw
+    exact hgb.imp (fun hg => ⟨w, hw, hg⟩) (holdsOnVal_of_returnFact hres hcap hb')
+  | .guarded (.self (_ :: _)) _ _, _, hm, _ => by cases hm
+  | .guarded (.parallel _ _ _ _) _ _, _, hm, _ => by cases hm
+  | .either a b, F, hm, hF => by
+    simp only [toReturnFact, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at hm
+    obtain ⟨a', ha', b', hb', rfl⟩ := hm
+    exact hF.imp (holdsOnVal_of_returnFact hres hcap ha') (holdsOnVal_of_returnFact hres hcap hb')
+
 
 end Verification.HeapKnowledge
+

@@ -85,38 +85,39 @@ fallback (no regions), followed by the stated regions' run where it states
 any; or, for an effect-polymorphic HOF or polymorphic caller, via the
 polymorphic pass (`poly`). Each accepted run's read summaries checked. -/
 inductive MainAcceptedAt (G : NormalGraph ι) (I : InstanceImageCheck G) (r : SourceRequest σ ι)
-    (codes : CodeEntry ι → Bool) (fr : List (Nat × List Confinement.FrameSpec)) (fb : Bool) (a : Answered G) : Prop where
+    (codes : CodeEntry ι → Bool) (fr : List (Nat × List Confinement.FrameSpec)) (fb : Bool) (a : Answered G)
+    (cbPosts : List (CodeEntry ι) := []) : Prop where
   | direct (c : RunCall G I) (after a_fc : Answered G) :
       r.poly = none →
       FreshCodesAccepted G I codes c.freshCodes a a_fc →
-      MainCall r c codes .ordinary a_fc → c.bound = mainBound r → regionOf c.regional = regionalSpec r →
+      MainCall r c codes (.ordinary cbPosts) a_fc → c.bound = mainBound r → regionOf c.regional = regionalSpec r →
       specOf c.effectSpec = specGoalOf r →
-      c.AcceptsAt after fr → summariesChecked r after.summaries.toList = true → MainAcceptedAt G I r codes fr fb a
+      c.AcceptsAt after fr → summariesChecked r after.summaries.toList = true → MainAcceptedAt G I r codes fr fb a cbPosts
   | fallback (c₁ : RunCall G I) (a₁ a_fc : Answered G) : fb = true →
       r.poly = none →
       r.fresh = false →
       FreshCodesAccepted G I codes c₁.freshCodes a a_fc →
-      MainCall r c₁ codes .ordinary a_fc → c₁.bound = none →
+      MainCall r c₁ codes (.ordinary cbPosts) a_fc → c₁.bound = none →
       regionOf c₁.regional = some (r.footprint, [], r.onThrow) → specOf c₁.effectSpec = specGoalOf r →
       c₁.AcceptsAt a₁ fr →
       summariesChecked r a₁.summaries.toList = true →
       (r.regional = none ∨ ∃ (c₂ : RunCall G I) (a₂ : Answered G),
-        c₂.freshCodes = c₁.freshCodes ∧ MainCall r c₂ codes .ordinary a_fc ∧
+        c₂.freshCodes = c₁.freshCodes ∧ MainCall r c₂ codes (.ordinary cbPosts) a_fc ∧
         c₂.bound = none ∧ regionOf c₂.regional = regionalSpec r ∧ specOf c₂.effectSpec = specGoalOf r ∧
         c₂.AcceptsAt a₂ fr ∧ summariesChecked r a₂.summaries.toList = true) →
-      MainAcceptedAt G I r codes fr fb a
+      MainAcceptedAt G I r codes fr fb a cbPosts
   | closedSpec (c : RunCall G I) (after a_fc : Answered G) :
       fb = true → r.poly = none → r.regional = none → r.fresh = false → r.confinedEntry = {} →
       r.effectSpec = none →
       FreshCodesAccepted G I codes c.freshCodes a a_fc →
-      MainCall r c codes .ordinary a_fc → c.bound = none → c.regional = none →
+      MainCall r c codes (.ordinary cbPosts) a_fc → c.bound = none → c.regional = none →
       specOf c.effectSpec = some (CallEffects.EffectSpec.ofFootprint r.footprint.fp, r.onThrow, r.freshRegion, r.freshObj, r.freshArrFields, {}) →
       c.AcceptsAt after fr → summariesChecked r after.summaries.toList = true →
-      MainAcceptedAt G I r codes fr fb a
+      MainAcceptedAt G I r codes fr fb a cbPosts
   | poly (g : PolyCalls.Goal) (conf : LocalConfinement.Table) (c : RunCall G I)
       (after a₁ : Answered G) :
       r.footprint = .top → r.onThrow = false → r.fresh = false → r.regional = none → r.preservesPublic = false → r.preservesPublicHeap = false → r.noPrivLeak = false →
-      MainCall r c codes .ordinary a₁ →
+      MainCall r c codes (.ordinary cbPosts) a₁ →
       c.bound = none → c.regional = none →
       c.poly = some g → c.confinement = some conf →
       (match r.poly, g.selfPoly with
@@ -130,13 +131,13 @@ inductive MainAcceptedAt (G : NormalGraph ι) (I : InstanceImageCheck G) (r : So
       PolyCodesAccepted G I codes c.polyCodes a a₁ →
       c.AcceptsWalk after →
       summariesChecked r after.summaries.toList = true →
-      MainAcceptedAt G I r codes fr fb a
+      MainAcceptedAt G I r codes fr fb a cbPosts
 
 /-- **The main graph accepted** as `passGroup` accepts it: framing no node,
 directly or by the fallback (`MainAcceptedAt`). -/
 abbrev MainAccepted (G : NormalGraph ι) (I : InstanceImageCheck G) (r : SourceRequest σ ι)
-    (codes : CodeEntry ι → Bool) (a : Answered G) : Prop :=
-  MainAcceptedAt G I r codes [] true a
+    (codes : CodeEntry ι → Bool) (a : Answered G) (cbPosts : List (CodeEntry ι) := []) : Prop :=
+  MainAcceptedAt G I r codes [] true a cbPosts
 
 end
 
@@ -149,15 +150,18 @@ checker, as `MemberAccepted` states them. -/
 inductive GraphAccepted (f : FilePlans) (i : Nat) (fr : List (Nat × List Confinement.FrameSpec)) (fb : Bool) : Prop where
   | ordinary (name : String) (pos : Span) (r : Req f)
       (acceptedCodes : List (CodeRequest (EquationStore.CheckedLabel f.F.equations f.F.primitive) × Nat))
-      (a₀ a₁ : Answered (StoreView.graph f.F.store)) :
+      (cbPostCodes : List (CodeEntry (EquationStore.CheckedLabel f.F.equations f.F.primitive)))
+      (a₀ a₁ a₂ : Answered (StoreView.graph f.F.store)) :
       PlanAt f i name pos r → r.qualification = none → declaredEffect r = true →
       (∀ Φ regions, r.regional = some (Φ, regions) → r.async = false ∧ r.fresh = false ∧
         GraphCode.ArgumentPathTracking.checkEntryFields (RequestJson.graph r.toRequest) r.inputs regions = true) →
       (∀ p ∈ r.codes.zipIdx, p ∈ acceptedCodes ∨
         ((codeHintsAt r p.2).requirements = [] ∧ RequestJson.asyncAdmits p.1.async p.1.entry.row.effect = true)) →
       CodesAccepted (StoreView.graph f.F.store) (StoreView.images f.F.store) r [] acceptedCodes a₀ a₁ →
+      CbPostCodesAccepted (StoreView.graph f.F.store) (StoreView.images f.F.store)
+        (GraphCode.admits (acceptedCodes.map (·.1.entry))) cbPostCodes a₁ a₂ →
       MainAcceptedAt (StoreView.graph f.F.store) (StoreView.images f.F.store) r
-        (GraphCode.admits (acceptedCodes.map (·.1.entry))) fr fb a₁ →
+        (GraphCode.admits (acceptedCodes.map (·.1.entry) ++ cbPostCodes)) fr fb a₂ cbPostCodes →
       GraphAccepted f i fr fb
   | qualified (name : String) (pos : Span) (r : Req f)
       (q : QualifiedBody (RequestJson.graph r.toRequest) (StoreView.images r.types))
@@ -180,15 +184,18 @@ one call at its checker, its read summaries checked. -/
 inductive MemberAccepted (f : FilePlans) (i : Nat) : Prop where
   | ordinary (name : String) (pos : Span) (r : Req f)
       (acceptedCodes : List (CodeRequest (EquationStore.CheckedLabel f.F.equations f.F.primitive) × Nat))
-      (a₀ a₁ : Answered (StoreView.graph f.F.store)) :
+      (cbPostCodes : List (CodeEntry (EquationStore.CheckedLabel f.F.equations f.F.primitive)))
+      (a₀ a₁ a₂ : Answered (StoreView.graph f.F.store)) :
       PlanAt f i name pos r → r.qualification = none → declaredEffect r = true →
       (∀ Φ regions, r.regional = some (Φ, regions) → r.async = false ∧ r.fresh = false ∧
         GraphCode.ArgumentPathTracking.checkEntryFields (RequestJson.graph r.toRequest) r.inputs regions = true) →
       (∀ p ∈ r.codes.zipIdx, p ∈ acceptedCodes ∨
         ((codeHintsAt r p.2).requirements = [] ∧ RequestJson.asyncAdmits p.1.async p.1.entry.row.effect = true)) →
       CodesAccepted (StoreView.graph f.F.store) (StoreView.images f.F.store) r [] acceptedCodes a₀ a₁ →
+      CbPostCodesAccepted (StoreView.graph f.F.store) (StoreView.images f.F.store)
+        (GraphCode.admits (acceptedCodes.map (·.1.entry))) cbPostCodes a₁ a₂ →
       MainAccepted (StoreView.graph f.F.store) (StoreView.images f.F.store) r
-        (GraphCode.admits (acceptedCodes.map (·.1.entry))) a₁ →
+        (GraphCode.admits (acceptedCodes.map (·.1.entry) ++ cbPostCodes)) a₂ cbPostCodes →
       MemberAccepted f i
   | qualified (name : String) (pos : Span) (r : Req f)
       (q : QualifiedBody (RequestJson.graph r.toRequest) (StoreView.images r.types))

@@ -25,7 +25,7 @@ import type {
   Frame, IndexFact, LinearTerm, SourceTypeParameter, TypeDefinition, TypeTerm,
 } from "./declaration-types.mts";
 import {
-  closedFootprints, emptyEffect, emptyFootprint, footprintEffect, frameEffect, ordinaryEffect,
+  closedFootprints, effect as makeEffect, emptyEffect, emptyFootprint, footprintEffect, frameEffect, ordinaryEffect,
   receiverExtendFrame, topFootprint, viewBufferWriteFrame, viewWriteFrame, withConditions,
   type ArrayPresence, type EffectOptions, type ViewFormat,
 } from "./type-graph.mts";
@@ -90,7 +90,7 @@ const knownTags = new Set([
   // Explicit internal effect options
   "preservesPublic", "preservesPublicHeap", "publicResult", "noPrivLeak",
   "shallowCopy", "receiverGrows", "returnsReceiver", "elementWrite",
-  "elements", "requiresElements", "minSpine",
+  "elements", "requiresElements", "minSpine", "resultElementsFrom",
 ]);
 
 /** Library placeholder module names rewritten when a GlobalEntry or Intrinsic
@@ -764,8 +764,20 @@ function attachBounds(
   const hasClauses = doc.requires.length > 0 || doc.ensures.length > 0;
   const viewLengthPre = singleTag(doc, "viewLengthPre", where);
   const seedViewSpine = doc.tags.has("seedViewSpine");
-  if (!hasClauses && viewLengthPre === undefined && !seedViewSpine) return effect;
+  const resultElementsFromTag = singleTag(doc, "resultElementsFrom", where);
+  if (!hasClauses && viewLengthPre === undefined && !seedViewSpine && resultElementsFromTag === undefined) return effect;
   if (rest !== null) throw Error(`${where}: bound clauses require plain fixed parameters`);
+
+  let resultElementsFrom: number | undefined = undefined;
+  if (resultElementsFromTag !== undefined) {
+    const idx = paramNames.indexOf(resultElementsFromTag);
+    if (idx < 0) throw Error(`${where}: @resultElementsFrom names unknown parameter ${resultElementsFromTag}`);
+    const pt = params[idx];
+    if (pt === undefined || pt.k !== "function") {
+      throw Error(`${where}: @resultElementsFrom parameter ${resultElementsFromTag} must be a function type`);
+    }
+    resultElementsFrom = idx;
+  }
 
   const extraPre: IndexFact[] = [];
   const extraEnsures: IndexFact[] = [];
@@ -808,7 +820,23 @@ function attachBounds(
     extraPre.push(...bounds.pre);
     extraEnsures.push(...bounds.ensures);
   }
-  return withConditions(effect ?? ordinaryEffect, extraPre, extraEnsures);
+  const combined = extraPre.length > 0 || extraEnsures.length > 0
+    ? withConditions(effect ?? ordinaryEffect, extraPre, extraEnsures)
+    : (effect ?? ordinaryEffect);
+  if (resultElementsFrom === undefined) return combined;
+  return makeEffect(combined.exits, {
+    promise: combined.promise,
+    requires: combined.requires,
+    pre: combined.pre,
+    preClean: combined.preClean,
+    spec: combined.spec,
+    poly: combined.poly,
+    preservesPublic: combined.preservesPublic === true,
+    publicResult: combined.publicResult === true,
+    preservesPublicHeap: combined.preservesPublicHeap === true,
+    noPrivLeak: combined.noPrivLeak === true,
+    resultElementsFrom,
+  });
 }
 
 export type IntrinsicContract = {
@@ -1545,7 +1573,7 @@ class ContractParser {
       const singleOrig = group.overloads.length === 1 ? first : undefined;
       const hoistEffect = singleStated !== undefined && singleOrig !== undefined &&
           singleOrig.ret.frame !== null && singleOrig.doc.requires.length === 0 && singleOrig.doc.ensures.length === 0 &&
-          !singleOrig.doc.tags.has("shallowCopy")
+          !singleOrig.doc.tags.has("shallowCopy") && !singleOrig.doc.tags.has("resultElementsFrom")
         ? singleStated.effect
         : undefined;
       const finalStated: NonNullable<SpecEntry["stated"]>[number][] = hoistEffect === undefined
@@ -2043,23 +2071,36 @@ class ContractParser {
     const allTerms: TypeTerm[] = [];
     let needsResolver = false;
     for (const o of overloads) {
-      const eff0 = buildEffect(o.ret, o.doc, where, null, false);
-      const eff = attachBounds(eff0, o.doc, undefined, o.paramNames, o.params, o.rest, o.ret.result, where, this.allDefinitions(), this.viewsUnion);
+      const effParam = o.typeParams.find((p): p is Extract<ParsedTypeParam, { kind: "effect" }> => p.kind === "effect");
+      const minSpineRaw = singleTag(o.doc, "minSpine", where);
+      const minSpine: SpineChange | undefined = minSpineRaw === undefined ? undefined
+        : (minSpineRaw === "keep" || minSpineRaw === "grow" || minSpineRaw === "any" ? minSpineRaw
+          : (() => { throw Error(`${where}: invalid @minSpine ${minSpineRaw}`); })());
+      const instances: (EffectVarBinding | null)[] = effParam === undefined
+        ? [null]
+        : matchingFootprints(effParam.max, minSpine).map(fp => ({ name: effParam.name, footprint: fp }));
       const binders = o.typeParams
         .filter((p): p is Extract<ParsedTypeParam, { kind: "type" }> => p.kind === "type")
         .map(p => p.name);
-      const result: TypeTerm = o.ret.resultIsReceiver ? { k: "self", span: spanZero } : o.ret.result;
-      allTerms.push(...o.params, ...(o.rest === null ? [] : [o.rest]), result);
-      if (o.params.some(hasPlaceholder) || (o.rest !== null && hasPlaceholder(o.rest)) || hasPlaceholder(result)) {
-        needsResolver = true;
+      for (const ev of instances) {
+        const eff0 = buildEffect(o.ret, o.doc, where, ev, false);
+        const params = ev === null ? o.params : o.params.map(p => instantiateEffectVar(p, ev));
+        const rest = o.rest === null ? null : (ev === null ? o.rest : instantiateEffectVar(o.rest, ev));
+        const rawResult: TypeTerm = o.ret.resultIsReceiver ? { k: "self", span: spanZero } : o.ret.result;
+        const result: TypeTerm = ev === null ? rawResult : instantiateEffectVar(rawResult, ev);
+        const eff = attachBounds(eff0, o.doc, undefined, o.paramNames, params, rest, result, where, this.allDefinitions(), this.viewsUnion);
+        allTerms.push(...params, ...(rest === null ? [] : [rest]), result);
+        if (params.some(hasPlaceholder) || (rest !== null && hasPlaceholder(rest)) || hasPlaceholder(result)) {
+          needsResolver = true;
+        }
+        forms.push({
+          binders,
+          params,
+          ...(rest === null ? {} : { rest }),
+          result,
+          ...(eff === undefined ? {} : { effect: eff }),
+        });
       }
-      forms.push({
-        binders,
-        params: o.params,
-        ...(o.rest === null ? {} : { rest: o.rest }),
-        result,
-        ...(eff === undefined ? {} : { effect: eff }),
-      });
     }
 
     const defs = collectDefinitions(allTerms, this.allDefinitions(), this.allCompanions());
@@ -3010,6 +3051,13 @@ class ContractParser {
         this.expect(SyntaxKind.GreaterThanToken, `'>' closing ${name}`);
         if (inner.type.k !== "array" && inner.type.k !== "tuple") this.fail(`\`${name}\` requires an array or tuple type`);
         return { type: { ...inner.type, presence }, hasWrapper: true };
+      }
+      if (name === "Exact") {
+        this.expect(SyntaxKind.LessThanToken, "'<' after Exact");
+        const inner = this.parseType(binders, effectVars);
+        this.expect(SyntaxKind.GreaterThanToken, "'>' closing Exact");
+        if (inner.type.k !== "object") this.fail("`Exact` requires an object type");
+        return { type: { ...inner.type, exact: true }, hasWrapper: true };
       }
       if (name === "Array" || name === "ReadonlyArray") {
         this.expect(SyntaxKind.LessThanToken, `'<' after ${name}`);

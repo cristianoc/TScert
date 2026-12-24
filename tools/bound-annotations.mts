@@ -1119,9 +1119,11 @@ export function elaborateRequires(clauses: readonly string[], params: readonly C
       // `old(p)`: the term `p` read in the entry state, at the entry's
       // position holding `p`'s root.
       if (key.startsWith("old(") && key.endsWith(")")) {
-        const inner = term(key.slice(4, -1));
+        const innerKey = key.slice(4, -1);
+        const inner = term(innerKey);
         if (inner === null) return null;
-        const root = param(key.slice(4, -1).split(".")[0] ?? "");
+        const baseKey = splitRounding(innerKey).inner;
+        const root = param(baseKey.split(".")[0] ?? "");
         if (root === null) return null;
         if (root.entry === undefined) return fail(`\`old(…)\` reads ${root.name} in the entry state, which the clause has none of`);
         return { kind: inner.kind, slot: root.entry, path: inner.path, atEntry: true };

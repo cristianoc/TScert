@@ -44,7 +44,7 @@ The system is sound and incomplete over $`\mathbb{Z}`$.
 \end{aligned}
 ```
 
-`IndexFact` (`Semantics/Footprints/IndexFacts.lean`) comprises: `index`, `length`, `bound`, `int`, `pastSafe`, `linear`, `either`, `guarded`, `element` (array element witness), `fieldRead` (field-read witness), `every` (quantified interval fact), `atIndex` (single-element fact), `apart` (element-region separation), `spineApart` (spine separation), `elemSpineApart` (nested element-spine separation), `bufferApart` (buffer separation), `same` (slot equality witness), and `ownKey` (own-property witness).
+`IndexFact` (`Semantics/Footprints/IndexFacts.lean`) comprises: `index`, `length`, `bound`, `int`, `pastSafe`, `linear`, `either`, `guarded`, `element` (array element witness), `fieldRead` (field-read witness), `every` (quantified interval fact), `atIndex` (single-element fact), `apart` (element-region separation), `spineApart` (spine separation), `elemSpineApart` (nested element-spine separation), `bufferApart` (buffer separation), `same` (slot equality witness), `ownKey` (own-property witness), and `closure` (internal closure-identity witness, rejected on the wire).
 
 **Entailment and range axioms.** Entailment (`HeapKnowledge.entailsKnown`, proved `entailsKnown_sound`) reads unconditional linear facts together with intrinsic bounds $`0\le|x|\le 2^{32}-1`$, $`0\le\mathrm{view}(x)\le 2^{53}-1`$, $`0\le\mathrm{strLength}(x)\le 2^{53}-1`$, and—when needed—safe-integer value ranges $`-(2^{53}-1)\le t\le 2^{53}-1`$ for every defined value or rounding term (`valueRange_holds`):
 
@@ -317,7 +317,7 @@ Body clauses (`BodyClause`) support linear clauses over index `i`, element `P[i]
 
 - **Subintervals (`every-subinterval`, `everySubinterval_sound`):** shrink $`[a, b)`$ to any entailed subinterval $`[a', b')`$ with defined bounds.
 - **Empty intervals (`every-empty`, `everyEmpty_sound`):** any body holds over $`[a, b)`$ when $`\mathrm{elems}(x.p)`$ and $`a,b`$ are defined and $`b \le a \lor b \le 0`$. Non-spread array literals state their exact length (`IndexWrites.literalArrayAtoms_holds`).
-- **Element read instantiation (`every-read`, `instantiateEvery_holds`):** an element witness `element(r, a, k)` with $`a' \le k < b`$ instantiates each body clause at $`i := k, x[i] := r`$ (and parallel witnesses at shifted indices, or constant offsets via `offsetSlot_value`). Disjunctive bodies also instantiate at an index $`k`$ without an element read (`instantiateEveryAtK`).
+- **Element read instantiation (`every-read`, `instantiateEvery_holds`, `instantiateEveryConst_holds`):** an element witness `element(r, a, k)` (from `%ElementAt%` or a `.boundedRead` step via `boundedReadOutput`) with $`a' \le k < b`$ instantiates each body clause at $`i := k, x[i] := r`$, for both variable indices (`k.asSlot?`) and constant indices `⟨[], c⟩` (`c ≥ 0`), as well as parallel witnesses at shifted indices or constant offsets via `offsetSlot_value`. Disjunctive bodies also instantiate at an index $`k`$ without an element read (`instantiateEveryAtK`).
 - **Required-read goal restatement (`goal-read`, `requiredGoals_holds`):** restates target goals along required field read links (`c.f ↦ v`).
 - **Covering element-tag guards (`every-guard`, `everyEntailed_sound`):** a prefix stating `Q[j] === g` discharges a target guarded by `Q[i] === g`.
 - **Shallow copy (`shallowCopyKept_holds`):** 0-argument `slice()` transfers quantified intervals onto the fresh copy.

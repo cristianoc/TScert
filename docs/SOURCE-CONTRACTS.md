@@ -96,11 +96,14 @@ mechanism: strictly typechecked `.d.ts` files under
   for alternative pinned installations), states its reviewed signature using
   TScert's type wrappers (`Effects<P, T>`, `Footprint`, `AtMost<P>`, `Fresh<T>`,
   `FreshRegion<T>`, `FreshObject<T>`, `FreshBuffer<T>`, `Dense<T>`,
-  `Sparse<T>`, `SafeInt`, `NonHost`, `NonHostObject`, `Callable`,
+  `Sparse<T>`, `Exact<T>`, `SafeInt`, `NonHost`, `NonHostObject`, `Callable`,
   `NativeIterator`, `NativeSetView`, `NativeMapView`, `Guards<i, T>`,
   `Asserts<i, T>`, `Self`), states integer/range clauses with `@requires` and
   `@ensures` (elaborated through `elaborateRequires` in
-  `tools/bound-annotations.mts`), carries its trust tags (`@spec`, `@onThrow`,
+  `tools/bound-annotations.mts`), may lift a callback parameter's normal return
+  postcondition to every index of the dense result spine via
+  `@resultElementsFrom <param>` (`CallEffects.Effect.resultElementsFrom`),
+  carries its trust tags (`@spec`, `@onThrow`,
   `@stores`, `@callsArgs`, `@passesOwnAllocations`, checked at load time by
   `checkTrust` / `checkStatedTrust`), and explicitly tags any parser AST rewrite
   with `@lowering`.
@@ -4797,13 +4800,25 @@ Node), as is every other function of `Reflect` (`invalid-reflect-unreviewed`,
   stating no effect, as the callback may write anything but the string, a
   primitive (`array-from-string`; `invalid-array-from-string-callback`, run
   under Node). Both are stated at each declaration of `Array.from` as
-  overloads beside the array's and the record's. `Array.from(items, f)` of a
-  length record steps the record's own iterator where it holds one, client
-  code yielding any value, and else reads its length and indices; it calls
-  `f` with each value and index:
-  $`\forall U.\ (\{\mathtt{readonly}\ \mathit{length}:\mathtt{number}\},\ (\mathtt{unknown},\ \mathtt{number})\Rightarrow U)\Rightarrow U[\,]`$,
-  stating no effect (`array-from-length`; `invalid-array-from-iterator`, run
-  under Node).
+  overloads beside the array's and the record's. When `items` has exact own
+  keys `Exact<{ readonly length: number }>` (`ownKeysT ⟨true, ["length"]⟩`,
+  such as an object literal `{ length: m + 1 }`), `[Symbol.iterator]` and any
+  custom prototype are proved absent and `Array.from(items, f)` runs the
+  array-like length path directly: requiring
+  `safeInteger(items.length) && 0 <= items.length`, returning
+  `FreshRegion<U[]>`, lifting `f`'s normal return postconditions via
+  `@resultElementsFrom mapfn`, and — when `f` is pure (`Effects<{}, U>`, so
+  `f` cannot mutate `items.length` on an aliased mutable record) — stating
+  `result.length === items.length` (an effectful `AtMost<KeepSpines>` callback
+  keeps `FreshRegion<U[]>` and `@resultElementsFrom mapfn` without
+  claiming post-call `result.length === items.length`, whereas
+  `Dense<readonly V[]>` keeps `result.length === items.length` across all of
+  `AtMost<KeepSpines>` because `spines: "keep"` forbids changing `items`'s
+  array spine). An open length record
+  `{ readonly length: number }` lacks `ownKeysT`, so it may carry a custom
+  `[Symbol.iterator]` and stays on the open `any`-effect overload
+  $`\forall U.\ (\{\mathtt{readonly}\ \mathit{length}:\mathtt{number}\},\ (\mathtt{unknown},\ \mathtt{number})\Rightarrow U)\Rightarrow U[\,]`$
+  (`array-from-length`; `invalid-array-from-iterator`, run under Node).
 - `new RegExp(p, flags)` of strings compiles a pattern known only at run
   time, a SyntaxError where it or the flags are invalid: the regex
   $`⟦\mathtt{RegExp}⟧`$ of the conservative shape ([regular expressions](#regular-expressions)),

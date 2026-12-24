@@ -3894,4 +3894,19 @@ for (const [file, call] of [
   assert.equal(runExample(negative("invalid-ushr-negative-index"),
     "badUshr([10, 20], -1) === undefined"),
     true, "invalid-ushr-negative-index: (-1) >>> 1 is 2147483647, reading undefined out of bounds");
+  assert.deepEqual(runPlain(ofKind("descending-loop-2d-dp", ["positive"]),
+    '[lcsTable(["a", "b", "c"], ["a", "c"]), lcsTable([], ["x"]), lcsTable(["a", "b"], ["c", "d"])]'),
+    [2, 0, 0], "descending-loop-2d-dp: 2D DP table computes LCS length cleanly");
+  assert.deepEqual(runPlain(ofKind("array-map-2d-rows", ["positive"]),
+    "[fillGridFromMap([10, 20], [1, 2, 3]), fillGridFromMap([], [1]), copyGridFromArray([10, 20], [1, 2, 3]), copyGridFromArray([], [1])]"),
+    [10, 0, 10, 0], "array-map-2d-rows: Array.prototype.map and Array.from(rows, mapfn) fill and read 2D grids");
+  assert.equal(runExample(negative("invalid-descending-loop-2d-dp-underflow"),
+    '(() => { try { lcsUnderflow(["a"], ["b"]); return "ok"; } catch (e) { return e instanceof TypeError; } })()'),
+    true, "invalid-descending-loop-2d-dp-underflow: i = -1 indexes dp[-1] and throws TypeError");
+  assert.equal(runExample(negative("invalid-callback-post-nonuniform"),
+    "nonuniformRows(2) === undefined"),
+    true, "invalid-callback-post-nonuniform: row 0 has length 0 so dp[0][0] reads undefined at number");
+  assert.equal(runExample(negative("invalid-array-from-mutates-length"),
+    "mutatedLengthRecord() === undefined"),
+    true, "invalid-array-from-mutates-length: mutating spec.length inside Array.from makes arr[spec.length - 1] undefined");
 }

@@ -33,10 +33,10 @@ theorem stepChecked_of_final {G : NormalGraph ι} {images : InstanceImageCheck G
       · exact .refl _
       · exact sumsPrefix_keep _ _
     have hacc' : StepAccepted G images pc codes c node entry ms fresh effect ans.summaries.toList st allowPoly ownedArr ∨
-        ∃ images', KnownExt images images' ∧
-          StepAccepted G images' .ordinary codes c node entry ms fresh effect ans.summaries.toList st allowPoly ownedArr := by
+        ∃ images' cbPosts, KnownExt images images' ∧
+          StepAccepted G images' (.ordinary cbPosts) codes c node entry ms fresh effect ans.summaries.toList st allowPoly ownedArr := by
       cases pc with
-      | ordinary => exact .inr ⟨ans.images images, ans.images_knownExt images, hacc⟩
+      | ordinary cbPosts => exact .inr ⟨ans.images images, cbPosts, ans.images_knownExt images, hacc⟩
       | qualified _ _ => exact .inl hacc
     exact .inr ⟨hc, effect, a0, hacc', fun _ => ⟨fun s hm => hs s (hp.mem s hm), hs⟩⟩
 

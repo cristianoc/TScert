@@ -414,7 +414,7 @@ private theorem nodesChecked_poly {k₀ : Nat} {G : NormalGraph ι} {images imag
     {g : PolyCalls.Goal} {conf : LocalConfinement.Table}
     {W₀ : WorldT k₀} {L : List Tm} {d : Tm} {ε : HeapKnowledge.EntryState} {Tres : Fam} {m : Nat}
     (sctx : match g.selfPoly with | none => PUnit | some sp => SelfPolyCtx G W₀ ε.heap inputs L d sp)
-    (hpc_ok : pc = .ordinary ∨ ∃ body ord, pc = .qualified body ord)
+    (hpc_ok : (∃ cbPosts, pc = .ordinary cbPosts) ∨ ∃ body ord, pc = .qualified body ord)
     (hassert_sc : (∀ t k, stated t = some k →
         ScopedCallbacks.knowledgeDisjointFrom (ctx t).length (g.scopedSlots.at t) k = true) ∨
       (g.scopedSlots.slots.all (·.isEmpty) = true ∧ g.scopedMkNodes.isEmpty = true))
@@ -1536,7 +1536,7 @@ private theorem nodesChecked_poly {k₀ : Nat} {G : NormalGraph ι} {images imag
             rcases hord with ⟨_, hcp, _⟩ | ⟨_, effect, _, hacc_o, _⟩
             · cases hx : na.node.expression <;> simp [PolyCalls.isScopedMake, hx] at hmk_se
               simp [copiedOf, hx] at hcp
-            · rcases hacc_o with h1 | ⟨_, _, h1⟩
+            · rcases hacc_o with h1 | ⟨_, _, _, h1⟩
               · rcases h1 with ⟨_, _, _, _, _, _, _, hef, _⟩ | ⟨hf, _⟩ | ⟨-, _, -, -, -, -, -, -, -, hef, -⟩
                 · rw [hef] at hmk_se; simp at hmk_se
                 · cases hf
@@ -2029,7 +2029,7 @@ private theorem nodesChecked_poly {k₀ : Nat} {G : NormalGraph ι} {images imag
         exfalso
         rcases hord with ⟨_, hcp, _⟩ | ⟨_, effect, _, hacc_o, _⟩
         · simp [copiedOf, hexpr] at hcp
-        · rcases hacc_o with h1 | ⟨_, _, h1⟩
+        · rcases hacc_o with h1 | ⟨_, _, _, h1⟩
           · rcases h1 with ⟨_, _, _, _, _, _, _, hef, _⟩ | ⟨hf, _⟩ | ⟨-, _, -, -, -, -, -, -, -, hef, -⟩
             · rw [hef] at hmk_se; simp at hmk_se
             · cases hf
@@ -2295,7 +2295,7 @@ private theorem returnsEnsured_poly [Instantiates ι] {k₀ : Nat} {G : NormalGr
     {W₀ : WorldT k₀} {L : List Tm} {d : Tm} {ε : HeapKnowledge.EntryState} {m : Nat}
     {goal : ControlFlow.Goal ι} {ens : List HeapKnowledge.IndexFact}
     (sctx : match g.selfPoly with | none => PUnit | some sp => SelfPolyCtx G W₀ ε.heap inputs L d sp)
-    (hpc_ok : pc = .ordinary ∨ ∃ body ord, pc = .qualified body ord)
+    (hpc_ok : (∃ cbPosts, pc = .ordinary cbPosts) ∨ ∃ body ord, pc = .qualified body ord)
     (hcodes : CodesSound G codes)
     (hpolyCodes : PolyCodesSoundAt G polyCodes)
     (hsums : SummariesSound G images sums)
@@ -2916,7 +2916,7 @@ private theorem effectSpecCheckedV_poly {k₀ : Nat} {G : NormalGraph ι} {image
     {g : PolyCalls.Goal} {conf : LocalConfinement.Table} {es : EffectSpecCheck.Goal}
     {W₀ : WorldT k₀} {ε : HeapKnowledge.EntryState} {Tres : Fam}
     (hnone : g.selfPoly = none)
-    (hpc_ok : pc = .ordinary ∨ ∃ body ord, pc = .qualified body ord)
+    (hpc_ok : (∃ cbPosts, pc = .ordinary cbPosts) ∨ ∃ body ord, pc = .qualified body ord)
     (hwf : es.spec.wf = true)
     (hcodes : CodesSound G codes)
     (hpolyCodes : PolyCodesSoundAt G polyCodes)
@@ -3159,7 +3159,7 @@ private theorem effectSpecCheckedV_poly {k₀ : Nat} {G : NormalGraph ι} {image
             rcases hord with ⟨_, hcp, _⟩ | ⟨_, effect, _, hacc_o, _⟩
             · cases hx : na.node.expression <;> simp [PolyCalls.isScopedMake, hx] at hmk_se
               simp [copiedOf, hx] at hcp
-            · rcases hacc_o with h1 | ⟨_, _, h1⟩
+            · rcases hacc_o with h1 | ⟨_, _, _, h1⟩
               · rcases h1 with ⟨_, _, _, _, _, _, _, hef, _⟩ | ⟨hf, _⟩ | ⟨-, _, -, -, -, -, -, -, -, hef, -⟩
                 · rw [hef] at hmk_se; simp at hmk_se
                 · cases hf
@@ -3296,7 +3296,7 @@ private theorem effectSpecCheckedV_poly {k₀ : Nat} {G : NormalGraph ι} {image
                 exfalso
                 rcases hord with ⟨_, hcp, _⟩ | ⟨_, effect, _, hacc_o, _⟩
                 · simp [copiedOf, hx] at hcp
-                · rcases hacc_o with h1 | ⟨_, _, h1⟩
+                · rcases hacc_o with h1 | ⟨_, _, _, h1⟩
                   · rcases h1 with ⟨_, _, _, _, _, _, _, hef, _⟩ | ⟨hf, _⟩ | ⟨-, _, -, -, -, -, -, -, -, hef, -⟩
                     · rw [hef] at hmk_se; simp at hmk_se
                     · cases hf
@@ -3691,13 +3691,13 @@ theorem run_sound_checked_poly (hrun : RunTraversedC ι) (hyield : NodesYield ι
     subst hcl_eq
     exact ⟨hcl, hchk_c, hchk_g, hchk_s⟩
   have hpc_of_scope : ∀ (η : MixedAssignment ι) (hη : admits η),
-      ∃ pc', PassCheckerReassign G η I c.passChecker pc' ∧ (pc' = .ordinary ∨ ∃ body ord, pc' = .qualified body ord) := by
+      ∃ pc', PassCheckerReassign G η I c.passChecker pc' ∧ ((∃ cbPosts, pc' = .ordinary cbPosts) ∨ ∃ body ord, pc' = .qualified body ord) := by
     have haux : ∀ {pc0} (_ : Target.CheckerScope G I pc0 admits) (η : MixedAssignment ι) (_ : admits η),
-        ∃ pc', PassCheckerReassign G η I pc0 pc' ∧ (pc' = .ordinary ∨ ∃ body ord, pc' = .qualified body ord) := by
+        ∃ pc', PassCheckerReassign G η I pc0 pc' ∧ ((∃ cbPosts, pc' = .ordinary cbPosts) ∨ ∃ body ord, pc' = .qualified body ord) := by
       intro pc0 hsc η hη
       cases hsc with
-      | ordinary =>
-        exact ⟨.ordinary, passCheckerReassign_ordinary G η I, .inl rfl⟩
+      | @ordinary cbPosts =>
+        exact ⟨.ordinary cbPosts, passCheckerReassign_ordinary G η I cbPosts, .inl ⟨cbPosts, rfl⟩⟩
       | qualified q =>
         obtain ⟨θ, As, hlen, hall, hb, rfl⟩ := hη
         exact ⟨_, passCheckerReassign_qualified G _ I q.body

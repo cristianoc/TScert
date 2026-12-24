@@ -100,6 +100,7 @@ export type EffectOptions = {
   readonly publicResult?: boolean;
   readonly preservesPublicHeap?: boolean;
   readonly noPrivLeak?: boolean;
+  readonly resultElementsFrom?: number;
 };
 /** The facts an exact element write's precondition states of the call's
  * positions (`CallEffects.ElementKind.preFacts`): the index at position 2 a
@@ -263,9 +264,22 @@ function effectWithPphNpl(exits: Exits<ExitSchema>, promise: CallPromise | null,
 }
 function effectWithPreClean(exits: Exits<ExitSchema>, promise: CallPromise | null, requires: ElementKinds | null,
     pre: IndexFact[], preClean: number[], spec: EffectSpec | undefined, poly: PolyEffect | undefined,
-    pp: boolean, pr: boolean, pph: boolean, npl: boolean): Effects<{}, CallEffect> {
+    pp: boolean, pr: boolean, pph: boolean, npl: boolean, ref: number | undefined): Effects<{}, CallEffect> {
   const t: true = true;
   const e0 = { exits, promise, requires, pre, preClean };
+  const e1 = spec !== undefined ? { ...e0, spec } : e0;
+  const e2 = poly !== undefined ? { ...e1, poly } : e1;
+  const e3 = pp ? { ...e2, preservesPublic: t } : e2;
+  const e4 = pr ? { ...e3, publicResult: t } : e3;
+  const e5 = pph ? { ...e4, preservesPublicHeap: t } : e4;
+  const e6 = npl ? { ...e5, noPrivLeak: t } : e5;
+  return ref !== undefined ? { ...e6, resultElementsFrom: ref } : e6;
+}
+function effectWithRef(exits: Exits<ExitSchema>, promise: CallPromise | null, requires: ElementKinds | null,
+    pre: IndexFact[], spec: EffectSpec | undefined, poly: PolyEffect | undefined,
+    pp: boolean, pr: boolean, pph: boolean, npl: boolean, resultElementsFrom: number): Effects<{}, CallEffect> {
+  const t: true = true;
+  const e0 = { exits, promise, requires, pre, resultElementsFrom };
   const e1 = spec !== undefined ? { ...e0, spec } : e0;
   const e2 = poly !== undefined ? { ...e1, poly } : e1;
   const e3 = pp ? { ...e2, preservesPublic: t } : e2;
@@ -276,7 +290,7 @@ function effectWithPreClean(exits: Exits<ExitSchema>, promise: CallPromise | nul
 /** **An effect of its exits** (`CallEffects.Effect`), its promise and its
  * preconditions. */
 export function effect(exits: Exits<ExitSchema>,
-    o?: { readonly promise?: CallPromise | null; readonly requires?: ElementKinds | null; readonly pre?: readonly IndexFact[]; readonly preClean?: readonly number[] | undefined; readonly spec?: EffectSpec | undefined; readonly poly?: PolyEffect | undefined; readonly preservesPublic?: boolean; readonly publicResult?: boolean; readonly preservesPublicHeap?: boolean; readonly noPrivLeak?: boolean }):
+    o?: { readonly promise?: CallPromise | null; readonly requires?: ElementKinds | null; readonly pre?: readonly IndexFact[]; readonly preClean?: readonly number[] | undefined; readonly spec?: EffectSpec | undefined; readonly poly?: PolyEffect | undefined; readonly preservesPublic?: boolean; readonly publicResult?: boolean; readonly preservesPublicHeap?: boolean; readonly noPrivLeak?: boolean; readonly resultElementsFrom?: number | undefined }):
     Effects<{}, CallEffect> {
   const promise = o?.promise ?? null;
   const requires = o?.requires ?? null;
@@ -288,13 +302,16 @@ export function effect(exits: Exits<ExitSchema>,
   const pph = o?.preservesPublicHeap === true;
   const npl = o?.noPrivLeak === true;
   const preClean = o?.preClean;
+  const ref = o?.resultElementsFrom;
   if (preClean !== undefined && preClean.length > 0)
-    return effectWithPreClean(exits, promise, requires, pre, [...preClean], spec, poly, pp, pr, pph, npl);
-  if (npl)
-    return pph ? effectWithPphNpl(exits, promise, requires, pre, spec, poly, pp, pr)
-      : effectNoPphNpl(exits, promise, requires, pre, spec, poly, pp, pr);
-  return pph ? effectWithPph(exits, promise, requires, pre, spec, poly, pp, pr)
-    : effectNoPph(exits, promise, requires, pre, spec, poly, pp, pr);
+    return effectWithPreClean(exits, promise, requires, pre, [...preClean], spec, poly, pp, pr, pph, npl, ref);
+  if (ref !== undefined)
+    return effectWithRef(exits, promise, requires, pre, spec, poly, pp, pr, pph, npl, ref);
+  return npl
+    ? (pph ? effectWithPphNpl(exits, promise, requires, pre, spec, poly, pp, pr)
+      : effectNoPphNpl(exits, promise, requires, pre, spec, poly, pp, pr))
+    : (pph ? effectWithPph(exits, promise, requires, pre, spec, poly, pp, pr)
+      : effectNoPph(exits, promise, requires, pre, spec, poly, pp, pr));
 }
 /** A postcondition stating an index fact in phase `phase`, its positions
  * raised by `lift`. */
@@ -370,9 +387,10 @@ export function frameEffect(stated: Frame, options?: EffectOptions): Effects<{},
   const publicResult = options?.publicResult === true;
   const preservesPublicHeap = options?.preservesPublicHeap === true;
   const noPrivLeak = options?.noPrivLeak === true;
+  const resultElementsFrom = options?.resultElementsFrom;
   if (options?.spec !== undefined)
-    return effect(exits, { promise, requires, pre, preClean, spec: options.spec, preservesPublic, publicResult, preservesPublicHeap, noPrivLeak });
-  return effect(exits, { promise, requires, pre, preClean, preservesPublic, publicResult, preservesPublicHeap, noPrivLeak });
+    return effect(exits, { promise, requires, pre, preClean, spec: options.spec, preservesPublic, publicResult, preservesPublicHeap, noPrivLeak, resultElementsFrom });
+  return effect(exits, { promise, requires, pre, preClean, preservesPublic, publicResult, preservesPublicHeap, noPrivLeak, resultElementsFrom });
 }
 /** **A signature effect of a closed footprint and its options**: the
  * effect of its frame (`classFrame`, `frameEffect`). */
@@ -393,14 +411,14 @@ export function statedExits(s: StatedFrame): Effects<{}, Exits<ExitSchema>> {
 }
 /** An effect with a replacement promise and every other guarantee retained. */
 export function withPromise(e: CallEffect, promise: CallPromise | null): Effects<{}, CallEffect> {
-  const o = { promise, requires: e.requires, pre: e.pre, preClean: e.preClean, spec: e.spec, poly: e.poly, preservesPublic: e.preservesPublic === true, publicResult: e.publicResult === true, preservesPublicHeap: e.preservesPublicHeap === true, noPrivLeak: e.noPrivLeak === true };
+  const o = { promise, requires: e.requires, pre: e.pre, preClean: e.preClean, spec: e.spec, poly: e.poly, preservesPublic: e.preservesPublic === true, publicResult: e.publicResult === true, preservesPublicHeap: e.preservesPublicHeap === true, noPrivLeak: e.noPrivLeak === true, resultElementsFrom: e.resultElementsFrom };
   return effect(e.exits, o);
 }
 /** An effect with further postconditions at one exit, every other guarantee
  * retained. */
 export function withPosts(e: CallEffect, exit: "normal" | "exceptional", posts: readonly Formula[]): Effects<{}, CallEffect> {
   const at = (q: ExitSchema): ExitSchema => exitSchema(q.frame, [...q.ensures, ...posts]);
-  const o = { promise: e.promise, requires: e.requires, pre: e.pre, preClean: e.preClean, spec: e.spec, poly: e.poly, preservesPublic: e.preservesPublic === true, publicResult: e.publicResult === true, preservesPublicHeap: e.preservesPublicHeap === true, noPrivLeak: e.noPrivLeak === true };
+  const o = { promise: e.promise, requires: e.requires, pre: e.pre, preClean: e.preClean, spec: e.spec, poly: e.poly, preservesPublic: e.preservesPublic === true, publicResult: e.publicResult === true, preservesPublicHeap: e.preservesPublicHeap === true, noPrivLeak: e.noPrivLeak === true, resultElementsFrom: e.resultElementsFrom };
   return effect(exit === "normal" ? { normal: at(e.exits.normal), exceptional: e.exits.exceptional }
     : { normal: e.exits.normal, exceptional: at(e.exits.exceptional) }, o);
 }
@@ -412,7 +430,7 @@ export function withConditions(e: CallEffect, pre: readonly IndexFact[], ensures
   const posted = withPosts(e, "normal", ensures.map(f => factPost("after", 0, f)));
   const o = { promise: posted.promise, requires: posted.requires, pre: [...posted.pre, ...pre],
     preClean: posted.preClean,
-    spec: posted.spec, poly: posted.poly, preservesPublic: posted.preservesPublic === true, publicResult: posted.publicResult === true, preservesPublicHeap: posted.preservesPublicHeap === true, noPrivLeak: posted.noPrivLeak === true };
+    spec: posted.spec, poly: posted.poly, preservesPublic: posted.preservesPublic === true, publicResult: posted.publicResult === true, preservesPublicHeap: posted.preservesPublicHeap === true, noPrivLeak: posted.noPrivLeak === true, resultElementsFrom: posted.resultElementsFrom };
   return effect(posted.exits, o);
 }
 function isCanonicalList(v: CanonicalValue): v is Effects<{}, readonly CanonicalValue[]> {
@@ -755,8 +773,9 @@ export function effectText(e: CallEffect): Effects<{}, string> {
   const pp = e.preservesPublic === true ? `,"preservesPublic":true` : "";
   const pph = e.preservesPublicHeap === true ? `,"preservesPublicHeap":true` : "";
   const pr = e.publicResult === true ? `,"publicResult":true` : "";
+  const ref = e.resultElementsFrom !== undefined ? `,"resultElementsFrom":${JSON.stringify(e.resultElementsFrom)}` : "";
   const spec = e.spec !== undefined ? `,"spec":${effectSpecText(e.spec)}` : "";
-  return `{"exits":{"exceptional":${exitSchemaText(e.exits.exceptional)},"normal":${exitSchemaText(e.exits.normal)}}${npl}${poly},"pre":${pre}]${preClean}${pp}${pph},"promise":${promiseText(e.promise)}${pr},"requires":${e.requires === null ? "null" : stringsText(e.requires)}${spec}}`;
+  return `{"exits":{"exceptional":${exitSchemaText(e.exits.exceptional)},"normal":${exitSchemaText(e.exits.normal)}}${npl}${poly},"pre":${pre}]${preClean}${pp}${pph},"promise":${promiseText(e.promise)}${pr},"requires":${e.requires === null ? "null" : stringsText(e.requires)}${ref}${spec}}`;
 }
 /** **Whether two effects are the same**: the same text (`effectText`). */
 export function sameEffect(a: CallEffect, b: CallEffect): Effects<{}, boolean> { return effectText(a) === effectText(b); }
@@ -900,7 +919,7 @@ const grammar: { readonly [name: string]: Shape } = {
   callbackParam: record({ param: "nat", effectVar: "nat", nonEscaping: "bool", callbackPre: nullable(ref("callbackPre")) }),
   polyEffect: record({ bounds: list(ref("effectSpec")), own: ref("effectSpec"), callbacks: list(ref("callbackParam")), ownConfined: "bool" }),
   effect: record({ exits: ref("exits"), promise: nullable(ref("promise")),
-    requires: nullable(ref("kinds")), pre: list(ref("fact")) }, { preClean: list("nat"), spec: ref("effectSpec"), poly: ref("polyEffect"), preservesPublic: "true", publicResult: "true", preservesPublicHeap: "true", noPrivLeak: "true" }),
+    requires: nullable(ref("kinds")), pre: list(ref("fact")) }, { preClean: list("nat"), spec: ref("effectSpec"), poly: ref("polyEffect"), preservesPublic: "true", publicResult: "true", preservesPublicHeap: "true", noPrivLeak: "true", resultElementsFrom: "nat" }),
 };
 const grammarEntries: readonly [string, Shape][] = Object.entries(grammar);
 /** The recursive shapes: each layer of one takes a unit of the nesting
@@ -1642,12 +1661,17 @@ export function decodeCallEffect(v: JsonRead): Effects<{}, CallEffect | undefine
   const pr = v.publicResult === true;
   const pph = v.preservesPublicHeap === true;
   const npl = v.noPrivLeak === true;
+  let resultElementsFrom: number | undefined = undefined;
+  if (v.resultElementsFrom !== undefined) {
+    if (typeof v.resultElementsFrom !== "number" || !Number.isInteger(v.resultElementsFrom) || v.resultElementsFrom < 0) return undefined;
+    resultElementsFrom = v.resultElementsFrom;
+  }
   if (v.spec !== undefined) {
     const spec = decodeEffectSpec(v.spec);
     if (spec === undefined) return undefined;
-    return effect({ normal, exceptional }, { promise, requires, pre, preClean, spec, preservesPublic: pp, publicResult: pr, preservesPublicHeap: pph, noPrivLeak: npl });
+    return effect({ normal, exceptional }, { promise, requires, pre, preClean, spec, preservesPublic: pp, publicResult: pr, preservesPublicHeap: pph, noPrivLeak: npl, resultElementsFrom });
   }
-  return effect({ normal, exceptional }, { promise, requires, pre, preClean, preservesPublic: pp, publicResult: pr, preservesPublicHeap: pph, noPrivLeak: npl });
+  return effect({ normal, exceptional }, { promise, requires, pre, preClean, preservesPublic: pp, publicResult: pr, preservesPublicHeap: pph, noPrivLeak: npl, resultElementsFrom });
 }
 /** One contract representation; every operand mapping must retain its effect. */
 type CallContract<Receiver, Arguments, L = number> = {

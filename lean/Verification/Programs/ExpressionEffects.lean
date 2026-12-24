@@ -3158,4 +3158,248 @@ theorem selected_noPrivLeak_sound [DecidableEq ι] {G : NormalGraph ι}
             (fun _ _ hp => hp) ih
 termination_by sizeOf e
 
+/-- Callback-result element lifting postcondition at a call term `t` in context `Γ`:
+whenever `e.resultElementsFrom = some p`, argument `p` is slot `cbSlot : cbTy`,
+and an admitted callback contract at `cbTy` guarantees `Q` on every invocation
+of `ρ cbSlot` (with `Q` preserved by `e.schema.normal.frame`), every present
+element of the returned array `u`'s spine meets `Q` in `h'`. -/
+def ResultElementsHolds (G : NormalGraph ι) (Γ : List (Ty ι)) (e : CallEffects.Effect)
+    (n : Nat) (W : WorldT n) (ρ : Env) (t : Tm) (h' : Heap) (u : Tm) : Prop :=
+  ∀ p cbSlot cbTy, e.resultElementsFrom = some p →
+    (actualsOf t)[p]? = some (.var cbSlot) →
+    Γ[cbSlot]? = some cbTy →
+    ∀ (Q : Tm → Heap → Prop),
+      (∀ h₁ h₂ v, Footprints.Post e.schema.normal.frame
+        (CallEffects.callEnv (receiverOf (instantiate 0 ρ t)) (actualsOf (instantiate 0 ρ t))) h₁ h₂ →
+        Q v h₁ → Q v h₂) →
+      (∃ (eff_cb : CallEffects.Effect) (rc_cb : Fam) (acc_cb : ArgFam) (res_cb : Fam),
+        eff_cb.poly = none ∧ eff_cb.resultElementsFrom = none ∧
+        (∀ (k : Nat) (U : WorldT k) (g : Tm), Invocable g → RefsOk U g →
+          CallEffects.PlainPromise (excOf G) eff_cb acc_cb rc_cb res_cb k U g →
+          meaning G cbTy k U g) ∧
+        ∀ (m : Nat) (hm : m < n) (V : WorldT m), WExt (trunc m (Nat.le_of_lt hm) W) V →
+          WorldAdm V → ∀ h, HeapOk m V h → RefsOk V (ρ cbSlot) →
+          ∀ r_cb, isVal r_cb = true → rc_cb m V r_cb → RefsOk V r_cb →
+          ∀ args_cb, CallArguments.Values args_cb → (∀ a ∈ args_cb, RefsOk V a) →
+            acc_cb m V args_cb →
+            ∃ res_cb_t, CallArguments.Invoke ⟨ρ cbSlot, r_cb, args_cb⟩ res_cb_t ∧
+              HeapObservations.SafePostExcV (fun _ _ _ => True) res_cb
+                (fun _ _ h_ret v_ret => Q v_ret h_ret) (fun _ _ _ _ => True) m V h res_cb_t) →
+      ∃ sp ls, Footprints.spineOf u = some sp ∧ h'[sp]? = some (.arr ls) ∧ ls.length ≤ maxArrayLength ∧
+        ∀ i, i < ls.length → ∃ l v_el, ls[i]? = some (some l) ∧ h'[l]? = some v_el ∧ Q v_el h'
+
+private theorem argsT_set {Fs : List Fam} {k : Nat} {W : WorldT k} {xs : List Tm} {p : Nat} {F : Fam} {g : Tm}
+    (ha : ArgsT Fs k W xs) (hF : Fs[p]? = some F) (hg : F k W g) :
+    ArgsT Fs k W (xs.set p g) := by
+  induction Fs generalizing xs p with
+  | nil => simp at hF
+  | cons A As ih =>
+    cases xs with
+    | nil => exact ha.elim
+    | cons x xs' =>
+      cases p with
+      | zero =>
+        simp only [List.getElem?_cons_zero, Option.some.injEq] at hF
+        subst hF
+        exact ⟨hg, ha.2⟩
+      | succ p' =>
+        simp only [List.getElem?_cons_succ] at hF
+        exact ⟨ha.1, ih ha.2 hF⟩
+
+private theorem argsShort_set {Fs : List Fam} {k : Nat} {W : WorldT k} {xs : List Tm} {p : Nat} {F : Fam} {g : Tm}
+    (ha : ArgsShort Fs k W xs) (hp : p < xs.length) (hF : Fs[p]? = some F) (hg : F k W g) :
+    ArgsShort Fs k W (xs.set p g) := by
+  obtain ⟨hlen, htake, hdrop⟩ := ha
+  refine ⟨by simpa using hlen, ?_, by simpa using hdrop⟩
+  rw [List.length_set]
+  exact argsT_set htake (by rw [List.getElem?_take, ite_eq_left hp]; exact hF) hg
+
+/-- Direct invocation at a selected signature establishes `ResultElementsHolds`. -/
+theorem call_local_resultElements [DecidableEq ι] {G : NormalGraph ι}
+    {images : PositiveCertificates.InstanceImageCheck G}
+    {j : Sequent ι} {ps : List (Sequent ι)} {codes : CodeEntry ι → Bool} {sums : List (ReadSummary ι)}
+    {allow : Bool}
+    {e : CallEffects.Effect} (hl : LocalUsing G images j (.app e) ps codes (sums := sums) (allowRequires := allow))
+    (ht : ∀ p ∈ ps, HasTyUsing G images p.context p.term p.type)
+    (hv : ∀ p ∈ ps, valueTerm p.term = true ∧ checkScope p.context.length p.term = true)
+    {ρ n W h} (he : EnvOk G j.context ρ n W) (hw : WorldAdm W) (hh : HeapOk n W h)
+    (hq : e.Requires (receiverOf (instantiate 0 ρ j.term)) (actualsOf (instantiate 0 ρ j.term)) h)
+    (href : RefsOk W (instantiate 0 ρ j.term)) :
+    SafePost (excOf G) (meaning G j.type)
+      (ResultElementsHolds G j.context e n W ρ j.term)
+      n W h (instantiate 0 ρ j.term) := by
+  rcases j with ⟨Γ, t, A⟩
+  cases t <;> try exact (hl : False).elim
+  rename_i f r args
+  rcases ps with _ | ⟨jf, _ | ⟨jr, jas⟩⟩
+  · exact (hl : False).elim
+  · exact (hl : False).elim
+  obtain ⟨hΓf, htf, hΓr, htr, hargs, hundef, hcontexts, hL⟩ := hl
+  have context : ∀ p ∈ jf :: jr :: jas, p.context = Γ := by
+    intro p hp; simp only [List.mem_cons] at hp
+    rcases hp with rfl | rfl | hp
+    · exact hΓf
+    · exact hΓr
+    · exact hcontexts p hp
+  have typed : ∀ p ∈ jf :: jr :: jas, HasTyUsing G images Γ p.term p.type := by
+    intro p hp; simpa only [context p hp] using ht p hp
+  have values : ∀ p ∈ jf :: jr :: jas, isVal (instantiate 0 ρ p.term) = true := by
+    intro p hp; exact valueTerm_instantiate (hv p hp).1 (hv p hp).2 (by simpa [context p hp] using he)
+  have refsOf := invoke_refs htf htr hargs hundef href
+  cases n with
+  | zero => exact href
+  | succ n =>
+    have member : ∀ p ∈ jf :: jr :: jas, meaning G p.type (n + 1) W (instantiate 0 ρ p.term) := fun p hp =>
+      safe_value_mem (values p hp) ((typed p hp).sound _ _ h ρ he hw hh (refsOf p hp))
+    split at hL
+    · rename_i L S hF
+      have hf := ((represents_raw hF (n + 1) W _) (member jf (by simp))).1
+      have hp := hf.2 _ hL.1
+      simp only [List.map_map, Function.comp_def] at hp
+      have hArgs := argument_values (ps := jas)
+        (fun p hp => typed p (by simp [hp])) (fun p hp => values p (by simp [hp])) he hw hh
+        (fun p hp => refsOf p (by simp [hp]))
+      have actual : (jas.take args.length).map (fun p => instantiate 0 ρ p.term) = args.map (instantiate 0 ρ) := by
+        simpa only [List.map_map, Function.comp_def] using congrArg (List.map (instantiate 0 ρ)) hargs
+      have ha : ArgsShort (jas.map (fun p => meaning G p.type)) (n + 1) W (args.map (instantiate 0 ρ)) := by
+        rw [← actual]
+        apply ArgsShort_of_pad (pad := (jas.drop args.length).map (fun p => instantiate 0 ρ p.term))
+        · intro v hv'; obtain ⟨p, hp, rfl⟩ := List.mem_map.mp hv'; simp [hundef p hp, instantiate]
+        · simpa [← List.map_append, List.take_append_drop] using hArgs
+      have hvals : CallArguments.Values (args.map (instantiate 0 ρ)) := by
+        rw [← actual]; intro v hv'; obtain ⟨p, hp, rfl⟩ := List.mem_map.mp hv'
+        exact values p (by simp [List.mem_of_mem_take hp])
+      have hr := member jr (by simp)
+      have hrval := values jr (by simp)
+      have hres : e.promise = none := hL.2.1
+      have hpoly : e.poly = none := hL.2.2.1.resolve_left (by simp)
+      rw [CallEffects.PolyArgsShort.eq_none hpoly] at hp
+      have hq' : e.Requires (instantiate 0 ρ jr.term) (args.map (instantiate 0 ρ)) h := by
+        simpa [receiverOf, actualsOf, instantiate, htr, instantiateArgs_eq_map] using hq
+      have hs := CallEffects.call_resultElements_exact (effect := e) hpoly
+        (P := ArgsShort (jas.map (fun p => meaning G p.type)))
+        (Adm.of_transfer (fun ha j hj U hx => ArgsShort_transfer (fun T hm => by
+          obtain ⟨p, hp, rfl⟩ := List.mem_map.mp hm; exact meaning_adm G p.type) ha j hj U hx))
+        (meaning_adm G jr.type) hp hr hrval hvals ha hw hh hq'
+        (by simpa [htf, htr, instantiate, instantiateArgs_eq_map] using href)
+      rw [CallEffects.Effect.result_none hres] at hs
+      cases n with
+      | zero =>
+        obtain ⟨href', hs'⟩ := hs
+        refine ⟨by simpa [htf, htr, instantiate, instantiateArgs_eq_map] using href', ?_⟩
+        rcases hs' with (⟨hval, _⟩ | ⟨v, hraise, hsc, hvexc, _⟩) | ⟨U, h', t', hx', hu', hstep, hh', hnext⟩
+        · cases hval
+        · exact .inl (.inr ⟨v, by simpa [htf, htr, instantiate, instantiateArgs_eq_map] using hraise, hsc, hvexc⟩)
+        · exact .inr ⟨U, h', t', hx', hu',
+            by simpa [htf, htr, instantiate, instantiateArgs_eq_map] using hstep, hh', hnext⟩
+      | succ n =>
+        have hre : SafePost (excOf G) (meaning G A)
+            (ResultElementsHolds G Γ e (n + 2) W ρ (.invoke f r args))
+            (n + 2) W h (.invoke (instantiate 0 ρ jf.term) (instantiate 0 ρ jr.term) (args.map (instantiate 0 ρ))) := by
+          refine HeapObservations.SafePostExcV.post (HeapObservations.SafePostExcV.weaken ?_ (fun _ _ _ _ _ => trivial) hs)
+          intro k' V' h' u hpost p cbSlot cbTy hreEq hargP hcbTy Q hQpres hex
+          obtain ⟨eff_cb, rc_cb, acc_cb, res_cb, hcbPoly, hcbRe, hcbMem, hcbRun⟩ := hex
+          have hpostRe := hpost.2.2
+          simp only [CallEffects.Effect.resultElementsPost, hreEq] at hpostRe
+          simp only [actualsOf] at hargP
+          have hplt : p < args.length := (List.getElem?_eq_some_iff.mp hargP).1
+          have hargVal : (args.map (instantiate 0 ρ)).getD p .undef = ρ cbSlot := by
+            simp only [List.getD_eq_getElem?_getD, List.getElem?_map, hargP, Option.map_some, instantiate,
+              Nat.not_lt_zero, ite_false, Nat.sub_zero, Option.getD_some]
+          have hlenJas : args.length ≤ jas.length := by
+            have := congrArg List.length hargs
+            simp only [List.length_map, List.length_take] at this
+            omega
+          have hjasP : ∃ ja, jas[p]? = some ja ∧ ja.term = .var cbSlot := by
+            have hpJas : p < jas.length := Nat.lt_of_lt_of_le hplt hlenJas
+            refine ⟨jas[p], List.getElem?_eq_getElem hpJas, ?_⟩
+            have hget := congrArg (·[p]?) hargs
+            simp only [List.getElem?_map, List.getElem?_take, ite_eq_left hplt,
+              List.getElem?_eq_getElem hpJas, Option.map_some, hargP, Option.some.injEq] at hget
+            exact hget
+          obtain ⟨ja, hja, hjaTerm⟩ := hjasP
+          let W1 : WorldT (n + 1) := trunc (n + 1) (Nat.le_succ (n + 1)) W
+          have ha1 : ArgsShort (jas.map fun p => meaning G p.type) (n + 1) W1 (args.map (instantiate 0 ρ)) :=
+            ArgsShort_transfer (fun T hm => by
+              obtain ⟨q, _, rfl⟩ := List.mem_map.mp hm; exact meaning_adm G q.type)
+              ha (n + 1) (Nat.le_succ (n + 1)) W1 (WExt_refl _)
+          refine hpostRe (Nat.zero_lt_succ n) Q
+            (by simpa [receiverOf, actualsOf, instantiate, htr, instantiateArgs_eq_map] using hQpres)
+            ⟨eff_cb, rc_cb, acc_cb, res_cb, hcbPoly, hcbRe, ?_, ?_⟩
+          · intro g hgInv hgRef hgProm
+            have hgTy : meaning G cbTy (n + 1) W1 g := hcbMem (n + 1) W1 g hgInv hgRef hgProm
+            have hgVal : isVal g = true := (meaning_value hgTy).1
+            have hgSc : Scoped 0 g := (meaning_value hgTy).2
+            let ρ' : Env := fun i => if i = cbSlot then g else ρ i
+            have he' : EnvOk G Γ ρ' (n + 1) W1 := by
+              refine ⟨fun i => ?_, fun i T hT => ?_⟩
+              · dsimp only [ρ']
+                split
+                · exact hgSc
+                · exact he.1 i
+              · dsimp only [ρ']
+                split
+                · rename_i heq; subst heq; rw [hcbTy] at hT; cases hT; exact hgTy
+                · exact (meaning_adm G T).down (n + 1) W _ (he.2 i T hT)
+            have hjaMem : ja ∈ jf :: jr :: jas := by simp [List.mem_of_getElem? hja]
+            have hjaSafe := (typed ja hjaMem).sound (n + 1) W1 h ρ' he' (WorldAdm_trunc _ hw)
+              (HeapOk_trunc _ W h hh) (by simpa [hjaTerm, instantiate, ρ'] using hgRef)
+            have hjaVal : meaning G ja.type (n + 1) W1 g :=
+              safe_value_mem hgVal (by simpa [hjaTerm, instantiate, ρ'] using hjaSafe)
+            exact argsShort_set ha1 (by simpa using hplt)
+              (by simp only [List.getElem?_map, hja, Option.map_some]) hjaVal
+          · intro m hm V hx hv h1 hh1 hcbRef r_cb hrv hrc hrref args_cb hvals_cb har_cb hacc_cb
+            rw [hargVal] at hcbRef ⊢
+            have hm2 : m < n + 2 := Nat.lt_trans hm (Nat.lt_succ_self _)
+            have hx2 : WExt (trunc m (Nat.le_of_lt hm2) W) V := by
+              simpa [W1, trunc_trunc (Nat.le_of_lt hm) (Nat.le_succ (n + 1)) W] using hx
+            exact hcbRun m hm2 V hx2 hv h1 hh1 hcbRef r_cb hrv hrc hrref args_cb hvals_cb har_cb hacc_cb
+        simpa [CallEffects.Arrow.map, CallEffects.Contract.map, htf, htr,
+          instantiate, instantiateArgs_eq_map, List.map_map, Function.comp_def] using hre
+    · contradiction
+
+/-- A checked `.app` (possibly wrapped in `.sub`) call establishes `ResultElementsHolds`. -/
+theorem selected_resultElements_sound [DecidableEq ι] {G : NormalGraph ι}
+    {images : PositiveCertificates.InstanceImageCheck G} (e : Evidence ι)
+    {codes : CodeEntry ι → Bool} {sums : List (ReadSummary ι)} (ht : checkTreeUsing G images e codes sums = true)
+    (hp : selectedOperands e = true) {eff : CallEffects.Effect} (hsel : selectedAppEffect e = some eff)
+    (hcodes : CodesSound G codes) (hsums : SummariesSound G images sums)
+    {ρ n W h} (he : EnvOk G (claim e).context ρ n W)
+    (hw : WorldAdm W) (hh : HeapOk n W h) (href : RefsOk W (instantiate 0 ρ (claim e).term)) :
+    SafePost (excOf G) (meaning G (claim e).type)
+      (ResultElementsHolds G (claim e).context eff n W ρ (claim e).term)
+      n W h (instantiate 0 ρ (claim e).term) := by
+  cases e with
+  | node j r ps =>
+    simp only [claim] at he href ⊢
+    simp only [checkTreeUsing_eq, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true] at ht
+    cases r <;> try simp only [selectedAppEffect, reduceCtorEq] at hsel
+    case app effect =>
+      cases hsel
+      simp only [selectedOperands] at hp
+      exact call_local_resultElements ht.1 (fun p hm => by
+          obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hm
+          exact checkTreeUsing_sound q (ht.2 ⟨q, hq⟩ (by simp)) hcodes hsums)
+        (fun p hm => by
+          obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hm
+          exact by simpa only [Bool.and_eq_true] using List.all_eq_true.mp hp q hq) he hw hh
+        (CallEffects.Effect.requires_none (app_requires_none ht.1).1 (app_requires_none ht.1).2.1 (app_requires_none ht.1).2.2 _ _ _) href
+    case sub proof =>
+      cases ps with
+      | nil => simp [selectedAppEffect] at hsel
+      | cons child rest =>
+        cases rest with
+        | cons _ _ => simp [selectedAppEffect] at hsel
+        | nil =>
+          simp only [selectedAppEffect] at hsel
+          simp only [selectedOperands] at hp
+          obtain ⟨hctx, hterm, hsub⟩ := ht.1
+          have ih := selected_resultElements_sound child (ht.2 ⟨child, by simp⟩ (by simp)) hp hsel
+            hcodes hsums (ρ := ρ) (n := n) (W := W) (h := h) (by rw [hctx]; exact he) hw hh
+            (by rw [hterm]; exact href)
+          rw [hctx, hterm] at ih
+          exact HeapObservations.consequence (fun j W v hv => PositiveCertificates.acceptedUsing hsub j W v hv)
+            (fun _ _ hp => hp) ih
+termination_by sizeOf e
+
 end Verification.ExpressionEffects

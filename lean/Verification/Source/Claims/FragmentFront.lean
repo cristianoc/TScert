@@ -1225,7 +1225,7 @@ def FilePlans.layoutOwnIn (f : FilePlans) (scope : Option (List Nat)) (i : Nat) 
     | some p' => p'
     | none => p
   for p in rows do
-    let e : CodeEntry _ := ⟨arity, exprs, conts, r.start, captures, p, none⟩
+    let e : CodeEntry _ := ⟨arity, exprs, conts, r.start, captures, p, none, [], []⟩
     let eff := p.effect
     if !ProgramTyping.rowConditions e then
       return .outside "the code's conditions"

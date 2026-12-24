@@ -298,7 +298,7 @@ theorem indexed_sound {k : Knowledge} {a : Nat} {ρ h} (hc : indexed k a = true)
   | bound _ _ _ => rw [hfact] at hf; cases hf
   | int _ => rw [hfact] at hf; cases hf
   | linear _ => rw [hfact] at hf; cases hf
-  | pastSafe _ | either _ _ | guarded _ _ _ _ | element _ _ _ | fieldRead _ _ _ | every _ _ _ _ | atIndex _ _ _ _ _ | apart _ _ | spineApart _ _ _ _ | elemSpineApart _ _ _ _ | bufferApart _ _ _ _ | same _ _ | ownKey _ _ => rw [hfact] at hf; cases hf
+  | pastSafe _ | either _ _ | guarded _ _ _ _ | element _ _ _ | fieldRead _ _ _ | every _ _ _ _ | atIndex _ _ _ _ _ | apart _ _ | spineApart _ _ _ _ | elemSpineApart _ _ _ _ | bufferApart _ _ _ _ | same _ _ | ownKey _ _ | closure _ _ _ => rw [hfact] at hf; cases hf
 
 /-- The arrays whose spine's length a slot of `n`'s class holds, by unconditional ats. -/
 def lengthsOf (k : Knowledge) (n : Nat) : List Nat :=
@@ -331,7 +331,7 @@ theorem lengthsOf_sound {k : Knowledge} {n x : Nat} {ρ h} (hx : x ∈ lengthsOf
     | bound _ _ _ => rw [hfact] at hm; cases hm
     | int _ => rw [hfact] at hm; cases hm
     | linear _ => rw [hfact] at hm; cases hm
-    | pastSafe _ | either _ _ | guarded _ _ _ _ | element _ _ _ | fieldRead _ _ _ | every _ _ _ _ | atIndex _ _ _ _ _ | apart _ _ | spineApart _ _ _ _ | elemSpineApart _ _ _ _ | bufferApart _ _ _ _ | same _ _ | ownKey _ _ => rw [hfact] at hm; cases hm
+    | pastSafe _ | either _ _ | guarded _ _ _ _ | element _ _ _ | fieldRead _ _ _ | every _ _ _ _ | atIndex _ _ _ _ _ | apart _ _ | spineApart _ _ _ _ | elemSpineApart _ _ _ _ | bufferApart _ _ _ _ | same _ _ | ownKey _ _ | closure _ _ _ => rw [hfact] at hm; cases hm
   · cases hm
 
 /-- The arrays a slot of `s`'s class was read from as their spine: read links
@@ -2848,6 +2848,122 @@ def hasLinearTerm (as : List IndexAtom) (t : Term) : Bool :=
     | .linear F => F.vars.contains t
     | _ => false
 
+/-- Single zero-allocation scan over a linear form's terms collecting which
+rounding kinds (`floor`, `ceil`, `trunc`) appear at `slot` with empty path. -/
+def roundingKindsAtForm (slot : Nat) : List (Term × Int) → Bool → Bool → Bool → Bool × Bool × Bool
+  | [], fl, cl, tr => (fl, cl, tr)
+  | (t, _) :: ts, fl, cl, tr =>
+    if t.slot == slot && t.path.isEmpty && !t.atEntry then
+      match t.kind with
+      | .floor => roundingKindsAtForm slot ts true cl tr
+      | .ceil => roundingKindsAtForm slot ts fl true tr
+      | .trunc => roundingKindsAtForm slot ts fl cl true
+      | _ => roundingKindsAtForm slot ts fl cl tr
+    else roundingKindsAtForm slot ts fl cl tr
+
+/-- Single zero-allocation scan over `as` collecting which rounding kinds
+(`floor`, `ceil`, `trunc`) appear in unconditional linear atoms at `slot`. -/
+def roundingKindsAtGo (slot : Nat) : List IndexAtom → Bool → Bool → Bool → Bool × Bool × Bool
+  | [], fl, cl, tr => (fl, cl, tr)
+  | a :: rest, fl, cl, tr =>
+    if fl && cl && tr then (true, true, true)
+    else if a.cond.isSome then roundingKindsAtGo slot rest fl cl tr
+    else match a.fact with
+      | .linear (.le f _) | .linear (.ne f _) =>
+        let (fl', cl', tr') := roundingKindsAtForm slot f fl cl tr
+        roundingKindsAtGo slot rest fl' cl' tr'
+      | _ => roundingKindsAtGo slot rest fl cl tr
+
+def roundingKindsAt (as : List IndexAtom) (slot : Nat) : Bool × Bool × Bool :=
+  roundingKindsAtGo slot as false false false
+
+private theorem roundingKindsAtForm_sound (slot : Nat) (fs : List (Term × Int)) (fl cl tr : Bool) :
+    let r := roundingKindsAtForm slot fs fl cl tr
+    (r.1 = true → fl = true ∨ (.now .floor slot []) ∈ fs.map (·.1)) ∧
+    (r.2.1 = true → cl = true ∨ (.now .ceil slot []) ∈ fs.map (·.1)) ∧
+    (r.2.2 = true → tr = true ∨ (.now .trunc slot []) ∈ fs.map (·.1)) := by
+  induction fs generalizing fl cl tr with
+  | nil => simp [roundingKindsAtForm]
+  | cons p ts ih =>
+    cases p with | mk t c =>
+    simp only [roundingKindsAtForm, List.map_cons, List.mem_cons]
+    split
+    · rename_i ht
+      simp only [Bool.and_eq_true, beq_iff_eq, List.isEmpty_iff, Bool.not_eq_true'] at ht
+      cases t with | mk kd sl pa ae =>
+      dsimp only at ht
+      rcases ht with ⟨⟨rfl, rfl⟩, rfl⟩
+      cases kd with
+      | floor =>
+        obtain ⟨_, h2, h3⟩ := ih true cl tr
+        exact ⟨fun _ => .inr (.inl rfl), fun h => (h2 h).imp id .inr, fun h => (h3 h).imp id .inr⟩
+      | ceil =>
+        obtain ⟨h1, _, h3⟩ := ih fl true tr
+        exact ⟨fun h => (h1 h).imp id .inr, fun _ => .inr (.inl rfl), fun h => (h3 h).imp id .inr⟩
+      | trunc =>
+        obtain ⟨h1, h2, _⟩ := ih fl cl true
+        exact ⟨fun h => (h1 h).imp id .inr, fun h => (h2 h).imp id .inr, fun _ => .inr (.inl rfl)⟩
+      | value | length | view | strLength | bitMask _ =>
+        obtain ⟨h1, h2, h3⟩ := ih fl cl tr
+        exact ⟨fun h => (h1 h).imp id .inr, fun h => (h2 h).imp id .inr, fun h => (h3 h).imp id .inr⟩
+    · obtain ⟨h1, h2, h3⟩ := ih fl cl tr
+      exact ⟨fun h => (h1 h).imp id .inr, fun h => (h2 h).imp id .inr, fun h => (h3 h).imp id .inr⟩
+
+private theorem hasLinearTerm_tail {a : IndexAtom} {as : List IndexAtom} {t : Term}
+    (h : hasLinearTerm as t = true) : hasLinearTerm (a :: as) t = true := by
+  simp only [hasLinearTerm, List.any_cons, Bool.or_eq_true]
+  exact .inr h
+
+private theorem hasLinearTerm_head {a : IndexAtom} {as : List IndexAtom} {F : Linear.Fact Term} {t : Term}
+    (hnone : a.cond.isNone = true) (hfa : a.fact = .linear F) (hm : t ∈ F.vars) :
+    hasLinearTerm (a :: as) t = true := by
+  simp only [hasLinearTerm, List.any_cons, Bool.or_eq_true, Bool.and_eq_true, hnone, hfa, true_and]
+  exact .inl (List.contains_iff_mem.mpr hm)
+
+private theorem roundingKindsAtGo_sound (slot : Nat) (as : List IndexAtom) (fl cl tr : Bool) :
+    let r := roundingKindsAtGo slot as fl cl tr
+    (r.1 = true → fl = true ∨ hasLinearTerm as (.now .floor slot []) = true) ∧
+    (r.2.1 = true → cl = true ∨ hasLinearTerm as (.now .ceil slot []) = true) ∧
+    (r.2.2 = true → tr = true ∨ hasLinearTerm as (.now .trunc slot []) = true) := by
+  induction as generalizing fl cl tr with
+  | nil => exact ⟨Or.inl, Or.inl, Or.inl⟩
+  | cons a rest ih =>
+    simp only [roundingKindsAtGo]
+    split
+    · rename_i hall
+      simp only [Bool.and_eq_true] at hall
+      exact ⟨fun _ => .inl hall.1.1, fun _ => .inl hall.1.2, fun _ => .inl hall.2⟩
+    · split
+      · obtain ⟨h1, h2, h3⟩ := ih fl cl tr
+        exact ⟨fun h => (h1 h).imp id hasLinearTerm_tail,
+               fun h => (h2 h).imp id hasLinearTerm_tail,
+               fun h => (h3 h).imp id hasLinearTerm_tail⟩
+      · rename_i hnc
+        have hnone : a.cond.isNone = true := by cases h : a.cond <;> simp [h] at hnc ⊢
+        cases hfa : a.fact with
+        | linear F =>
+          cases F with
+          | le f d | ne f d =>
+            dsimp only
+            obtain ⟨hf1, hf2, hf3⟩ := roundingKindsAtForm_sound slot f fl cl tr
+            obtain ⟨hr1, hr2, hr3⟩ := ih (roundingKindsAtForm slot f fl cl tr).1
+              (roundingKindsAtForm slot f fl cl tr).2.1 (roundingKindsAtForm slot f fl cl tr).2.2
+            refine ⟨fun h => ?_, fun h => ?_, fun h => ?_⟩
+            · rcases hr1 h with h' | h'
+              · exact (hf1 h').imp id fun hm => hasLinearTerm_head hnone hfa hm
+              · exact .inr (hasLinearTerm_tail h')
+            · rcases hr2 h with h' | h'
+              · exact (hf2 h').imp id fun hm => hasLinearTerm_head hnone hfa hm
+              · exact .inr (hasLinearTerm_tail h')
+            · rcases hr3 h with h' | h'
+              · exact (hf3 h').imp id fun hm => hasLinearTerm_head hnone hfa hm
+              · exact .inr (hasLinearTerm_tail h')
+        | _ =>
+          obtain ⟨h1, h2, h3⟩ := ih fl cl tr
+          exact ⟨fun h => (h1 h).imp id hasLinearTerm_tail,
+                 fun h => (h2 h).imp id hasLinearTerm_tail,
+                 fun h => (h3 h).imp id hasLinearTerm_tail⟩
+
 /-- Emit a single unconditional linear atom. -/
 abbrev linAtom (ts : List (Term × Int)) (c : Int) : IndexAtom :=
   ⟨.linear (.le ts c), none, false⟩
@@ -2956,10 +3072,10 @@ def divAtoms (Γ : List (Ty ι)) (k : Knowledge) : Tm → List IndexAtom
     else []
   | .var a =>
     if a < Γ.length then
-      ([Term.Kind.floor, .ceil, .trunc] : List Term.Kind).flatMap fun knd =>
-        if hasLinearTerm k.indices (.now knd a []) then
-          termEqAtoms (.now knd 0 []) (.now knd (a + 1) [])
-        else []
+      let (fl, cl, tr) := roundingKindsAt k.indices a
+      (if fl then termEqAtoms (.now .floor 0 []) (.now .floor (a + 1) []) else []) ++
+      (if cl then termEqAtoms (.now .ceil 0 []) (.now .ceil (a + 1) []) else []) ++
+      (if tr then termEqAtoms (.now .trunc 0 []) (.now .trunc (a + 1) []) else [])
     else []
   | .arith .div a b =>
     if operandIn Γ a && operandIn Γ b then
@@ -3244,17 +3360,27 @@ theorem divAtoms_holds {G : NormalGraph ι} {Γ : List (Ty ι)} {k : Knowledge} 
       simp only [instantiate, Nat.not_lt_zero, ite_false, Nat.sub_zero] at hs ⊢
       refine weaken (fun h' u hq => ⟨hq.1, ?_⟩) (value_run (hval a ha) hs)
       obtain ⟨-, rfl, rfl⟩ := hq
-      intro atom hat hcd
-      obtain ⟨knd, -, hma⟩ := List.mem_flatMap.mp hat
-      split at hma
-      · rename_i hd
+      obtain ⟨hfl, hcl, htr⟩ := roundingKindsAtGo_sound a k.indices false false false
+      have hkind : ∀ knd, hasLinearTerm k.indices (.now knd a []) = true →
+          IndexHolds ε (termEqAtoms (.now knd 0 []) (.now knd (a + 1) [])) (push (ρ a) ρ) h' := by
+        intro knd hd
         have htd : termDefined k.indices (.now knd a []) = true := by
           unfold termDefined; exact Bool.or_eq_true_iff.mpr (.inr hd)
         obtain ⟨z, hz⟩ := Option.isSome_iff_exists.mp (termDefined_sound hk.2.2.2.2.2 htd)
-        have h0 : termValue ε (push (ρ a) ρ) h' (.now knd 0 []) = some z := hz
-        have ha1 : termValue ε (push (ρ a) ρ) h' (.now knd (a + 1) []) = some z := hz
-        exact termEqAtoms_holds h0 ha1 atom hma hcd
-      · cases hma
+        exact termEqAtoms_holds hz hz
+      rcases hr : roundingKindsAt k.indices a with ⟨fl, cl, tr⟩
+      have hr' : roundingKindsAtGo a k.indices false false false = (fl, cl, tr) := hr
+      rw [hr'] at hfl hcl htr
+      refine indexHolds_cat (indexHolds_cat ?_ ?_) ?_
+      · cases fl
+        · exact indexHolds_nil _ _
+        · exact hkind .floor ((hfl rfl).resolve_left Bool.noConfusion)
+      · cases cl
+        · exact indexHolds_nil _ _
+        · exact hkind .ceil ((hcl rfl).resolve_left Bool.noConfusion)
+      · cases tr
+        · exact indexHolds_nil _ _
+        · exact hkind .trunc ((htr rfl).resolve_left Bool.noConfusion)
     · exact none_case
   | arith op a b =>
     cases op with
@@ -3389,6 +3515,84 @@ theorem divAtoms_holds {G : NormalGraph ι} {Γ : List (Ty ι)} {k : Knowledge} 
       · exact none_case
     | _ => exact none_case
   | _ => exact none_case
+
+/-- Extract variable slots if every term in `xs` is `.var i` with `i < n`. -/
+def varSlots? (n : Nat) : List Tm → Option (List Nat)
+  | [] => some []
+  | .var i :: rest => if i < n then (varSlots? n rest).map (i :: ·) else none
+  | _ :: _ => none
+
+theorem varSlots?_map {n : Nat} {ρ : Env} {xs : List Tm} {ss : List Nat}
+    (h : varSlots? n xs = some ss) : xs.map (instantiate 0 ρ) = ss.map ρ := by
+  induction xs generalizing ss with
+  | nil => cases h; rfl
+  | cons x rest ih =>
+    cases x with
+    | var i =>
+      simp only [varSlots?] at h
+      split at h
+      · obtain ⟨ss', h', rfl⟩ := Option.map_eq_some_iff.mp h
+        simp [instantiate, ih h']
+      · cases h
+    | _ => simp [varSlots?] at h
+
+/-- When `t` allocates a plain call closure whose captures are all in-scope slots,
+emit an `IndexFact.closure` witness recording its graph code and capture slots. -/
+def closureAtoms (Γ : List (Ty ι)) : Tm → List IndexAtom
+  | .makeAt (.graph arity E K start caps .call false comp) _ _ =>
+    match varSlots? Γ.length caps with
+    | some ss => [{ fact := .closure 0 ⟨arity, E, K, start, comp⟩ (ss.map (· + 1)) }]
+    | none => []
+  | _ => []
+
+private theorem makeAt_code_holds {Ξ T : Fam} {Q : Post} {c : CallCode} :
+    ∀ {n W h ns inits},
+      SafePost Ξ T Q n W h (.makeAt c ns inits) →
+      SafePost Ξ T (fun h' u => Q h' u ∧ ∃ fs oid, u = .objAt fs c oid) n W h (.makeAt c ns inits) := by
+  intro n
+  induction n with
+  | zero => intro _ _ _ _ hs; exact hs
+  | succ n ih =>
+    intro W h ns inits hs
+    obtain ⟨hr, hs⟩ := hs
+    refine ⟨hr, ?_⟩
+    rcases hs with (⟨hv, _, _⟩ | hth) | ⟨U, h', t', hx, hu, step, hh, hs'⟩
+    · simp [isVal] at hv
+    · exact .inl (.inr hth)
+    · cases step with
+      | makeArg hv st heq => exact .inr ⟨U, h', _, hx, hu, .makeArg hv st heq, hh, ih hs'⟩
+      | makeFields hv hlen =>
+        exact .inr ⟨U, _, _, hx, hu, .makeFields hv hlen, hh,
+          weaken (fun _ _ hq => ⟨hq.1, _, _, hq.2.2⟩) (value_run rfl hs')⟩
+
+/-- **Soundness of `closureAtoms`**. -/
+theorem closureAtoms_holds {Γ : List (Ty ι)} {t : Tm} {Ξ T : Fam} {Q : Post} {ρ n W h}
+    (hs : SafePost Ξ T Q n W h (instantiate 0 ρ t)) :
+    SafePost Ξ T (fun h' u => Q h' u ∧ IndexHolds ε (closureAtoms Γ t) (push u ρ) h') n W h
+      (instantiate 0 ρ t) := by
+  cases t with
+  | makeAt c ns args =>
+    cases c with
+    | graph arity E K start caps kind rest comp =>
+      cases kind with
+      | call =>
+        cases rest with
+        | false =>
+          simp only [closureAtoms]
+          cases hss : varSlots? Γ.length caps with
+          | none => exact weaken (fun _ _ hq => ⟨hq, indexHolds_nil _ _⟩) hs
+          | some ss =>
+            simp only [instantiate, instantiateArgs_eq_map, varSlots?_map hss] at hs ⊢
+            refine weaken (fun h' u hq => ⟨hq.1, ?_⟩) (makeAt_code_holds hs)
+            intro a ha _
+            simp only [List.mem_singleton] at ha
+            subst ha
+            obtain ⟨fs, oid, rfl⟩ := hq.2
+            exact ⟨fs, oid, by simp [push, List.map_map, Function.comp_def]⟩
+        | true => exact weaken (fun _ _ hq => ⟨hq, indexHolds_nil _ _⟩) hs
+      | _ => exact weaken (fun _ _ hq => ⟨hq, indexHolds_nil _ _⟩) hs
+    | _ => exact weaken (fun _ _ hq => ⟨hq, indexHolds_nil _ _⟩) hs
+  | _ => exact weaken (fun _ _ hq => ⟨hq, indexHolds_nil _ _⟩) hs
 
 /-! ## The write at a checked index -/
 
@@ -3569,7 +3773,7 @@ theorem boundAtom_sound {k : Knowledge} {a i : Nat} {strict : Bool} {ρ h} (hc :
   | length _ _ => rw [hfact] at hf; cases hf
   | int _ => rw [hfact] at hf; cases hf
   | linear _ => rw [hfact] at hf; cases hf
-  | pastSafe _ | either _ _ | guarded _ _ _ _ | element _ _ _ | fieldRead _ _ _ | every _ _ _ _ | atIndex _ _ _ _ _ | apart _ _ | spineApart _ _ _ _ | elemSpineApart _ _ _ _ | bufferApart _ _ _ _ | same _ _ | ownKey _ _ => rw [hfact] at hf; cases hf
+  | pastSafe _ | either _ _ | guarded _ _ _ _ | element _ _ _ | fieldRead _ _ _ | every _ _ _ _ | atIndex _ _ _ _ _ | apart _ _ | spineApart _ _ _ _ | elemSpineApart _ _ _ _ | bufferApart _ _ _ _ | same _ _ | ownKey _ _ | closure _ _ _ => rw [hfact] at hf; cases hf
 
 /-- Whether the linear facts bound a slot `i` by the length of the spine of an
 array of `a`'s class (`HeapKnowledge.lengthBound`). -/
@@ -4043,16 +4247,212 @@ private theorem boundedRead_core [DecidableEq ι] {G : NormalGraph ι} {images :
     | _ => simp [ht, boundedReadSlots] at hc
   | _ => simp [ht, boundedReadSlots] at hc
 
+/-- The element-read identity atom emitted by a checked `boundedRead`. -/
+def boundedReadAtom (t : Tm) : List IndexAtom :=
+  match boundedReadSlots t with
+  | some (a, .inl i) => [{ fact := .element 0 (a + 1) (.ofSlot (i + 1)) }]
+  | some (a, .inr b) => match indexOfBits b with
+    | some idx => [{ fact := .element 0 (a + 1) ⟨[], (idx : Int)⟩ }]
+    | none => []
+  | none => []
+
+/-- Post-state knowledge of a checked `boundedRead`: shifts `k`, appends its
+element-read identity, and instantiates quantified facts (`withElementsAfter`). -/
+def boundedReadOutput (t : Tm) (k : Knowledge) : Knowledge :=
+  let s := HeapKnowledge.shift k
+  HeapKnowledge.dischargeGuards <| HeapKnowledge.withElementsAfter s.indices.length s.links.length
+    { s with indices := s.indices ++ boundedReadAtom t }
+
+/-! ## An index's bits denote an integer -/
+
+/-- **A double an index reads is a safe integer**: the bits `indexOfBits`
+reads as `i` are `±0` or `bitsOfNat i`. -/
+theorem index_safeInt {x : UInt64} {i : Nat} (h : indexOfBits x = some i) : SafeIntegers.SafeInt x i := by
+  obtain ⟨hd, hi⟩ := IndexNumbers.indexOfBits_denotes h
+  have hx := x.toNat_lt
+  rcases hd with ⟨hz, rfl⟩ | ⟨hs, h1, h2, hv⟩
+  · have h0 : (bitsOfNat 0).toNat = 0 := SafeIntegers.bitsOfNat_zero
+    refine ⟨by decide, ?_⟩
+    rcases hz with hz | hz
+    · exact .inl ⟨by decide, by show x.toNat = (bitsOfNat 0).toNat; rw [hz, h0]⟩
+    · exact .inr ⟨by decide, by show x.toNat = (bitsOfNat 0).toNat + 2 ^ 63; rw [hz, h0]⟩
+  · have hpos := IndexNumbers.denotes_pos hv
+    rcases IndexNumbers.denotes_bitsOfNat (L := i) (by omega) with ⟨-, h0⟩ | ⟨hs', h1', h2', hv'⟩
+    · omega
+    have hc := IndexNumbers.lex_scaled (m1 := x.toNat % 2 ^ 52 + 2 ^ 52) (m2 := (bitsOfNat i).toNat % 2 ^ 52 + 2 ^ 52)
+      (E1 := x.toNat / 2 ^ 52 % 2 ^ 11) (E2 := (bitsOfNat i).toNat / 2 ^ 52 % 2 ^ 11) (by omega) (by omega) h1 h1'
+    have hsc : IndexNumbers.scaled x = IndexNumbers.scaled (bitsOfNat i) := by rw [hv, hv']
+    unfold IndexNumbers.scaled at hsc
+    rw [hsc, Nat.compare_eq_eq.mpr rfl] at hc
+    have hy := (bitsOfNat i).toNat_lt
+    have key : ∀ o1 o2 : Ordering, o1.then o2 = .eq → o1 = .eq ∧ o2 = .eq := by decide
+    obtain ⟨he1, he2⟩ := key _ _ hc
+    have hE := Int.compare_eq_eq.mp he1
+    have hm := Nat.compare_eq_eq.mp he2
+    have d1 := Nat.div_add_mod x.toNat (2 ^ 52)
+    have d2 := Nat.div_add_mod (bitsOfNat i).toNat (2 ^ 52)
+    have heq : x.toNat = (bitsOfNat i).toNat := by omega
+    refine ⟨by rw [Int.natAbs_natCast]; omega, .inl ⟨Int.natCast_nonneg _, by rw [Int.natAbs_natCast]; exact heq⟩⟩
+
+private theorem boundedRead_elem_holds {Ξ T : Fam} {Q : Post}
+    {obj : Tm} {s : Nat} {ls : List (Option Nat)} {b : UInt64} {idx : Nat}
+    {n : Nat} {W : WorldT n} {h : Heap}
+    (hs : Footprints.spineOf obj = some s) (hl : h[s]? = some (.arr ls))
+    (hb : indexOfBits b = some idx) (hi : idx < ls.length)
+    (hpost : SafePost Ξ T Q n W h (.elemAt (.readAt arraySpineKey obj) (.num b))) :
+    SafePost Ξ T (fun h' u => Q h' u ∧ h' = h ∧
+      (∀ l, ls[idx]? = some (some l) → h'[l]? = some u) ∧
+      (ls[idx]? = some none → u = .undef)) n W h (.elemAt (.readAt arraySpineKey obj) (.num b)) := by
+  have hobj : ∃ flds c oid, obj = .objAt flds c oid ∧ flds.lookup arraySpineKey = some s := by
+    cases obj with
+    | objAt flds c oid =>
+      simp only [Footprints.spineOf, Footprints.fieldsOf] at hs
+      exact ⟨flds, c, oid, rfl, hs⟩
+    | _ => simp [Footprints.spineOf, Footprints.fieldsOf] at hs
+  obtain ⟨flds, c, oid, rfl, hf⟩ := hobj
+  cases n with
+  | zero => exact hpost
+  | succ p =>
+    obtain ⟨hr, hpost⟩ := hpost
+    refine ⟨hr, ?_⟩
+    rcases hpost with (⟨hv, _, _⟩ | hth) | ⟨U, h1, t1, hx, hu, st1, hh1, hp1⟩
+    · simp [isVal] at hv
+    · exact .inl (.inr hth)
+    · have hst1 : Step h (.elemAt (.readAt arraySpineKey (.objAt flds c oid)) (.num b)) h (.elemAt (.arr ls) (.num b)) :=
+        .elemC1 (.readField hf hl)
+      obtain ⟨rfl, rfl⟩ := Step_det st1 hst1
+      refine .inr ⟨U, h1, .elemAt (.arr ls) (.num b), hx, hu, st1, hh1, ?_⟩
+      cases p with
+      | zero => exact hp1
+      | succ q =>
+        obtain ⟨hr2, hp1⟩ := hp1
+        refine ⟨hr2, ?_⟩
+        rcases hp1 with (⟨hv, _, _⟩ | hth) | ⟨U2, h2, t2, hx2, hu2, st2, hh2, hp2⟩
+        · simp [isVal] at hv
+        · exact .inl (.inr hth)
+        · have hget : ls[idx]? = some ls[idx] := List.getElem?_eq_getElem hi
+          cases ho : ls[idx] with
+          | some loc =>
+            rw [ho] at hget
+            have hel : elemLoc ls b = some loc := by simp [elemLoc, hb, hget]
+            cases st2 with
+            | elemC1 s => exact absurd s (value_no_step rfl)
+            | elemC2 _ s => exact absurd s (value_no_step rfl)
+            | elemRead hel' hv' =>
+              rw [hel] at hel'; cases hel'
+              refine .inr ⟨U2, h1, _, hx2, hu2, .elemRead hel hv', hh2,
+                weaken (fun h' u hq => by
+                  obtain ⟨hq1, rfl, rfl⟩ := hq
+                  exact ⟨hq1, rfl, (fun l hli => by rw [hget] at hli; cases hli; exact hv'),
+                    (fun hli => by rw [hget] at hli; cases hli)⟩)
+                  (value_run (HeapExpressionRules.heap_values hu hh1 loc _ hv') hp2)⟩
+            | elemAbsent hel' => rw [hel] at hel'; cases hel'
+          | none =>
+            rw [ho] at hget
+            have hel : elemLoc ls b = none := by simp [elemLoc, hb, hget]
+            cases st2 with
+            | elemC1 s => exact absurd s (value_no_step rfl)
+            | elemC2 _ s => exact absurd s (value_no_step rfl)
+            | elemRead hel' _ => rw [hel] at hel'; cases hel'
+            | elemAbsent hel' =>
+              refine .inr ⟨U2, h1, .undef, hx2, hu2, .elemAbsent hel', hh2,
+                weaken (fun h' u hq => by
+                  obtain ⟨hq1, rfl, rfl⟩ := hq
+                  exact ⟨hq1, rfl, (fun l hli => by rw [hget] at hli; cases hli), (fun _ => rfl)⟩)
+                  (value_run rfl hp2)⟩
+
 theorem boundedRead_sound [DecidableEq ι] {G : NormalGraph ι} {images : InstanceImageCheck G}
     {j : Sequent ι} {k : Knowledge} {a i : Nat} {sub : PositiveCertificates.SubtypeChoices ι}
     (hc : boundedReadCheck G images j k a i sub = true) {ρ n W h}
     (he : EnvOk G j.context ρ n W) (hk : Holds k ε ρ h) (hw : WorldAdm W) (hh : HeapOk n W h)
     (href : RefsOk W (instantiate 0 ρ j.term)) :
     SafePost (excOf G) (meaning G j.type)
-      (fun h' u => Holds (HeapKnowledge.shift k) ε (push u ρ) h') n W h (instantiate 0 ρ j.term) := by
+      (fun h' u => Holds (boundedReadOutput j.term k) ε (push u ρ) h') n W h (instantiate 0 ρ j.term) := by
   obtain ⟨hsafe, hinst⟩ := boundedRead_core hc he hk hw hh href
-  exact HeapExpressionRules.inspect_frame hsafe hinst hw hh
-    (fun _ _ hpre => HeapExpressionRules.knowledge_extend (HeapKnowledge.shift_holds hk) hpre)
+  have hshift : SafePost (excOf G) (meaning G j.type)
+      (fun h' u => Holds (HeapKnowledge.shift k) ε (push u ρ) h') n W h (instantiate 0 ρ j.term) :=
+    HeapExpressionRules.inspect_frame hsafe hinst hw hh
+      (fun _ _ hpre => HeapExpressionRules.knowledge_extend (HeapKnowledge.shift_holds hk) hpre)
+  have hbase : SafePost (excOf G) (meaning G j.type)
+      (fun h' u => Holds (HeapKnowledge.shift k) ε (push u ρ) h' ∧
+        IndexHolds ε (boundedReadAtom j.term) (push u ρ) h') n W h (instantiate 0 ρ j.term) := by
+    unfold boundedReadCheck at hc
+    cases ht : j.term with
+    | elemAt r idxTm =>
+      cases r with
+      | readAt f recv =>
+        cases recv with
+        | var a' =>
+          cases idxTm with
+          | var i' =>
+            by_cases hf : f = arraySpineKey
+            · subst hf
+              simp only [ht, boundedReadSlots, ite_true] at hc
+              cases hR : j.context[a]? with
+              | none => simp [hR] at hc
+              | some R =>
+                simp only [hR, Bool.and_eq_true, beq_iff_eq] at hc
+                obtain ⟨⟨⟨⟨rfl, rfl⟩, -⟩, hbd⟩, -⟩ := hc
+                obtain ⟨s, ls, b, idx, hs, hl, hb_slot, hidx, hlt⟩ := bounded_sound hbd hk
+                have hterm : instantiate 0 ρ (.elemAt (.readAt arraySpineKey (.var a')) (.var i')) =
+                    .elemAt (.readAt arraySpineKey (ρ a')) (.num b) := by
+                  simp [instantiate, hb_slot]
+                rw [ht] at hshift
+                rw [hterm] at hshift ⊢
+                refine weaken (fun h' u hq => ⟨hq.1, ?_⟩)
+                  (boundedRead_elem_holds hs hl hidx (by simp only [ite_true] at hlt; omega) hshift)
+                obtain ⟨-, rfl, hpres, hhole⟩ := hq
+                intro atom hat _
+                simp only [boundedReadAtom, boundedReadSlots, ite_true, List.mem_singleton] at hat
+                subst hat
+                refine ⟨s, ls, idx, ?_, by simp [hl, spineEntries], ?_, by simp only [ite_true] at hlt; omega, hpres, hhole⟩
+                · simp only [elementsOf, push]
+                  cases hpa : ρ a' <;> simp [Footprints.spineOf, Footprints.fieldsOf, hpa] at hs ⊢
+                  simp [hs]
+                · exact (IndexShift.eval_ofSlot (ε := ε) (ρ := push u ρ) (h := h') (k := i' + 1) (i := idx)).mpr
+                    (by simp [push, hb_slot, intValue, SafeIntegers.safeIntOfBits_complete (index_safeInt hidx)])
+            · simp [ht, boundedReadSlots, hf] at hc
+          | num b =>
+            by_cases hf : f = arraySpineKey
+            · subst hf
+              simp only [ht, boundedReadSlots, ite_true] at hc
+              cases hR : j.context[a]? with
+              | none => simp [hR] at hc
+              | some R =>
+                simp only [hR, Bool.and_eq_true, beq_iff_eq] at hc
+                obtain ⟨rfl, hrest'⟩ := hc
+                cases hidx' : indexOfBits b with
+                | none => simp [hidx'] at hrest'
+                | some idx =>
+                  simp only [hidx', Bool.and_eq_true] at hrest'
+                  obtain ⟨hbd, -⟩ := hrest'
+                  obtain ⟨s, ls, hs, hl, hlt⟩ := constLengthBound_sound hbd hk
+                  have hterm : instantiate 0 ρ (.elemAt (.readAt arraySpineKey (.var a')) (.num b)) =
+                      .elemAt (.readAt arraySpineKey (ρ a')) (.num b) := by
+                    simp [instantiate]
+                  rw [ht] at hshift
+                  rw [hterm] at hshift ⊢
+                  refine weaken (fun h' u hq => ⟨hq.1, ?_⟩)
+                    (boundedRead_elem_holds hs hl hidx' hlt hshift)
+                  obtain ⟨-, rfl, hpres, hhole⟩ := hq
+                  intro atom hat _
+                  simp only [boundedReadAtom, boundedReadSlots, ite_true, hidx', List.mem_singleton] at hat
+                  subst hat
+                  refine ⟨s, ls, idx, ?_, by simp [hl, spineEntries], ?_, hlt, hpres, hhole⟩
+                  · simp only [elementsOf, push]
+                    cases hpa : ρ a' <;> simp [Footprints.spineOf, Footprints.fieldsOf, hpa] at hs ⊢
+                    simp [hs]
+                  · simp [IndexShift.eval, Linear.Form.eval]
+            · simp [ht, boundedReadSlots, hf] at hc
+          | _ => simp [ht, boundedReadSlots] at hc
+        | _ => simp [ht, boundedReadSlots] at hc
+      | _ => simp [ht, boundedReadSlots] at hc
+    | _ => simp [ht, boundedReadSlots] at hc
+  refine weaken (fun h' u hq => ?_) hbase
+  obtain ⟨hks, ha⟩ := hq
+  exact HeapKnowledge.dischargeGuards_holds <| HeapKnowledge.withElementsAfter_holds
+    ⟨hks.1, hks.2.1, hks.2.2.1, hks.2.2.2.1, hks.2.2.2.2.1, fun atom hat hc' =>
+      (List.mem_append.mp hat).elim (hks.2.2.2.2.2 atom · hc') (ha atom · hc')⟩
 
 theorem boundedRead_normal_sound [DecidableEq ι] {G : NormalGraph ι} {images : InstanceImageCheck G}
     {j : Sequent ι} {k : Knowledge} {a i : Nat} {sub : PositiveCertificates.SubtypeChoices ι}
@@ -4496,7 +4896,7 @@ theorem guardedSpineSlots_empty {limit : Nat} :
   | .index _, _, _, hm | .length _ _, _, _, hm | .bound _ _ _, _, _, hm
   | .int _, _, _, hm | .pastSafe _, _, _, hm | .linear _, _, _, hm
   | .either _ _, _, _, hm | .element _ _ _, _, _, hm | .every _ _ _ _ _, _, _, hm
-  | .atIndex _ _ _ _ _, _, _, hm | .apart _ _ _ _, _, _, hm | .same _ _, _, _, hm | .ownKey _ _, _, _, hm => by
+  | .atIndex _ _ _ _ _, _, _, hm | .apart _ _ _ _, _, _, hm | .same _ _, _, _, hm | .ownKey _ _, _, _, hm | .closure _ _ _, _, _, hm => by
     simp [guardedSpineSlots] at hm
 
 /-- Array-length paths `(s, p)` unconditionally defined by `k.indices` with
@@ -5385,37 +5785,6 @@ with the index `k` present: a present cell keeps the spine, and a fresh
 cell is placed at `k` (`placeAt`). So `k < |x|` after it (`write-bound`), and
 where `k = |x|` before it, every linear fact over `|x|` and terms the write
 keeps holds with `|x|` one longer (`write-append`). -/
-
-/-! ## An index's bits denote an integer -/
-
-/-- **A double an index reads is a safe integer**: the bits `indexOfBits`
-reads as `i` are `±0` or `bitsOfNat i`. -/
-theorem index_safeInt {x : UInt64} {i : Nat} (h : indexOfBits x = some i) : SafeIntegers.SafeInt x i := by
-  obtain ⟨hd, hi⟩ := IndexNumbers.indexOfBits_denotes h
-  have hx := x.toNat_lt
-  rcases hd with ⟨hz, rfl⟩ | ⟨hs, h1, h2, hv⟩
-  · have h0 : (bitsOfNat 0).toNat = 0 := SafeIntegers.bitsOfNat_zero
-    refine ⟨by decide, ?_⟩
-    rcases hz with hz | hz
-    · exact .inl ⟨by decide, by show x.toNat = (bitsOfNat 0).toNat; rw [hz, h0]⟩
-    · exact .inr ⟨by decide, by show x.toNat = (bitsOfNat 0).toNat + 2 ^ 63; rw [hz, h0]⟩
-  · have hpos := IndexNumbers.denotes_pos hv
-    rcases IndexNumbers.denotes_bitsOfNat (L := i) (by omega) with ⟨-, h0⟩ | ⟨hs', h1', h2', hv'⟩
-    · omega
-    have hc := IndexNumbers.lex_scaled (m1 := x.toNat % 2 ^ 52 + 2 ^ 52) (m2 := (bitsOfNat i).toNat % 2 ^ 52 + 2 ^ 52)
-      (E1 := x.toNat / 2 ^ 52 % 2 ^ 11) (E2 := (bitsOfNat i).toNat / 2 ^ 52 % 2 ^ 11) (by omega) (by omega) h1 h1'
-    have hsc : IndexNumbers.scaled x = IndexNumbers.scaled (bitsOfNat i) := by rw [hv, hv']
-    unfold IndexNumbers.scaled at hsc
-    rw [hsc, Nat.compare_eq_eq.mpr rfl] at hc
-    have hy := (bitsOfNat i).toNat_lt
-    have key : ∀ o1 o2 : Ordering, o1.then o2 = .eq → o1 = .eq ∧ o2 = .eq := by decide
-    obtain ⟨he1, he2⟩ := key _ _ hc
-    have hE := Int.compare_eq_eq.mp he1
-    have hm := Nat.compare_eq_eq.mp he2
-    have d1 := Nat.div_add_mod x.toNat (2 ^ 52)
-    have d2 := Nat.div_add_mod (bitsOfNat i).toNat (2 ^ 52)
-    have heq : x.toNat = (bitsOfNat i).toNat := by omega
-    refine ⟨by rw [Int.natAbs_natCast]; omega, .inl ⟨Int.natCast_nonneg _, by rw [Int.natAbs_natCast]; exact heq⟩⟩
 
 open HeapKnowledge in
 /-- The change of a term: the receiver's length grows by the actual count. -/
@@ -7071,7 +7440,7 @@ private theorem unwrapGuarded_holds {links : HeapLinks.Links} {gs : List (Nat ×
   | .bound _ _ _, _, hu, _ | .int _, _, hu, _ | .pastSafe _, _, hu, _ | .linear _, _, hu, _
   | .either _ _, _, hu, _ | .element _ _ _, _, hu, _ | .fieldRead _ _ _, _, hu, _
   | .every _ _ _ _ _, _, hu, _ | .atIndex _ _ _ _ _, _, hu, _ | .apart _ _ _ _, _, hu, _
-  | .spineApart _ _ _ _, _, hu, _ | .elemSpineApart _ _ _ _, _, hu, _ | .bufferApart _ _ _ _, _, hu, _ | .same _ _, _, hu, _ | .ownKey _ _, _, hu, _ => by simp [unwrapGuarded] at hu
+  | .spineApart _ _ _ _, _, hu, _ | .elemSpineApart _ _ _ _, _, hu, _ | .bufferApart _ _ _ _, _, hu, _ | .same _ _, _, hu, _ | .ownKey _ _, _, hu, _ | .closure _ _ _, _, hu, _ => by simp [unwrapGuarded] at hu
 
 private theorem atomsUnderGuards_holds {k : Knowledge} {gs : List (Nat × GuardTag)} {ρ : Env} {h : Heap}
     (hk : Holds k ε ρ h) (hgs : ∀ g ∈ gs, ¬ g.2.holds (ρ g.1)) :
@@ -9650,7 +10019,7 @@ private theorem peelSlotGuards_wrap :
   | .index _, _, _, h | .length _ _, _, _, h | .bound _ _ _, _, _, h | .int _, _, _, h
   | .pastSafe _, _, _, h | .linear _, _, _, h | .either _ _, _, _, h | .element _ _ _, _, _, h
   | .fieldRead _ _ _, _, _, h | .every _ _ _ _ _, _, _, h | .atIndex _ _ _ _ _, _, _, h
-  | .apart _ _ _ _, _, _, h | .spineApart _ _ _ _, _, _, h | .elemSpineApart _ _ _ _, _, _, h | .bufferApart _ _ _ _, _, _, h | .same _ _, _, _, h | .ownKey _ _, _, _, h => by
+  | .apart _ _ _ _, _, _, h | .spineApart _ _ _ _, _, _, h | .elemSpineApart _ _ _ _, _, _, h | .bufferApart _ _ _ _, _, _, h | .same _ _, _, _, h | .ownKey _ _, _, _, h | .closure _ _ _, _, _, h => by
     simp [peelSlotGuards] at h; obtain ⟨rfl, rfl⟩ := h; rfl
 
 private theorem wrapSlotGuards_elim {gs : List (Nat × GuardTag)} {F G : IndexFact}
@@ -10189,7 +10558,7 @@ private theorem factSeps_eq_nil_of_not_hasSepFact (ls : HeapLinks.Links) :
     · rw [factSeps_eq_nil_of_not_hasSepFact ls B hB]; split <;> rfl
   | .guarded _ (_ :: _) _ _, _ => rfl
   | .index _, _ | .length _ _, _ | .bound _ _ _, _ | .int _, _ | .pastSafe _, _ | .linear _, _ | .element _ _ _, _
-  | .fieldRead _ _ _, _ | .every _ _ _ _ _, _ | .atIndex _ _ _ _ _, _ | .same _ _, _ | .ownKey _ _, _ | .either _ _, _ => rfl
+  | .fieldRead _ _ _, _ | .every _ _ _ _ _, _ | .atIndex _ _ _ _ _, _ | .same _ _, _ | .ownKey _ _, _ | .closure _ _ _, _ | .either _ _, _ => rfl
 
 private theorem knowledgeQuery_eq_of_noNewSepFacts {k k' : Knowledge}
     (hl : k'.links = k.links) (hs : k'.separation = k.separation)
@@ -10825,7 +11194,7 @@ private theorem factKeptByDenseAppend_holds [DecidableEq ι] {G : NormalGraph ι
   | .index _, _, _, hkept, _ | .length _ _, _, _, hkept, _ | .bound _ _ _, _, _, hkept, _ | .int _, _, _, hkept, _
   | .pastSafe _, _, _, hkept, _ | .fieldRead _ _ _, _, _, hkept, _
   | .apart _ _ _ _, _, _, hkept, _ | .spineApart _ _ _ _, _, _, hkept, _ | .elemSpineApart _ _ _ _, _, _, hkept, _ | .bufferApart _ _ _ _, _, _, hkept, _
-  | .same _ _, _, _, hkept, _ | .ownKey _ _, _, _, hkept, _ => by
+  | .same _ _, _, _, hkept, _ | .ownKey _ _, _, _, hkept, _ | .closure _ _ _, _, _, hkept, _ => by
     simp [factKeptByDenseAppend] at hkept
 
 private theorem denseTags_sound [DecidableEq ι] {G : NormalGraph ι} {Γ : List (Ty ι)} {k : Knowledge}
@@ -11818,22 +12187,25 @@ theorem indexHolds_append {as bs : List HeapKnowledge.IndexAtom} {ρ h}
   run := fun j k e codes sums => (base.emptyArrays.run j k e codes sums).map fun out =>
     { out with indices := out.indices ++ (IndexWrites.stepAtoms G j.context k j.term ++
         IndexWrites.linearAtoms G j.context k j.term ++ IndexWrites.lengthAtoms k j.context j.term ++
-        IndexWrites.bitMaskAtoms j.context k j.term ++ IndexWrites.divAtoms j.context k j.term) }
+        IndexWrites.bitMaskAtoms j.context k j.term ++ IndexWrites.divAtoms j.context k j.term ++
+        IndexWrites.closureAtoms j.context j.term) }
   select := fun j k e codes sums => (base.emptyArrays.select j k e codes sums).map fun out =>
     { out with indices := out.indices ++ (IndexWrites.stepAtoms G j.context k j.term ++
         IndexWrites.linearAtoms G j.context k j.term ++ IndexWrites.lengthAtoms k j.context j.term ++
-        IndexWrites.bitMaskAtoms j.context k j.term ++ IndexWrites.divAtoms j.context k j.term) }
+        IndexWrites.bitMaskAtoms j.context k j.term ++ IndexWrites.divAtoms j.context k j.term ++
+        IndexWrites.closureAtoms j.context j.term) }
   sound := by
     intro j k e out codes sums hc hcodes hsums ε ρ n W h he hk hw hh href hρ
     simp only [CheckResult.map, Option.map_eq_some_iff] at hc
     obtain ⟨out0, hrun, rfl⟩ := hc
     have hs := base.emptyArrays.sound hrun hcodes hsums he hk hw hh href hρ
-    exact weaken (fun h' u hq => ⟨hq.1.1.1.1.1.1, hq.1.1.1.1.1.2.1, hq.1.1.1.1.1.2.2.1, hq.1.1.1.1.1.2.2.2.1, hq.1.1.1.1.1.2.2.2.2.1,
-      indexHolds_append hq.1.1.1.1.1.2.2.2.2.2
-        (indexHolds_append (indexHolds_append (indexHolds_append (indexHolds_append hq.1.1.1.1.2 hq.1.1.1.2) hq.1.1.2) hq.1.2) hq.2)⟩)
-      (IndexWrites.divAtoms_holds he hk
-        (IndexWrites.bitMaskAtoms_holds he hk
-          (IndexWrites.lengthAtoms_holds he hk (IndexWrites.linearAtoms_holds he hk (IndexWrites.stepAtoms_holds he hk hs)))))
+    exact weaken (fun h' u hq => ⟨hq.1.1.1.1.1.1.1, hq.1.1.1.1.1.1.2.1, hq.1.1.1.1.1.1.2.2.1, hq.1.1.1.1.1.1.2.2.2.1, hq.1.1.1.1.1.1.2.2.2.2.1,
+      indexHolds_append hq.1.1.1.1.1.1.2.2.2.2.2
+        (indexHolds_append (indexHolds_append (indexHolds_append (indexHolds_append (indexHolds_append hq.1.1.1.1.1.2 hq.1.1.1.1.2) hq.1.1.1.2) hq.1.1.2) hq.1.2) hq.2)⟩)
+      (IndexWrites.closureAtoms_holds
+        (IndexWrites.divAtoms_holds he hk
+          (IndexWrites.bitMaskAtoms_holds he hk
+            (IndexWrites.lengthAtoms_holds he hk (IndexWrites.linearAtoms_holds he hk (IndexWrites.stepAtoms_holds he hk hs))))))
   normal := base.emptyArrays.normal
   normal_sound := by
     intro j k e out codes sums hc hcodes hsums ε ρ n W h he hk hw hh href hn
@@ -11863,7 +12235,7 @@ every other step is `base`'s. -/
       else failure
     | .boundedRead a i p =>
       if IndexWrites.boundedReadCheck G images j k a i p then
-        pure (HeapKnowledge.shift k)
+        pure (IndexWrites.boundedReadOutput j.term k)
       else failure
     | .ownIndexRead a key p =>
       if IndexWrites.ownIndexReadCheck G images j k a key p then
@@ -11884,7 +12256,7 @@ every other step is `base`'s. -/
       else failure
     | .boundedRead a i p =>
       if IndexWrites.boundedReadCheck G images j k a i p then
-        pure (HeapKnowledge.shift k)
+        pure (IndexWrites.boundedReadOutput j.term k)
       else failure
     | .ownIndexRead a key p =>
       if IndexWrites.ownIndexReadCheck G images j k a key p then

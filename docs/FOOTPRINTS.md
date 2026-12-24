@@ -266,6 +266,12 @@ The predicate `Footprints.NoNonIndexOwnFields v` states that an array value carr
 
 A call signature may state `preClean` entry positions (`CallEffects.Effect.preClean`) requiring clean arrays at those positions (`CallEffects.Effect.Requires`, checked by `PromiseCalls.preconditionHolds` / `requiresTree_sound_clean` against the node's confined `ownedArr` slots, and checked contravariantly by `CallEffects.Effect.covers`). `%ElementAt%` uses `preClean: [1]` to state that a non-`undefined` read `xs[i]` on a clean array implies `safeInteger(i) && 0 <= i && i < xs.length` (sound under JS's `-0 === 0` property-key conversion), while leaving arbitrary potentially-polluted array parameters at the general fallback overload.
 
+## Callback return postconditions (`Callback-Post`)
+
+A higher-order factory signature (`Array.from`, `Array.prototype.map`) may state `resultElementsFrom : Option Nat` (`CallEffects.Effect.resultElementsFrom`, authored in foreign contracts as `@resultElementsFrom <param>`). Its semantic obligation in `CallEffects.PromiseWith` (`CallEffects.Effect.resultElementsPost`) requires that for any predicate $`Q_{\mathrm{elem}}`$ over element values and heaps that is preserved by the call's normal frame and established on every normal return of callback argument $`p`$ (under a callback signature admitted by `AdmitsCbAt` at `Acc`), every index $`0 \le k < s.\mathrm{length}`$ of the returned dense spine $`s`$ is present and satisfies $`Q_{\mathrm{elem}}`$.
+
+When a local closure body (`CodeEntry`) is certified by `SinglePass.run` with capture preconditions `capturePre` and return body clauses `returnBody` (computed in Lean by `computeCbPostCodes` from the closure's proved return-node knowledge and tracked in `PassChecker.ordinary cbPosts`), `Tm.makeAt` emits `IndexFact.closure slot code captures` (`IndexWrites.closureAtoms`), and `PromiseCalls.callbackResultEveryAtoms` verifies `capturePre` at the higher-order call site and lifts every clause of `returnBody` preserved by the call's normal frame (`BodyClause.preservedByClosed`) into `IndexFact.every` over the returned array.
+
 ## Argument-path spine regions
 
 Argument-path spine regions extend closed footprints with exceptions naming array spines reached from call positions along `@stable` field paths (`"x[*]"` and `"x.f[*]"` in `Effects<P, T>`). A region $`(i, p)`$ selects the optional spine location $`R_{i,p}(h_0, \rho_0)`$ reached from position $`i`$ along path $`p`$ in entry heap $`h_0`$:

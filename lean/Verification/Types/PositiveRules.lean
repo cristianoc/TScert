@@ -575,6 +575,7 @@ inductive CallArrow (compat : ι → ι → Bool) (elem : List ι → Option (Li
       CallArrow compat elem R L S q
   | rest : s ∈ S → RestFixed elem R s q → q.effect.poly = none → CallArrow compat elem R L S q
   | union : q.arguments = pre ++ (a ++ b) :: suffix → q.effect.poly = none →
+      q.effect.resultElementsFrom = none →
       CallArrow compat elem R L S { q with arguments := pre ++ a :: suffix } →
       CallArrow compat elem R L S { q with arguments := pre ++ b :: suffix } →
       CallArrow compat elem R L S q
@@ -749,9 +750,9 @@ theorem CallArrow.sound {G : NormalGraph ι} {η : MixedAssignment ι} {C : List
       rw [hp, hqn] at hpeq
       cases hpeq
     · exact hel.elim
-  | union he hqn _ _ hl hh =>
+  | union he hqn hqref _ _ hl hh =>
     rw [CallEffects.PolyArgsShort.eq_none hqn] at hl hh ⊢
-    simp only [PromiseWith, hqn] at hl hh ⊢
+    simp only [PromiseWith, hqn, Effect.resultElementsPost, hqref] at hl hh ⊢
     intro j hj U hx hu heap hok hvr r hrv hrm hrr args hvals har ha
     rw [he] at ha
     rcases short_union _ _ _ _ ha with ha | ha
@@ -1550,8 +1551,11 @@ theorem fixed_calls_pack_sound {G : NormalGraph ι} {η : MixedAssignment ι} {R
     obtain ⟨hopt, hrest, hrecv, hd, hres, heff, htpoly⟩ := hc
     have hppoly : p.effect.poly = none := (Effect.covers_sound heff).2.2.2.1.trans htpoly
     rw [CallEffects.PolyArgsShort.eq_none hppoly] at hv
-    simp only [PromiseWith, hppoly, htpoly] at hv ⊢
-    intro j hj U hx hu heap hh hvr r hrv hrm hrr args hvals har ha hq
+    refine hv.weakenWith' (Effect.covers_sound heff) (fun _ _ _ _ h => h)
+      (fun j hj U r hrm => hr j hj _ _ hrecv U r hrm)
+      (fun j hj U args ha => ?_)
+      (fun m hm V u hu => hr m hm _ _ hres V u hu)
+      (fun pe hp => by rw [hppoly] at hp; cases hp)
     obtain ⟨hshort, hpack⟩ := ha
     simp only [List.length_map] at hshort hpack
     have htup := mixed_pack_exact hP hopt hrest hpack
@@ -1573,16 +1577,7 @@ theorem fixed_calls_pack_sound {G : NormalGraph ι} {η : MixedAssignment ι} {R
         have := ArgsT_append hfix htup
         rw [List.take_append_drop, ← List.map_append] at this
         exact ArgsShort_of_exact this
-    obtain ⟨result, hi, hsafe⟩ := hv j hj U hx hu heap hh hvr r hrv
-      (hr j hj _ _ hrecv U r hrm) hrr args hvals har (Domains.short (hr j hj) hd hall)
-      ((Effect.covers_sound heff).2.2.1 r args heap hq)
-    exact ⟨result, hi,
-      HeapObservations.SafePostExcV.consequence_below' (fun _ _ _ _ h => h) (fun m hm V u hu =>
-        (Effect.covers_sound heff).2.1 _ args m V u (Effect.result_mono p.effect
-          (fun u hu => hr m (by omega) _ _ hres V u hu) (fun u hu => hr m (by omega) _ _ hres V u hu) hu))
-      (fun _ _ _ _ _ hp => ⟨fun h1 h2 h3 h4 h5 h6 => (Effect.covers_sound heff).1 .normal r args _ _ _ (CallEffects.callEnv_rootsOk hrr har) (hp.1 h1 h2 h3 h4 h5 h6),
-        fun hco => hp.2 ((Effect.covers_sound heff).2.2.2.2 hco)⟩)
-      (fun _ _ _ _ _ hp h1 h2 h3 h4 h5 h6 => (Effect.covers_sound heff).1 .exceptional r args _ _ _ (CallEffects.callEnv_rootsOk hrr har) (hp h1 h2 h3 h4 h5 h6)) hsafe⟩
+    exact Domains.short (hr j hj) hd hall
   · exact hc.elim
 
 /-- A position covered by another: a present source position needs a target

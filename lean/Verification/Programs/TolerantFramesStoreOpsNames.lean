@@ -210,6 +210,29 @@ theorem indexFact_mapM_slots {f : Nat → Option Nat} :
     · exact ⟨a, .inr (.inl rfl), ha⟩
     · obtain ⟨x, hx, e⟩ := indexShift_mapM_slots hidx y hy
       exact ⟨x, .inr (.inr hx), e⟩
+  | closure s code caps =>
+    intro F' h y hy
+    simp only [IndexFact.mapM, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
+      Option.some.injEq] at h
+    obtain ⟨s', hs, caps', hcaps, rfl⟩ := h
+    simp only [IndexFact.slots, List.mem_cons] at hy ⊢
+    rcases hy with rfl | hy
+    · exact ⟨s, .inl rfl, hs⟩
+    · suffices ∀ {xs ys : List Nat}, xs.mapM f = some ys → y ∈ ys → ∃ x ∈ xs, f x = some y by
+        obtain ⟨x, hx, hfx⟩ := this hcaps hy
+        exact ⟨x, .inr hx, hfx⟩
+      intro xs
+      induction xs with
+      | nil => intro ys hm hy; simp at hm; subst hm; cases hy
+      | cons hd tl ih =>
+        intro ys hm hy
+        simp only [List.mapM_cons, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
+          Option.some.injEq] at hm
+        obtain ⟨hd', hhd, tl', htl, rfl⟩ := hm
+        rcases List.mem_cons.mp hy with rfl | hy
+        · exact ⟨hd, List.mem_cons_self .., hhd⟩
+        · obtain ⟨x, hx, hfx⟩ := ih htl hy
+          exact ⟨x, List.mem_cons_of_mem _ hx, hfx⟩
   | _ =>
     intro F' h y hy
     simp only [IndexFact.mapM, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
