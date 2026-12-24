@@ -162,6 +162,7 @@ export function indexFact(f: IndexFact, name: Namer): string | null {
     return `apart(${pathText(a.slot, a.path, name)}, ${pathText(a.other, a.otherPath, name)})`;
   }
   if (f.same !== undefined) return `${name(f.same.slot)} === ${name(f.same.other)}`;
+  if (f.ownKey !== undefined) return `ownKey(${name(f.ownKey.object)}, ${name(f.ownKey.key)})`;
   if (f.spineApart !== undefined) {
     const a = f.spineApart;
     return `apart(${pathText(a.slot, a.path, name)}, ${pathText(a.other, a.otherPath, name)})`;

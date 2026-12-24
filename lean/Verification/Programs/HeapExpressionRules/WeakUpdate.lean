@@ -709,7 +709,7 @@ frame. Subtype comparisons retain unfinished work through the step validation. -
         (writeOutput k i v fld R
           (fieldChanges G (expand G (j.context.getD i [])) fld) (stableFirst G j.context)) codes sums tree
     | none => failure
-  | .boundedWrite .. | .boundedRead .. => failure
+  | .boundedWrite .. | .boundedRead .. | .ownIndexRead .. => failure
 
 @[nospecialize] def checkStepUsing [DecidableEq ι] (G : NormalGraph ι) (images : InstanceImageCheck G) (j : Sequent ι)
     (k : Knowledge) (step : StepEvidence ι) (codes : CodeEntry ι → Bool := fun _ => false)
@@ -811,7 +811,7 @@ theorem checkStepUsing_eq [DecidableEq ι] (G : NormalGraph ι) (images : Instan
       then some (writeOutput k i v fld R
           (fieldChanges G (expand G (j.context.getD i [])) fld) (stableFirst G j.context)) else none
     | none => none
-  | .boundedWrite .. | .boundedRead .. => none := by
+  | .boundedWrite .. | .boundedRead .. | .ownIndexRead .. => none := by
   cases step <;> simp only [checkStepUsing, checkStepResult, checkedOutput_value,
     CheckResult.value_bind_const,
     CheckResult.accepted_ofBool,
@@ -1061,7 +1061,7 @@ theorem checkStep_sound [DecidableEq ι] {G : NormalGraph ι} {images : Instance
           (hρ ⟨_, _, _, _, rfl⟩)
       · contradiction
     · contradiction
-  | boundedWrite | boundedRead =>
+  | boundedWrite | boundedRead | ownIndexRead =>
     simp only [checkStepUsing_eq] at hc
     cases hc
 

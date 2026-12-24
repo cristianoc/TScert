@@ -2582,10 +2582,7 @@ theorem HasTyUsing.sound {G : NormalGraph ι} {images : PositiveCertificates.Ins
           obtain ⟨c, hc, hlen, hps, ⟨pr, hpr⟩, heff⟩ := hL y hy
           have hc' := CallEffects.callsT_select hon.1 (List.mem_map_of_mem (List.mem_map_of_mem hc))
           have hle := CoveredCallUsing.params hlen hps
-          have hcpoly : c.effect.poly = none := by
-            have hk := Effect.bindCovers_keeps heff
-            simp only [Effect.keeps, Bool.and_eq_true, Option.isNone_iff_eq_none] at hk
-            exact hk.1.2
+          have hcpoly : c.effect.poly = none := Effect.keeps_poly (Effect.bindCovers_keeps heff)
           have hypoly : y.effect.poly = none := ((Effect.covers_sound (Effect.bindCovers_covers heff)).2.2.2.1).symm
           have ht : CallEffects.callsT (excOf G) [⟨MethodMembers.hostIn (ρ i) (m.receivers.map (meaning G)), y.arguments.map (meaning G), meaning G y.result, c.effect⟩]
               (q + 2) U u :=

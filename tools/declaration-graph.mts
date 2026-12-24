@@ -3477,6 +3477,7 @@ function graphSpecLibrary(g: GraphState): SpecLibrary {
     },
     libraryFile: g.libraryFile,
     reviewed: (body, read) => compatibilityReviewed(g.client, g.probeProgram, body, read),
+    collectionIterator: element => graphCollectionIterator(g, emptyDeclarationReading, element),
   };
 }
 
@@ -3485,8 +3486,10 @@ function graphMarkOf(g: GraphState, identity: DeclarationIdentity): number {
 }
 
 function graphCollectionIterator(g: GraphState, reading: DeclarationReading, element: TypeTerm): TypeTerm {
-  if (!g.outputs.collectionDefinitions.length) g.outputs.collectionDefinitions.push(nativeCollectionIteratorDefinition(
-    graphMarkOf(g, collectionIteratorMark), argument => graphLibraryReference(g, reading, "IterableIterator", [argument])));
+  if (!g.outputs.collectionDefinitions.length) {
+    g.outputs.collectionDefinitions.push(nativeCollectionIteratorDefinition(
+      graphMarkOf(g, collectionIteratorMark), args => graphLibraryReference(g, reading, "IterableIterator", [...args])));
+  }
   return nativeCollectionIterator(element);
 }
 
@@ -4093,6 +4096,7 @@ function collectIterationsAndIntrinsics(g: GraphState): void {
   const collections = new Map<string, string>([
     ["Set", iterateSetName], ["Map", iterateMapName],
     ["SetIterator", iterateIteratorName], ["MapIterator", iterateIteratorName],
+    ["ArrayIterator", iterateIteratorName],
     ["RegExpStringIterator", iterateRegExpStringName], ["Segments", iterateSegmentsName],
   ]);
   const iterationKind = (part: Type): string => {

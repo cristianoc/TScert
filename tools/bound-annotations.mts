@@ -305,6 +305,7 @@ type BoundExpr = { base: string | null; offset: number };
 type Atom = { k: "safeInteger"; of: string } | { k: "compare"; op: string; left: Linear; right: Linear } |
   { k: "forall"; binder: string; array: string; start: BoundExpr | null; stop: BoundExpr | null; elemGuards: Guard[]; body: Atom[][] } |
   { k: "distinct"; left: string; right: string } |
+  { k: "ownKey"; object: string; key: string } |
   { k: "elemTag"; elem: string; tag: GuardTag; negated: boolean };
 /** A guard `p === tag ||`, and a clause: its guards in order, then its
  * conjunction. */
@@ -340,7 +341,7 @@ function parseClause(ts: Token[], indexExprs: Map<string, Linear> = new Map()):
       if (tok.k === "op" && (tok.v === "&&" || tok.v === "||" || tok.v === "!" ||
           tok.v === "<" || tok.v === "<=" || tok.v === ">" || tok.v === ">=" ||
           tok.v === "===" || tok.v === "!==")) return true;
-      if (tok.k === "name" && (tok.v === "forall" || tok.v === "safeInteger")) return true;
+      if (tok.k === "name" && (tok.v === "forall" || tok.v === "safeInteger" || tok.v === "ownKey")) return true;
     }
     return false;
   };
@@ -502,7 +503,7 @@ function parseClause(ts: Token[], indexExprs: Map<string, Linear> = new Map()):
   };
   const guard = (): Effects<{ values: "any"; spines: "grow" }, Guard | null> => {
     const x = peek();
-    if (!x || x.k !== "name" || x.v === "safeInteger") return null;
+    if (!x || x.k !== "name" || x.v === "safeInteger" || x.v === "ownKey") return null;
     const path = variable();
     if (path === null) return null;
     const eq = isOp("===");
@@ -521,7 +522,7 @@ function parseClause(ts: Token[], indexExprs: Map<string, Linear> = new Map()):
   };
   const elemGuard = (): Effects<{ values: "any"; spines: "grow" }, Guard | null> => {
     const x = peek();
-    if (!x || x.k !== "name" || x.v === "safeInteger") return null;
+    if (!x || x.k !== "name" || x.v === "safeInteger" || x.v === "ownKey") return null;
     const base = variable();
     if (base === null) return null;
     const path = element(base);
@@ -590,6 +591,17 @@ function parseClause(ts: Token[], indexExprs: Map<string, Linear> = new Map()):
       const of = element(v);
       if (of === null || !expect(")")) return null;
       return { k: "safeInteger", of };
+    }
+    if (t && t.k === "name" && t.v === "ownKey") {
+      at++;
+      if (!expect("(")) return null;
+      const objTok = take();
+      if (!objTok || objTok.k !== "name") return fail("`ownKey` takes an object parameter name and a key parameter name");
+      if (!expect(",")) return null;
+      const keyTok = take();
+      if (!keyTok || keyTok.k !== "name") return fail("`ownKey` takes an object parameter name and a key parameter name");
+      if (!expect(")")) return null;
+      return { k: "ownKey", object: objTok.v, key: keyTok.v };
     }
     // `p !== q` of two array paths (ARITHMETIC.md, "Spine separation"), or
     // `p[q] === tag` / `p[q] !== tag` on an indexed array element.
@@ -808,6 +820,7 @@ export function indexFactPositions(f: IndexFact): Effects<{ values: "any"; spine
   if (f.bufferApart !== undefined) return [f.bufferApart.slot, f.bufferApart.other];
   if (f.apart !== undefined) return [f.apart.slot, f.apart.other];
   if (f.same !== undefined) return [f.same.slot, f.same.other];
+  if (f.ownKey !== undefined) return [f.ownKey.object, f.ownKey.key];
   if (f.linear !== undefined) {
     const F = f.linear.fact;
     const form = F.le !== undefined ? F.le.form : F.ne.form;
@@ -834,7 +847,7 @@ export function clauseCurrentRoots(text: string): Effects<{ values: "any"; spine
 function rootsOf(text: string, current: boolean): Effects<{ values: "any"; spines: "grow" }, string[]> {
   const ts = tokens(text);
   if (typeof ts === "string") return [];
-  const words = new Set(["forall", "in", "safeInteger", "null", "undefined", "true", "false"]);
+  const words = new Set(["forall", "in", "safeInteger", "ownKey", "null", "undefined", "true", "false"]);
   const binders = new Set<string>();
   const ofPositions = new Set<number>();
   for (let i = 0; i < ts.length; i++) {
@@ -1271,6 +1284,16 @@ export function elaborateRequires(clauses: readonly string[], params: readonly C
       if (r === null) return null;
       compared.push({ spineApart: { slot: l.slot, path: l.path, other: r.slot, otherPath: r.path } });
     }
+    for (const a of atoms) {
+      if (a.k !== "ownKey") continue;
+      if (activeGuardElem !== null)
+        return fail("a guarded indexed-element clause cannot state `ownKey`");
+      const obj = param(a.object);
+      if (obj === null) return null;
+      const key = param(a.key);
+      if (key === null) return null;
+      compared.push({ ownKey: { object: obj.position, key: key.position } });
+    }
     // `forall i in p: C` (ARITHMETIC.md, "Quantified clauses"): for
     // every index of the array or typed array `p` reads, below its length
     // or its typed-array length, `C` holds of the index `i`, the element
@@ -1440,6 +1463,7 @@ export function elaborateRequires(clauses: readonly string[], params: readonly C
             body.push({ guarded: { target, tag: b.tag, body: { le: { form: [], bound: -1 } } } });
             continue;
           }
+          if (b.k === "ownKey") return fail("a `forall` body states no `ownKey`");
           if (b.k !== "safeInteger") continue;
           const si = splitIndexed(b.of);
           if (getRefused() !== null) return null;

@@ -17,7 +17,7 @@ two graphs from a pair of root types, and its soundness.
    the roots, structural on `fuel`, builds a label map `φ` as a hash map.
    A pair's rows give the pairs of their operands: clauses are paired by
    their skeleton (`skeleton`: the clause with each operand replaced by its
-   size, so constructor, keys, literals, flags and effects included), else
+   distinct-member count, so constructor, keys, literals, flags and effects included), else
    by their skeleton with the keyed conjunctions in key order (`keyOrder`),
    and a union's members by the shape of their rows to depth two
    (`sameDeepShape`: the row's shape and its operands' members' shapes),
@@ -64,12 +64,21 @@ variable {ι κ : Type} [DecidableEq ι] [Hashable ι] [DecidableEq κ] [Hashabl
 
 /-! ## The proposal -/
 
-/-- A clause's skeleton: each operand replaced by its size. -/
-@[nospecialize] def skeleton {α : Type} (c : Clause (List α)) : Clause Nat := c.map List.length
+/-- Distinct-member count of an operand list, invariant under deduplication
+(`canonNatList`). O(1) without allocation for operands of length ≤ 2. -/
+@[nospecialize] def distinctCount {α : Type} [BEq α] [Hashable α] : List α → Nat
+  | [] => 0
+  | [_] => 1
+  | [a, b] => if a == b then 1 else 2
+  | xs => (Std.HashSet.ofList xs).size
+
+/-- A clause's skeleton: each operand replaced by its distinct-member count. -/
+@[nospecialize] def skeleton {α : Type} [BEq α] [Hashable α] (c : Clause (List α)) : Clause Nat :=
+  c.map distinctCount
 
 /-- A row's shape: its kind, whether it is a scheme, a meet or a built-in
 prototype, and its clauses' skeletons. -/
-@[nospecialize] def shapeKey {α : Type} (G : NormalGraph α) (i : α) :
+@[nospecialize] def shapeKey {α : Type} [BEq α] [Hashable α] (G : NormalGraph α) (i : α) :
     Option ParameterKind × Bool × Bool × Option String × List (Clause Nat) :=
   (G.parameterKinds i, (G.schemes i).isSome, (G.meets i).isSome, (G.protos i).map Prod.fst, (G.rows i).map skeleton)
 

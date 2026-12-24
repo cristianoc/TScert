@@ -70,6 +70,10 @@ export type SpecEntry = {
    * the native collection iterator (`NativeIterator`, a `Set`'s or a
    * `Map`'s `SetIterator<T>` or `MapIterator<T>`). */
   resultAs?: "Iterator" | "IterableIterator" | "NativeIterator";
+  /** Optional extra type arguments passed to `resultAs` after the declared
+   * result's element argument (for example `undefined` for `TReturn` on
+   * `Iterator<T, undefined>` / `IterableIterator<T, undefined>`). */
+  resultAsExtraArgs?: readonly TypeTerm[];
   /** A reviewed restriction on a quantified parameter. Required when native
    * coercion could otherwise call an arbitrary client method. */
   bounds?: Map<string, TypeTerm>;
@@ -159,14 +163,14 @@ export const collectionIteratorMark: DeclarationIdentity =
 export const nativeCollectionIteratorIdentity: DeclarationIdentity =
   nativeCollectionIteratorTemplate.declaration;
 export function nativeCollectionIteratorDefinition(mark: number,
-    iterator: (element: TypeTerm) => TypeTerm): TypeDefinition {
+    iterableIterator: (args: readonly TypeTerm[]) => TypeTerm): TypeDefinition {
   return nativeCollectionIteratorTemplate.build({
     symbol: key => {
       if (key === "CollectionIterator") return mark;
       throw Error(`unexpected symbol key ${key} in NativeCollectionIterator`);
     },
     reference: (name, args) => {
-      if (name === "IterableIterator" && args[0] !== undefined) return iterator(args[0]);
+      if (name === "IterableIterator" && args.length > 0) return iterableIterator(args);
       return undefined;
     },
   });
@@ -218,6 +222,7 @@ export type SpecLibrary = {
    * library resolution. */
   libraryFile: (file: ts.SourceFile) => boolean;
   reviewed: ReviewedReader;
+  collectionIterator: (element: TypeTerm) => TypeTerm;
 };
 
 /** Read `body`, an interface's binders and members (`<T> { ... }`), as the
@@ -761,11 +766,11 @@ function prototype(checker: Checker, at: Node, library: SpecLibrary, proto: Prot
       if (!argument || others.length) throw Error(`${entry.from}.${entry.name} has no element type to state`);
       return typeTerm(scope, argument, member);
     };
-    // A prototype's iterator is no collection's: its result is a library interface.
-    if (entry.resultAs === "NativeIterator") throw Error(`${entry.from}.${entry.name}: a prototype states no collection iterator`);
-    const stated = entry.result ?? (entry.resultAs
-      ? library.reference(interfaceOf(entry.resultAs), [resultArgument()], span)
-      : entry.resultIsReceiver ? receiver : undefined);
+    const stated = entry.result ?? (entry.resultAs === "NativeIterator"
+      ? library.collectionIterator(resultArgument())
+      : entry.resultAs
+        ? library.reference(interfaceOf(entry.resultAs), [resultArgument(), ...(entry.resultAsExtraArgs ?? [])], span)
+        : entry.resultIsReceiver ? receiver : undefined);
     const forms = entry.stated
       ? entry.stated.map(f => ({ k: "function", effect: f.effect ?? entry.effect ?? proto.effect, receiver: f.receiver ?? null,
           params: f.params, rest: f.rest ?? null, result: f.result,

@@ -206,6 +206,7 @@ type ParsedReturn = {
   readonly freshBuffer: boolean;
   readonly promise: ParsedPromise | null;
   readonly resultAs: ResultAs | null;
+  readonly resultAsExtraArgs?: readonly TypeTerm[];
   readonly resultIsReceiver: boolean;
   readonly hasWrapper: boolean;
 };
@@ -1492,6 +1493,7 @@ class ContractParser {
           ...(explicitBinders === undefined ? {} : { binders: explicitBinders }),
           ...(single.ret.resultIsReceiver ? { resultIsReceiver: true } : {}),
           ...(single.ret.resultAs === null ? {} : { resultAs: single.ret.resultAs }),
+          ...(single.ret.resultAsExtraArgs?.length ? { resultAsExtraArgs: single.ret.resultAsExtraArgs } : {}),
           ...(boundsMap.size === 0 ? {} : { bounds: boundsMap }),
           ...(singleEffect === undefined ? {} : { effect: singleEffect }),
         });
@@ -2502,12 +2504,18 @@ class ContractParser {
       this.next();
       this.expect(SyntaxKind.LessThanToken, `'<' after ${resultAs}`);
       const elem = this.parseType(binders, effectVars);
+      const extraArgs: TypeTerm[] = [];
+      while (resultAs !== "NativeIterator" && this.current() === SyntaxKind.CommaToken) {
+        this.next();
+        extraArgs.push(this.parseType(binders, effectVars).type);
+      }
       this.expect(SyntaxKind.GreaterThanToken, `'>' closing ${resultAs}`);
       return {
         result: elem.type,
         fresh, freshRegion, freshObject, freshBuffer,
         promise: null,
         resultAs,
+        ...(extraArgs.length ? { resultAsExtraArgs: extraArgs } : {}),
         resultIsReceiver: false,
         hasWrapper: true,
       };

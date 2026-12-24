@@ -180,7 +180,7 @@ Each storage position in a record carries its `StorageRole` (`field`, `cell`, or
 - `readView`: reads a readonly view $`(\kappa{:}A)\in\psi`$ (for `length`, requires $`\exists b.\;\mathsf{num}(b)\notin A`$ via `lengthExcluded`).
 - `lenView`: reads a `length` view admitting all numbers via $`\mathsf{if}\ \mathsf{isArray}(x_i)\ \mathsf{then}\ |x_i.\sigma_{\mathrm{arr}}|\ \mathsf{else}\ x_i.\mathtt{length}`$.
 - `readOptional`: reads an optional field $`(\kappa{:}^{r}A)\in\omega`$ with $`\kappa\notin\mathsf{Inh}`$ (`inheritedKey`) at $`A\cup\mathsf{Undefined}`$.
-- `readDict` / `indexDict`: reads a dictionary index $`(\theta{:}A)\in\overline{D}`$ at $`A\cup\mathsf{Undefined}`$, requiring $`\kappa\notin\mathsf{Inh}`$ (and excluding arbitrary string keys in `indexDict` to avoid `Object.prototype` keys).
+- `readDict` / `indexDict`: reads a dictionary index $`(\theta{:}A)\in\overline{D}`$ at $`A\cup\mathsf{Undefined}`$, requiring $`\kappa\notin\mathsf{Inh}`$ (and excluding arbitrary string keys in `indexDict` to avoid `Object.prototype` keys; dynamic string keys certified own by `IndexFact.ownKey` from `Object.hasOwn` are checked by `StepEvidence.ownIndexRead` at $`A`$ without `Object.prototype` fallback).
 - `readProto`: delegates a key excluded by an own-key bound to the prototype field's record (`Step.readProto`, `read_proto_rule`).
 - `allocDict`: allocates a literal directly at a writable dictionary type (with no own-key bound), requiring matching field types and `StorageRole`s across overlapping writable indices and optional fields.
 

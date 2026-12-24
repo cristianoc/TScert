@@ -596,6 +596,9 @@ def rerootFact (root : Nat → Option (Nat × List String)) : HeapKnowledge.Inde
   | .same a b => do
     let (a', pa) ← root a; let (b', pb) ← root b
     if pa.isEmpty && pb.isEmpty then pure (.same a' b') else none
+  | .ownKey a b => do
+    let (a', pa) ← root a; let (b', pb) ← root b
+    if pa.isEmpty && pb.isEmpty then pure (.ownKey a' b') else none
 
 theorem readPath_append {h : Heap} :
     ∀ {p q : List String} {u v : Val},
@@ -1004,6 +1007,16 @@ theorem rerootFact_sound {root : Nat → Option (Nat × List String)} {ρ ρ' : 
     simp only [HeapKnowledge.IndexFact.HoldsAt, HeapKnowledge.PathBuffersApart,
       readPath_append (hroot a a' pa hra), readPath_append (hroot b b' pb hrb)]
   | same a b =>
+    intro F' hr
+    simp only [rerootFact, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def] at hr
+    obtain ⟨⟨a', pa⟩, hra, ⟨b', pb⟩, hrb, hif⟩ := hr
+    split at hif
+    · rename_i hp
+      simp only [Bool.and_eq_true, List.isEmpty_iff] at hp
+      obtain ⟨rfl, rfl⟩ := hp; cases hif
+      simp only [HeapKnowledge.IndexFact.HoldsAt, hnil a a' hra, hnil b b' hrb]
+    · cases hif
+  | ownKey a b =>
     intro F' hr
     simp only [rerootFact, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def] at hr
     obtain ⟨⟨a', pa⟩, hra, ⟨b', pb⟩, hrb, hif⟩ := hr

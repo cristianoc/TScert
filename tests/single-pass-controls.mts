@@ -2950,6 +2950,57 @@ control("forged fragment: preClean canonical decoding and clean-array ownership"
   say("preClean: empty preClean refused at decode; preClean on non-owned-array slot refused");
 });
 
+control("forged fragment: ownKey postcondition and ownIndexRead step boundary", async (): Promise<void> => {
+  // `ownIndexRead` requires `IndexFact.ownKey receiver key` in active knowledge
+  // with matching receiver/key slots and well-formed `ownKey` decoding.
+  const artifacts = run("hasown-dynamic-key-read");
+  const unit = unitOf(fragmentAst(artifacts), "lookupOwn");
+  const forgeOwnKey = (name: string, edit: (normal: Record<string, unknown>, guardedBody: Record<string, unknown>) => void): string => {
+    const ast = fragmentAst(artifacts);
+    let found = 0;
+    visitAll(ast, (value) => {
+      if (isObject(value.effect) && isObject(value.effect.exits) && isObject(value.effect.exits.normal) &&
+          Array.isArray(value.effect.exits.normal.ensures)) {
+        for (const entry of value.effect.exits.normal.ensures) {
+          if (isObject(entry) && isObject(entry.operation) && isObject(entry.operation.post) &&
+              isObject(entry.operation.post.fact) && isObject(entry.operation.post.fact.fact) &&
+              isObject(entry.operation.post.fact.fact.guarded) &&
+              isObject(entry.operation.post.fact.fact.guarded.body) &&
+              isObject(entry.operation.post.fact.fact.guarded.body.ownKey)) {
+            edit(value.effect.exits.normal, entry.operation.post.fact.fact.guarded.body);
+            found++;
+          }
+        }
+      }
+    });
+    assert.ok(found > 0, "hasown-dynamic-key-read emits a guarded ownKey postcondition");
+    return forged(artifacts, name, ast);
+  };
+
+  // 1. Swapping `object` and `key` in `ownKey` refuses `map[key]` at `ownIndexRead`.
+  const swapped = pass(forgeOwnKey("forged-ownkey-swapped", (_normal, body) => {
+    const ok = body.ownKey;
+    if (isObject(ok)) {
+      const obj = ok.object;
+      ok.object = ok.key;
+      ok.key = obj;
+    }
+  }));
+  refused(swapped, unit, "forged swapped ownKey slots", /a read at a key that may name a member every object inherits from/);
+
+  // 2. Stripping the `ownKey` postcondition from `Object.hasOwn` refuses `map[key]`.
+  const dropped = pass(forgeOwnKey("forged-ownkey-dropped", (normal) => {
+    normal.ensures = [];
+  }));
+  refused(dropped, unit, "forged dropped ownKey postcondition", /a read at a key that may name a member every object inherits from/);
+
+  // 3. Malformed `ownKey` JSON (missing `key`) is rejected by Lean's effect decoder.
+  refusedAtRead(forgeOwnKey("forged-ownkey-malformed", (_normal, body) => {
+    body.ownKey = { object: 1 };
+  }), unit, "forged malformed ownKey", /ownKey|effect/i);
+  say("ownKey: swapped slots, dropped postcondition, and malformed ownKey JSON all refused");
+});
+
 infraControl("run retention: only requested runs are kept", async (): Promise<void> => {
   // A long-lived caller retains only explicitly requested runs, including
   // replayed results and results whose consumer throws.

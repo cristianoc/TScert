@@ -1077,7 +1077,7 @@ theorem PromiseWith.bound {effect : Effect} {Acc Rest : ArgFam} {Rt R Rc : Fam}
     PromiseWith Ξ (effect.drop pre.length) Rest Rc R k W (.objAt fs (.bound tv rv pre) oid) cbSig' := by
   have hpoly : effect.poly = none := Effect.keeps_poly hkeeps
   simp only [PromiseWith, hpoly, Effect.drop] at ht ⊢
-  intro j hj U hx hu heap hh hvr r hv _ _ args hargs har ha _
+  intro j hj U hx hu heap hh hvr r hv _ _ args hargs har ha hreq
   refine ⟨_, .bound hv hargs, ?_⟩
   have hobj : RefsOk U tv ∧ RefsOk U rv ∧ ∀ a ∈ pre, RefsOk U a := by
     refine ⟨fun x hx => hvr x ?_, fun x hx => hvr x ?_, fun a ha x hx => hvr x ?_⟩ <;>
@@ -1110,7 +1110,7 @@ theorem PromiseWith.bound {effect : Effect} {Acc Rest : ArgFam} {Rt R Rc : Fam}
       RefsOk_trunc _ ((RefsOk_invoke.mp hinv).2.2 a ha)
     obtain ⟨res, hinv', hsafe⟩ := ht i hi _ hxU hu' heap hh' (RefsOk_trunc _ hobj.1) rv hrv hr'
       (RefsOk_trunc _ hobj.2.1) (pre ++ args) hall hall' (hprefix i hi _ hxU args ha')
-      (Effect.requires_none (Effect.keeps_requires hkeeps) (Effect.keeps_pre hkeeps) (Effect.keeps_preClean hkeeps) rv (pre ++ args) heap)
+      (Effect.requires_of_drop hkeeps hreq)
     dsimp only at hsafe ⊢
     change SafePostExcV Ξ ((effect.drop pre.length).result R ((effect.drop pre.length).promised args))
       (fun k' V' after v => (effect.drop pre.length).exitPostW .normal r args U heap k' V' after v ∧
@@ -1491,9 +1491,7 @@ theorem callsT_bound {effect : Effect} {Rt R Rc : Fam} {Ps Ds : List Fam}
     exact ⟨ht.1.scoped, hsr, hsp⟩
   · intro p hm
     cases List.mem_singleton.mp hm
-    have hpoly : effect.poly = none := by
-      simp only [Effect.keeps, Bool.and_eq_true, Option.isNone_iff_eq_none] at hkeeps
-      exact hkeeps.1.2
+    have hpoly : effect.poly = none := Effect.keeps_poly hkeeps
     have hdropPoly : (effect.drop pre.length).poly = none := by
       simp [Effect.drop]
     have h1 := ht.2 _ (List.mem_singleton_self _)

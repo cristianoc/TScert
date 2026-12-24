@@ -43,7 +43,7 @@ The system is sound and incomplete over $`\mathbb{Z}`$.
 \end{aligned}
 ```
 
-`IndexFact` (`Semantics/Footprints/IndexFacts.lean`) comprises: `index`, `length`, `bound`, `int`, `pastSafe`, `linear`, `either`, `guarded`, `element` (array element witness), `fieldRead` (field-read witness), `every` (quantified interval fact), `atIndex` (single-element fact), `apart` (element-region separation), `spineApart` (spine separation), `elemSpineApart` (nested element-spine separation), and `same` (slot equality witness).
+`IndexFact` (`Semantics/Footprints/IndexFacts.lean`) comprises: `index`, `length`, `bound`, `int`, `pastSafe`, `linear`, `either`, `guarded`, `element` (array element witness), `fieldRead` (field-read witness), `every` (quantified interval fact), `atIndex` (single-element fact), `apart` (element-region separation), `spineApart` (spine separation), `elemSpineApart` (nested element-spine separation), `bufferApart` (buffer separation), `same` (slot equality witness), and `ownKey` (own-property witness).
 
 **Entailment and range axioms.** Entailment (`HeapKnowledge.entailsKnown`, proved `entailsKnown_sound`) reads unconditional linear facts together with intrinsic bounds $`0\le|x|\le 2^{32}-1`$, $`0\le\mathrm{view}(x)\le 2^{53}-1`$, $`0\le\mathrm{strLength}(x)\le 2^{53}-1`$, and—when needed—safe-integer value ranges $`-(2^{53}-1)\le t\le 2^{53}-1`$ for every defined value term (`valueRange_holds`):
 

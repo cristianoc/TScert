@@ -372,7 +372,7 @@ theorem base_shape {G : NormalGraph ι} {images : InstanceImageCheck G} {j : Seq
   cases e with
   | ordinary p => exact absurd rfl (hord p)
   | written i v R q => exact absurd rfl (hwr i v R q)
-  | boundedWrite | boundedRead => simp at hc
+  | boundedWrite | boundedRead | ownIndexRead => simp at hc
   | pure e =>
     simp only at hc
     split at hc
@@ -511,7 +511,7 @@ closure's creation (`base_shape`), whose normal exit keeps every old
 location (`base_keeps`). -/
 def stepsNormal (e : StepEvidence ι) : Footprints.Closed :=
   match e with
-  | .ordinary _ | .written .. | .boundedWrite .. | .boundedRead .. => .top
+  | .ordinary _ | .written .. | .boundedWrite .. | .boundedRead .. | .ownIndexRead .. => .top
   | _ => .empty
 
 omit [DecidableEq ι] in

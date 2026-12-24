@@ -444,6 +444,8 @@ private theorem checkStepResult_plainOwnAlloc {G : NormalGraph ι} {images : Ins
     simp [HeapExpressionRules.checkStepResult] at hc
   | boundedRead _ _ _ =>
     simp [HeapExpressionRules.checkStepResult] at hc
+  | ownIndexRead _ _ _ =>
+    simp [HeapExpressionRules.checkStepResult] at hc
 
 private theorem selectedEffect_none_of_plainOwnAlloc {G : NormalGraph ι} {images : InstanceImageCheck G}
     {codes : CodeEntry ι → Bool} {sums : List (ReadSummary ι)} {k : HeapKnowledge.Knowledge} :
@@ -573,6 +575,28 @@ private theorem passRunChecker_plainOwnAlloc {G : NormalGraph ι} {images : Inst
         hkeepCallF, hfreshCallF, hownCallN, helemCallN, hreqCallF, Bool.false_eq_true, ↓reduceIte,
         HeapExpressionRules.checkStepResult] at hrun
       obtain ⟨_, h1, _⟩ := hrun; simp at h1
+  have hnotOIR : ∀ a k p, e = .ownIndexRead a k p → False := by
+    intro a key p heq; subst heq
+    cases pc with
+    | ordinary =>
+      simp only [passRunChecker, passOrdinary, ordinaryOver, Checker.keepingStable, Checker.boundedWrites,
+        CheckResult.map, Option.map_eq_some_iff] at hrun
+      obtain ⟨_, hoir, _⟩ := hrun
+      split at hoir
+      · rename_i hcb
+        unfold IndexWrites.ownIndexReadCheck at hcb
+        cases ht : j.term with
+        | makeAt _ _ _ => rw [ht] at hcb; simp at hcb
+        | letE _ _ => rw [ht] at hcb; simp at hcb
+        | _ => rw [ht] at hpo; simp [ProgramTyping.isPlainOwnAlloc] at hpo
+      · simp at hoir
+    | qualified _ _ =>
+      simp only [passRunChecker, Checker.withSubtyping, Checker.keepingStable, Checker.elementCalls,
+        Checker.requiringCalls, Checker.allocatingCalls, Checker.keepingOwnCalls, Checker.keepingCalls,
+        Checker.subtypingSteps, CheckResult.map, Option.map_eq_some_iff,
+        hkeepCallF, hfreshCallF, hownCallN, helemCallN, hreqCallF, Bool.false_eq_true, ↓reduceIte,
+        HeapExpressionRules.checkStepResult] at hrun
+      obtain ⟨_, h1, _⟩ := hrun; simp at h1
   cases pc with
   | ordinary =>
     have hok' := hok rfl
@@ -585,6 +609,7 @@ private theorem passRunChecker_plainOwnAlloc {G : NormalGraph ι} {images : Inst
     cases he : e with
     | boundedWrite a i v p => exact absurd he (hnotBW a i v p)
     | boundedRead a i p => exact absurd he (hnotBR a i p)
+    | ownIndexRead a key p => exact absurd he (hnotOIR a key p)
     | _ =>
       rw [he] at hrun hok'
       obtain ⟨_, hrun, _⟩ := hrun

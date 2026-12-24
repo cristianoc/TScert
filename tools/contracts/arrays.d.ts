@@ -4,7 +4,12 @@
 // Each member is checked verbatim against TypeScript's `lib.es*.d.ts` via
 // `@reviewed`, typechecked by `tools/tsconfig.json`, and every bounded member
 // is enforced against live Node execution by `tests/native-contracts.mts`.
-import type { FreshRegion, Guards, Sparse } from "./helpers.d.ts";
+import type {
+  FreshRegion,
+  Guards,
+  NativeIterator,
+  Sparse,
+} from "./helpers.d.ts";
 
 /** Primitives whose standard string conversion runs no client code. */
 type PrimitiveElement =
@@ -584,13 +589,18 @@ interface Array<T> {
   ): Effects<E, number>;
 
   /**
-   * Explicit comparator avoids element coercion (growing spines when the
-   * comparator's spine changes are at most `grow`); omitted comparator
-   * requires `StringConvertible` elements.
+   * Explicit comparator avoids element coercion; on a dense array a pure
+   * comparator permutes existing elements in place without changing `this`'s
+   * spine (`this.length`), while a `GrowSpines` comparator may grow spines;
+   * omitted comparator requires `StringConvertible` elements.
    * @spec ECMA-262 sec-array.prototype.sort
    * @from Array
    * @reviewed sort(compareFn?: (a: T, b: T) => number): this;
    */
+  sort(
+    this: Dense<T[]>,
+    compareFn: (a: T, b: T) => Effects<{}, number>,
+  ): Effects<{ "this[*]": "any" }, T[]>;
   sort<E extends AtMost<GrowSpines>>(
     compareFn: (a: T, b: T) => Effects<E, number>,
   ): Effects<GrowSpines, T[]>;
@@ -668,21 +678,21 @@ interface Array<T> {
    * @from ReadonlyArray
    * @reviewed values(): ArrayIterator<T>;
    */
-  values(): Effects<{}, IterableIterator<T>>;
+  values(): Effects<{}, NativeIterator<T>>;
 
   /**
    * @spec ECMA-262 sec-array.prototype.keys
    * @from ReadonlyArray
    * @reviewed keys(): ArrayIterator<number>;
    */
-  keys(): Effects<{}, IterableIterator<number>>;
+  keys(): Effects<{}, NativeIterator<number>>;
 
   /**
    * @spec ECMA-262 sec-array.prototype.entries
    * @from ReadonlyArray
    * @reviewed entries(): ArrayIterator<[number, T]>;
    */
-  entries(): Effects<{}, IterableIterator<[number, T]>>;
+  entries(): Effects<{}, NativeIterator<[number, T]>>;
 
   /**
    * Standard `Array.prototype` defines no `[Symbol.toPrimitive]` conversion

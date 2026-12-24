@@ -768,7 +768,13 @@ def Ctx.defines (ctx : Ctx) (l : Lin) : Bool :=
 /-- A test's comparisons whose bindings each hold an integer: an operand is
 linear only so (`linear_facts.ml:linear`, an identifier with an
 integrality fact). -/
-def Ctx.tested (ctx : Ctx) (ls : List Lin) : List Fact := (ls.filter ctx.defines).map .lin
+def Ctx.tested (ctx : Ctx) (ls : List Lin) : List Fact :=
+  let kept := ls.filter ctx.defines
+  let caps := kept.filterMap fun l => match l.terms with
+    | [(t, 1), ((_, _, .length), -1)] | [((_, _, .length), -1), (t, 1)] =>
+      if l.bound ≤ 0 then some (Fact.lin ⟨[(t, 1)], (2 ^ 32 - 1) + l.bound⟩) else none
+    | _ => none
+  kept.map .lin ++ caps.filter fun f => !kept.any (Fact.lin · == f)
 
 def equalTo (ctx : Ctx) (x : String) (v : List (Key × Int) × Int) : List Fact :=
   if v.1.any (·.1.1 == x) || !ctx.defines ⟨v.1, 0⟩ then [] else

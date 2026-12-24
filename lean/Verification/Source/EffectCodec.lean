@@ -1115,6 +1115,7 @@ def factJ : IndexFact → Json
   | .bufferApart a p b q => tagged "bufferApart"
       (obj ["slot", "path", "other", "otherPath"] [natJ a, strsJ p, natJ b, strsJ q])
   | .same a b => tagged "same" (obj ["slot", "other"] [natJ a, natJ b])
+  | .ownKey a b => tagged "ownKey" (obj ["object", "key"] [natJ a, natJ b])
 
 def factOf : Nat → Json → Except String IndexFact
   | 0, _ => .error "a fact nested beyond the limit"
@@ -1180,6 +1181,9 @@ def factOf : Nat → Json → Except String IndexFact
     | "same" => do
       let [a, b] ← fields v ["slot", "other"] | throw "same"
       pure (.same (← under "slot" (natOf a)) (← under "other" (natOf b)))
+    | "ownKey" => do
+      let [a, b] ← fields v ["object", "key"] | throw "ownKey"
+      pure (.ownKey (← under "object" (natOf a)) (← under "key" (natOf b)))
     | _ => throw "no index fact"
 
 theorem factOf_factJ (F : IndexFact) : ∀ n, factDepth F ≤ n → factOf n (factJ F) = .ok F := by

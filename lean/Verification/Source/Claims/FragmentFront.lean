@@ -181,7 +181,7 @@ entry prologues' sites (`prologueSites`). -/
 def Front.flowGraphs (fr : Front) (f : Fragment.Fn) (init : Bool) :
     Except String (List SourceFlow.Graph × List (Span × List Span)) := do
   let owner := if init then (0, 0) else f.namePos
-  let graph ← SourceFlow.build owner [] f.body
+  let graph ← SourceFlow.bodyGraph owner (f.params.map (·.name)) f.body init
   let raw := if init then some (Json.mkObj [("body", (fr.ast.getObjVal? "init").toOption.getD (.arr #[]))])
     else fr.functionJsons.find? fun j =>
       (j.getObjValAs? String "name").toOption == some f.name &&
@@ -302,10 +302,19 @@ def retypeFromFragment (force : List String := []) : Retype Synthesis.Walk := fu
     | some (.ok A) => match PositiveRules.expand (SourceTypes.graph T) A with
       | [.arrs L _] | [.callable _ _ L _ _] =>
         let matched := L.filter fun a => a.effect.promise.isNone && a.arguments.length == arity
-        match matched with
-        | [] => []
-        | first :: rest => first.effect.schema.normal.facts.filter fun F =>
-            rest.all fun a => a.effect.schema.normal.facts.contains F
+        -- Plain overloads hold unconditionally so intersect their facts;
+        -- precondition-stating overloads (`@requires` / `preClean`) contribute
+        -- candidate facts that `SinglePass` prunes unless established.
+        let isStating (a : CallEffects.Arrow _) : Bool :=
+          !a.effect.pre.isEmpty || a.effect.requires.isSome || !a.effect.preClean.isEmpty
+        let plain := matched.filter (!isStating ·)
+        let stating := matched.filter isStating
+        let plainFacts := match plain with
+          | [] => []
+          | first :: rest => first.effect.schema.normal.facts.filter fun F =>
+              rest.all fun a => a.effect.schema.normal.facts.contains F
+        let preFacts := (stating.flatMap fun a => a.effect.schema.normal.facts).eraseDups
+        plainFacts ++ preFacts.filter (!plainFacts.contains ·)
       | _ => []
     | _ => []
   let heads : Std.HashMap SourcePoint (List HeadInference.Fact) :=
@@ -319,6 +328,7 @@ def retypeFromFragment (force : List String := []) : Retype Synthesis.Walk := fu
           freshCallee := freshCallee } f.body
       (if (headRules force).carried then HeadInference.entryOf f else [])).foldl (fun m (pos, fs) => m.insert pos fs) {}
   let early := (earlyNames f.body).eraseDups
+  let modCells := moduleCellNames module
   let headClaims (g : SourceFlow.Graph) (node : SourceFlow.Node) : List (SourcePoint × List HeadInference.Fact) :=
     let loopPos : Option SourcePoint := match node.action with
       | .branch (.loop pos ..) _ _ | .iteratorStep (.forOf pos ..) _ _ _ _ => some pos.1
@@ -369,9 +379,11 @@ def retypeFromFragment (force : List String := []) : Retype Synthesis.Walk := fu
       let linkFits : HeadInference.Fact → Bool
         | .readLink c _ f => f != "length" || !lengthLowered c
         | _ => true
+      let isValueBinding := fun (n : String) => !g.cells.any (·.name == n) && !modCells.contains n
       let fits := fun (F : HeadInference.Fact) => F.names.all inScope && match F with
-        | .apart .. => F.names.all (fun n => !g.cells.any (·.name == n)) && apartFits F
-        | .readLink .. => F.names.all (fun n => !g.cells.any (·.name == n)) && linkFits F
+        | .apart .. => F.names.all isValueBinding && apartFits F
+        | .readLink .. => F.names.all isValueBinding && linkFits F
+        | .element .. | .fieldRead .. => F.names.all isValueBinding
         | _ => true
       match (heads.get? pos).map (·.filter fits) with
       | some (fs@(_ :: _)) => [(node.source.1, fs)]

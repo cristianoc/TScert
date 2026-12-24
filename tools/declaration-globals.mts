@@ -701,6 +701,50 @@ function throwClassifiedGlobalConstructRefusal(
   throw Error(fallback);
 }
 
+type GlobalCallRefusalRule = {
+  readonly global: string;
+  readonly code: DiscouragedCode;
+  readonly match: (signature: ts.CallSignatureDeclaration, call: ts.CallExpression) => boolean;
+};
+
+/** Declarative rules mapping refused global calls to discouraged refusal
+ * classifications. */
+const globalCallRefusalRules: readonly GlobalCallRefusalRule[] = [
+  {
+    global: "Array",
+    code: "prefer-initialized-array",
+    // Calling `Array(length)` or `Array<T>(length)` creates a sparse holey
+    // array identically to `new Array(length)` without `.fill(v)`.
+    match: (signature, call) => {
+      const first = signature.parameters[0];
+      return signature.parameters.length === 1 && first !== undefined && first.dotDotDotToken === undefined &&
+        call.arguments.length === 1 && !call.arguments.some(ts.isSpreadElement);
+    },
+  },
+];
+
+function rethrowClassifiedGlobalCallRefusal(
+    name: string,
+    signature: ts.CallSignatureDeclaration,
+    calls: readonly ts.CallExpression[],
+    error: unknown,
+): never {
+  if (error !== null && typeof error === "object" && missingGlobalEntryErrors.get(error) === true) {
+    for (const rule of globalCallRefusalRules) {
+      if (rule.global !== name) continue;
+      for (const call of calls) {
+        if (rule.match(signature, call)) {
+          throw attachClassification(
+            declarationError(globalSpanOf(call.expression), discouragedMessage(rule.code), error),
+            discouraged(rule.code),
+          );
+        }
+      }
+    }
+  }
+  throw error;
+}
+
 function selectGlobalFields(checker: Checker, name: string, first: Identifier,
     type: Type, keys: Map<string, ts.PropertyAccessExpression[]>,
     context: SelectionContext, scopeOf: (member: Node, what: string) => TermScope):
@@ -903,7 +947,13 @@ function selectGlobalCalls(checker: Checker, name: string, parts: readonly TypeD
   const calledConstructs: GlobalConstructForm[] = [];
   const callForms: FunctionTerm[] = [];
   for (const [signature, sigCalls] of chosen) {
-    const { entry, stated: entryStated } = reviewedGlobalEntry(context, name, undefined, signature, what);
+    let reviewed: ReviewedGlobalSingle;
+    try {
+      reviewed = reviewedGlobalEntry(context, name, undefined, signature, what);
+    } catch (error) {
+      rethrowClassifiedGlobalCallRefusal(name, signature, sigCalls, error);
+    }
+    const { entry, stated: entryStated } = reviewed;
     if (entry.construct) {
       if (!entryStated) throw Error(`${what} is read as a construct with no statement`);
       for (const call of sigCalls) {
