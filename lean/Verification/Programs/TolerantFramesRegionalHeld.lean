@@ -56,16 +56,17 @@ variable {ι : Type} [Labels ι]
 evidence, and `regionalFacts` of the entry materialization and step knowledge. -/
 def passRegionalEvidenceOf {G : NormalGraph ι} {I : InstanceImageCheck G} {codes : CodeEntry ι → Bool}
     {pc : PassChecker G I} {P : ControlFlow.Program} {w : Walk ι} {startNames : List Nat}
-    {ctx : Nat → List (Ty ι)} {l : Nat} {allowPoly : Bool}
-    (r : NodeChecked G I codes pc P w startNames ctx l allowPoly) : NodeEvidence ι :=
+    {ctx : Nat → List (Ty ι)} {l : Nat} {allowPoly : Bool} {ownedArr : List Nat}
+    (r : NodeChecked G I codes pc P w startNames ctx l allowPoly ownedArr) : NodeEvidence ι :=
   passRegionalEvidence r.c r.node r.st.stepDeriv r.st.stepEffect
     (regionalFacts (SinglePass.materialize r.entry r.c.context.length (List.range r.c.context.length) true).1 r.st.stepK)
 
 /-- A checked node supplies both sources of its regional entry knowledge. -/
 theorem regionNodeEntry_checked {G : NormalGraph ι} {I : InstanceImageCheck G} {codes : CodeEntry ι → Bool}
     {pc : PassChecker G I} {P : ControlFlow.Program} {w : Walk ι} {startNames : List Nat}
-    {ctx : Nat → List (Ty ι)} {l : Nat} (r : NodeChecked G I codes pc P w startNames ctx l)
-    (hc : CodesSound G codes) {m : Nat}
+    {ctx : Nat → List (Ty ι)} {l : Nat} {allowPoly : Bool} {ownedArr : List Nat}
+    (r : NodeChecked G I codes pc P w startNames ctx l allowPoly ownedArr)
+    {m : Nat}
     (hent : PromiseCalls.intRefines G r.c.context (ControlFlow.entry (passRegionalEvidenceOf r)) r.st.stepK.indices = true)
     (ρ : Env) (s : IndexedHeap) (hp : passPreT G w startNames ε ctx l ρ m s) :
     EnvOk G (ControlFlow.entry (passRegionalEvidenceOf r)) ρ s.n s.W ∧
@@ -73,7 +74,7 @@ theorem regionNodeEntry_checked {G : NormalGraph ι} {I : InstanceImageCheck G} 
       HeapKnowledge.Holds (entryFacts G (passRegionalEvidenceOf r)) ε ρ s.h := by
   have he : EnvOk G r.c.context ρ s.n s.W := r.hctx ▸ hp.2
   have hS : StateHolds G r.entry (w.implies l) startNames ε ρ m s := r.hentry ▸ hp.1.2
-  have hk := (stepChecked_parts r.hstep hS r.wf r.below r.width he hc r.sums).2.1
+  have hk := stepChecked_stepK_holds r.hstep hS he
   have he' := PromiseCalls.envOk_intRefines hent he hk.2.2.2.2.2
   refine ⟨he', PromiseCalls.ImpliesOk.nil G ρ s.n s.W, entryFacts_holds he' ?_⟩
   exact regionalFacts_holds (stateHolds_materialize_whole hS _ _ true) hk
@@ -114,7 +115,8 @@ whose tree `checkTreeUsing` accepts over a sound summary table meets
 `RegionsTyped`'s statement. -/
 theorem regionsTyped_of_tree {G : NormalGraph ι} {I : InstanceImageCheck G} {codes : CodeEntry ι → Bool}
     {pc : PassChecker G I} {P : ControlFlow.Program} {w : Walk ι} {startNames : List Nat}
-    {ctx : Nat → List (Ty ι)} {l : Nat} (r : NodeChecked G I codes pc P w startNames ctx l)
+    {ctx : Nat → List (Ty ι)} {l : Nat} {ownedArr : List Nat}
+    (r : NodeChecked G I codes pc P w startNames ctx l false ownedArr)
     {sums : List (ReadSummary ι)} {d : ProgramCertificates.Evidence ι} (hd : r.st.stepDeriv = some d)
     (hrd : regionalDerivChecked G I codes sums r.c r.node r.st.stepK r.st.stepDeriv = true)
     (htree : checkTreeUsing G I d codes sums = true) (hcodes : CodesSound G codes) (hsums : SummariesSound G I sums) :
@@ -149,7 +151,7 @@ theorem regionsHeld_of (hrec : RegionsRecorded ι) (htyped : RegionsTyped ι) : 
   exact ⟨RegionNodeOk.ofCheck (r.node l hl).hP
     ((checkNode_reassign G I sums η Φ regions T ftl exc l _ _).trans hc) ha (hty η hη)
     (Parametricity.summariesSound_reassign G η I hsums)
-    (regionNodeEntry_checked rn (codesSound_reassign hp.2.2.1 η) hent)⟩
+    (regionNodeEntry_checked rn hent)⟩
 
 end Held
 

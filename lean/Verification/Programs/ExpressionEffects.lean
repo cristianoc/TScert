@@ -792,7 +792,7 @@ theorem app_requires_none [DecidableEq ι] {G : NormalGraph ι}
     {images : PositiveCertificates.InstanceImageCheck G}
     {j : Sequent ι} {ps : List (Sequent ι)} {codes : CodeEntry ι → Bool} {sums : List (ReadSummary ι)}
     {e : CallEffects.Effect} (hl : LocalUsing G images j (.app e) ps codes (sums := sums)) :
-    e.requires = none ∧ e.pre = [] := by
+    e.requires = none ∧ e.pre = [] ∧ e.preClean = [] := by
   rcases j with ⟨Γ,t,A⟩
   cases t <;> try exact (hl : False).elim
   rcases ps with _ | ⟨jf, _ | ⟨jr, jas⟩⟩
@@ -998,7 +998,7 @@ theorem construct_local_exits [DecidableEq ι] {G : NormalGraph ι}
       have hpr : e.promise = none := by
         rcases hpl with hpl | ⟨-, hpr⟩
         · simp only [CallEffects.Effect.plain, Bool.and_eq_true, Option.isNone_iff_eq_none] at hpl
-          exact hpl.1.1.1
+          exact hpl.1.1.1.1
         · exact hpr
       have hq' : e.Requires .undef (args.map (instantiate 0 ρ)) h := by
         simpa [receiverOf, actualsOf, instantiate, instantiateArgs_eq_map] using hq
@@ -1375,7 +1375,7 @@ private theorem callRest_local_sound [DecidableEq ι] {G : NormalGraph ι}
       (by simpa [CallEffects.RestArrow.mapWith, CallEffects.Contract.map, List.map_map, Function.comp_def] using hp)
       hr hrval hvals hacc hw hh
       (CallEffects.Effect.requires_none (CallEffects.Effect.plain_requires hplain)
-        (CallEffects.Effect.plain_pre hplain) _ _ _)
+        (CallEffects.Effect.plain_pre hplain) (CallEffects.Effect.plain_preClean hplain) _ _ _)
       (by simpa [htf, htr, hargs, vals, instantiate, instantiateArgs_eq_map, List.map_map, Function.comp_def]
         using href)
     rw [CallEffects.Effect.result_plain hplain] at hs
@@ -1570,7 +1570,7 @@ private theorem callRestSpread_local_sound [DecidableEq ι] {G : NormalGraph ι}
           (by simpa [CallEffects.RestArrow.mapWith, CallEffects.Contract.map, List.map_map, Function.comp_def] using hp)
           hrU hrv hvals hacc hU hh'
           (CallEffects.Effect.requires_none (CallEffects.Effect.plain_requires hplain)
-            (CallEffects.Effect.plain_pre hplain) _ _ _) hre
+            (CallEffects.Effect.plain_pre hplain) (CallEffects.Effect.plain_preClean hplain) _ _ _) hre
         rw [CallEffects.Effect.result_plain hplain] at hs
         exact hs)
       hw hh
@@ -1659,7 +1659,7 @@ theorem selected_exits_sound [DecidableEq ι] {G : NormalGraph ι}
         (fun p hm => by
           obtain ⟨e,heq,rfl⟩ := List.mem_map.mp hm
           exact by simpa only [Bool.and_eq_true] using List.all_eq_true.mp hp e heq) he hw hh
-        (CallEffects.Effect.requires_none (app_requires_none ht.1).1 (app_requires_none ht.1).2 _ _ _) href
+        (CallEffects.Effect.requires_none (app_requires_none ht.1).1 (app_requires_none ht.1).2.1 (app_requires_none ht.1).2.2 _ _ _) href
       refine ⟨[], by simp, .inl rfl, ?_⟩
       simpa only [List.append_nil] using hs
     case callRest effect k u flags P =>
@@ -1716,7 +1716,7 @@ theorem selected_exits_sound [DecidableEq ι] {G : NormalGraph ι}
           obtain ⟨e,heq,rfl⟩ := List.mem_map.mp hm
           exact by simpa only [Bool.and_eq_true] using List.all_eq_true.mp hp e heq) he hw hh
         (CallEffects.Effect.requires_none (CallEffects.Effect.plain_requires hpl) (CallEffects.Effect.plain_pre hpl)
-          _ _ h) href
+          (CallEffects.Effect.plain_preClean hpl) _ _ h) href
       exact ⟨pad, hpad, .inr (by rw [hrecv]; rfl), hs⟩
     case sub proof =>
       cases ps with
@@ -3139,7 +3139,7 @@ theorem selected_noPrivLeak_sound [DecidableEq ι] {G : NormalGraph ι}
         (fun p hm => by
           obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hm
           exact by simpa only [Bool.and_eq_true] using List.all_eq_true.mp hp q hq) he hw hh
-        (CallEffects.Effect.requires_none (app_requires_none ht.1).1 (app_requires_none ht.1).2 _ _ _) href
+        (CallEffects.Effect.requires_none (app_requires_none ht.1).1 (app_requires_none ht.1).2.1 (app_requires_none ht.1).2.2 _ _ _) href
     case sub proof =>
       cases ps with
       | nil => simp [selectedAppEffect] at hsel

@@ -431,7 +431,7 @@ private theorem nodesChecked_poly {k₀ : Nat} {G : NormalGraph ι} {images imag
       ModuleOwnership.PublicEntryHolds conf.modHolders inputs.length (envOf L d) W₀ ε.heap)
     (htbP : ∀ node ∈ P, Confinement.TmRefsBelow ε.heap.length node.expression)
     (hmcl_empty : ∀ l, (conf.at l).modClosure = [])
-    (hacc : ∀ l, w.visited l → ∃ r : NodeChecked G images codes pc P w startNames ctx l true,
+    (hacc : ∀ l, w.visited l → ∃ r : NodeChecked G images codes pc P w startNames ctx l true (conf.at l).ownedArr,
       ∃ ys,
         NodeYieldedR G w startNames ε ctx stated given edgesIn Tres m l r.node r.c r.entry r.st ys
           (framedK (ε := ε) (HeapExpressionRules.framedReadContext G r.c.context) (HeapExpressionRules.directTypeSpineQuery G r.c.context) (framedFOf (SinglePass.combinedFramed conf (some g)))
@@ -689,9 +689,10 @@ private theorem nodesChecked_poly {k₀ : Nat} {G : NormalGraph ι} {images imag
                 rcases Bool.or_eq_true_iff.mp htree with htree | hreq
                 · exact ExpressionEffects.selected_sound d htree hops heff hcodes hsums
                     (PromiseCalls.envOk_intRefines hctx he hkS.2.2.2.2.2) s.adm s.ok (by rw [hterm]; exact hinst_eq.symm ▸ hr)
-                · obtain ⟨eff', heff', hs⟩ := PromiseCalls.requiresTree_sound hcodes hsums d hreq
+                · obtain ⟨eff', heff', hs⟩ := PromiseCalls.requiresTree_sound_clean hcodes hsums d hreq
                   rw [heff] at heff'; cases heff'
                   exact hs (PromiseCalls.envOk_intRefines hctx he hkS.2.2.2.2.2) hkS s.adm s.ok (by rw [hterm]; exact hinst_eq.symm ▸ hr)
+                    (fun x hx => (hcf_m.2.2.2.1 x hx).2.2)
               rw [hterm] at hsafe
               have hcp := GraphCode.returnsPost_of_safePost hsafe k s'.h v hkn (hinst_eq.symm ▸ hsteps) hv
               have hcf_call : (∀ m, m < s.h.length → ¬ Priv m → s'.h[m]? = s.h[m]?) ∧
@@ -714,7 +715,8 @@ private theorem nodesChecked_poly {k₀ : Nat} {G : NormalGraph ι} {images imag
               intro x hx
               have hmx : ρm x = ρ x := ScopedCallbacks.maskScoped_not_mem (hS_arr x hx)
               exact ⟨fun loc hloc => (hcf_call.2 x hx).1 loc (hmx ▸ hloc),
-                     fun loc hloc => (hcf_call.2 x hx).2 loc (hmx ▸ hloc)⟩
+                     fun loc hloc => (hcf_call.2 x hx).2.1 loc (hmx ▸ hloc),
+                     hmx ▸ (hcf_call.2 x hx).2.2⟩
       have holdPubCall_gen : LocalConfinement.oldPublicCallNormal G images codes sums na.c na.node na.st.stepK na.st.stepDeriv (conf.at l) = true →
           ModuleOwnership.OldPublicClosed W₀ ε.heap s.h → ModuleOwnership.OldPublicClosed W₀ ε.heap s'.h := by
         intro hop hcl
@@ -789,7 +791,8 @@ private theorem nodesChecked_poly {k₀ : Nat} {G : NormalGraph ι} {images imag
           (∀ loc, loc < s.h.length → ¬ Priv loc → s'.h[loc]? = s.h[loc]?) ∧
           Confinement.OwnedArrays s'.h ρ (conf.at l).ownedArr (fun loc => Priv loc ∨ (s.h.length ≤ loc ∧ loc < s'.h.length)) ∧
           (∀ loc, HeapKnowledge.elementsOf v = some loc → s.h.length ≤ loc ∧ loc < s'.h.length) ∧
-          (∀ loc, some loc ∈ Footprints.spineCells s'.h v → s.h.length ≤ loc ∧ loc < s'.h.length) := by
+          (∀ loc, some loc ∈ Footprints.spineCells s'.h v → s.h.length ≤ loc ∧ loc < s'.h.length) ∧
+          Footprints.NoNonIndexOwnFields v := by
         intro hfa
         cases hm_b : ScopedCallbacks.tmMentionsAny S 0 na.node.expression with
         | true =>
@@ -834,19 +837,21 @@ private theorem nodesChecked_poly {k₀ : Nat} {G : NormalGraph ι} {images imag
                 rcases Bool.or_eq_true_iff.mp htree with htree | hreq
                 · exact ExpressionEffects.selected_sound d htree hops heff hcodes hsums
                     (PromiseCalls.envOk_intRefines hctx he hkS.2.2.2.2.2) s.adm s.ok (by rw [hterm]; exact hinst_eq.symm ▸ hr)
-                · obtain ⟨eff', heff', hs⟩ := PromiseCalls.requiresTree_sound hcodes hsums d hreq
+                · obtain ⟨eff', heff', hs⟩ := PromiseCalls.requiresTree_sound_clean hcodes hsums d hreq
                   rw [heff] at heff'; cases heff'
                   exact hs (PromiseCalls.envOk_intRefines hctx he hkS.2.2.2.2.2) hkS s.adm s.ok (by rw [hterm]; exact hinst_eq.symm ▸ hr)
+                    (fun x hx => (hcf_m.2.2.2.1 x hx).2.2)
               rw [hterm] at hsafe
               have hcp := GraphCode.returnsPost_of_safePost hsafe k s'.h v hkn (hinst_eq.symm ▸ hsteps) hv
               have hpf := PromiseCalls.callerFrame_post (CallEffects.Effect.callPost_within hcp)
               have hcf_call := LocalConfinement.frameConfined_sound hfc hpf s.ok s'.ok hcf_m.2.2.1 hcf_m.2.2.2.1 hρ_m (RootsOk.admissible hadm hρ_m)
-              obtain ⟨hel_v, hcells_v⟩ := LocalConfinement.freshArrResult_owned hfr hsafe (hinst_eq.symm ▸ hsteps) hv hkn
-              refine ⟨hcf_call.1, ?_, hel_v, hcells_v⟩
+              obtain ⟨hel_v, hcells_v, hclean_v⟩ := LocalConfinement.freshArrResult_owned hfr hsafe (hinst_eq.symm ▸ hsteps) hv hkn
+              refine ⟨hcf_call.1, ?_, hel_v, hcells_v, hclean_v⟩
               intro x hx
               have hmx : ρm x = ρ x := ScopedCallbacks.maskScoped_not_mem (hS_arr x hx)
               exact ⟨fun loc hloc => (hcf_call.2 x hx).1 loc (hmx ▸ hloc),
-                     fun loc hloc => (hcf_call.2 x hx).2 loc (hmx ▸ hloc)⟩
+                     fun loc hloc => (hcf_call.2 x hx).2.1 loc (hmx ▸ hloc),
+                     hmx ▸ (hcf_call.2 x hx).2.2⟩
       have hNoPrivLeak_gen : LocalConfinement.noPrivLeakCall G images codes sums na.c na.node na.st.stepK na.st.stepDeriv (conf.at l) = true →
           Confinement.ClosedOut s'.h Priv := by
         intro hnplc
@@ -1532,12 +1537,14 @@ private theorem nodesChecked_poly {k₀ : Nat} {G : NormalGraph ι} {images imag
             · cases hx : na.node.expression <;> simp [PolyCalls.isScopedMake, hx] at hmk_se
               simp [copiedOf, hx] at hcp
             · rcases hacc_o with h1 | ⟨_, _, h1⟩
-              · rcases h1 with ⟨_, _, _, _, _, _, _, hef, _⟩ | ⟨hf, _⟩
+              · rcases h1 with ⟨_, _, _, _, _, _, _, hef, _⟩ | ⟨hf, _⟩ | ⟨-, _, -, -, -, -, -, -, -, hef, -⟩
                 · rw [hef] at hmk_se; simp at hmk_se
                 · cases hf
-              · rcases h1 with ⟨_, _, _, _, _, _, _, hef, _⟩ | ⟨hf, _⟩
+                · rw [hef] at hmk_se; simp at hmk_se
+              · rcases h1 with ⟨_, _, _, _, _, _, _, hef, _⟩ | ⟨hf, _⟩ | ⟨-, _, -, -, -, -, -, -, -, hef, -⟩
                 · rw [hef] at hmk_se; simp at hmk_se
                 · cases hf
+                · rw [hef] at hmk_se; simp at hmk_se
         | false =>
           rw [hmk_b] at hce; simp only [Bool.false_eq_true, ↓reduceIte] at hce
           have hite_f : ∀ {b : Bool}, (if b = true then some false else none) = some resScoped → resScoped = false := by
@@ -1546,7 +1553,7 @@ private theorem nodesChecked_poly {k₀ : Nat} {G : NormalGraph ι} {images imag
       subst hres_f
       have hinst_eq : instantiate 0 ρm na.node.expression = instantiate 0 ρ na.node.expression :=
         instantiate_maskScoped_of_not_mentions (ρ := ρ) hm_b
-      obtain ⟨-, hkS, -, cn, ce, hparts⟩ := stepChecked_parts hord hS na.wf na.below na.width he hcodes na.sums
+      obtain ⟨-, hkS, -, cn, ce, hparts⟩ := stepChecked_parts_clean hord hS na.wf na.below na.width he hcodes na.sums (fun x hx => (hcf_m.2.2.2.1 x hx).2.2)
       have hjY := hY.judged ρm s _ _ hS he hkS (hparts.1 (hinst_eq.symm ▸ hr) hρ_m)
       cases hci_f : g.callInsts.find? (·.node == l) with
       | some ci =>
@@ -1594,7 +1601,7 @@ private theorem nodesChecked_poly {k₀ : Nat} {G : NormalGraph ι} {images imag
                 exact hbef' ⟨hbef_l, hci_ok'⟩ hd_sp hm_sp)
           (fun _ _ _ _ _ _ _ hex => by simp only [PolyCalls.Goal.extraCallSpecAt, hci_f] at hex; cases hex)
       | none =>
-        let na_ord : NodeChecked G images codes pc P w startNames ctx l false :=
+        let na_ord : NodeChecked G images codes pc P w startNames ctx l false (conf.at l).ownedArr :=
           { node := na.node, hP := na.hP, c := na.c, hctx := na.hctx, entry := na.entry,
             ms := na.ms, fresh := na.fresh, answers := na.answers, st := na.st, ans := na.ans,
             hstep := hord, wf := na.wf, below := na.below, width := na.width, sums := na.sums,
@@ -1698,7 +1705,7 @@ private theorem nodesChecked_poly {k₀ : Nat} {G : NormalGraph ι} {images imag
         have hinst_r : instantiate 0 ρ na.node.expression = ρ x := by simp [hexpr, instantiate]
         have hinst_m : instantiate 0 ρm na.node.expression = ScopedCallbacks.maskVal (ρ x) := by
           simp only [hexpr, instantiate, Nat.not_lt_zero, Nat.sub_zero, ↓reduceIte, ρm, ScopedCallbacks.maskScoped, S, hxS]
-        obtain ⟨-, hkS, -, cn, ce, hparts⟩ := stepChecked_parts hord hS na.wf na.below na.width he hcodes na.sums
+        obtain ⟨-, hkS, -, cn, ce, hparts⟩ := stepChecked_parts_clean hord hS na.wf na.below na.width he hcodes na.sums (fun y hy => (hcf_m.2.2.2.1 y hy).2.2)
         have href_m : RefsOk s.W (instantiate 0 ρm na.node.expression) := by
           rw [hinst_m]; exact ScopedCallbacks.maskVal_refsOk (hρ x)
         have hjY := hY.judged ρm s _ _ hS he hkS (hparts.1 href_m hρ_m)
@@ -1785,7 +1792,7 @@ private theorem nodesChecked_poly {k₀ : Nat} {G : NormalGraph ι} {images imag
             ScopedCallbacks.maskVal_tagHoldsIn htag_safe
           let resBool : Val := if tagHoldsIn s.h tag (ρ x) then .tru else .fls
           have hres_val : isVal resBool = true := by simp [resBool]; split <;> rfl
-          obtain ⟨-, hkS, -, cn, ce, hparts⟩ := stepChecked_parts hord hS na.wf na.below na.width he hcodes na.sums
+          obtain ⟨-, hkS, -, cn, ce, hparts⟩ := stepChecked_parts_clean hord hS na.wf na.below na.width he hcodes na.sums (fun x hx => (hcf_m.2.2.2.1 x hx).2.2)
           have href_m : RefsOk s.W (instantiate 0 ρm na.node.expression) := by
             rw [hinst_m]; intro r hr0; simp [refs] at hr0
             exact ScopedCallbacks.maskVal_refsOk (hρ x) r hr0
@@ -2023,12 +2030,14 @@ private theorem nodesChecked_poly {k₀ : Nat} {G : NormalGraph ι} {images imag
         rcases hord with ⟨_, hcp, _⟩ | ⟨_, effect, _, hacc_o, _⟩
         · simp [copiedOf, hexpr] at hcp
         · rcases hacc_o with h1 | ⟨_, _, h1⟩
-          · rcases h1 with ⟨_, _, _, _, _, _, _, hef, _⟩ | ⟨hf, _⟩
+          · rcases h1 with ⟨_, _, _, _, _, _, _, hef, _⟩ | ⟨hf, _⟩ | ⟨-, _, -, -, -, -, -, -, -, hef, -⟩
             · rw [hef] at hmk_se; simp at hmk_se
             · cases hf
-          · rcases h1 with ⟨_, _, _, _, _, _, _, hef, _⟩ | ⟨hf, _⟩
+            · rw [hef] at hmk_se; simp at hmk_se
+          · rcases h1 with ⟨_, _, _, _, _, _, _, hef, _⟩ | ⟨hf, _⟩ | ⟨-, _, -, -, -, -, -, -, -, hef, -⟩
             · rw [hef] at hmk_se; simp at hmk_se
             · cases hf
+            · rw [hef] at hmk_se; simp at hmk_se
       | _ => rw [hexpr] at hce; cases hce
   · -- Branch 2: `.inr (.inl ...)` (polymorphic call)
     cases hci_f : g.callInsts.find? (·.node == l) with
@@ -2296,7 +2305,7 @@ private theorem returnsEnsured_poly [Instantiates ι] {k₀ : Nat} {G : NormalGr
       ModuleOwnership.PublicEntryHolds conf.modHolders inputs.length (envOf L d) W₀ ε.heap)
     (htbP : ∀ node ∈ P, Confinement.TmRefsBelow ε.heap.length node.expression)
     (hmcl_empty : ∀ l, (conf.at l).modClosure = [])
-    (hacc : ∀ l, w.visited l → ∃ r : NodeChecked G images codes pc P w startNames ctx l true,
+    (hacc : ∀ l, w.visited l → ∃ r : NodeChecked G images codes pc P w startNames ctx l true (conf.at l).ownedArr,
       claims[l]? = some r.c ∧
       LocalConfinement.checkNode G images codes sums claims conf l r.node r.c r.st.stepK r.st.stepDeriv
         (g.extraCallSpecAt l) g.selfPoly.isNone r.st.stepEffect = true ∧
@@ -2400,7 +2409,7 @@ private theorem returnsEnsured_poly [Instantiates ι] {k₀ : Nat} {G : NormalGr
     · cases hm_b : ScopedCallbacks.tmMentionsAny S 0 na.node.expression with
       | false =>
         have hinst_eq := instantiate_maskScoped_of_not_mentions (ρ := ρ) hm_b
-        obtain ⟨-, hkS, -, cn, ce, ⟨hj, hn, hx⟩⟩ := stepChecked_parts hord hS na.wf na.below na.width he hcodes na.sums
+        obtain ⟨-, hkS, -, cn, ce, ⟨hj, hn, hx⟩⟩ := stepChecked_parts_clean hord hS na.wf na.below na.width he hcodes na.sums (fun x hx => (hcf_m.2.2.2.1 x hx).2.2)
         have hex := (stepExits_of (hj (hinst_eq.symm ▸ hr) hρ_m) hn hx).2
         obtain ⟨s', ha, hh, -, hT, -, hF⟩ := (hex k h' t' (hinst_eq.symm ▸ hst) hk).1 hv
         refine ⟨s', ha.1, hh, hT, hkS, hF, ?_, ?_, ?_⟩
@@ -2487,7 +2496,7 @@ private theorem returnsEnsured_poly [Instantiates ι] {k₀ : Nat} {G : NormalGr
                   have hbv : isVal (if tagHoldsIn s.h tag (ρ x) then .tru else .fls) = true := by split <;> rfl
                   exact absurd hst2 (value_no_step hbv)
             subst hk1; subst ht'_eq
-            obtain ⟨-, hkS, -, _, _, ⟨hj, hn, hx⟩⟩ := stepChecked_parts hord hS na.wf na.below na.width he hcodes na.sums
+            obtain ⟨-, hkS, -, _, _, ⟨hj, hn, hx⟩⟩ := stepChecked_parts_clean hord hS na.wf na.below na.width he hcodes na.sums (fun y hy => (hcf_m.2.2.2.1 y hy).2.2)
             have href_m : RefsOk s.W (instantiate 0 ρm na.node.expression) := by
               rw [hinst_m]; intro r hr0; simp [refs] at hr0; exact ScopedCallbacks.maskVal_refsOk (hρ x) r hr0
             have hex := (stepExits_of (hj href_m hρ_m) hn hx).2
@@ -2662,9 +2671,10 @@ private theorem returnsEnsured_poly [Instantiates ι] {k₀ : Nat} {G : NormalGr
             rcases Bool.or_eq_true_iff.mp htree with htree | hreq
             · exact ExpressionEffects.selected_sound d htree hops heff hcodes hsums
                 (PromiseCalls.envOk_intRefines hctx he hkS.2.2.2.2.2) s.adm s.ok (by rw [hterm]; exact hinst_eq.symm ▸ hr)
-            · obtain ⟨eff', heff', hs⟩ := PromiseCalls.requiresTree_sound hcodes hsums d hreq
+            · obtain ⟨eff', heff', hs⟩ := PromiseCalls.requiresTree_sound_clean hcodes hsums d hreq
               rw [heff] at heff'; cases heff'
               exact hs (PromiseCalls.envOk_intRefines hctx he hkS.2.2.2.2.2) hkS s.adm s.ok (by rw [hterm]; exact hinst_eq.symm ▸ hr)
+                (fun x hx => (hcf_m.2.2.2.1 x hx).2.2)
           rw [hterm] at hsafe
           have hcp := GraphCode.returnsPost_of_safePost hsafe k s'.h t' hk (hinst_eq.symm ▸ hsteps) hv
           have hcf_call : (∀ m, m < s.h.length → ¬ Priv m → s'.h[m]? = s.h[m]?) ∧
@@ -2686,12 +2696,14 @@ private theorem returnsEnsured_poly [Instantiates ι] {k₀ : Nat} {G : NormalGr
           refine ⟨hcf_call.1, fun x hx => ?_⟩
           have hmx : ρm x = ρ x := ScopedCallbacks.maskScoped_not_mem (hS_arr x hx)
           exact ⟨fun loc hloc => (hcf_call.2 x hx).1 loc (hmx ▸ hloc),
-                 fun loc hloc => (hcf_call.2 x hx).2 loc (hmx ▸ hloc)⟩
+                 fun loc hloc => (hcf_call.2 x hx).2.1 loc (hmx ▸ hloc),
+                 hmx ▸ (hcf_call.2 x hx).2.2⟩
   have hFreshArr_gen : LocalConfinement.freshArrCallNormal G images codes sums na.c na.node na.st.stepK na.st.stepDeriv (conf.at l) = true →
       (∀ loc, loc < s.h.length → ¬ Priv loc → s'.h[loc]? = s.h[loc]?) ∧
       Confinement.OwnedArrays s'.h ρ (conf.at l).ownedArr (fun loc => Priv loc ∨ (s.h.length ≤ loc ∧ loc < s'.h.length)) ∧
       (∀ loc, HeapKnowledge.elementsOf t' = some loc → s.h.length ≤ loc ∧ loc < s'.h.length) ∧
-      (∀ loc, some loc ∈ Footprints.spineCells s'.h t' → s.h.length ≤ loc ∧ loc < s'.h.length) := by
+      (∀ loc, some loc ∈ Footprints.spineCells s'.h t' → s.h.length ≤ loc ∧ loc < s'.h.length) ∧
+      Footprints.NoNonIndexOwnFields t' := by
     intro hfa
     cases hm_b : ScopedCallbacks.tmMentionsAny S 0 na.node.expression with
     | true =>
@@ -2731,18 +2743,20 @@ private theorem returnsEnsured_poly [Instantiates ι] {k₀ : Nat} {G : NormalGr
             rcases Bool.or_eq_true_iff.mp htree with htree | hreq
             · exact ExpressionEffects.selected_sound d htree hops heff hcodes hsums
                 (PromiseCalls.envOk_intRefines hctx he hkS.2.2.2.2.2) s.adm s.ok (by rw [hterm]; exact hinst_eq.symm ▸ hr)
-            · obtain ⟨eff', heff', hs⟩ := PromiseCalls.requiresTree_sound hcodes hsums d hreq
+            · obtain ⟨eff', heff', hs⟩ := PromiseCalls.requiresTree_sound_clean hcodes hsums d hreq
               rw [heff] at heff'; cases heff'
               exact hs (PromiseCalls.envOk_intRefines hctx he hkS.2.2.2.2.2) hkS s.adm s.ok (by rw [hterm]; exact hinst_eq.symm ▸ hr)
+                (fun x hx => (hcf_m.2.2.2.1 x hx).2.2)
           rw [hterm] at hsafe
           have hcp := GraphCode.returnsPost_of_safePost hsafe k s'.h t' hk (hinst_eq.symm ▸ hsteps) hv
           have hpf := PromiseCalls.callerFrame_post (CallEffects.Effect.callPost_within hcp)
           have hcf_call := LocalConfinement.frameConfined_sound hfc hpf s.ok s'.ok hcf_m.2.2.1 hcf_m.2.2.2.1 hρ_m (RootsOk.admissible hadm hρ_m)
-          obtain ⟨hel_v, hcells_v⟩ := LocalConfinement.freshArrResult_owned hfr hsafe (hinst_eq.symm ▸ hsteps) hv hk
-          refine ⟨hcf_call.1, fun x hx => ?_, hel_v, hcells_v⟩
+          obtain ⟨hel_v, hcells_v, hclean_v⟩ := LocalConfinement.freshArrResult_owned hfr hsafe (hinst_eq.symm ▸ hsteps) hv hk
+          refine ⟨hcf_call.1, fun x hx => ?_, hel_v, hcells_v, hclean_v⟩
           have hmx : ρm x = ρ x := ScopedCallbacks.maskScoped_not_mem (hS_arr x hx)
           exact ⟨fun loc hloc => (hcf_call.2 x hx).1 loc (hmx ▸ hloc),
-                 fun loc hloc => (hcf_call.2 x hx).2 loc (hmx ▸ hloc)⟩
+                 fun loc hloc => (hcf_call.2 x hx).2.1 loc (hmx ▸ hloc),
+                 hmx ▸ (hcf_call.2 x hx).2.2⟩
   have hNoPrivLeak_gen : LocalConfinement.noPrivLeakCall G images codes sums na.c na.node na.st.stepK na.st.stepDeriv (conf.at l) = true →
       Confinement.ClosedOut s'.h Priv := by
     intro hnplc
@@ -2914,7 +2928,7 @@ private theorem effectSpecCheckedV_poly {k₀ : Nat} {G : NormalGraph ι} {image
       (polyPreA G w startNames W₀ inputs [] .nul ε ctx stated g conf
         (fun lbl => ((claims[lbl]?).map (·.context.length)).getD 0) (by rw [hnone]; exact PUnit.unit))
       (excOf G) Tres (fun _ => True) (fun _ => True) ε.heap.length)
-    (hacc : ∀ l, w.visited l → ∃ r : NodeChecked G images codes pc P w startNames ctx l true,
+    (hacc : ∀ l, w.visited l → ∃ r : NodeChecked G images codes pc P w startNames ctx l true (conf.at l).ownedArr,
       claims[l]? = some r.c ∧
       stepOf l = some r.st ∧
       PolyCalls.checkGoalNode G images codes sums inputs polyCodes g conf l r.node r.c r.st.stepK r.st.stepDeriv = true ∧
@@ -2975,7 +2989,8 @@ private theorem effectSpecCheckedV_poly {k₀ : Nat} {G : NormalGraph ι} {image
   obtain ⟨⟨⟨hne_ok, _⟩, _⟩, hci_sc_ok⟩ := hchk_sc
   unfold ScopedCallbacks.checkScopedNode at hne_ok
   dsimp only at hne_ok
-  have ⟨hS_lt, resScoped, hce⟩ : (∀ x ∈ S, x < na.c.context.length) ∧
+  have ⟨hS_lt, hS_arr_b, resScoped, hce⟩ : (∀ x ∈ S, x < na.c.context.length) ∧
+      ((conf.at l).ownedArr.all fun x => !S.contains x) = true ∧
       ∃ resScoped, ScopedCallbacks.checkScopedExpr G g l na.c na.node na.st.stepDeriv na.st.stepEffect = some resScoped := by
     have hne_parts : ∀ {b1 b2 : Bool}, (if b1 then false else b2) = true → b1 = false ∧ b2 = true := by
       intro b1 b2 hb
@@ -2983,11 +2998,15 @@ private theorem effectSpecCheckedV_poly {k₀ : Nat} {G : NormalGraph ι} {image
       | false => exact ⟨rfl, by simpa using hb⟩
       | true => simp at hb
     obtain ⟨hbad, hcont_ne⟩ := hne_parts hne_ok
-    simp only [Bool.or_eq_false_iff, Bool.not_eq_false', Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at hbad
-    refine ⟨hbad.1.1.1.1.1.1, ?_⟩
+    simp only [Bool.or_eq_false_iff, Bool.not_eq_false', Bool.and_eq_true] at hbad
+    refine ⟨by simpa [List.all_eq_true, decide_eq_true_eq] using hbad.1.1.1.1.1.1, hbad.1.1.1.1.2, ?_⟩
     cases hce : ScopedCallbacks.checkScopedExpr G g l na.c na.node na.st.stepDeriv na.st.stepEffect with
     | none => rw [hce] at hcont_ne; cases hcont_ne
     | some rs => exact ⟨rs, rfl⟩
+  have hclean_m : ∀ x ∈ (conf.at l).ownedArr, Footprints.NoNonIndexOwnFields (ρm x) := fun x hx => by
+    have hns : S.contains x = false := by simpa using List.all_eq_true.mp hS_arr_b x hx
+    have hmeq : ρm x = ρ x := ScopedCallbacks.maskScoped_not_mem hns
+    rw [hmeq]; exact (hcf.2.2.2.1 x hx).2.2
   have hite_opt : ∀ {α : Type} {b : Bool} {x : Option α} {y : α},
       (if b = true then x else none) = some y → b = true ∧ x = some y := by
     intro α b x y hb
@@ -3141,18 +3160,20 @@ private theorem effectSpecCheckedV_poly {k₀ : Nat} {G : NormalGraph ι} {image
             · cases hx : na.node.expression <;> simp [PolyCalls.isScopedMake, hx] at hmk_se
               simp [copiedOf, hx] at hcp
             · rcases hacc_o with h1 | ⟨_, _, h1⟩
-              · rcases h1 with ⟨_, _, _, _, _, _, _, hef, _⟩ | ⟨hf, _⟩
+              · rcases h1 with ⟨_, _, _, _, _, _, _, hef, _⟩ | ⟨hf, _⟩ | ⟨-, _, -, -, -, -, -, -, -, hef, -⟩
                 · rw [hef] at hmk_se; simp at hmk_se
                 · cases hf
-              · rcases h1 with ⟨_, _, _, _, _, _, _, hef, _⟩ | ⟨hf, _⟩
+                · rw [hef] at hmk_se; simp at hmk_se
+              · rcases h1 with ⟨_, _, _, _, _, _, _, hef, _⟩ | ⟨hf, _⟩ | ⟨-, _, -, -, -, -, -, -, -, hef, -⟩
                 · rw [hef] at hmk_se; simp at hmk_se
                 · cases hf
+                · rw [hef] at hmk_se; simp at hmk_se
           | false =>
             rw [hmk_b] at hce; simp only [Bool.false_eq_true, ↓reduceIte] at hce
             obtain ⟨_, hres⟩ := hite_opt hce
             cases hres; rfl
         have hinst_eq := instantiate_maskScoped_of_not_mentions (ρ := ρ) hm_b
-        obtain ⟨-, hkS, -, _, _, hparts⟩ := stepChecked_parts hord hS na.wf na.below na.width he hcodes na.sums
+        obtain ⟨-, hkS, -, _, _, hparts⟩ := stepChecked_parts_clean hord hS na.wf na.below na.width he hcodes na.sums hclean_m
         refine ⟨hkS, ?_, fun j h' v hv hsteps hjn csp hcsp => ?_⟩
         · rw [hres_f, ← hinst_eq]
           exact SafePostW.erase (SafePostExc.post (hparts.1 (hinst_eq.symm ▸ href) hρ_m))
@@ -3169,7 +3190,7 @@ private theorem effectSpecCheckedV_poly {k₀ : Nat} {G : NormalGraph ι} {image
             obtain ⟨_, _, hres_h, _, _⟩ := safePostExcV_run_post hsafe_c hsteps hjn hv
             exact hres_h
       | true =>
-        obtain ⟨-, hkS, -, _, _, hparts⟩ := stepChecked_parts hord hS na.wf na.below na.width he hcodes na.sums
+        obtain ⟨-, hkS, -, _, _, hparts⟩ := stepChecked_parts_clean hord hS na.wf na.below na.width he hcodes na.sums hclean_m
         unfold ScopedCallbacks.checkScopedExpr at hce
         dsimp only at hce
         dsimp only [S] at hm_b
@@ -3276,12 +3297,14 @@ private theorem effectSpecCheckedV_poly {k₀ : Nat} {G : NormalGraph ι} {image
                 rcases hord with ⟨_, hcp, _⟩ | ⟨_, effect, _, hacc_o, _⟩
                 · simp [copiedOf, hx] at hcp
                 · rcases hacc_o with h1 | ⟨_, _, h1⟩
-                  · rcases h1 with ⟨_, _, _, _, _, _, _, hef, _⟩ | ⟨hf, _⟩
+                  · rcases h1 with ⟨_, _, _, _, _, _, _, hef, _⟩ | ⟨hf, _⟩ | ⟨-, _, -, -, -, -, -, -, -, hef, -⟩
                     · rw [hef] at hmk_se; simp at hmk_se
                     · cases hf
-                  · rcases h1 with ⟨_, _, _, _, _, _, _, hef, _⟩ | ⟨hf, _⟩
+                    · rw [hef] at hmk_se; simp at hmk_se
+                  · rcases h1 with ⟨_, _, _, _, _, _, _, hef, _⟩ | ⟨hf, _⟩ | ⟨-, _, -, -, -, -, -, -, -, hef, -⟩
                     · rw [hef] at hmk_se; simp at hmk_se
                     · cases hf
+                    · rw [hef] at hmk_se; simp at hmk_se
             | _ => cases hce
           | _ => cases hce
         | _ => rw [hx] at hce; cases hce
@@ -3704,7 +3727,7 @@ theorem run_sound_checked_poly (hrun : RunTraversedC ι) (hyield : NodesYield ι
     obtain ⟨ys, hY⟩ := hyield G I c after admits hp r
       ⟨dead, hd, hgiven, hmerging, σ, reach, hw, hweq, hst_eq⟩ η hη ε m l hl
     obtain ⟨hcl, hchk_c, hchk_g, hchk_s⟩ := hnode_checks l hl
-    refine ⟨(nodeChecked_reassign hpc (r.node l hl)).castAllowPoly hpt, ys, ?_, hcl, hst_eq l hl, ?_, ?_, ?_⟩
+    refine ⟨((nodeChecked_reassign hpc (r.node l hl)).castAllowPoly hpt).castOwnedArr (by simp [hconf, Target.ownedArrAt]), ys, ?_, hcl, hst_eq l hl, ?_, ?_, ?_⟩
     · rw [hfr_eq] at hY; exact hY
     · exact (LocalConfinement.checkNode_reassign G η I c.codes after.summaries.toList c.claims conf l
         (r.node l hl).node (r.node l hl).c (r.node l hl).st.stepK (r.node l hl).st.stepDeriv
@@ -3746,7 +3769,7 @@ theorem run_sound_checked_poly (hrun : RunTraversedC ι) (hyield : NodesYield ι
     obtain ⟨hcl, hchk_c, hchk_g, hchk_s⟩ := hnode_checks l hl
     have hrc0 := ((hd l hl).1.ret hne).reassign hpc
     rw [hfr_eq] at hrc0
-    refine ⟨(nodeChecked_reassign hpc (r.node l hl)).castAllowPoly hpt, hcl, ?_, ?_, ?_, ?_⟩
+    refine ⟨((nodeChecked_reassign hpc (r.node l hl)).castAllowPoly hpt).castOwnedArr (by simp [hconf, Target.ownedArrAt]), hcl, ?_, ?_, ?_, ?_⟩
     · exact (LocalConfinement.checkNode_reassign G η I c.codes after.summaries.toList c.claims conf l
         (r.node l hl).node (r.node l hl).c (r.node l hl).st.stepK (r.node l hl).st.stepDeriv
         (g.extraCallSpecAt l) g.selfPoly.isNone (r.node l hl).st.stepEffect).trans hchk_c
@@ -3852,7 +3875,7 @@ theorem run_sound_checked_poly (hrun : RunTraversedC ι) (hyield : NodesYield ι
                 simp only [hlw, Option.bind_some] at hstep_rec
                 obtain ⟨_, _, cl, hcl2, hchk_es⟩ := checkNode_of_walkEffectSpec_extra hwes hlw hvis (r.node l hl).hP hstep_rec
                 rw [hcl] at hcl2; cases hcl2
-                refine ⟨(nodeChecked_reassign hpc (r.node l hl)).castAllowPoly hpt, hcl, hst_eq l hl, ?_, ?_, ?_⟩
+                refine ⟨((nodeChecked_reassign hpc (r.node l hl)).castAllowPoly hpt).castOwnedArr (by simp [hconf, Target.ownedArrAt]), hcl, hst_eq l hl, ?_, ?_, ?_⟩
                 · exact (PolyCalls.checkGoalNode_reassign G η I c.codes after.summaries.toList c.inputs c.polyCodes g conf l
                     (r.node l hl).node (r.node l hl).c (r.node l hl).st.stepK (r.node l hl).st.stepDeriv).trans hchk_g
                 · exact (ScopedCallbacks.checkGoalScopedNode_reassign G η I c.codes after.summaries.toList c.claims c.polyCodes g conf l

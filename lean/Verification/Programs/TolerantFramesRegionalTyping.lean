@@ -90,10 +90,14 @@ theorem regionalTyped_of_derivation {G : NormalGraph ι} {I : InstanceImageCheck
   · exact regionalTyped_of_tree hd ht hcodes hsums
   · exact regionalTyped_of_requires hd hr hk hcodes hsums
 
-/-- A checked step runs safely whenever its checked knowledge holds. -/
+/-- A checked step with no derivation (`r.st.stepDeriv = none`) runs safely
+whenever its checked knowledge holds (eliminating the clean-array call branch,
+whose `stepDeriv` is `some p`). -/
 theorem stepChecked_safe {G : NormalGraph ι} {I : InstanceImageCheck G} {codes : CodeEntry ι → Bool}
     {pc : PassChecker G I} {P : ControlFlow.Program} {w : Walk ι} {startNames : List Nat}
-    {ctx : Nat → List (Ty ι)} {l : Nat} (r : NodeChecked G I codes pc P w startNames ctx l)
+    {ctx : Nat → List (Ty ι)} {l : Nat} {ownedArr : List Nat}
+    (r : NodeChecked G I codes pc P w startNames ctx l false ownedArr)
+    (hderiv : r.st.stepDeriv = none)
     (hc : CodesSound G codes) {ρ : Env} {n : Nat} {W : WorldT n} {h : Heap}
     (he : EnvOk G r.c.context ρ n W) (hk : HeapKnowledge.Holds r.st.stepK ε ρ h)
     (hw : WorldAdm W) (hh : HeapOk n W h) (href : RefsOk W (instantiate 0 ρ r.node.expression)) (hρ : RootsOk W ρ) :
@@ -106,39 +110,42 @@ theorem stepChecked_safe {G : NormalGraph ι} {I : InstanceImageCheck G} {codes 
   · have hs0 := (hsum r.sums).2
     have ha' : ∃ (I' : InstanceImageCheck G) (pc' : PassChecker G I'),
         SummariesSound G I' r.ans.summaries.toList ∧
-        StepAccepted G I' pc' codes r.c r.node r.entry r.ms r.fresh effect r.ans.summaries.toList r.st := by
+        StepAccepted G I' pc' codes r.c r.node r.entry r.ms r.fresh effect r.ans.summaries.toList r.st false ownedArr := by
       rcases ha with ha | ⟨I', hext, ha⟩
       · exact ⟨I, pc, hs0, ha⟩
       · exact ⟨I', .ordinary, summariesSound_knownExt hext hs0, ha⟩
     obtain ⟨I', pc', hs, ha''⟩ := ha'
-    rcases ha'' with ⟨out, pre, hsel, htree, _, _, _, _, hp, hn⟩ | ⟨hf, -⟩
-    case inr => cases hf
-    by_cases hpres : (pc'.checker.normal (jOf G r.c r.node r.entry r.ms)
-        (kOf G r.c r.entry r.ms (wholeOf G r.c.context r.entry.store r.node.expression)) effect codes r.ans.summaries.toList ==
-          Footprints.Closed.empty) = true
-    · have hK := (hp hpres).2.1
-      rw [hK] at hk
-      exact erase (pass_select_sound (fun h => passTreeCheck_ok htree h) hsel hc hs
-        (PromiseCalls.envOk_intRefine he hk.2.2.2.2.2) hk hw hh href hρ)
-    · have hfalse : (pc'.checker.normal (jOf G r.c r.node r.entry r.ms)
+    rcases ha'' with ⟨out, pre, hsel, htree, _, _, _, _, hp, hn⟩ | ⟨hf, -⟩ | ⟨-, _, -, -, -, -, -, -, -, -, hd, -⟩
+    · by_cases hpres : (pc'.checker.normal (jOf G r.c r.node r.entry r.ms)
           (kOf G r.c r.entry r.ms (wholeOf G r.c.context r.entry.store r.node.expression)) effect codes r.ans.summaries.toList ==
-            Footprints.Closed.empty) = false :=
-        Bool.eq_false_iff.mpr hpres
-      obtain ⟨out', hwhole, hsel', _, hK, _⟩ := hn hfalse
-      rw [hK] at hk
-      split at hk
-      · rename_i heq
-        have he' : EnvOk G (jOf G r.c r.node r.entry r.ms).context ρ n W := by
-          simp only [jOf]; rw [beq_iff_eq.mp heq]; exact he
-        exact erase ((passRunChecker pc').sound (pass_select_whole htree hwhole hsel') hc hs he' hk hw hh href hρ)
-      · exact erase ((passRunChecker pc').sound (pass_select_whole htree hwhole hsel') hc hs
-          (PromiseCalls.envOk_intRefine_of (PromiseCalls.intSlot_withInts _ _) he hk.2.2.2.2.2)
-          (PromiseCalls.holds_of_withInts hk) hw hh href hρ)
+            Footprints.Closed.empty) = true
+      · have hK := (hp hpres).2.1
+        rw [hK] at hk
+        exact erase (pass_select_sound (fun h => passTreeCheck_ok htree h) hsel hc hs
+          (PromiseCalls.envOk_intRefine he hk.2.2.2.2.2) hk hw hh href hρ)
+      · have hfalse : (pc'.checker.normal (jOf G r.c r.node r.entry r.ms)
+            (kOf G r.c r.entry r.ms (wholeOf G r.c.context r.entry.store r.node.expression)) effect codes r.ans.summaries.toList ==
+              Footprints.Closed.empty) = false :=
+          Bool.eq_false_iff.mpr hpres
+        obtain ⟨out', hwhole, hsel', _, hK, _⟩ := hn hfalse
+        rw [hK] at hk
+        split at hk
+        · rename_i heq
+          have he' : EnvOk G (jOf G r.c r.node r.entry r.ms).context ρ n W := by
+            simp only [jOf]; rw [beq_iff_eq.mp heq]; exact he
+          exact erase ((passRunChecker pc').sound (pass_select_whole htree hwhole hsel') hc hs he' hk hw hh href hρ)
+        · exact erase ((passRunChecker pc').sound (pass_select_whole htree hwhole hsel') hc hs
+            (PromiseCalls.envOk_intRefine_of (PromiseCalls.intSlot_withInts _ _) he hk.2.2.2.2.2)
+            (PromiseCalls.holds_of_withInts hk) hw hh href hρ)
+    · cases hf
+    · rw [hd] at hderiv; cases hderiv
 
 /-- Evidence without an ordinary derivation has the checked step's type. -/
 theorem regionalTyped_of_step {G : NormalGraph ι} {I : InstanceImageCheck G} {codes : CodeEntry ι → Bool}
     {pc : PassChecker G I} {P : ControlFlow.Program} {w : Walk ι} {startNames : List Nat}
-    {ctx : Nat → List (Ty ι)} {l : Nat} (r : NodeChecked G I codes pc P w startNames ctx l)
+    {ctx : Nat → List (Ty ι)} {l : Nat} {ownedArr : List Nat}
+    (r : NodeChecked G I codes pc P w startNames ctx l false ownedArr)
+    (hderiv : r.st.stepDeriv = none)
     (hshape : ControlFlow.entry (passRegionalEvidenceOf r) = r.c.context ∧
       result (passRegionalEvidenceOf r) = r.c.type) (hc : CodesSound G codes)
     (hk : RegionalStepFacts G (passRegionalEvidenceOf r) r.st.stepK) :
@@ -147,7 +154,7 @@ theorem regionalTyped_of_step {G : NormalGraph ι} {I : InstanceImageCheck G} {c
   obtain ⟨hent, hres⟩ := hshape
   refine ⟨hent, ?_⟩
   intro ε n W h ρ he _ hf hw hh hrf hρ
-  have hs := stepChecked_safe r hc (hent ▸ he) (hk ε ρ h hf) hw hh hrf hρ
+  have hs := stepChecked_safe r hderiv hc (hent ▸ he) (hk ε ρ h hf) hw hh hrf hρ
   apply of_value_property (fun _ _ _ v _ => outFacts_holds he (HeapKnowledge.empty _ _))
   apply Safe_mono n (fun _ _ _ v hv => ?_) W h _ hs
   exact ⟨hres.symm ▸ hv, fun y hy => by simp [passRegionalEvidenceOf, passRegionalEvidence] at hy⟩
@@ -193,7 +200,8 @@ theorem visitStep_separation_partners {G : NormalGraph ι} {I : InstanceImageChe
   rcases checkedStep_ok (stepRun_ok hr) with ⟨_, _, _, _, _, _, hk, _⟩ |
     ⟨_, effect, a0, a1, _, _, ha, _⟩
   · rw [hk]; simp
-  · rcases ha with ⟨out, pre, _, _, _, _, _, _, hp, hn⟩ | ⟨_, ⟨_, _, _, _, _, _, _, _, _, _, hk, _⟩ | hsc⟩
+  · rcases ha with ⟨out, pre, _, _, _, _, _, _, hp, hn⟩ | ⟨_, ⟨_, _, _, _, _, _, _, _, _, _, hk, _⟩ | hsc⟩ |
+      ⟨_, p, _, _, _, _, _, _, _, _, _, hkt, hkf⟩
     · by_cases hpres : ((env.passChecker.withAnswered a1).2.checker.normal (jOf G env.claimed[l]! env.nodes[l]! en.entry ms)
           (kOf G env.claimed[l]! en.entry ms (wholeOf G (env.claimed[l]!).context en.entry.store (env.nodes[l]!).expression)) effect env.codes
           a1.summaries.toList == Footprints.Closed.empty) = true
@@ -210,6 +218,13 @@ theorem visitStep_separation_partners {G : NormalGraph ι} {I : InstanceImageChe
       · exact materialize_separation_partners _ _ _ _
     · rw [hsc.2.2.2.2.2.1]
       exact materialize_separation_partners _ _ _ _
+    · by_cases hkp : ((ExpressionEffects.selectedEffect p).any PromiseCalls.keepsHeap) = true
+      · rw [(hkt hkp).2.1]
+        exact materialize_separation_partners _ _ _ _
+      · rw [(hkf (Bool.eq_false_iff.mpr hkp)).2.2.1]
+        split
+        · exact materialize_separation_partners _ _ _ _
+        · exact materialize_separation_partners _ _ _ _
 
 /-- A successful regional check aligns the selected effect proof's header
 with the source claim when no ordinary derivation is present. -/

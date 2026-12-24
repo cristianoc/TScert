@@ -314,11 +314,13 @@ theorem closedOut_of_keep_outside {n : Nat} {W : WorldT n} {h h' : Heap} {Priv :
 def OwnedFields (ρ : Env) (owned : List Nat) (Priv : Nat → Prop) : Prop :=
   ∀ x ∈ owned, ∀ loc ∈ fieldLocs (ρ x), Priv loc
 
-/-- Every spine location and element cell of each slot in `ownedArr` lies in `Priv`. -/
+/-- Every spine location and element cell of each slot in `ownedArr` lies in `Priv`,
+and the slot owns no non-index properties beyond its spine and prototype. -/
 def OwnedArrays (h : Heap) (ρ : Env) (ownedArr : List Nat) (Priv : Nat → Prop) : Prop :=
   ∀ x ∈ ownedArr,
     (∀ loc, HeapKnowledge.elementsOf (ρ x) = some loc → Priv loc) ∧
-    (∀ loc, some loc ∈ spineCells h (ρ x) → Priv loc)
+    (∀ loc, some loc ∈ spineCells h (ρ x) → Priv loc) ∧
+    Footprints.NoNonIndexOwnFields (ρ x)
 
 /-- Every slot in `ownedSpines` holds a `.arr` spine whose element cells lie in `Priv`. -/
 def OwnedSpines (ρ : Env) (ownedSpines : List Nat) (Priv : Nat → Prop) : Prop :=
@@ -351,7 +353,7 @@ theorem confinedFootprint_supported {h h' : Heap} {ρ : Env} {owned ownedArr : L
       have hp := (hoa x hx).1 loc hmem
       exact ⟨v, (hsame loc hp).trans hv, rfl⟩
     · simp only [Region.mem, List.contains_iff_mem] at hmem
-      have hp := (hoa x hx).2 loc hmem
+      have hp := (hoa x hx).2.1 loc hmem
       exact ⟨v, (hsame loc hp).trans hv, rfl⟩
 
 /-- Pure syntactic region inclusion into an owned `.keep` region. -/
@@ -2123,7 +2125,8 @@ theorem steps_makeArrObj_fresh {k : Nat} {h h' : Heap} {ls : List (Option Nat)} 
     (hst : Steps k h (.makeAt .absent [arraySpineKey, CallArguments.protoField] [.arr ls, pval]) h' v) :
     (∀ loc ∈ fieldLocs v, h.length ≤ loc ∧ loc < h'.length) ∧
     (∀ loc, HeapKnowledge.elementsOf v = some loc → h.length ≤ loc ∧ loc < h'.length) ∧
-    (∀ loc, some loc ∈ spineCells h' v → some loc ∈ ls) := by
+    (∀ loc, some loc ∈ spineCells h' v → some loc ∈ ls) ∧
+    Footprints.NoNonIndexOwnFields v := by
   cases hst with
   | refl => simp [isVal] at hv
   | next hs hrest =>
@@ -2143,7 +2146,7 @@ theorem steps_makeArrObj_fresh {k : Nat} {h h' : Heap} {ls : List (Option Nat)} 
       have hv0 : isVal (.objAt (slots h.length [arraySpineKey, CallArguments.protoField]) .absent (h.length + 2)) = true := rfl
       cases hrest with
       | refl =>
-        refine ⟨?_, ?_, ?_⟩
+        refine ⟨?_, ?_, ?_, ?_⟩
         · intro loc hloc
           simp only [fieldLocs, fieldsOf, slots, List.mem_map, List.mem_filter] at hloc
           obtain ⟨p, ⟨hp, _⟩, rfl⟩ := hloc
@@ -2163,6 +2166,14 @@ theorem steps_makeArrObj_fresh {k : Nat} {h h' : Heap} {ls : List (Option Nat)} 
             simp
           rw [hget] at hloc
           simpa [spineEntries] using hloc
+        · intro fk loc hlk
+          simp only [fieldsOf, slots, List.lookup] at hlk
+          by_cases h1 : fk == arraySpineKey
+          · exact .inl (beq_iff_eq.mp h1)
+          · simp only [h1] at hlk
+            by_cases h2 : fk == CallArguments.protoField
+            · exact .inr (beq_iff_eq.mp h2)
+            · simp [h2] at hlk
       | next hs2 _ => exact absurd hs2 (value_no_step hv0)
 
 /-- Evaluating `.merge d a b` to a value allocates every field location of `v`
@@ -2363,7 +2374,8 @@ theorem steps_letArrObj_fresh {k : Nat} {h h' : Heap} {args : List Tm} {pval : T
       (.makeAt .absent [arraySpineKey, CallArguments.protoField] [.var 0, pval])) h' v) :
     (∀ loc ∈ fieldLocs v, h.length ≤ loc ∧ loc < h'.length) ∧
     (∀ loc, HeapKnowledge.elementsOf v = some loc → h.length ≤ loc ∧ loc < h'.length) ∧
-    (∀ loc, some loc ∈ spineCells h' v → h.length ≤ loc ∧ loc < h'.length) := by
+    (∀ loc, some loc ∈ spineCells h' v → h.length ≤ loc ∧ loc < h'.length) ∧
+    Footprints.NoNonIndexOwnFields v := by
   obtain ⟨k₁, k₂, h₁, u, hu, h1, h2⟩ := steps_letE_split hv hst
   obtain ⟨ls, rfl, hls⟩ := steps_arrLit_fresh h1 hu
   have hlen1 : h.length ≤ h₁.length := by
@@ -2382,10 +2394,10 @@ theorem steps_letArrObj_fresh {k : Nat} {h h' : Heap} {args : List Tm} {pval : T
     exact key h2
   simp only [subst, substArgs_eq_map, List.map_cons, List.map_nil,
     subst_above hscp (Nat.zero_le 0)] at h2
-  obtain ⟨hff, hfe, hfc⟩ := steps_makeArrObj_fresh hpval hv h2
+  obtain ⟨hff, hfe, hfc, hclean⟩ := steps_makeArrObj_fresh hpval hv h2
   refine ⟨fun loc hl => ⟨Nat.le_trans hlen1 (hff loc hl).1, (hff loc hl).2⟩,
     fun loc hl => ⟨Nat.le_trans hlen1 (hfe loc hl).1, (hfe loc hl).2⟩,
-    fun loc hl => ?_⟩
+    fun loc hl => ?_, hclean⟩
   have hmem := hfc loc hl
   exact ⟨(hls loc hmem).1, Nat.lt_of_lt_of_le (hls loc hmem).2 hlen2⟩
 

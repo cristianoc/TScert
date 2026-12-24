@@ -147,8 +147,8 @@ bound at this node", under `bound = some (⟨Φ, Ψ⟩, ret)` and the region
 (`passOutFreshChecked`). -/
 def BoundChecked {G : NormalGraph ι} {images : InstanceImageCheck G} {codes : CodeEntry ι → Bool}
     {pc : SinglePass.PassChecker G images} {P : ControlFlow.Program} {w : Walk ι} {startNames : List Nat}
-    {ctx : Nat → List (Ty ι)} {l : Nat} {allowPoly : Bool}
-    (r : NodeChecked G images codes pc P w startNames ctx l allowPoly)
+    {ctx : Nat → List (Ty ι)} {l : Nat} {allowPoly : Bool} {ownedArr : List Nat}
+    (r : NodeChecked G images codes pc P w startNames ctx l allowPoly ownedArr)
     (Φ Ψ : Footprints.Closed) (dead : List Bool) (ret : Bool) : Prop :=
   (GraphCode.deadAt dead l = true →
     GraphCode.deadNode G dead r.node (passDeadEvidence r.c r.node) = true ∧ Ψ = .top) ∧
@@ -177,9 +177,9 @@ checks at `G` is checked at `reassign G η`, the node carried by
 theorem BoundChecked.reassign {G : NormalGraph ι} {η : MixedAssignment ι} {images : InstanceImageCheck G}
     {codes : CodeEntry ι → Bool} {pc : SinglePass.PassChecker G images}
     {pc' : SinglePass.PassChecker (reassign G η) (images.reassign η)} {P : ControlFlow.Program} {w : Walk ι}
-    {startNames : List Nat} {ctx : Nat → List (Ty ι)} {l : Nat} {allowPoly : Bool}
+    {startNames : List Nat} {ctx : Nat → List (Ty ι)} {l : Nat} {allowPoly : Bool} {ownedArr : List Nat}
     (hpc : PassCheckerReassign G η images pc pc')
-    {r : NodeChecked G images codes pc P w startNames ctx l allowPoly} {Φ : Footprints.Closed} {dead : List Bool}
+    {r : NodeChecked G images codes pc P w startNames ctx l allowPoly ownedArr} {Φ : Footprints.Closed} {dead : List Bool}
     {Ψ : Footprints.Closed} {ret : Bool} (hb : BoundChecked r Φ Ψ dead ret) :
     BoundChecked (nodeChecked_reassign hpc r) Φ Ψ dead ret := by
   refine ⟨fun hd => hb.1 hd, fun hd => ?_⟩
@@ -191,35 +191,27 @@ theorem BoundChecked.reassign {G : NormalGraph ι} {η : MixedAssignment ι} {im
   exact h2
 
 omit [Instantiates ι] in
-/-- **The footprint check keeps the bound at every node** (`FootprintKept`):
-where every visited node is checked (`NodeChecked`), its entry state holds
-where the typed node assertion does at the mark `|h₀|`, `run` checked its
-bound there (`BoundChecked`, with `ret` the bound's fresh result and `Ψ`
-its exceptional bound) and the codes are sound, every node keeps `BoundX`:
-a run of a node outside `dead` from a heap within `Φ` stays within it on a
-normal exit and a caught throw, and within `Ψ` on an escaping throw where
-`Ψ` is not `⊤` (`footprint_exits`, its fresh receivers from the state,
-`freshOk_recv`), a return's value fresh where `ret` (`passOutFreshChecked`:
-a copy of a fresh slot, `copyFresh`, or a checked fresh call,
-`callFresh_of_checked`, the heap at least as long as `h₀`); a run of a node
-of `dead` reaches a target of `dead` or no normal exit (`deadNode`: an
-empty result type, or a continuation into `dead`), and a throw a handler of
-`dead`, or escapes under the exceptional bound `⊤`. -/
-theorem footprintKept_of {G : NormalGraph ι} {images : InstanceImageCheck G} {codes : CodeEntry ι → Bool}
+/-- **The footprint check keeps the bound at every node under a node assertion `pre`**
+that supplies `passPreT` and clean-array ownership for `ownedArr l`. -/
+theorem footprintKept_of_at {G : NormalGraph ι} {images : InstanceImageCheck G} {codes : CodeEntry ι → Bool}
     {pc : SinglePass.PassChecker G images} {P : ControlFlow.Program} {w : Walk ι} {startNames : List Nat}
     {ctx : Nat → List (Ty ι)} {Φ Ψ : Footprints.Closed} {h₀ : Heap} {dead : List Bool} {ret : Bool}
-    (hacc : ∀ l, w.visited l → ∃ r : NodeChecked G images codes pc P w startNames ctx l,
+    {pre : Nat → Assertion} {ownedArr : Nat → List Nat}
+    (hpre_pass : ∀ l ρ (s : IndexedHeap), pre l ρ h₀.length s → passPreT G w startNames ε ctx l ρ h₀.length s)
+    (hclean : ∀ l ρ (s : IndexedHeap), pre l ρ h₀.length s → ∀ x ∈ ownedArr l, Footprints.NoNonIndexOwnFields (ρ x))
+    (hacc : ∀ l, w.visited l → ∃ r : NodeChecked G images codes pc P w startNames ctx l false (ownedArr l),
       (∀ ρ (s : IndexedHeap), passPreT G w startNames ε ctx l ρ h₀.length s →
         StateHolds G r.entry (w.implies l) startNames ε ρ h₀.length s) ∧ BoundChecked r Φ Ψ dead ret)
     (hcodes : CodesSound G codes) :
-    FootprintKept P G w startNames ε ctx Φ Ψ h₀ dead ret := by
-  intro l ρ s hp hX
+    NodesKeep P pre (BoundX Φ h₀ dead) (BoundQ Φ h₀ ret) (BoundR Ψ h₀) h₀.length := by
+  intro l ρ s hpre hX
+  have hp := hpre_pass l ρ s hpre
   obtain ⟨na, hent, hb⟩ := hacc l hp.1.1
   have hS := hent ρ s hp
   have he : EnvOk G na.c.context ρ s.n s.W := na.hctx ▸ hp.2
   refine ⟨na.node, na.hP, fun hrf hρ k h' t' hst hk => ?_⟩
   obtain ⟨hsums', hkS, -, cn, ce, hj, hn, hx⟩ :=
-    stepChecked_parts na.hstep hS na.wf na.below na.width he hcodes na.sums
+    stepChecked_parts_clean na.hstep hS na.wf na.below na.width he hcodes na.sums (hclean l ρ s hpre)
   have hex := (stepExits_of (hj hrf hρ) hn hx).2
   cases hd : GraphCode.deadAt dead l with
   | true =>
@@ -261,6 +253,19 @@ theorem footprintKept_of {G : NormalGraph ι} {images : InstanceImageCheck G} {c
         cases hdt : GraphCode.deadAt dead t.label with
         | true => exact .inl rfl
         | false => exact .inr (hT (by simp [passLiveHandler, hh, hdt]) e hr)
+
+omit [Instantiates ι] in
+/-- **The footprint check keeps the bound at every node** (`FootprintKept`):
+`footprintKept_of_at` at `passPreT` with empty `ownedArr`. -/
+theorem footprintKept_of {G : NormalGraph ι} {images : InstanceImageCheck G} {codes : CodeEntry ι → Bool}
+    {pc : SinglePass.PassChecker G images} {P : ControlFlow.Program} {w : Walk ι} {startNames : List Nat}
+    {ctx : Nat → List (Ty ι)} {Φ Ψ : Footprints.Closed} {h₀ : Heap} {dead : List Bool} {ret : Bool}
+    (hacc : ∀ l, w.visited l → ∃ r : NodeChecked G images codes pc P w startNames ctx l,
+      (∀ ρ (s : IndexedHeap), passPreT G w startNames ε ctx l ρ h₀.length s →
+        StateHolds G r.entry (w.implies l) startNames ε ρ h₀.length s) ∧ BoundChecked r Φ Ψ dead ret)
+    (hcodes : CodesSound G codes) :
+    FootprintKept P G w startNames ε ctx Φ Ψ h₀ dead ret :=
+  footprintKept_of_at (ownedArr := fun _ => []) (fun _ _ _ h => h) (fun _ _ _ _ _ hm => by cases hm) hacc hcodes
 
 end CallFresh
 

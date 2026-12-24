@@ -82,13 +82,29 @@ end Drive
 section Record
 variable {ι : Type} [Labels ι]
 
+/-- The confined owned-array slots per label a call passes to `SinglePass.runWalk`
+(empty when `c.confinement = none`). -/
+def RunCall.ownedArrAt {G : NormalGraph ι} {I : InstanceImageCheck G} (c : Target.RunCall G I) :
+    Nat → List Nat :=
+  fun l => Target.ownedArrAt c.confinement l
+
+theorem RunCall.ownedArrAt_none {G : NormalGraph ι} {I : InstanceImageCheck G} {c : Target.RunCall G I}
+    (hc : c.confinement = none) :
+    RunCall.ownedArrAt c = fun _ => [] := by
+  funext l; simp [RunCall.ownedArrAt, Target.ownedArrAt, hc]
+
+theorem RunCall.ownedArrAt_some {G : NormalGraph ι} {I : InstanceImageCheck G} {c : Target.RunCall G I}
+    {conf : LocalConfinement.Table} (hc : c.confinement = some conf) :
+    RunCall.ownedArrAt c = fun l => (conf.at l).ownedArr := by
+  funext l; simp [RunCall.ownedArrAt, Target.ownedArrAt, hc]
+
 /-- A call's setup (`SinglePass.setup` over its arguments). -/
 def RunCall.setup {G : NormalGraph ι} {I : InstanceImageCheck G} (c : Target.RunCall G I) :
     Except (SinglePass.WalkStop ι G) (SinglePass.WalkEnv ι G I × SinglePass.WalkState ι G) :=
   SinglePass.setup G I c.pool c.fuel c.P c.claims c.start c.inputs c.goal c.assertions c.cuts c.candidates
     c.entryIndices c.suggestions c.known c.codes c.aliases c.passChecker c.answers c.reference c.debugNode
     c.bound c.givenImplies c.givenArgs c.ensures c.givenInputs c.entrySeparation c.observe c.tracing
-    c.observeEntry c.regional false c.framed c.givenFresh c.poly.isSome
+    c.observeEntry c.regional false c.framed c.givenFresh c.poly.isSome (RunCall.ownedArrAt c)
 
 /-- The walk of a call (`SinglePass.runWalk` over its arguments). -/
 def RunCall.walk {G : NormalGraph ι} {I : InstanceImageCheck G} (c : Target.RunCall G I) :
@@ -96,7 +112,7 @@ def RunCall.walk {G : NormalGraph ι} {I : InstanceImageCheck G} (c : Target.Run
   SinglePass.runWalk G I c.pool c.fuel c.P c.claims c.start c.inputs c.goal c.assertions c.cuts c.candidates
     c.entryIndices c.suggestions c.known c.codes c.aliases c.passChecker c.answers c.reference c.debugNode
     c.bound c.givenImplies c.givenArgs c.ensures c.givenInputs c.entrySeparation c.observe c.tracing
-    c.observeEntry c.regional false c.framed c.givenFresh c.poly.isSome
+    c.observeEntry c.regional false c.framed c.givenFresh c.poly.isSome (RunCall.ownedArrAt c)
 
 omit [Labels ι] in
 private theorem outcome_after_effectSpec {out : SinglePass.Outcome ι} {es : Option EffectSpecCheck.Goal}
@@ -152,29 +168,44 @@ theorem walk_of_accepts' {G : NormalGraph ι} {I : InstanceImageCheck G} {c : Ta
       ∃ σ reach, RunCall.walk c = .ok (σ, reach) ∧ reach ≤ σ.walk.visited ∧ σ.answers = after := by
   obtain ⟨counts, trace, h⟩ := h
   unfold Target.RunCall.result SinglePass.run at h
+  dsimp +zetaHave only at h
   cases hw : RunCall.walk c with
   | error stop =>
     unfold RunCall.walk at hw
-    rw [hw] at h
-    exact .inl ⟨stop, rfl, (Prod.mk.inj h).1⟩
+    cases hcf : c.confinement with
+    | none =>
+      rw [RunCall.ownedArrAt_none hcf] at hw
+      simp only [hcf] at h
+      rw [hw] at h
+      exact .inl ⟨stop, rfl, (Prod.mk.inj h).1⟩
+    | some conf =>
+      rw [RunCall.ownedArrAt_some hcf] at hw
+      simp only [hcf] at h
+      rw [hw] at h
+      exact .inl ⟨stop, rfl, (Prod.mk.inj h).1⟩
   | ok p =>
     obtain ⟨σ, reach⟩ := p
     unfold RunCall.walk at hw
-    rw [hw] at h
-    have ho0 := (Prod.mk.inj h).1
-    have ha : σ.answers = after := (Prod.mk.inj (Prod.mk.inj (Prod.mk.inj h).2).2).1
-    have ho1 := (outcome_after_poly ho0).1
-    have hconf_out := (outcome_after_effectSpec ho1).1
-    have hout : σ.walk.outcome reach = .accepted := by
-      cases hc : c.confinement with
+    have ⟨hout, ha⟩ : σ.walk.outcome reach = .accepted ∧ σ.answers = after := by
+      cases hcf : c.confinement with
       | none =>
-        simp only [hc] at hconf_out
+        rw [RunCall.ownedArrAt_none hcf] at hw
+        simp only [hcf] at h
+        rw [hw] at h
+        have ho0 := (Prod.mk.inj h).1
+        have ha : σ.answers = after := (Prod.mk.inj (Prod.mk.inj (Prod.mk.inj h).2).2).1
+        have hconf_out := (outcome_after_effectSpec (outcome_after_poly ho0).1).1
         split at hconf_out
         · cases hconf_out
-        · exact hconf_out
+        · exact ⟨hconf_out, ha⟩
       | some conf =>
-        simp only [hc] at hconf_out
-        exact (outcome_after_if hconf_out).2
+        rw [RunCall.ownedArrAt_some hcf] at hw
+        simp only [hcf] at h
+        rw [hw] at h
+        have ho0 := (Prod.mk.inj h).1
+        have ha : σ.answers = after := (Prod.mk.inj (Prod.mk.inj (Prod.mk.inj h).2).2).1
+        have hconf_out := (outcome_after_effectSpec (outcome_after_poly ho0).1).1
+        exact ⟨(outcome_after_if hconf_out).2, ha⟩
     refine .inr ⟨σ, reach, rfl, ?_, ha⟩
     unfold SinglePass.Walk.outcome at hout
     split at hout
@@ -193,13 +224,15 @@ theorem confinement_of_accepts {G : NormalGraph ι} {I : InstanceImageCheck G} {
         (match c.poly with | some g => g.selfPoly.isNone | none => false) = true := by
   obtain ⟨counts, trace, h⟩ := h
   unfold Target.RunCall.result SinglePass.run at h
+  dsimp +zetaHave only at h
   unfold RunCall.walk at hw
-  rw [hw, hc] at h
+  rw [RunCall.ownedArrAt_some hc] at hw
+  simp only [hc] at h
+  rw [hw] at h
   have ho0 := (Prod.mk.inj h).1
   have ha : σ.answers = after := (Prod.mk.inj (Prod.mk.inj (Prod.mk.inj h).2).2).1
   subst ha
   have hconf_out := (outcome_after_effectSpec (outcome_after_poly ho0).1).1
-  dsimp only at hconf_out
   have hcond := (outcome_after_if hconf_out).1
   simp only [Bool.and_eq_true, beq_iff_eq] at hcond
   exact hcond.1.1
@@ -213,13 +246,15 @@ theorem startDirectPublic_of_accepts_any {G : NormalGraph ι} {I : InstanceImage
     SinglePass.checkStartDirectPublic c.inputs.length c.start conf = true := by
   obtain ⟨counts, trace, h⟩ := h
   unfold Target.RunCall.result SinglePass.run at h
+  dsimp +zetaHave only at h
   unfold RunCall.walk at hw
-  rw [hw, hc] at h
+  rw [RunCall.ownedArrAt_some hc] at hw
+  simp only [hc] at h
+  rw [hw] at h
   have ho0 := (Prod.mk.inj h).1
   have ha : σ.answers = after := (Prod.mk.inj (Prod.mk.inj (Prod.mk.inj h).2).2).1
   subst ha
   have hconf_out := (outcome_after_effectSpec (outcome_after_poly ho0).1).1
-  dsimp only at hconf_out
   have hcond := (outcome_after_if hconf_out).1
   simp only [Bool.and_eq_true] at hcond
   exact hcond.1.2
@@ -233,13 +268,15 @@ theorem startNoConfined_of_accepts_any {G : NormalGraph ι} {I : InstanceImageCh
     SinglePass.checkStartNoConfined c.inputs.length c.start conf = true := by
   obtain ⟨counts, trace, h⟩ := h
   unfold Target.RunCall.result SinglePass.run at h
+  dsimp +zetaHave only at h
   unfold RunCall.walk at hw
-  rw [hw, hc] at h
+  rw [RunCall.ownedArrAt_some hc] at hw
+  simp only [hc] at h
+  rw [hw] at h
   have ho0 := (Prod.mk.inj h).1
   have ha : σ.answers = after := (Prod.mk.inj (Prod.mk.inj (Prod.mk.inj h).2).2).1
   subst ha
   have hconf_out := (outcome_after_effectSpec (outcome_after_poly ho0).1).1
-  dsimp only at hconf_out
   have hcond := (outcome_after_if hconf_out).1
   simp only [Bool.and_eq_true] at hcond
   exact hcond.2.1
@@ -253,13 +290,15 @@ theorem startNoPrivLeak_of_accepts_any {G : NormalGraph ι} {I : InstanceImageCh
     SinglePass.checkStartNoPrivLeak G c.inputs c.start conf = true := by
   obtain ⟨counts, trace, h⟩ := h
   unfold Target.RunCall.result SinglePass.run at h
+  dsimp +zetaHave only at h
   unfold RunCall.walk at hw
-  rw [hw, hc] at h
+  rw [RunCall.ownedArrAt_some hc] at hw
+  simp only [hc] at h
+  rw [hw] at h
   have ho0 := (Prod.mk.inj h).1
   have ha : σ.answers = after := (Prod.mk.inj (Prod.mk.inj (Prod.mk.inj h).2).2).1
   subst ha
   have hconf_out := (outcome_after_effectSpec (outcome_after_poly ho0).1).1
-  dsimp only at hconf_out
   have hcond := (outcome_after_if hconf_out).1
   simp only [Bool.and_eq_true] at hcond
   exact hcond.2.2
@@ -293,12 +332,25 @@ theorem effectSpec_of_accepts {G : NormalGraph ι} {I : InstanceImageCheck G} {c
       (if c.poly.isSome then [] else c.inputs) = true := by
   obtain ⟨counts, trace, h⟩ := h
   unfold Target.RunCall.result SinglePass.run at h
+  dsimp +zetaHave only at h
   unfold RunCall.walk at hw
-  rw [hw] at h
-  have ho0 := (Prod.mk.inj h).1
-  have ha : σ.answers = after := (Prod.mk.inj (Prod.mk.inj (Prod.mk.inj h).2).2).1
-  subst ha
-  exact (outcome_after_effectSpec (outcome_after_poly ho0).1).2 g hes
+  cases hcf : c.confinement with
+  | none =>
+    rw [RunCall.ownedArrAt_none hcf] at hw
+    simp only [hcf] at h ⊢
+    rw [hw] at h
+    have ho0 := (Prod.mk.inj h).1
+    have ha : σ.answers = after := (Prod.mk.inj (Prod.mk.inj (Prod.mk.inj h).2).2).1
+    subst ha
+    exact (outcome_after_effectSpec (outcome_after_poly ho0).1).2 g hes
+  | some conf =>
+    rw [RunCall.ownedArrAt_some hcf] at hw
+    simp only [hcf] at h ⊢
+    rw [hw] at h
+    have ho0 := (Prod.mk.inj h).1
+    have ha : σ.answers = after := (Prod.mk.inj (Prod.mk.inj (Prod.mk.inj h).2).2).1
+    subst ha
+    exact (outcome_after_effectSpec (outcome_after_poly ho0).1).2 g hes
 
 /-- **An accepted call with a polymorphic goal and confinement table** passed
 `SinglePass.checkWalkPoly` on the walk it returned. -/
@@ -310,12 +362,15 @@ theorem poly_of_accepts {G : NormalGraph ι} {I : InstanceImageCheck G} {c : Tar
     SinglePass.checkWalkPoly G I c.codes after.summaries.toList c.P c.claims c.start c.inputs c.polyCodes g conf σ.walk c.entryIndices c.ensures c.goal.slot = true := by
   obtain ⟨counts, trace, h⟩ := h
   unfold Target.RunCall.result SinglePass.run at h
+  dsimp +zetaHave only at h
   unfold RunCall.walk at hw
+  rw [RunCall.ownedArrAt_some hc] at hw
+  simp only [hc] at h
   rw [hw] at h
   have ho0 := (Prod.mk.inj h).1
   have ha : σ.answers = after := (Prod.mk.inj (Prod.mk.inj (Prod.mk.inj h).2).2).1
   subst ha
-  exact Bool.and_eq_true _ _ |>.mp ((outcome_after_poly ho0).2 g conf hp hc)
+  exact Bool.and_eq_true _ _ |>.mp ((outcome_after_poly ho0).2 g conf hp rfl)
 
 variable (ι) in
 /-- **A stopped walk is never accepted**: every outcome `runWalk` stops
@@ -456,7 +511,7 @@ structure RecordSound (G : NormalGraph ι) (I : InstanceImageCheck G) (c : Targe
     (σ : SinglePass.WalkState ι G) : Prop where
   node : ∀ l, (ofPass σ.walk (passHeads c)).visited l →
     Nonempty (NodeChecked G I c.codes c.passChecker c.P (ofPass σ.walk (passHeads c)) (List.range c.inputs.length)
-      (passCtx c) l c.poly.isSome)
+      (passCtx c) l c.poly.isSome (RunCall.ownedArrAt c l))
   traversed : TraversedA G (ofPass σ.walk (passHeads c)) (List.range c.inputs.length) (passHeads c) (passCtx c)
     (passEdgesIn σ.walk) (passFresh σ.walk) (passStated c)
   start : StartEntered c (ofPass σ.walk (passHeads c)) (passCtx c) (passStated c)

@@ -26,7 +26,7 @@ variable {ι : Type} [DecidableEq ι] [Hashable ι] [Instantiates ι]
 step's equation replaced by `StepChecked`. -/
 structure NodeChecked (G : NormalGraph ι) (images : InstanceImageCheck G) (codes : CodeEntry ι → Bool)
     (pc : PassChecker G images) (P : ControlFlow.Program) (w : Walk ι) (startNames : List Nat)
-    (ctx : Nat → List (Ty ι)) (l : Nat) (allowPoly : Bool := false) where
+    (ctx : Nat → List (Ty ι)) (l : Nat) (allowPoly : Bool := false) (ownedArr : List Nat := []) where
   node : Node
   hP : P[l]? = some node
   c : PointClaim ι
@@ -37,7 +37,7 @@ structure NodeChecked (G : NormalGraph ι) (images : InstanceImageCheck G) (code
   answers : Answered G
   st : Stepped ι
   ans : Answered G
-  hstep : StepChecked G images pc codes c node entry ms fresh answers ans st allowPoly
+  hstep : StepChecked G images pc codes c node entry ms fresh answers ans st allowPoly ownedArr
   wf : StoreWF entry.store
   below : NamesBelow entry (w.implies l) startNames fresh
   width : entry.names.length ≤ c.context.length
@@ -65,9 +65,9 @@ the answers reassigned, the summary table checked
 def nodeChecked_reassign {G : NormalGraph ι} {η : MixedAssignment ι} {images : InstanceImageCheck G}
     {codes : CodeEntry ι → Bool} {pc : PassChecker G images} {pc' : PassChecker (reassign G η) (images.reassign η)}
     {P : ControlFlow.Program} {w : Walk ι} {startNames : List Nat} {ctx : Nat → List (Ty ι)} {l : Nat}
-    {allowPoly : Bool}
-    (hpc : PassCheckerReassign G η images pc pc') (r : NodeChecked G images codes pc P w startNames ctx l allowPoly) :
-    NodeChecked (reassign G η) (images.reassign η) codes pc' P w startNames ctx l allowPoly :=
+    {allowPoly : Bool} {ownedArr : List Nat}
+    (hpc : PassCheckerReassign G η images pc pc') (r : NodeChecked G images codes pc P w startNames ctx l allowPoly ownedArr) :
+    NodeChecked (reassign G η) (images.reassign η) codes pc' P w startNames ctx l allowPoly ownedArr :=
   ⟨r.node, r.hP, r.c, r.hctx, r.entry, r.ms, r.fresh, Answered.reassign r.answers η, r.st,
     Answered.reassign r.ans η, stepChecked_reassign hpc r.hstep r.sums, r.wf, r.below, r.width,
     Parametricity.summariesSound_reassign G η images r.sums, r.hentry,
@@ -77,9 +77,18 @@ def nodeChecked_reassign {G : NormalGraph ι} {η : MixedAssignment ι} {images 
 def NodeChecked.castAllowPoly {G : NormalGraph ι} {images : InstanceImageCheck G}
     {codes : CodeEntry ι → Bool} {pc : PassChecker G images}
     {P : ControlFlow.Program} {w : Walk ι} {startNames : List Nat} {ctx : Nat → List (Ty ι)} {l : Nat}
-    {allow₁ allow₂ : Bool} (h : allow₁ = allow₂)
-    (r : NodeChecked G images codes pc P w startNames ctx l allow₁) :
-    NodeChecked G images codes pc P w startNames ctx l allow₂ :=
+    {allow₁ allow₂ : Bool} {ownedArr : List Nat} (h : allow₁ = allow₂)
+    (r : NodeChecked G images codes pc P w startNames ctx l allow₁ ownedArr) :
+    NodeChecked G images codes pc P w startNames ctx l allow₂ ownedArr :=
+  { r with hstep := h ▸ r.hstep }
+
+/-- Cast a `NodeChecked`'s `ownedArr` list while keeping every other field definitionally unchanged. -/
+def NodeChecked.castOwnedArr {G : NormalGraph ι} {images : InstanceImageCheck G}
+    {codes : CodeEntry ι → Bool} {pc : PassChecker G images}
+    {P : ControlFlow.Program} {w : Walk ι} {startNames : List Nat} {ctx : Nat → List (Ty ι)} {l : Nat}
+    {allowPoly : Bool} {oa₁ oa₂ : List Nat} (h : oa₁ = oa₂)
+    (r : NodeChecked G images codes pc P w startNames ctx l allowPoly oa₁) :
+    NodeChecked G images codes pc P w startNames ctx l allowPoly oa₂ :=
   { r with hstep := h ▸ r.hstep }
 
 omit [Hashable ι] [Instantiates ι] in

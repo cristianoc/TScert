@@ -1109,11 +1109,11 @@ def component (k : Knowledge) (seeds : List Nat) : Knowledge := Id.run do
 
 /-- `PromiseCalls.preconditionHolds` over the index facts connected to the
 call's slots. -/
-def admitsNear (k : Knowledge) (eff : CallEffects.Effect) (t : Tm) : Bool := timedKind s!"admits pre {eff.pre.length} req {eff.requires.isSome}" fun _ =>
-  if eff.pre.isEmpty then PromiseCalls.preconditionHolds k eff t else
+def admitsNear (k : Knowledge) (eff : CallEffects.Effect) (t : Tm) (ownedArr : List Nat := []) : Bool := timedKind s!"admits pre {eff.pre.length} req {eff.requires.isSome}" fun _ =>
+  if eff.pre.isEmpty then PromiseCalls.preconditionHolds k eff t ownedArr else
   match PromiseCalls.callSlots t with
-  | some (_, slots) => PromiseCalls.preconditionHolds (component k slots) eff t
-  | none => PromiseCalls.preconditionHolds k eff t
+  | some (_, slots) => PromiseCalls.preconditionHolds (component k slots) eff t ownedArr
+  | none => PromiseCalls.preconditionHolds k eff t ownedArr
 
 /-- The atoms of an index fact: of `bound(x, k, st)` (`IndexFact.HoldsAt`:
 `k` an array index, so below `maxArrayLength`, and
@@ -1139,10 +1139,10 @@ holds (`PromiseCalls.callSlots`). None where it states none. -/
 def statedAt (k : Knowledge) (eff : CallEffects.Effect) (t : Tm) : Option StatedPrecondition :=
   if eff.requires.isNone && eff.pre.isEmpty then none else
   let requires := eff.requires.bind fun R =>
-    (PromiseCalls.receiverSlot t).map fun x => (x, R, admitsNear k { eff with pre := [] } t)
+    (PromiseCalls.receiverSlot t).map fun x => (x, R, admitsNear k { eff with pre := [], preClean := [] } t)
   let atSlots := fun (N : HeapKnowledge.IndexFact) => (PromiseCalls.callSlots t).bind fun (recv, slots) =>
     if N.slots.all (fun p => p < slots.length && (p != 0 || recv)) then N.mapM fun p => slots[p]? else none
-  let holds := fun (N : HeapKnowledge.IndexFact) => admitsNear k { eff with requires := none, pre := [N] } t
+  let holds := fun (N : HeapKnowledge.IndexFact) => admitsNear k { eff with requires := none, pre := [N], preClean := [] } t
   -- (a fact whose atoms all hold and which does not: the fact itself)
   let atoms := eff.pre.flatMap fun F =>
     let N := F.toNow
@@ -1266,7 +1266,7 @@ def directCall (G : NormalGraph ι) (images : InstanceImageCheck G) (Γ : List (
   let L : List (CallEffects.Arrow (Ty ι)) := L
   let ordered := L.filter (fun (p : CallEffects.Arrow (Ty ι)) => !p.effect.schema.normal.elementsWhenTrue.isEmpty) ++
     L.filter (fun (p : CallEffects.Arrow (Ty ι)) => p.effect.schema.normal.elementsWhenTrue.isEmpty)
-  let stating := fun (p : CallEffects.Arrow (Ty ι)) => p.effect.requires.isSome || !p.effect.pre.isEmpty
+  let stating := fun (p : CallEffects.Arrow (Ty ι)) => p.effect.requires.isSome || !p.effect.pre.isEmpty || !p.effect.preClean.isEmpty
   for phase in [true, false] do
     for p in ordered do
       if phase != stating p then continue
@@ -1836,8 +1836,9 @@ so its `select`, `normal`, and tree checks do not carry a dependent pair. -/
 
 @[nospecialize] def PassChecker.stepRequires {G : NormalGraph ι} {images : InstanceImageCheck G}
     (pc : PassChecker G images) (a : Answered G) (k : Knowledge)
-    (codes : CodeEntry ι → Bool) (sums : List (ReadSummary ι)) (p : ProgramCertificates.Evidence ι) : Bool :=
-  PromiseCalls.requiresTree G (pc.withAnswered a).1 k codes sums p
+    (codes : CodeEntry ι → Bool) (sums : List (ReadSummary ι)) (p : ProgramCertificates.Evidence ι)
+    (ownedArr : List Nat := []) : Bool :=
+  PromiseCalls.requiresTree G (pc.withAnswered a).1 k codes sums p ownedArr
 
 @[nospecialize] def PassChecker.stepWhole {G : NormalGraph ι} {images : InstanceImageCheck G}
     (pc : PassChecker G images) (a : Answered G) (j : Sequent ι) (kE : Knowledge)
@@ -3511,7 +3512,7 @@ def checkedStep (G : NormalGraph ι) (images : InstanceImageCheck G) (pool : Lis
     (suggestions : List (Sequent ι)) (index : KnownIndex ι) (codes : CodeEntry ι → Bool)
     (aliases : List (ι × ι)) (passChecker : PassChecker G images) (undefTy : Option (Ty ι))
     (l : Nat) (node : Node) (c : PointClaim ι) (entry : State) (ms : List Nat) (fresh : Nat) (answers : Answered G)
-    (allowPoly : Bool := false) :
+    (allowPoly : Bool := false) (ownedArr : List Nat := []) :
     Except String (Stepped ι) × StepStats × Answered G := Id.run do
   let checker := passChecker.checker
   let width := c.context.length
@@ -3553,22 +3554,22 @@ def checkedStep (G : NormalGraph ι) (images : InstanceImageCheck G) (pool : Lis
     -- Each precondition the call's signatures state, decided once, where the
     -- search first asks it (`admitsNear`).
     let kPre := Thunk.mk fun _ => HeapKnowledge.unguardedByTypes G Γr kE
-    let stated : List ((Option CallEffects.ElemPred × List HeapKnowledge.IndexFact) × Thunk Bool) :=
+    let stated : List ((Option CallEffects.ElemPred × List HeapKnowledge.IndexFact × List Nat) × Thunk Bool) :=
       match node.expression with
       | .invoke .. | .construct .. =>
         own.foldl (fun acc F => match PositiveRules.expand G F with
           | [PositiveNormalization.Clause.arrs L _] | [PositiveNormalization.Clause.callable _ _ L _ _] => L.foldl (fun acc p =>
-              let key := (p.effect.requires, p.effect.pre)
+              let key := (p.effect.requires, p.effect.pre, p.effect.preClean)
               if acc.any (·.1 == key) then acc
-              else acc ++ [(key, Thunk.mk fun _ => admitsNear kPre.get p.effect node.expression)]) acc
+              else acc ++ [(key, Thunk.mk fun _ => admitsNear kPre.get p.effect node.expression ownedArr)]) acc
           | _ => acc) []
       | _ => []
     let admits := fun (eff : CallEffects.Effect) (t : Tm) =>
       if t == node.expression then
-        match stated.find? (·.1 == (eff.requires, eff.pre)) with
+        match stated.find? (·.1 == (eff.requires, eff.pre, eff.preClean)) with
         | some (_, v) => v.get
-        | none => admitsNear kPre.get eff t
-      else admitsNear kPre.get eff t
+        | none => admitsNear kPre.get eff t ownedArr
+      else admitsNear kPre.get eff t ownedArr
     -- A call of a slot: its derivation read off the callee's signatures
     -- (`directCall`), its step `ordinary`; otherwise the search.
     let (direct, r, a, directFast) := withInspectChoice
@@ -3619,18 +3620,24 @@ def checkedStep (G : NormalGraph ι) (images : InstanceImageCheck G) (pool : Lis
     -- (`checkStepResult`'s tree check): the search's `select` takes it as
     -- given.
     let mut preconditioned : Option (ProgramCertificates.Evidence ι) := none
+    let mut cleanUsed : Option (ProgramCertificates.Evidence ι) := none
     let mut polyUsed : Option (ProgramCertificates.Evidence ι) := none
     let mut preserving : Bool := false
     match directFast with
     | some (derivOk, precond, pres) =>
       if !derivOk then
-        match allowPoly, direct with
-        | true, some (e, _) =>
-          if decide (ProgramCertificates.claim e = j) && PolyCalls.polyTree G (answers.images images) kE codes answers.summaries.toList e then
+        match direct with
+        | some (e, _) =>
+          if !ownedArr.isEmpty && decide (ProgramCertificates.claim e = j) &&
+              passChecker.stepRequires answers kE codes answers.summaries.toList e ownedArr then
+            cleanUsed := some e
+            preserving := (ExpressionEffects.selectedEffect e).any PromiseCalls.keepsHeap
+          else if allowPoly && decide (ProgramCertificates.claim e = j) &&
+              PolyCalls.polyTree G (answers.images images) kE codes answers.summaries.toList e then
             polyUsed := some e
             preserving := false
           else return (.error s!"expression at node {l}: its derivation", stats, answers)
-        | _, _ => return (.error s!"expression at node {l}: its derivation", stats, answers)
+        | none => return (.error s!"expression at node {l}: its derivation", stats, answers)
       else
         preconditioned := precond
         preserving := pres
@@ -3649,6 +3656,9 @@ def checkedStep (G : NormalGraph ι) (images : InstanceImageCheck G) (pool : Lis
         let sums := answers.summaries.toList
         if !(timedKind "tree check" fun _ => passChecker.stepTree answers p codes sums) then
           if passChecker.stepRequires answers kE codes sums p then preconditioned := some p
+          else if !ownedArr.isEmpty && decide (ProgramCertificates.claim p = j) &&
+              passChecker.stepRequires answers kE codes sums p ownedArr then
+            cleanUsed := some p
           else if allowPoly && decide (ProgramCertificates.claim p = j) &&
               PolyCalls.polyTree G (answers.images images) kE codes sums p then
             polyUsed := some p
@@ -3662,8 +3672,13 @@ def checkedStep (G : NormalGraph ι) (images : InstanceImageCheck G) (pool : Lis
       -- with: where it is empty, the tolerant frame at the support `all` keeps
       -- every fact the step is not handed, and the step's delta is applied to
       -- the whole store.
-      preserving := polyUsed.isNone &&
-        (passChecker.stepNormal answers j kE effect codes answers.summaries.toList == Footprints.Closed.empty)
+      preserving := match cleanUsed with
+        | some p => (ExpressionEffects.selectedEffect p).any PromiseCalls.keepsHeap
+        | none => polyUsed.isNone &&
+            (passChecker.stepNormal answers j kE effect codes answers.summaries.toList == Footprints.Closed.empty)
+    let out := match cleanUsed with
+      | some p => if preserving then PromiseCalls.cleanRequiresOutput G j kE p else out
+      | none => out
     -- A slot's read keeps the slot's name; a field's read the name its
     -- read link gives (`resultName`).
     let named := resultName node.expression entry.names entry.store fresh
@@ -3671,7 +3686,7 @@ def checkedStep (G : NormalGraph ι) (images : InstanceImageCheck G) (pool : Lis
     fresh := named.2
     stepK := kE
     stepOut := out
-    stepDeriv := polyUsed.orElse fun _ => deriv
+    stepDeriv := cleanUsed.orElse fun _ => polyUsed.orElse fun _ => deriv
     stepEffect := some effect
     if preserving then
       let inverse : Std.HashMap Nat Nat := table.fold (fun acc nm s => acc.insert s nm) {}
@@ -3689,21 +3704,27 @@ def checkedStep (G : NormalGraph ι) (images : InstanceImageCheck G) (pool : Lis
       -- The step the search selected over the facts the expression names,
       -- its output over every fact.
       let sums := answers.summaries.toList
-      let out ← match polyUsed with
+      let out ← match cleanUsed with
         | some p =>
-          if !PolyCalls.polyTree G (answers.images images) kE codes sums p then
+          if !passChecker.stepRequires answers kE codes sums p ownedArr then
             return (.error s!"expression at node {l} over every fact: its derivation", stats, answers)
-          pure (PolyCalls.polyStepOutput node.expression kE p)
+          pure (PromiseCalls.cleanRequiresOutput G j kE p)
         | none =>
-          -- A tree only its precondition accepted, checked at every fact.
-          if let some p := preconditioned then
-            if !passChecker.stepRequires answers kE codes sums p then
+          match polyUsed with
+          | some p =>
+            if !PolyCalls.polyTree G (answers.images images) kE codes sums p then
               return (.error s!"expression at node {l} over every fact: its derivation", stats, answers)
-          let r := timedKind ("whole " ++ kindKey) fun _ =>
-            passChecker.stepWhole answers j kE effect codes sums
-          stats := { stats with rules := stats.rules + 1, fullRules := stats.fullRules + 1 }
-          let some out := r.value | return (.error s!"expression at node {l} over every fact", stats, answers)
-          pure out
+            pure (PolyCalls.polyStepOutput node.expression kE p)
+          | none =>
+            -- A tree only its precondition accepted, checked at every fact.
+            if let some p := preconditioned then
+              if !passChecker.stepRequires answers kE codes sums p then
+                return (.error s!"expression at node {l} over every fact: its derivation", stats, answers)
+            let r := timedKind ("whole " ++ kindKey) fun _ =>
+              passChecker.stepWhole answers j kE effect codes sums
+            stats := { stats with rules := stats.rules + 1, fullRules := stats.fullRules + 1 }
+            let some out := r.value | return (.error s!"expression at node {l} over every fact", stats, answers)
+            pure out
       -- With the integer facts the step's context was refined by, where
       -- they refined it.
       stepK := if Γr == c.context then kE else PromiseCalls.withInts kE stepK
@@ -3915,6 +3936,9 @@ structure WalkEnv (ι : Type) [DecidableEq ι] [Hashable ι] (G : NormalGraph ι
   /-- Admit polymorphic call derivations (`PolyCalls.polyTree`) when a checked
   `PolyCalls.Goal` validates every polymorphic call node post-walk. -/
   allowPoly : Bool := false
+  /-- Confined owned-array slots per label (from `LocalConfinement.Table`),
+  discharging `preClean` call preconditions. -/
+  ownedArr : Nat → List Nat := fun _ => []
   /-- Deduplicated flat label list of `pool`, computed once per walk on demand
   for membership-test field slicing (`nodeYields`). -/
   poolFlat : Thunk (Ty ι) := Thunk.mk fun _ => (keepFirst {} pool.flatten).2.toList
@@ -4112,14 +4136,15 @@ def setupEnv (G : NormalGraph ι) (images : InstanceImageCheck G) (pool : List (
     (regional : Option Regional) (isHead reached : Array Bool) (startEntered : Bool)
     (stated «given» : Array (Option Knowledge)) (merging deadArr : Array Bool) (startNames : List Nat)
     (argName : Option Nat) (grading : Bool) (framed : List (Nat × List Confinement.FrameSpec))
-    (live : Array LiveSlots) (givenFresh : Array (List Nat) := #[]) (allowPoly : Bool := false) : WalkEnv ι G images :=
+    (live : Array LiveSlots) (givenFresh : Array (List Nat) := #[]) (allowPoly : Bool := false)
+    (ownedArr : Nat → List Nat := fun _ => []) : WalkEnv ι G images :=
   let skipApart := !nodes.any (fun node => mayMutateHeap node.expression) && ensures.isEmpty &&
     regional.isNone && stated.all (·.isNone) &&
     !given.any fun g => g.any fun k => !k.separation.facts.isEmpty || k.indices.any fun a => (Atom.index a).isApart
   { pool, fuel, suggestions, index, codes, aliases, passChecker, undefTy, nodes, claimed, n := nodes.size, start,
     goal, ensures, reference, debugNode, bound, givenImplies, givenArgs, givenInputs, observe, tracing,
     observeEntry, regional, isHead, reached, startEntered, stated, given, merging, deadArr, startNames, argName,
-    grading, framed, live, givenFresh, skipApart, allowPoly }
+    grading, framed, live, givenFresh, skipApart, allowPoly, ownedArr }
 
 /-- The walk's setup over one graph: its checks (the claims' count, the
 loop heads' fuel, spine regions with an edge into the start, the entry's
@@ -4141,7 +4166,8 @@ def setup (G : NormalGraph ι) (images : InstanceImageCheck G) (pool : List (Ty 
     (regional : Option Regional := none) (grading : Bool := false)
     (framed : List (Nat × List Confinement.FrameSpec) := [])
     (givenFresh : Array (List Nat) := #[])
-    (allowPoly : Bool := false) :
+    (allowPoly : Bool := false)
+    (ownedArr : Nat → List Nat := fun _ => []) :
     Except (WalkStop ι G) (WalkEnv ι G images × WalkState ι G) :=
   let nodes := P.toArray
   let claimed := claims.toArray
@@ -4215,7 +4241,7 @@ def setup (G : NormalGraph ι) (images : InstanceImageCheck G) (pool : List (Ty 
         ensures reference debugNode bound givenImplies givenArgs givenInputs observe tracing observeEntry regional
         isHead reached startEntered stated given merging deadArr startNames argName grading framed
         (liveSlots nodes claimed reached isHead indeg stated given givenImplies givenArgs givenInputs givenFresh
-          regional.isSome startNames framed allowPoly) givenFresh allowPoly,
+          regional.isSome startNames framed allowPoly) givenFresh allowPoly ownedArr,
       setupState n answers counts trace indeg queue startWidth)
 
 /-- A node's output facts as an edge reads them: the step's output `out`
@@ -4420,7 +4446,7 @@ def stepRun (G : NormalGraph ι) (images : InstanceImageCheck G) (env : WalkEnv 
   | some ms =>
     let ms := (keepFirst {} ms).2.toList
     let (stepped, stats, a) := checkedStep G images env.pool env.fuel env.suggestions env.index env.codes env.aliases
-      env.passChecker env.undefTy l node c entry ms fresh answers env.allowPoly
+      env.passChecker env.undefTy l node c entry ms fresh answers env.allowPoly (env.ownedArr l)
     match stepped with
     | .ok st => .ok (ms, st, stats, a)
     -- A step with no derivation: its preconditions, computed only where
@@ -5906,11 +5932,12 @@ def runWalk (G : NormalGraph ι) (images : InstanceImageCheck G) (pool : List (T
     (regional : Option Regional := none) (grading : Bool := false)
     (framed : List (Nat × List Confinement.FrameSpec) := [])
     (givenFresh : Array (List Nat) := #[])
-    (allowPoly : Bool := false) :
+    (allowPoly : Bool := false)
+    (ownedArr : Nat → List Nat := fun _ => []) :
     Except (WalkStop ι G) (WalkState ι G × Nat) := do
   let (env, σ0) ← setup G images pool fuel P claims start inputs goal assertions cuts candidates entryIndices
     suggestions known codes aliases passChecker answers reference debugNode bound givenImplies givenArgs ensures
-    givenInputs entrySeparation observe tracing observeEntry regional grading framed givenFresh allowPoly
+    givenInputs entrySeparation observe tracing observeEntry regional grading framed givenFresh allowPoly ownedArr
   -- Each node enters the queue once: a fuel of the nodes and one never runs out.
   let σ ← drive (visit G images env) (env.n + 1) σ0
   let _ := clock σ.lastKind σ.lastStamp σ.walk.visited
@@ -6266,9 +6293,12 @@ def run (G : NormalGraph ι) (images : InstanceImageCheck G) (pool : List (Ty ι
     (poly : Option PolyCalls.Goal := none)
     (polyCodes : List (PolyCalls.PolyCodeEntry ι) := [])
     (freshCodes : List (CodeEntry ι) := []) : Outcome ι × Counts × Answered G × Trace :=
+  let ownedArrAt : Nat → List Nat := match confinement with
+    | some conf => fun l => (conf.at l).ownedArr
+    | none => fun _ => []
   match runWalk G images pool fuel P claims start inputs goal assertions cuts candidates entryIndices suggestions known
       codes aliases passChecker answers reference debugNode bound givenImplies givenArgs ensures givenInputs
-      entrySeparation observe tracing observeEntry regional grading framed givenFresh poly.isSome with
+      entrySeparation observe tracing observeEntry regional grading framed givenFresh poly.isSome ownedArrAt with
   | .error stop => (stop.outcome.outcome, stop.counts, stop.answers, stop.trace)
   | .ok (σ, reachable) =>
     let counts := { σ.counts with reached := reachable, grades := σ.walk.visits }

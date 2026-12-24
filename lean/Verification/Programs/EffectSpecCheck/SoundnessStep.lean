@@ -2314,7 +2314,7 @@ theorem rewriteSpecWith_bnd_le {n₀ n : Nat} {W₀ : WorldT n₀} {W : WorldT n
                     rcases hfa_or_n with hfa_s | hfan_s
                     · exact .inl (hfa s hfa_s)
                     · exact hfan s hfan_s
-                  rcases hfr_or with ⟨sp0, ls, hsp, hge, -, -⟩ | ⟨hfs_u, hds_u⟩
+                  rcases hfr_or with ⟨⟨sp0, ls, hsp, hge, -, -⟩, -⟩ | ⟨hfs_u, hds_u⟩
                   · rw [← hslot p s hs] at hsp
                     have ⟨_, hsp_el⟩ := spineOf_elements_of_refsOk (hσ p) hsp
                     rw [hsp_el] at hm
@@ -3265,8 +3265,8 @@ theorem stepCheck_call_sound {G : NormalGraph ι} {images : InstanceImageCheck G
       rcases hj with hj | hj
       · by_cases hfr_res : (eff.poly.isNone && eff.schema.normal.freshRegionResult) = true
         · simp only [hfr_res, ↓reduceIte, List.mem_singleton] at hj; subst hj
-          obtain ⟨sp, ls, hsp, hge, hls, hcs⟩ := CallEffects.Effect.callPost_freshRegion (Bool.and_eq_true_iff.mp hfr_res).2 hcp
-          exact ⟨sp, ls, hsp, Nat.le_trans hsat.len hge, hls, fun c' hc' => Nat.le_trans hsat.len (hcs c' hc')⟩
+          obtain ⟨⟨sp, ls, hsp, hge, hls, hcs⟩, hcl⟩ := CallEffects.Effect.callPost_freshRegion (Bool.and_eq_true_iff.mp hfr_res).2 hcp
+          exact ⟨⟨sp, ls, hsp, Nat.le_trans hsat.len hge, hls, fun c' hc' => Nat.le_trans hsat.len (hcs c' hc')⟩, hcl⟩
         · simp only [hfr_res] at hj; cases hj
       · by_cases hsw_ok : ((stepSpinesWithin eff.schema.normal.frame eff.schema.normal.ensures || eff.spec.any specStepSpinesWithin) || (usePlainFresh && eff.spec.any specStepSpinesKeepNonConfined)) = true
         · simp only [hsw_ok, ↓reduceIte] at hj
@@ -3281,11 +3281,11 @@ theorem stepCheck_call_sound {G : NormalGraph ι} {images : InstanceImageCheck G
           · obtain ⟨hupf, hknc'⟩ := Bool.and_eq_true_iff.mp hknc
             obtain ⟨csp, hcsp, hsk⟩ := option_any_eq_true hknc'
             obtain ⟨j₀, hm, rfl⟩ := List.mem_map.mp hj
-            obtain ⟨sp, ls, hsp, hge, hls, hcs⟩ := hsat.freshArr j₀ hm
+            obtain ⟨⟨sp, ls, hsp, hge, hls, hcs⟩, hcl⟩ := hsat.freshArr j₀ hm
             have hnc := (hpf hupf).freshArr j₀ hm sp hsp
             have hls' := specStepSpinesKeepNonConfined_sound hsk s.ok hσ_ok
               (CallEffects.Effect.callPost_spec hcsp hcp) hls rfl hnc
-            exact ⟨sp, ls, hsp, hge, hls', hcs⟩
+            exact ⟨⟨sp, ls, hsp, hge, hls', hcs⟩, hcl⟩
         · simp only [hsw_ok] at hj; cases hj
     · intro j hj
       by_cases hsw_ok : ((stepSpinesWithin eff.schema.normal.frame eff.schema.normal.ensures || eff.spec.any specStepSpinesWithin) || (usePlainFresh && eff.spec.any specStepSpinesKeepNonConfined)) = true
@@ -3301,11 +3301,11 @@ theorem stepCheck_call_sound {G : NormalGraph ι} {images : InstanceImageCheck G
         · obtain ⟨hupf, hknc'⟩ := Bool.and_eq_true_iff.mp hknc
           obtain ⟨csp, hcsp, hsk⟩ := option_any_eq_true hknc'
           obtain ⟨j₀, hm, rfl⟩ := List.mem_map.mp hj
-          rcases hsat.freshArrNull j₀ hm with ⟨sp, ls, hsp, hge, hls, hcs⟩ | hin
+          rcases hsat.freshArrNull j₀ hm with ⟨⟨sp, ls, hsp, hge, hls, hcs⟩, hcl⟩ | hin
           · have hnc := (hpf hupf).freshArrNull j₀ hm sp hsp
             have hls' := specStepSpinesKeepNonConfined_sound hsk s.ok hσ_ok
               (CallEffects.Effect.callPost_spec hcsp hcp) hls rfl hnc
-            exact .inl ⟨sp, ls, hsp, hge, hls', hcs⟩
+            exact .inl ⟨⟨sp, ls, hsp, hge, hls', hcs⟩, hcl⟩
           · exact .inr hin
       · simp only [hsw_ok] at hj; cases hj
     · intro j hj
@@ -3401,8 +3401,8 @@ theorem stepCheck_call_sound {G : NormalGraph ι} {images : InstanceImageCheck G
         · simp only [hfaf_res, ↓reduceIte, List.mem_singleton] at hj; subst hj
           obtain ⟨⟨hobj, hown⟩, hflds⟩ := CallEffects.Effect.callPost_freshArrFields (Bool.and_eq_true_iff.mp hfaf_res).2 hcp
           refine ⟨⟨hobj, fun loc hl => Nat.le_trans hsat.len (hown loc hl)⟩, fun k0 loc u hlk hget => ?_⟩
-          rcases hflds k0 loc u hlk hget with ⟨sp, ls, hsp, hge, hls, hcs⟩ | hin
-          · exact .inl ⟨sp, ls, hsp, Nat.le_trans hsat.len hge, hls, fun c' hc' => Nat.le_trans hsat.len (hcs c' hc')⟩
+          rcases hflds k0 loc u hlk hget with ⟨⟨sp, ls, hsp, hge, hls, hcs⟩, hcl⟩ | hin
+          · exact .inl ⟨⟨sp, ls, hsp, Nat.le_trans hsat.len hge, hls, fun c' hc' => Nat.le_trans hsat.len (hcs c' hc')⟩, hcl⟩
           · exact .inr hin
         · simp only [hfaf_res] at hj; cases hj
       · by_cases hcond : ((stepSpinesWithin eff.schema.normal.frame eff.schema.normal.ensures || eff.spec.any specStepSpinesWithin) &&
@@ -3521,7 +3521,7 @@ theorem stepCheck_call_sound {G : NormalGraph ι} {images : InstanceImageCheck G
         · simp only [hfv_res, ↓reduceIte, List.mem_singleton] at hp; subst hp
           simp only [HeapKnowledge.readPath, Option.some.injEq, push] at hu; subst hu
           intro c' hc'
-          exact Nat.le_trans hsat.len ((CallEffects.Effect.callPost_freshBuffer (Bool.and_eq_true_iff.mp hfv_res).2 hcp).2 c' hc')
+          exact Nat.le_trans hsat.len ((CallEffects.Effect.callPost_freshBuffer (Bool.and_eq_true_iff.mp hfv_res).2 hcp).2.1 c' hc')
         · simp only [hfv_res] at hp; cases hp
       · by_cases hsw_ok : (stepSpinesWithin eff.schema.normal.frame eff.schema.normal.ensures || eff.spec.any specStepSpinesWithin) = true
         · simp only [hsw_ok, ↓reduceIte] at hp
@@ -3690,7 +3690,7 @@ theorem stepCheck_call_sound {G : NormalGraph ι} {images : InstanceImageCheck G
         · simp only [hfv_fo, ↓reduceIte, List.mem_singleton] at hj; subst hj
           simp only [Bool.and_eq_true] at hfv_fo
           obtain ⟨⟨_, hfv_res⟩, hfo_res⟩ := hfv_fo
-          obtain ⟨⟨bv, hbuf, hbv_ge⟩, hfvc0⟩ := CallEffects.Effect.callPost_freshBuffer hfv_res hcp
+          obtain ⟨⟨bv, hbuf, hbv_ge⟩, hfvc0, _⟩ := CallEffects.Effect.callPost_freshBuffer hfv_res hcp
           have hfo_cf : ConfinedOrFresh ε.heap.length W₀ v :=
             (Verification.ModuleOwnership.FreshObjectAt.confinedOrFresh (CallEffects.Effect.callPost_freshObject hfo_res hcp)).weaken_m₀ hsat.len
           refine ⟨hfo_cf, ?_, fun c' hc' => .inl (Nat.le_trans hsat.len (hfvc0 c' hc'))⟩

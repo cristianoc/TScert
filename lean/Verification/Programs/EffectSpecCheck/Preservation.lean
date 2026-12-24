@@ -190,7 +190,8 @@ theorem freshRegionAt_of_stepSpinesExtend {n : Nat} {W : WorldT n} {σ : Env} {b
     (hok : HeapOk n W h) (hσ : RootsOk W σ)
     (hp : Post Φ σ h h') (hf : FreshRegionAt b h v) :
     FreshRegionAt b h' v := by
-  obtain ⟨s, ls, hs, hle, hls, hcells⟩ := hf
+  obtain ⟨⟨s, ls, hs, hle, hls, hcells⟩, hclean⟩ := hf
+  refine ⟨?_, hclean⟩
   obtain ⟨w', hw', hch⟩ := hp.2 s (.arr ls) hls
   rcases hch with rfl | ⟨⟨r, δ⟩, hmem, hrm, hδ⟩
   · exact ⟨s, ls, hs, hle, hw', hcells⟩
@@ -222,7 +223,8 @@ theorem freshRegionAt_of_stepSpinesWithin {n : Nat} {W : WorldT n} {σ : Env} {b
         ∃ ls', h'[st]? = some (.arr ls') ∧ ∀ l, some l ∈ ls' → some l ∈ ls ∨ h.length ≤ l)
     (hf : FreshRegionAt b h v) :
     FreshRegionAt b h' v := by
-  obtain ⟨s, ls, hs, hle, hls, hcells⟩ := hf
+  obtain ⟨⟨s, ls, hs, hle, hls, hcells⟩, hclean⟩ := hf
+  refine ⟨?_, hclean⟩
   obtain ⟨w', hw', hch⟩ := hp.2 s (.arr ls) hls
   rcases hch with rfl | ⟨⟨r, δ⟩, hmem, hrm, hδ⟩
   · exact ⟨s, ls, hs, hle, hw', hcells⟩
@@ -528,9 +530,16 @@ theorem steps_makeArrObj_freshRegion {k : Nat} {h h' : Heap} {ls : List (Option 
       have hv0 : isVal (.objAt (slots h.length [arraySpineKey, CallArguments.protoField]) .absent (h.length + 2)) = true := rfl
       cases hrest with
       | refl =>
-        refine ⟨h.length, ls, ?_, hbm, ?_, hls⟩
+        refine ⟨⟨h.length, ls, ?_, hbm, ?_, hls⟩, fun k l hlk => ?_⟩
         · simp [spineOf, fieldsOf, slots]
         · simp
+        · simp only [fieldsOf, slots, List.lookup] at hlk
+          by_cases h1 : k == arraySpineKey
+          · exact .inl (beq_iff_eq.mp h1)
+          · simp only [h1] at hlk
+            by_cases h2 : k == CallArguments.protoField
+            · exact .inr (beq_iff_eq.mp h2)
+            · simp [h2] at hlk
       | next hs2 _ => exact absurd hs2 (value_no_step hv0)
 
 theorem steps_letArrObj_freshRegion {k : Nat} {h h' : Heap} {args : List Tm} {pval : Tm} {v : Val}
@@ -797,10 +806,10 @@ theorem steps_makeAt_freshArrFields {k : Nat} {h h' : Heap} {ns : List PropKey} 
               rw [List.length_append, ← hlen_eq]; exact this
             rw [List.getElem?_append_left hlt1, List.getElem?_append_right hge] at hget
             have hu_mem : u ∈ args := List.mem_of_getElem? hget
-            rcases hfa u hu_mem with ⟨sp, ls, hsp, hsp_ge, hls, hcs⟩ | hin
+            rcases hfa u hu_mem with ⟨⟨sp, ls, hsp, hsp_ge, hls, hcs⟩, hclean⟩ | hin
             · have hsp_lt : sp < h.length := (List.getElem?_eq_some_iff.mp hls).1
               have hsp_lt1 : sp < (h ++ args).length := by rw [List.length_append]; omega
-              exact .inl ⟨sp, ls, hsp, hsp_ge, by rw [List.getElem?_append_left hsp_lt1, List.getElem?_append_left hsp_lt]; exact hls, hcs⟩
+              exact .inl ⟨⟨sp, ls, hsp, hsp_ge, by rw [List.getElem?_append_left hsp_lt1, List.getElem?_append_left hsp_lt]; exact hls, hcs⟩, hclean⟩
             · exact .inr hin
 
 theorem steps_makeAt_noDescriptor :

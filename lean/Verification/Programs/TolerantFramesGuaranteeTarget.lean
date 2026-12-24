@@ -315,6 +315,12 @@ def modClosureOf (cf : Option LocalConfinement.Table) : List Nat :=
 def noPrivLeakOf (cf : Option LocalConfinement.Table) : Option Nat :=
   cf.bind (·.noPrivLeakParams)
 
+/-- The confined owned-array slots at label `l` of a confinement table (empty when `none`). -/
+def ownedArrAt (cf : Option LocalConfinement.Table) (l : Nat) : List Nat :=
+  match cf with
+  | some conf => (conf.at l).ownedArr
+  | none => []
+
 /-- **The graph-level hypothesis** (the tolerant-frames lane's target): an
 accepted call of the pass, whose checker covers `admits`, run with sound
 codes and with the read summaries it leaves sound, and with each region's

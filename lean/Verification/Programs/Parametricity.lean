@@ -528,9 +528,9 @@ theorem unguardedByTypes_reassign (Γ : List (Ty ι)) (k : HeapKnowledge.Knowled
   rfl
 
 theorem requiresApp_reassign (k : HeapKnowledge.Knowledge) (codes : CodeEntry ι → Bool)
-    (sums : List (ReadSummary ι)) (p : ProgramCertificates.Evidence ι) :
-    PromiseCalls.requiresApp (reassign G η) (images.reassign η) k codes sums p =
-      PromiseCalls.requiresApp G images k codes sums p := by
+    (sums : List (ReadSummary ι)) (p : ProgramCertificates.Evidence ι) (ownedArr : List Nat := []) :
+    PromiseCalls.requiresApp (reassign G η) (images.reassign η) k codes sums p ownedArr =
+      PromiseCalls.requiresApp G images k codes sums p ownedArr := by
   unfold PromiseCalls.requiresApp
   split
   · simp only [LocalRequires_reassign, checkTree_reassign, unguardedByTypes_reassign]
@@ -546,22 +546,22 @@ theorem intRefine_reassign (Γ : List (Ty ι)) (as : List HeapKnowledge.IndexAto
     PromiseCalls.intRefine (reassign G η) Γ as = PromiseCalls.intRefine G Γ as := rfl
 
 theorem requiresTree_reassign (k : HeapKnowledge.Knowledge) (codes : CodeEntry ι → Bool)
-    (sums : List (ReadSummary ι)) (p : ProgramCertificates.Evidence ι) :
-    PromiseCalls.requiresTree (reassign G η) (images.reassign η) k codes sums p =
-      PromiseCalls.requiresTree G images k codes sums p := by
+    (sums : List (ReadSummary ι)) (p : ProgramCertificates.Evidence ι) (ownedArr : List Nat := []) :
+    PromiseCalls.requiresTree (reassign G η) (images.reassign η) k codes sums p ownedArr =
+      PromiseCalls.requiresTree G images k codes sums p ownedArr := by
   unfold PromiseCalls.requiresTree
   split
   · simp only [Local_reassign, requiresApp_reassign]
-  · exact requiresApp_reassign G η images k codes sums _
+  · exact requiresApp_reassign G η images k codes sums _ ownedArr
 
 theorem requiresCall_reassign (j : Sequent ι) (k : HeapKnowledge.Knowledge) (e : StepEvidence ι)
-    (codes : CodeEntry ι → Bool) (sums : List (ReadSummary ι)) :
-    PromiseCalls.requiresCall (reassign G η) (images.reassign η) j k e codes sums =
-      PromiseCalls.requiresCall G images j k e codes sums := by
+    (codes : CodeEntry ι → Bool) (sums : List (ReadSummary ι)) (ownedArr : List Nat := []) :
+    PromiseCalls.requiresCall (reassign G η) (images.reassign η) j k e codes sums ownedArr =
+      PromiseCalls.requiresCall G images j k e codes sums ownedArr := by
   unfold PromiseCalls.requiresCall
   split
   · rename_i p
-    rw [requiresTree_reassign]
+    rw [requiresTree_reassign (ownedArr := ownedArr)]
   · rfl
 
 theorem requiringCalls_value_reassign (j : Sequent ι) (k : HeapKnowledge.Knowledge)

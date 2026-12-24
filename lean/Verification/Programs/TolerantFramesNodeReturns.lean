@@ -95,8 +95,8 @@ node whose continuation is a return, `returnCheck` at the step's values
 refuses nothing. -/
 def ReturnChecked {G : NormalGraph ι} {images : InstanceImageCheck G} {codes : CodeEntry ι → Bool}
     {pc : PassChecker G images} {P : ControlFlow.Program} {w : Walk ι} {startNames : List Nat}
-    {ctx : Nat → List (Ty ι)} {l : Nat} {allowPoly : Bool}
-    (r : NodeChecked G images codes pc P w startNames ctx l allowPoly)
+    {ctx : Nat → List (Ty ι)} {l : Nat} {allowPoly : Bool} {ownedArr : List Nat}
+    (r : NodeChecked G images codes pc P w startNames ctx l allowPoly ownedArr)
     (goal : Goal ι) («ensures» : List HeapKnowledge.IndexFact)
     (kept : Option (List Confinement.FrameSpec) := none) : Prop :=
   r.node.continuation = .ret → ∃ (start : Nat) (argName : Option Nat) (yields : List (PromiseCalls.Yield ι))
@@ -109,9 +109,9 @@ answers reassigned). -/
 theorem ReturnChecked.reassign {G : NormalGraph ι} {η : MixedAssignment ι} {images : InstanceImageCheck G}
     {codes : CodeEntry ι → Bool} {pc : PassChecker G images}
     {pc' : PassChecker (PositiveRules.reassign G η) (images.reassign η)} {P : ControlFlow.Program} {w : Walk ι}
-    {startNames : List Nat} {ctx : Nat → List (Ty ι)} {l : Nat} {allowPoly : Bool}
+    {startNames : List Nat} {ctx : Nat → List (Ty ι)} {l : Nat} {allowPoly : Bool} {ownedArr : List Nat}
     (hpc : PassCheckerReassign G η images pc pc')
-    {r : NodeChecked G images codes pc P w startNames ctx l allowPoly} {goal : Goal ι} {ens : List HeapKnowledge.IndexFact}
+    {r : NodeChecked G images codes pc P w startNames ctx l allowPoly ownedArr} {goal : Goal ι} {ens : List HeapKnowledge.IndexFact}
     {kept : Option (List Confinement.FrameSpec)}
     (h : ReturnChecked r goal ens kept) : ReturnChecked (nodeChecked_reassign hpc r) goal ens kept := by
   intro hret

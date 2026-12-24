@@ -469,12 +469,13 @@ structure NodeExitsY (G : NormalGraph ι) (w : Walk ι) (startNames : List Nat)
 
 omit [Hashable ι] [Instantiates ι] in
 theorem selectedEffect_poly_not_tree {G : NormalGraph ι} {images : InstanceImageCheck G}
-    {codes : CodeEntry ι → Bool} {sums : List (ReadSummary ι)} {k : HeapKnowledge.Knowledge} :
+    {codes : CodeEntry ι → Bool} {sums : List (ReadSummary ι)} {k : HeapKnowledge.Knowledge}
+    {ownedArr : List Nat} :
     ∀ (d : ProgramCertificates.Evidence ι) {eff : CallEffects.Effect},
       ExpressionEffects.selectedEffect d = some eff → eff.poly.isSome = true →
       (match (ProgramCertificates.claim d).term with | .invoke .. => true | _ => false) = true →
       ProgramCertificates.checkTreeUsing G images d codes sums = false ∧
-      PromiseCalls.requiresTree G images k codes sums d = false
+      PromiseCalls.requiresTree G images k codes sums d ownedArr = false
   | .node j r ps, eff, hsel, hpoly, hinv => by
     have hne : eff.poly ≠ none := by cases hp : eff.poly with | none => simp [hp] at hpoly | some _ => simp
     cases r with
@@ -496,7 +497,7 @@ theorem selectedEffect_poly_not_tree {G : NormalGraph ι} {images : InstanceImag
               split at hL
               · exact absurd (hL.2.2.1.resolve_left (by simp)) hne
               · exact (hL : False).elim
-      · cases hr : PromiseCalls.requiresTree G images k codes sums (.node ⟨Γ, tm, A⟩ (.app e) ps) with
+      · cases hr : PromiseCalls.requiresTree G images k codes sums (.node ⟨Γ, tm, A⟩ (.app e) ps) ownedArr with
         | false => rfl
         | true =>
           simp only [PromiseCalls.requiresTree, PromiseCalls.requiresApp, Bool.and_eq_true, decide_eq_true_eq] at hr
@@ -522,15 +523,15 @@ theorem selectedEffect_poly_not_tree {G : NormalGraph ι} {images : InstanceImag
             | true =>
               simp only [ProgramCertificates.checkTreeUsing_eq, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true] at ht
               have hteq : (ProgramCertificates.claim p).term = j.term := ht.1.2.1
-              have hih := selectedEffect_poly_not_tree (G := G) (images := images) (codes := codes) (sums := sums) (k := k)
+              have hih := selectedEffect_poly_not_tree (G := G) (images := images) (codes := codes) (sums := sums) (k := k) (ownedArr := ownedArr)
                 p hsel hpoly (by rw [hteq]; exact hinv)
               have := ht.2 ⟨p, by simp⟩ (List.mem_attach _ _); rw [hih.1] at this; cases this
-          · cases hr : PromiseCalls.requiresTree G images k codes sums (.node j (.sub c) [p]) with
+          · cases hr : PromiseCalls.requiresTree G images k codes sums (.node j (.sub c) [p]) ownedArr with
             | false => rfl
             | true =>
               simp only [PromiseCalls.requiresTree, Bool.and_eq_true, decide_eq_true_eq] at hr
               have hteq : (ProgramCertificates.claim p).term = j.term := hr.1.2.1
-              have hih := selectedEffect_poly_not_tree (G := G) (images := images) (codes := codes) (sums := sums) (k := k)
+              have hih := selectedEffect_poly_not_tree (G := G) (images := images) (codes := codes) (sums := sums) (k := k) (ownedArr := ownedArr)
                 p hsel hpoly (by rw [hteq]; exact hinv)
               have h2 := hih.2
               cases p with
@@ -571,7 +572,7 @@ theorem selectedEffect_poly_not_tree {G : NormalGraph ι} {images : InstanceImag
         | true =>
           simp only [ProgramCertificates.checkTreeUsing_eq, Bool.and_eq_true, decide_eq_true_eq] at ht
           exact (ht.1 : False).elim
-      · cases hr : PromiseCalls.requiresTree G images k codes sums (.node ⟨Γ, _, A⟩ (.construct e) ps) with
+      · cases hr : PromiseCalls.requiresTree G images k codes sums (.node ⟨Γ, _, A⟩ (.construct e) ps) ownedArr with
         | false => rfl
         | true =>
           simp only [PromiseCalls.requiresTree, PromiseCalls.requiresApp, Bool.and_eq_true, decide_eq_true_eq] at hr
@@ -643,7 +644,7 @@ private theorem yieldsEmpty_of_checks {G : NormalGraph ι} {images : InstanceIma
                         rw [htm_eq, hex] at hp; simp at hp
                     | _ => rw [hex] at hexpr; cases hexpr
                   obtain ⟨h1, h2⟩ := selectedEffect_poly_not_tree (G := G) (images := images) (codes := codes)
-                    (sums := sums') (k := st.stepK) d hse hpoly hinv
+                    (sums := sums') (k := st.stepK) (ownedArr := []) d hse hpoly hinv
                   rcases hpd.1.2 with h | h <;> simp_all
               simp [hnot_pdc]
         · rw [hdrv]; unfold SinglePass.derivOf
@@ -796,7 +797,7 @@ the recorded entries. -/
 theorem footprintKept_of_walk {G : NormalGraph ι} {I : InstanceImageCheck G} {c : Target.RunCall G I}
     {after : Answered G} {admits : MixedAssignment ι → Prop} (hp : RunPremises G I c after admits)
     {r : RunWalkA G I c} {dead : List Bool} (hd : ∀ l (hl : r.w.visited l), NodePassChecked c dead (r.node l hl))
-    (hpoly : c.poly = none)
+    (hconf : c.confinement = none) (hpoly : c.poly = none)
     {η : MixedAssignment ι} (hη : admits η) {Φ Ψ : Footprints.Closed} {fr : Bool}
     (hbd : c.bound = some (⟨Φ, Ψ⟩, fr)) (ε : HeapKnowledge.EntryState) (h₀ : Heap) :
     FootprintKept c.P (reassign G η) r.w (List.range c.inputs.length) ε r.ctx Φ Ψ h₀ dead fr := by
@@ -805,7 +806,7 @@ theorem footprintKept_of_walk {G : NormalGraph ι} {I : InstanceImageCheck G} {c
   exact footprintKept_of
     (fun l hl =>
       let hnc : NodeChecked (reassign G η) (I.reassign η) c.codes pc' c.P r.w (List.range c.inputs.length) r.ctx l :=
-        (nodeChecked_reassign hpc (r.node l hl)).castAllowPoly hpf
+        ((nodeChecked_reassign hpc (r.node l hl)).castAllowPoly hpf).castOwnedArr (by simp [hconf, Target.ownedArrAt])
       ⟨hnc, fun _ _ hq => hnc.hentry ▸ hq.1.2, ((hd l hl).bound Φ Ψ fr hbd).reassign hpc⟩)
     (codesSound_reassign hp.2.2.1 η)
 
@@ -815,7 +816,7 @@ from the recorded entries. -/
 theorem returnsEnsured_of_walk {G : NormalGraph ι} {I : InstanceImageCheck G} {c : Target.RunCall G I}
     {after : Answered G} {admits : MixedAssignment ι → Prop} (hp : RunPremises G I c after admits)
     {r : RunWalkA G I c} {dead : List Bool} (hd : ∀ l (hl : r.w.visited l), NodePassChecked c dead (r.node l hl))
-    (hnf : c.framed = []) (hpoly : c.poly = none)
+    (hnf : c.framed = []) (hconf : c.confinement = none) (hpoly : c.poly = none)
     {η : MixedAssignment ι} (hη : admits η) (hne : c.ensures ≠ []) (ε : HeapKnowledge.EntryState) (m : Nat) :
     ReturnsEnsured c.P (reassign G η) r.w (List.range c.inputs.length) ε r.ctx c.ensures m := by
   obtain ⟨pc', hpc⟩ := scope_reassign hp.2.1 hη
@@ -823,7 +824,7 @@ theorem returnsEnsured_of_walk {G : NormalGraph ι} {I : InstanceImageCheck G} {
   exact returnsEnsured_of
     (fun l hl =>
       let hnc : NodeChecked (reassign G η) (I.reassign η) c.codes pc' c.P r.w (List.range c.inputs.length) r.ctx l :=
-        (nodeChecked_reassign hpc (r.node l hl)).castAllowPoly hpf
+        ((nodeChecked_reassign hpc (r.node l hl)).castAllowPoly hpf).castOwnedArr (by simp [hconf, Target.ownedArrAt])
       have hrc : ReturnChecked hnc c.goal c.ensures none := by
         have h1 := ((hd l hl).ret hne).reassign hpc
         have hfa : SinglePass.framedAt c.framed l = none := by simp [hnf, SinglePass.framedAt]
@@ -839,7 +840,7 @@ on a framed return, `framedKept_holds` supplies the kept facts added by
 theorem returnsEnsuredR_of_walk {G : NormalGraph ι} {I : InstanceImageCheck G} {c : Target.RunCall G I}
     {after : Answered G} {admits : MixedAssignment ι → Prop} (hp : RunPremises G I c after admits)
     {r : RunWalkA G I c} {dead : List Bool} (hd : ∀ l (hl : r.w.visited l), NodePassChecked c dead (r.node l hl))
-    (hpoly : c.poly = none)
+    (hconf : c.confinement = none) (hpoly : c.poly = none)
     {η : MixedAssignment ι} (hη : admits η) (hne : c.ensures ≠ []) (ε : HeapKnowledge.EntryState) (m : Nat)
     (RetE : Nat → Env → Heap → Heap → Prop) :
     NodesKeepR c.P (passPreT (reassign G η) r.w (List.range c.inputs.length) ε r.ctx) (framedFOf c.framed)
@@ -849,7 +850,7 @@ theorem returnsEnsuredR_of_walk {G : NormalGraph ι} {I : InstanceImageCheck G} 
   have hcodes := codesSound_reassign hp.2.2.1 η
   intro l ρ s hpre _
   let na : NodeChecked (reassign G η) (I.reassign η) c.codes pc' c.P r.w (List.range c.inputs.length) r.ctx l :=
-    (nodeChecked_reassign hpc (r.node l hpre.1.1)).castAllowPoly hpf
+    ((nodeChecked_reassign hpc (r.node l hpre.1.1)).castAllowPoly hpf).castOwnedArr (by simp [hconf, Target.ownedArrAt])
   have hS : StateHolds (reassign G η) na.entry (r.w.implies l) (List.range c.inputs.length) ε ρ m s :=
     na.hentry ▸ hpre.1.2
   have he : EnvOk (reassign G η) na.c.context ρ s.n s.W := na.hctx ▸ hpre.2
@@ -919,7 +920,7 @@ theorem run_sound_checked_unframed (hrun : RunTraversedC ι) (hyield : NodesYiel
     exact nodesChecked_of_walkJ (r.traversed.reassign η)
       (stepEdgesSound_of_yields
         (fun l hl =>
-          ⟨(nodeChecked_reassign hpc (r.node l hl)).castAllowPoly hpf, by
+          ⟨((nodeChecked_reassign hpc (r.node l hl)).castAllowPoly hpf).castOwnedArr (by simp [hconf, Target.ownedArrAt]), by
             obtain ⟨ys, hY⟩ := hyield G I c after admits hp r ⟨dead, hd, hgiven, hmerging, hrecord⟩ η hη ε m l hl
             exact ⟨ys, hY.toPlain fun _ _ hF => by simp [framedFOf, SinglePass.framedAt, hnf] at hF⟩⟩)
         (codesSound_reassign hcodes η))
@@ -936,7 +937,7 @@ theorem run_sound_checked_unframed (hrun : RunTraversedC ι) (hyield : NodesYiel
     obtain ⟨pc', hpc⟩ := scope_reassign hscope hη
     have hl : r.w.visited l := hp1.1.1.1
     let na : NodeChecked (reassign G η) (I.reassign η) c.codes pc' c.P r.w (List.range c.inputs.length) r.ctx l false :=
-      (nodeChecked_reassign hpc (r.node l hl)).castAllowPoly hpf
+      ((nodeChecked_reassign hpc (r.node l hl)).castAllowPoly hpf).castOwnedArr (by simp [hconf, Target.ownedArrAt])
     obtain ⟨ys, hYR⟩ := hyield G I c after admits hp r ⟨dead, hd, hgiven, hmerging, hrecord⟩ η hη ε m l hl
     have hY := hYR.toPlain fun _ _ hF => by simp [framedFOf, SinglePass.framedAt, hnf] at hF
     have hS : StateHolds (reassign G η) na.entry (r.w.implies l) (List.range c.inputs.length) ε ρ m s :=
@@ -1024,8 +1025,8 @@ theorem run_sound_checked_unframed (hrun : RunTraversedC ι) (hyield : NodesYiel
         stable := fun Φ regions exc hr ρ s he =>
           GraphCode.ArgumentPathTracking.checkEntryFields_sound
             ((checkEntryFields_reassign G η c.inputs regions).trans (hfields Φ regions exc hr)) he s.pos s.ok
-        footprint := fun Φ Ψ fr hbd => ⟨dead, footprintKept_of_walk hp (fun l hl => (hd l hl).1) hpoly hη hbd⟩
-        returns := fun hne => returnsEnsured_of_walk hp (fun l hl => (hd l hl).1) hnf hpoly hη hne
+        footprint := fun Φ Ψ fr hbd => ⟨dead, footprintKept_of_walk hp (fun l hl => (hd l hl).1) hconf hpoly hη hbd⟩
+        returns := fun hne => returnsEnsured_of_walk hp (fun l hl => (hd l hl).1) hnf hconf hpoly hη hne
         regions := hreg G I c after admits hpoly hp r ⟨dead, hd, hgiven, hmerging, hrecord⟩ η hη
         labelled := assertionsLabelled_of_checked labelsChecked G I c after admits hp r }⟩
   · intro sp ot fr fo faf ce hsp E K hP η hη n W h L d comp he hpub hce hgo
@@ -1035,6 +1036,7 @@ theorem run_sound_checked_unframed (hrun : RunTraversedC ι) (hyield : NodesYiel
       (fun η _ _ ε l ρ s s' ha hh ⟨hp1, hm⟩ => ⟨passPreA_adminClosed l ρ s s' ha hh hp1, Nat.le_trans hm ha.length_le⟩)
       (fun _ _ _ _ _ _ _ hu => hu.1.1)
       (fun _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hx => by simp [specConfOwned, hconf] at hx)
+      (fun _ _ _ _ _ _ _ _ _ _ _ hx => by simp [Target.ownedArrAt, hconf] at hx)
       (fun η _ ρ s hv hs hi _ _ => ⟨r.start.entered η ρ s.h.length s hv hs hi, Nat.le_refl _⟩)
       sp ot fr fo faf ce hsp E K hP η hη n W h L d comp he hpub hce (fun _ hi => by cases hi) hgo
 
@@ -1050,7 +1052,7 @@ def RecordsChecked : Prop :=
     RunCall.walk c = .ok (σ, reach) → reach ≤ σ.walk.visited →
     SummariesSound G I σ.answers.summaries.toList → ∃ dead, ∀ l, (ofPass σ.walk (passHeads c)).visited l →
       ∃ r : NodeChecked G I c.codes c.passChecker c.P (ofPass σ.walk (passHeads c)) (List.range c.inputs.length)
-        (passCtx c) l c.poly.isSome, NodePassChecked c dead r ∧ NodeExitTrace c (passEdgesIn σ.walk) r ∧
+        (passCtx c) l c.poly.isSome (Target.ownedArrAt c.confinement l), NodePassChecked c dead r ∧ NodeExitTrace c (passEdgesIn σ.walk) r ∧
           (σ.walk.labels[l]?).bind (·.stepped) = some r.st
 
 /-- **(`run_traversedC`) The driver's checked walk from its record**: the
@@ -1077,7 +1079,7 @@ read, at a node `l` with `F l`, the facts of the step's input the supports
 def _root_.Verification.TolerantFrames.Target.RunCall.AcceptsFramed {G : NormalGraph ι} {I : InstanceImageCheck G}
     (c : Target.RunCall G I) (after : Answered G) (admits : MixedAssignment ι → Prop) (F : Nat → Bool)
     (S : Nat → List Confinement.FrameSpec) : Prop :=
-  c.AcceptsWalk after ∧ c.poly = none ∧ F = framedFOf c.framed ∧ S = framedSOf c.framed ∧
+  c.AcceptsWalk after ∧ c.confinement = none ∧ c.poly = none ∧ F = framedFOf c.framed ∧ S = framedSOf c.framed ∧
     (RunPremises G I c after admits → ∀ r : RunWalkA G I c, WalkChecked c r → ∀ η, admits η →
       ∀ ε m l (hl : r.w.visited l),
         ∃ ys, NodeYieldedR (reassign G η) r.w (List.range c.inputs.length) ε r.ctx r.stated r.given r.edgesIn
@@ -1090,9 +1092,9 @@ its nodes deliver with their kept yields (`NodesYield`): the walk's framed
 nodes' exits read the facts their returns keep. -/
 theorem acceptsFramed_of_walk (hyield : NodesYield ι) {G : NormalGraph ι} {I : InstanceImageCheck G}
     {c : Target.RunCall G I} {after : Answered G} {admits : MixedAssignment ι → Prop}
-    (hacc : c.AcceptsWalk after) (hpoly : c.poly = none) :
+    (hacc : c.AcceptsWalk after) (hconf : c.confinement = none) (hpoly : c.poly = none) :
     c.AcceptsFramed after admits (framedFOf c.framed) (framedSOf c.framed) :=
-  ⟨hacc, hpoly, rfl, rfl, fun hp r hchk η hη ε m l hl => hyield G I c after admits hp r hchk η hη ε m l hl⟩
+  ⟨hacc, hconf, hpoly, rfl, rfl, fun hp r hchk η hη ε m l hl => hyield G I c after admits hp r hchk η hη ε m l hl⟩
 
 variable (ι) in
 /-- **The graph theorem at framed returns** (the draft's `RunSoundFramed`):
@@ -1125,7 +1127,7 @@ framed set (`NodesKeep.toRF`), by `run_guaranteeR`. -/
 theorem run_sound_checkedR (hrun : RunTraversedC ι) (hnear : LinearNearFuelEq) (hreg : RegionsHeld ι) :
     RunSoundFramed ι := by
   intro G I c after admits F S RetE hframed hscope hcodes hsums hfields
-  obtain ⟨hacc, hpoly, rfl, rfl, hdeliv⟩ := hframed
+  obtain ⟨hacc, hconf, hpoly, rfl, rfl, hdeliv⟩ := hframed
   have hp : RunPremises G I c after admits := ⟨hacc, hscope, hcodes, hsums, hfields⟩
   obtain ⟨r, hchk⟩ := hrun G I c after hacc hsums
   obtain ⟨dead, hd, hgiven, hmerging, hrecord⟩ := hchk
@@ -1139,9 +1141,9 @@ theorem run_sound_checkedR (hrun : RunTraversedC ι) (hnear : LinearNearFuelEq) 
         GraphCode.ArgumentPathTracking.checkEntryFields_sound
           ((checkEntryFields_reassign G η c.inputs regions).trans (hfields Φ regions exc hr)) he s.pos s.ok
       footprint := fun Φ Ψ fr hbd => ⟨dead, fun ε h₀ =>
-        (footprintKept_of_walk hp (fun l hl => (hd l hl).1) hpoly hη hbd ε h₀).toRF (framedFOf c.framed) (framedRet (framedSOf c.framed)) RetE⟩
+        (footprintKept_of_walk hp (fun l hl => (hd l hl).1) hconf hpoly hη hbd ε h₀).toRF (framedFOf c.framed) (framedRet (framedSOf c.framed)) RetE⟩
       returns := fun hne ε m =>
-        returnsEnsuredR_of_walk hp (fun l hl => (hd l hl).1) hpoly hη hne ε m RetE
+        returnsEnsuredR_of_walk hp (fun l hl => (hd l hl).1) hconf hpoly hη hne ε m RetE
       regions := fun Φ regions exc hr => by
         obtain ⟨X, hX⟩ := hreg G I c after admits hpoly hp r ⟨dead, hd, hgiven, hmerging, hrecord⟩ η hη Φ regions exc hr
         exact ⟨X, fun ε h₀ hcat => ⟨(hX ε h₀ hcat).1, (hX ε h₀ hcat).2.toRF (framedFOf c.framed) (framedRet (framedSOf c.framed)) RetE⟩⟩
@@ -1149,7 +1151,7 @@ theorem run_sound_checkedR (hrun : RunTraversedC ι) (hnear : LinearNearFuelEq) 
   exact nodesChecked_of_walkJR (r.traversed.reassign η)
     (stepEdgesSound_of_yieldsR
       (fun l hl =>
-        ⟨(nodeChecked_reassign hpc (r.node l hl)).castAllowPoly hpf,
+        ⟨((nodeChecked_reassign hpc (r.node l hl)).castAllowPoly hpf).castOwnedArr (by simp [hconf, Target.ownedArrAt]),
           hdeliv hp r ⟨dead, hd, hgiven, hmerging, hrecord⟩ η hη ε m l hl⟩)
       (codesSound_reassign hcodes η))
     (headsEntered_of_recorded r.heads) hnear

@@ -87,6 +87,7 @@ structure Effect where
   promise : Option TypePromise
   «requires» : Option ElemPred := none
   pre : List HeapKnowledge.IndexFact := []
+  preClean : List Nat := []
   spec : Option EffectSpec := none
   poly : Option PolyEffect := none
   preservesPublic : Bool := false
@@ -102,7 +103,7 @@ abbrev Effect.schema (e : Effect) : Exits ExitSchema := e.exits
 /-- A signature with a closed frame on a normal return, `⊤` on a throw, and
 no promise. -/
 def Effect.ofFootprint (c : Footprints.Closed) : Effect :=
-  ⟨⟨⟨c.fp, []⟩, ⟨Parity.topEffect, []⟩⟩, none, none, [], none, none, false, false, false, false, none⟩
+  ⟨⟨⟨c.fp, []⟩, ⟨Parity.topEffect, []⟩⟩, none, none, [], [], none, none, false, false, false, false, none⟩
 
 /-- What a signature's optional closed `EffectSpec` states of a normal return:
 when `spec = some sp`, the entry and exit heaps meet `sp.Holds wp` at `callEnv`. -/
@@ -209,11 +210,15 @@ theorem callEnv_pad (r : Tm) (args : List Tm) {pad : List Tm} (hpad : ∀ a ∈ 
 /-- A signature's precondition on a call with receiver `r` and actuals `args`
 and the heap it starts in. -/
 def Effect.Requires (e : Effect) (r : Tm) (args : List Tm) (h : Heap) : Prop :=
-  (∀ R, e.requires = some R → ElemsAt R r h) ∧ ∀ F ∈ e.pre, F.HoldsAt ⟨callEnv r args, h⟩ (callEnv r args) h
+  (∀ R, e.requires = some R → ElemsAt R r h) ∧
+  (∀ F ∈ e.pre, F.HoldsAt ⟨callEnv r args, h⟩ (callEnv r args) h) ∧
+  (∀ p ∈ e.preClean, Footprints.NoNonIndexOwnFields (callEnv r args p))
 
-theorem Effect.requires_none {e : Effect} (h : e.requires = none) (hp : e.pre = []) (r : Tm) (args : List Tm)
+theorem Effect.requires_none {e : Effect} (h : e.requires = none) (hp : e.pre = [])
+    (hpc : e.preClean = []) (r : Tm) (args : List Tm)
     (heap : Heap) : e.Requires r args heap :=
-  ⟨fun R hR => (by rw [h] at hR; cases hR), fun F hF => (by rw [hp] at hF; cases hF)⟩
+  ⟨fun R hR => (by rw [h] at hR; cases hR), fun F hF => (by rw [hp] at hF; cases hF),
+    fun p hp' => (by rw [hpc] at hp'; cases hp')⟩
 
 /-- **An exact write's precondition gives the range of its value**: where an
 effect's precondition states each fact of `ElementKind.preFacts` (as the
@@ -224,7 +229,7 @@ theorem ElementKind.takes_of_requires {e : Effect} {k : ElementKind}
     (hpre : ∀ F ∈ k.preFacts, F ∈ e.pre) {r : Tm} {args : List Tm} {heap : Heap}
     (hq : e.Requires r args heap) : k.Takes (args.getD 2 .undef) := by
   have hf : ∀ F ∈ k.preFacts, F.HoldsAt ⟨callEnv r args, heap⟩ (callEnv r args) heap :=
-    fun F hF => hq.2 F (hpre F hF)
+    fun F hF => hq.2.1 F (hpre F hF)
   have h3 : callEnv r args 3 = args.getD 2 .undef := rfl
   have hint := hf (.int 3) (by simp [ElementKind.preFacts])
   simp only [HeapKnowledge.IndexFact.HoldsAt, h3] at hint
@@ -245,7 +250,7 @@ theorem ElementKind.exactPre_of_requires {e : Effect} {k : ElementKind}
     (hpre : ∀ F ∈ k.preFacts, F ∈ e.pre) {r : Tm} {args : List Tm} {heap : Heap}
     (hq : e.Requires r args heap) : ExactPre k args := by
   have hf : ∀ F ∈ k.preFacts, F.HoldsAt ⟨callEnv r args, heap⟩ (callEnv r args) heap :=
-    fun F hF => hq.2 F (hpre F hF)
+    fun F hF => hq.2.1 F (hpre F hF)
   have h1 : callEnv r args 1 = args.getD 0 .undef := rfl
   have h2 : callEnv r args 2 = args.getD 1 .undef := rfl
   have hint := hf (.int 2) (by simp [ElementKind.preFacts])
@@ -450,7 +455,7 @@ theorem Effect.within_of_admitsAll {e : Effect} (h : e.admitsAll = true) {r : Tm
 states no precondition or polymorphic effect: a signature an ordinary arrow can
 stand for once its postcondition, an elements promise included, is forgotten. -/
 def Effect.plain (e : Effect) : Bool :=
-  e.promise.isNone && e.requires.isNone && e.pre.isEmpty && e.poly.isNone
+  e.promise.isNone && e.requires.isNone && e.pre.isEmpty && e.preClean.isEmpty && e.poly.isNone
 
 
 /-- The actual a promise is about: the one at its parameter, `undefined` where
@@ -477,17 +482,21 @@ theorem Effect.result_none {e : Effect} (h : e.promise = none) (R : Fam) (a : Tm
   simp [Effect.result, h]
 
 theorem Effect.result_plain {e : Effect} (h : e.plain = true) (R : Fam) (a : Tm) : e.result R a = R :=
-  Effect.result_none (by simp only [Effect.plain, Bool.and_eq_true, Option.isNone_iff_eq_none] at h; exact h.1.1.1) R a
+  Effect.result_none (by simp only [Effect.plain, Bool.and_eq_true, Option.isNone_iff_eq_none] at h; exact h.1.1.1.1) R a
 
 theorem Effect.plain_of {e : Effect} (hp : e.promise = none) (hr : e.requires = none) (hpre : e.pre = [])
+    (hpc : e.preClean = [] := by rfl)
     (hpoly : e.poly = none := by rfl) :
     e.plain = true := by
-  simp [Effect.plain, hp, hr, hpre, hpoly]
+  simp [Effect.plain, hp, hr, hpre, hpc, hpoly]
 
 theorem Effect.plain_requires {e : Effect} (h : e.plain = true) : e.requires = none := by
-  simp only [Effect.plain, Bool.and_eq_true, Option.isNone_iff_eq_none] at h; exact h.1.1.2
+  simp only [Effect.plain, Bool.and_eq_true, Option.isNone_iff_eq_none] at h; exact h.1.1.1.2
 
 theorem Effect.plain_pre {e : Effect} (h : e.plain = true) : e.pre = [] := by
+  simp only [Effect.plain, Bool.and_eq_true, List.isEmpty_iff] at h; exact h.1.1.2
+
+theorem Effect.plain_preClean {e : Effect} (h : e.plain = true) : e.preClean = [] := by
   simp only [Effect.plain, Bool.and_eq_true, List.isEmpty_iff] at h; exact h.1.2
 
 theorem Effect.plain_poly {e : Effect} (h : e.plain = true) : e.poly = none := by
@@ -515,14 +524,17 @@ about the receiver or the actuals the binding saves, which the bound call
 does not pass: binding keeps none. What binding keeps of the exits is their
 weakening at the bound call (`Effect.drop`). -/
 def Effect.keeps (n : Nat) (e : Effect) : Bool :=
-  e.requires.isNone && e.pre.isEmpty && e.poly.isNone && match e.promise with
+  e.requires.isNone && e.pre.isEmpty && e.preClean.isEmpty && e.poly.isNone && match e.promise with
   | some p => n ≤ p.param
   | none => true
 
 theorem Effect.keeps_requires {e : Effect} {n : Nat} (h : e.keeps n = true) : e.requires = none := by
-  simp only [Effect.keeps, Bool.and_eq_true, Option.isNone_iff_eq_none] at h; exact h.1.1.1
+  simp only [Effect.keeps, Bool.and_eq_true, Option.isNone_iff_eq_none] at h; exact h.1.1.1.1
 
 theorem Effect.keeps_pre {e : Effect} {n : Nat} (h : e.keeps n = true) : e.pre = [] := by
+  simp only [Effect.keeps, Bool.and_eq_true, List.isEmpty_iff] at h; exact h.1.1.1.2
+
+theorem Effect.keeps_preClean {e : Effect} {n : Nat} (h : e.keeps n = true) : e.preClean = [] := by
   simp only [Effect.keeps, Bool.and_eq_true, List.isEmpty_iff] at h; exact h.1.1.2
 
 theorem Effect.keeps_poly {e : Effect} {n : Nat} (h : e.keeps n = true) : e.poly = none := by
@@ -537,19 +549,25 @@ def Effect.promiseBelow (n : Nat) (e : Effect) : Bool :=
 
 /-- **Whether what a signature states of the call's values at entry is
 about the receiver and the first `n` parameters**, the ones code of arity
-`n` binds: its promise, and each position its precondition `pre` names, read
-at the callee's entry, where `old(t)` is `t` (`IndexFact.toNow`). The scope
-of its exits is `Exits.belowRow` (`Effect.belowRow`). -/
+`n` binds: its promise, each position its precondition `pre` names, and each
+position its clean-array precondition `preClean` names, read at the callee's
+entry, where `old(t)` is `t` (`IndexFact.toNow`). The scope of its exits is
+`Exits.belowRow` (`Effect.belowRow`). -/
 def Effect.entryBelow (n : Nat) (e : Effect) : Bool :=
-  e.promiseBelow n && e.pre.all (fun F => F.toNow.slots.all (· ≤ n))
+  e.promiseBelow n && e.pre.all (fun F => F.toNow.slots.all (· ≤ n)) && e.preClean.all (· ≤ n)
 
 theorem Effect.entryBelow_promise {e : Effect} {n : Nat} (h : e.entryBelow n = true) : e.promiseBelow n = true := by
-  simp only [Effect.entryBelow, Bool.and_eq_true] at h; exact h.1
+  simp only [Effect.entryBelow, Bool.and_eq_true] at h; exact h.1.1
 
 theorem Effect.entryBelow_pre {e : Effect} {n : Nat} (h : e.entryBelow n = true) :
     ∀ F ∈ e.pre, ∀ s ∈ F.toNow.slots, s ≤ n := by
   simp only [Effect.entryBelow, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at h
-  exact fun F hF => h.2 F hF
+  exact fun F hF => h.1.2 F hF
+
+theorem Effect.entryBelow_preClean {e : Effect} {n : Nat} (h : e.entryBelow n = true) :
+    ∀ p ∈ e.preClean, p ≤ n := by
+  simp only [Effect.entryBelow, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at h
+  exact h.2
 
 /-- **A precondition is one-state**: read at the callee's entry, where the
 current state is the entry state, a fact holds exactly where its
@@ -693,17 +711,18 @@ theorem ElementWrite.holds_pad {w : ElementWrite} {args pad : List Tm} (hpad : �
     exact this
 
 /-- **Two signatures whose results and preconditions mean the same**: the
-same promise, precondition on the receiver's elements and precondition on
-the call's values. Their exits conjoin as schemas (`Exits.meet`). -/
+same promise, precondition on the receiver's elements, precondition on
+the call's values, and clean-array preconditions. Their exits conjoin as schemas (`Exits.meet`). -/
 def Effect.sameResult (a b : Effect) : Bool :=
-  a.promise == b.promise && a.requires == b.requires && a.pre == b.pre && a.poly.isNone && b.poly.isNone
+  a.promise == b.promise && a.requires == b.requires && a.pre == b.pre &&
+    a.preClean == b.preClean && a.poly.isNone && b.poly.isNone
 
 theorem Effect.sameResult_same {a b : Effect} (hs : a.sameResult b = true) :
     b.result = a.result ∧ b.promised = a.promised ∧ b.requires = a.requires ∧ b.pre = a.pre ∧
-      a.poly = none ∧ b.poly = none := by
+      b.preClean = a.preClean ∧ a.poly = none ∧ b.poly = none := by
   simp only [Effect.sameResult, Bool.and_eq_true, beq_iff_eq, Option.isNone_iff_eq_none] at hs
-  obtain ⟨⟨⟨⟨hp, hr⟩, hpre⟩, hpa⟩, hpb⟩ := hs
-  refine ⟨?_, ?_, hr.symm, hpre.symm, hpa, hpb⟩
+  obtain ⟨⟨⟨⟨⟨hp, hr⟩, hpre⟩, hpc⟩, hpa⟩, hpb⟩ := hs
+  refine ⟨?_, ?_, hr.symm, hpre.symm, hpc.symm, hpa, hpb⟩
   · funext R x; simp [Effect.result, hp]
   · funext args; simp [Effect.promised, hp]
 

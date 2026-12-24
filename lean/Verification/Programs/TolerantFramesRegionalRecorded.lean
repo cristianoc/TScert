@@ -395,17 +395,17 @@ theorem regionsTyped_of_visitTables (hv : RegionalVisitTables ι) (hb : Regional
     _, _, _, hsums, _⟩ := hnodes l hl
   have hd := (regionalAt_checks hr).1
   rw [hcodes, hclaim, hnode, hst] at hd
-  have localTyped : ∀ {H : NormalGraph ι} {J : InstanceImageCheck H} {pc : PassChecker H J}
-      (rn : NodeChecked H J c.codes pc c.P r.w (List.range c.inputs.length) r.ctx l),
+  have localTyped : ∀ {H : NormalGraph ι} {J : InstanceImageCheck H} {pc : PassChecker H J} {ownedArr : List Nat}
+      (rn : NodeChecked H J c.codes pc c.P r.w (List.range c.inputs.length) r.ctx l false ownedArr),
       regionalDerivChecked H J c.codes a.summaries.toList rn.c rn.node rn.st.stepK rn.st.stepDeriv = true →
       CodesSound H c.codes → SummariesSound H J a.summaries.toList →
       RegionalStepFacts H (passRegionalEvidenceOf rn) rn.st.stepK →
       (rn.st.stepDeriv = none → ControlFlow.entry (passRegionalEvidenceOf rn) = rn.c.context ∧
         ControlFlow.result (passRegionalEvidenceOf rn) = rn.c.type) →
       RegionalTyped H (passRegionalEvidenceOf rn) rn.node := by
-    intro H J pc rn hder hc hs hk hshape
+    intro H J pc ownedArr rn hder hc hs hk hshape
     cases hd' : rn.st.stepDeriv with
-    | none => exact (regionalTyped_of_step rn (hshape hd') hc hk).2
+    | none => exact (regionalTyped_of_step rn hd' (hshape hd') hc hk).2
     | some d =>
       unfold passRegionalEvidenceOf at hk ⊢
       rw [hd'] at hder hk ⊢

@@ -620,14 +620,21 @@ export function intrinsics(promise: (argument: TypeTerm) => TypeTerm, needed: Re
       type: { ...fn([{ k: "array", presence: "readable", readonly: true, element: binder, span }],
         { ...step, effect: footprintEffect(emptyFootprint, { receiverFields: true, preservesPublic: true, preservesPublicHeap: true }) }),
         effect: footprintEffect(emptyFootprint, { freshObject: true, preservesPublic: true, preservesPublicHeap: true }) } }),
-    // Built-in indexed element read (`IndexFact.bound` + `IndexFact.element`)
+    // Built-in indexed element read (`IndexFact.bound` + `IndexFact.element`, plus clean-array bounds)
     [elementAtName]: () => {
-      const params: TypeTerm[] = [{ k: "array", presence: "readable", readonly: true, element: binder, span }, atom("number")];
+      const arrayType: TypeTerm = { k: "array", presence: "readable", readonly: true, element: binder, span };
+      const params: TypeTerm[] = [arrayType, atom("number")];
       return { typeParams: [{ name: "T", bound: null, resolution: null }],
         type: { k: "intersection", span, parts: [
           { ...fn(params, either(binder, atom("undefined"))), effect: footprintEffect(emptyFootprint, { noPrivLeak: true }) },
           { ...fn(params, binder), effect: footprintEffect(emptyFootprint, { preservesPublic: true, noPrivLeak: true, pre: [{ bound: { array: 1, index: 2, strict: true } }],
             ensures: [{ element: { value: 0, array: 2, index: { terms: [[{ kind: "value", slot: 3, path: [] }, 1]], offset: 0 } } }] }) },
+          { ...fn(params, either(binder, atom("undefined"))),
+            effect: footprintEffect(emptyFootprint, { noPrivLeak: true, preClean: [1], ...nativeBounds({
+              params: [["array", arrayType], ["index", atom("number")]],
+              result: either(binder, atom("undefined")),
+              ensures: ["result === undefined || (safeInteger(index) && 0 <= index && index < array.length)"],
+            }) }) },
         ] } };
     },
     // Built-in typed-array indexed read (`IndexFact.element` per view format)

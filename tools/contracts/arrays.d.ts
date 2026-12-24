@@ -490,6 +490,17 @@ interface Array<T> {
    * @spec ECMA-262 sec-array.prototype.at
    * @from ReadonlyArray
    * @reviewed at(index: number): T | undefined;
+   * @ensures result === undefined || 1 <= this.length
+   */
+  at(index: number): Effects<{}, T | undefined>;
+  /**
+   * @requires safeInteger(index) && 0 <= index
+   * @ensures result === undefined || (1 <= this.length && index < this.length)
+   */
+  at(index: number): Effects<{}, T | undefined>;
+  /**
+   * @requires safeInteger(index) && index < 0
+   * @ensures result === undefined || (1 <= this.length && 0 <= this.length + index)
    */
   at(index: number): Effects<{}, T | undefined>;
 

@@ -867,10 +867,18 @@ length `b`. It reads no heap. -/
 def FreshObjectAt (b : Nat) (v : Tm) : Prop :=
   (∃ fs c oid, v = .objAt fs c oid) ∧ ∀ l ∈ ownOf v, b ≤ l
 
+/-- A value owning no non-index properties beyond an array spine (`arraySpineKey`)
+and prototype (`CallArguments.protoField`). Holds of freshly allocated arrays
+(`[]`, `[...]`, fresh-array natives) and vacuously of non-objects (`null`/`undefined`);
+never assumed of external or escaped JS arrays, which may own properties such as `"-1"`. -/
+def NoNonIndexOwnFields (v : Tm) : Prop :=
+  ∀ k l, (fieldsOf v).lookup k = some l → k = arraySpineKey ∨ k = CallArguments.protoField
+
 /-- An array whose spine and every present element cell were allocated at or
-after a heap of length `b`. -/
+after a heap of length `b`, and which owns no non-index properties. -/
 def FreshRegionAt (b : Nat) (h : Heap) (v : Tm) : Prop :=
-  ∃ s ls, spineOf v = some s ∧ b ≤ s ∧ h[s]? = some (.arr ls) ∧ ∀ l, some l ∈ ls → b ≤ l
+  (∃ s ls, spineOf v = some s ∧ b ≤ s ∧ h[s]? = some (.arr ls) ∧ ∀ l, some l ∈ ls → b ≤ l) ∧
+  NoNonIndexOwnFields v
 
 /-- An object every own location of which was allocated at or after `b`
 (`FreshObjectAt`), and every own field of which currently holds either a fresh
@@ -882,15 +890,16 @@ def FreshArrFieldsAt (b : Nat) (h : Heap) (v : Tm) : Prop :=
     FreshRegionAt b h u ∨ (fieldsOf u = [] ∧ HeapKnowledge.descriptorSpine u = none)
 
 /-- A typed-array view whose backing buffer and element cells were allocated at
-or after a heap of length `b`. -/
+or after a heap of length `b`, and which owns no non-index properties. -/
 def FreshBufferAt (b : Nat) (h : Heap) (v : Tm) : Prop :=
   (∃ buf, HeapKnowledge.viewBufferOf h v = some buf ∧ b ≤ buf) ∧
-  ∀ l, some l ∈ spineCells h v → b ≤ l
+  (∀ l, some l ∈ spineCells h v → b ≤ l) ∧
+  NoNonIndexOwnFields v
 
 theorem FreshBufferAt.lower {b b' : Nat} {h : Heap} {v : Tm} (hb : b ≤ b')
     (hf : FreshBufferAt b' h v) : FreshBufferAt b h v := by
-  obtain ⟨⟨buf, hbuf, hle⟩, hcells⟩ := hf
-  exact ⟨⟨buf, hbuf, Nat.le_trans hb hle⟩, fun l hl => Nat.le_trans hb (hcells l hl)⟩
+  obtain ⟨⟨buf, hbuf, hle⟩, hcells, hclean⟩ := hf
+  exact ⟨⟨buf, hbuf, Nat.le_trans hb hle⟩, fun l hl => Nat.le_trans hb (hcells l hl), hclean⟩
 
 /-- Every element cell listed by any spine of `v` in `h` is at or above `b`. -/
 def FreshCells (b : Nat) (h : Heap) (v : Tm) : Prop :=
@@ -902,17 +911,17 @@ theorem FreshCells.lower {b b' : Nat} {h : Heap} {v : Tm} (hb : b ≤ b') (hf : 
 
 theorem FreshRegionAt.freshAt {b : Nat} {h : Heap} {v : Tm} (hf : FreshRegionAt b h v) :
     FreshAt b v :=
-  let ⟨s, _, hs, hle, _, _⟩ := hf; ⟨s, hs, hle⟩
+  let ⟨⟨s, _, hs, hle, _, _⟩, _⟩ := hf; ⟨s, hs, hle⟩
 
 theorem FreshRegionAt.lower {b b' : Nat} {h : Heap} {v : Tm} (hb : b ≤ b') (hf : FreshRegionAt b' h v) :
     FreshRegionAt b h v :=
-  let ⟨s, ls, hs, hle, hl, hcells⟩ := hf
-  ⟨s, ls, hs, Nat.le_trans hb hle, hl, fun l hm => Nat.le_trans hb (hcells l hm)⟩
+  let ⟨⟨s, ls, hs, hle, hl, hcells⟩, hclean⟩ := hf
+  ⟨⟨s, ls, hs, Nat.le_trans hb hle, hl, fun l hm => Nat.le_trans hb (hcells l hm)⟩, hclean⟩
 
 theorem FreshRegionAt.freshCells {b : Nat} {h : Heap} {v : Tm}
     (hf : FreshRegionAt b h v) (hd : HeapKnowledge.descriptorSpine v = none) :
     FreshCells b h v := by
-  obtain ⟨s, ls, hs, -, hls, hcells⟩ := hf
+  obtain ⟨⟨s, ls, hs, -, hls, hcells⟩, -⟩ := hf
   intro l hm
   simp only [spineCells, spineOf_lookup hs, hd, entriesAt, hls, Option.bind_some, spineEntries,
     Option.getD_some, List.append_nil] at hm
@@ -922,7 +931,7 @@ theorem FreshRegionAt.freshCells {b : Nat} {h : Heap} {v : Tm}
 valid in a world `W`. -/
 theorem FreshRegionAt.noDescriptorSpine {n : Nat} {W : WorldT n} {b : Nat} {h : Heap} {v : Tm}
     (hv : RefsOk W v) (hf : FreshRegionAt b h v) : HeapKnowledge.descriptorSpine v = none := by
-  obtain ⟨s, -, hs, -, -, -⟩ := hf
+  obtain ⟨⟨s, -, hs, -, -, -⟩, -⟩ := hf
   cases v with
   | objAt fs c i =>
     cases c with

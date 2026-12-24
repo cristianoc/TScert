@@ -112,8 +112,8 @@ theorem visitStep_yields {env : SinglePass.WalkEnv ι G I} {σ : SinglePass.Walk
 /-- A checked step preserves soundness of its summary table. -/
 theorem StepChecked.summaries {pc : SinglePass.PassChecker G I} {codes : CodeEntry ι → Bool}
     {c : PointClaim ι} {node : Node} {entry : SinglePass.State} {ms : List Nat} {fresh : Nat}
-    {a b : Answered G} {st : SinglePass.Stepped ι} {allowPoly : Bool}
-    (h : StepChecked G I pc codes c node entry ms fresh a b st allowPoly)
+    {a b : Answered G} {st : SinglePass.Stepped ι} {allowPoly : Bool} {ownedArr : List Nat}
+    (h : StepChecked G I pc codes c node entry ms fresh a b st allowPoly ownedArr)
     (ha : SummariesSound G I a.summaries.toList) : SummariesSound G I b.summaries.toList := by
   rcases h with ⟨_, _, _, _, _, _, _, _, rfl⟩ | ⟨_, _, _, _, hs⟩
   · exact ha
@@ -131,7 +131,7 @@ theorem visitStep_node {c : Target.RunCall G I} {env : SinglePass.WalkEnv ι G I
     (hwidth : en.entry.names.length ≤ (env.claimed[l]!).context.length)
     (hentry : en.entry = w.entry l) (himp : w.implies l = en.implies)
     (hsums : SummariesSound G I σ.answers.summaries.toList) :
-    ∃ r : NodeChecked G I c.codes c.passChecker c.P w (List.range c.inputs.length) (passCtx c) l c.poly.isSome,
+    ∃ r : NodeChecked G I c.codes c.passChecker c.P w (List.range c.inputs.length) (passCtx c) l c.poly.isSome (Target.ownedArrAt c.confinement l),
       NodePassChecked c env.deadArr.toList r ∧ r.node = env.nodes[l]! ∧ r.c = env.claimed[l]! ∧
       r.entry = en.entry ∧ r.st = sd.st ∧ r.ans = sd.steppedAnswers ∧ r.ys = sd.yields.getD [] := by
   obtain ⟨⟨ms, stats, hr⟩, -, -⟩ := visitStep_ok h
@@ -141,8 +141,8 @@ theorem visitStep_node {c : Target.RunCall G I} {env : SinglePass.WalkEnv ι G I
     have hpl : l < c.P.length := hE.nodeCount ▸ hl
     simp [Array.getElem!_eq_getD, Array.getD_eq_getD_getElem?, List.getElem?_eq_getElem hpl]
   have hc' := hc
-  rw [hE.codes, hE.checker, hE.allowPoly] at hc'
-  let r : NodeChecked G I c.codes c.passChecker c.P w (List.range c.inputs.length) (passCtx c) l c.poly.isSome :=
+  rw [hE.codes, hE.checker, hE.allowPoly, hE.ownedArr] at hc'
+  let r : NodeChecked G I c.codes c.passChecker c.P w (List.range c.inputs.length) (passCtx c) l c.poly.isSome (Target.ownedArrAt c.confinement l) :=
     ⟨env.nodes[l]!, hn, env.claimed[l]!, (hE.context hl).symm, en.entry, ms, en.fresh, σ.answers,
       sd.st, sd.steppedAnswers, hc', hw, himp.symm ▸ hb, hwidth, hsums, hentry, stepRun_shape hr,
       sd.yields.getD []⟩

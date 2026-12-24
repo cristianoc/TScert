@@ -440,7 +440,7 @@ theorem belowRow_promise_none {e : CallEffects.Effect} {n : Nat} (h : e.belowRow
     ({ e with promise := none } : CallEffects.Effect).belowRow n = true := by
   simp only [CallEffects.Effect.belowRow, CallEffects.Effect.entryBelow, CallEffects.Effect.promiseBelow,
     Bool.and_eq_true] at h ⊢
-  exact ⟨⟨⟨⟨trivial, h.1.1.1.2⟩, h.1.1.2⟩, h.1.2⟩, h.2⟩
+  exact ⟨⟨⟨⟨⟨trivial, h.1.1.1.1.2⟩, h.1.1.1.2⟩, h.1.1.2⟩, h.1.2⟩, h.2⟩
 
 /-- **A promise row's code meets its plain row** (proved): code meeting a
 signature stating the promise `π` as a module row meets, at the same
@@ -747,7 +747,7 @@ theorem closure_meets_below {G : NormalGraph ι} {arity E K start Cs vs} {kind :
       rw [CallEffects.PolyArgsShort.eq_none hpoly] at ha
       have henv := (hcaps j hj U hx).withSelf hlen hself
       have hsafe := row_invoke_at (comp := comp) hspec hpoly henv
-        (Values.withSelf hvalues rfl) hu hh hrr ha (fun F hF => hreq.2 F hF) (hsep r args _)
+        (Values.withSelf hvalues rfl) hu hh hrr ha (fun F hF => hreq.2.1 F hF) (hsep r args _)
         ⟨hce j hj U heap r args _ hx hh,
          fun {k} hkj W' h' hW' hok' =>
            hce k (Nat.lt_of_le_of_lt hkj hj) W' h' r args _
@@ -774,7 +774,7 @@ theorem closure_meets_below {G : NormalGraph ι} {arity E K start Cs vs} {kind :
         obtain ⟨a, ha_eq, hcs⟩ := hcb c hc
         simpa [List.getD_eq_getElem?_getD, ha_eq] using hcs
       have hsafe := row_invoke_at_poly (comp := comp) hspec hpoly hcb' henv
-        (Values.withSelf hvalues rfl) hu hh hrr hvals ha (fun F hF => hreq.2 F hF) (hsep r args _) (hce j hj U heap r args _ hx hh)
+        (Values.withSelf hvalues rfl) hu hh hrr hvals ha (fun F hF => hreq.2.1 F hF) (hsep r args _) (hce j hj U heap r args _ hx hh)
         (goto_entry_refs (graph_code_refs hvr).1 (fun a ha => by
           rcases List.mem_append.mp ha with ha | ha
           · exact (graph_code_refs hvr).2 a ha
@@ -808,7 +808,7 @@ theorem closure_meets_below {G : NormalGraph ι} {arity E K start Cs vs} {kind :
         (args := args.take s.arguments.1.length) hrr
         (by simpa [CallEffects.RestArrow.fixed] using ha.1)
         (fun F hF => (CallEffects.Effect.pre_take hbelow hle (F := F) hF r args heap).mpr
-          (hreq.2 F (by simpa [CallEffects.RestArrow.fixed] using hF)))
+          (hreq.2.1 F (by simpa [CallEffects.RestArrow.fixed] using hF)))
         (by rw [hp]; exact hsep r args _)
         (by
           rw [hp]
@@ -879,7 +879,7 @@ theorem closure_meets_below {G : NormalGraph ι} {arity E K start Cs vs} {kind :
         (fun a ha' => hvals a (List.mem_of_mem_take ha'))
         (CallEffects.PolyArgsShort.of_argsShort s.fixed.effect (by simpa [CallEffects.RestArrow.fixed] using ha.1))
         (fun F hF => (CallEffects.Effect.pre_take hbelow hle (F := F) hF r args heap).mpr
-          (hreq.2 F (by simpa [CallEffects.RestArrow.fixed] using hF)))
+          (hreq.2.1 F (by simpa [CallEffects.RestArrow.fixed] using hF)))
         (by rw [hp]; exact hsep r args _)
         (by rw [hp]; exact hce j hj U heap r args _ hx hh)
         (goto_entry_refs (graph_code_refs hvr).1 (fun a ha => by

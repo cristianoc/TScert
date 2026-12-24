@@ -36,7 +36,7 @@ yields it kept (`r.ys`) checked (`NodeYieldChecks`) over a sound summary
 table. -/
 structure NodePassChecked {G : NormalGraph ι} {I : InstanceImageCheck G} (c : Target.RunCall G I)
     (dead : List Bool) {w : Walk ι} {ctx : Nat → List (Ty ι)} {l : Nat}
-    (r : NodeChecked G I c.codes c.passChecker c.P w (List.range c.inputs.length) ctx l c.poly.isSome) : Prop where
+    (r : NodeChecked G I c.codes c.passChecker c.P w (List.range c.inputs.length) ctx l c.poly.isSome (Target.ownedArrAt c.confinement l)) : Prop where
   bound : ∀ Φ Ψ fr, c.bound = some (⟨Φ, Ψ⟩, fr) → BoundChecked r Φ Ψ dead fr
   ret : c.ensures ≠ [] → ReturnChecked r c.goal c.ensures (SinglePass.framedAt c.framed l)
   yields : ∃ sums : List (ReadSummary ι), SummariesSound G I sums ∧

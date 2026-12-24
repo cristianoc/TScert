@@ -290,6 +290,21 @@ const boundChecks: Readonly<Record<string, (effects: readonly CallEffect[]) => v
     checkEffects("String.prototype.trimStart", effects, strings.map((s): [string] => [s]), ([s]) => s.trimStart()),
   "String.prototype.trimEnd": effects =>
     checkEffects("String.prototype.trimEnd", effects, strings.map((s): [string] => [s]), ([s]) => s.trimEnd()),
+  "String.prototype.at": effects => {
+    const samples: [string, number][] = [];
+    for (const s of strings) for (const i of [-5, -2, -1.5, -1, -0.5, 0, 0.5, 1, 2, 5, NaN, Infinity, -Infinity]) samples.push([s, i]);
+    checkEffects("String.prototype.at", effects, samples, ([s, i]) => s.at(i));
+  },
+  "Array.prototype.at": effects => {
+    const dirtyEmpty: number[] = [];
+    dirtyEmpty[-1] = 99;
+    const dirtyOne: number[] = [10];
+    dirtyOne[-1] = 99;
+    const samples: [number[], number][] = [];
+    for (const a of [...arrays, dirtyEmpty, dirtyOne])
+      for (const i of [-5, -2, -1.5, -1, -0.5, 0, 0.5, 1, 2, 5, NaN, Infinity, -Infinity]) samples.push([a, i]);
+    checkEffects("Array.prototype.at", effects, samples, ([a, i]) => a.at(i));
+  },
   "Array.prototype.indexOf": effects => {
     const samples: [number[], number, number | undefined][] = [];
     for (const a of arrays) for (const x of [0, 1, 2]) for (const from of [undefined, -2, 0, 1, 5]) samples.push([a, x, from]);

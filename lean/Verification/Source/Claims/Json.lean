@@ -805,7 +805,22 @@ def proposeConfinement {ι : Type} [DecidableEq ι] (inputsHoldAllocations : Boo
       (enableDirectPublic := true) (enableNoConfined := true)
       (preservesPublicParams := preservesPublicParams) (modConfinedEntry := mc) (escapedBase := true)
       (modCellsEntry := mcells) (modClosureEntry := mclos) (noPrivLeakParams := noPrivLeakParams)
-    if !fp && preservesPublicParams.isNone && noPrivLeakParams.isNone && conf.framedNodes.isEmpty && conf.outsideNodes.isEmpty && conf.modOutsideNodes.isEmpty then none
+    let needsPreClean : Unit → Bool := fun () => (List.range P.length).any fun l =>
+      !(conf.at l).ownedArr.isEmpty &&
+      match P[l]?, claims[l]? with
+      | some node, some cl =>
+        match node.expression with
+        | .invoke (.var f) _ _ | .construct (.var f) _ =>
+          match cl.context[f]? with
+          | some F => (PositiveRules.expand G F).any fun
+            | .arrs L _ | .callable _ _ L _ _ | .ctors L _ _ _ _ => L.any fun p => !p.effect.preClean.isEmpty
+            | _ => false
+          | none => false
+        | _ => false
+      | _, _ => false
+    if !fp && preservesPublicParams.isNone && noPrivLeakParams.isNone &&
+        conf.framedNodes.isEmpty && conf.outsideNodes.isEmpty && conf.modOutsideNodes.isEmpty &&
+        !needsPreClean () then none
     else if (conf.modHolders.isNone || conf.modHolders == publicEntry) &&
         conf.preservesPublicParams == preservesPublicParams &&
         conf.modConfinedEntry.all (mc.contains ·) &&

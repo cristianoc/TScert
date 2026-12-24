@@ -993,7 +993,7 @@ theorem privOwnedRegion_mem_priv {h : Heap} {ρ : Env} {owned ownedArr : List Na
     | cells x =>
       simp only [isPrivOwnedRegion, List.contains_iff_mem] at hp
       simp only [EffectRegion.mem, Region.mem, List.contains_iff_mem] at hm
-      exact (hoa x hp).2 l hm
+      exact (hoa x hp).2.1 l hm
     | path x p fk =>
       cases p with
       | nil =>
@@ -1027,7 +1027,7 @@ theorem privOwnedRegion_mem_priv {h : Heap} {ρ : Env} {owned ownedArr : List Na
       | nil =>
         simp only [isPrivOwnedRegion, List.contains_iff_mem] at hp
         simp only [EffectRegion.mem, Region.mem, HeapKnowledge.readPath, List.contains_iff_mem] at hm
-        exact (hoa x hp).2 l hm
+        exact (hoa x hp).2.1 l hm
       | cons _ _ => simp [isPrivOwnedRegion] at hp
     | _ => simp [isPrivOwnedRegion] at hp
   | _ => simp [isPrivOwnedRegion] at hp

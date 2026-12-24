@@ -167,7 +167,7 @@ mirroring `PromiseCalls.requiresApp`. -/
       (ps.map ProgramCertificates.claim) codes (sums := sums)
       (allowRequires := true) (allowPoly := true)) &&
     ps.attach.all (fun p => ProgramCertificates.checkTreeUsing G images p.val codes sums) &&
-    ((eff.requires.isNone && eff.pre.isEmpty) ||
+    ((eff.requires.isNone && eff.pre.isEmpty && eff.preClean.isEmpty) ||
       PromiseCalls.preconditionHolds (HeapKnowledge.unguardedByTypes G j.context k) eff j.term)
   | _ => false
 

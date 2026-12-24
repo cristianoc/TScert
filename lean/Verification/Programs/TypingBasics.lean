@@ -851,7 +851,7 @@ theorem callsT_of_graph {G : NormalGraph ι} {arity E K start Cs vs n W} {kind :
       (fun _ _ _ _ hq => ⟨hq.1, fun hco Priv hbd hcl hfn => hq.2 hco Priv hbd hcl (noPrivRef_graph_captures hfn)⟩)
       (fun _ _ _ _ h => h)
       (graph_invoke hspec (hvs.withSelf hlen hself)
-        (Values.withSelf hvalues rfl) hj hx hu hh hr ha (fun F hF => hreq.2 F hF)
+        (Values.withSelf hvalues rfl) hj hx hu hh hr ha (fun F hF => hreq.2.1 F hF)
         (goto_entry_refs (graph_code_refs hvr).1 (fun a ha => by
           rcases List.mem_append.mp ha with ha | ha
           · exact (graph_code_refs hvr).2 a ha
@@ -882,7 +882,7 @@ theorem restsT_of_graph {G : NormalGraph ι} {arity E K start Cs vs n W} {kind :
     (args := args.take s.arguments.1.length) hr
     (by simpa [RestArrow.fixed] using ha.1)
     (fun F hF => (CallEffects.Effect.pre_take hentry hle hF r args heap).mpr
-      (hreq.2 F (by simpa [RestArrow.fixed] using hF)))
+      (hreq.2.1 F (by simpa [RestArrow.fixed] using hF)))
     (goto_entry_refs (graph_code_refs hvr).1 (fun a ha => by
       rcases List.mem_append.mp ha with ha | ha
       · exact (graph_code_refs hvr).2 a ha

@@ -2918,6 +2918,38 @@ control("tag selection: one per run", async (): Promise<void> => {
   say("tag selection: one per run, the importer's and its module's family readings equal; the module's own run selects its own kinds");
 });
 
+control("forged fragment: preClean canonical decoding and clean-array ownership", async (): Promise<void> => {
+  // `preClean` requires non-empty canonical encoding (`EffectCodec.decode` rejects `"preClean": []`)
+  // and only fires when every named call position holds a locally confined owned array (`ownedArr`).
+  const artifacts = run("local-array-read-proves-write-bounds");
+  const forgePreClean = (name: string, edit: (eff: Record<string, unknown>) => void): string => {
+    const ast = fragmentAst(artifacts);
+    let found = 0;
+    visitAll(ast, (value) => {
+      if (isObject(value.effect) && Array.isArray(value.effect.preClean)) {
+        edit(value.effect);
+        found++;
+      }
+    });
+    assert.ok(found > 0, "local-array-read-proves-write-bounds emits an effect with preClean");
+    return forged(artifacts, name, ast);
+  };
+
+  // 1. Non-canonical empty `"preClean": []` is rejected by Lean's effect decoder,
+  // refusing elaboration of `%ElementAt%` and therefore every unit calling it.
+  refusedFile(pass(forgePreClean("forged-preclean-empty", (eff) => {
+    eff.preClean = [];
+  })), "forged empty preClean", /a call to the generic function '%ElementAt%' needs its type arguments/);
+
+  // 2. Shifting `"preClean":[1]` to `"preClean":[2]` (the numeric index, not a confined array)
+  // prevents the clean-array overload from firing, so `bumpLast` is refused at its write.
+  const wrongRun = pass(forgePreClean("forged-preclean-slot2", (eff) => {
+    eff.preClean = [2];
+  }));
+  refused(wrongRun, unitOf(fragmentAst(artifacts), "bumpLast"), "forged preClean slot");
+  say("preClean: empty preClean refused at decode; preClean on non-owned-array slot refused");
+});
+
 infraControl("run retention: only requested runs are kept", async (): Promise<void> => {
   // A long-lived caller retains only explicitly requested runs, including
   // replayed results and results whose consumer throws.

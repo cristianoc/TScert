@@ -1219,6 +1219,7 @@ class TypeTexts {
     const named = (slot: number): string => positionText(slot);
     const facts = [
       ...(e.requires === null ? [] : [`every element of this is ${e.requires.join(" | ")}`]),
+      ...(e.preClean ?? []).map((p) => `clean(${named(p)})`),
       ...e.pre.map((f) => indexFact(factOf(f), named) ?? "true"),
     ];
     return facts.length === 0 ? null : facts.join(" && ");

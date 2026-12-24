@@ -1698,7 +1698,7 @@ def holedCallback (G : PositiveGraphs.NormalGraph Tree) (holes binders : List Tr
 /-- The meets a tree holds, at any depth of its arguments. -/
 partial def meetsIn : Tree → List Tree
   | .app _ args | .bound _ args _ => args.toList.flatMap fun ts => ts.toList.flatMap meetsIn
-  | t@(.meet _) => [t]
+  | t@(.meet ps) => t :: ps.toList.flatMap meetsIn
   | _ => []
 
 /-- What a parameter of type `P` says the binder `b` is, given an actual of
@@ -3908,7 +3908,9 @@ def calleeAtCall (c : Callee) (σ : List (Tree × Ty Tree)) (inst : CallEffects.
         match images.lookup u with
         | some I => some I
         | none => match u with
-          | .meet _ => some (sub [u])
+          | .meet ps =>
+            let found := ps.toList.filterMap (σ.lookup ·)
+            (found.find? fun A => found.all fun B => A.all (B.contains ·)) <|> found.head?
           | u => σ.lookup u))
       let rows (x : CallEffects.Arrow (Ty Tree)) : CallEffects.Arrow (Ty Tree) :=
         { x.map sub with receiver := row x.receiver, arguments := x.arguments.map row, result := row x.result }

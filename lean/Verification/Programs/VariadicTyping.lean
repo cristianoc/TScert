@@ -754,7 +754,7 @@ theorem offers_self {G : NormalGraph ι} {arity E K start Cs vs} {kind : Invoke}
         (fun _ _ _ _ hq => ⟨hq.1, fun hco Priv hbd hcl hfn => hq.2 hco Priv hbd hcl (noPrivRef_graph_captures hfn)⟩)
         (fun _ _ _ _ h => h)
         (graph_invoke_at hspec (henv.withSelfAt hlen hself hF)
-          (Values.withSelf hvalues rfl) hu hh hrr ha (fun F hF => hreq.2 F hF)
+          (Values.withSelf hvalues rfl) hu hh hrr ha (fun F hF => hreq.2.1 F hF)
           (goto_entry_refs (graph_code_refs hvr).1 (fun a ha => by
             rcases List.mem_append.mp ha with ha | ha
             · exact (graph_code_refs hvr).2 a ha
@@ -773,7 +773,7 @@ theorem offers_self {G : NormalGraph ι} {arity E K start Cs vs} {kind : Invoke}
       (args := args.take s.arguments.1.length) hrr
       (by simpa [RestArrow.fixed] using ha.1)
       (fun F hF => (CallEffects.Effect.pre_take hbelow hle hF r args heap).mpr
-        (hreq.2 F (by simpa [RestArrow.fixed] using hF)))
+        (hreq.2.1 F (by simpa [RestArrow.fixed] using hF)))
       (goto_entry_refs (graph_code_refs hvr).1 (fun a ha => by
           rcases List.mem_append.mp ha with ha | ha
           · exact (graph_code_refs hvr).2 a ha
@@ -814,7 +814,7 @@ theorem ctorsT_of_graph {G : NormalGraph ι} {arity E K start Cs vs n W} {U : Ty
   exact HeapObservations.SafePostExcV.weaken (fun _ _ _ _ h => h.1) (fun _ _ _ _ h => h)
     (graph_invoke (row := ⟨U, p.arguments, p.result, p.effect⟩) (hs p hp) (hvs.withSelf hcs hself)
       (Values.withSelf hvalues rfl) hj hx hv hh
-      ((represents_back hu j V _) rfl) (ArgsShort_of_exact ha) (fun F hF => hreq.2 F hF)
+      ((represents_back hu j V _) rfl) (ArgsShort_of_exact ha) (fun F hF => hreq.2.1 F hF)
       (goto_entry_refs (graph_code_refs hvr).1 (fun a ha => by
         rcases List.mem_append.mp ha with ha | ha
         · exact (graph_code_refs hvr).2 a ha
