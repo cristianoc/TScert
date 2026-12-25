@@ -170,7 +170,7 @@ calculus and soundness proof in Lean~4.
 
 TScert decouples untrusted synthesis from proved checking: a
 compiler-API front end parses strict TypeScript into a core AST and
-declaration graph; Lean synthesizes types, footprints, effects,
+declaration graph; the verifier synthesizes types, footprints, effects,
 instantiations, and loop invariants; and a single forward pass
 (\lean{SinglePass}) validates every node and edge against proved rules
 for bounded effect polymorphism, declared reachability, per-module
@@ -316,7 +316,7 @@ Every claim in this paper carries one of three epistemic statuses:
 This paper introduces the TScert project and makes four contributions:
 \begin{enumerate}[leftmargin=1.5em,itemsep=2pt]
 \item \textbf{End-to-end foundational verifier architecture}
-  (Section~\ref{sec:arch}): a six-stage TypeScript-to-Lean pipeline
+  (Section~\ref{sec:arch}): a six-stage verification pipeline
   combining untrusted proposal synthesis, proved single-pass checking
   per strongly connected component (SCC), and a content-addressed
   verification cache with proved replay soundness
@@ -353,7 +353,7 @@ This paper introduces the TScert project and makes four contributions:
 
 TScert ships as a standalone CLI (\code{@cristianoc/tscert}) comprising
 a Node.js front end (strict TypeScript ES-module \code{.mts} files)
-and a native Lean~4 verifier binary (\code{verifier}). A file is
+and a native verifier binary (\code{verifier}, compiled from Lean~4). A file is
 admitted only when claimed by a \code{tsconfig.json} with
 \code{"strict": true}.
 
@@ -431,8 +431,8 @@ Figure~\ref{fig:pipeline} depicts the end-to-end flow:
   \code{@callbackRequires}) and \code{Effects} specifications, and emits
   a JSON core AST (called a \emph{Fragment}) alongside a declaration
   graph of referenced types, library specifications, and imports.
-\item \textbf{Construct the control-flow graph in Lean} (\lean{FlowJson}).
-  Lean decodes the Fragment with strict field-name validation (checked
+\item \textbf{Construct the control-flow graph} (\lean{FlowJson}).
+  The verifier decodes the Fragment with strict field-name validation (checked
   against TypeScript by automated schema tests) and builds a
   type-independent statement control-flow graph recording operand
   evaluation order, parameter defaults, destructuring schedules,
@@ -457,7 +457,7 @@ Figure~\ref{fig:pipeline} depicts the end-to-end flow:
   Each module partitions into \emph{code units}: its module
   initialization body and the strongly connected components (SCCs) of
   its top-level functions (grouping mutually recursive functions). A
-  bounded persistent pool of Lean worker processes validates every node
+  bounded persistent pool of verifier worker processes validates every node
   and edge of each SCC in topological order (modulo back-edges to loop
   heads).
 \end{enumerate}
