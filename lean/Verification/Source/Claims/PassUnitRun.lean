@@ -4,7 +4,7 @@ public import Verification.Source.Claims.PassUnitVerdict
 public import Verification.Programs.TolerantFramesSinglePassSound
 public import Verification.Source.UnitCheck
 import all Verification.Source.Claims.MemberSettle
-import all Verification.Source.Claims.Json
+import all Verification.Source.Claims.MemberRun
 
 @[expose] public section
 

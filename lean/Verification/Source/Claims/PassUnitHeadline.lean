@@ -3,7 +3,7 @@ module
 public import Verification.Source.Claims.PassUnitSafe
 public import Verification.Programs.TolerantFramesSinglePassSound
 import all Verification.Source.SourceRequests
-import all Verification.Source.Claims.Json
+import all Verification.Source.Claims.MemberRun
 
 @[expose] public section
 

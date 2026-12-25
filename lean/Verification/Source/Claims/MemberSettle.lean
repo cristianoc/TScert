@@ -1,7 +1,10 @@
 module
 
-public import Verification.Source.Claims.Json
-import all Verification.Source.Claims.Json
+public import Verification.Source.Claims.MemberRun
+import all Verification.Source.Claims.MemberRun
+public import Verification.Source.Claims.RefusalReport
+import all Verification.Source.Claims.RefusalReport
+import all Verification.Source.Claims.PassMemberPrepared
 public import Verification.Source.Claims.TypeComparison
 public import Verification.Source.Claims.HeadInference
 public import Verification.Source.Claims.RegionInference

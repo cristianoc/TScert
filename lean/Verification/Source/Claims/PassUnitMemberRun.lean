@@ -2,7 +2,8 @@ module
 
 public import Verification.Source.Claims.PassUnitWrapper
 import all Verification.Source.Claims.PassUnitWrapper
-import all Verification.Source.Claims.Json
+import all Verification.Source.Claims.MemberRun
+import all Verification.Source.Claims.CallbackPost
 
 @[expose] public section
 
@@ -810,7 +811,7 @@ theorem passMemberGraph_accepted (f : FilePlans) (fuel : Nat) (compare : Bool) (
   split at h
   rename_i name' pos' r' heq
   cases heq
-  extract_lets bounded bound labels vocabBase pool main givenImplies givenArgs givenInputs givenFresh G' I' pool' observed regionalOf regional confProp confOwned fallback claimAt place at h
+  extract_lets bounded bound labels vocabBase pool main givenImplies givenArgs givenInputs givenFresh G' I' pool' observed confProp at h
   by_cases hdecl : (!(RequestJson.asyncEffects r.async r.footprint && (!r.async || !r.fresh) &&
       RequestJson.statedWithin r.async r.footprint r.onThrow r.fresh r.stated)) = true
   · rw [ite_eq_left_of hdecl] at h; simp only [pure, Except.pure, Except.ok.injEq] at h; subst h; simp [MemberRun.accepted, MemberRun.before] at hacc
@@ -905,7 +906,7 @@ theorem passMemberGraph_accepted (f : FilePlans) (fuel : Nat) (compare : Bool) (
       intro table a x hacc'
       obtain ⟨q, ci⟩ := x
       generalize hcs : codeStep table a (q, ci) = cr at hacc' ⊢
-      unfold codeStep at hcs
+      unfold codeStep runCodeStep at hcs
       split at hcs
       rename_i q ci heqx
       cases heqx
@@ -988,7 +989,7 @@ theorem passMemberGraph_accepted (f : FilePlans) (fuel : Nat) (compare : Bool) (
         obtain ⟨rfl, rfl, rfl, rfl⟩ := hcio
         obtain ⟨hca, ht⟩ := codesInOrder_accepted (I := I) r codeStep hstep _ _ _ _ _ _ hc0 hall
         exact ⟨hca, by rwa [List.nil_append] at ht, fun p hp => .inl hp⟩
-    extract_lets baseCodes cbPair cbPostCodes cbAnswers codes freshPair walk mainRun counts trace obligations sumsOk o₁ o₂ checked jp₂ _ _ _ _ _ _ _ _ _ _ _ jp at h
+    extract_lets baseCodes cbPair cbPostCodes cbAnswers codes freshPair at h
     have hbaseCodesEq : baseCodes = GraphCode.admits (accCodes.map (·.1.entry)) := by simp only [baseCodes, htable']
     have hcbAcc : CbPostCodesAccepted G I (GraphCode.admits (accCodes.map (·.1.entry))) cbPostCodes sumsAnswers cbAnswers := by
       rw [← hbaseCodesEq]
@@ -1011,21 +1012,14 @@ theorem passMemberGraph_accepted (f : FilePlans) (fuel : Nat) (compare : Bool) (
       simp only [SourceClaimJson.isPolyUnit, Bool.or_eq_true, not_or, Bool.not_eq_true,
         Option.isSome_eq_false_iff, Option.isNone_iff_eq_none] at hnotPoly
       exact hnotPoly.1.1
-    have hjp : (∀ Φ regions, r.regional = some (Φ, regions) → r.async = false ∧ r.fresh = false ∧
+    have hord : (∀ Φ regions, r.regional = some (Φ, regions) → r.async = false ∧ r.fresh = false ∧
           GraphCode.ArgumentPathTracking.checkEntryFields (RequestJson.graph r.toRequest) r.inputs regions = true) →
-        ∀ m', jp () = .ok m' → m'.accepted = true → GraphAccepted f j fr fb := by
-      intro hregs m' h hacc
-      unfold jp at h
-      have hj : jp₂ () = .ok m' := by
-        generalize o₂ = O at h
-        split at h
-        · split at h
-          · exfalso
-            have := except_pure_ok h; subst this
-            simp [checked, MemberRun.accepted] at hacc
-          · exact h
-        · exact h
-      unfold jp₂ at hj
+        (f.passOrdinaryMember fuel j name r vocabBase pool debugNode e rendered codeRuns codes cbAnswers cbPostCodes
+          freshPair confProp bound line reference givenImplies givenArgs givenInputs givenFresh observe observed tracing
+          counting false fr fb).accepted = true → GraphAccepted f j fr fb := by
+      intro hregs hacc
+      unfold FilePlans.passOrdinaryMember at hacc
+      extract_lets regionalOf regional confOwned walk _ mainRun counts trace obligations sumsOk o₁ o₂ checked at hacc
       -- The observation rerun's outcome replaces a refusal only where it is
       -- no acceptance: an accepted outcome is the main run's own.
       have h21 : o₂ = .accepted → o₁ = .accepted := by
@@ -1040,9 +1034,15 @@ theorem passMemberGraph_accepted (f : FilePlans) (fuel : Nat) (compare : Bool) (
              · split at hO
                · cases hO
                · rename_i hne; exact (hne hO).elim)
-      generalize hO : o₂ = O at hj
-      cases O <;> (have := except_pure_ok hj; subst this) <;>
-        (try simp only [checked, MemberRun.accepted] at hacc) <;> (try simp at hacc)
+      have hO : o₂ = .accepted := by
+        generalize o₂ = O at hacc
+        cases O with
+        | accepted => rfl
+        | refused _ _ _ =>
+          dsimp only at hacc; split at hacc <;> simp [checked, MemberRun.accepted] at hacc
+        | observed _ => simp [checked, MemberRun.accepted] at hacc
+        | notHandled _ => simp [checked, MemberRun.accepted] at hacc
+        | outsideBound _ => simp [checked, MemberRun.accepted] at hacc
       have h1 : o₁ = .accepted := h21 hO
       obtain ⟨hmo, hsok, hobl⟩ : mainRun.outcome = .accepted ∧ sumsOk = true ∧ obligations.accepted = true := by
         unfold o₁ at h1
@@ -1315,11 +1315,13 @@ theorem passMemberGraph_accepted (f : FilePlans) (fuel : Nat) (compare : Bool) (
       split at h
       · have := except_pure_ok h; subst this; simp [MemberRun.accepted] at hacc
       · rename_i hc
-        refine hjp (fun Φ' regions' hr' => ?_) m h hacc
+        have hm := except_pure_ok h; subst hm
+        refine hord (fun Φ' regions' hr' => ?_) hacc
         rw [hr] at hr'; cases hr'
         simpa only [Bool.or_eq_true, not_or, Bool.not_eq_true, Bool.not_eq_false', and_assoc] using hc
     · rename_i hr
-      exact hjp (fun Φ' regions' hr' => absurd hr' (hr Φ' regions')) m h hacc
+      have hm := except_pure_ok h; subst hm
+      exact hord (fun Φ' regions' hr' => absurd hr' (hr Φ' regions')) hacc
 
 /-- **What an accepted graph run establishes** (proved,
 `passMemberGraph_accepted` framing no node, the fallback allowed): the

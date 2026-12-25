@@ -181,7 +181,7 @@ $`\mathrm{Holds}(K_p,\rho,h)`$:
 
 the heap-aware graph judgment `DocumentSafe` already states for a unit's
 claimed footprint (proved:
-[Json.lean](../../lean/Verification/Source/Claims/Json.lean), the second
+[MemberRun.lean](../../lean/Verification/Source/Claims/MemberRun.lean), the second
 safety conjunct of `DocumentSafe`, from `GraphCode.goto_bounded`).
 Knowledge holds of an environment and a heap and names no budget or world
 (proved definition: `HeapKnowledge.Holds`), so the postcondition is

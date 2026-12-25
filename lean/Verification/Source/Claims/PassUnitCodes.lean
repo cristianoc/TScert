@@ -2,7 +2,8 @@ module
 
 public import Verification.Source.Claims.PassUnit
 public import Verification.Programs.CodeConditions
-import all Verification.Source.Claims.Json
+import all Verification.Source.Claims.MemberRun
+import all Verification.Source.Claims.CallbackPost
 
 @[expose] public section
 

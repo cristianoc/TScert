@@ -280,6 +280,7 @@ import all Verification.Semantics.Worlds.ViewConversion
 import all Verification.Semantics.Worlds.ViewSpines
 import all Verification.Semantics.Worlds.Worlds
 import all Verification.Source.BindingPlan
+import all Verification.Source.Claims.CallbackPost
 import all Verification.Source.Claims.Diagnostics
 import all Verification.Source.Claims.Elaboration
 import all Verification.Source.Claims.FragmentFront
@@ -288,10 +289,11 @@ import all Verification.Source.Claims.HeadDiagnosis
 import all Verification.Source.Claims.HeadInference
 import all Verification.Source.Claims.Imports
 import all Verification.Source.Claims.InterfaceRows
-import all Verification.Source.Claims.Json
 import all Verification.Source.Claims.LoweredModules
+import all Verification.Source.Claims.MemberRun
 import all Verification.Source.Claims.MemberSettle
 import all Verification.Source.Claims.ModuleInterfaces
+import all Verification.Source.Claims.PassMemberPrepared
 import all Verification.Source.Claims.PassProposals
 import all Verification.Source.Claims.PassUnit
 import all Verification.Source.Claims.PassUnitCodes
@@ -315,6 +317,7 @@ import all Verification.Source.Claims.PassUnitVerdict
 import all Verification.Source.Claims.PassUnitWrapper
 import all Verification.Source.Claims.Plans
 import all Verification.Source.Claims.Preparation
+import all Verification.Source.Claims.RefusalReport
 import all Verification.Source.Claims.RegionInference
 import all Verification.Source.Claims.Schemes
 import all Verification.Source.Claims.Sites
