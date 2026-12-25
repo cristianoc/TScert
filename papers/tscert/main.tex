@@ -159,19 +159,19 @@
 \maketitle
 
 \begin{abstract}\noindent
-TypeScript brings static typing to JavaScript at scale, yet
-\code{tsc --strict} admits unsound patterns---including \code{any},
-type assertions, covariant mutable arrays, bivariant methods, and
-unchecked indexed reads---that can yield \code{undefined} at a
-\code{string} type or throw \code{TypeError} at runtime. We present
-\textbf{TScert}, an independent foundational verifier for strict
-TypeScript backed by a mechanized operational calculus and soundness
-proof in Lean~4.
+TypeScript brings static typing to JavaScript at scale, yet remains
+unsound even with \code{--strict} and every other strictness flag
+enabled: \code{any}, type assertions, covariant mutable arrays, and
+bivariant methods (plus unchecked indexed reads under \code{--strict})
+can yield \code{undefined} at a \code{string} type or throw
+\code{TypeError} at runtime. We present \textbf{TScert}, a foundational
+verifier for strict TypeScript backed by a mechanized operational
+calculus and soundness proof in Lean~4.
 
-TScert separates untrusted proposal synthesis from proved checking: a
+TScert decouples untrusted synthesis from proved checking: a
 compiler-API front end parses strict TypeScript into a core AST and
-declaration graph; Lean synthesizes untrusted types, footprints,
-effects, instantiations, and loop invariants; and a single forward pass
+declaration graph; Lean synthesizes types, footprints, effects,
+instantiations, and loop invariants; and a single forward pass
 (\lean{SinglePass}) validates every node and edge against proved rules
 for bounded effect polymorphism, declared reachability, per-module
 confined state, and scoped callbacks. The headline theorem,
@@ -182,15 +182,16 @@ contracts under conforming inputs. Remaining assumptions---parsing,
 lowering, ECMA-262 agreement, declarative library contracts, and cache
 replay---form an explicit, adversarially tested trust surface.
 
-At release \code{v2.1.0}, we evaluate this proved verifier on over
-58\,kLOC of TypeScript. First, TScert modularly verifies 100\% of the
-verifiable code in its own front end (\code{tools/} corpus: 48,094~LOC,
-57~modules, 1,178~functions, 26,583~statements), confining unmodeled
-host hooks to four audited wrappers (504~LOC, 19~functions). Second,
-under the same theorem and zero extra axioms, TScert verifies all 12
-Pretext library modules (410~units, 9,804~LOC) with every array read
-proved in bounds statically, zero escape hatches, 48 audited guards,
-and two upstream out-of-bounds bugs reproduced under Node.
+At \code{v2.1.0}, we evaluate TScert on over 58\,kLOC of TypeScript.
+First, TScert modularly verifies 100\% of the verifiable code in its
+own front end (\code{tools/} corpus: 48,094~LOC, 57~modules,
+1,178~functions, 26,583~statements), confining unmodeled host hooks to
+four audited wrappers (504~LOC, 19~functions). Second, under the same
+theorem and zero extra axioms, TScert verifies all 12 modules of the
+Pretext text-layout library~\cite{pretext} (410~units, 9,804~LOC) with
+every array read proved in bounds statically, zero escape hatches,
+48 audited guards, and two upstream out-of-bounds bugs reproduced under
+Node.
 \end{abstract}
 
 % ======================================================================
@@ -199,13 +200,17 @@ and two upstream out-of-bounds bugs reproduced under Node.
 
 TypeScript has become the default statically typed language for web and
 server-side JavaScript engineering. Its rapid adoption rests in part on
-pragmatic compromises in soundness~\cite{bierman2014understanding}:
-mutable arrays are covariant, method parameters are bivariant, type
-assertions (\code{e as T}, \code{e!}) bypass static checks, \code{any}
-propagates silently through declarations, and under default
-\code{--strict} settings indexed array accesses omit bounds verification.
-Enabling \code{noUncheckedIndexedAccess} catches missing bounds checks
-at the cost of rejecting safe indexed loops unless programmers insert
+deliberate compromises in soundness~\cite{bierman2014understanding}:
+TypeScript remains unsound even with \code{--strict} and every other
+strictness compiler option enabled (including
+\code{noUncheckedIndexedAccess}, \code{exactOptionalPropertyTypes}, and
+\code{noPropertyAccessFromIndexSignature}). Mutable arrays are covariant,
+method parameters are bivariant, type assertions (\code{e as T},
+\code{e!}) bypass static checks, and \code{any} propagates silently
+through declarations regardless of compiler flags. Under \code{--strict}
+alone, indexed array reads also omit bounds checks; enabling
+\code{noUncheckedIndexedAccess} widens every indexed read to include
+\code{undefined}, rejecting safe indexed loops unless programmers insert
 unchecked assertions or redundant runtime fallbacks.
 
 \needspace{24\baselineskip}
