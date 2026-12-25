@@ -2917,18 +2917,21 @@ partial def fit (P : Ty Tree) (x : Expr) (A : Option (Ty Tree)) : W (Option (Ty 
     -- Whether `B` meets `D` directly, or (on the second pass, when `D` excludes
     -- `undefined`) after dropping `undefined` from `B` so `SinglePass` can
     -- discharge non-undefinedness from runtime bounds facts at the allocation.
-    let fitsOrDefined (allowDefined : Bool) (B D : Ty Tree) : W Bool := do
-      if ← withinW B D then return true
-      if !allowDefined then return false
-      if !(BranchRefinement.tagSlice G D .isUndef true).isEmpty then return false
+    let mut sawUndefMismatch := false
+    let fitsOrDefined (allowDefined checkUndef : Bool) (B D : Ty Tree) : W (Bool × Bool) := do
+      if ← withinW B D then return (true, false)
+      if !checkUndef then return (false, false)
+      if !(BranchRefinement.tagSlice G D .isUndef true).isEmpty then return (false, false)
       let defB ← StateT.lift (slice B .isUndef false)
-      if defB == B || defB.isEmpty then return false
-      withinW defB D
+      if defB == B || defB.isEmpty then return (false, false)
+      let ok ← withinW defB D
+      return (allowDefined && ok, ok)
     -- A class instance, which holds its prototype, states its own keys
     -- exactly: the bound says a method is not its own
     -- (`expression_objects.ml`, `Alloc`).
     let exact := (← get).exactAt.contains x.span || names.contains SourceTypes.protoField
     for allowDefined in [false, true] do
+      if allowDefined && !sawUndefMismatch then break
       for l in P do
         let w ← get
         -- A dictionary with a writable index: the literal allocated at the
@@ -2944,7 +2947,9 @@ partial def fit (P : Ty Tree) (x : Expr) (A : Option (Ty Tree)) : W (Option (Ty 
             for (k, y) in names.zip es do
               let D := ((Stored.views first).lookup k).getD index
               let some B ← fit D y ((w.exprs.get? y.span).bind (·.2.toOption)) | ok := false; break
-              if !(← fitsOrDefined allowDefined B D) then ok := false; break
+              let (hit, uHit) ← fitsOrDefined allowDefined (allowDefined || !sawUndefMismatch) B D
+              if uHit then sawUndefMismatch := true
+              if !hit then ok := false; break
               fields := fields ++ [(k, .field, D)]
             if ok then
               let R ← StateT.lift (prim (.dict fields [] vs ix (os.filter fun o => !names.contains o.key) [] bs cells st))
@@ -2975,7 +2980,9 @@ partial def fit (P : Ty Tree) (x : Expr) (A : Option (Ty Tree)) : W (Option (Ty 
             | .lambda _ _ (_ :: _) .., [d] => (G.schemes d).isSome
             | _, _ => false
           let fieldTy ← if scheme then pure D else do
-            if ← fitsOrDefined allowDefined B D then pure D else pure B
+            let (hit, uHit) ← fitsOrDefined allowDefined (allowDefined || !sawUndefMismatch) B D
+            if uHit then sawUndefMismatch := true
+            pure (if hit then D else B)
           fields := fields ++ [(k, fieldTy)]
           own := own ++ [(k, B)]
         if !ok then continue
@@ -3006,14 +3013,17 @@ partial def fit (P : Ty Tree) (x : Expr) (A : Option (Ty Tree)) : W (Option (Ty 
     -- element made at its position: the spine's contract (positions, rest,
     -- `readonly`, presence) is that member's.
     let some A := A | return none
-    let fitsOrDefined (allowDefined : Bool) (B D : Ty Tree) : W Bool := do
-      if within (← StateT.lift table) B D then return true
-      if !allowDefined then return false
-      if !(BranchRefinement.tagSlice G D .isUndef true).isEmpty then return false
+    let mut sawUndefMismatch := false
+    let fitsOrDefined (allowDefined checkUndef : Bool) (B D : Ty Tree) : W (Bool × Bool) := do
+      if within (← StateT.lift table) B D then return (true, false)
+      if !checkUndef then return (false, false)
+      if !(BranchRefinement.tagSlice G D .isUndef true).isEmpty then return (false, false)
       let defB ← StateT.lift (slice B .isUndef false)
-      if defB == B || defB.isEmpty then return false
-      return within (← StateT.lift table) defB D
+      if defB == B || defB.isEmpty then return (false, false)
+      let ok := within (← StateT.lift table) defB D
+      return (allowDefined && ok, ok)
     for allowDefined in [false, true] do
+      if allowDefined && !sawUndefMismatch then break
       for l in arrayArms G P do
         let some S := spineOf G [l] | continue
         let [.list t []] := PositiveRules.expand G S | continue
@@ -3024,7 +3034,9 @@ partial def fit (P : Ty Tree) (x : Expr) (A : Option (Ty Tree)) : W (Option (Ty 
         for (y, i) in es.zipIdx do
           let some D := t.position i | ok := false; break
           let some B ← fit D y ((w.exprs.get? y.span).bind (·.2.toOption)) | ok := false; break
-          if !(← fitsOrDefined allowDefined B D) then ok := false; break
+          let (hit, uHit) ← fitsOrDefined allowDefined (allowDefined || !sawUndefMismatch) B D
+          if uHit then sawUndefMismatch := true
+          if !hit then ok := false; break
         if ok then return ← record x (.ok [l])
       -- At an iterable other than an array: the readonly array of what it
       -- yields, holes read as `undefined` where that admits it.
@@ -3033,7 +3045,9 @@ partial def fit (P : Ty Tree) (x : Expr) (A : Option (Ty Tree)) : W (Option (Ty 
         let mut ok := true
         for y in es do
           let some B ← fit E y ((w.exprs.get? y.span).bind (·.2.toOption)) | ok := false; break
-          if !(← fitsOrDefined allowDefined B E) then ok := false; break
+          let (hit, uHit) ← fitsOrDefined allowDefined (allowDefined || !sawUndefMismatch) B E
+          if uHit then sawUndefMismatch := true
+          if !hit then ok := false; break
         if ok then
           let R ← StateT.lift (lower do
             let s ← SourceTypes.use (.list ⟨[], [], some E, true, .readable⟩ [])
