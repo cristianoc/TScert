@@ -7,7 +7,7 @@ export function changed(
   const alias: { [Symbol.iterator]: () => Iterator<number> } = xs;
   alias[Symbol.iterator] = (): Iterator<number> => {
     victim.pop();
-    return [1].values();
+    return [1][Symbol.iterator]();
   };
   const [...tail] = xs;
   return tail.length;

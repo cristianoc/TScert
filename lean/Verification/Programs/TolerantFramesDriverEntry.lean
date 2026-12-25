@@ -72,9 +72,9 @@ by `passBack` into the entry's names and the result) to the entry's store
 or to its heap-free part (`dropHeap_cover`, `dropHeap_below`). -/
 theorem checkedStep_store {pool fuel suggestions index codes aliases pc undefTy l} {node : Node}
     {c : PointClaim ι} {entry : SinglePass.State} {ms : List Nat} {fresh : Nat} {answers : Answered G}
-    {allowPoly : Bool} {ownedArr : List Nat} {st : SinglePass.Stepped ι} {stats : SinglePass.StepStats} {ans : Answered G}
+    {allowPoly : Bool} {ownedArr : List Nat} {searchPreClean : Bool} {st : SinglePass.Stepped ι} {stats : SinglePass.StepStats} {ans : Answered G}
     (h : SinglePass.checkedStep G I pool fuel suggestions index codes aliases pc undefTy l node c entry ms fresh
-      answers allowPoly ownedArr = (.ok st, stats, ans))
+      answers allowPoly ownedArr searchPreClean = (.ok st, stats, ans))
     (w : StoreWF entry.store) (hn : ∀ x ∈ entry.names, x < fresh) (hs : FactsBelow entry.store fresh) :
     StoreWF st.store ∧ FactsBelow st.store st.fresh ∧ st.result < st.fresh ∧ fresh ≤ st.fresh := by
   have hle := checkedStep_fresh h

@@ -974,6 +974,13 @@ declare const Array: {
    * @host the record's length or its iterator, whose values the callback takes at unknown
    * @reviewed from<T, U>(arrayLike: ArrayLike<T>, mapfn: (v: T, k: number) => U, thisArg?: any): U[];
    * @reviewed from<T, U>(iterable: Iterable<T> | ArrayLike<T>, mapfn: (v: T, k: number) => U, thisArg?: any): U[];
+   * @resultElementsFrom mapfn
+   */
+  from<V, U>(
+    items: Exact<{ readonly length: number }>,
+    mapfn: (v: undefined, k: number) => Effects<{}, U>,
+  ): Effects<{}, FreshRegion<U[]>>;
+  /**
    * @requires safeInteger(items.length) && 0 <= items.length
    * @ensures result.length === items.length
    * @resultElementsFrom mapfn
@@ -983,7 +990,6 @@ declare const Array: {
     mapfn: (v: undefined, k: number) => Effects<{}, U>,
   ): Effects<{}, FreshRegion<U[]>>;
   /**
-   * @requires safeInteger(items.length) && 0 <= items.length
    * @resultElementsFrom mapfn
    */
   from<V, U, E extends AtMost<KeepSpines>>(

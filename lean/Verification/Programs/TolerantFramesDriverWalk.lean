@@ -98,6 +98,23 @@ theorem RunCall.ownedArrAt_some {G : NormalGraph ι} {I : InstanceImageCheck G} 
     RunCall.ownedArrAt c = fun l => (conf.at l).ownedArr := by
   funext l; simp [RunCall.ownedArrAt, Target.ownedArrAt, hc]
 
+/-- Whether `SinglePass.run` passes `searchPreClean` to `SinglePass.runWalk`
+(`true` when `c.confinement = none`, else `c.bound.isNone && c.regional.isNone`). -/
+def RunCall.searchPreClean {G : NormalGraph ι} {I : InstanceImageCheck G} (c : Target.RunCall G I) : Bool :=
+  match c.confinement with
+  | none => true
+  | some _ => c.bound.isNone && c.regional.isNone
+
+theorem RunCall.searchPreClean_none {G : NormalGraph ι} {I : InstanceImageCheck G} {c : Target.RunCall G I}
+    (hc : c.confinement = none) :
+    RunCall.searchPreClean c = true := by
+  simp [RunCall.searchPreClean, hc]
+
+theorem RunCall.searchPreClean_some {G : NormalGraph ι} {I : InstanceImageCheck G} {c : Target.RunCall G I}
+    {conf : LocalConfinement.Table} (hc : c.confinement = some conf) :
+    RunCall.searchPreClean c = (c.bound.isNone && c.regional.isNone) := by
+  simp [RunCall.searchPreClean, hc]
+
 /-- A call's setup (`SinglePass.setup` over its arguments). -/
 def RunCall.setup {G : NormalGraph ι} {I : InstanceImageCheck G} (c : Target.RunCall G I) :
     Except (SinglePass.WalkStop ι G) (SinglePass.WalkEnv ι G I × SinglePass.WalkState ι G) :=
@@ -105,6 +122,7 @@ def RunCall.setup {G : NormalGraph ι} {I : InstanceImageCheck G} (c : Target.Ru
     c.entryIndices c.suggestions c.known c.codes c.aliases c.passChecker c.answers c.reference c.debugNode
     c.bound c.givenImplies c.givenArgs c.ensures c.givenInputs c.entrySeparation c.observe c.tracing
     c.observeEntry c.regional false c.framed c.givenFresh c.poly.isSome (RunCall.ownedArrAt c)
+    (RunCall.searchPreClean c)
 
 /-- The walk of a call (`SinglePass.runWalk` over its arguments). -/
 def RunCall.walk {G : NormalGraph ι} {I : InstanceImageCheck G} (c : Target.RunCall G I) :
@@ -113,6 +131,7 @@ def RunCall.walk {G : NormalGraph ι} {I : InstanceImageCheck G} (c : Target.Run
     c.entryIndices c.suggestions c.known c.codes c.aliases c.passChecker c.answers c.reference c.debugNode
     c.bound c.givenImplies c.givenArgs c.ensures c.givenInputs c.entrySeparation c.observe c.tracing
     c.observeEntry c.regional false c.framed c.givenFresh c.poly.isSome (RunCall.ownedArrAt c)
+    (RunCall.searchPreClean c)
 
 omit [Labels ι] in
 private theorem outcome_after_effectSpec {out : SinglePass.Outcome ι} {es : Option EffectSpecCheck.Goal}
@@ -174,12 +193,12 @@ theorem walk_of_accepts' {G : NormalGraph ι} {I : InstanceImageCheck G} {c : Ta
     unfold RunCall.walk at hw
     cases hcf : c.confinement with
     | none =>
-      rw [RunCall.ownedArrAt_none hcf] at hw
+      rw [RunCall.ownedArrAt_none hcf, RunCall.searchPreClean_none hcf] at hw
       simp only [hcf] at h
       rw [hw] at h
       exact .inl ⟨stop, rfl, (Prod.mk.inj h).1⟩
     | some conf =>
-      rw [RunCall.ownedArrAt_some hcf] at hw
+      rw [RunCall.ownedArrAt_some hcf, RunCall.searchPreClean_some hcf] at hw
       simp only [hcf] at h
       rw [hw] at h
       exact .inl ⟨stop, rfl, (Prod.mk.inj h).1⟩
@@ -189,7 +208,7 @@ theorem walk_of_accepts' {G : NormalGraph ι} {I : InstanceImageCheck G} {c : Ta
     have ⟨hout, ha⟩ : σ.walk.outcome reach = .accepted ∧ σ.answers = after := by
       cases hcf : c.confinement with
       | none =>
-        rw [RunCall.ownedArrAt_none hcf] at hw
+        rw [RunCall.ownedArrAt_none hcf, RunCall.searchPreClean_none hcf] at hw
         simp only [hcf] at h
         rw [hw] at h
         have ho0 := (Prod.mk.inj h).1
@@ -199,7 +218,7 @@ theorem walk_of_accepts' {G : NormalGraph ι} {I : InstanceImageCheck G} {c : Ta
         · cases hconf_out
         · exact ⟨hconf_out, ha⟩
       | some conf =>
-        rw [RunCall.ownedArrAt_some hcf] at hw
+        rw [RunCall.ownedArrAt_some hcf, RunCall.searchPreClean_some hcf] at hw
         simp only [hcf] at h
         rw [hw] at h
         have ho0 := (Prod.mk.inj h).1
@@ -226,7 +245,7 @@ theorem confinement_of_accepts {G : NormalGraph ι} {I : InstanceImageCheck G} {
   unfold Target.RunCall.result SinglePass.run at h
   dsimp +zetaHave only at h
   unfold RunCall.walk at hw
-  rw [RunCall.ownedArrAt_some hc] at hw
+  rw [RunCall.ownedArrAt_some hc, RunCall.searchPreClean_some hc] at hw
   simp only [hc] at h
   rw [hw] at h
   have ho0 := (Prod.mk.inj h).1
@@ -248,7 +267,7 @@ theorem startDirectPublic_of_accepts_any {G : NormalGraph ι} {I : InstanceImage
   unfold Target.RunCall.result SinglePass.run at h
   dsimp +zetaHave only at h
   unfold RunCall.walk at hw
-  rw [RunCall.ownedArrAt_some hc] at hw
+  rw [RunCall.ownedArrAt_some hc, RunCall.searchPreClean_some hc] at hw
   simp only [hc] at h
   rw [hw] at h
   have ho0 := (Prod.mk.inj h).1
@@ -270,7 +289,7 @@ theorem startNoConfined_of_accepts_any {G : NormalGraph ι} {I : InstanceImageCh
   unfold Target.RunCall.result SinglePass.run at h
   dsimp +zetaHave only at h
   unfold RunCall.walk at hw
-  rw [RunCall.ownedArrAt_some hc] at hw
+  rw [RunCall.ownedArrAt_some hc, RunCall.searchPreClean_some hc] at hw
   simp only [hc] at h
   rw [hw] at h
   have ho0 := (Prod.mk.inj h).1
@@ -292,7 +311,7 @@ theorem startNoPrivLeak_of_accepts_any {G : NormalGraph ι} {I : InstanceImageCh
   unfold Target.RunCall.result SinglePass.run at h
   dsimp +zetaHave only at h
   unfold RunCall.walk at hw
-  rw [RunCall.ownedArrAt_some hc] at hw
+  rw [RunCall.ownedArrAt_some hc, RunCall.searchPreClean_some hc] at hw
   simp only [hc] at h
   rw [hw] at h
   have ho0 := (Prod.mk.inj h).1
@@ -336,7 +355,7 @@ theorem effectSpec_of_accepts {G : NormalGraph ι} {I : InstanceImageCheck G} {c
   unfold RunCall.walk at hw
   cases hcf : c.confinement with
   | none =>
-    rw [RunCall.ownedArrAt_none hcf] at hw
+    rw [RunCall.ownedArrAt_none hcf, RunCall.searchPreClean_none hcf] at hw
     simp only [hcf] at h ⊢
     rw [hw] at h
     have ho0 := (Prod.mk.inj h).1
@@ -344,7 +363,7 @@ theorem effectSpec_of_accepts {G : NormalGraph ι} {I : InstanceImageCheck G} {c
     subst ha
     exact (outcome_after_effectSpec (outcome_after_poly ho0).1).2 g hes
   | some conf =>
-    rw [RunCall.ownedArrAt_some hcf] at hw
+    rw [RunCall.ownedArrAt_some hcf, RunCall.searchPreClean_some hcf] at hw
     simp only [hcf] at h ⊢
     rw [hw] at h
     have ho0 := (Prod.mk.inj h).1
@@ -364,7 +383,7 @@ theorem poly_of_accepts {G : NormalGraph ι} {I : InstanceImageCheck G} {c : Tar
   unfold Target.RunCall.result SinglePass.run at h
   dsimp +zetaHave only at h
   unfold RunCall.walk at hw
-  rw [RunCall.ownedArrAt_some hc] at hw
+  rw [RunCall.ownedArrAt_some hc, RunCall.searchPreClean_some hc] at hw
   simp only [hc] at h
   rw [hw] at h
   have ho0 := (Prod.mk.inj h).1

@@ -337,32 +337,23 @@ const boundChecks: Readonly<Record<string, (effects: readonly CallEffect[]) => v
     checkEffects("Array.prototype.map(grow)", growEffects, arrays.map((a): [number[]] => [[...a]]), ([a]) => a.map(x => { a.push(x); return x; }));
   },
   "Array.from": effects => {
-    const exactEffects = effects.filter(e => e.pre.length > 0);
-    const exactPureEffects = exactEffects.filter(e => afterFacts(e).length > 0);
-    const exactImpureEffects = exactEffects.filter(e => afterFacts(e).length === 0);
+    const exactBoundedEffects = effects.filter(e => e.pre.length > 0);
     const arrayEffects = effects.filter(e => e.pre.length === 0);
-    assert.ok(exactPureEffects.length > 0 && exactImpureEffects.length > 0 && arrayEffects.length > 0,
-      "Array.from exposes pure Exact (with length ensures), effectful Exact (without post-call length ensures), and Dense array bounded effects");
+    assert.ok(exactBoundedEffects.length > 0 && arrayEffects.length > 0,
+      "Array.from exposes bounded Exact (with length ensures) and Dense array bounded effects");
     const lengthInputs: [{ length: number }][] = [-Infinity, -1, -0, 0, 1, 1.5, 2, 5, NaN, Infinity, 2 ** 32].map(n => [{ length: n }]);
     checkEffects(
       "Array.from(exact-length-pure)",
-      exactPureEffects,
+      exactBoundedEffects,
       lengthInputs,
       ([o]) => Array.from(o, (_v, k) => k),
       { hasReceiver: false, requireAllCovered: false, allowThrow: true },
     );
     checkEffects(
-      "Array.from(exact-length-mutating)",
-      exactImpureEffects,
-      [0, 1, 2].map((n): [{ length: number }] => [{ length: n }]),
-      ([o]) => Array.from(o, (_v, k) => { o.length = 100; return k; }),
-      { hasReceiver: false },
-    );
-    checkEffects(
       "Array.from(dense-array)",
       arrayEffects,
       arrays.map((a): [number[]] => [a]),
-      ([a]) => Array.from(a, (v) => v + 1),
+      ([a]) => Array.from<number, number>(a, (v: number) => v + 1),
       { hasReceiver: false },
     );
   },

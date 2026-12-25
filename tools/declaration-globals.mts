@@ -62,6 +62,14 @@ function isWritten(use: ts.Expression): boolean {
     (parent.operator === ts.SyntaxKind.PlusPlusToken || parent.operator === ts.SyntaxKind.MinusMinusToken);
 }
 
+/** Whether a call's arguments fit a single stated signature's arity and rest
+ * parameter. */
+function argumentsFitStated(call: ts.CallExpression, stated: Stated): boolean {
+  if (stated.rest)
+    return !call.arguments.slice(0, stated.params.length).some(ts.isSpreadElement);
+  return call.arguments.length <= stated.params.length && !call.arguments.some(ts.isSpreadElement);
+}
+
 /** A call at a stated signature passes no argument past its parameters but
  * to its rest, the only one a spread may reach. */
 function boundedArguments(call: ts.CallExpression, stated: Stated, what: string): void {
@@ -853,7 +861,13 @@ function selectGlobalFields(checker: Checker, name: string, first: Identifier,
         // are overloads of the one declaration, each the host's steps at the
         // arguments it states (`Array.from` of an array and of a string).
         if (stated) {
-          for (const call of methodCalls) for (const form of stated) boundedArguments(call, form, what);
+          const firstStated = stated[0];
+          if (firstStated) {
+            for (const call of methodCalls) {
+              if (!stated.some(form => argumentsFitStated(call, form)))
+                boundedArguments(call, firstStated, what);
+            }
+          }
           const at = globalSpanOf(overload);
           const sigs: FunctionTerm[] = [];
           for (const form of stated) {

@@ -55,7 +55,8 @@ theorem stepRun_ok {env : SinglePass.WalkEnv ι G I} {l : Nat} {entry : SinglePa
     {st : SinglePass.Stepped ι} {stats : SinglePass.StepStats} {a : Answered G}
     (h : SinglePass.stepRun G I env l entry fresh answers counts trace = .ok (ms, st, stats, a)) :
     SinglePass.checkedStep G I env.pool env.fuel env.suggestions env.index env.codes env.aliases env.passChecker
-      env.undefTy l env.nodes[l]! env.claimed[l]! entry ms fresh answers env.allowPoly (env.ownedArr l) = (.ok st, stats, a) := by
+      env.undefTy l env.nodes[l]! env.claimed[l]! entry ms fresh answers env.allowPoly (env.ownedArr l)
+      env.searchPreClean = (.ok st, stats, a) := by
   unfold SinglePass.stepRun at h
   extract_lets node c at h
   split at h
@@ -93,9 +94,9 @@ theorem visitStep_ok {env : SinglePass.WalkEnv ι G I} {σ : SinglePass.WalkStat
 from** (`checkedStep_ok`, `resultOf_cases`). -/
 theorem checkedStep_fresh {pool fuel suggestions index codes aliases pc undefTy l} {node : Node} {c : PointClaim ι}
     {entry : SinglePass.State} {ms : List Nat} {fresh : Nat} {answers : Answered G} {allowPoly : Bool}
-    {ownedArr : List Nat} {st : SinglePass.Stepped ι} {stats : SinglePass.StepStats} {ans : Answered G}
+    {ownedArr : List Nat} {searchPreClean : Bool} {st : SinglePass.Stepped ι} {stats : SinglePass.StepStats} {ans : Answered G}
     (h : SinglePass.checkedStep G I pool fuel suggestions index codes aliases pc undefTy l node c entry ms fresh
-      answers allowPoly ownedArr = (.ok st, stats, ans)) : fresh ≤ st.fresh := by
+      answers allowPoly ownedArr searchPreClean = (.ok st, stats, ans)) : fresh ≤ st.fresh := by
   rcases checkedStep_ok h with ⟨_, -, -, -, hfr, -⟩ | ⟨-, _, _, _, -, -, hacc, -⟩
   · omega
   · have hfresh : st.fresh = (resultOf node.expression entry.names entry.store fresh).2 := by

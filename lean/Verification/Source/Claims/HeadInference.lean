@@ -1440,13 +1440,24 @@ def headFacts (rules : Rules) (ctx : Ctx) (cond : Expr) (loop : List Stmt) (upda
     (assigned.filter fun x => !counters.any (·.1 == x) && ctx.contains (.int x) && linearWrites K loop x).flatMap fun x =>
       let others := fun (l : Lin) => l.terms.all fun ((n, p, _), _) => n == x && p.isEmpty || !assigned.contains n
       let coeff := fun (l : Lin) => ((l.terms.find? (·.1 == (x, [], .value))).map (·.2)).getD 0
+      let hasLowerTest := tests.any fun l => coeff l < 0
+      let hasUpperTest := tests.any fun l => coeff l > 0
+      let lengthUpper := fun (l : Lin) => l.terms.all fun ((n, p, k), c) =>
+        (n == x && p.isEmpty && k == .value) || ((k == .length || k == .view || k == .strLength) && c < 0) ||
+        (k == .value && c < 0 && lengthBounded n)
+      let hasLengthUpper := ctx.any fun
+        | .lin l => others l && lengthKept (.lin l) && coeff l > 0 && lengthUpper l
+        | _ => false
+      let downward := hasLowerTest && !hasUpperTest && hasLengthUpper
       let bounds := ctx.filterMap fun
-        | .lin l => if others l && lengthKept (.lin l) && coeff l != 0 then some (Fact.lin l) else none
+        | .lin l =>
+          if others l && lengthKept (.lin l) && (if downward then coeff l > 0 && lengthUpper l else coeff l < 0)
+          then some (Fact.lin l) else none
         | _ => none
-      let nonneg := [Fact.lin ⟨[((x, [], .value), -1)], 0⟩]
-      let above := if tests.any fun l => coeff l > 0 && arrayBound x l then
-        [Fact.lin ⟨[((x, [], .value), 1)], 2 ^ 32 - 1⟩] else []
-      [Fact.int x] ++ bounds ++ (nonneg ++ above).filter (atEntry x)
+      let extra := if downward then [Fact.lin ⟨[((x, [], .value), -1)], 0⟩]
+        else if tests.any fun l => coeff l > 0 && arrayBound x l then
+          [Fact.lin ⟨[((x, [], .value), 1)], 2 ^ 32 - 1⟩] else []
+      [Fact.int x] ++ bounds ++ extra.filter (atEntry x)
   -- A binding the test does not read, stepped by `c` once at most an
   -- iteration (one step, in no nested loop), beside a counter the update
   -- steps by `c` on every iteration: the difference at entry bounds it

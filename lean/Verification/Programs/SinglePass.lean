@@ -3512,7 +3512,7 @@ def checkedStep (G : NormalGraph ι) (images : InstanceImageCheck G) (pool : Lis
     (suggestions : List (Sequent ι)) (index : KnownIndex ι) (codes : CodeEntry ι → Bool)
     (aliases : List (ι × ι)) (passChecker : PassChecker G images) (undefTy : Option (Ty ι))
     (l : Nat) (node : Node) (c : PointClaim ι) (entry : State) (ms : List Nat) (fresh : Nat) (answers : Answered G)
-    (allowPoly : Bool := false) (ownedArr : List Nat := []) :
+    (allowPoly : Bool := false) (ownedArr : List Nat := []) (searchPreClean : Bool := true) :
     Except String (Stepped ι) × StepStats × Answered G := Id.run do
   let checker := passChecker.checker
   let width := c.context.length
@@ -3552,7 +3552,10 @@ def checkedStep (G : NormalGraph ι) (images : InstanceImageCheck G) (pool : Lis
     let j : Sequent ι := ⟨Γr, node.expression, c.type⟩
     let kindKey := SinglePassStats.termKind node.expression
     -- Each precondition the call's signatures state, decided once, where the
-    -- search first asks it (`admitsNear`).
+    -- search first asks it (`admitsNear`). When a footprint or regional check
+    -- runs (`searchPreClean = false`), `stepDerivChecked` checks without
+    -- `ownedArr`, so the search does not propose `preClean` overloads.
+    let searchOwned := if searchPreClean then ownedArr else []
     let kPre := Thunk.mk fun _ => HeapKnowledge.unguardedByTypes G Γr kE
     let stated : List ((Option CallEffects.ElemPred × List HeapKnowledge.IndexFact × List Nat) × Thunk Bool) :=
       match node.expression with
@@ -3561,15 +3564,15 @@ def checkedStep (G : NormalGraph ι) (images : InstanceImageCheck G) (pool : Lis
           | [PositiveNormalization.Clause.arrs L _] | [PositiveNormalization.Clause.callable _ _ L _ _] => L.foldl (fun acc p =>
               let key := (p.effect.requires, p.effect.pre, p.effect.preClean)
               if acc.any (·.1 == key) then acc
-              else acc ++ [(key, Thunk.mk fun _ => admitsNear kPre.get p.effect node.expression ownedArr)]) acc
+              else acc ++ [(key, Thunk.mk fun _ => admitsNear kPre.get p.effect node.expression searchOwned)]) acc
           | _ => acc) []
       | _ => []
     let admits := fun (eff : CallEffects.Effect) (t : Tm) =>
       if t == node.expression then
         match stated.find? (·.1 == (eff.requires, eff.pre, eff.preClean)) with
         | some (_, v) => v.get
-        | none => admitsNear kPre.get eff t ownedArr
-      else admitsNear kPre.get eff t ownedArr
+        | none => admitsNear kPre.get eff t searchOwned
+      else admitsNear kPre.get eff t searchOwned
     -- A call of a slot: its derivation read off the callee's signatures
     -- (`directCall`), its step `ordinary`; otherwise the search.
     let (direct, r, a, directFast) := withInspectChoice
@@ -3939,6 +3942,9 @@ structure WalkEnv (ι : Type) [DecidableEq ι] [Hashable ι] (G : NormalGraph ι
   /-- Confined owned-array slots per label (from `LocalConfinement.Table`),
   discharging `preClean` call preconditions. -/
   ownedArr : Nat → List Nat := fun _ => []
+  /-- Whether search admits `preClean` overloads using `ownedArr` (disabled on
+  footprint/regional runs where `stepDerivChecked` checks without `ownedArr`). -/
+  searchPreClean : Bool := true
   /-- Deduplicated flat label list of `pool`, computed once per walk on demand
   for membership-test field slicing (`nodeYields`). -/
   poolFlat : Thunk (Ty ι) := Thunk.mk fun _ => (keepFirst {} pool.flatten).2.toList
@@ -4137,14 +4143,14 @@ def setupEnv (G : NormalGraph ι) (images : InstanceImageCheck G) (pool : List (
     (stated «given» : Array (Option Knowledge)) (merging deadArr : Array Bool) (startNames : List Nat)
     (argName : Option Nat) (grading : Bool) (framed : List (Nat × List Confinement.FrameSpec))
     (live : Array LiveSlots) (givenFresh : Array (List Nat) := #[]) (allowPoly : Bool := false)
-    (ownedArr : Nat → List Nat := fun _ => []) : WalkEnv ι G images :=
+    (ownedArr : Nat → List Nat := fun _ => []) (searchPreClean : Bool := true) : WalkEnv ι G images :=
   let skipApart := !nodes.any (fun node => mayMutateHeap node.expression) && ensures.isEmpty &&
     regional.isNone && stated.all (·.isNone) &&
     !given.any fun g => g.any fun k => !k.separation.facts.isEmpty || k.indices.any fun a => (Atom.index a).isApart
   { pool, fuel, suggestions, index, codes, aliases, passChecker, undefTy, nodes, claimed, n := nodes.size, start,
     goal, ensures, reference, debugNode, bound, givenImplies, givenArgs, givenInputs, observe, tracing,
     observeEntry, regional, isHead, reached, startEntered, stated, given, merging, deadArr, startNames, argName,
-    grading, framed, live, givenFresh, skipApart, allowPoly, ownedArr }
+    grading, framed, live, givenFresh, skipApart, allowPoly, ownedArr, searchPreClean }
 
 /-- The walk's setup over one graph: its checks (the claims' count, the
 loop heads' fuel, spine regions with an edge into the start, the entry's
@@ -4167,7 +4173,8 @@ def setup (G : NormalGraph ι) (images : InstanceImageCheck G) (pool : List (Ty 
     (framed : List (Nat × List Confinement.FrameSpec) := [])
     (givenFresh : Array (List Nat) := #[])
     (allowPoly : Bool := false)
-    (ownedArr : Nat → List Nat := fun _ => []) :
+    (ownedArr : Nat → List Nat := fun _ => [])
+    (searchPreClean : Bool := true) :
     Except (WalkStop ι G) (WalkEnv ι G images × WalkState ι G) :=
   let nodes := P.toArray
   let claimed := claims.toArray
@@ -4241,7 +4248,7 @@ def setup (G : NormalGraph ι) (images : InstanceImageCheck G) (pool : List (Ty 
         ensures reference debugNode bound givenImplies givenArgs givenInputs observe tracing observeEntry regional
         isHead reached startEntered stated given merging deadArr startNames argName grading framed
         (liveSlots nodes claimed reached isHead indeg stated given givenImplies givenArgs givenInputs givenFresh
-          regional.isSome startNames framed allowPoly) givenFresh allowPoly ownedArr,
+          regional.isSome startNames framed allowPoly) givenFresh allowPoly ownedArr searchPreClean,
       setupState n answers counts trace indeg queue startWidth)
 
 /-- A node's output facts as an edge reads them: the step's output `out`
@@ -4447,6 +4454,7 @@ def stepRun (G : NormalGraph ι) (images : InstanceImageCheck G) (env : WalkEnv 
     let ms := (keepFirst {} ms).2.toList
     let (stepped, stats, a) := checkedStep G images env.pool env.fuel env.suggestions env.index env.codes env.aliases
       env.passChecker env.undefTy l node c entry ms fresh answers env.allowPoly (env.ownedArr l)
+      env.searchPreClean
     match stepped with
     | .ok st => .ok (ms, st, stats, a)
     -- A step with no derivation: its preconditions, computed only where
@@ -5933,11 +5941,13 @@ def runWalk (G : NormalGraph ι) (images : InstanceImageCheck G) (pool : List (T
     (framed : List (Nat × List Confinement.FrameSpec) := [])
     (givenFresh : Array (List Nat) := #[])
     (allowPoly : Bool := false)
-    (ownedArr : Nat → List Nat := fun _ => []) :
+    (ownedArr : Nat → List Nat := fun _ => [])
+    (searchPreClean : Bool := true) :
     Except (WalkStop ι G) (WalkState ι G × Nat) := do
   let (env, σ0) ← setup G images pool fuel P claims start inputs goal assertions cuts candidates entryIndices
     suggestions known codes aliases passChecker answers reference debugNode bound givenImplies givenArgs ensures
     givenInputs entrySeparation observe tracing observeEntry regional grading framed givenFresh allowPoly ownedArr
+    searchPreClean
   -- Each node enters the queue once: a fuel of the nodes and one never runs out.
   let σ ← drive (visit G images env) (env.n + 1) σ0
   let _ := clock σ.lastKind σ.lastStamp σ.walk.visited
@@ -6296,9 +6306,13 @@ def run (G : NormalGraph ι) (images : InstanceImageCheck G) (pool : List (Ty ι
   let ownedArrAt : Nat → List Nat := match confinement with
     | some conf => fun l => (conf.at l).ownedArr
     | none => fun _ => []
+  let searchPreClean : Bool := match confinement with
+    | none => true
+    | some _ => bound.isNone && regional.isNone
   match runWalk G images pool fuel P claims start inputs goal assertions cuts candidates entryIndices suggestions known
       codes aliases passChecker answers reference debugNode bound givenImplies givenArgs ensures givenInputs
-      entrySeparation observe tracing observeEntry regional grading framed givenFresh poly.isSome ownedArrAt with
+      entrySeparation observe tracing observeEntry regional grading framed givenFresh poly.isSome ownedArrAt
+      searchPreClean with
   | .error stop => (stop.outcome.outcome, stop.counts, stop.answers, stop.trace)
   | .ok (σ, reachable) =>
     let counts := { σ.counts with reached := reachable, grades := σ.walk.visits }

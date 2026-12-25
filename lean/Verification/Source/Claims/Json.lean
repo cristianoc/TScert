@@ -1462,8 +1462,14 @@ def proposeCapturePre {σ ι : Type} [LabelStore.Labels ι] [LabelStore.StoreVie
     (baseCodes : CodeEntry ι → Bool) (sumsAnswers : CertificateProducer.Answered G)
     (givenFresh : Array (List Nat)) :
     CodeEntry ι → List HeapKnowledge.IndexFact :=
+  let primPool := pool.filter fun T => match T with
+    | [] => true
+    | [i] => (G i).all fun
+      | .undef | .nul | .bool | .boolLit _ | .num | .numLit _ | .str | .strLit _ | .bigint | .bigintLit _ => true
+      | _ => false
+    | _ => false
   let traceEntries : Array (Option SinglePass.State) :=
-    match SinglePass.setup G I pool fuel r.program r.claims r.start r.inputs
+    match SinglePass.setup G I primPool (min fuel 2) r.program r.claims r.start r.inputs
         r.goal r.assertions r.cuts [] r.entryIndices [] knownEv baseCodes r.aliases
         .ordinary sumsAnswers #[] 1000000000 none #[] #[] [] #[] r.entrySeparation
         none true false none false [] givenFresh with
@@ -1502,6 +1508,45 @@ def proposeCapturePre {σ ι : Type} [LabelStore.Labels ι] [LabelStore.StoreVie
     match matching with
     | [] => []
     | first :: rest => rest.foldl (fun acc xs => acc.filter xs.contains) first
+
+/-- Callback argument types passed at `@resultElementsFrom` call sites of `r`,
+used to restrict `computeCbPostCodes` to closures eligible as callbacks there. -/
+def unitResultElementsCbArgs {σ ι : Type} [LabelStore.Labels ι] [LabelStore.StoreView σ ι]
+    (G : NormalGraph ι) (r : SourceElaboration.SourceRequest σ ι) : List (Ty ι) :=
+  (r.program.zip r.claims).foldl (fun acc (node, c) =>
+    let (f?, args) : Option Nat × List Tm := match node.expression with
+      | .invoke (.var f) _ args => (some f, args)
+      | .construct (.var f) args => (some f, args)
+      | _ => (none, [])
+    match f?.bind fun f => c.context[f]? with
+    | none => acc
+    | some A =>
+      let idxs : List Nat := (PositiveRules.expand G A).foldl (fun is cl =>
+        match cl with
+        | .arrs L S | .callable _ _ L S _ =>
+          is ++ L.filterMap (·.effect.resultElementsFrom) ++ S.filterMap (·.effect.resultElementsFrom)
+        | .ctors L S _ _ _ =>
+          is ++ L.filterMap (·.effect.resultElementsFrom) ++ S.filterMap (·.effect.resultElementsFrom)
+        | _ => is) []
+      idxs.foldl (fun acc' idx =>
+        match (args[idx]? : Option Tm) with
+        | some (Tm.var s) => match c.context[s]? with
+          | some T => if acc'.contains T then acc' else acc' ++ [T]
+          | none => acc'
+        | _ => acc') acc) []
+
+/-- Whether `e` matches any `@resultElementsFrom` callback argument type in `cbArgs`. -/
+def codeMatchesCbArgs {ι : Type} [DecidableEq ι] (G : NormalGraph ι)
+    (cbArgs : List (Ty ι)) (e : CodeEntry ι) : Bool :=
+  cbArgs.any fun cbTy =>
+    (PositiveRules.expand G cbTy).any fun cl =>
+      match cl with
+      | .arrs L S | .callable _ _ L S _ =>
+        L.any (fun a => e.arity ≤ a.arguments.length &&
+          (e.row.result.isEmpty || a.result.isEmpty || e.row.result.any a.result.contains ||
+            (!e.row.arguments.isEmpty && e.row.arguments.take e.arity == a.arguments.take e.arity))) ||
+        !S.isEmpty
+      | _ => false
 
 /-- Certify one inline closure with capture preconditions and element-only return
 postconditions (`CbPostCodeAccepted`) via `SinglePass.run`. Returns `(none, sumsAnswers)`
@@ -1583,10 +1628,20 @@ def computeCbPostCodes {σ ι : Type} [LabelStore.Labels ι] [LabelStore.StoreVi
   match unitResultElementsClosed G r with
   | none => ([], sumsAnswers)
   | some targetClosed =>
-    let capPreOf := proposeCapturePre G I r pool fuel knownEv baseCodes sumsAnswers givenFresh
-    checkCbPostCodes
-      (checkCbPostCodeOne G I r vocabBase fuel knownEv baseCodes targetClosed capPreOf)
-      accCodes sumsAnswers
+    let cbArgs := unitResultElementsCbArgs G r
+    let eligible := accCodes.filter fun (q, _) =>
+      let e := q.entry
+      e.spine.isNone && ProgramTyping.codeConditions (cbPostBase e) &&
+        e.row.effect.pre.isEmpty && e.row.effect.requires.isNone &&
+        e.row.effect.preClean.isEmpty && e.row.effect.promise.isNone &&
+        codeMatchesCbArgs G cbArgs e
+    if eligible.isEmpty then ([], sumsAnswers)
+    else
+      let capPreOf := if eligible.all (·.1.entry.captures.isEmpty) then fun _ => []
+        else proposeCapturePre G I r pool fuel knownEv baseCodes sumsAnswers givenFresh
+      checkCbPostCodes
+        (checkCbPostCodeOne G I r vocabBase fuel knownEv baseCodes targetClosed capPreOf)
+        eligible sumsAnswers
 
 /-- Per-label owned local-confinement slots extracted from an optional confinement table. -/
 def confOwnedOf (conf? : Option LocalConfinement.Table) : Nat → List Nat :=
@@ -2548,19 +2603,22 @@ theorem computeCbPostCodes_with_candidates {σ ι : Type} [LabelStore.Labels ι]
       proposeCapturePre G I r pool fuel knownEv baseCodes sumsAnswers givenFresh := by
     unfold proposeCapturePre
     simp only [hal]
-  have hstep : ∀ tc, checkCbPostCodeOne G I { r with candidates := cs } vocabBase fuel knownEv baseCodes tc
-        (proposeCapturePre G I r pool fuel knownEv baseCodes sumsAnswers givenFresh) =
-      checkCbPostCodeOne G I r vocabBase fuel knownEv baseCodes tc
-        (proposeCapturePre G I r pool fuel knownEv baseCodes sumsAnswers givenFresh) := by
-    intro tc; funext a ⟨q, ci⟩
+  have hstep : ∀ tc cap, checkCbPostCodeOne G I { r with candidates := cs } vocabBase fuel knownEv baseCodes tc cap =
+      checkCbPostCodeOne G I r vocabBase fuel knownEv baseCodes tc cap := by
+    intro tc cap; funext a ⟨q, ci⟩
     unfold checkCbPostCodeOne
     simp only [hch, hal]
   unfold computeCbPostCodes
   have hunit : unitResultElementsClosed G { r with candidates := cs } = unitResultElementsClosed G r := rfl
-  rw [hunit]
+  have hargs : unitResultElementsCbArgs G { r with candidates := cs } = unitResultElementsCbArgs G r := rfl
+  rw [hunit, hargs]
   cases unitResultElementsClosed G r with
   | none => rfl
-  | some tc => dsimp only; rw [hpropose, hstep tc]
+  | some tc =>
+    dsimp only
+    split
+    · rfl
+    · rw [hpropose, hstep tc]
 
 private theorem except_bind_ok {ε α β : Type} (a : α) (f : α → Except ε β) :
     Except.bind (Except.ok a) f = f a := rfl
