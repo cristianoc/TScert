@@ -7,12 +7,10 @@ Tolerant frames in the indexed model: the Lean reading of the working note
 accepted call of `SinglePass.run` guarantees its graph (`RunSound`, the
 interface [the unit theorem](SINGLE-PASS-THEOREM.md#2-the-hypotheses)
 reads). Its definitions and theorems are in
-`lean/Verification/Semantics/Framing/IndexedStates.lean`,
-`lean/Verification/FramingLogic/TolerantFrames/Instances.lean`,
-`lean/Verification/Programs/SinglePass/GraphSafety.lean` and
-`lean/Verification/FramingLogic/TolerantFrames/Bridges/Grow.lean` (and the modules each section names), namespace
-`Verification.TolerantFrames`. Each claim below is labelled **proved** (with
-its Lean name) or **not proved**.
+`lean/Verification/Semantics/Framing/IndexedStates.lean` and
+`lean/Verification/Programs/SinglePass/GraphSafety.lean` (and the modules each
+section names), namespace `Verification.TolerantFrames`. Each claim below is
+labelled **proved** (with its Lean name) or **not proved**.
 
 ## The mechanism it extends
 
@@ -127,15 +125,14 @@ $`\top`$ (`action_throw_top`). The graph machine is deterministic
 (`transition_det`); a graph run that `SafeGraph` covers with budget left ends
 in an admissible state (`graph_run`).
 
-One expression end to end, proved: a typed field write
+A typed field write
 (`ExpressionEffects.fieldWriteWithin` with $`\{\mathsf{values}:\mathsf{any},\ \mathsf{spines}:\mathsf{keep}\}`$,
 the closed weakening `fieldWriteFrame_closed` of its frame
 $`\{x.f:\mathsf{any}\}`$, `fieldWriteStep_sound`, which also states its
 postcondition $`x.f \doteq a`$ for the written value $`a`$),
 safe at $`s`$, run with budget left to a value or a raise, ends in a state an
-action of that effect reaches, with the residual budget, the result's type or
-the raised value's family, and every bound $`y\le|x|`$ that held at $`s`$
-(`field_write_keeps_bound`).
+action of that effect reaches, with the residual budget and the result's type or
+the raised value's family.
 
 ## Graph safety and transfer
 
@@ -165,55 +162,6 @@ target (`RaiseTarget`: the handler's assertion with $`e`$ bound, or the
 exception family and $`R_{\mathrm{res}}`$ when it escapes), from an action of $`c_e`$, $`e`$ closed,
 its family above, and $`Q_e`$. Entering a node and each continuation or
 handler transition spend one level; no obligation is read at budget zero.
-
-TRANSFER (proved: `transfer`, module
-`lean/Verification/FramingLogic/TolerantFrames/Bridges/Transfer.lean`) builds `NodeObligations` from the shape, the
-retained index facts $`K_n`$, $`K_e`$ under $`\Box_{c_n}`$, $`\Box_{c_e}`$ at
-$`s_0`$, and the per-exit target entailment, which receives the retained
-facts transported (`Transported`): each $`F\in K`$ holds as $`F'`$ at every
-target environment $`\rho'`$ under every renaming $`g`$ with
-$`F.\mathrm{mapM}\ g = F'`$ and $`\rho'(g\,i)=\rho\,i`$ on $`F`$'s slots
-(`transported_of`, from `holdsAt_mapM`); `mapEnv_slot` and
-`mapEnv_push_slot` give the slot condition for an edge mapping with and
-without the exit's value bound. The continuations `branchBind` and `tagBind`
-are outside this statement (`ShapeOk` is false there).
-
-The note's loop `for (j = from; j < to; j++) out[j] = xs[j]`, head facts
-$`0\le j`$ and $`\mathit{to}\le|\mathit{xs}|`$, `out` possibly `xs`, proved at
-two edges:
-
-- the aliasing element write: its local judgment within
-  $`G=\{\mathsf{values}:\mathsf{any},\ \mathsf{spines}:\mathsf{grow}\}`$
-  (`grow_write_judgment`, from `ExpressionEffects.write_within_exc`, which
-  covers an element write at a run-time index whatever array it writes), and
-  its obligations toward the increment, $`\mathit{to}\le|\mathit{xs}|`$ by
-  (Grow) and $`0\le j`$ reading no heap (`loop_write_obligations`);
-- the back edge with a changed head valuation: after $`j'=j+1`$, the
-  head's slot 0 holds $`j'`$, $`\mathit{to}\le|\mathit{xs}|`$ is retained under
-  the increment's empty effect and renamed from slots 2, 3 to 1, 2, and
-  $`0\le j'`$ follows from $`0\le j`$ and the increment's post
-  (`loop_back_edge`).
-
-Two graphs with an actual throw instantiate `graph_safe`
-(`lean/Verification/FramingLogic/TolerantFrames/Examples.lean`, proved): in
-`handledGraph` node 0 throws `null` to a handler node returning the value it
-receives, the raise target the handler's assertion with the thrown value
-bound (`handled_safe`); in `escapingGraph` the throw escapes, the raise target
-the graph's exception family (`escaping_safe`), and a run to the raised state
-raises `null` (`escaping_raised`, from `invocation_raised`).
-
-The increment's local judgment, proved (`increment_judgment`): with slot 1
-holding a non-negative integer $`j`$ below the integer slot 2 holds (the
-guard's $`j<\mathit{to}`$), `j + 1` takes one step to the double of
-$`j+1`$, a safe integer (`SafeIntegers.add_safe`), keeping the heap; its post
-is the one `loop_back_edge` takes. The increment node is then checked in the
-form `NodesChecked` asks, its judgment and its back edge's obligations
-together (`increment_checked`). The loop's initialisation, guard and read
-nodes are not proved: a closed instance of `graph_safe` for the loop needs
-their judgments (the comparison `j < to` as a Boolean, the read
-$`\mathit{xs}[j]`$ within the array's spine contract) and a concrete world
-for $`\mathit{xs}`$ and $`\mathit{out}`$. Both edges take the escaping
-throw's obligation from the node's exception family one level up (`hΞ`).
 
 ## One action per invocation
 
@@ -523,14 +471,8 @@ Module `lean/Verification/Programs/TolerantFramesWrites.lean`. A step the pass
 does not frame reads every fact and the store keeps what its rule's
 output states. Proved:
 
-- a length lower bound over names survives every action of
-  $`\{\mathsf{values}:\mathsf{any},\ \mathsf{spines}:\mathsf{grow}\}`$
-  and of $`\{\mathsf{values}:\mathsf{any},\ \mathsf{spines}:\mathsf{keep}\}`$
-  by the tolerant frame at $`\{x.\mathsf{spine}:\mathsf{grow}\}`$
-  (`named_lowerBound_grow`, `named_lowerBound_field`, module
-  `lean/Verification/FramingLogic/TolerantFrames/Bridges/Grow.lean`); a step's exits carry
-  the named facts that hold after every action of each exit's effect
-  (`writing_frame`);
+- a step's exits carry the named facts that hold after every action of each
+  exit's effect (`writing_frame`);
 - a run only grows the heap: a normal-only judgment holds on both exits with
   each exit's heap at least as long (`safePost_grow`);
 - the judgments, in the form `NodesChecked` takes, each with `run`'s output
@@ -618,10 +560,7 @@ materializes every fact (`materialize … true`), and a
 fact naming a name no slot holds fails to rename and is not among `pairs`.
 Before the step's delta the pass removes each such fact that reads the heap
 and keeps the heap-free ones (`Spine.dropHeap`, the handler's filter): a
-writing step's effect does not tolerate a heap fact it is not handed (a cell
-fact over a name fails after an action of $`\top`$, proved:
-`slotless_not_framed`, module
-`lean/Verification/FramingLogic/TolerantFrames/NamedCounterexample.lean`).
+writing step's effect does not tolerate a heap fact it is not handed.
 
 ## Allocated cells and separation
 

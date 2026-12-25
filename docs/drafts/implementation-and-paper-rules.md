@@ -56,12 +56,14 @@ Clarity on B, in three parts:
 
 ## Where B lives
 
-The formalisation of B is the modules of
-[lean/Verification/FramingLogic/TolerantFrames](../../lean/Verification/FramingLogic/TolerantFrames):
-19 modules, about 8,600 lines and 1,989 declarations (counted 2026-11-17),
-with [their own axiom check](../../lean/Verification/FramingLogic/TolerantFrames/Tests/AxiomCheck.lean).
-No module outside them imports one of them. Each module's header states
-what it proves; the modules fall in four groups.
+The companion formalisation of B (`Verification.FramingLogic.TolerantFrames`,
+19 modules, about 8,600 lines and 1,989 declarations counted 2026-11-17) is
+no longer in the repository; the active Lean library holds the shared model
+(`lean/Verification/Semantics/`) and acceptance rules
+(`lean/Verification/Programs/`, `lean/Verification/Source/`), all checked by
+[the axiom check](../../lean/Verification/Tests/AxiomCheck.lean). The module
+inventory below is retained for reference alongside
+[B against the paper](b-against-the-paper.md).
 
 **The assertion language and its derivations** (the paper's §4–§6; the
 design [parity-interfaces.md](parity-interfaces.md), I4 and I5):
@@ -110,8 +112,7 @@ rules Entry, Frame, Seq-Eff, Loop and Call of §6):
 - `Examples`: two graphs with throws.
 - `NamedCounterexample`: a named fact a writing step does not keep.
 
-**Bridges** from A's rules to the paper's, under
-[Bridges](../../lean/Verification/FramingLogic/TolerantFrames/Bridges):
+**Bridges** from A's rules to the paper's (`Bridges/`):
 
 - `ExitProposals`: the front's class-level summaries as instances of the
   command-summary rules, sound for runs.

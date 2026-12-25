@@ -31,9 +31,9 @@ walkLines<{ "lines[*]": "extend" }>(p, w => p.widths.push(0))    // refused
   an effect is a relation between heaps with an explicit `else`, bounds are
   effects, every check is inclusion. Section "The effects TScert has" maps
   the existing footprints to it.
-- **The rules in Lean**: `lean/Verification/FramingLogic/EffectLanguage/Rules.lean`
-  (propositions over a semantics interface) and `Model.lean` (an idealised
-  model over the verifier's heaps that proves them).
+- **The rules in Lean**: proved directly in the single-pass verifier
+  (`SinglePass`, `EffectSpecCheck`, `LocalConfinement`, `PolyCalls`,
+  `ScopedCallbacks`) under `unitAccepted_sound`.
 - **The mode's design**:
   [docs/drafts/paper-rules-mode.md](../../../docs/drafts/paper-rules-mode.md).
 - **The Pretext copy and its verdicts**: `tests/pretext/`.
@@ -101,12 +101,10 @@ into the proved `SinglePass` verifier without unnecessary reconciliation debt:
   declared TypeScript type (Definition 4 of the effect-language paper), with no
   per-function overrides or runtime-only shortcuts, so Lean can verify `Acc(T)`
   directly against `Types` when unifying.
-- **Single soundness seam (`Rules.lean`).** Every rule change keeps
-  `Rules.lean`, `Model.lean`, `PaperRulesPrototype.lean`, and the paper in
-  lockstep, so eventual unification consists of instantiating `Rules.Semantics`
-  with TScert's `TolerantFrames` semantics (reusing `LocalConfinement` and
-  `respects`), moving annotation parsing into `tools/type-graph.mts` and
-  `EffectCodec.lean`, and deleting `paperKeptFactsSurvive`.
+- **Single soundness path.** Effect-language rules are proved directly over
+  TScert's `TolerantFrames` semantics (`SinglePass`, `EffectSpecCheck`,
+  `LocalConfinement`, `PolyCalls`, `ScopedCallbacks`) under
+  `unitAccepted_sound`.
 
 ## How the work runs
 
