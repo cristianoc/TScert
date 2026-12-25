@@ -20,9 +20,9 @@ theorem stepChecked_of_final {G : NormalGraph ι} {images : InstanceImageCheck G
     {suggestions : List (Sequent ι)} {index : KnownIndex ι} {codes : CodeEntry ι → Bool}
     {aliases : List (ι × ι)} {pc : PassChecker G images} {undefTy : Option (Ty ι)}
     {l : Nat} {node : Node} {c : PointClaim ι} {entry : SinglePass.State} {ms : List Nat} {fresh : Nat}
-    {answers : Answered G} {allowPoly : Bool} {ownedArr : List Nat} {st : Stepped ι} {stats : StepStats} {ans : Answered G}
+    {answers : Answered G} {allowPoly : Bool} {ownedArr : List Nat} {searchPreClean : Bool} {st : Stepped ι} {stats : StepStats} {ans : Answered G}
     (h : checkedStep G images pool fuel suggestions index codes aliases pc undefTy l node c entry ms fresh
-      answers allowPoly ownedArr = (Except.ok st, stats, ans))
+      answers allowPoly ownedArr searchPreClean = (Except.ok st, stats, ans))
     (hs : SummariesSound G images ans.summaries.toList) :
     StepChecked G images pc codes c node entry ms fresh answers ans st allowPoly ownedArr := by
   rcases checkedStep_ok h with hcopy | ⟨hc, effect, a0, a1, _, ha1, hacc, hans⟩

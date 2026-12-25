@@ -1393,6 +1393,92 @@ theorem eliminateAll_sound [DecidableEq V] [Hashable V] [LT V] [DecidableRel (α
           exact elimMapHolds_insert hm0 hG
     exact eliminateAllAux_sound hm (fun _ h => by cases h) F hF
 
+/-- Eliminate `xs` from a single guarded or branch fact `F` against background
+linear facts `bg`, combining only `F` (and its descendants) with `bg` so
+unconditional `bg × bg` pairs (already computed by `eliminateLinear`) are never
+re-derived under guards. -/
+def eliminateAgainst [DecidableEq V] [LT V] [DecidableRel (α := V) (· < ·)]
+    (F : Fact V) (bg : List (Fact V)) (xs : List V) (limit : Nat := 16) : List (Fact V) :=
+  match F with
+  | .ne _ _ => []
+  | .le form b =>
+    let bgLe : List (Form V × Int) := bg.filterMap fun
+      | .le g d => some (normalize g, d)
+      | .ne _ _ => none
+    let step (cur : List (Form V × Int)) (x : V) : List (Form V × Int) :=
+      let bgPos := bgLe.filter fun (g, _) => 0 < g.coeff x
+      let bgNeg := bgLe.filter fun (g, _) => g.coeff x < 0
+      (cur.flatMap fun (f, c) =>
+        let cf := f.coeff x
+        if 0 < cf then bgNeg.map fun (g, d) => elimCombine x f c g d
+        else if cf < 0 then bgPos.map fun (g, d) => elimCombine x g d f c
+        else [(f, c)]).take limit
+    (xs.foldl step [(normalize form, b)]).filterMap fun (g, d) =>
+      if g.isEmpty && decide (0 ≤ d) then none else some (.le g d)
+
+theorem eliminateAgainst_sound [DecidableEq V] [LT V] [DecidableRel (α := V) (· < ·)] {v : V → Int}
+    {F : Fact V} {bg : List (Fact V)} {xs : List V} {limit : Nat}
+    (hF : F.Holds v) (hbg : ∀ G ∈ bg, G.Holds v) :
+    ∀ G ∈ eliminateAgainst F bg xs limit, G.Holds v := by
+  cases F with
+  | ne _ _ => intro G hG; simp [eliminateAgainst] at hG
+  | le form b =>
+    intro G hG
+    unfold eliminateAgainst at hG
+    dsimp only at hG
+    let bgLe : List (Form V × Int) := bg.filterMap fun
+      | .le g d => some (normalize g, d)
+      | .ne _ _ => none
+    have hbgLe : ∀ p ∈ bgLe, (Fact.le p.1 p.2).Holds v := by
+      intro p hp
+      obtain ⟨H, hH, hmap⟩ := List.mem_filterMap.mp hp
+      cases H with
+      | ne _ _ => simp at hmap
+      | le g d =>
+        simp only [Option.some.injEq] at hmap
+        rw [← hmap]
+        simpa [Fact.Holds, eval_normalize] using hbg _ hH
+    let step : List (Form V × Int) → V → List (Form V × Int) := fun cur x =>
+      let bgPos := bgLe.filter fun (g, _) => 0 < g.coeff x
+      let bgNeg := bgLe.filter fun (g, _) => g.coeff x < 0
+      (cur.flatMap fun (f, c) =>
+        let cf := f.coeff x
+        if 0 < cf then bgNeg.map fun (g, d) => elimCombine x f c g d
+        else if cf < 0 then bgPos.map fun (g, d) => elimCombine x g d f c
+        else [(f, c)]).take limit
+    have hstep : ∀ cur x, (∀ p ∈ cur, (Fact.le p.1 p.2).Holds v) →
+        ∀ p ∈ step cur x, (Fact.le p.1 p.2).Holds v := by
+      intro cur x hcur p hp
+      have hp' := List.mem_of_mem_take hp
+      obtain ⟨⟨f, c⟩, hfc, hp'⟩ := List.mem_flatMap.mp hp'
+      have hfcH := hcur _ hfc
+      dsimp only at hp'
+      split at hp'
+      · obtain ⟨⟨g, d⟩, hgd, rfl⟩ := List.mem_map.mp hp'
+        exact elimCombine_holds hfcH (hbgLe _ (List.mem_filter.mp hgd).1)
+      · split at hp'
+        · obtain ⟨⟨g, d⟩, hgd, rfl⟩ := List.mem_map.mp hp'
+          exact elimCombine_holds (hbgLe _ (List.mem_filter.mp hgd).1) hfcH
+        · simp only [List.mem_singleton] at hp'
+          rw [hp']; exact hfcH
+    have hfold : ∀ (ys : List V) (cur : List (Form V × Int)), (∀ p ∈ cur, (Fact.le p.1 p.2).Holds v) →
+        ∀ p ∈ ys.foldl step cur, (Fact.le p.1 p.2).Holds v := by
+      intro ys
+      induction ys with
+      | nil => intro cur hcur; exact hcur
+      | cons y rest ih => intro cur hcur; exact ih _ (hstep cur y hcur)
+    have hinit : ∀ p ∈ [(normalize form, b)], (Fact.le p.1 p.2).Holds v := by
+      intro p hp
+      simp only [List.mem_singleton] at hp
+      rw [hp]; simpa [Fact.Holds, eval_normalize] using hF
+    obtain ⟨⟨g, d⟩, hgd, hres⟩ := List.mem_filterMap.mp hG
+    dsimp only at hres
+    split at hres
+    · cases hres
+    · simp only [Option.some.injEq] at hres
+      rw [← hres]
+      exact hfold xs _ hinit _ hgd
+
 /-! ## Witnesses
 
 `sumPairs` of decision 6: from `2j - 2n ≤ -1` (the loop's `2 * j < pairs.length`

@@ -1695,10 +1695,17 @@ def holedCallback (G : PositiveGraphs.NormalGraph Tree) (holes binders : List Tr
         !binders.any (fun b => Ph.any (occurs b)) then Ph else Pc
   | _, _ => Pc
 
-/-- The meets a tree holds, at any depth of its arguments. -/
+/-- The top-level meets a tree holds (descending through `.app`/`.bound`
+arguments without recursing into a `.meet`'s own parts). -/
 partial def meetsIn : Tree → List Tree
   | .app _ args | .bound _ args _ => args.toList.flatMap fun ts => ts.toList.flatMap meetsIn
-  | t@(.meet ps) => t :: ps.toList.flatMap meetsIn
+  | t@(.meet _) => [t]
+  | _ => []
+
+/-- The meets strictly nested inside the parts of a `.meet` node. -/
+partial def nestedMeetsIn : Tree → List Tree
+  | .app _ args | .bound _ args _ => args.toList.flatMap fun ts => ts.toList.flatMap nestedMeetsIn
+  | .meet ps => ps.toList.flatMap fun p => meetsIn p ++ nestedMeetsIn p
   | _ => []
 
 /-- What a parameter of type `P` says the binder `b` is, given an actual of
@@ -3908,25 +3915,54 @@ def calleeAtCall (c : Callee) (σ : List (Tree × Ty Tree)) (inst : CallEffects.
       -- `Scheme.closureRows`' instances, Schemes.lean:627-660, compute the
       -- producer's so).
       let sigs := fitting
-      let mut images : List (Tree × Ty Tree) := []
-      for l in (sigs.flatMap fun x => (x.receiver :: x.result :: x.arguments).flatten.flatMap meetsIn).eraseDups do
-        let .meet ps := l | continue
+      let hasPre (a : CallEffects.Arrow (Ty Tree)) : Bool :=
+        !a.effect.pre.isEmpty || a.effect.requires.isSome || !a.effect.preClean.isEmpty
+      if c.binders.isEmpty && !sigs.any (fun a => hasPre a && a != inst) then
+        return [← lower (SourceTypes.use (.arrs [inst] []))]
+      let mut topImages : List (Tree × Ty Tree) := []
+      let mut nestedImages : List (Tree × Ty Tree) := []
+      let sigTrees := sigs.flatMap fun x => (x.receiver :: x.result :: x.arguments).flatten
+      let topMeets := (sigTrees.flatMap meetsIn).eraseDups
+      let nestedMeets := (sigTrees.flatMap nestedMeetsIn).eraseDups
+      let internMeet (l : Tree) (reuseCovered : Bool) (fallback : Option (Ty Tree) := none) :
+          Compiler (Option (Ty Tree)) := do
+        let .meet ps := l | return none
         let found := ps.toList.filterMap (σ.lookup ·)
         let own := ps.toList.filter fun p => (σ.lookup p).isNone
         let G ← graphNow
-        if found.isEmpty || !found.all G.plainTy || !G.plainTy own then continue
+        if found.isEmpty || !found.all G.plainTy || !G.plainTy own then return none
+        if reuseCovered then
+          if let some [a] := found.find? (·.length == 1) then
+            if (← found.allM fun B => pure (B == [a]) <||> withinM [a] B) &&
+                (own.isEmpty || (← withinM [a] own)) then
+              return some [a]
+        if let some I := fallback then return some I
         let cs := PositiveRules.meetMany (found.map (PositiveRules.clausesOf G) ++
           (if own.isEmpty then [] else [PositiveRules.clausesOf G own]))
-        if cs.isEmpty then continue
-        images := images ++ [(l, [← lower (modifyGet fun T => let (T, l) := EquationStore.intern T cs; (l, T))])]
-      let row (A : Ty Tree) : Ty Tree := norm (A.flatMap (EquationLowering.treeReplace fun u =>
-        match images.lookup u with
+        if cs.isEmpty then return none
+        return some [← lower (modifyGet fun T => let (T, l) := EquationStore.intern T cs; (l, T))]
+      for l in topMeets do
+        if let some I ← internMeet l false then
+          topImages := topImages ++ [(l, I)]
+      for l in nestedMeets do
+        if let some I ← internMeet l true (topImages.lookup l) then
+          nestedImages := nestedImages ++ [(l, I)]
+      let lookupMeet (imgs : List (Tree × Ty Tree)) (u : Tree) : Option (Ty Tree) :=
+        match imgs.lookup u with
         | some I => some I
         | none => match u with
           | .meet ps =>
             let found := ps.toList.filterMap (σ.lookup ·)
             (found.find? fun A => found.all fun B => A.all (B.contains ·)) <|> found.head?
-          | u => σ.lookup u))
+          | u => σ.lookup u
+      let rowInMeet (u : Tree) : Ty Tree :=
+        EquationLowering.treeReplace (lookupMeet nestedImages) u
+      let row (A : Ty Tree) : Ty Tree := norm (A.flatMap (EquationLowering.treeReplace fun u =>
+        match lookupMeet topImages u with
+        | some I => some I
+        | none => match u with
+          | .meet _ => some (rowInMeet u)
+          | _ => none))
       let rows (x : CallEffects.Arrow (Ty Tree)) : CallEffects.Arrow (Ty Tree) :=
         { x.map sub with receiver := row x.receiver, arguments := x.arguments.map row, result := row x.result }
       -- (of those, the ones whose receiver admits the callee's, where
@@ -4188,20 +4224,6 @@ def widenActualBinders (c : Callee) (a : CallEffects.Arrow (Ty Tree))
       σ := proposed
   return σ
 
-
-/-- For each argument position `i < nArgs`, whether every fitting signature of `c`
-excludes `undefined` at parameter `i` (`Answers G P .isUndef false`). -/
-private def calleeReqDefs (G : PositiveGraphs.NormalGraph Tree) (c : Callee) (nArgs : Nat) : List Bool :=
-  let fitsFixed := c.fixed.filter fun a => nArgs ≤ a.arguments.length
-  let fitsRests := c.rests.filter fun r => r.arguments.1.length ≤ nArgs
-  if fitsFixed.isEmpty && fitsRests.isEmpty then []
-  else (List.range nArgs).map fun i =>
-    fitsFixed.all (fun a => match a.arguments[i]? with
-      | some P => decide (Answers G P .isUndef false)
-      | none => false) &&
-    fitsRests.all (fun r => match r.arguments.1[i]? with
-      | some P => decide (Answers G P .isUndef false)
-      | none => false)
 
 set_option maxHeartbeats 250000 in
 mutual
@@ -4528,7 +4550,7 @@ partial def exprAt (env : Env) (e : Expr) (exp : Option (Ty Tree) := none) (requ
       | none => pure r
     return (r, e1)
   | .read _ fld x =>
-    let (O, e1) ← expr env x none true
+    let (O, e1) ← expr env x
     -- A read off a generic module value's name (a generic class's static
     -- field) reads the value at an instance, each binder at its bound,
     -- recorded as a call's (the producer's, `Fragment.Expr.callees`); a
@@ -4580,7 +4602,7 @@ partial def exprAt (env : Env) (e : Expr) (exp : Option (Ty Tree) := none) (requ
     -- (a write of a field reaches the locations of its key, as it ends the
     -- paths through it)
     wrote .any (if fld == lengthKey then .any else .keep) (.field fld)
-    let (O, e1) ← expr env recv none true
+    let (O, e1) ← expr env recv
     -- The reference `recv.fld`, as the read gives it.
     let mut D : Option (Ty Tree) := none
     if let .str f := fld then
@@ -5295,26 +5317,15 @@ partial def exprCallAt (env : Env) (e : Expr) (exp : Option (Ty Tree)) (exps : L
       | .var _ n => gs.lookup n
       | _ => none
     let (F, e1) ← expr env callee
-    let c0 ← StateT.lift (tryCatch (do
-        let c ← match generic with
-          | some g => genericCallee g typeArgs
-          | none => calleeOf (← need F "the callee") [Labels.undef] typeArgs
-        return Except.ok c)
-      fun m => pure (.error m))
-    let reqDefs ← match c0 with
-      | .ok c => pure (calleeReqDefs (← StateT.lift graphNow) c args.length)
-      | .error _ => pure []
-    let (As, e2) ← actuals e1 args exps reqDefs
+    let (As, e2) ← actuals e1 args exps
     -- Spread actuals as the call reads them (`spreadCall`).
     let c ← StateT.lift (tryCatch (do
-        let c ← match c0 with
-          | .ok c => pure c
-          | .error m => match generic with
-            | some g =>
+        let c ← match generic with
+          | some g => tryCatch (genericCallee g typeArgs) fun m => do
               if !typeArgs.isEmpty then throw m
               let some c ← packedCallee g As spreads | throw m
               pure c
-            | none => throw m
+          | none => calleeOf (← need F "the callee") [Labels.undef] typeArgs
         return Except.ok (← spreadCall args As spreads c))
       fun m => pure (.error m))
     let (args, As) := match c with
@@ -5339,12 +5350,9 @@ partial def exprCallAt (env : Env) (e : Expr) (exp : Option (Ty Tree)) (exps : L
   | .callWithReceiver _ callee recv args =>
     let (F, e1) ← expr env callee
     let (R, e2) ← expr e1 recv
+    let (As, e3) ← actuals e2 args exps
     let c ← StateT.lift (tryCatch (do
         return Except.ok (← calleeOf (← need F "the callee") (R.getD [Labels.undef]))) fun m => pure (.error m))
-    let reqDefs ← match c with
-      | .ok c => pure (calleeReqDefs (← StateT.lift graphNow) c args.length)
-      | .error _ => pure []
-    let (As, e3) ← actuals e2 args exps reqDefs
     let r ← called e3 c args As e.span exp (retrying := retrying) (requireDefined := requireDefined)
     return (← record e ((·.2) <$> r), ← afterCall e3 r)
   | .applyWithReceiver _ callee recv list _ =>
@@ -5576,17 +5584,14 @@ partial def exprs (env : Env) (es : List Expr) : W (List (Option (Ty Tree)) × E
 
 /-- A call's actuals in order, a callback left for the signature's pass
 (`applyCall`), none in its place. -/
-partial def actuals (env : Env) (args : List Expr) (exps : List (Option (Ty Tree)) := [])
-    (reqDefs : List Bool := []) :
+partial def actuals (env : Env) (args : List Expr) (exps : List (Option (Ty Tree)) := []) :
     W (List (Option (Ty Tree)) × Env) := do
   let mut env := env
   let mut out := []
   for (x, i) in args.zipIdx do
     if callback x then out := out ++ [none]
     else
-      let expI := exps[i]?.join
-      let reqI := if expI.isSome then false else reqDefs[i]?.getD false
-      let (A, e') ← expr env x expI reqI
+      let (A, e') ← expr env x (exps[i]?.join)
       out := out ++ [A]
       env := e'
   return (out, env)
@@ -6129,10 +6134,11 @@ partial def applyCall (env : Env) (c : Callee) (args : List Expr) (As : List (Op
   if let some H := hint then
     if inst.effect.schema.normal.freshResult then
       if let some R ← StateT.lift (tryCatch (freshAt H inst.result) fun _ => pure none) then result := R
-  -- When the surrounding expression requires a defined value with no explicit
-  -- expected type (`requireDefined && hint.isNone`) and a fitting overload
-  -- returns `result \ {undefined}`, propose that defined type; `SinglePass`
-  -- independently discharges its preconditions.
+  -- When an enclosing index receiver or numeric operator requires a defined
+  -- value with no explicit expected type (`requireDefined && hint.isNone`) and
+  -- a fitting overload returns `result \ {undefined}` (e.g. `%ElementAt%` in
+  -- `dp[i][j]`), propose that defined type; `SinglePass` independently
+  -- discharges its preconditions.
   if requireDefined && hint.isNone then
     let defined ← StateT.lift (slice result .isUndef false)
     if !defined.isEmpty && defined != result then

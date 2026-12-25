@@ -7279,7 +7279,7 @@ def eliminateEithers (drop : List Nat) (as : List IndexAtom) : List IndexAtom :=
     let used := (F.vars.filter hasDrop).eraseDups
     if used.isEmpty then [] else
     let rel := Linear.relevantTo lin used
-    (Linear.eliminateAll (F :: rel) used).filter fun G =>
+    (Linear.eliminateAgainst F rel used).filter fun G =>
       !linSet.contains G && G.vars.all fun t => !hasDrop t && (F.vars.contains t || termDefined as t)
   as.flatMap fun a => match a with
     | ⟨.either A B, none, _⟩ =>
@@ -7335,10 +7335,8 @@ theorem eliminateEithers_holds {drop : List Nat} {as : List IndexAtom} {ρ h} (h
                     refine ⟨fun t ht => match Bool.or_eq_true _ _ |>.mp (hGk.2 t ht).2 with
                       | .inl hFt => hF.1 t (by simpa using hFt)
                       | .inr htd => termDefined_sound he htd, ?_⟩
-                    refine Linear.eliminateAll_sound (fun M hM => ?_) G hGe
-                    rcases List.mem_cons.mp hM with rfl | hM
-                    · exact hF.2
-                    · exact linearFacts_holds he M (Linear.relevantTo_mem hM)
+                    exact Linear.eliminateAgainst_sound hF.2
+                      (fun M hM => linearFacts_holds he M (Linear.relevantTo_mem hM)) G hGe
                   · exact .inr hB
               · cases hm
             | _ => cases hm
@@ -7357,10 +7355,8 @@ theorem eliminateEithers_holds {drop : List Nat} {as : List IndexAtom} {ρ h} (h
                     refine ⟨fun t ht => match Bool.or_eq_true _ _ |>.mp (hGk.2 t ht).2 with
                       | .inl hFt => hF.1 t (by simpa using hFt)
                       | .inr htd => termDefined_sound he htd, ?_⟩
-                    refine Linear.eliminateAll_sound (fun M hM => ?_) G hGe
-                    rcases List.mem_cons.mp hM with rfl | hM
-                    · exact hF.2
-                    · exact linearFacts_holds he M (Linear.relevantTo_mem hM)
+                    exact Linear.eliminateAgainst_sound hF.2
+                      (fun M hM => linearFacts_holds he M (Linear.relevantTo_mem hM)) G hGe
               · cases hm
             | _ => cases hm
         | guarded s p tg body =>
@@ -7381,10 +7377,8 @@ theorem eliminateEithers_holds {drop : List Nat} {as : List IndexAtom} {ρ h} (h
                   ⟨fun t ht => match Bool.or_eq_true _ _ |>.mp (hGk.2 t ht).2 with
                     | .inl hFt => hF.1 t (by simpa using hFt)
                     | .inr htd => termDefined_sound he htd,
-                   Linear.eliminateAll_sound (fun M hM => by
-                    rcases List.mem_cons.mp hM with rfl | hM
-                    · exact hF.2
-                    · exact linearFacts_holds he M (Linear.relevantTo_mem hM)) G hGe⟩
+                   Linear.eliminateAgainst_sound hF.2
+                     (fun M hM => linearFacts_holds he M (Linear.relevantTo_mem hM)) G hGe⟩
             · cases hm
         | _ => simp at hm
 

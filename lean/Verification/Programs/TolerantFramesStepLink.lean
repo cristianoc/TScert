@@ -450,9 +450,9 @@ theorem checkedStep_ok {G : NormalGraph ι} {images : InstanceImageCheck G} {poo
     {suggestions : List (Sequent ι)} {index : KnownIndex ι} {codes : CodeEntry ι → Bool}
     {aliases : List (ι × ι)} {passChecker : PassChecker G images} {undefTy : Option (Ty ι)}
     {l : Nat} {node : Node} {c : PointClaim ι} {entry : SinglePass.State} {ms : List Nat} {fresh : Nat}
-    {answers : Answered G} {allowPoly : Bool} {ownedArr : List Nat} {st : Stepped ι} {stats : StepStats} {ans : Answered G}
+    {answers : Answered G} {allowPoly : Bool} {ownedArr : List Nat} {searchPreClean : Bool} {st : Stepped ι} {stats : StepStats} {ans : Answered G}
     (h : checkedStep G images pool fuel suggestions index codes aliases passChecker undefTy l node c entry ms fresh
-      answers allowPoly ownedArr = (Except.ok st, stats, ans)) :
+      answers allowPoly ownedArr searchPreClean = (Except.ok st, stats, ans)) :
     (∃ x, copiedOf G c entry node.expression = some x ∧ st.result = x ∧ st.store = entry.store ∧
       st.fresh = fresh ∧ st.copied = true ∧ st.stepK = {} ∧ st.stepOut = {} ∧ ans = answers) ∨
     (copiedOf G c entry node.expression = none ∧

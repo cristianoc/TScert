@@ -588,7 +588,10 @@ private theorem computeCbPostCodes_accepted {σ ι : Type} [Labels ι] [StoreVie
   unfold SourceClaimJson.computeCbPostCodes
   split
   · rfl
-  · exact checkCbPostCodes_accepted r vocabBase fuel knownEv baseCodes _ _ accCodes a
+  · dsimp only
+    split
+    · rfl
+    · exact checkCbPostCodes_accepted r vocabBase fuel knownEv baseCodes _ _ _ a
 
 private theorem passPolyMember_accepted {σ ι : Type} [Labels ι] [StoreView σ ι]
     {G : NormalGraph ι} {I : PositiveCertificates.InstanceImageCheck G}

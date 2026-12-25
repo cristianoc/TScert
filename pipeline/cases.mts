@@ -4942,7 +4942,7 @@ export const cases: Case[] = [
   negative("invalid-pattern-inherited-key", "a pattern's read under a name `Object.prototype` holds finds its member, and the default does not apply (run under Node)", /source expression obligation at \[232,233\): evidence search failed: no derivation of its pattern-read claim/),
   positive("own-inherited-name", "a required field is the object's own whatever its name: a dictionary's required `toString` reads at its type"),
   negative("invalid-dictionary-literal-union-key", "a read at a key typed `string | \"\"`, a `let` written `\"\"` in a loop, is any string: it may find a member every object inherits from `Object.prototype` (run under Node: `constructor` gives a function)",
-    /^reject: source refusal at \[\d+,\d+\): a read at a key that may name a member every object inherits from `Object\.prototype`/),
+    /^reject: source expression obligation at \[\d+,\d+\): a read at a key that may name a member every object inherits from `Object\.prototype`/),
   negative("invalid-dictionary-inherited-key", "a read at a string key known only at run time may find a member every object inherits from `Object.prototype` (run under Node)",
     /a read at a key that may name a member every object inherits from `Object\.prototype`/),
   negative("invalid-spread-string-index", "a string gives a code unit under `0` over the field written before (run under Node)", /source expression obligation at \[176,190\): evidence search failed: no derivation of its return-contract claim/),
