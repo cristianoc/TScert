@@ -2534,6 +2534,30 @@ def expectedDefinedElement (O R : Ty Tree) : Compiler (Ty Tree) := do
   if O.isEmpty || !O.all (fun l => shapeOf G l == some .isStr || (spineOf G [l]).isSome) then return R
   return defined
 
+/-- Whether indexing `O` at key `K` (when `O` admits `undefined`) reaches an
+array spine whose element access is not statically covered by a tuple's required
+prefix, so the receiver expression should be refined to its defined slice
+(enabling checked `%ElementAt%` / `every` witnesses while preserving nullish
+member reads/writes on tuples and records). -/
+def needsDefinedArrayReceiver (O K : Ty Tree) : Compiler Bool := do
+  let G ← graphNow
+  if (BranchRefinement.tagSlice G O .isUndef true).isEmpty then return false
+  let D := BranchRefinement.tagSlice G O .isUndef false
+  if D.isEmpty then return false
+  let idx ← keyIndex K
+  let D ← (present G D).mapM fun l => boundOf [l]
+  let D := norm D.flatten
+  let G ← graphNow
+  return D.any fun l =>
+    match spineOf G [l] with
+    | some S =>
+      match PositiveRules.expand G S with
+      | [.list t []] => match idx with
+        | some i => t.required.length ≤ i
+        | none => true
+      | _ => false
+    | none => false
+
 /-- The allocations a body returns last: its last statement's `return` of
 an object literal, or of each arm of its last `if`. -/
 partial def tailAllocs : Expr → List Span
@@ -4285,6 +4309,20 @@ partial def exprAt (env : Env) (e : Expr) (exp : Option (Ty Tree) := none) (requ
   let forceSpreads := (← get).force.contains "spreads"
   let forceKeys := (← get).force.contains "keys"
   let forceIndexes := (← get).force.contains "copy-indexes"
+  let indexReceiver (allowDefined : Bool) (recv key : Expr) :
+      W (Option (Ty Tree) × Option (Ty Tree) × Env) := do
+    let w0 ← get
+    let (O, e1) ← expr env recv
+    let (K, e2) ← expr e1 key
+    if allowDefined then
+      if let (some O', some K') := (O, K) then
+        if !(recv matches .var ..) then
+          if ← StateT.lift (needsDefinedArrayReceiver O' K') then
+            set w0
+            let (O2, e1') ← expr env recv none true
+            let (K2, e2') ← expr e1' key
+            return (O2, K2, e2')
+    return (O, K, e2)
   match e with
   | .var _ n =>
     StateT.lift (recordName n)
@@ -4652,8 +4690,7 @@ partial def exprAt (env : Env) (e : Expr) (exp : Option (Ty Tree) := none) (requ
       | _, _, _ => pure e2
     return (← record e (match R with | some R => .ok R | none => .error "the value undetermined"), e2)
   | .index _ field x key =>
-    let (O, e1) ← expr env x none true
-    let (K, e2) ← expr e1 key
+    let (O, K, e2) ← indexReceiver field.isNone x key
     let r ← attempt e do
       let O ← need O "the receiver"
       let K ← need K "the key"
@@ -4669,8 +4706,7 @@ partial def exprAt (env : Env) (e : Expr) (exp : Option (Ty Tree) := none) (requ
   | .indexWrite _ field recv key rhs =>
     -- An element write changes values and grows spines (`writeWithinAt`).
     wrote .any .grow
-    let (O, e1) ← expr env recv none true
-    let (K, e2) ← expr e1 key
+    let (O, K, e2) ← indexReceiver field.isNone recv key
     -- The reference `recv[key]`, read where the write's target is read: the
     -- contents there, as the read gives them.
     let r ← StateT.lift (tryCatch (do
@@ -4728,8 +4764,7 @@ partial def exprAt (env : Env) (e : Expr) (exp : Option (Ty Tree) := none) (requ
             return (← record e (.ok C), growHolders e3 (← get) n (norm grown))
     return (← record e (match R with | some R => .ok R | none => .error "the value undetermined"), e3)
   | .elemAt _ x key =>
-    let (O, e1) ← expr env x none true
-    let (K, e2) ← expr e1 key
+    let (O, K, e2) ← indexReceiver true x key
     let r ← attempt e do
       let O ← need O "the receiver"
       let R ← keyedRead e2.vars O (← need K "the key") (missing := !forceElements) (firstOnly := forceKeys)
