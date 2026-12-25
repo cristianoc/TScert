@@ -1,6 +1,6 @@
 module
 
-public import Verification.Programs.TolerantFramesPoly.CallInstSound
+public import Verification.Programs.TolerantFramesPoly.CallInstHelpers
 
 @[expose] public section
 

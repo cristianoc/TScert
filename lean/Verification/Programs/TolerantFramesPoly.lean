@@ -1,6 +1,11 @@
 module
 
 public import Verification.Programs.TolerantFramesPoly.Helpers
+public import Verification.Programs.TolerantFramesPoly.CallInstHelpers
+public import Verification.Programs.TolerantFramesPoly.CallInstCtx
+public import Verification.Programs.TolerantFramesPoly.CallInstEmbed
+public import Verification.Programs.TolerantFramesPoly.CallInstBounds
+public import Verification.Programs.TolerantFramesPoly.CallInstCallbacks
 public import Verification.Programs.TolerantFramesPoly.CallInstSound
 public import Verification.Programs.TolerantFramesPoly.SelfPolySteps
 public import Verification.Programs.TolerantFramesPoly.WalkSound

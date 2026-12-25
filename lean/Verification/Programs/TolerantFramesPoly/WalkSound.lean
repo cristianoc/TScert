@@ -1,6 +1,7 @@
 module
 
 public import Verification.Programs.TolerantFramesPoly.SelfPolySteps
+public import Verification.Programs.TolerantFramesPoly.CallInstSound
 
 @[expose] public section
 
