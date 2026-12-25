@@ -1,8 +1,7 @@
 # The single pass's graph proof
 
 Tolerant frames in the indexed model: the Lean reading of the working note
-"Tolerant frames" (11 November 2026, with its
-[errata](drafts/tolerant-frames-note-errata.md)), and the proof of the
+[Tolerant frames](REFERENCES.md#the-tolerant-frames-note) (11 November 2026), and the proof of the
 [single pass](SINGLE-PASS.md)'s graph theorem, `run_sound_single_pass`: an
 accepted call of `SinglePass.run` guarantees its graph (`RunSound`, the
 interface [the unit theorem](SINGLE-PASS-THEOREM.md#2-the-hypotheses)
@@ -624,7 +623,7 @@ environment $`\rho`$, the invocation's mark $`m`$ and the state $`s`$:
 ```
 
 Each fact is read relative to $`\varepsilon`$
-([two-state postconditions](drafts/two-state-postconditions.md)): an entry
+([two-state postconditions](ARITHMETIC.md#two-state-postconditions)): an entry
 term $`\mathrm{old}(t)`$ denotes $`t`$ at $`\varepsilon`$.
 
 $`\mathrm{ImpliesOk}`$ is `PromiseCalls.ImpliesOk` at the names: where the

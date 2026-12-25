@@ -728,7 +728,7 @@ the file key, the depth, the selection and the environment, all in `W`.
 
 An exact-W hit for every selected part returns the saved lines without
 starting a worker. On a changed Fragment the file worker computes the
-[closed input of each group](drafts/function-replay.md#group-local-lowering)
+closed input of each group
 in callee order. For example, when only the body of an independent
 `square` changes, an equal input for `touch` supplies both its verdict and
 its named proposals. A caller of `touch` reads those proposals when building

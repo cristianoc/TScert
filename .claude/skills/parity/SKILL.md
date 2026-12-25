@@ -64,9 +64,8 @@ statement, 2026-11-15).
 The order of the work:
 
 1. the implementation rules (A), the paper rules (B) and their
-   correspondence (C) are made clear, B first, as
-   [the basis](../../../docs/drafts/implementation-and-paper-rules.md)
-   states;
+   correspondence (C) are made clear, B first
+   (`lean/Verification/FramingLogic/TolerantFrames/`);
 2. the checking round: every example of the note of rules is run through
    the verifier and through the paper-only agent, and the two notes are
    read again against the result;
@@ -130,15 +129,10 @@ Each note changes only with the owner's approval.
   visitors" of [WORK.md](../../../WORK.md#status); the row "Implementation rules and paper rules" states
   how the implementation corresponds to the notes. Status is written there
   and nowhere else; a commit that moves an item updates the row.
-- The comparison of the notes with the implementation, rule by rule:
-  [parity-rule-table.md](../../../docs/drafts/parity-rule-table.md).
-- The designs: [parity-interfaces.md](../../../docs/drafts/parity-interfaces.md)
-  (shared definitions) and
-  [effects-of-commands.md](../../../docs/drafts/effects-of-commands.md)
-  (effects stated per exit, the effect of a command, four migration steps),
-  [rules-at-acceptance.md](../../../docs/drafts/rules-at-acceptance.md)
-  (composition used by acceptance, checked transfer, rule Loop with its
-  frame, the checking round).
+- The live specifications: [SINGLE-PASS-PROOF.md](../../../docs/SINGLE-PASS-PROOF.md),
+  [FOOTPRINTS.md](../../../docs/FOOTPRINTS.md),
+  [SINGLE-PASS-FRONT.md](../../../docs/SINGLE-PASS-FRONT.md), and
+  [RULES.md](../../../docs/RULES.md).
 - Each note's page and PDF are built in its directory
   (`tolerant-frames-note`, `tolerant-frames-patterns-note`): `python3 build.py` (page, through
   pandoc), `python3 color.py && latexmk -pdf note-color.tex` (PDF, copied

@@ -508,8 +508,7 @@ from every process, to the directory's `invocations.jsonl`, and keeps each
 verifier attempt's work table as `work/<attempt>.jsonl`.
 `node dev/work-report.mts report <directory>` reports, from that directory
 alone, the work of each function and file, its CPU time, the work done
-more than once by repetition site
-([processing functions on demand](drafts/on-demand-processing.md#accounting)),
+more than once by repetition site,
 and the graph runs by kind (stage, role, purpose, route): how many repeat an
 earlier run of the same function with the same inputs, how many differ from
 one only in the bound, and the kind and place of the earlier run each

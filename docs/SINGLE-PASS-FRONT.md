@@ -301,8 +301,7 @@ the finalizer may replace a throw with a normal return.
 ## Declarations
 
 Each function a wanted unit reaches, callees first, is proposed what its
-own checked steps establish (`PassProposals.proposals`,
-[proposals by the pass](drafts/proposals-by-the-pass.md)). Its member is
+own checked steps establish (`PassProposals.proposals`). Its member is
 planned with every function proposed before it at its proposal and every
 other at its written effect, else at the ordinary effect, and run by the
 single pass with its footprint open, its loop heads' facts settled as its

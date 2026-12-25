@@ -140,7 +140,7 @@ and typed-array regions, and callback preconditions are proved in Lean
 over TScert's indexed heap model (`SinglePass`, `EffectSpecCheck`,
 `LocalConfinement`, `PolyCalls`, `ScopedCallbacks`) under
 `unitAccepted_sound`.
-**Discussed in** [effect languages](drafts/effect-languages.md).
+**Discussed in** [effect-language annotations](ANNOTATIONS.md#effect-language-annotations).
 
 
 ## Objects and self types
@@ -699,7 +699,7 @@ correctness.* LPAR-16, LNCS 6355, pp. 348–370, Springer, 2010.
 
 **Used for** the name of a frame condition: a method's `modifies` clause
 lists the locations it may write.
-**Discussed in** [stated effects](drafts/stated-effects.md#2-the-written-form).
+**Discussed in** [stated effects](SOURCE-ELABORATION.md#stated-effects).
 
 ### Dafny
 
@@ -711,7 +711,7 @@ lists the locations it may write.
 kind of relation each entry's change of `Effects` is (§6.3.4); and the
 two readings of a frame condition, Dafny's and JML's as a write permission,
 ACSL's as a relation between the pre-state and the post-state (§7.1.6).
-**Discussed in** [stated effects](drafts/stated-effects.md#2-the-written-form).
+**Discussed in** [stated effects](SOURCE-ELABORATION.md#stated-effects).
 
 ### Leavens, Baker and Ruby 2006
 
@@ -722,7 +722,7 @@ Software Engineering Notes 31(3):1–38, 2006.
 
 **Used for** JML's `assignable` clause, a frame condition read as a write
 permission.
-**Discussed in** [stated effects](drafts/stated-effects.md#2-the-written-form).
+**Discussed in** [stated effects](SOURCE-ELABORATION.md#stated-effects).
 
 ### ACSL
 
@@ -734,7 +734,7 @@ simple function contracts, its part on the semantics of frame conditions.
 
 **Used for** ACSL's `assigns` clause, a frame condition read as a relation
 between the pre-state and the post-state, the reading of `Effects`.
-**Discussed in** [stated effects](drafts/stated-effects.md#2-the-written-form).
+**Discussed in** [stated effects](SOURCE-ELABORATION.md#stated-effects).
 
 ### Barnett et al. 2006
 
@@ -745,7 +745,7 @@ programs.* FMCO 2005, LNCS 4111, pp. 364–387, Springer, 2006.
 
 **Used for** Boogie's `modifies` clause, a frame condition over global
 variables.
-**Discussed in** [stated effects](drafts/stated-effects.md#2-the-written-form).
+**Discussed in** [stated effects](SOURCE-ELABORATION.md#stated-effects).
 
 ### Protzenko et al. 2017
 
@@ -755,7 +755,7 @@ Proceedings of the ACM on Programming Languages 1(ICFP):17, 2017.
 
 **Used for** Low\*'s `modifies` predicate over a set of locations between
 two heaps.
-**Discussed in** [stated effects](drafts/stated-effects.md#2-the-written-form).
+**Discussed in** [stated effects](SOURCE-ELABORATION.md#stated-effects).
 
 ### Ahman et al. 2018
 
@@ -769,7 +769,7 @@ monotonic state.* Proceedings of the ACM on Programming Languages
 preservation pattern each entry's change (`init`, `scalar`, `grow`) below
 `any` follows; the paper's results concern its own references, not these
 changes.
-**Discussed in** [stated effects](drafts/stated-effects.md#2-the-written-form).
+**Discussed in** [stated effects](SOURCE-ELABORATION.md#stated-effects).
 
 ### Kassios 2006
 
@@ -781,7 +781,7 @@ sharing without restrictions.* FM 2006, LNCS 4085, pp. 268–283, Springer,
 the pre-state, and the obligation that such an expression be framed itself;
 the paper's theory has frames as first-class specification variables, which
 TScert's regions are not.
-**Discussed in** [tolerant frames](drafts/tolerant-frames.md#32-regions-actions-supports).
+**Discussed in** [the Tolerant frames note](#the-tolerant-frames-note) and [footprints](FOOTPRINTS.md#support-and-respect).
 
 ### Banerjee, Naumann and Rosenberg 2013
 
@@ -792,7 +792,7 @@ global invariants, part I: region logic.* Journal of the ACM 60(3):18, 2013.
 **Used for** the frame rule whose side condition separates a command's
 write effect from a formula's read effect; the paper's logic is for
 first-order object-based programs and has no tolerated interference.
-**Discussed in** [tolerant frames](drafts/tolerant-frames.md#33-the-tolerant-frame-theorem).
+**Discussed in** [the Tolerant frames note](#the-tolerant-frames-note) and [footprints](FOOTPRINTS.md#support-and-respect).
 
 ### Jones 1983
 
@@ -804,7 +804,7 @@ Systems 5(4):596–619, 1983.
 **Used for** rely and guarantee conditions as relations over two states,
 and an assertion's stability under a rely; the paper's subject is
 concurrent interference, and TScert uses the stability check alone.
-**Discussed in** [tolerant frames](drafts/tolerant-frames.md#33-the-tolerant-frame-theorem).
+**Discussed in** [the Tolerant frames note](#the-tolerant-frames-note) and [footprints](FOOTPRINTS.md#support-and-respect).
 
 ### Ahmed, Dreyer and Rossberg 2009
 
@@ -814,7 +814,7 @@ representation independence.* POPL 2009, pp. 340–353.
 
 **Context** for a location's state evolving within a possible world; the
 paper's worlds serve relational reasoning about abstract types.
-**Cited in** [tolerant frames](drafts/tolerant-frames.md#8-which-separation-logic-and-how-much).
+**Cited in** [the Tolerant frames note](#the-tolerant-frames-note) and [the single pass's graph proof](SINGLE-PASS-PROOF.md).
 
 ### Dreyer, Neis and Birkedal 2010
 
@@ -825,7 +825,7 @@ pp. 143–156.
 
 **Context** for worlds as state-transition systems, a location's protocol
 as a preorder of states; the paper's results are relational.
-**Cited in** [tolerant frames](drafts/tolerant-frames.md#8-which-separation-logic-and-how-much).
+**Cited in** [the Tolerant frames note](#the-tolerant-frames-note) and [the single pass's graph proof](SINGLE-PASS-PROOF.md).
 
 ### Calcagno, O'Hearn and Yang 2007
 
@@ -835,7 +835,7 @@ abstract separation logic.* LICS 2007, IEEE Computer Society.
 
 **Context** for the frame property as a property of actions over a
 separation algebra; whether TScert's supports form such an algebra is open.
-**Cited in** [tolerant frames](drafts/tolerant-frames.md#8-which-separation-logic-and-how-much).
+**Cited in** [the Tolerant frames note](#the-tolerant-frames-note) and [the single pass's graph proof](SINGLE-PASS-PROOF.md).
 
 ### Dinsdale-Young et al. 2013
 
@@ -846,7 +846,7 @@ programs.* POPL 2013, pp. 287–300.
 
 **Context**, with Calcagno, O'Hearn and Yang 2007, for a general framework
 a frame-based logic may be an instance of.
-**Cited in** [tolerant frames](drafts/tolerant-frames.md#8-which-separation-logic-and-how-much).
+**Cited in** [the Tolerant frames note](#the-tolerant-frames-note) and [the single pass's graph proof](SINGLE-PASS-PROOF.md).
 
 ### Birkedal, Torp-Smith and Yang 2005
 
@@ -857,7 +857,7 @@ pp. 260–269.
 
 **Context** for frame rules at higher-order procedures, the general
 problem behind a footprint that depends on a callback's.
-**Cited in** [tolerant frames](drafts/tolerant-frames.md#10-limits).
+**Cited in** [the Tolerant frames note](#the-tolerant-frames-note) and [the Effect languages paper](#the-effect-languages-paper).
 
 ### Lucassen and Gifford 1988
 
@@ -868,7 +868,7 @@ POPL 1988, pp. 47–57.
 instantiated at its applications; the paper's effects name abstract
 regions, and the constraints of TScert's extension bound a variable by a
 support.
-**Discussed in** [effect languages](drafts/effect-languages.md).
+**Discussed in** [effect-language annotations](ANNOTATIONS.md#effect-language-annotations).
 
 ### Talpin and Jouvelot 1992
 
@@ -877,7 +877,7 @@ effect inference.* Journal of Functional Programming 2(3):245–271, 1992.
 
 **Context** for effect polymorphism with regions, which the paper infers;
 TScert's extension writes the effects and their bounds.
-**Cited in** [effect languages](drafts/effect-languages.md).
+**Cited in** [the Effect languages paper](#the-effect-languages-paper).
 
 ## Compilation
 
@@ -983,4 +983,4 @@ arithmetic foundation) and P (interprocedural preconditions).
 
 **Used as** the design written bound contracts extend: its decision P's
 second route, its decision N's lemmas.
-**Discussed in** [checked bound annotations](drafts/checked-bound-annotations.md#the-existing-mechanism-this-extends).
+**Discussed in** [arithmetic](ARITHMETIC.md).

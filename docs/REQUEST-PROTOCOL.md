@@ -493,8 +493,7 @@ string and an integer as a safe number or the canonical decimal string of
 another; a position (`Nat`) only in the safe range. It reads parsed values,
 so a number written `1.0` reads as `1`. Scope at a callable's arity, canonical transports, the
 independence of a conjunction's second exit and the stability of a rest
-allocation are checked where a decision reads them
-([the design](drafts/effects-of-commands.md#the-serialized-effect)).
+allocation are checked where a decision reads them.
 
 A declaration's statement (`Effects<P, T>`, `Fresh<T>`, the Fragment's
 `stated`) is its exits in the same form, and so are the claims document's

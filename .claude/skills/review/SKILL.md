@@ -321,7 +321,6 @@ Project-process and commit-record terms used in records and review pages:
 - **investigation**: a `WORK.md` row for a failure whose cause is not yet established ([AGENTS.md](../../../AGENTS.md#conventions)).
 - **kind** (of a change): one of the closed change-block kinds listed in [the record](#the-record).
 - **Measured**: a numeric measurement before and after, with its source and date ([the record](#the-record)).
-- **method-effects draft**: the design of stated effects for class methods and fields (`D1`–`D8`) ([method-effects.md](../../../docs/drafts/method-effects.md)).
 - **negative case** / **positive case**: a pipeline case expected to be refused / expected to verify ([the record](#the-record)).
 - **object** (of a change): the stage and concept named in parentheses on a change-block heading ([the record](#the-record)).
 - **Outcome**: the trailer giving the change's result (`verified`, `refused`, `gap`, or `no-behaviour-change`) ([the record](#the-record)).

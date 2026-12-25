@@ -7,8 +7,8 @@ function of the class holds about that state survives a call of code of
 unknown effect, a user's callback included, bounded by what the class's own
 callable code may change. It answers pattern P22 of
 [Tolerant frames in practice](tolerant-frames-patterns-note/note.tex) at its handle sites
-(form (b) of the [dossier](callback-frames-dossier.md)) and at its cursor
-sites (form (a)), and states what it gives P15, P16, P18 and P20.
+and at its cursor
+sites, and states what it gives P15, P16, P18 and P20.
 
 Base: TScert at `72055046`; upstream pretext is
 chenglou/pretext at `0d102a5c`, its files under `src/`; the rules cited are those of
@@ -776,8 +776,9 @@ field after construction. No walker reads `#sources`.
 
 ### What each site gets
 
-The sites are the dossier's (cited: [dossier](callback-frames-dossier.md),
-§2 "Form (a)" and "Form (b)", §4); what each gets is conjectured.
+What each Pretext site (from
+[Tolerant frames in practice](tolerant-frames-patterns-note/note.tex)) gets is
+conjectured.
 
 - **P22, form (b)**: `walkPreparedLinesRaw` and `walkPreparedComplexLines`
   after `onLine`. The handle's facts (`segmentCount === widths.length`, the
