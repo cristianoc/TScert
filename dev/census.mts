@@ -1565,7 +1565,8 @@ function executedCpu(c: Census): Map<string, { stage: RecordedStageName; file: s
  * machine speed. The machine factor is the CPU ratio of the executions both
  * ran on the same input (same stage and key: the same work), or, where fewer
  * than 100 are shared (a verifier change alters the keys), of each file's
- * `module` stage, whose work is mostly the TypeScript compiler's. */
+ * `parse` stage (falling back to `module` mean per file), whose work is
+ * invariant to verifier changes. */
 function cpuComparison(before: Census, after: Census): string {
   const [a, b] = [executedCpu(before), executedCpu(after)];
   const total = (m: Map<string, { cpuMs: number }>): number => [...m.values()].reduce((s, x) => s + x.cpuMs, 0);
@@ -1576,18 +1577,35 @@ function cpuComparison(before: Census, after: Census): string {
   }
   let basis = `${shared} executions on the same input`;
   if (shared < 100) {
-    const byFile = (m: Map<string, { stage: RecordedStageName; file: string; cpuMs: number }>): Map<string, number> => {
-      const f = new Map<string, number>();
-      for (const x of m.values()) if (x.stage === "module") f.set(x.file, (f.get(x.file) ?? 0) + x.cpuMs);
-      return f;
+    const meanByFile = (
+      m: Map<string, { stage: RecordedStageName; file: string; cpuMs: number }>,
+      stage: RecordedStageName,
+    ): Map<string, number> => {
+      const f = new Map<string, { sum: number; count: number }>();
+      for (const x of m.values()) {
+        if (x.stage !== stage) continue;
+        const prev = f.get(x.file);
+        f.set(x.file, prev ? { sum: prev.sum + x.cpuMs, count: prev.count + 1 } : { sum: x.cpuMs, count: 1 });
+      }
+      const out = new Map<string, number>();
+      for (const [file, { sum, count }] of f) out.set(file, sum / count);
+      return out;
     };
-    const [fa, fb] = [byFile(a), byFile(b)];
-    sa = 0; sb = 0;
-    for (const [file, ms] of fa) {
-      const other = fb.get(file);
-      if (other !== undefined) { sa += ms; sb += other; }
+    const matchStage = (stage: RecordedStageName): [number, number] => {
+      const [fa, fb] = [meanByFile(a, stage), meanByFile(b, stage)];
+      let ma = 0, mb = 0;
+      for (const [file, ms] of fa) {
+        const other = fb.get(file);
+        if (other !== undefined) { ma += ms; mb += other; }
+      }
+      return [ma, mb];
+    };
+    [sa, sb] = matchStage("parse");
+    basis = "each file's parse stage";
+    if (sa === 0 || sb === 0) {
+      [sa, sb] = matchStage("module");
+      basis = "each file's module stage";
     }
-    basis = "each file's module stage";
   }
   const [ta, tb] = [total(a) / 1000, total(b) / 1000];
   if (sa === 0 || ta === 0) return `cpu: executed ${ta.toFixed(0)} s → ${tb.toFixed(0)} s; no machine factor`;
