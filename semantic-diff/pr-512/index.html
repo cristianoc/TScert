@@ -179,8 +179,8 @@ ul.effect .pipeline { color:var(--muted) } ul.effect .now.unsound { color:#b3261
 .ins-facts-head.ins-diff-add, .ins-facts-head.ins-diff-del { padding-left:12px; margin-left:20px }
 .ins-banner.ins-diff-add, .ins-banner.ins-diff-del, .ins-node.stopped.ins-diff-del, .ins-stop.ins-diff-del, .ins-fact.ins-diff-add, .ins-fact.ins-diff-del { box-shadow:none }
 a { color:var(--accent) } :focus-visible { outline:2px solid var(--accent); outline-offset:2px }
-@media (max-width:520px) { dl.facts { grid-template-columns:minmax(0,1fr) } .card > header { flex-direction:column } }</style></head><body><main><header><h1>Commit Records</h1><p class="lede">3 commits, rendered from their records.</p></header>
-<section><h2>Branches</h2><ul class="summary"><li><a href="#g-pr-512"><code>0cb53b3c01f0133fd3ec016c2564243445b265fe..pr-512</code></a><ul><li>3 commits, units 16 verified</li><li>changes: 2 Semantics, 2 Definition, 4 Rule, 3 Trust, 7 Proposal, 2 Wire, 1 Tooling, 1 Theorem</li><li>parts: <span class="chip strong">lean-semantics</span> <span class="chip">lean-rules</span> <span class="chip">lean-proofs</span> <span class="chip">parser</span> <span class="chip strong">wire</span> <span class="chip strong">trust</span> <span class="chip">docs</span> <span class="chip">tests</span> <span class="chip">tools</span> <span class="chip">lean-lowering</span></li><li>new trust: <span class="trust">Math.floor, Math.ceil, and Math.trunc return exact safe integer rounding of finite inputs when the rounded result is a safe integer (ECMA-262)</span></li><li>new trust: <span class="trust">Exact&lt;T&gt; own-key bound and @resultElementsFrom on Array.from (pure Exact length record, effectful KeepSpines Exact record without post-call length equality, and Dense array) and Array.prototype.map, checked under Node</span></li><li>new trust: <span class="trust">Array.from Exact&lt;{ readonly length: number }&gt; unconditional fallback overloads (without post-call result.length === items.length), checked under Node</span></li><li>wire: LinearTermKind adds &quot;floor&quot; | &quot;ceil&quot; | &quot;trunc&quot;</li><li>wire: CallEffect.resultElementsFrom?: Nat; TypeTerm(object).exact?: true</li></ul></li></ul></section>
+@media (max-width:520px) { dl.facts { grid-template-columns:minmax(0,1fr) } .card > header { flex-direction:column } }</style></head><body><main><header><h1>Commit Records</h1><p class="lede">4 commits, rendered from their records.</p></header>
+<section><h2>Branches</h2><ul class="summary"><li><a href="#g-pr-512"><code>0cb53b3c01f0133fd3ec016c2564243445b265fe..pr-512</code></a><ul><li>4 commits, units 20 verified</li><li>changes: 2 Semantics, 2 Definition, 4 Rule, 3 Trust, 8 Proposal, 2 Wire, 1 Tooling, 1 Theorem</li><li>parts: <span class="chip strong">lean-semantics</span> <span class="chip">lean-rules</span> <span class="chip">lean-proofs</span> <span class="chip">parser</span> <span class="chip strong">wire</span> <span class="chip strong">trust</span> <span class="chip">docs</span> <span class="chip">tests</span> <span class="chip">tools</span> <span class="chip">lean-lowering</span></li><li>new trust: <span class="trust">Math.floor, Math.ceil, and Math.trunc return exact safe integer rounding of finite inputs when the rounded result is a safe integer (ECMA-262)</span></li><li>new trust: <span class="trust">Exact&lt;T&gt; own-key bound and @resultElementsFrom on Array.from (pure Exact length record, effectful KeepSpines Exact record without post-call length equality, and Dense array) and Array.prototype.map, checked under Node</span></li><li>new trust: <span class="trust">Array.from Exact&lt;{ readonly length: number }&gt; unconditional fallback overloads (without post-call result.length === items.length), checked under Node</span></li><li>wire: LinearTermKind adds &quot;floor&quot; | &quot;ceil&quot; | &quot;trunc&quot;</li><li>wire: CallEffect.resultElementsFrom?: Nat; TypeTerm(object).exact?: true</li></ul></li></ul></section>
 <h2 id="g-pr-512"><code>0cb53b3c01f0133fd3ec016c2564243445b265fe..pr-512</code></h2><article class="card" id="c-e77f0b20b"><header><div><div class="sha">e77f0b20b · Cristiano Calcagno · Dec 24, 14:51</div><h3>Add IEEE-754 division rounding terms, Math.floor/ceil/trunc contracts, and unsigned right shift</h3></div><span class="pill ok">verified</span></header>
 <div class="units"><span>binary-search-midpoint.ts#lowerBound</span><span>heap-sift-up.ts#pushHeap</span><span>div-rounding-and-ushr.ts#thirdIndex</span><span>div-rounding-and-ushr.ts#ceilHalfIndex</span><span>div-rounding-and-ushr.ts#truncQuarterIndex</span><span>div-rounding-and-ushr.ts#dynamicDivIndex</span><span>div-rounding-and-ushr.ts#ushrMidpoint</span></div>
 <h4 class="change">Why</h4><div class="prose"><p>Midpoint and parent-index calculations such as <code>Math.floor((lo + hi) / 2)</code> (<code>binary-search-midpoint</code>) and <code>Math.floor((i - 1) / 2)</code> (<code>heap-sift-up</code>) failed verification (<code>evidence search failed: no derivation of its binding-annotation claim</code>) because the verifier discarded all integer bounds on IEEE-754 floating-point division <code>a / b</code>, had no linear term kinds for <code>floor</code>/<code>ceil</code>/<code>trunc</code> of a double, lacked the unsigned right shift rule <code>&gt;&gt;&gt;</code>, and loop-head inference did not propose <code>items.length &gt;= 1</code> after <code>items.push(value)</code> or both lower and upper entry bounds on reassigned indices.</p></div>
@@ -731,5 +731,168 @@ a { color:var(--accent) } :focus-visible { outline:2px solid var(--accent); outl
  tests/native-contracts.mts                         |  19 +---
  tools/contracts/globals.d.ts                       |   8 +-
  tools/declaration-globals.mts                      |  16 ++-</pre></details>
+</article>
+<article class="card" id="c-5fee366f7"><header><div><div class="sha">5fee366f7 · Cristiano Calcagno · Dec 25, 06:56</div><h3>Refine undefined index receivers only outside statically covered tuple prefixes</h3></div><span class="pill ok">verified</span></header>
+<div class="units"><span>pipeline/examples/nullish-member-reads.ts#appended</span><span>pipeline/examples/descending-loop-2d-dp.ts#lcsTable</span><span>pipeline/examples/array-map-2d-rows.ts#fillGridFromMap</span><span>pipeline/examples/array-map-2d-rows.ts#copyGridFromArray</span></div>
+<h4 class="change">Why</h4><div class="prose"><p><code>nullish-member-reads.ts#appended</code> (<code>entries[entries.length - 1][1] += s</code>) failed in <code>test-cases (4)</code> (the sole failure across all ~3,900 pipeline cases) after <code>.index</code>, <code>.indexWrite</code>, and <code>.elemAt</code> unconditionally walked their receiver with <code>requireDefined := true</code>. Because <code>entries</code> is not proven non-empty (<code>entries.length - 1</code> can be <code>-1</code>), proposing the defined overload <code>[string, string]</code> for <code>entries[entries.length - 1]</code> failed the precondition <code>0 &lt;= entries.length - 1</code>, even though index <code>1</code> is a statically required tuple position of <code>[string, string]</code> whose nullish access is already lowered via <code>nullishSplit</code>.</p></div>
+<h4 class="change"><span class="act modified">modified</span>Proposal <span class="target">call lowering: defined-receiver refinement on index accesses</span></h4><div class="versions"><figure><figcaption>Before</figcaption><div class="lowering"><div class="map"><code class="src"><span class="tk-s">`recv[key]`</span> (<span class="tk-s">`.index`</span>, <span class="tk-s">`.indexWrite`</span>, <span class="tk-s">`.elemAt`</span>)</code><div class="result"><span class="to">⇒</span><span class="tgt"><span class="m-text">unconditionally walk <code class="m-code">recv</code> with <code class="m-code">requireDefined := <span class="tk-k">true</span></code>, proposing the defined slice even when <code class="m-code">recv</code> is a tuple whose required prefix statically covers <code class="m-code">key</code> or a non-array record</span>/<span class="m-text">string handled by</span> <code class="m-code">nullishSplit</code>.</span></div></div></div></figure><figure><figcaption>After</figcaption><div class="lowering"><div class="map"><code class="src"><span class="tk-s">`recv[key]`</span> (<span class="tk-s">`.index`</span>, <span class="tk-s">`.indexWrite`</span>, <span class="tk-s">`.elemAt`</span>)</code><div class="result"><span class="to">⇒</span><span class="tgt"><span class="m-text">walk <code class="m-code">recv</code> and <code class="m-code">key</code> normally first; refine <code class="m-code">recv</code> with <code class="m-code">requireDefined := <span class="tk-k">true</span></code> only when <code class="m-code">key</code> is an unresolved element access whose non-<code class="m-code"><span class="tk-k">undefined</span></code> receiver reaches an array spine not statically covered by a tuple's required prefix (<code class="m-code">t.required.length &lt;= i</code> or dynamic key)</span>.</span></div></div></div></figure></div>
+<h4 class="change">Effect</h4><ul class="effect"><li><details><summary><code>nullish-member-reads</code> <span class="kind positive">positive</span> <span class="was">refused</span> <span class="arrow">→</span> <span class="now">verified</span> <span class="why">tuple index 1 on [string, string] | undefined keeps nullishSplit lowering</span></summary><pre class="code"><span class="tk-c">// Member accesses of values whose type admits `null` or `undefined`: where</span>
+<span class="tk-c">// the value is one of those, JavaScript throws a `TypeError` before the</span>
+<span class="tk-c">// access, an outcome; elsewhere the member is read at the other values' type.</span>
+<span class="tk-k">type</span> <span class="tk-t">Box</span> = { n: number; tags: string[] };
+
+<span class="tk-k">export</span> <span class="tk-k">function</span> lastLines(ps: string[]): string[] {
+  <span class="tk-k">return</span> ps.length &gt; <span class="tk-n">1</span> ? ps[ps.length - <span class="tk-n">1</span>].split(<span class="tk-s">&quot;\n&quot;</span>) : [];
+}
+
+<span class="tk-k">export</span> <span class="tk-k">function</span> trimEnd(out: string[]): string[] {
+  <span class="tk-k">while</span> (out.length &amp;&amp; !out[out.length - <span class="tk-n">1</span>].trim()) out.pop();
+  <span class="tk-k">return</span> out;
+}
+
+<span class="tk-k">export</span> <span class="tk-k">function</span> size(b: <span class="tk-t">Box</span> | <span class="tk-k">undefined</span>): number {
+  <span class="tk-c">// @ts-expect-error The box may be absent: the read throws there.</span>
+  <span class="tk-k">return</span> b.n;
+}
+
+<span class="tk-k">export</span> <span class="tk-k">function</span> upper(s: string | <span class="tk-k">null</span>): string {
+  <span class="tk-c">// @ts-expect-error The string may be null: the call throws there.</span>
+  <span class="tk-k">return</span> s.toUpperCase();
+}
+
+<span class="tk-k">export</span> <span class="tk-k">function</span> tagAt(b: <span class="tk-t">Box</span> | <span class="tk-k">undefined</span>, i: number): string | <span class="tk-k">undefined</span> {
+  <span class="tk-c">// @ts-expect-error The box may be absent: the read throws there.</span>
+  <span class="tk-k">return</span> b.tags[i];
+}
+
+<span class="tk-k">export</span> <span class="tk-k">function</span> appended(entries: [string, string][], s: string): string {
+  entries[entries.length - <span class="tk-n">1</span>][<span class="tk-n">1</span>] += s;
+  <span class="tk-k">return</span> entries.map((e) =&gt; e[<span class="tk-n">1</span>]).join(<span class="tk-s">&quot;,&quot;</span>);
+}
+
+<span class="tk-k">export</span> <span class="tk-k">function</span> caught(b: <span class="tk-t">Box</span> | <span class="tk-k">undefined</span>): number {
+  <span class="tk-k">try</span> {
+    <span class="tk-c">// @ts-expect-error The box may be absent: the read throws there.</span>
+    <span class="tk-k">return</span> b.n;
+  } <span class="tk-k">catch</span> {
+    <span class="tk-k">return</span> -<span class="tk-n">1</span>;
+  }
+}
+
+<span class="tk-k">export</span> <span class="tk-k">function</span> startsBlank(lines: string[]): boolean {
+  <span class="tk-k">return</span> /^\s/.test(lines[<span class="tk-n">0</span>]);
+}</pre></details></li><li><details><summary><code>invalid-nullish-member-reads</code> <span class="kind negative">negative</span> <span class="was">refused</span> <span class="arrow">→</span> <span class="now">refused</span> <span class="why">unsafe nullish member reads remain refused</span></summary><pre class="code"><span class="tk-c">// A member read past the nullish guard is the member's type: a number, no</span>
+<span class="tk-c">// string.</span>
+<span class="tk-k">type</span> <span class="tk-t">Box</span> = { n: number };
+
+<span class="tk-k">export</span> <span class="tk-k">function</span> label(b: <span class="tk-t">Box</span> | <span class="tk-k">undefined</span>): string {
+  <span class="tk-c">// @ts-expect-error The box may be absent.</span>
+  <span class="tk-k">return</span> b.n;
+}</pre></details></li><li><details><summary><code>descending-loop-2d-dp</code> <span class="kind positive">positive</span> <span class="was">verified</span> <span class="arrow">→</span> <span class="now">verified</span> <span class="why">dynamic array index dp[i][j] still refines dp[i] to defined</span></summary><pre class="code"><span class="tk-k">export</span> <span class="tk-k">function</span> lcsTable(a: <span class="tk-k">readonly</span> string[], b: <span class="tk-k">readonly</span> string[]): number {
+  <span class="tk-k">const</span> m: number = a.length;
+  <span class="tk-k">const</span> n: number = b.length;
+  <span class="tk-k">const</span> dp: number[][] = <span class="tk-t">Array</span>.<span class="tk-k">from</span>({ length: m + <span class="tk-n">1</span> }, (): number[] =&gt;
+    <span class="tk-k">new</span> <span class="tk-t">Array</span>&lt;number&gt;(n + <span class="tk-n">1</span>).fill(<span class="tk-n">0</span>),
+  );
+  <span class="tk-k">for</span> (<span class="tk-k">let</span> i: number = m - <span class="tk-n">1</span>; i &gt;= <span class="tk-n">0</span>; i -= <span class="tk-n">1</span>) {
+    <span class="tk-k">for</span> (<span class="tk-k">let</span> j: number = n - <span class="tk-n">1</span>; j &gt;= <span class="tk-n">0</span>; j -= <span class="tk-n">1</span>) {
+      <span class="tk-k">if</span> (a[i] === b[j]) {
+        dp[i][j] = dp[i + <span class="tk-n">1</span>][j + <span class="tk-n">1</span>] + <span class="tk-n">1</span>;
+      } <span class="tk-k">else</span> {
+        <span class="tk-k">const</span> down: number = dp[i + <span class="tk-n">1</span>][j];
+        <span class="tk-k">const</span> right: number = dp[i][j + <span class="tk-n">1</span>];
+        dp[i][j] = down &gt;= right ? down : right;
+      }
+    }
+  }
+  <span class="tk-k">return</span> dp[<span class="tk-n">0</span>][<span class="tk-n">0</span>];
+}</pre></details></li><li><details><summary><code>array-map-2d-rows</code> <span class="kind positive">positive</span> <span class="was">verified</span> <span class="arrow">→</span> <span class="now">verified</span> <span class="why">constant index grid[0][0] into variable-length array still refines grid[0]</span></summary><pre class="code"><span class="tk-c">// Callback-postcondition lifting (`@resultElementsFrom`) applies uniformly to</span>
+<span class="tk-c">// both `Array.prototype.map` and `Array.from`: each row's length is known to</span>
+<span class="tk-c">// equal `n + 1`, so indexed reads/writes and constant `[0][0]` access verify.</span>
+<span class="tk-k">export</span> <span class="tk-k">function</span> fillGridFromMap(
+  rows: <span class="tk-k">readonly</span> number[],
+  cols: <span class="tk-k">readonly</span> number[],
+): number {
+  <span class="tk-k">const</span> n: number = cols.length;
+  <span class="tk-k">if</span> (rows.length === <span class="tk-n">0</span>) {
+    <span class="tk-k">return</span> <span class="tk-n">0</span>;
+  }
+  <span class="tk-k">const</span> grid: number[][] = rows.map((seed: number): number[] =&gt;
+    <span class="tk-k">new</span> <span class="tk-t">Array</span>&lt;number&gt;(n + <span class="tk-n">1</span>).fill(seed),
+  );
+  <span class="tk-k">for</span> (<span class="tk-k">let</span> i: number = <span class="tk-n">0</span>; i &lt; grid.length; i += <span class="tk-n">1</span>) {
+    <span class="tk-k">for</span> (<span class="tk-k">let</span> j: number = <span class="tk-n">0</span>; j &lt; n; j += <span class="tk-n">1</span>) {
+      grid[i][j + <span class="tk-n">1</span>] = grid[i][j] + <span class="tk-n">1</span>;
+    }
+  }
+  <span class="tk-k">return</span> grid[<span class="tk-n">0</span>][<span class="tk-n">0</span>];
+}
+
+<span class="tk-k">export</span> <span class="tk-k">function</span> copyGridFromArray(
+  rows: <span class="tk-k">readonly</span> number[],
+  cols: <span class="tk-k">readonly</span> number[],
+): number {
+  <span class="tk-k">const</span> n: number = cols.length;
+  <span class="tk-k">if</span> (rows.length === <span class="tk-n">0</span>) {
+    <span class="tk-k">return</span> <span class="tk-n">0</span>;
+  }
+  <span class="tk-k">const</span> grid: number[][] = <span class="tk-t">Array</span>.<span class="tk-k">from</span>(rows, (seed: number): number[] =&gt;
+    <span class="tk-k">new</span> <span class="tk-t">Array</span>&lt;number&gt;(n + <span class="tk-n">1</span>).fill(seed),
+  );
+  <span class="tk-k">for</span> (<span class="tk-k">let</span> i: number = <span class="tk-n">0</span>; i &lt; grid.length; i += <span class="tk-n">1</span>) {
+    grid[i][n] = grid[i][<span class="tk-n">0</span>];
+  }
+  <span class="tk-k">return</span> grid[<span class="tk-n">0</span>][n];
+}</pre></details></li></ul>
+<h4 class="change">Inspection <span class="target">nullish-member-reads#appended -dcalculus -dfacts</span></h4><details class="ins-src"><summary>Source: <code>pipeline/examples/nullish-member-reads.ts</code></summary><pre class="code"><span class="tk-c">// Member accesses of values whose type admits `null` or `undefined`: where</span>
+<span class="tk-c">// the value is one of those, JavaScript throws a `TypeError` before the</span>
+<span class="tk-c">// access, an outcome; elsewhere the member is read at the other values' type.</span>
+<span class="tk-k">type</span> <span class="tk-t">Box</span> = { n: number; tags: string[] };
+
+<span class="tk-k">export</span> <span class="tk-k">function</span> lastLines(ps: string[]): string[] {
+  <span class="tk-k">return</span> ps.length &gt; <span class="tk-n">1</span> ? ps[ps.length - <span class="tk-n">1</span>].split(<span class="tk-s">&quot;\n&quot;</span>) : [];
+}
+
+<span class="tk-k">export</span> <span class="tk-k">function</span> trimEnd(out: string[]): string[] {
+  <span class="tk-k">while</span> (out.length &amp;&amp; !out[out.length - <span class="tk-n">1</span>].trim()) out.pop();
+  <span class="tk-k">return</span> out;
+}
+
+<span class="tk-k">export</span> <span class="tk-k">function</span> size(b: <span class="tk-t">Box</span> | <span class="tk-k">undefined</span>): number {
+  <span class="tk-c">// @ts-expect-error The box may be absent: the read throws there.</span>
+  <span class="tk-k">return</span> b.n;
+}
+
+<span class="tk-k">export</span> <span class="tk-k">function</span> upper(s: string | <span class="tk-k">null</span>): string {
+  <span class="tk-c">// @ts-expect-error The string may be null: the call throws there.</span>
+  <span class="tk-k">return</span> s.toUpperCase();
+}
+
+<span class="tk-k">export</span> <span class="tk-k">function</span> tagAt(b: <span class="tk-t">Box</span> | <span class="tk-k">undefined</span>, i: number): string | <span class="tk-k">undefined</span> {
+  <span class="tk-c">// @ts-expect-error The box may be absent: the read throws there.</span>
+  <span class="tk-k">return</span> b.tags[i];
+}
+
+<span class="tk-k">export</span> <span class="tk-k">function</span> appended(entries: [string, string][], s: string): string {
+  entries[entries.length - <span class="tk-n">1</span>][<span class="tk-n">1</span>] += s;
+  <span class="tk-k">return</span> entries.map((e) =&gt; e[<span class="tk-n">1</span>]).join(<span class="tk-s">&quot;,&quot;</span>);
+}
+
+<span class="tk-k">export</span> <span class="tk-k">function</span> caught(b: <span class="tk-t">Box</span> | <span class="tk-k">undefined</span>): number {
+  <span class="tk-k">try</span> {
+    <span class="tk-c">// @ts-expect-error The box may be absent: the read throws there.</span>
+    <span class="tk-k">return</span> b.n;
+  } <span class="tk-k">catch</span> {
+    <span class="tk-k">return</span> -<span class="tk-n">1</span>;
+  }
+}
+
+<span class="tk-k">export</span> <span class="tk-k">function</span> startsBlank(lines: string[]): boolean {
+  <span class="tk-k">return</span> /^\s/.test(lines[<span class="tk-n">0</span>]);
+}</pre></details><div class="versions stacked"><figure><figcaption>Before</figcaption><div class="inspection"><div class="ins-panel summary"><div class="ins-node stopped ins-diff-del"><span class="ins-nmark">✗</span><span class="ins-nid">n10:</span><span class="ins-term"><span class="ins-slot">%3</span>.call(<span class="tk-k">undefined</span>, <span class="ins-slot">%entries</span>, <span class="ins-slot">%7</span>)</span><span class="ins-cont">→ n9</span><span class="ins-loc"><span class="ins-line">line 31</span> <code>entries[entries.length - <span class="tk-n">1</span>]</code></span></div><div class="ins-stop ins-diff-del"><span class="ins-stop-badge">✗ STOPPED AT n10</span> <span class="ins-stop-why">refused: expression at node 10</span></div><div class="ins-raw ins-diff-del">expected: [string, string]</div><div class="ins-raw ins-diff-del">premise [precondition]: -<span class="ins-slot">%7</span> ≤ <span class="tk-n">0</span> ✗</div></div></div></figure><figure><figcaption>After</figcaption><div class="inspection"><div class="ins-panel summary"><div class="ins-banner ok ins-diff-add"><span class="pill ok">✓ verified</span><code class="ins-file">pipeline/examples/nullish-member-reads.ts</code><span class="ins-metrics"><span class="ins-metric">8 units</span></span></div><div class="ins-unit ins-diff-add"><span class="ins-mark ok">✓</span><span class="unit">appended@984</span><span class="verdict ok">[verified]</span></div></div></div></figure></div>
+<h4 class="change">Soundness</h4><div class="prose"><p>Proposal-only change in <code>Synthesis.lean</code>; <code>unitAccepted_sound</code> is unchanged (<code>Verification.Tests.AxiomCheck</code> passes with 0 warnings). Every proposed receiver type is independently checked by the single pass.</p></div>
+<h4 class="change">Validation</h4><div class="prose"><p>Local <code>lake build verifier Verification.Tests.AxiomCheck --log-level=warning</code> (1249/1249 jobs, 0 warnings) and 10/10 targeted pipeline cases (<code>nullish-member-reads</code>, <code>invalid-nullish-member-reads</code>, <code>descending-loop-2d-dp</code>, <code>array-map-2d-rows</code>, <code>array-from-union-mapfn-param</code>, <code>invalid-read-narrows-join</code>, <code>invalid-descending-loop-2d-dp-underflow</code>, <code>invalid-callback-post-nonuniform</code>, <code>invalid-array-from-mutates-length</code>, <code>invalid-ragged-2d-dp-write</code>).</p></div>
+<dl class="facts"><dt>Parts</dt><dd><span class="chip">lean-lowering</span> <span class="chip">tests</span></dd><dt>Lean</dt><dd>SourceSynthesis.needsDefinedArrayReceiver</dd><dt>Trust</dt><dd><span class="none">none</span></dd><dt>Tests</dt><dd><span class="test pos">nullish-member-reads</span> <span class="test neg">invalid-nullish-member-reads</span> <span class="test pos">descending-loop-2d-dp</span> <span class="test pos">array-map-2d-rows</span></dd></dl>
+<details><summary>1 file changed, 41 insertions(+), 6 deletions(-)</summary><pre class="code"> lean/Verification/Source/Synthesis.lean | 47 ++++++++++++++++++++++++++++-----</pre></details>
 </article>
 </main></body></html>
