@@ -180,14 +180,14 @@ ul.effect .pipeline { color:var(--muted) } ul.effect .now.unsound { color:#b3261
 .ins-banner.ins-diff-add, .ins-banner.ins-diff-del, .ins-node.stopped.ins-diff-del, .ins-stop.ins-diff-del, .ins-fact.ins-diff-add, .ins-fact.ins-diff-del { box-shadow:none }
 a { color:var(--accent) } :focus-visible { outline:2px solid var(--accent); outline-offset:2px }
 @media (max-width:520px) { dl.facts { grid-template-columns:minmax(0,1fr) } .card > header { flex-direction:column } }</style></head><body><main><header><h1>Commit Records</h1><p class="lede">1 commit, rendered from their records.</p></header>
-<section><h2>Branches</h2><ul class="summary"><li><a href="#g-pr-515"><code>95364142191af8893b64c9d5025f1ada620bb079..pr-515</code></a><ul><li>1 commit</li><li>changes: 2 Docs</li><li>parts: <span class="chip">docs</span></li></ul></li></ul></section>
-<h2 id="g-pr-515"><code>95364142191af8893b64c9d5025f1ada620bb079..pr-515</code></h2><article class="card" id="c-54843b303"><header><div><div class="sha">54843b303 · Cristiano Calcagno · Dec 25, 07:37</div><h3>Purge 45 landed and historical drafts from docs/drafts/</h3></div><span class="pill neutral">no-behaviour-change</span></header>
+<section><h2>Branches</h2><ul class="summary"><li><a href="#g-pr-515"><code>0a6eaa05a9e8617c9f3503ba8d7c042f45d21fa5..pr-515</code></a><ul><li>1 commit</li><li>changes: 2 Docs</li><li>parts: <span class="chip">docs</span></li></ul></li></ul></section>
+<h2 id="g-pr-515"><code>0a6eaa05a9e8617c9f3503ba8d7c042f45d21fa5..pr-515</code></h2><article class="card" id="c-f73c98418"><header><div><div class="sha">f73c98418 · Cristiano Calcagno · Dec 25, 07:37</div><h3>Purge 45 landed and historical drafts from docs/drafts/</h3></div><span class="pill neutral">no-behaviour-change</span></header>
 <h4 class="change">Why</h4><div class="prose"><p><code>docs/drafts/</code> accumulated 53 Markdown design drafts, 45 of which describe features already implemented in the verifier, completed refactor plans, or historical point-in-time audits whose live specifications live in <code>docs/</code>. Keeping completed designs beside open ones blurs what remains to build and creates stale links across <code>WORK.md</code>, <code>docs/</code>, and <code>.claude/skills/</code>.</p></div>
 <h4 class="change"><span class="act removed">removed</span>Docs <span class="target">docs/drafts/: 45 landed, superseded, or historical drafts</span></h4><div class="prose"><p>Removes 45 Markdown drafts after auditing all 53 against <code>main</code>: - Landed features and architecture: <code>array-proto-handle.md</code>, <code>clean-array-element-reads.md</code>, <code>cli-inspection.md</code>, <code>declarative-foreign-contracts.md</code>, <code>deterministic-work-metric.md</code>, <code>effect-languages.md</code>, <code>effects-of-commands.md</code>, <code>function-replay.md</code>, <code>head-invariant-facts.md</code>, <code>heap-freshness.md</code>, <code>heap-knowledge-canonical.md</code>, <code>integer-types.md</code>, <code>local-object-confinement.md</code>, <code>location-kinds.md</code>, <code>method-effects.md</code>, <code>module-constant-entries.md</code>, <code>module-interface-slice-replay.md</code>, <code>native-bounds.md</code>, <code>on-demand-processing.md</code>, <code>paper-rules-mode.md</code>, <code>per-scc-interfaces.md</code>, <code>proposals-by-the-pass.md</code>, <code>quantified-every-extensions.md</code>, <code>stated-effects.md</code>, <code>step-rules.md</code>, <code>two-state-postconditions.md</code>, <code>typed-array-buffer-apart.md</code>, <code>unification-cleanup-plan.md</code>. - Superseded <code>#115</code> and claims-era notes whose remaining open items live in <code>WORK.md</code>: <code>canonicity.md</code>, <code>checked-bound-annotations.md</code>, <code>element-facts.md</code>, <code>field-paths-and-record-invariants.md</code>, <code>forward-facts.md</code>, <code>keeping-contract-facts-across-calls.md</code>, <code>stated-bodies-regional.md</code>, <code>string-lengths.md</code>, <code>tolerant-frames.md</code>. - Historical snapshots and audits: <code>b-against-the-paper.md</code>, <code>callback-frames-dossier.md</code>, <code>implementation-and-paper-rules.md</code>, <code>parity-interfaces.md</code>, <code>parity-rule-table.md</code>, <code>pretext-bounds-findings.md</code>, <code>rules-at-acceptance.md</code>, <code>tolerant-frames-note-errata.md</code>. Retains the 8 active future-work drafts (<code>abstract-confined-regions.md</code>, <code>collect-declarations-phases.md</code>, <code>correctness-specs.md</code>, <code>modular-architecture-plan.md</code>, <code>native-footprints-from-steps.md</code>, <code>private-representation.md</code>, <code>subtype-decision.md</code>, <code>walk-cost.md</code>) and the 3 cited LaTeX working-note directories (<code>effect-languages-note/</code>, <code>tolerant-frames-note/</code>, <code>tolerant-frames-patterns-note/</code>).</p></div>
 <h4 class="change"><span class="act modified">modified</span>Docs <span class="target">WORK.md, docs/, .claude/skills/, tests/README.md</span></h4><div class="versions"><figure><figcaption>Before</figcaption><div class="prose"><p>Incoming Markdown links pointed to deleted drafts, and <code>WORK.md</code> still listed closed rows for <code>#396</code>/<code>#397</code>/<code>#398</code>, <code>keeping-contract-facts-across-calls.md</code>, and <code>forward-facts.md</code>.</p></div></figure><figure><figcaption>After</figcaption><div class="prose"><p>Every incoming link resolves to its live owning document (<code>ANNOTATIONS.md</code>, <code>ARITHMETIC.md</code>, <code>FOOTPRINTS.md</code>, <code>REFERENCES.md</code>, <code>REQUEST-PROTOCOL.md</code>, <code>SINGLE-PASS.md</code>, <code>SINGLE-PASS-FRONT.md</code>, <code>SINGLE-PASS-PROOF.md</code>, <code>SOURCE-CONTRACTS.md</code>, <code>SOURCE-ELABORATION.md</code>, <code>STATE-AND-REFINEMENT.md</code>, or the cited LaTeX notes), and closed rows are removed from <code>WORK.md</code>.</p></div></figure></div>
 <h4 class="change">Validation</h4><div class="prose"><p><code>node tests/docs.mts</code>: 56 documents, 872 citations in code, 0 problems. <code>node dev/generated-sections.mts --check</code>: generated sections as their producers give them.</p></div>
 <dl class="facts"><dt>Parts</dt><dd><span class="chip">docs</span></dd></dl>
-<details><summary>60 files changed, 61 insertions(+), 13095 deletions(-)</summary><pre class="code"> .claude/skills/paper-rules/SKILL.md                |    8 +-
+<details><summary>60 files changed, 62 insertions(+), 13093 deletions(-)</summary><pre class="code"> .claude/skills/paper-rules/SKILL.md                |    8 +-
  .claude/skills/parity/SKILL.md                     |   18 +-
  .claude/skills/review/SKILL.md                     |    1 -
  WORK.md                                            |   31 +-
@@ -199,7 +199,7 @@ a { color:var(--accent) } :focus-visible { outline:2px solid var(--accent); outl
  docs/SINGLE-PASS.md                                |    3 +-
  docs/SOURCE-REWRITES.md                            |    2 +-
  docs/STAGE-STORE.md                                |    2 +-
- docs/drafts/abstract-confined-regions.md           |    9 +-
+ docs/drafts/abstract-confined-regions.md           |   11 +-
  docs/drafts/array-proto-handle.md                  |   73 -
  docs/drafts/b-against-the-paper.md                 |  209 ---
  docs/drafts/callback-frames-dossier.md             |  606 ---------
@@ -209,7 +209,7 @@ a { color:var(--accent) } :focus-visible { outline:2px solid var(--accent); outl
  docs/drafts/cli-inspection.md                      |  177 ---
  docs/drafts/declarative-foreign-contracts.md       |  150 ---
  docs/drafts/deterministic-work-metric.md           |  150 ---
- docs/drafts/effect-languages.md                    |   91 --
+ docs/drafts/effect-languages.md                    |   90 --
  docs/drafts/effects-of-commands.md                 |  667 ----------
  docs/drafts/element-facts.md                       |   57 -
  docs/drafts/field-paths-and-record-invariants.md   |   73 -
@@ -218,17 +218,17 @@ a { color:var(--accent) } :focus-visible { outline:2px solid var(--accent); outl
  docs/drafts/head-invariant-facts.md                |  193 ---
  docs/drafts/heap-freshness.md                      |  133 --
  docs/drafts/heap-knowledge-canonical.md            |  546 --------
- docs/drafts/implementation-and-paper-rules.md      |  195 ---
+ docs/drafts/implementation-and-paper-rules.md      |  196 ---
  docs/drafts/integer-types.md                       |  240 ----
  docs/drafts/keeping-contract-facts-across-calls.md |  119 --
  docs/drafts/local-object-confinement.md            |  205 ---
- docs/drafts/location-kinds.md                      |  634 ---------
+ docs/drafts/location-kinds.md                      |  630 ---------
  docs/drafts/method-effects.md                      |  738 -----------
  docs/drafts/module-constant-entries.md             |   93 --
  docs/drafts/module-interface-slice-replay.md       |  206 ---
  docs/drafts/native-bounds.md                       |   38 -
  docs/drafts/on-demand-processing.md                |  772 -----------
- docs/drafts/paper-rules-mode.md                    |  208 ---
+ docs/drafts/paper-rules-mode.md                    |  210 ---
  docs/drafts/parity-interfaces.md                   | 1389 --------------------
  docs/drafts/parity-rule-table.md                   |   81 --
  docs/drafts/per-scc-interfaces.md                  |  425 ------
@@ -241,7 +241,7 @@ a { color:var(--accent) } :focus-visible { outline:2px solid var(--accent); outl
  docs/drafts/stated-effects.md                      |  986 --------------
  docs/drafts/step-rules.md                          |  143 --
  docs/drafts/string-lengths.md                      |   60 -
- docs/drafts/tolerant-frames-note-errata.md         |  102 --
+ docs/drafts/tolerant-frames-note-errata.md         |  101 --
  docs/drafts/tolerant-frames.md                     |  639 ---------
  docs/drafts/two-state-postconditions.md            |  289 ----
  docs/drafts/typed-array-buffer-apart.md            |   87 --
