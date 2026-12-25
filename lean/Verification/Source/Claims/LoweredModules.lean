@@ -1,6 +1,6 @@
 module
 
-public import Verification.Source.Claims.Json
+public import Verification.Source.Claims.MemberRun
 
 @[expose] public section
 

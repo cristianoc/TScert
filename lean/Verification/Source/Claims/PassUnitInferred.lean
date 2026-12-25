@@ -4,7 +4,8 @@ public import Verification.Source.Claims.PassUnitHeadline
 import all Verification.Source.Claims.MemberSettle
 import all Verification.Source.Claims.RegionInference
 import all Verification.Source.Claims.PassUnitWrapper
-import all Verification.Source.Claims.Json
+import all Verification.Source.Claims.MemberRun
+import all Verification.Source.Claims.PassMemberPrepared
 
 @[expose] public section
 

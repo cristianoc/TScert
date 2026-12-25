@@ -1,7 +1,9 @@
 module
 
-public import Verification.Source.Claims.Json
-import all Verification.Source.Claims.Json
+public import Verification.Source.Claims.MemberRun
+import all Verification.Source.Claims.MemberRun
+public import Verification.Source.Claims.PassMemberPrepared
+import all Verification.Source.Claims.PassMemberPrepared
 public import Verification.Programs.SinglePassDiagnosis
 
 @[expose] public section
@@ -291,7 +293,7 @@ theorem lackingAtPrepared_eq {f g : FilePlans} {fuel i : Nat}
   | error _ => rw [he] at hprep; cases hprep
   | ok en =>
     rw [he] at hprep
-    simp only [SinglePass.runRecorded] at hprep
+    dsimp only at hprep
     have hq : r₁.qualification = none := Option.eq_none_iff_forall_ne_some.mpr fun _ hx => h4 (by simp [hx])
     have hcb_cand : ∀ (vb : CertificateProducer.VocabularyBase _) (pl : List _) (kn : List _)
         (bc : CodeEntry _ → Bool) (ac : List _) (sa : CertificateProducer.Answered _) (gf : Array _),
@@ -360,6 +362,8 @@ theorem lackingAtPrepared_eq {f g : FilePlans} {fuel i : Nat}
       intro table sumsAnswers qc
       rcases qc with ⟨q, ci⟩
       dsimp only
+      unfold runCodeStep
+      simp only [SinglePass.runRecorded]
       split
       · exact ⟨rfl, fun h => by cases h⟩
       · split
@@ -422,6 +426,8 @@ theorem lackingAtPrepared_eq {f g : FilePlans} {fuel i : Nat}
       intro table sumsAnswers qc
       rcases qc with ⟨q, ci⟩
       dsimp only
+      unfold runCodeStep
+      simp only [SinglePass.runRecorded]
       split
       · exact ⟨rfl, fun h => by cases h⟩
       · split

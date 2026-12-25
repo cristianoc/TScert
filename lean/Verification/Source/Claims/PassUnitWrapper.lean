@@ -1,7 +1,9 @@
 module
 
 public import Verification.Source.Claims.PassUnitMember
-import all Verification.Source.Claims.Json
+import all Verification.Source.Claims.MemberRun
+public import Verification.Source.Claims.RefusalReport
+import all Verification.Source.Claims.RefusalReport
 
 public section
 

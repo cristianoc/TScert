@@ -1,7 +1,7 @@
 // A verifier whose single pass (`Programs/SinglePass.lean`) has opt-in mutations, for the controls showing each check is what
 // refuses some unit (tests/single-pass-controls.mts). Built from the current
 // build's generated C of the pass's module and of the module its generic
-// code is specialized into (`Source/Claims/Json`, the file plans), a
+// code is specialized into (`Source/Claims/MemberRun`, the file plans), a
 // mutation injected at the entry of each definition of the check, its
 // specializations included, compiled and linked by the build's own
 // link response; the verifier, Lean sources and Lake cache are read-only
@@ -64,7 +64,7 @@ export const passMutations: readonly { name: string; check: string; returns: str
 
 /** The modules whose generated C holds the mutated checks' definitions:
  * the pass's, and the file plans' its generic code is specialized into. */
-const mutatedModules = ["Programs/SinglePass", "Source/Claims/Json"];
+const mutatedModules = ["Programs/SinglePass", "Source/Claims/MemberRun"];
 
 /** Build the mutation verifier of the pass in `dir` (a run directory of
  * this process's by default); its path. */
