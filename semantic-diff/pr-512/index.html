@@ -179,8 +179,8 @@ ul.effect .pipeline { color:var(--muted) } ul.effect .now.unsound { color:#b3261
 .ins-facts-head.ins-diff-add, .ins-facts-head.ins-diff-del { padding-left:12px; margin-left:20px }
 .ins-banner.ins-diff-add, .ins-banner.ins-diff-del, .ins-node.stopped.ins-diff-del, .ins-stop.ins-diff-del, .ins-fact.ins-diff-add, .ins-fact.ins-diff-del { box-shadow:none }
 a { color:var(--accent) } :focus-visible { outline:2px solid var(--accent); outline-offset:2px }
-@media (max-width:520px) { dl.facts { grid-template-columns:minmax(0,1fr) } .card > header { flex-direction:column } }</style></head><body><main><header><h1>Commit Records</h1><p class="lede">2 commits, rendered from their records.</p></header>
-<section><h2>Branches</h2><ul class="summary"><li><a href="#g-pr-512"><code>0cb53b3c01f0133fd3ec016c2564243445b265fe..pr-512</code></a><ul><li>2 commits, units 10 verified</li><li>changes: 2 Semantics, 2 Definition, 4 Rule, 2 Trust, 3 Proposal, 2 Wire</li><li>parts: <span class="chip strong">lean-semantics</span> <span class="chip">lean-rules</span> <span class="chip">lean-proofs</span> <span class="chip">parser</span> <span class="chip strong">wire</span> <span class="chip strong">trust</span> <span class="chip">docs</span> <span class="chip">tests</span> <span class="chip">tools</span> <span class="chip">lean-lowering</span></li><li>new trust: <span class="trust">Math.floor, Math.ceil, and Math.trunc return exact safe integer rounding of finite inputs when the rounded result is a safe integer (ECMA-262)</span></li><li>new trust: <span class="trust">Exact&lt;T&gt; own-key bound and @resultElementsFrom on Array.from (pure Exact length record, effectful KeepSpines Exact record without post-call length equality, and Dense array) and Array.prototype.map, checked under Node</span></li><li>wire: LinearTermKind adds &quot;floor&quot; | &quot;ceil&quot; | &quot;trunc&quot;</li><li>wire: CallEffect.resultElementsFrom?: Nat; TypeTerm(object).exact?: true</li></ul></li></ul></section>
+@media (max-width:520px) { dl.facts { grid-template-columns:minmax(0,1fr) } .card > header { flex-direction:column } }</style></head><body><main><header><h1>Commit Records</h1><p class="lede">3 commits, rendered from their records.</p></header>
+<section><h2>Branches</h2><ul class="summary"><li><a href="#g-pr-512"><code>0cb53b3c01f0133fd3ec016c2564243445b265fe..pr-512</code></a><ul><li>3 commits, units 16 verified</li><li>changes: 2 Semantics, 2 Definition, 4 Rule, 3 Trust, 7 Proposal, 2 Wire, 1 Tooling, 1 Theorem</li><li>parts: <span class="chip strong">lean-semantics</span> <span class="chip">lean-rules</span> <span class="chip">lean-proofs</span> <span class="chip">parser</span> <span class="chip strong">wire</span> <span class="chip strong">trust</span> <span class="chip">docs</span> <span class="chip">tests</span> <span class="chip">tools</span> <span class="chip">lean-lowering</span></li><li>new trust: <span class="trust">Math.floor, Math.ceil, and Math.trunc return exact safe integer rounding of finite inputs when the rounded result is a safe integer (ECMA-262)</span></li><li>new trust: <span class="trust">Exact&lt;T&gt; own-key bound and @resultElementsFrom on Array.from (pure Exact length record, effectful KeepSpines Exact record without post-call length equality, and Dense array) and Array.prototype.map, checked under Node</span></li><li>new trust: <span class="trust">Array.from Exact&lt;{ readonly length: number }&gt; unconditional fallback overloads (without post-call result.length === items.length), checked under Node</span></li><li>wire: LinearTermKind adds &quot;floor&quot; | &quot;ceil&quot; | &quot;trunc&quot;</li><li>wire: CallEffect.resultElementsFrom?: Nat; TypeTerm(object).exact?: true</li></ul></li></ul></section>
 <h2 id="g-pr-512"><code>0cb53b3c01f0133fd3ec016c2564243445b265fe..pr-512</code></h2><article class="card" id="c-e77f0b20b"><header><div><div class="sha">e77f0b20b · Cristiano Calcagno · Dec 24, 14:51</div><h3>Add IEEE-754 division rounding terms, Math.floor/ceil/trunc contracts, and unsigned right shift</h3></div><span class="pill ok">verified</span></header>
 <div class="units"><span>binary-search-midpoint.ts#lowerBound</span><span>heap-sift-up.ts#pushHeap</span><span>div-rounding-and-ushr.ts#thirdIndex</span><span>div-rounding-and-ushr.ts#ceilHalfIndex</span><span>div-rounding-and-ushr.ts#truncQuarterIndex</span><span>div-rounding-and-ushr.ts#dynamicDivIndex</span><span>div-rounding-and-ushr.ts#ushrMidpoint</span></div>
 <h4 class="change">Why</h4><div class="prose"><p>Midpoint and parent-index calculations such as <code>Math.floor((lo + hi) / 2)</code> (<code>binary-search-midpoint</code>) and <code>Math.floor((i - 1) / 2)</code> (<code>heap-sift-up</code>) failed verification (<code>evidence search failed: no derivation of its binding-annotation claim</code>) because the verifier discarded all integer bounds on IEEE-754 floating-point division <code>a / b</code>, had no linear term kinds for <code>floor</code>/<code>ceil</code>/<code>trunc</code> of a double, lacked the unsigned right shift rule <code>&gt;&gt;&gt;</code>, and loop-head inference did not propose <code>items.length &gt;= 1</code> after <code>items.push(value)</code> or both lower and upper entry bounds on reassigned indices.</p></div>
@@ -546,5 +546,190 @@ a { color:var(--accent) } :focus-visible { outline:2px solid var(--accent); outl
  tools/foreign-contracts.mts                        |   84 +-
  tools/named-record.mts                             |    3 +-
  tools/type-graph.mts                               |   58 +-</pre></details>
+</article>
+<article class="card" id="c-ac7dadcc8"><header><div><div class="sha">ac7dadcc8 · Cristiano Calcagno · Dec 25, 06:26</div><h3>Fix CI, Pretext, and Census regressions across PRs 510–512</h3></div><span class="pill ok">verified</span></header>
+<div class="units"><span>tools/type-probe.mts#makeProbe</span><span>tools/fragment-classes.mts#classBody</span><span>tools/files.mts#noteInput</span><span>tools/intrinsics.mts#restFromIntrinsic</span><span>pipeline/examples/array-map-2d-rows.ts#fillGridFromMap</span><span>pipeline/examples/array-map-2d-rows.ts#copyGridFromArray</span></div>
+<h4 class="change">Why</h4><div class="prose"><p>CI, Pretext, and Census runs on PR #512 (stacked on PR #511 and PR #510) surfaced eight regressions across tests, Pretext, and <code>tools/</code>: 1. <code>type-probe.mts#makeProbe</code> timed out (&gt;1800s vs 73.57s baseline) after nested meet substitution replaced a nested bounded type parameter with a freshly interned meet node inside a guard callback parameter, triggering a deep instance-table expansion across <code>ts.Node</code>. 2. <code>fragment-classes.mts#classBody</code> timed out (&gt;300s vs 46.26s baseline) when <code>@resultElementsFrom</code> on <code>Array.prototype.map</code> ran a full-pool provisional trace with empty given implications over all ~1500 nodes and checked all ~30 local closures regardless of whether they matched any callback argument type. 3. <code>files.mts#noteInput</code> failed when a bounded/regional function's clean-array overload search accepted an unframed <code>preClean</code> precondition that failed confinement. 4. Guarded disjunction elimination expanded all pairs inside guarded linear facts instead of eliminating only against the new variable, risking quadratic blowup on guarded linear stores. 5. Eight of twelve Pretext files failed after downward loop-head bounds applied to any counter with a lower test even when no length-bounded upper bound held at loop entry. 6. <code>invalid-read-narrows-join</code> failed after required-defined overload refinement propagated through plain property reads and writes. 7. <code>tools/intrinsics.mts#restFromIntrinsic</code> and <code>tests/native-contracts.mts</code> failed because <code>Array.from</code>'s exact <code>{ length }</code> overloads lacked unconditional fallback overloads for unchecked <code>length</code>, and <code>invalid-math-min-spread-object</code> / <code>library-math-extrema</code> failed when the variadic argument-fit gate required all overloads to fit rather than at least one. 8. <code>invalid-array-rest-own-iterator</code> failed early on its helper closure after <code>ReadonlyArray.values()</code> tightened its iterator return type to <code>undefined</code>, and <code>invalid-dictionary-literal-union-key</code>'s diagnostic expectation needed updating for the moved own-index read check.</p></div>
+<h4 class="change"><span class="act modified">modified</span>Proposal <span class="target">type instantiation: nested bounded meets at call sites</span></h4><div class="versions"><figure><figcaption>Before</figcaption><div class="lowering"><div class="map"><code class="src">callees with nested meets</code><div class="result"><span class="to">⇒</span><span class="tgt"><span class="m-text">top-level and nested meets share one interned image map, substituting a synthetic meet node even when a single binder label already covers every part of the nested meet</span>.</span></div></div></div></figure><figure><figcaption>After</figcaption><div class="lowering"><div class="map"><code class="src">callees with nested meets</code><div class="result"><span class="to">⇒</span><span class="tgt"><span class="m-text">top-level meets stay interned for scheme instance checks while nested meets inside compound meets reuse a single covering binder label <code class="m-code">[a]</code> when <code class="m-code">a &lt;: <span class="tk-t">B</span></code> for every part <code class="m-code"><span class="tk-t">B</span></code>, interning only uncovered or multi-label nested meets</span>.</span></div></div></div></figure></div>
+<h4 class="change"><span class="act modified">modified</span>Proposal <span class="target">callback-postcondition search: eligible closure filtering and primitive provisional pool</span></h4><div class="versions"><figure><figcaption>Before</figcaption><div class="lowering"><div class="map"><code class="src">unit with <span class="tk-s">`@resultElementsFrom`</span> call</code><div class="result"><span class="to">⇒</span><span class="tgt"><span class="m-text">run provisional capture-precondition walk with the full type pool and certify every local closure in the unit</span>.</span></div></div></div></figure><figure><figcaption>After</figcaption><div class="lowering"><div class="map"><code class="src">unit with <span class="tk-s">`@resultElementsFrom`</span> call</code><div class="result"><span class="to">⇒</span><span class="tgt"><span class="m-text">filter local closures to those matching a callback argument type at a <code class="m-code">@resultElementsFrom</code> call site, skip the provisional walk when no eligible closure captures variables, and run the provisional walk with only the primitive</span>/<span class="m-text">literal subset of the pool and bounded union-splitting fuel</span>.</span></div></div></div></figure></div>
+<h4 class="change"><span class="act modified">modified</span>Proposal <span class="target">loop-head inference: downward non-counter bounds</span></h4><div class="versions"><figure><figcaption>Before</figcaption><div class="lowering"><div class="map"><code class="src">assigned non-counter variable <span class="tk-k">in</span> a loop</code><div class="result"><span class="to">⇒</span><span class="tgt"><span class="m-text">keep upper bounds from loop entry whenever any lower bound test appears in the loop condition</span>.</span></div></div></div></figure><figure><figcaption>After</figcaption><div class="lowering"><div class="map"><code class="src">assigned non-counter variable <span class="tk-k">in</span> a loop</code><div class="result"><span class="to">⇒</span><span class="tgt"><span class="m-text">keep downward upper bounds and non-negativity only when the loop has a lower test, no upper test, and a length-bounded upper bound already holds at loop entry</span>.</span></div></div></div></figure></div>
+<h4 class="change"><span class="act modified">modified</span>Proposal <span class="target">call lowering: required-defined argument refinement</span></h4><div class="versions"><figure><figcaption>Before</figcaption><div class="lowering"><div class="map"><code class="src">property read, property write, and call callee expressions</code><div class="result"><span class="to">⇒</span><span class="tgt"><span class="m-text">propagate required-defined refinement into operands and retry callee misfits</span>.</span></div></div></div></figure><figure><figcaption>After</figcaption><div class="lowering"><div class="map"><code class="src">indexed reads/writes, arithmetic, unary, comma, and call arguments</code><div class="result"><span class="to">⇒</span><span class="tgt"><span class="m-text">propagate required-defined refinement only where definedness is required, leaving plain property reads</span>/<span class="m-text">writes untouched</span>.</span></div></div></div></figure></div>
+<h4 class="change"><span class="act modified">modified</span>Tooling <span class="target">single-pass clean-array search gate</span></h4><pre class="code"><span class="ln">Gate `preClean` overload selection in the single pass to ordinary</span><span class="ln">(non-bounded, non-regional) local-confinement units, preserving the</span><span class="ln">soundness and step-rebound proofs identically.</span></pre>
+<h4 class="change"><span class="act added">added</span>Theorem <span class="target">targeted linear variable elimination</span></h4><div class="rules"><div class="formulas"><div class="row"><span><span class="m-text">eliminating variable <code class="m-code">v</code> from guarded linear facts <code class="m-code"><span class="tk-t">F</span></code> against base linear</span></span></div><div class="row"><span><span class="m-text">facts <code class="m-code"><span class="tk-t">B</span></code> via <code class="m-code">eliminateAgainst(v, <span class="tk-t">F</span>, <span class="tk-t">B</span>)</code> preserves satisfaction</span><span class="m-rel">:</span></span></div><div class="row"><span>(<var>ρ</var> <span class="m-rel">⊨</span> <var>F</var> ∧ <var>ρ</var> <span class="m-rel">⊨</span> <var>B</var>) ⟹ <var>ρ</var> <span class="m-rel">⊨</span> <span class="m-op">eliminateAgainst</span>(<var>v</var>, <var>F</var>, <var>B</var>).</span></div></div></div>
+<h4 class="change"><span class="act modified">modified</span>Trust <span class="target">Array.from exact-length fallback overloads and variadic fit gate</span></h4><div class="versions"><figure><figcaption>Before</figcaption><div class="prose"><p><code>Array.from</code> on <code>Exact&lt;{ readonly length: number }&gt;</code> stated only overloads with <code>result.length === items.length</code> preconditions; variadic global calls required every overload shape to fit.</p></div></figure><figure><figcaption>After</figcaption><div class="prose"><p><code>Array.from</code> on <code>Exact&lt;{ readonly length: number }&gt;</code> adds unconditional fallback overloads without <code>result.length === items.length</code> (checked under Node), and the variadic global call gate accepts when at least one stated overload fits.</p></div></figure></div>
+<h4 class="change">Effect</h4><ul class="effect"><li><details><summary><code>invalid-read-narrows-join</code> <span class="kind negative">negative</span> <span class="was">failed</span> <span class="arrow">→</span> <span class="now">refused</span> <span class="why">plain property reads/writes no longer trigger required-defined refinement</span></summary><pre class="code"><span class="tk-c">// The second element may rebind d, and the third branches to a member read:</span>
+<span class="tk-c">// past the expression d may be the undefined the second element wrote.</span>
+<span class="tk-c">// wrong([{}], true, true) returns undefined.</span>
+
+<span class="tk-k">type</span> <span class="tk-t">Declaration</span> = { kind?: string; initializer?: string };
+
+<span class="tk-k">export</span> <span class="tk-k">function</span> wrong(list: <span class="tk-k">readonly</span> <span class="tk-t">Declaration</span>[], write: boolean, read: boolean): <span class="tk-t">Declaration</span> {
+  <span class="tk-k">let</span> d = list[<span class="tk-n">0</span>];
+  <span class="tk-k">const</span> k = [d, write ? (d = list[<span class="tk-n">1</span>]) : d, read ? list[<span class="tk-n">0</span>].kind : <span class="tk-n">0</span>];
+  <span class="tk-k">return</span> d;
+}</pre></details></li><li><details><summary><code>invalid-math-min-spread-object</code> <span class="kind negative">negative</span> <span class="was">failed</span> <span class="arrow">→</span> <span class="now">refused</span> <span class="why">variadic global call fit gate checks whether any overload fits</span></summary><pre class="code"><span class="tk-c">// A spread passes each element as an argument: `Math.min(...os)` converts</span>
+<span class="tk-c">// every object by its own `valueOf`, which here writes `seen.value`.</span>
+<span class="tk-k">export</span> <span class="tk-k">function</span> wrong(os: { valueOf(): number }[], seen: { value: <span class="tk-n">0</span> }): <span class="tk-n">0</span> {
+  <span class="tk-c">// @ts-expect-error TypeScript refuses the objects too</span>
+  <span class="tk-t">Math</span>.min(...os);
+  <span class="tk-k">return</span> seen.value;
+}</pre></details></li><li><details><summary><code>library-math-extrema</code> <span class="kind positive">positive</span> <span class="was">failed</span> <span class="arrow">→</span> <span class="now">verified</span> <span class="why">variadic Math.min/Math.max overloads admitted alongside 2-arg overloads</span></summary><pre class="code"><span class="tk-c">// `Math.max` and `Math.min` of numbers written out and spread from arrays, a</span>
+<span class="tk-c">// readable array whose holes the spread reads as `undefined` included, and of</span>
+<span class="tk-c">// no argument (`-Infinity`, `Infinity`); `String.fromCodePoint` and</span>
+<span class="tk-c">// `String.fromCharCode` likewise.</span>
+<span class="tk-k">export</span> <span class="tk-k">function</span> widest(widths: number[]): number {
+  <span class="tk-k">return</span> <span class="tk-t">Math</span>.max(<span class="tk-n">0</span>, ...widths);
+}
+
+<span class="tk-k">export</span> <span class="tk-k">function</span> clamp(x: number, low: number, high: number): number {
+  <span class="tk-k">return</span> <span class="tk-t">Math</span>.min(<span class="tk-t">Math</span>.max(x, low), high);
+}
+
+<span class="tk-k">export</span> <span class="tk-k">function</span> bounds(xs: <span class="tk-k">readonly</span> number[]): [number, number] {
+  <span class="tk-k">return</span> [<span class="tk-t">Math</span>.min(...xs), <span class="tk-t">Math</span>.max(...xs)];
+}
+
+<span class="tk-k">export</span> <span class="tk-k">function</span> extremes(): number {
+  <span class="tk-k">return</span> <span class="tk-t">Math</span>.max() - <span class="tk-t">Math</span>.min();
+}
+
+<span class="tk-k">export</span> <span class="tk-k">function</span> decode(points: <span class="tk-k">readonly</span> number[], first: number): string {
+  <span class="tk-k">return</span> <span class="tk-t">String</span>.fromCodePoint(first, ...points);
+}
+
+<span class="tk-k">export</span> <span class="tk-k">function</span> units(codes: number[]): string {
+  <span class="tk-k">return</span> <span class="tk-t">String</span>.fromCharCode(...codes) + <span class="tk-t">String</span>.fromCharCode();
+}</pre></details></li><li><details><summary><code>invalid-array-rest-own-iterator</code> <span class="kind negative">negative</span> <span class="was">failed</span> <span class="arrow">→</span> <span class="now">refused</span> <span class="why">helper uses [Symbol.iterator]() so refusal occurs on the own-iterator claim</span></summary><pre class="code"><span class="tk-c">// The array invariant excludes an own Symbol.iterator. Replacing it runs</span>
+<span class="tk-c">// arbitrary code during rest collection and can violate the growth promise.</span>
+<span class="tk-k">export</span> <span class="tk-k">function</span> changed(
+  xs: number[],
+  victim: number[],
+): <span class="tk-t">Effects</span>&lt;{ values: <span class="tk-s">&quot;any&quot;</span>; spines: <span class="tk-s">&quot;grow&quot;</span> }, number&gt; {
+  <span class="tk-k">const</span> alias: { [<span class="tk-t">Symbol</span>.iterator]: () =&gt; <span class="tk-t">Iterator</span>&lt;number&gt; } = xs;
+  alias[<span class="tk-t">Symbol</span>.iterator] = (): <span class="tk-t">Iterator</span>&lt;number&gt; =&gt; {
+    victim.pop();
+    <span class="tk-k">return</span> [<span class="tk-n">1</span>][<span class="tk-t">Symbol</span>.iterator]();
+  };
+  <span class="tk-k">const</span> [...tail] = xs;
+  <span class="tk-k">return</span> tail.length;
+}</pre></details></li><li><details><summary><code>invalid-dictionary-literal-union-key</code> <span class="kind negative">negative</span> <span class="was">failed</span> <span class="arrow">→</span> <span class="now">refused</span> <span class="why">expected diagnostic updated for own-index read check</span></summary><pre class="code"><span class="tk-c">// A dictionary read at a key that may be any string or one literal,</span>
+<span class="tk-c">// `string | &quot;&quot;` as a `let` holds it after a write of `&quot;&quot;`: the key is any</span>
+<span class="tk-c">// string, so the read may find a member every object inherits from</span>
+<span class="tk-c">// `Object.prototype` (`constructor` at the key &quot;constructor&quot;), a function</span>
+<span class="tk-c">// where the dictionary's type says an array or nothing. Pretext's</span>
+<span class="tk-c">// line-breaks.ts#getWebKitLineRules reads its quote remaps so</span>
+<span class="tk-c">// (blocker-pretext-widened-key-read).</span>
+<span class="tk-k">const</span> remaps: <span class="tk-t">Record</span>&lt;string, <span class="tk-k">readonly</span> number[]&gt; = { <span class="tk-s">&quot;&quot;</span>: [<span class="tk-n">0</span>], ab: [<span class="tk-n">1</span>] };
+
+<span class="tk-k">export</span> <span class="tk-k">function</span> remapOf(locale: string): <span class="tk-k">readonly</span> number[] {
+  <span class="tk-k">let</span> name = locale;
+  <span class="tk-k">let</span> remap = remaps[name];
+  <span class="tk-k">while</span> (remap === <span class="tk-k">undefined</span>) {
+    <span class="tk-k">const</span> cut = name.lastIndexOf(<span class="tk-s">&quot;_&quot;</span>);
+    name = cut &lt; <span class="tk-n">0</span> ? <span class="tk-s">&quot;&quot;</span> : name.slice(<span class="tk-n">0</span>, cut);
+    remap = remaps[name];
+  }
+  <span class="tk-k">return</span> remap;
+}</pre></details></li><li><details><summary><code>array-map-2d-rows</code> <span class="kind positive">positive</span> <span class="was">verified</span> <span class="arrow">→</span> <span class="now">verified</span> <span class="why">primitive-pool provisional walk preserves capture preconditions</span></summary><pre class="code"><span class="tk-c">// Callback-postcondition lifting (`@resultElementsFrom`) applies uniformly to</span>
+<span class="tk-c">// both `Array.prototype.map` and `Array.from`: each row's length is known to</span>
+<span class="tk-c">// equal `n + 1`, so indexed reads/writes and constant `[0][0]` access verify.</span>
+<span class="tk-k">export</span> <span class="tk-k">function</span> fillGridFromMap(
+  rows: <span class="tk-k">readonly</span> number[],
+  cols: <span class="tk-k">readonly</span> number[],
+): number {
+  <span class="tk-k">const</span> n: number = cols.length;
+  <span class="tk-k">if</span> (rows.length === <span class="tk-n">0</span>) {
+    <span class="tk-k">return</span> <span class="tk-n">0</span>;
+  }
+  <span class="tk-k">const</span> grid: number[][] = rows.map((seed: number): number[] =&gt;
+    <span class="tk-k">new</span> <span class="tk-t">Array</span>&lt;number&gt;(n + <span class="tk-n">1</span>).fill(seed),
+  );
+  <span class="tk-k">for</span> (<span class="tk-k">let</span> i: number = <span class="tk-n">0</span>; i &lt; grid.length; i += <span class="tk-n">1</span>) {
+    <span class="tk-k">for</span> (<span class="tk-k">let</span> j: number = <span class="tk-n">0</span>; j &lt; n; j += <span class="tk-n">1</span>) {
+      grid[i][j + <span class="tk-n">1</span>] = grid[i][j] + <span class="tk-n">1</span>;
+    }
+  }
+  <span class="tk-k">return</span> grid[<span class="tk-n">0</span>][<span class="tk-n">0</span>];
+}
+
+<span class="tk-k">export</span> <span class="tk-k">function</span> copyGridFromArray(
+  rows: <span class="tk-k">readonly</span> number[],
+  cols: <span class="tk-k">readonly</span> number[],
+): number {
+  <span class="tk-k">const</span> n: number = cols.length;
+  <span class="tk-k">if</span> (rows.length === <span class="tk-n">0</span>) {
+    <span class="tk-k">return</span> <span class="tk-n">0</span>;
+  }
+  <span class="tk-k">const</span> grid: number[][] = <span class="tk-t">Array</span>.<span class="tk-k">from</span>(rows, (seed: number): number[] =&gt;
+    <span class="tk-k">new</span> <span class="tk-t">Array</span>&lt;number&gt;(n + <span class="tk-n">1</span>).fill(seed),
+  );
+  <span class="tk-k">for</span> (<span class="tk-k">let</span> i: number = <span class="tk-n">0</span>; i &lt; grid.length; i += <span class="tk-n">1</span>) {
+    grid[i][n] = grid[i][<span class="tk-n">0</span>];
+  }
+  <span class="tk-k">return</span> grid[<span class="tk-n">0</span>][n];
+}</pre></details></li><li><details><summary><code>array-from-union-mapfn-param</code> <span class="kind positive">positive</span> <span class="was">verified</span> <span class="arrow">→</span> <span class="now">verified</span> <span class="why">uncovered multi-label nested meets stay interned</span></summary><pre class="code"><span class="tk-k">export</span> <span class="tk-k">function</span> mapUnion(xs: <span class="tk-k">readonly</span> (string | number)[]): string[] {
+  <span class="tk-k">return</span> <span class="tk-t">Array</span>.<span class="tk-k">from</span>(xs, (v: string | number): string =&gt; <span class="tk-s">&quot;x&quot;</span>);
+}</pre></details></li></ul>
+<h4 class="change">Inspection <span class="target">array-map-2d-rows#fillGridFromMap -dcalculus -dfacts</span></h4><details class="ins-src"><summary>Source: <code>pipeline/examples/array-map-2d-rows.ts</code></summary><pre class="code"><span class="tk-c">// Callback-postcondition lifting (`@resultElementsFrom`) applies uniformly to</span>
+<span class="tk-c">// both `Array.prototype.map` and `Array.from`: each row's length is known to</span>
+<span class="tk-c">// equal `n + 1`, so indexed reads/writes and constant `[0][0]` access verify.</span>
+<span class="tk-k">export</span> <span class="tk-k">function</span> fillGridFromMap(
+  rows: <span class="tk-k">readonly</span> number[],
+  cols: <span class="tk-k">readonly</span> number[],
+): number {
+  <span class="tk-k">const</span> n: number = cols.length;
+  <span class="tk-k">if</span> (rows.length === <span class="tk-n">0</span>) {
+    <span class="tk-k">return</span> <span class="tk-n">0</span>;
+  }
+  <span class="tk-k">const</span> grid: number[][] = rows.map((seed: number): number[] =&gt;
+    <span class="tk-k">new</span> <span class="tk-t">Array</span>&lt;number&gt;(n + <span class="tk-n">1</span>).fill(seed),
+  );
+  <span class="tk-k">for</span> (<span class="tk-k">let</span> i: number = <span class="tk-n">0</span>; i &lt; grid.length; i += <span class="tk-n">1</span>) {
+    <span class="tk-k">for</span> (<span class="tk-k">let</span> j: number = <span class="tk-n">0</span>; j &lt; n; j += <span class="tk-n">1</span>) {
+      grid[i][j + <span class="tk-n">1</span>] = grid[i][j] + <span class="tk-n">1</span>;
+    }
+  }
+  <span class="tk-k">return</span> grid[<span class="tk-n">0</span>][<span class="tk-n">0</span>];
+}
+
+<span class="tk-k">export</span> <span class="tk-k">function</span> copyGridFromArray(
+  rows: <span class="tk-k">readonly</span> number[],
+  cols: <span class="tk-k">readonly</span> number[],
+): number {
+  <span class="tk-k">const</span> n: number = cols.length;
+  <span class="tk-k">if</span> (rows.length === <span class="tk-n">0</span>) {
+    <span class="tk-k">return</span> <span class="tk-n">0</span>;
+  }
+  <span class="tk-k">const</span> grid: number[][] = <span class="tk-t">Array</span>.<span class="tk-k">from</span>(rows, (seed: number): number[] =&gt;
+    <span class="tk-k">new</span> <span class="tk-t">Array</span>&lt;number&gt;(n + <span class="tk-n">1</span>).fill(seed),
+  );
+  <span class="tk-k">for</span> (<span class="tk-k">let</span> i: number = <span class="tk-n">0</span>; i &lt; grid.length; i += <span class="tk-n">1</span>) {
+    grid[i][n] = grid[i][<span class="tk-n">0</span>];
+  }
+  <span class="tk-k">return</span> grid[<span class="tk-n">0</span>][n];
+}</pre></details><div class="versions"><figure><figcaption>Before</figcaption><div class="inspection"><div class="ins-panel summary"><div class="ins-node stopped ins-diff-del"><span class="ins-nmark">✗</span><span class="ins-nid">n28:</span><span class="ins-term"><span class="ins-slot">%grid</span>.[][<span class="tk-n">0</span>]</span><span class="ins-cont">→ n27</span><span class="ins-loc"><span class="ins-line">line 20</span> <code>grid[<span class="tk-n">0</span>]</code></span></div><div class="ins-stop ins-diff-del"><span class="ins-stop-badge">✗ STOPPED AT n28</span> <span class="ins-stop-why">refused: expression at node 28: %grid.[][0]</span></div></div></div></figure><figure><figcaption>After</figcaption><div class="inspection"><div class="ins-panel summary"><div class="ins-banner ok ins-diff-add"><span class="pill ok">✓ verified</span><code class="ins-file">pipeline/examples/array-map-2d-rows.ts</code><span class="ins-metrics"><span class="ins-metric">2 units</span></span></div><div class="ins-unit ins-diff-add"><span class="ins-mark ok">✓</span><span class="unit">fillGridFromMap@252</span><span class="verdict ok">[verified]</span></div><div class="ins-unit ins-diff-add"><span class="ins-mark ok">✓</span><span class="unit">copyGridFromArray@710</span><span class="verdict ok">[verified]</span></div></div></div></figure></div>
+<h4 class="change">Soundness</h4><div class="prose"><p><code>unitAccepted_sound</code> and <code>PassUnitSafe</code> are unchanged in statement and proved with zero <code>sorry</code> and zero new axioms (<code>Verification.Tests.AxiomCheck</code> and <code>TolerantFrames.Tests.AxiomCheck</code> pass). <code>Linear.eliminateAgainst_sound</code>, <code>HeapKnowledge.eliminateEithers_holds</code>, <code>computeCbPostCodes_accepted</code>, and the <code>TolerantFrames</code> driver threading of <code>searchPreClean</code> are proved in Lean. All 32 native bound contracts pass under Node with 0 exempted, and all 184 single-pass controls pass.</p></div>
+<h4 class="change">Validation</h4><div class="prose"><p>Local <code>lake build --log-level=warning</code> (1294/1294 jobs, 0 warnings), <code>TolerantFrames.Tests.AxiomCheck</code> (366/366 jobs), <code>tools</code> and <code>tools/contracts</code> <code>tsc</code>, <code>tools/unchecked.mts</code>, <code>tests/json-field-names.mts</code> (19/19), <code>tests/native-contracts.mts</code> (32/32 under Node, 0 exempted), <code>tests/docs.mts</code> (104 docs, 872 citations, 0 problems), <code>dev/generated-sections.mts --check</code>, <code>tests/node-runs.mts</code>, <code>tests/single-pass-controls.mts</code> (184/184), 19/19 targeted pipeline cases, 12/12 Pretext files (<code>tests/pretext/src/*.ts</code>), and solo modular census on <code>type-probe.mts#makeProbe</code> (71.68s, 5/5 units), <code>fragment-classes.mts#classBody</code> (106.89s, 1/1 units), <code>files.mts#noteInput</code> (15s, 1/1 units), and <code>intrinsics.mts#restFromIntrinsic</code> (0.49s, 77/77 units).</p></div>
+<dl class="facts"><dt>Parts</dt><dd><span class="chip">lean-rules</span> <span class="chip">lean-proofs</span> <span class="chip">lean-lowering</span> <span class="chip strong">trust</span> <span class="chip">tests</span> <span class="chip">tools</span></dd><dt>Lean</dt><dd>Linear.eliminateAgainst · Linear.eliminateAgainst_sound · HeapKnowledge.eliminateEithers_holds · SinglePass.WalkEnv.searchPreClean · TolerantFrames.RunCall.searchPreClean · SourceClaimJson.unitResultElementsCbArgs · SourceClaimJson.codeMatchesCbArgs · SourceClaimJson.computeCbPostCodes_with_candidates · SourceClaimJson.PassUnit.computeCbPostCodes_accepted · SourceSynthesis.nestedMeetsIn</dd><dt>Trust</dt><dd><span class="trust">Array.from Exact&lt;{ readonly length: number }&gt; unconditional fallback overloads (without post-call result.length === items.length), checked under Node</span></dd><dt>Measured</dt><dd>type-probe.mts#makeProbe &gt;1800s timeout -&gt; 71.68s verified (solo modular census) · fragment-classes.mts#classBody &gt;300s timeout -&gt; 106.89s verified (solo modular census) · tests/pretext/src/*.ts 4/12 -&gt; 12/12 files verified</dd><dt>Tests</dt><dd><span class="test pos">library-math-extrema</span> <span class="test pos">array-map-2d-rows</span> <span class="test pos">array-from-union-mapfn-param</span> <span class="test neg">invalid-read-narrows-join</span> <span class="test neg">invalid-math-min-spread-object</span> <span class="test neg">invalid-array-rest-own-iterator</span> <span class="test neg">invalid-dictionary-literal-union-key</span></dd></dl>
+<details><summary>20 files changed, 354 insertions(+), 147 deletions(-)</summary><pre class="code"> lean/Verification/Programs/SinglePass.lean         |  36 +++++--
+ .../Programs/TolerantFramesDriverEntry.lean        |   4 +-
+ .../Programs/TolerantFramesDriverSummaries.lean    |  15 +--
+ .../Programs/TolerantFramesDriverVisitRest.lean    |   7 +-
+ .../Programs/TolerantFramesDriverWalk.lean         |  41 ++++++--
+ .../Programs/TolerantFramesNodeLabels.lean         |   9 +-
+ .../Programs/TolerantFramesStepLink.lean           |   4 +-
+ .../Programs/TolerantFramesStepSummaries.lean      |   4 +-
+ .../Programs/TolerantFramesVisitSummaries.lean     |   4 +-
+ .../Semantics/Facts/HeapKnowledge.lean             |  20 ++--
+ lean/Verification/Semantics/Footprints/Linear.lean |  86 +++++++++++++++
+ lean/Verification/Source/Claims/HeadInference.lean |  21 +++-
+ lean/Verification/Source/Claims/Json.lean          |  82 ++++++++++++---
+ .../Source/Claims/PassUnitMemberRun.lean           |   5 +-
+ lean/Verification/Source/Synthesis.lean            | 116 +++++++++++----------
+ pipeline/cases.mts                                 |   2 +-
+ .../examples/invalid-array-rest-own-iterator.ts    |   2 +-
+ tests/native-contracts.mts                         |  19 +---
+ tools/contracts/globals.d.ts                       |   8 +-
+ tools/declaration-globals.mts                      |  16 ++-</pre></details>
 </article>
 </main></body></html>
