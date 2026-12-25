@@ -414,7 +414,7 @@ function zeros(n: number): Effects<{}, Fresh<Dense<number[]>>> {
 ## Effect-language annotations
 
 Annotations for bounded effect polymorphism, confined module state, and scoped
-callback preconditions ([An effect language for TScert](drafts/effect-languages.md)),
+callback preconditions ([the Effect languages paper](REFERENCES.md#the-effect-languages-paper)),
 declared in `tools/resolvable.d.ts` (`@cristianoc/tscert/effects`) and checked
 by the proved verifier (`SinglePass`, `EffectSpecCheck`, `LocalConfinement`,
 `PolyCalls`, `ScopedCallbacks`) under `unitAccepted_sound`.

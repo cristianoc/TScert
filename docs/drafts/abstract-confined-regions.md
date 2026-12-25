@@ -114,8 +114,7 @@ existing pieces directly:
 3. **No-forge local confinement**
    (`lean/Verification/Semantics/Reach/Confinement.lean`,
    `lean/Verification/Programs/LocalConfinement.lean`,
-   `lean/Verification/Programs/TolerantFramesConfined.lean`,
-   [local object confinement](local-object-confinement.md), proved):
+   `lean/Verification/Programs/TolerantFramesConfined.lean`, proved):
 
    ```text
    NoPriv Priv v        ⟺  ∀ l, Leaves allC v l → ¬ Priv l
@@ -136,8 +135,8 @@ existing pieces directly:
    `TolerantFrames.nodesChecked_confined` with zero client trust.
 
 4. **Effect variables, declared reach, and named effects**
-   ([effect languages](effect-languages.md), proved in `SinglePass`,
-   `EffectSpecCheck`, `PolyCalls`, `ScopedCallbacks`):
+   ([the Effect languages paper](../REFERENCES.md#the-effect-languages-paper),
+   proved in `SinglePass`, `EffectSpecCheck`, `PolyCalls`, `ScopedCallbacks`):
 
    ```text
    BoundRule:  Within θ Φ s₀ ∧ Reaches s₀ s ∧ Anchored θ s₀ ∧ Same Φ s₀ s  ⟹  Incl θ Φ s
@@ -340,7 +339,7 @@ collection-specific rules.
 ### 1. Abstract regions (data groups)
 
 Abstract regions extend named effects $`N(x_1, \dots, x_n) \triangleq \Phi`$
-([effect languages](effect-languages.md), `note.tex` Definition 11, cited)
+([the Effect languages paper](../REFERENCES.md#the-effect-languages-paper), `note.tex` Definition 11, cited)
 from transparent abbreviations to opaque region members on classes and
 modules (the data-group abstraction in frame specifications, related in spirit
 to [Leino 2010](../REFERENCES.md#leino-2010) and
@@ -470,7 +469,7 @@ or module $`M`$, with zero caller burden:
 
 Let $`\mathrm{Types}(\mathrm{Acc}(T))`$ be the set of types reachable from
 type $`T`$ along the finite access paths $`\mathrm{Acc}(T)`$ of declared reach
-([effect languages](effect-languages.md), `note.tex` Definition 4, cited),
+([the Effect languages paper](../REFERENCES.md#the-effect-languages-paper), `note.tex` Definition 4, cited),
 with declared reach $`x.\ast\ast_T`$ defined so that when a confined class
 $`C`$ is reached at path $`a \in \mathrm{Acc}(T)`$, $`x.\ast\ast_T`$ includes
 $`(x\,a).@\mathrm{rep}`$ (or any public summary fields of $`C`$).

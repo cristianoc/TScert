@@ -1102,7 +1102,7 @@ whose `entry` and `span` were `entries.shift()` and `spans.shift()`. A
 `shift` of a spine the call did not allocate changes it beyond `grow`, so a
 statement of `{value: any, spine: grow}` on the gate's lowering code, which
 `expr`'s contract closure needs
-([the draft's §5](drafts/method-effects.md#5-what-a-statement-may-say)),
+([stated effects](SOURCE-ELABORATION.md#stated-effects)),
 does not hold of a body calling them, although no reader keeps either stack
 and no other code reaches the site lists. Showing that a shrinking spine is
 unreachable from the caller is the

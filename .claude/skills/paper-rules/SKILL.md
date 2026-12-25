@@ -26,16 +26,16 @@ walkLines<{ "lines[*]": "extend" }>(p, w => p.widths.push(0))    // refused
 
 ## Where things are
 
-- **The paper**: [docs/drafts/effect-languages.md](../../../docs/drafts/effect-languages.md)
-  and its LaTeX (`docs/drafts/effect-languages-note/`). One effect language:
+- **The paper**: [the Effect languages paper](../../../docs/REFERENCES.md#the-effect-languages-paper)
+  (`docs/drafts/effect-languages-note/`). One effect language:
   an effect is a relation between heaps with an explicit `else`, bounds are
   effects, every check is inclusion. Section "The effects TScert has" maps
   the existing footprints to it.
 - **The rules in Lean**: proved directly in the single-pass verifier
   (`SinglePass`, `EffectSpecCheck`, `LocalConfinement`, `PolyCalls`,
   `ScopedCallbacks`) under `unitAccepted_sound`.
-- **The mode's design**:
-  [docs/drafts/paper-rules-mode.md](../../../docs/drafts/paper-rules-mode.md).
+- **Annotations and proved pass**:
+  [docs/ANNOTATIONS.md](../../../docs/ANNOTATIONS.md#effect-language-annotations).
 - **The Pretext copy and its verdicts**: `tests/pretext/`.
 - **Branch**: work lands on `main` via pull requests.
 - **Issues for unsafe assumes**: each `paperAssume` names its tracking issue;
