@@ -122,6 +122,11 @@ import all Verification.Programs.TolerantFramesMergeHead
 import all Verification.Programs.TolerantFramesMergeHolds
 import all Verification.Programs.TolerantFramesMergeJoin
 import all Verification.Programs.TolerantFramesPoly
+import all Verification.Programs.TolerantFramesPoly.CallInstBounds
+import all Verification.Programs.TolerantFramesPoly.CallInstCallbacks
+import all Verification.Programs.TolerantFramesPoly.CallInstCtx
+import all Verification.Programs.TolerantFramesPoly.CallInstEmbed
+import all Verification.Programs.TolerantFramesPoly.CallInstHelpers
 import all Verification.Programs.TolerantFramesPoly.CallInstSound
 import all Verification.Programs.TolerantFramesPoly.Helpers
 import all Verification.Programs.TolerantFramesPoly.SelfPolySteps
