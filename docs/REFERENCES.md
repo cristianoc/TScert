@@ -116,11 +116,9 @@ The project takes from it the definitions of its logic of fact preservation:
 locations by kind, changes, regions, effects and their action, the modality,
 support and respect, the tolerant frame theorem, its axioms and rules, and
 two-state postconditions. Its model rules are the theorems of
-`lean/Verification/Semantics/Framing/IndexedStates.lean`,
-`lean/Verification/Semantics/Framing/AdmissibleCells.lean` and
-`lean/Verification/FramingLogic/TolerantFrames/Instances.lean`, checked by
-`lean/Verification/Tests/AxiomCheck.lean` (the first two) and
-`lean/Verification/FramingLogic/TolerantFrames/Tests/AxiomCheck.lean` (the third). The rule that the Lean
+`lean/Verification/Semantics/Framing/IndexedStates.lean` and
+`lean/Verification/Semantics/Framing/AdmissibleCells.lean`, checked by
+`lean/Verification/Tests/AxiomCheck.lean`. The rule that the Lean
 states each of its notions as the note defines it is in
 [AGENTS.md](../AGENTS.md#general-statements-no-lists-of-special-cases).
 
@@ -137,13 +135,11 @@ between heaps with an explicit change for uncovered locations, effect
 variables are bounded by effects, and every check is inclusion; it maps
 TScert's verified footprints to the monomorphic fragment $`\mathcal L_0`$
 and applies the language to Pretext's line walkers and core layout
-modules. All nine rules (`Bound`, `Anch`, `Meet`, `Inst`, `Confined`,
-`Callback-Inv`, `Fields-Disj`, `Plain-Cells-Disj`, `Elem-Len-Extend`) are
-mechanized in Lean over an idealised heap model
-(`lean/Verification/FramingLogic/EffectLanguage/{Rules,Model}.lean`) and
-exercised through `paper-rules-prototype` (105/105 units across Pretext's
-four core modules with zero `paperAssume`s); soundness for the full
-language in TScert's calculus remains conjectured.
+modules. Bounded effect variables, confined module state (`@state`), object-field
+and typed-array regions, and callback preconditions are proved in Lean
+over TScert's indexed heap model (`SinglePass`, `EffectSpecCheck`,
+`LocalConfinement`, `PolyCalls`, `ScopedCallbacks`) under
+`unitAccepted_sound`.
 **Discussed in** [effect languages](drafts/effect-languages.md).
 
 

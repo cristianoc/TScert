@@ -167,7 +167,7 @@ When the user asks for `--explain`, `-dcalculus`, `-dfacts`, or `-deffects`, `pi
    - `lean/Verification/Programs/DebugText.lean`: add small helpers for rendering `PromiseCalls.Implication`, `Footprints.Closed`, `EffectSpec`, and `CallEffects.TypePromise` cleanly.
    - `lean/Verification/Programs/SinglePass.lean`: add `walkInspectJson` right beside `walkText` and pass it as the defaulted `_inspect` arg to `dumpWalk` (0 proof edits, 0 new axioms).
    - `lean/Verification/Source/UnitCheck.lean`: add the read-only `"inspect-unit"` op to `unitWorker` (reusing `computeUnit`'s front-end setup + `DebugText` + `takeInspectWalks`, leaving `computeUnit`, `unitResult`, `UnitOutput`, and `unitAccepted_sound` untouched).
-   - Verify full Lean build + both `AxiomCheck` modules (`0` warnings, `0` `sorry`, `0` project axioms).
+   - Verify full Lean build + `Verification.Tests.AxiomCheck` (`0` warnings, `0` `sorry`, `0` project axioms).
 2. **Commit 2 (TypeScript CLI & Pipeline):**
    - `pipeline/unit-scheduler.mts`: optionally retain per-unit `UnitInput` payload and published `UnitInterface` summaries when inspection is requested (`collectInspection?: boolean`, default `false` so normal runs allocate nothing extra), and export a helper `inspectUnits(...)` calling `"inspect-unit"` on `--unit-worker`.
    - `pipeline/inspect-cli.mts` (added to `unkeyed` in `pipeline/stage-execution.mts` and documented in `docs/STAGE-STORE.md#keys`):

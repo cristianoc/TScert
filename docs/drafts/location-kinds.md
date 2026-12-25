@@ -26,12 +26,8 @@ Claims are labelled **proved**, with the Lean name, in those modules and in
 [KindsEffects](../../lean/Verification/Semantics/Framing/KindsEffects.lean),
 [ElementWrites](../../lean/Verification/Semantics/Footprints/ElementWrites.lean)
 (below the call effects, so that their postconditions can state the view
-write) and
-[KindsModelRules](../../lean/Verification/FramingLogic/TolerantFrames/KindsModelRules.lean),
-each theorem checked by the
-[axiom check](../../lean/Verification/Tests/AxiomCheck.lean), and those of
-KindsModelRules by
-[the paper's axiom check](../../lean/Verification/FramingLogic/TolerantFrames/Tests/AxiomCheck.lean). Claims not yet established are
+write), each theorem checked by the
+[axiom check](../../lean/Verification/Tests/AxiomCheck.lean). Claims not yet established are
 labelled **planned**.
 
 ## The existing mechanism this extends

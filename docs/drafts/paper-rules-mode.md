@@ -42,9 +42,10 @@ alternatives, so the fact is dropped and `walk` is refused at `xs[c.i]`.
 
 Three parts, each its own step.
 
-**1. The rules file.** A Lean module,
-`Verification/FramingLogic/EffectLanguage/Rules.lean`, defines each rule of the
-paper the mode uses as a proposition over a semantics, and bundles them:
+**1. The rules file (archived).** Originally specified in
+`Verification/FramingLogic/EffectLanguage/Rules.lean` (retired; see
+[Integration into the proved pass](#integration-into-the-proved-pass)), defining
+each rule of the paper the mode uses as a proposition over a semantics:
 
 ```lean
 structure Semantics where                    -- states, transitions, effect actions, …
@@ -79,9 +80,9 @@ axiom, so it builds under `warningAsError` and passes the axiom checks
 unchanged. The rules of the paper that TScert already proves (Frame,
 Seq-Eff, Call, Fun) are not in it; the mode uses their existing theorems.
 
-**2. The idealised model.**
-`Verification/FramingLogic/EffectLanguage/Model.lean` gives the paper's effects a
-meaning over the heaps, regions and changes of
+**2. The idealised model (archived).** Originally
+`Verification/FramingLogic/EffectLanguage/Model.lean` (retired), giving the
+paper's effects a meaning over the heaps, regions and changes of
 `Verification.Semantics.Footprints.Footprints`, the ones the verifier's `Post` reads. A
 state is a heap; an effect is a list of atoms, their meet; an atom is an
 effect of the paper with its `else` and the environment its regions are read
@@ -165,7 +166,8 @@ The effect-language rules (`AtMost<P>`, `Effects<P, T>`, `Join<E, P>`,
 `ScopedCallbacks`, `TolerantFramesConfined`, `TolerantFramesPoly`) and checked
 directly by `verifier` under `mode8Accepted_sound` with zero project axioms.
 The standalone prototype (`paper-rules-prototype`, `SinglePass.PassLayer`,
-`dev/paper-annotations.mts`, `dev/paper-rules.mts`, and `paperKeptFactsSurvive`)
+`dev/paper-annotations.mts`, `dev/paper-rules.mts`, `paperKeptFactsSurvive`,
+and `Verification/FramingLogic/EffectLanguage/{Rules,Model}.lean`)
 has been retired; all 12 Pretext modules (`tests/pretext/src/*.ts`,
 410 units) verify directly via `pipeline/verify-source.mts`.
 

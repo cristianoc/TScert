@@ -5,10 +5,9 @@ indexed model states differently, each with the Lean theorem that replaces it,
 so that the note can be revised from this list. Each item gives the note's
 claim, the model's statement, and its label: **proved** (Lean name),
 **false as stated** (a Lean counter-model), or **not formalized** (observed in
-the definitions). The theorems are in
-`lean/Verification/FramingLogic/TolerantFrames/ModelLoop.lean`,
-`Bridges/ModelTyped.lean` and `ModelRules.lean` (namespace
-`Verification.TolerantFrames`), beside the modules
+the definitions). The standalone bridge theorems named below (`ModelLoop`,
+`ModelTyped`, `ModelRules`) lived in the removed companion formalisation; the
+active model and pass proofs live in the modules
 [the Lean reading of the note](../SINGLE-PASS-PROOF.md) owns. The
 differences in the model's states and transitions themselves are listed in
 [what the model requires beyond the note](../SINGLE-PASS-PROOF.md#what-the-model-requires-beyond-the-note).

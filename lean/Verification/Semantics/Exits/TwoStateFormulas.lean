@@ -20,8 +20,7 @@ the assertion arena and its satisfaction (§4, "Syntax", "Atoms",
 "Satisfaction"); substitutions of slots by witnesses (I5); and the two-state
 formulas with the operational posts they read (I4, `Formula`, `Holds`). The
 lemmas about these definitions are stated in the modules that use them:
-`TolerantFrames`, `ParityAssertions`, `ParityEvidence`, `ParityDerivations`
-and `CallEffects`. -/
+`AssertionScopes`, `ExitSchemas` and `CallEffects`. -/
 
 namespace Verification.CallEffects
 open HeapObservations

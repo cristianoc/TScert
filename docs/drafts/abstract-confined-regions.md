@@ -136,9 +136,8 @@ existing pieces directly:
    `TolerantFrames.nodesChecked_confined` with zero client trust.
 
 4. **Effect variables, declared reach, and named effects**
-   ([effect languages](effect-languages.md),
-   `lean/Verification/FramingLogic/EffectLanguage/Rules.lean`,
-   `lean/Verification/FramingLogic/EffectLanguage/Model.lean`):
+   ([effect languages](effect-languages.md), proved in `SinglePass`,
+   `EffectSpecCheck`, `PolyCalls`, `ScopedCallbacks`):
 
    ```text
    BoundRule:  Within θ Φ s₀ ∧ Reaches s₀ s ∧ Anchored θ s₀ ∧ Same Φ s₀ s  ⟹  Incl θ Φ s
@@ -602,7 +601,7 @@ each modelled concern sits beside its existing owner:
 | Outside values & trust | [Trust surface](../DESIGN.md#trust-surface), `tools/builtin-trust.mts` (`stores`, `callsArgs`, `passesOwnAllocations`), ECMA-262 private-names row in [private representation](private-representation.md#trust) | Reuses existing built-in trust rows and the single ECMA-262 private-names row; verified user classes and modules add zero new caller trust. |
 | Module bindings | [Module cells](../SOURCE-ELABORATION.md#module-cells), `Role.cell` / `Kind.cell` in `Worlds.lean` | `M.@state` groups existing module cell locations and owned storage reachable from them; no duplicate module-binding lowering. |
 | Initialization | Module initialization order and class construction (`FragmentFront.lean`, `Lowering.lean`, [modules and code units](../DESIGN.md#modules-and-code-units)) | Reuses existing constructor and module-init checking, adding the initial confinement obligation (`OwnerConfined`) on completion. |
-| Effects & regions | `Footprints.Region`, `Footprints.Post`, `Footprints.Supported`, `Footprints.respects`, `Paper.EffectLanguage.Rules` | Adds abstract-region constructor(s) directly to `Footprints.Region` and extends `SepEvidence.query`; no parallel effect language or prototype-only string region. |
+| Effects & regions | `Footprints.Region`, `Footprints.Post`, `Footprints.Supported`, `Footprints.respects`, `EffectSpecCheck` | Adds abstract-region constructor(s) directly to `Footprints.Region` and extends `SepEvidence.query`; no parallel effect language or prototype-only string region. |
 | Kinds of step | `Step`, `Steps` (`Calculus.lean`), `ExpressionEffects`, `SinglePass` | Zero new operational step forms; confinement preservation uses the existing no-forge lemmas (`Reach.step_reach`, `Reach.step_noForge`, `Reach.step_writes`). |
 | Confinement vs `LocalConfinement` | `Semantics/Reach/Confinement.lean` (`ClosedOut`, `NoPriv`, `steps_confined_unreachable`, `closedOut_of_keep_outside`), `Programs/LocalConfinement.lean` (`ConfinedAt`, `checkNode`), `TolerantFramesConfined.lean` | Generalizes `ClosedOut` / `NoPriv` from a single function activation's `Priv` to persistent class/module owners with fresh-only growth and payload separation. |
 | Confinement vs `private-representation.md` | [Private representation](private-representation.md) ($`R_C`$, $`\Psi_C`$, read-only views, reference-preserving protocol) | Shares the lexical private-name boundary and no-inheritance restriction, solving the dual (outward) framing direction without read-only views or a reference-preserving protocol. |
@@ -610,8 +609,7 @@ each modelled concern sits beside its existing owner:
 ## What must be proved in Lean
 
 Every item below is **conjectured** until mechanized in Lean with zero
-`sorry`, zero project axioms (`Verification.Tests.AxiomCheck` and
-`Verification.FramingLogic.TolerantFrames.Tests.AxiomCheck`), and unchanged
+`sorry`, zero project axioms (`Verification.Tests.AxiomCheck`), and unchanged
 acceptance-soundness structure (`SourceClaimJson.PassUnit.mode8Accepted_sound`
 via exhaustive `FunctionPlan.certify`):
 
@@ -639,11 +637,9 @@ via exhaustive `FunctionPlan.certify`):
    growth rebases `m.@rep` and `M.@state` to themselves in `FootprintRebase`
    (`Post.compose_at`) and makes `{ m.@rep: δ }` and `{ M.@state: δ }`
    transitive for `LoopEvidence.loop_sound`.
-5. **Generalized anchoring in `EffectLanguage`:** Relax `Model.Anchored` to
+5. **Generalized anchoring:** Relax anchoring to
    preserve external post-entry allocations (outside confined owners' fresh
-   allocations), prove `PaperRules` (`BoundRule`, `AnchRule`, `MeetRule`,
-   `InstRule`) in `Verification/FramingLogic/EffectLanguage/Model.lean`, and prove the
-   corresponding theorems for TScert's calculus.
+   allocations), and prove the corresponding theorems for TScert's calculus.
 6. **Checked confinement obligations on classes and modules:** Extend
    `LocalConfinement` / `ModuleInterfaces` / `Plans.lean` to check fresh
    acquisition, payload separation, no representation escape, and method
@@ -673,6 +669,5 @@ diff size is not measured):
 | Checked confinement | `lean/Verification/Programs/LocalConfinement.lean` | 1,512 | Per-node confinement checking |
 | Pass confinement soundness | `lean/Verification/Programs/TolerantFramesConfined.lean` | 417 | `nodesChecked_confined` |
 | Single pass | `lean/Verification/Programs/SinglePass.lean` | 4,220 | Call framing and step checks |
-| Effect language rules/model | `lean/Verification/FramingLogic/EffectLanguage/{Rules,Model}.lean` | 305 | `PaperRules`, generalized `Anchored` |
 | Source boundary & plans | `lean/Verification/Source/{Fragment,Lowering}.lean`, `Claims/{FragmentFront,ModuleInterfaces,Plans}.lean` | 3,360 | Wire, class/module region checks, `FunctionPlan.certify` |
 | Node front end & overlays | `tools/{array-prototype,type-term,fragment-classes}.mts` | 4,325 | Annotation syntax, class/module parsing, `Map`/`Set`/`WeakMap` `@rep` overlays |

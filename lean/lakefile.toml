@@ -9,7 +9,6 @@ globs = [
   "Verification.Programs.+",
   "Verification.Source.+",
   "Verification.Tests.+",
-  "Verification.FramingLogic.+",
 ]
 # A warning fails the build: the development keeps none.
 leanOptions = { warningAsError = true }
