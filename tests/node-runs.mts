@@ -3894,6 +3894,18 @@ for (const [file, call] of [
   assert.equal(runExample(negative("invalid-ushr-negative-index"),
     "badUshr([10, 20], -1) === undefined"),
     true, "invalid-ushr-negative-index: (-1) >>> 1 is 2147483647, reading undefined out of bounds");
+  assert.deepEqual(runPlain(ofKind("array-length-truncation-refused", ["gap"]),
+    "flushChunks([1, 2, 3, 4, 5, 6, 7, 8])"),
+    [4, 1, 2, 3, 4, 4, 5, 6, 7, 8], "array-length-truncation-refused: clearing a dense buffer preserves every flushed element");
+  assert.equal(runExample(negative("invalid-array-length-grow"),
+    '(() => { const a = growArrayUnsafely(); return JSON.stringify([a.length, Object.keys(a), [2, 3, 4, 5, 6, 7, 8, 9].every(i => !(i in a) && a[i] === undefined)]); })()'),
+    '[10,["0","1"],true]', "invalid-array-length-grow: increasing length creates holes that read undefined at number");
+  assert.deepEqual(runPlain(ofKind("bitwise-and-lowbit-safe-integer-refused", ["gap"]),
+    "fenwickBuild([1, 2, 3])"),
+    [0, 1, 3, 3], "bitwise-and-lowbit-safe-integer-refused: the guarded Fenwick accesses stay dense and in bounds");
+  assert.equal(runExample(negative("invalid-bitwise-and-out-of-bounds"),
+    '(() => { const a = fenwickBuildUnchecked([1, 1]); return JSON.stringify([a.length, Object.keys(a), 3 in a, a[3] === undefined]); })()'),
+    '[5,["0","1","2","4"],false,true]', "invalid-bitwise-and-out-of-bounds: the unchecked parent write leaves hole 3 reading undefined at number");
   assert.deepEqual(runPlain(ofKind("descending-loop-2d-dp", ["positive"]),
     '[lcsTable(["a", "b", "c"], ["a", "c"]), lcsTable([], ["x"]), lcsTable(["a", "b"], ["c", "d"])]'),
     [2, 0, 0], "descending-loop-2d-dp: 2D DP table computes LCS length cleanly");
