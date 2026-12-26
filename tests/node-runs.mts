@@ -3940,4 +3940,13 @@ for (const [file, call] of [
   assert.equal(runExample(negative("invalid-array-from-mutates-length"),
     "mutatedLengthRecord() === undefined"),
     true, "invalid-array-from-mutates-length: mutating spec.length inside Array.from makes arr[spec.length - 1] undefined");
+  assert.deepEqual(runPlain(ofKind("map-set-copy-constructor-refused", ["gap"]),
+    '(() => { const m = new Map([["a", 1]]); const c = cloneReadonlyMap(m); c.set("b", 2); const s = new Set(["x"]); const sc = cloneReadonlySet(s); sc.add("y"); return [m.size, c.size, s.size, sc.size]; })()'),
+    [1, 2, 1, 2], "map-set-copy-constructor-refused: copy constructors allocate independent mutable Map and Set copies");
+  assert.deepEqual(runPlain(ofKind("regexp-match-array-to-string-array-refused", ["gap"]),
+    '[tokenizeWords("Hello, World 42!"), tokenizeWords("---"), copyMatches("a1b2c")]'),
+    [["hello", "world", "42"], [], ["a", "b", "c"]], "regexp-match-array-to-string-array-refused: global match produces dense string arrays");
+  assert.equal(runExample(negative("invalid-regexp-capture-group-index"),
+    'invalidCaptureGroupIndex("b") === undefined'),
+    true, "invalid-regexp-capture-group-index: unmatched optional capture group m[1] reads undefined at string");
 }
