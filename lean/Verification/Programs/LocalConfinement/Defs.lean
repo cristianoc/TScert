@@ -344,7 +344,7 @@ def freeSlotsNotIn (width d : Nat) (holders : List Nat) : Tm → Bool
   | .invoke f r args =>
       freeSlotsNotIn width d holders f && freeSlotsNotIn width d holders r && freeSlotsNotInAll width d holders args
   | .construct f args => freeSlotsNotIn width d holders f && freeSlotsNotInAll width d holders args
-  | .writeAt _ a b | .arith _ a b | .elemAt a b | .indexAt a b | .merge _ a b | .makeKey a b =>
+  | .writeAt _ a b | .arith _ a b | .elemAt a b | .truncSpine a b | .indexAt a b | .merge _ a b | .makeKey a b =>
       freeSlotsNotIn width d holders a && freeSlotsNotIn width d holders b
   | .readAt _ a | .test _ a | .lenOf a | .spread a | .throw a => freeSlotsNotIn width d holders a
   | .setElem a b c =>
@@ -444,6 +444,10 @@ theorem freeSlotsNotIn_sound {width : Nat} {holders : List Nat}
     simp only [freeSlotsNotIn, Bool.and_eq_true] at h
     exact ⟨iha d h.1, ihb d h.2⟩
   case makeKey a b iha ihb =>
+    intro d h; simp only [FreeSlotsOk]
+    simp only [freeSlotsNotIn, Bool.and_eq_true] at h
+    exact ⟨iha d h.1, ihb d h.2⟩
+  case truncSpine a b iha ihb =>
     intro d h; simp only [FreeSlotsOk]
     simp only [freeSlotsNotIn, Bool.and_eq_true] at h
     exact ⟨iha d h.1, ihb d h.2⟩
@@ -971,12 +975,19 @@ theorem noPrivLeakCall_reassign (G : NormalGraph ι) (η : MixedAssignment ι) (
     | _ => rfl
   | _ => rfl
 
-/-- Whether `expr` is an element write `x[i] = y` on an `ownedArr` slot `x`
-(with variable or numeric-literal index). -/
+/-- Whether `expr` is an element write `x[i] = y` or spine truncation `x.length = k`
+on an `ownedArr` slot `x` (with variable or numeric-literal index). -/
 def isConfArrElemWrite (width : Nat) (pre : NodeConf) : Tm → Bool
   | .writeAt f (.var x) (.setElem (.readAt f' (.var x')) iv (.var y)) =>
       f == arraySpineKey && f' == arraySpineKey && x == x' &&
       x < width && y < width && pre.ownedArr.contains x &&
+      match iv with
+      | .var i => i < width
+      | .num _ => true
+      | _ => false
+  | .writeAt f (.var x) (.truncSpine (.readAt f' (.var x')) iv) =>
+      f == arraySpineKey && f' == arraySpineKey && x == x' &&
+      x < width && pre.ownedArr.contains x &&
       match iv with
       | .var i => i < width
       | .num _ => true

@@ -1075,6 +1075,34 @@ theorem SpinePresence.grow {T : TupleF} {ls : List (Option Nat)} {k m j : Nat}
         · rename_i h1 h2 h3; omega
         · cases hi
 
+/-- A present position of a taken prefix was present at the same index of the
+original list, and its index is below the taken length. -/
+theorem getElem_take_of_some {α : Type} {ls : List α} {k i : Nat} {a : α}
+    (h : (ls.take k)[i]? = some a) : i < k ∧ ls[i]? = some a := by
+  have hik : i < k := by
+    by_cases hik : i < k
+    · exact hik
+    · have hn : (ls.take k)[i]? = none := List.getElem?_eq_none (by simp only [List.length_take]; omega)
+      rw [hn] at h
+      cases h
+  refine ⟨hik, ?_⟩
+  rwa [List.getElem?_take_of_lt hik] at h
+
+/-- Taking a prefix preserves the presence a tuple contract states: density,
+safe hole reads, or unconstrained holes. -/
+theorem SpinePresence.take {T : TupleF} {ls : List (Option Nat)} {k j : Nat}
+    (h : SpinePresence T ls j) : SpinePresence T (ls.take k) j := by
+  cases hp : T.presence with
+  | dense =>
+    simp only [SpinePresence, hp] at h ⊢
+    exact fun hm => h (List.mem_of_mem_take hm)
+  | sparse => simp [SpinePresence, hp]
+  | readable =>
+    simp only [SpinePresence, hp] at h ⊢
+    intro i hi A hA U
+    obtain ⟨-, hi'⟩ := getElem_take_of_some hi
+    exact h i hi' A hA U
+
 theorem elemSlots_dense (base n : Nat) : none ∉ elemSlots base n := by
   simp [elemSlots]
 
@@ -1221,6 +1249,41 @@ theorem listT_grow {n : Nat} {W : WorldT n} {T : TupleF} {ls : List (Option Nat)
     · split at hl
       · exact hrest i l hi hl
       · split at hl <;> cases hl
+
+/-- **A truncated spine.** Taking a prefix at least as long as the required
+positions and no longer than the old spine keeps the tuple contract: every
+retained position keeps its family and the presence and distinctness proofs
+restrict to the prefix. -/
+theorem listT_shrink {n : Nat} {W : WorldT n} {T : TupleF} {ls : List (Option Nat)} {k : Nat}
+    (h : listT T n W (.arr ls)) (hrequired : T.required.length ≤ k) (hk : k ≤ ls.length) :
+    listT T n W (.arr (ls.take k)) := by
+  obtain ⟨ls', he, hd, hlen, hmax, hbound, hreq, hopt, hrest, hdist⟩ := h
+  cases he
+  refine ⟨ls.take k, rfl, (fun j hj => SpinePresence.take (hd j hj)), ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  · rw [List.length_take]
+    omega
+  · rw [List.length_take]
+    omega
+  · intro hn
+    rw [List.length_take]
+    have := hbound hn
+    omega
+  · intro i A hA
+    obtain ⟨l, c, hl, hw, hag⟩ := hreq i A hA
+    have hi : i < k := by
+      have := (List.getElem?_eq_some_iff.mp hA).1
+      omega
+    exact ⟨l, c, by rwa [List.getElem?_take_of_lt hi], hw, hag⟩
+  · intro i A l hA hl
+    obtain ⟨-, hl'⟩ := getElem_take_of_some hl
+    exact hopt i A l hA hl'
+  · intro i l hi hl
+    obtain ⟨-, hl'⟩ := getElem_take_of_some hl
+    exact hrest i l hi hl'
+  · intro i j l hij hi hj
+    obtain ⟨-, hi'⟩ := getElem_take_of_some hi
+    obtain ⟨-, hj'⟩ := getElem_take_of_some hj
+    exact hdist i j l hij hi' hj'
 
 theorem viewT_adm (fs : Views) : Adm (viewT fs) := by
   refine ⟨?_, ?_⟩

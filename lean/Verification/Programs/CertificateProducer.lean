@@ -2166,6 +2166,11 @@ read/value rule may succeed when ordinary derivation search cannot. -/
   -- priority over `ordinary` in `choices` and otherwise waste an `own`+`pool`
   -- ordinary expression search before succeeding on `.boundedWrite`.
   match j.term with
+  | .writeAt _ (.var a) (.truncSpine (.readAt _ (.var _)) (.var i)) =>
+    let sums ← currentSummaries
+    let eff : HeapExpressionRules.StepEvidence ι := .boundedLengthWrite a i
+    if let some out := (checker.select j k eff codes sums).value then
+      return (none, eff, out)
   | .writeAt _ (.var a) (.setElem (.readAt _ (.var _)) (.var i) (.var v)) =>
     if let (some R, some V) := (j.context[a]?, j.context[v]?) then
       if let some E := IndexWrites.writableElement G R then
@@ -2251,6 +2256,8 @@ read/value rule may succeed when ordinary derivation search cannot. -/
                     if (tag == .isArray && q && BranchRefinement.arraySlice G C j.type) ||
                         BranchRefinement.sourceSlice G C j.type tag q then
                       choices := choices ++ [.slicedRead tag q i e {}]
+    | .writeAt _ (.var a) (.truncSpine (.readAt _ (.var _)) (.var i)) =>
+      choices := choices ++ [.boundedLengthWrite a i]
     | .writeAt _ (.var a) (.setElem (.readAt _ (.var _)) (.var i) (.var v)) =>
       -- A write at a run-time index: the value's type below the array's
       -- element type (`IndexWrites.boundedWriteCheck`).

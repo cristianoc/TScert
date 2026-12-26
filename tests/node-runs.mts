@@ -3894,15 +3894,34 @@ for (const [file, call] of [
   assert.equal(runExample(negative("invalid-ushr-negative-index"),
     "badUshr([10, 20], -1) === undefined"),
     true, "invalid-ushr-negative-index: (-1) >>> 1 is 2147483647, reading undefined out of bounds");
-  assert.deepEqual(runPlain(ofKind("array-length-truncation-refused", ["gap"]),
+  assert.deepEqual(runPlain(ofKind("array-length-truncation", ["positive"]),
     "flushChunks([1, 2, 3, 4, 5, 6, 7, 8])"),
-    [4, 1, 2, 3, 4, 4, 5, 6, 7, 8], "array-length-truncation-refused: clearing a dense buffer preserves every flushed element");
+    [4, 1, 2, 3, 4, 4, 5, 6, 7, 8], "array-length-truncation: clearing a dense buffer preserves every flushed element");
+  assert.deepEqual(runPlain(ofKind("array-length-truncation", ["positive"]),
+    "[truncateDynamic([1, 2, 3, 4], 2), keepSameLength([1, 2]), keepTupleLength([1, 2]), capturedTruncation([1, 2, 3], 1), capturedTruncation([1, 2], 3), ordinaryLengthField({ length: 2 }), truncateUnionArray(['a', 'b', 'c'], 2), truncateThenReadLast([10, 20, 30], 2), truncatePreservesSeparateArray([42]), confinedRecordLength()]"),
+    [[1, 2], [1, 2], [1, 2], [1], [1, 2], 0, ["a", "b"], 20, 42, 0], "array-length-truncation: dynamic, equal, tuple, closure, union, post-length, framing, and confined-record writes preserve their contracts");
   assert.equal(runExample(negative("invalid-array-length-grow"),
     '(() => { const a = growArrayUnsafely(); return JSON.stringify([a.length, Object.keys(a), [2, 3, 4, 5, 6, 7, 8, 9].every(i => !(i in a) && a[i] === undefined)]); })()'),
     '[10,["0","1"],true]', "invalid-array-length-grow: increasing length creates holes that read undefined at number");
-  assert.deepEqual(runPlain(ofKind("bitwise-and-lowbit-safe-integer-refused", ["gap"]),
+  assert.equal(runExample(negative("invalid-array-length-unproved"),
+    '(() => { const a = truncateUnproved([1, 2], 3); return JSON.stringify([a.length, Object.keys(a), 2 in a, a[2] === undefined]); })()'),
+    '[3,["0","1"],false,true]', "invalid-array-length-unproved: an unproved upper bound creates a hole");
+  assert.throws(() => runExample(negative("invalid-array-length-negative"), "truncateNegative([1, 2])"), /RangeError/);
+  assert.throws(() => runExample(negative("invalid-array-length-maximum"), "truncatePastMaximum([1, 2])"), /RangeError/);
+  assert.equal(JSON.stringify(runExample(negative("invalid-array-length-readonly"), "truncateReadonly([1, 2])")), "[]",
+    "invalid-array-length-readonly: JavaScript mutates the readonly view, which the verifier refuses");
+  assert.equal(runExample(negative("invalid-array-length-tuple"),
+    '(() => { const a = truncateTuple([1, 2]); return JSON.stringify([a.length, a[0] === undefined]); })()'),
+    '[0,true]', "invalid-array-length-tuple: truncation below the required prefix removes a tuple element");
+  assert.deepEqual(runPlain(ofKind("bitwise-and-lowbit-safe-integer", ["positive"]),
     "fenwickBuild([1, 2, 3])"),
-    [0, 1, 3, 3], "bitwise-and-lowbit-safe-integer-refused: the guarded Fenwick accesses stay dense and in bounds");
+    [0, 1, 3, 3], "bitwise-and-lowbit-safe-integer: the guarded Fenwick accesses stay dense and in bounds");
+  assert.equal(runPlain(ofKind("bitwise-and-lowbit-safe-integer", ["positive"]),
+    "lowbitParentLarge([0], 2147483648)"),
+    0, "bitwise-and-lowbit-safe-integer: at 2^31 the wrapped lowbit makes parent zero");
+  assert.equal(runPlain(ofKind("bitwise-and-lowbit-safe-integer", ["positive"]),
+    "lowbitParentLarge([0], 2147483649)"),
+    2147483650, "bitwise-and-lowbit-safe-integer: a large parent outside the tree is not written");
   assert.equal(runExample(negative("invalid-bitwise-and-out-of-bounds"),
     '(() => { const a = fenwickBuildUnchecked([1, 1]); return JSON.stringify([a.length, Object.keys(a), 3 in a, a[3] === undefined]); })()'),
     '[5,["0","1","2","4"],false,true]', "invalid-bitwise-and-out-of-bounds: the unchecked parent write leaves hole 3 reading undefined at number");

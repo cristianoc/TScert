@@ -52,10 +52,11 @@ def Denotes (x : UInt64) (n : Nat) : Prop :=
   (x.toNat < 2 ^ 63 ∧ 1 ≤ x.toNat / 2 ^ 52 % 2 ^ 11 ∧ x.toNat / 2 ^ 52 % 2 ^ 11 ≤ 2046 ∧
     scaled x = n * 2 ^ 1074)
 
-theorem indexOfBits_denotes {x : UInt64} {i : Nat} (h : indexOfBits x = some i) :
-    Denotes x i ∧ i < 4294967295 := by
+theorem indexOfBitsUpTo_denotes {x : UInt64} {i limit : Nat} (hl : 0 < limit)
+    (h : indexOfBitsUpTo x limit = some i) :
+    Denotes x i ∧ i < limit := by
   have hx := x.toNat_lt
-  simp only [indexOfBits, expo_toNat, frac_toNat, sign_toNat] at h
+  simp only [indexOfBitsUpTo, expo_toNat, frac_toNat, sign_toNat] at h
   by_cases hz : x.toNat % 2 ^ 52 = 0 ∧ x.toNat / 2 ^ 52 % 2 ^ 11 = 0
   · rw [ite_eq_left (by simp [hz.1, hz.2])] at h
     cases h
@@ -79,9 +80,13 @@ theorem indexOfBits_denotes {x : UInt64} {i : Nat} (h : indexOfBits x = some i) 
         exact (Nat.div_mul_cancel (Nat.dvd_of_mod_eq_zero hd.1)).symm
       · cases h
 
-theorem denotes_indexOfBits {x : UInt64} {i : Nat} (hd : Denotes x i) (hi : i < 4294967295) :
-    indexOfBits x = some i := by
-  simp only [indexOfBits, expo_toNat, frac_toNat, sign_toNat]
+theorem indexOfBits_denotes {x : UInt64} {i : Nat} (h : indexOfBits x = some i) :
+    Denotes x i ∧ i < 4294967295 := indexOfBitsUpTo_denotes (by decide) h
+
+theorem denotes_indexOfBitsUpTo {x : UInt64} {i limit : Nat}
+    (hd : Denotes x i) (hi : i < limit) :
+    indexOfBitsUpTo x limit = some i := by
+  simp only [indexOfBitsUpTo, expo_toNat, frac_toNat, sign_toNat]
   rcases hd with ⟨hz, rfl⟩ | ⟨hs, he1, he2, hsc⟩
   · rcases hz with hz | hz <;> simp [hz]
   · have hnz : ¬ (x.toNat % 2 ^ 52 = 0 ∧ x.toNat / 2 ^ 52 % 2 ^ 11 = 0) := by omega
@@ -92,6 +97,24 @@ theorem denotes_indexOfBits {x : UInt64} {i : Nat} (hd : Denotes x i) (hi : i < 
     have hP : 0 < 2 ^ 1074 := Nat.two_pow_pos 1074
     generalize 2 ^ 1074 = P at hP ⊢
     rw [Nat.mul_mod_left, Nat.mul_div_cancel _ hP, ite_eq_left (by simp [hi])]
+
+theorem denotes_indexOfBits {x : UInt64} {i : Nat} (hd : Denotes x i) (hi : i < 4294967295) :
+    indexOfBits x = some i := denotes_indexOfBitsUpTo hd hi
+
+/-- A decoded array length denotes its natural and fits the ECMA length
+range, including `maxArrayLength` itself. -/
+theorem lengthOfBits_denotes {x : UInt64} {i : Nat} (h : lengthOfBits x = some i) :
+    Denotes x i ∧ i ≤ maxArrayLength := by
+  obtain ⟨hd, hi⟩ := indexOfBitsUpTo_denotes (by simp [maxArrayLength]) h
+  refine ⟨hd, ?_⟩
+  simp only [maxArrayLength] at hi ⊢
+  omega
+
+/-- A natural in the ECMA length range is the length its double denotes. -/
+theorem denotes_lengthOfBits {x : UInt64} {i : Nat} (hd : Denotes x i) (hi : i ≤ maxArrayLength) :
+    lengthOfBits x = some i := denotes_indexOfBitsUpTo hd (by
+      simp only [maxArrayLength] at hi ⊢
+      omega)
 
 /-! ## The float model of such doubles -/
 
@@ -320,6 +343,9 @@ theorem denotes_bitsOfNat {L : Nat} (hL : L < 2 ^ 53) : Denotes (bitsOfNat L) L 
 
 theorem indexOfBits_bitsOfNat {i : Nat} (hi : i < 4294967295) : indexOfBits (bitsOfNat i) = some i :=
   denotes_indexOfBits (denotes_bitsOfNat (by omega)) hi
+
+theorem lengthOfBits_bitsOfNat {i : Nat} (hi : i ≤ maxArrayLength) : lengthOfBits (bitsOfNat i) = some i :=
+  denotes_lengthOfBits (denotes_bitsOfNat (by simp only [maxArrayLength] at hi; omega)) hi
 
 theorem magnitude_toNat (x : UInt64) : (x &&& 0x7fffffffffffffff).toNat = x.toNat % 2 ^ 63 := by
   rw [UInt64.toNat_and]

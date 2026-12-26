@@ -83,6 +83,9 @@ def path (rl : Realm) (c : ComponentTag) (nk : Bool) : Tm → List (ComponentTag
     if isVal a = false then wrap (fun s => .setElem s i v) (path rl c nk a)
     else if isVal i = false then wrap (fun s => .setElem a s v) (path rl c nk i)
     else if isVal v = false then wrap (.setElem a i) (path rl c nk v) else [(c, .setElem a i v)]
+  | .truncSpine a k =>
+    if isVal a = false then wrap (fun s => .truncSpine s k) (path rl c nk a)
+    else if isVal k = false then wrap (.truncSpine a) (path rl c nk k) else [(c, .truncSpine a k)]
   | .lenOf a => if isVal a = false then wrap .lenOf (path rl c nk a) else [(c, .lenOf a)]
   | .spread a => if isVal a = false then wrap .spread (path rl c nk a) else [(c, .spread a)]
   | .throw a => if isVal a = false then wrap .throw (path rl c nk a) else [(c, .throw a)]
@@ -1210,6 +1213,24 @@ theorem step_cover (hrl : ∀ t, rl.tags t = true → ofC t = false)
           simp only [List.getElem?_map, Option.map_eq_some_iff] at hi
           obtain ⟨j, -, rfl⟩ := hi
           simp at hn; omega
+      | _ => simp [Reach.next, fieldsOf, HeapKnowledge.descriptorSpine] at hn
+    · cases hx
+  case truncV ls b k hp _ _ =>
+    simp only [vals] at hx
+    split at hx
+    · rename_i ho
+      simp only [List.mem_singleton] at hx
+      subst hx
+      have harr : GV ofC hp R (.arr ls) := hR _ (List.mem_append_left _ (by simp [vals, ho]))
+      refine GV.of (fun a l hn => ?_) (by simp [codeVals])
+      cases a with
+      | cell i =>
+        simp only [Reach.next, spineEntries] at hn
+        have ⟨_, hget⟩ : i < k ∧ ls[i]?.join = some l := by
+          by_cases hik : i < k
+          · exact ⟨hik, by rwa [List.getElem?_take_of_lt hik] at hn⟩
+          · rw [List.getElem?_eq_none (by simp only [List.length_take]; omega)] at hn; cases hn
+        exact harr.next (a := .cell i) (by simp [Reach.next, spineEntries, hget])
       | _ => simp [Reach.next, fieldsOf, HeapKnowledge.descriptorSpine] at hn
     · cases hx
   case setGrow ls b k hp v _ _ _ =>

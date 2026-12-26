@@ -50,6 +50,7 @@ theorem tmVals_eq_vals (t : Tm) :
   | arrLit xs => simp [CallEffects.tmVals, vals, tmValsArgs_eq_valsArgs xs]
   | elemAt a i => simp [CallEffects.tmVals, vals, tmVals_eq_vals a, tmVals_eq_vals i]
   | setElem a i v => simp [CallEffects.tmVals, vals, tmVals_eq_vals a, tmVals_eq_vals i, tmVals_eq_vals v]
+  | truncSpine a k => simp [CallEffects.tmVals, vals, tmVals_eq_vals a, tmVals_eq_vals k]
   | lenOf a => simp [CallEffects.tmVals, vals, tmVals_eq_vals a]
   | spread a => simp [CallEffects.tmVals, vals, tmVals_eq_vals a]
   | throw a => simp [CallEffects.tmVals, vals, tmVals_eq_vals a]
@@ -220,6 +221,10 @@ theorem tmVals_trans (t : Tm) : ∀ {a b : Val}, a ∈ CallEffects.tmVals t →
     · exact .inl (.inl (tmVals_trans x hx hb))
     · exact .inl (.inr (tmVals_trans y hy hb))
     · exact .inr (tmVals_trans z hz hb)
+  | truncSpine x y =>
+    intro a b ha hb
+    simp only [CallEffects.tmVals, List.mem_append] at ha ⊢
+    exact ha.imp (fun h => tmVals_trans x h hb) (fun h => tmVals_trans y h hb)
   | lenOf x => intro a b ha hb; exact tmVals_trans x ha hb
   | spread x => intro a b ha hb; exact tmVals_trans x ha hb
   | throw x => intro a b ha hb; exact tmVals_trans x ha hb

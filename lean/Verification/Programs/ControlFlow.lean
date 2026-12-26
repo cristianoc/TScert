@@ -38,7 +38,7 @@ A sliced read's proof is at the location's contract, another sequent. -/
 @[nospecialize] def _root_.Verification.HeapExpressionRules.StepEvidence.proof? :
     HeapExpressionRules.StepEvidence ι → Option (Evidence ι)
   | .ordinary e | .pure e | .reading e | .created e | .typedRead _ e | .allocated e | .written _ _ _ e => some e
-  | .observedRead .. | .slicedRead .. | .knownValue .. | .linkedRead .. | .boundedWrite .. | .boundedRead .. | .ownIndexRead .. => none
+  | .observedRead .. | .slicedRead .. | .knownValue .. | .linkedRead .. | .boundedWrite .. | .boundedLengthWrite .. | .boundedRead .. | .ownIndexRead .. => none
 
 /-- A node's ordinary typing derivation: its step's proof, or a separate tree. -/
 inductive OrdinaryEvidence (ι : Type) where
@@ -223,7 +223,7 @@ theorem sourceTerm_refs : ∀ {t : Tm}, ObjectCoherence.sourceTerm t = true → 
     simp only [ObjectCoherence.sourceTerm, Bool.and_eq_true] at h
     simp only [refs, sourceTerm_refs h.1, sourceArgs_refs h.2, List.append_nil]
   | .letE a b, h | .writeAt _ a b, h | .arith _ a b, h | .elemAt a b, h | .merge _ a b, h
-  | .indexAt a b, h | .makeKey a b, h => by
+  | .indexAt a b, h | .makeKey a b, h | .truncSpine a b, h => by
     simp only [ObjectCoherence.sourceTerm, Bool.and_eq_true] at h
     simp only [refs, sourceTerm_refs h.1, sourceTerm_refs h.2, List.append_nil]
   | .readAt _ a, h | .test _ a, h | .lenOf a, h | .spread a, h | .throw a, h => by

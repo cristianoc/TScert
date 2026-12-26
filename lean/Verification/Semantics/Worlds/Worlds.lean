@@ -682,6 +682,7 @@ def refs : Tm → List Ref
   | .arrLit xs => refsArgs xs
   | .elemAt a i => refs a ++ refs i
   | .setElem a i v => refs a ++ refs i ++ refs v
+  | .truncSpine a k => refs a ++ refs k
   | .lenOf a => refs a
   | .spread a => refs a
   | .throw a => refs a

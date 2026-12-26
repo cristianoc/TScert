@@ -349,6 +349,10 @@ where
       if exp.size == 3 then
         return some (wrapPrec prec 40 s!"{← fmtExpr ctx 85 exp[0]!}[{← fmtExpr ctx 0 exp[1]!}] := {← fmtExpr ctx 40 exp[2]!}")
       return none
+    | ``Verification.Tm.truncSpine =>
+      if exp.size == 2 then
+        return some s!"take({← fmtExpr ctx 0 exp[0]!}, {← fmtExpr ctx 0 exp[1]!})"
+      return none
     | ``Verification.Tm.indexAt =>
       if exp.size == 2 then
         return some (wrapPrec prec 85 s!"{← fmtExpr ctx 85 exp[0]!}[{← fmtExpr ctx 0 exp[1]!}]")

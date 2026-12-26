@@ -20,7 +20,7 @@ def sourceTerm : Tm → Bool
   | .makeAt .absent _ args => sourceArgs args
   | .invoke f r args => sourceTerm f && sourceTerm r && sourceArgs args
   | .construct f args => sourceTerm f && sourceArgs args
-  | .letE a b | .writeAt _ a b | .arith _ a b | .elemAt a b | .merge _ a b
+  | .letE a b | .writeAt _ a b | .arith _ a b | .elemAt a b | .truncSpine a b | .merge _ a b
   | .indexAt a b | .makeKey a b => sourceTerm a && sourceTerm b
   | .readAt _ a | .test _ a | .lenOf a | .spread a | .throw a => sourceTerm a
   | .setElem a b c => sourceTerm a && sourceTerm b && sourceTerm c

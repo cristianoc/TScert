@@ -282,6 +282,9 @@ inductive Tm where
   /-- Store a value at a numeric index: into the element's location, or, at a
   hole or past the end, into a fresh location the returned spine records. -/
   | setElem (a i v : Tm)
+  /-- Shorten an array spine to its `k`-element prefix; growth past the old
+  length has no step. -/
+  | truncSpine (a k : Tm)
   /-- A spine's length, or a string's own `length`: its UTF-16 code units. -/
   | lenOf (a : Tm)
   /-- An actual that stands for the elements of the spine `a` evaluates to,
@@ -995,22 +998,25 @@ takes no location, as `{}` allocates. It stands for the `TypeError` or
 and nothing typed reads more of it. -/
 def thrownError (oid : Nat) : Tm := .objAt [] .absent oid
 
-/-- The array index a number denotes, when it is one: a finite integer in the
-index range, the property name it would spell. Any other number names an
-ordinary property this fragment does not model. Decoded from the bits: both
-zeros are `0`; any other double with its sign clear, a biased exponent `e`
-neither `0` nor all ones and a fraction `m` is `(m + 2^52) * 2^(e - 1075)`,
-which is `(m + 2^52) * 2^(e - 1) / 2^1074`, an index where that division is
-exact and its quotient below `2^32 - 1`. A negative, subnormal, infinite or
-NaN double denotes none. -/
-def indexOfBits (b : UInt64) : Option Nat :=
+/-- A nonnegative integer below `limit` that a double denotes exactly.
+Decoded from the bits: both zeros are `0`; any other double with its sign
+clear, a biased exponent `e` neither `0` nor all ones and a fraction `m` is
+`(m + 2^52) * 2^(e - 1075)`, which is `(m + 2^52) * 2^(e - 1) / 2^1074`,
+accepted where that division is exact and its quotient is below `limit`. A
+negative, subnormal, infinite or NaN double denotes none. -/
+def indexOfBitsUpTo (b : UInt64) (limit : Nat) : Option Nat :=
   let e := ((b >>> 52) &&& 0x7ff).toNat
   let m := (b &&& 0xfffffffffffff).toNat
   if m == 0 && e == 0 then some 0
   else if b >>> 63 == 1 || e == 0 || e == 0x7ff then none
   else
     let s := (m + 2 ^ 52) * 2 ^ (e - 1)
-    if s % 2 ^ 1074 == 0 && s / 2 ^ 1074 < 4294967295 then some (s / 2 ^ 1074) else none
+    if s % 2 ^ 1074 == 0 && s / 2 ^ 1074 < limit then some (s / 2 ^ 1074) else none
+
+/-- The array index a number denotes, when it is one: a finite integer in the
+index range, the property name it would spell. Any other number names an
+ordinary property this fragment does not model. -/
+def indexOfBits (b : UInt64) : Option Nat := indexOfBitsUpTo b 4294967295
 
 /-- A one-code-unit string. A model string is a sequence of Unicode scalar
 values, so half of a surrogate pair has no string of its own: it reads as
@@ -1042,9 +1048,14 @@ def readElems (h : List Tm) : List (Option Nat) → Option (List Tm)
 array length ECMA-262 admits (ArrayCreate, ArraySetLength). -/
 def maxArrayLength : Nat := 2 ^ 32 - 1
 
+/-- The array length a number denotes, when it is one: a finite integer in
+`0 ... maxArrayLength`, including the largest length an element index cannot
+name. Any other number is outside the length-write fragment. -/
+def lengthOfBits (b : UInt64) : Option Nat := indexOfBitsUpTo b (maxArrayLength + 1)
+
 /-- An index is below the most elements a spine holds. -/
 theorem indexOfBits_lt {b : UInt64} {k : Nat} (h : indexOfBits b = some k) : k < maxArrayLength := by
-  simp only [indexOfBits] at h
+  simp only [indexOfBits, indexOfBitsUpTo] at h
   split at h
   · cases h; decide
   · split at h
@@ -1145,6 +1156,10 @@ def tmDecEq (a b : Tm) : Decidable (a = b) := by
     haveI : Decidable (a1 = b1) := tmDecEq a1 b1
     haveI : Decidable (a2 = b2) := tmDecEq a2 b2
     exact decidable_of_iff (a0 = b0 ∧ a1 = b1 ∧ a2 = b2) (by simp only [Tm.setElem.injEq])
+  case truncSpine.truncSpine a0 a1 b0 b1 =>
+    haveI : Decidable (a0 = b0) := tmDecEq a0 b0
+    haveI : Decidable (a1 = b1) := tmDecEq a1 b1
+    exact decidable_of_iff (a0 = b0 ∧ a1 = b1) (by simp only [Tm.truncSpine.injEq])
   case lenOf.lenOf a0 b0 =>
     haveI : Decidable (a0 = b0) := tmDecEq a0 b0
     exact decidable_of_iff (a0 = b0) (by simp only [Tm.lenOf.injEq])
@@ -1336,6 +1351,7 @@ theorem owned_of_nodup {flds : List (PropKey × Nat)} (hnd : (flds.map Prod.snd)
     (arrLit : ∀ inits, (∀ a ∈ inits, P a) → P (.arrLit inits))
     (elemAt : ∀ a i, P a → P i → P (.elemAt a i))
     (setElem : ∀ a i v, P a → P i → P v → P (.setElem a i v))
+    (truncSpine : ∀ a k, P a → P k → P (.truncSpine a k))
     (lenOf : ∀ a, P a → P (.lenOf a))
     (spread : ∀ a, P a → P (.spread a))
     (throw : ∀ a, P a → P (.throw a))
@@ -1356,7 +1372,7 @@ theorem owned_of_nodup {flds : List (PropKey × Nat)} (hnd : (flds.map Prod.snd)
       | .graph _ E _ _ caps _ _ _ => (∀ e ∈ E, P e) ∧ ∀ a ∈ caps, P a
       | .view .. => True)
     (motive_3 := fun args => ∀ a ∈ args, P a)
-    var invoke construct letE nul undef tru fls num str bigint sym ?_ ?_ read index write test ite arith arr viewSpine arrLit elemAt setElem lenOf spread throw merge makeKey
+    var invoke construct letE nul undef tru fls num str bigint sym ?_ ?_ read index write test ite arith arr viewSpine arrLit elemAt setElem truncSpine lenOf spread throw merge makeKey
     (fun E K l L d comp hE hL hd => goto E K l L d comp hE hL hd)
     (fun E K t L d k x comp hE ht hL hd => frame E K t L d k x comp hE ht hL hd)
     True.intro (fun _ _ _ ht hr hp => ⟨ht, hr, hp⟩)
@@ -1618,6 +1634,7 @@ def subst (j : Nat) (a : Tm) : Tm → Tm
   | .arrLit xs => .arrLit (substArgs j a xs)
   | .elemAt x y => .elemAt (subst j a x) (subst j a y)
   | .setElem x y z => .setElem (subst j a x) (subst j a y) (subst j a z)
+  | .truncSpine x y => .truncSpine (subst j a x) (subst j a y)
   | .lenOf x => .lenOf (subst j a x)
   | .spread x => .spread (subst j a x)
   | .throw x => .throw (subst j a x)
@@ -1950,6 +1967,7 @@ def instantiate (d : Nat) (ρ : Env) : Tm → Tm
   | .arrLit args => .arrLit (instantiateArgs d ρ args)
   | .elemAt a b => .elemAt (instantiate d ρ a) (instantiate d ρ b)
   | .setElem a b c => .setElem (instantiate d ρ a) (instantiate d ρ b) (instantiate d ρ c)
+  | .truncSpine a b => .truncSpine (instantiate d ρ a) (instantiate d ρ b)
   | .lenOf a => .lenOf (instantiate d ρ a)
   | .spread a => .spread (instantiate d ρ a)
   | .throw a => .throw (instantiate d ρ a)
@@ -2042,6 +2060,8 @@ inductive Raises : Tm → Tm → Prop where
   | setC1 : Raises a v → Raises (.setElem a i x) v
   | setC2 : isVal a = true → Raises i v → Raises (.setElem a i x) v
   | setC3 : isVal a = true → isVal i = true → Raises x v → Raises (.setElem a i x) v
+  | truncC1 : Raises a v → Raises (.truncSpine a k) v
+  | truncC2 : isVal a = true → Raises k v → Raises (.truncSpine a k) v
   | lenC : Raises a v → Raises (.lenOf a) v
   | mergeC1 : Raises a v → Raises (.merge d a b) v
   | mergeC2 : isVal a = true → Raises b v → Raises (.merge d a b) v
@@ -2174,6 +2194,13 @@ inductive Step : Heap → Tm → Heap → Tm → Prop where
   | setGrow {ls : List (Option Nat)} {b : UInt64} {k : Nat} {h : Heap} {v : Val} :
       isVal v = true → indexOfBits b = some k → elemLoc ls b = none →
       Step h (.setElem (.arr ls) (.num b) v) (h ++ [v]) (.arr (placeAt ls k h.length))
+  | truncC1 : Step h a h' a' → Step h (.truncSpine a k) h' (.truncSpine a' k)
+  | truncC2 : isVal a = true → Step h k h' k' → Step h (.truncSpine a k) h' (.truncSpine a k')
+  /-- Shorten an array spine to its `k`-element prefix; growth past the old
+  length has no step. -/
+  | truncV {ls : List (Option Nat)} {b : UInt64} {k : Nat} {h : Heap} :
+      lengthOfBits b = some k → k ≤ ls.length →
+      Step h (.truncSpine (.arr ls) (.num b)) h (.arr (ls.take k))
   | lenC : Step h a h' a' → Step h (.lenOf a) h' (.lenOf a')
   | lenV {ls : List (Option Nat)} {h : Heap} : Step h (.lenOf (.arr ls)) h (.num (bitsOfNat ls.length))
   /-- A string's length is its count of UTF-16 code units, at most
@@ -2613,6 +2640,18 @@ theorem raises_no_step {t v : Tm} (hr : Raises t v) : ∀ {h h' t'}, ¬ Step h t
     | setC3 _ _ s => exact ih s
     | setPresent hw _ _ => rw [raises_not_val hr] at hw; contradiction
     | setGrow hw _ _ => rw [raises_not_val hr] at hw; contradiction
+  | truncC1 hr ih =>
+    intro _ _ _ s
+    cases s with
+    | truncC1 s => exact ih s
+    | truncC2 hv _ => rw [raises_not_val hr] at hv; contradiction
+    | truncV => cases hr
+  | truncC2 hv hr ih =>
+    intro _ _ _ s
+    cases s with
+    | truncC1 s => exact value_no_step hv s
+    | truncC2 _ s => exact ih s
+    | truncV => cases hr
   | lenC hr ih =>
     intro _ _ _ s
     cases s with
@@ -2745,6 +2784,14 @@ theorem Raises_det {t v w : Tm} (h1 : Raises t v) (h2 : Raises t w) : v = w := b
     | setC1 h' => rw [raises_not_val h'] at hv; contradiction
     | setC2 _ h' => rw [raises_not_val h'] at hi; contradiction
     | setC3 _ _ h' => exact ih h'
+  | truncC1 h ih =>
+    cases h2 with
+    | truncC1 h' => exact ih h'
+    | truncC2 hv _ => rw [raises_not_val h] at hv; contradiction
+  | truncC2 hv h ih =>
+    cases h2 with
+    | truncC1 h' => rw [raises_not_val h'] at hv; contradiction
+    | truncC2 _ h' => exact ih h'
   | lenC h ih => cases h2 with | lenC h' => exact ih h'
   | mergeC1 h ih =>
     cases h2 with
@@ -3243,6 +3290,23 @@ theorem Step_det {h t h1 t1 h2 t2} (s1 : Step h t h1 t1) (s2 : Step h t h2 t2) :
     | setC3 _ _ s' => exact absurd s' (by intro hs; exact value_no_step hw hs)
     | setPresent _ hl' _ => exact absurd (hn.symm.trans hl') (by simp)
     | setGrow _ hk' _ =>
+      cases Option.some.inj (hk.symm.trans hk')
+      exact ⟨rfl, rfl⟩
+  | truncC1 s ih =>
+    cases s2 with
+    | truncC1 s' => exact (ih s').imp id (congrArg (Tm.truncSpine · _))
+    | truncC2 hv _ => exact absurd s (by intro hs; exact value_no_step hv hs)
+    | truncV _ _ => exact absurd s (by intro hs; exact value_no_step rfl hs)
+  | truncC2 hv s ih =>
+    cases s2 with
+    | truncC1 s' => exact absurd s' (by intro hs; exact value_no_step hv hs)
+    | truncC2 _ s' => exact (ih s').imp id (congrArg (Tm.truncSpine _ ·))
+    | truncV _ _ => exact absurd s (by intro hs; exact value_no_step rfl hs)
+  | truncV hk _ =>
+    cases s2 with
+    | truncC1 s' => exact absurd s' (by intro hs; exact value_no_step rfl hs)
+    | truncC2 _ s' => exact absurd s' (by intro hs; exact value_no_step rfl hs)
+    | truncV hk' _ =>
       cases Option.some.inj (hk.symm.trans hk')
       exact ⟨rfl, rfl⟩
   | lenC s ih =>

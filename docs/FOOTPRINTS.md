@@ -156,6 +156,7 @@ A coarse step change $`\chi = (o, n, s)`$ records whether object-holding locatio
 - **Initializing write (`write-init`):** when the prestate states $`x.f \in \{\mathsf{null}, \mathsf{undefined}\}`$ and $`y`$ is a source value, the write stays within `{values: init, spines: keep}` (`ExpressionEffects.init_write_within`).
 - **Element write below length (`setElem-bounded`):** $`\chi = (\top, \top, \mathsf{length})`$ (`elem_var_write_length`).
 - **General element write (`setElem-grow`):** $`\chi = (\top, \top, \mathsf{grow})`$ (`elemWriteStep_grow`).
+- **Length write at a checked bound (`lengthWrite-bounded`):** $`\chi = (\bot, \bot, \mathsf{any})`$ (`lengthWriteStep_sound`) with tolerant frame $`\{a.\mathsf{spine}{:}\,\mathsf{any}\}`$ (`lengthWriteFootprint`, `boundedLengthWriteFrame_sound`), keeping every fact and read link on separate arrays and fields while stating $`|a|' = k`$ (`boundedLengthWritePost_sound`).
 - **Typed-array element write (`%ByteSet%`, `fill`, `copyWithin`, `set`):** $`\chi = (\bot, \bot, \mathsf{length})`$ (`PromiseCalls.writeChanges`).
 - **Spine-extending call (`Array.prototype.push`):** $`\chi = (\bot, \bot, \mathsf{grow})`$ with $`\mathrm{first}(z,g)`$ by separation from the receiver (`growFirst_kept`).
 - **Receiver-fields-only call (`call-own`):** keeps locations separated from the receiver's own fields (`PromiseCalls.ownKept`).

@@ -281,7 +281,7 @@ private def tmMentioned (d : Nat) : Tm → List Nat
   | .objAt _ call _ => callMentioned d call
   | .makeAt call _ inits => callMentioned d call ++ tmMentionedList d inits
   | .readAt _ a | .test _ a | .lenOf a | .spread a | .throw a => tmMentioned d a
-  | .indexAt a b | .writeAt _ a b | .arith _ a b | .elemAt a b | .merge _ a b | .makeKey a b =>
+  | .indexAt a b | .writeAt _ a b | .arith _ a b | .elemAt a b | .truncSpine a b | .merge _ a b | .makeKey a b =>
       tmMentioned d a ++ tmMentioned d b
   | .ite c t e => tmMentioned d c ++ tmMentioned d t ++ tmMentioned d e
   | .setElem a b c => tmMentioned d a ++ tmMentioned d b ++ tmMentioned d c
@@ -325,6 +325,7 @@ private def tmRemap (d : Nat) (ren : Array Nat) : Tm → Tm
   | .arrLit inits => .arrLit (tmRemapList d ren inits)
   | .elemAt a b => .elemAt (tmRemap d ren a) (tmRemap d ren b)
   | .setElem a b c => .setElem (tmRemap d ren a) (tmRemap d ren b) (tmRemap d ren c)
+  | .truncSpine a b => .truncSpine (tmRemap d ren a) (tmRemap d ren b)
   | .lenOf a => .lenOf (tmRemap d ren a)
   | .spread a => .spread (tmRemap d ren a)
   | .throw a => .throw (tmRemap d ren a)

@@ -393,7 +393,7 @@ decreasing_by
   | .ordinary e | .pure e | .reading e | .created e | .allocated e | .typedRead _ e | .written _ _ _ e =>
     validEvidence ok e
   | .slicedRead _ _ _ e p => validEvidence ok e && (subtypeChoiceTypes p).all (validTy ok)
-  | .observedRead _ _ | .knownValue _ _ => true
+  | .observedRead _ _ | .knownValue _ _ | .boundedLengthWrite _ _ => true
   | .linkedRead _ _ p | .boundedWrite _ _ _ p | .boundedRead _ _ p | .ownIndexRead _ _ p => (subtypeChoiceTypes p).all (validTy ok)
 
 @[nospecialize] def validCertificate (ok : ι → Bool) (C : ControlFlow.Certificate ι) : Bool :=

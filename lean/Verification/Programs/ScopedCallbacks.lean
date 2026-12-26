@@ -1058,7 +1058,7 @@ def tmMentionsAny (S : List Nat) (d : Nat) : Tm → Bool
   | .construct f args => tmMentionsAny S d f || tmMentionsAnyList S d args
   | .letE a b => tmMentionsAny S d a || tmMentionsAny S (d + 1) b
   | .readAt _ a | .test _ a | .lenOf a | .spread a | .throw a => tmMentionsAny S d a
-  | .indexAt a b | .writeAt _ a b | .arith _ a b | .elemAt a b | .merge _ a b | .makeKey a b =>
+  | .indexAt a b | .writeAt _ a b | .arith _ a b | .elemAt a b | .truncSpine a b | .merge _ a b | .makeKey a b =>
       tmMentionsAny S d a || tmMentionsAny S d b
   | .ite c a b | .setElem c a b =>
       tmMentionsAny S d c || tmMentionsAny S d a || tmMentionsAny S d b
@@ -1139,7 +1139,7 @@ theorem instantiate_eq_of_not_mentions {S : List Nat} {ρ₁ ρ₂ : Env}
     simp only [tmMentionsAny] at hm
     simp only [instantiate, instantiate_eq_of_not_mentions hagree a hm]
   | d, .indexAt a b, hm | d, .writeAt _ a b, hm | d, .arith _ a b, hm
-  | d, .elemAt a b, hm | d, .merge _ a b, hm | d, .makeKey a b, hm => by
+  | d, .elemAt a b, hm | d, .truncSpine a b, hm | d, .merge _ a b, hm | d, .makeKey a b, hm => by
     simp only [tmMentionsAny, Bool.or_eq_false_iff] at hm
     simp only [instantiate,
       instantiate_eq_of_not_mentions hagree a hm.1,

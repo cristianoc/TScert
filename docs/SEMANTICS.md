@@ -78,7 +78,7 @@ t &::= x_i \mid \mathsf{let}\;t\;\mathsf{in}\;t
   \mid \mathsf{merge}_\delta(t, t) \\
 &\quad \mid \mathsf{readAt}(k, t) \mid \mathsf{indexAt}(t, t) \mid \mathsf{writeAt}(k, t, t) \\
 &\quad \mid \mathsf{arr}(\vec o) \mid \mathsf{viewSpine}(\tau, \vec \ell) \mid \mathsf{arrLit}(\vec t)
-  \mid \mathsf{elemAt}(t, t) \mid \mathsf{setElem}(t, t, t) \mid \mathsf{lenOf}(t) \mid \mathsf{spread}(t) \\
+  \mid \mathsf{elemAt}(t, t) \mid \mathsf{setElem}(t, t, t) \mid \mathsf{truncSpine}(t, t) \mid \mathsf{lenOf}(t) \mid \mathsf{spread}(t) \\
 &\quad \mid \mathsf{invoke}(t, t, \vec t) \mid \mathsf{construct}(t, \vec t)
   \mid \mathsf{test}_q(t) \mid \mathsf{if}\;t\;t\;t \mid t \mathbin{\mathit{op}} t \mid \mathsf{throw}\;t \\
 &\quad \mid \mathsf{goto}(E, K, l, \vec v, d, \gamma) \mid \mathsf{frame}(E, K, t, \vec v, d, k_c, x_h, \gamma).
@@ -253,6 +253,11 @@ identity cell) past that bound:
 ```math
 \frac{v\ \text{value}\quad \mathsf{indexOfBits}(b) = k\quad \mathsf{elemLoc}(\vec o, b) = \varnothing}
      {h,\ \mathsf{setElem}(\mathsf{arr}(\vec o), \mathsf{num}(b), v) \to h \mathbin{+\!\!+} [v],\ \mathsf{arr}(\mathsf{placeAt}(\vec o, k, |h|))}\ (\texttt{setGrow})
+```
+
+```math
+\frac{\mathsf{lengthOfBits}(b) = k\quad k \le |\vec o|}
+     {h,\ \mathsf{truncSpine}(\mathsf{arr}(\vec o), \mathsf{num}(b)) \to h,\ \mathsf{arr}(\mathsf{take}(k, \vec o))}\ (\texttt{truncV})
 ```
 
 ```math

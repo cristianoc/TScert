@@ -193,6 +193,7 @@ An array is a plain object whose `[]` slot holds an array spine (`list` clause).
 - `elem` / `elemOpt` / `elemAny`: read a required literal index, optional/rest literal index (adding `undefined`), or arbitrary numeric index on a homogeneous spine (adding `undefined`).
 - `len`: reads `lenOf (a.[])` at `Number` (lifted over unions of arrays by `unionVar`).
 - `setElem`: writes a literal index $`k \le |\vec R_\tau|`$ on a writable spine (`Payload(E, A)`), never introducing holes.
+- `truncSpine`: shortens a spine value to its first $`k \le |\vec o|`$ entries (`take(x.[], k)`), keeping every surviving element contract when $`|T.\mathrm{required}| \le k`$.
 
 <a id="reads-at-an-index-from-the-length"></a>
 **Dynamic reads (`%ElementAt%`).** An index read `xs[k]` at non-literal `number` lowers to the intrinsic $`\%\mathsf{ElementAt}\%`$, overloaded between an unguarded read returning $`T\mid\mathsf{undefined}`$ and a bounded read returning $`T`$.
@@ -207,6 +208,18 @@ A write `xs[k] = v` at numeric slot $`k`$ into a homogeneous writable array uses
 ```
 
 Index facts (`index`, `length`, `bound`, `bound_<`) are introduced by `length-observed`, `index-mask` (`a & m`), `index-equal`, `bound-compare`, and linear entailment ([ARITHMETIC.md](ARITHMETIC.md#linear-facts)). After the write, `write-bound` states $`\mathrm{bound}_<(x, k)`$ and `write-append` shifts linear facts over $`|x|`$ when $`|x| \le k`$ (`atLengthAtoms_sound`); framing is in [FOOTPRINTS.md](FOOTPRINTS.md#element-writes).
+
+### Length writes at a checked bound
+
+A write `xs.length = k` on an array (or union of arrays) lowers to the spine update $`x.\mathtt{[]}:=\mathsf{truncSpine}(x.\mathtt{[]}, k)`$ and uses `lengthWrite-bounded` (`IndexWrites.boundedLengthWrite_safe`). Every arm of $`\Gamma(x)`$ must be a mutable array whose required prefix is at most $`k`$ (`writableLengthRequired`), and the facts must prove $`0 \le k \le 2^{32}-1`$ and $`k \le |x|`$:
+
+```math
+\frac{\forall\,c\in\mathrm{expand}_G(\Gamma(x)).\ c.\mathtt{[]}=\mathsf{list}(T)\land T.\mathrm{readonly}=\mathrm{false}\land |T.\mathrm{required}|\le k\\
+\quad \mathrm{int}(k)\quad 0\le k\le 2^{32}-1\quad k\le |x|}
+     {\Gamma;\Pi;\Sigma\vdash_G r\leftarrow x.\mathtt{[]}:=\mathsf{truncSpine}(x.\mathtt{[]}, k):\mathsf{Null}\dashv\Pi;\ \mathrm{frame}_{\{x.\mathsf{spine}:\mathsf{any}\}}(\Sigma),\ |x|=k}\ \textsf{lengthWrite-bounded}.
+```
+
+The step reads `x.[]`, shortens the spine to `ls.take k` (`truncV`), and writes it back to `x.[]`; growth past the old length, a negative or too-large length, a readonly array, and truncation below `T.required.length` have no rule. Its closed effect is `{ values: keep, arrays: any, views: keep }` (`lengthWriteStep_sound`), its tolerant frame `{ x.spine: any }` keeps facts and read links on separate arrays and fields (`boundedLengthWriteFrame_sound`), and its postcondition states the new length $`|x| = k`$ (`boundedLengthWritePost_sound`). On a locally confined array (`LocalConfinement`), spine truncation preserves confinement without tainting external effects. Ordinary records with a declared `length` field continue to lower to ordinary `writeAt "length"`.
 
 ### Reads below the length
 

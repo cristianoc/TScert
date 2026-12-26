@@ -1770,6 +1770,7 @@ def tmVals : Tm → List Val
   | .arrLit xs => tmValsArgs xs
   | .elemAt a i => tmVals a ++ tmVals i
   | .setElem a i v => tmVals a ++ tmVals i ++ tmVals v
+  | .truncSpine a k => tmVals a ++ tmVals k
   | .lenOf a => tmVals a
   | .spread a => tmVals a
   | .throw a => tmVals a

@@ -1765,7 +1765,7 @@ def FreeSlotsOk (d : Nat) (p : Nat → Prop) : Tm → Prop
   | .letE a b => FreeSlotsOk d p a ∧ FreeSlotsOk (d + 1) p b
   | .invoke f r args => FreeSlotsOk d p f ∧ FreeSlotsOk d p r ∧ ∀ a ∈ args, FreeSlotsOk d p a
   | .construct f args => FreeSlotsOk d p f ∧ ∀ a ∈ args, FreeSlotsOk d p a
-  | .writeAt _ a b | .arith _ a b | .elemAt a b | .indexAt a b | .merge _ a b | .makeKey a b =>
+  | .writeAt _ a b | .arith _ a b | .elemAt a b | .truncSpine a b | .indexAt a b | .merge _ a b | .makeKey a b =>
       FreeSlotsOk d p a ∧ FreeSlotsOk d p b
   | .readAt _ a | .test _ a | .lenOf a | .spread a | .throw a => FreeSlotsOk d p a
   | .setElem a b c => FreeSlotsOk d p a ∧ FreeSlotsOk d p b ∧ FreeSlotsOk d p c
@@ -1966,6 +1966,13 @@ theorem instantiate_noPriv {Priv : Nat → Prop} {m : Nat} {ρ : Env}
     · exact iha d (fun z hz => hlt z (by simp [vals, hz])) hf.1 x hx
     · exact ihb d (fun z hz => hlt z (by simp [vals, hz])) hf.2 x hx
   case elemAt a b iha ihb =>
+    intro d hlt hf x hx
+    simp only [FreeSlotsOk] at hf
+    simp only [instantiate, vals, List.mem_append] at hx
+    rcases hx with hx | hx
+    · exact iha d (fun z hz => hlt z (by simp [vals, hz])) hf.1 x hx
+    · exact ihb d (fun z hz => hlt z (by simp [vals, hz])) hf.2 x hx
+  case truncSpine a b iha ihb =>
     intro d hlt hf x hx
     simp only [FreeSlotsOk] at hf
     simp only [instantiate, vals, List.mem_append] at hx

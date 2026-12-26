@@ -1080,6 +1080,39 @@ theorem boundedWriteCheck_reassign (j : Sequent ι) (k : HeapKnowledge.Knowledge
   simp only [check_reassign]
   rfl
 
+omit [DecidableEq ι] in
+theorem writableClauseRequired_reassign (cl : PositiveNormalization.Clause (List ι)) :
+    IndexWrites.writableClauseRequired (reassign G η) cl = IndexWrites.writableClauseRequired G cl := by
+  cases cl with
+  | refs fs rs vs os ms ks st =>
+    cases rs with
+    | nil =>
+      unfold IndexWrites.writableClauseRequired
+      cases (Stored.views fs).lookup arraySpineKey with
+      | none => rfl
+      | some S => simp only [expand_reassign]
+    | cons _ _ => rfl
+  | _ => rfl
+
+omit [DecidableEq ι] in
+theorem writableLengthRequired_reassign (R : List ι) :
+    IndexWrites.writableLengthRequired (reassign G η) R = IndexWrites.writableLengthRequired G R := by
+  unfold IndexWrites.writableLengthRequired
+  rw [expand_reassign]
+  cases expand G R with
+  | nil => rfl
+  | cons c cs =>
+    have hf : IndexWrites.writableClauseRequired (reassign G η) = IndexWrites.writableClauseRequired G :=
+      funext (writableClauseRequired_reassign G η)
+    simp only [hf]
+
+theorem boundedLengthWriteCheck_reassign (j : Sequent ι) (k : HeapKnowledge.Knowledge) (a i : Nat) :
+    IndexWrites.boundedLengthWriteCheck (reassign G η) j k a i =
+      IndexWrites.boundedLengthWriteCheck G j k a i := by
+  unfold IndexWrites.boundedLengthWriteCheck
+  simp only [writableLengthRequired_reassign, expand_reassign]
+  rfl
+
 theorem boundedReadCheck_reassign (j : Sequent ι) (k : HeapKnowledge.Knowledge) (a i : Nat)
     (p : SubtypeChoices ι) :
     IndexWrites.boundedReadCheck (reassign G η) (images.reassign η) j k a i p =
@@ -1116,6 +1149,20 @@ theorem writeFrameLinks_reassign (Γ : List (List ι)) (stable : Nat → String 
   unfold IndexWrites.writeFrameLinks
   rw [arrayPathOf_reassign, typeSpineQuery_reassign]
 
+theorem lengthWriteFrameAtoms_reassign (Γ : List (List ι)) (stable : Nat → String → Bool)
+    (k : HeapKnowledge.Knowledge) (a : Nat) :
+    IndexWrites.lengthWriteFrameAtoms (reassign G η) Γ stable k a =
+      IndexWrites.lengthWriteFrameAtoms G Γ stable k a := by
+  unfold IndexWrites.lengthWriteFrameAtoms
+  rw [arrayPathOf_reassign, typeSpineQuery_reassign]
+
+theorem lengthWriteFrameLinks_reassign (Γ : List (List ι)) (stable : Nat → String → Bool)
+    (k : HeapKnowledge.Knowledge) (a : Nat) :
+    IndexWrites.lengthWriteFrameLinks (reassign G η) Γ stable k a =
+      IndexWrites.lengthWriteFrameLinks G Γ stable k a := by
+  unfold IndexWrites.lengthWriteFrameLinks
+  rw [arrayPathOf_reassign, typeSpineQuery_reassign]
+
 omit [DecidableEq ι] in
 theorem writeAtoms_reassign (Γ : List (List ι)) (k : HeapKnowledge.Knowledge) (a : Nat) :
     IndexWrites.writeAtoms (reassign G η) Γ k a = IndexWrites.writeAtoms G Γ k a := rfl
@@ -1148,6 +1195,8 @@ theorem boundedWrites_value_reassign (cbPosts : List (CodeEntry ι) := []) (j : 
   · rw [boundedWriteCheck_reassign, keepsLengths_reassign, keepsDenseSpine_reassign, writeAtoms_reassign,
       growOutput_reassign, stableFirst_reassign, writeFrameAtoms_reassign, writeFrameLinks_reassign,
       atLengthAtoms_reassign, overwriteAtoms_reassign, denseAppendAtoms_reassign, valuesAt_reassign]
+  · rw [boundedLengthWriteCheck_reassign, stableFirst_reassign, lengthWriteFrameAtoms_reassign,
+      lengthWriteFrameLinks_reassign]
   · rw [boundedReadCheck_reassign]
   · rw [ownIndexReadCheck_reassign]
   · simp only [CheckResult.map]

@@ -487,6 +487,12 @@ theorem step_refs' {k : Nat} {W : WorldT k} {h h' : Heap} {t t' : Tm} (hs : Step
     · grind
     · have := envMap_refs (.inl hm); simp only [List.flatMap_cons, List.mem_append] at this; grind
     · have := envMap_refs (.inr hm); simp only [List.flatMap_cons, List.mem_append] at this; grind
+  case truncV =>
+    intro _ _ _ r hm
+    left
+    simp only [refs, spineRefs, List.mem_append, List.mem_filterMap] at hm ⊢
+    obtain ⟨o, ho, hmap⟩ := hm
+    exact .inl ⟨o, List.mem_of_mem_take ho, hmap⟩
   all_goals (
     intro _ _ _ r hm
     simp only [refs, refsArgs_eq, List.mem_append] at hm ⊢

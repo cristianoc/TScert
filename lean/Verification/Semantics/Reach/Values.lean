@@ -135,6 +135,7 @@ def vals (rl : Realm) (o nk : Bool) : Tm → List Val
   | .arrLit xs => valsArgs rl o nk xs
   | .elemAt a i => vals rl o nk a ++ vals rl o nk i
   | .setElem a i v => vals rl o nk a ++ vals rl o nk i ++ vals rl o nk v
+  | .truncSpine a k => vals rl o nk a ++ vals rl o nk k
   | .lenOf a => vals rl o nk a
   | .spread a => vals rl o nk a
   | .throw a => vals rl o nk a

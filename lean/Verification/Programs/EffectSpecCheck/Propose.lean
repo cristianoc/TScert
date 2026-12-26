@@ -855,7 +855,7 @@ def tmMentioned (d : Nat) : Tm → Option (List Nat)
   | .letE a b => do pure ((← tmMentioned d a) ++ (← tmMentioned (d + 1) b))
   | .invoke f r args => do pure ((← tmMentioned d f) ++ (← tmMentioned d r) ++ (← tmMentionedAll d args))
   | .construct f args => do pure ((← tmMentioned d f) ++ (← tmMentionedAll d args))
-  | .writeAt _ a b | .arith _ a b | .elemAt a b | .indexAt a b | .merge _ a b | .makeKey a b =>
+  | .writeAt _ a b | .arith _ a b | .elemAt a b | .truncSpine a b | .indexAt a b | .merge _ a b | .makeKey a b =>
     do pure ((← tmMentioned d a) ++ (← tmMentioned d b))
   | .readAt _ a | .test _ a | .lenOf a | .spread a | .throw a => tmMentioned d a
   | .setElem a b c => do pure ((← tmMentioned d a) ++ (← tmMentioned d b) ++ (← tmMentioned d c))

@@ -333,7 +333,7 @@ private theorem tmMentionsAny_nil_poly (d : Nat) : ∀ t : Tm, ScopedCallbacks.t
       simp [ScopedCallbacks.tmMentionsAny, tmMentionsAny_nil_poly d f, tmMentionsAnyList_nil_poly d args]
   | .letE a b => by simp [ScopedCallbacks.tmMentionsAny, tmMentionsAny_nil_poly d a, tmMentionsAny_nil_poly (d + 1) b]
   | .readAt _ a | .test _ a | .lenOf a | .spread a | .throw a => tmMentionsAny_nil_poly d a
-  | .indexAt a b | .writeAt _ a b | .arith _ a b | .elemAt a b | .merge _ a b | .makeKey a b => by
+  | .indexAt a b | .writeAt _ a b | .arith _ a b | .elemAt a b | .truncSpine a b | .merge _ a b | .makeKey a b => by
       simp [ScopedCallbacks.tmMentionsAny, tmMentionsAny_nil_poly d a, tmMentionsAny_nil_poly d b]
   | .ite c a b | .setElem c a b => by
       simp [ScopedCallbacks.tmMentionsAny, tmMentionsAny_nil_poly d c, tmMentionsAny_nil_poly d a, tmMentionsAny_nil_poly d b]
@@ -1297,6 +1297,7 @@ private theorem nodesChecked_poly {k₀ : Nat} {G : NormalGraph ι} {images imag
                   congr 1; exact List.map_congr_left fun x hx => iha x hx d (hf x hx)
                 case elemAt a b iha ihb => intro d hf; simp only [Confinement.FreeSlotsOk] at hf; simp only [instantiate, iha d hf.1, ihb d hf.2]
                 case setElem a b c iha ihb ihc => intro d hf; simp only [Confinement.FreeSlotsOk] at hf; simp only [instantiate, iha d hf.1, ihb d hf.2.1, ihc d hf.2.2]
+                case truncSpine a b iha ihb => intro d hf; simp only [Confinement.FreeSlotsOk] at hf; simp only [instantiate, iha d hf.1, ihb d hf.2]
                 case lenOf a iha => intro d hf; simp only [Confinement.FreeSlotsOk] at hf; simp only [instantiate, iha d hf]
                 case spread a iha => intro d hf; simp only [Confinement.FreeSlotsOk] at hf; simp only [instantiate, iha d hf]
                 case throw a iha => intro d hf; simp only [Confinement.FreeSlotsOk] at hf; simp only [instantiate, iha d hf]
