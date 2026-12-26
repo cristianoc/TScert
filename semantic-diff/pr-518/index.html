@@ -179,8 +179,8 @@ ul.effect .pipeline { color:var(--muted) } ul.effect .now.unsound { color:#b3261
 .ins-facts-head.ins-diff-add, .ins-facts-head.ins-diff-del { padding-left:12px; margin-left:20px }
 .ins-banner.ins-diff-add, .ins-banner.ins-diff-del, .ins-node.stopped.ins-diff-del, .ins-stop.ins-diff-del, .ins-fact.ins-diff-add, .ins-fact.ins-diff-del { box-shadow:none }
 a { color:var(--accent) } :focus-visible { outline:2px solid var(--accent); outline-offset:2px }
-@media (max-width:520px) { dl.facts { grid-template-columns:minmax(0,1fr) } .card > header { flex-direction:column } }</style></head><body><main><header><h1>Commit Records</h1><p class="lede">1 commit, rendered from their records.</p></header>
-<section><h2>Branches</h2><ul class="summary"><li><a href="#g-pr-518"><code>ef8c0f0e650ae49ad9d14db73c60ddadc812d24e..pr-518</code></a><ul><li>1 commit</li><li>changes: 1 Example</li><li>parts: <span class="chip">tests</span></li><li>wire: none</li></ul></li></ul></section>
+@media (max-width:520px) { dl.facts { grid-template-columns:minmax(0,1fr) } .card > header { flex-direction:column } }</style></head><body><main><header><h1>Commit Records</h1><p class="lede">2 commits, rendered from their records.</p></header>
+<section><h2>Branches</h2><ul class="summary"><li><a href="#g-pr-518"><code>ef8c0f0e650ae49ad9d14db73c60ddadc812d24e..pr-518</code></a><ul><li>2 commits</li><li>changes: 2 Example</li><li>parts: <span class="chip">tests</span> <span class="chip strong">lean-semantics</span> <span class="chip">lean-rules</span> <span class="chip">lean-proofs</span> <span class="chip">lean-lowering</span> <span class="chip strong">wire</span> <span class="chip">docs</span> <span class="chip">tools</span></li><li>new trust: <span class="trust">ECMA-262 array-length prefix truncation and signed-32-bit bitwise `&amp;` semantics, checked under Node; no new external contracts</span></li><li>wire: none</li><li>wire: Change/Footprint adds &quot;resize&quot;; StepEvidence adds boundedLengthWrite (receiver, index); rule-inventory.snap regenerated</li></ul></li></ul></section>
 <h2 id="g-pr-518"><code>ef8c0f0e650ae49ad9d14db73c60ddadc812d24e..pr-518</code></h2><article class="card" id="c-d18f324a8"><header><div><div class="sha">d18f324a8 · cristianocalcagno-m · Dec 26, 05:40</div><h3>Add gap and negative cases for array truncation and bitwise indices</h3></div><span class="pill neutral">no-behaviour-change</span></header>
 <h4 class="change">Why</h4><div class="prose"><p>Two sound TypeScript patterns are currently refused and need general rules, beside two unsafe controls that must remain refused: - Truncating a mutable array to a proved smaller length preserves the element contract on the remaining prefix without creating holes. - Signed-32-bit bitwise <code>&amp;</code> gives <code>-i &lt;= (i &amp; -i) &lt;= i</code> for positive safe-integer <code>i</code>, so the guarded Fenwick parent is nonnegative and its upper guard keeps the accesses in bounds. - Growing an array's length creates holes that read <code>undefined</code> at <code>number</code>; an unchecked Fenwick parent write does the same.</p></div>
 <h4 class="change"><span class="act added">added</span>Example</h4><div class="versions"><figure><figcaption>Before</figcaption><pre class="code"><span class="ln del"><span class="tk-t">None</span> <span class="tk-k">of</span> these four programs was registered <span class="tk-k">in</span> <span class="tk-s">`pipeline/cases.mts`</span>.</span></pre></figure><figure><figcaption>After</figcaption><pre class="code"><span class="ln add"><span class="tk-s">`array-length-truncation-refused`</span> and</span><span class="ln add"><span class="tk-s">`bitwise-and-lowbit-safe-integer-refused`</span> register their current</span><span class="ln add"><span class="tk-s">`unverified`</span>/<span class="tk-s">`search`</span> refusals <span class="tk-k">as</span> named gaps. <span class="tk-s">`invalid-array-length-grow`</span></span><span class="ln add">and <span class="tk-s">`invalid-bitwise-and-out-of-bounds`</span> register the matching negative</span><span class="ln add">controls. <span class="tk-t">Their</span> sources are under <span class="tk-s">`pipeline/examples/`</span>, and</span><span class="ln add"><span class="tk-s">`tests/node-runs.mts`</span> records the dense positive executions and the</span><span class="ln add">sparse negative executions.</span></pre></figure></div>
@@ -192,5 +192,176 @@ a { color:var(--accent) } :focus-visible { outline:2px solid var(--accent); outl
  pipeline/examples/invalid-array-length-grow.ts     |  7 ++++++
  .../examples/invalid-bitwise-and-out-of-bounds.ts  | 11 ++++++++++
  tests/node-runs.mts                                | 12 +++++++++++</pre></details>
+</article>
+<article class="card" id="c-ec0ee783d"><header><div><div class="sha">ec0ee783d · cristianocalcagno-m · Dec 26, 18:12</div><h3>Verify array-length truncation and positive-lowbit bounds</h3></div><span class="pill ok">verified</span></header>
+<h4 class="change">Why</h4><div class="prose"><p>PR #518 registered two sound patterns that the verifier refused and their unsafe controls. This change implements the general rules those cases call for: - A mutable array length write at a proved bound uses a resize footprint and replaces the spine with its checked prefix, rather than treating <code>length</code> as an ordinary key-adding field write. - Positive-lowbit arithmetic states the missing lower bound over every positive <code>a</code> with <code>b = -a</code>, not over one Fenwick source pattern.</p></div>
+<h4 class="change"><span class="act added">added</span>Example</h4><div class="versions"><figure><figcaption>Before</figcaption><pre class="code"><span class="ln del"><span class="tk-s">`array-length-truncation-refused`</span> and</span><span class="ln del"><span class="tk-s">`bitwise-and-lowbit-safe-integer-refused`</span> were named gaps with current</span><span class="ln del"><span class="tk-s">`unverified`</span>/<span class="tk-s">`search`</span> refusals.</span></pre></figure><figure><figcaption>After</figcaption><pre class="code"><span class="ln add"><span class="tk-s">`array-length-truncation`</span> is positive with <span class="tk-n">7</span> functions verified,</span><span class="ln add">including dynamic and equal-length writes, a tuple prefix, a guarded</span><span class="ln add">closure, maxArrayLength, and an ordinary record length field.</span><span class="ln add"><span class="tk-s">`bitwise-and-lowbit-safe-integer`</span> is positive with <span class="tk-n">2</span> functions verified,</span><span class="ln add">including lowbitParentLarge at and above <span class="tk-n">2</span>^<span class="tk-n">31</span>.</span><span class="ln add"><span class="tk-s">`invalid-array-length-grow`</span> and <span class="tk-s">`invalid-bitwise-and-out-of-bounds`</span></span><span class="ln add">remain negative. <span class="tk-t">New</span> controls cover unproved growth, negative and</span><span class="ln add">excessive lengths, <span class="tk-k">readonly</span> arrays, and truncation below a tuple's</span><span class="ln add">required prefix; invalid-find-recursive-constant-sparse keeps its</span><span class="ln add">negative verdict under the <span class="tk-k">new</span> length-write rule.</span></pre></figure></div>
+<h4 class="change">Inspection <span class="target">array-length-truncation.ts#flushChunks -dcalculus -dfacts</span></h4><details class="ins-src"><summary>Source: <code>pipeline/examples/array-length-truncation.ts</code></summary><pre class="code"><span class="tk-c">// Clearing / truncating a mutable `T[]` via `buf.length = 0` (or `0 &lt;= k &lt;= buf.length`).</span>
+<span class="tk-c">// Shrinking a mutable array never creates holes and preserves `T` on all remaining elements.</span>
+<span class="tk-k">export</span> <span class="tk-k">function</span> flushChunks(bytes: <span class="tk-k">readonly</span> number[]): number[] {
+  <span class="tk-k">const</span> out: number[] = [];
+  <span class="tk-k">const</span> buf: number[] = [];
+  <span class="tk-k">for</span> (<span class="tk-k">const</span> b <span class="tk-k">of</span> bytes) {
+    buf.push(b);
+    <span class="tk-k">if</span> (buf.length === <span class="tk-n">4</span>) {
+      out.push(buf.length);
+      <span class="tk-k">for</span> (<span class="tk-k">const</span> x <span class="tk-k">of</span> buf) {
+        out.push(x);
+      }
+      buf.length = <span class="tk-n">0</span>;
+    }
+  }
+  <span class="tk-k">return</span> out;
+}
+
+<span class="tk-c">/** @requires safeInteger(k) &amp;&amp; 0 &lt;= k &amp;&amp; k &lt;= xs.length */</span>
+<span class="tk-k">export</span> <span class="tk-k">function</span> truncateDynamic(xs: number[], k: number): number[] {
+  xs.length = k;
+  <span class="tk-k">return</span> xs;
+}
+
+<span class="tk-k">export</span> <span class="tk-k">function</span> keepSameLength(xs: number[]): number[] {
+  <span class="tk-k">const</span> n = xs.length;
+  xs.length = n;
+  <span class="tk-k">return</span> xs;
+}
+
+<span class="tk-k">export</span> <span class="tk-k">function</span> keepTupleLength(xs: [number, number]): [number, number] {
+  <span class="tk-k">const</span> n = xs.length;
+  <span class="tk-k">if</span> (n === <span class="tk-n">2</span>) {
+    xs.length = n;
+  }
+  <span class="tk-k">return</span> xs;
+}
+
+<span class="tk-k">export</span> <span class="tk-k">function</span> capturedTruncation(xs: number[], k: number): number[] {
+  <span class="tk-k">const</span> truncate = (n: number): number[] =&gt; {
+    <span class="tk-k">if</span> (<span class="tk-t">Number</span>.isSafeInteger(n) &amp;&amp; <span class="tk-n">0</span> &lt;= n &amp;&amp; n &lt;= xs.length) {
+      xs.length = n;
+    }
+    <span class="tk-k">return</span> xs;
+  };
+  <span class="tk-k">return</span> truncate(k);
+}
+
+<span class="tk-c">/** @requires xs.length === 4294967295 */</span>
+<span class="tk-k">export</span> <span class="tk-k">function</span> keepMaximumLength(xs: number[]): number[] {
+  xs.length = <span class="tk-n">4294967295</span>;
+  <span class="tk-k">return</span> xs;
+}
+
+<span class="tk-k">export</span> <span class="tk-k">function</span> ordinaryLengthField(o: { length: number }): number {
+  o.length = <span class="tk-n">0</span>;
+  <span class="tk-k">return</span> o.length;
+}</pre></details><div class="versions"><figure><figcaption>Before</figcaption><div class="inspection"><div class="ins-panel summary"><div class="ins-unit ins-diff-del"><span class="ins-mark fail">✗</span><span class="unit">flushChunks@201</span><span class="verdict principled">[unverified]</span></div><div class="ins-raw ins-diff-del">source refusal at [<span class="tk-n">471</span>,<span class="tk-n">485</span>): a write of 'length', a key the object's</div><div class="ins-raw ins-diff-del">type does not state, may add it to an object another reference holds</div></div></div></figure><figure><figcaption>After</figcaption><div class="inspection"><div class="ins-panel summary"><div class="ins-unit ins-diff-add"><span class="ins-mark ok">✓</span><span class="unit">flushChunks@201</span><span class="verdict ok">[verified]</span><span class="ins-chip ok">certified</span><span class="ins-eff-text">{ values: any, arrays: resize }</span></div><div class="ins-node ins-diff-add"><span class="ins-nmark"> </span><span class="ins-nid">n12:</span><span class="ins-term"><span class="ins-slot">%buf.1</span>.length := <span class="ins-slot">%43</span>  → <span class="ins-slot">n2</span></span><span class="ins-loc"><span class="ins-line">line 13</span> <code>buf.length = <span class="tk-n">0</span></code></span></div><div class="ins-facts-head ins-diff-add"><span class="ins-k">facts</span> <span>9 active</span> <span class="ins-fcount add">+0</span> <span class="ins-fcount drop">-2</span></div><div class="ins-fact drop ins-diff-add"><span class="ins-fsign">-</span> <span><span class="tk-k">len</span>(<span class="ins-slot">%buf.1</span>) ≤ <span class="tk-n">4</span></span></div><div class="ins-fact drop ins-diff-add"><span class="ins-fsign">-</span> <span>-<span class="tk-k">len</span>(<span class="ins-slot">%buf.1</span>) ≤ <span class="tk-n">-4</span></span></div></div></div></figure></div>
+<h4 class="change">Inspection <span class="target">bitwise-and-lowbit-safe-integer.ts#fenwickBuild -dcalculus -dfacts</span></h4><details class="ins-src"><summary>Source: <code>pipeline/examples/bitwise-and-lowbit-safe-integer.ts</code></summary><pre class="code"><span class="tk-c">// Fenwick / BIT parent index `parent = i + (i &amp; -i)` with `1 &lt;= i &lt;= size` and `parent &lt;= size`.</span>
+<span class="tk-c">// Bitwise `&amp;` uses signed 32-bit operands: here `-i &lt;= (i &amp; -i) &lt;= i`, so `0 &lt;= parent`.</span>
+<span class="tk-c">// At `i = 2^31`, the lowbit is `-2^31` and `parent` is `0`, still present in the tree.</span>
+<span class="tk-c">// The guard supplies `parent &lt;= size`, within `tree.length === size + 1`.</span>
+<span class="tk-k">export</span> <span class="tk-k">function</span> fenwickBuild(values: <span class="tk-k">readonly</span> number[]): number[] {
+  <span class="tk-k">const</span> size = values.length;
+  <span class="tk-k">const</span> tree: number[] = <span class="tk-t">Array</span>.<span class="tk-k">from</span>({ length: size + <span class="tk-n">1</span> }, () =&gt; <span class="tk-n">0</span>);
+  <span class="tk-k">for</span> (<span class="tk-k">let</span> i = <span class="tk-n">0</span>; i &lt; size; i += <span class="tk-n">1</span>) {
+    <span class="tk-k">const</span> v = values[i];
+    <span class="tk-k">if</span> (v !== <span class="tk-k">undefined</span>) {
+      tree[i + <span class="tk-n">1</span>] = v;
+    }
+  }
+  <span class="tk-k">for</span> (<span class="tk-k">let</span> i = <span class="tk-n">1</span>; i &lt;= size; i += <span class="tk-n">1</span>) {
+    <span class="tk-k">const</span> parent = i + (i &amp; -i);
+    <span class="tk-k">if</span> (parent &lt;= size) {
+      <span class="tk-k">const</span> pv = tree[parent];
+      <span class="tk-k">const</span> cv = tree[i];
+      <span class="tk-k">if</span> (pv !== <span class="tk-k">undefined</span> &amp;&amp; cv !== <span class="tk-k">undefined</span>) {
+        tree[parent] = pv + cv;
+      }
+    }
+  }
+  <span class="tk-k">return</span> tree;
+}
+
+<span class="tk-c">// At `i = 2^31`, signed-32-bit wrapping makes the lowbit `-2^31` and the</span>
+<span class="tk-c">// parent zero; larger indices still need the general lower bound.</span>
+<span class="tk-c">/** @requires safeInteger(i) &amp;&amp; 2147483648 &lt;= i &amp;&amp; i &lt;= 4294967295 */</span>
+<span class="tk-k">export</span> <span class="tk-k">function</span> lowbitParentLarge(tree: number[], i: number): number {
+  <span class="tk-k">const</span> parent = i + (i &amp; -i);
+  <span class="tk-k">if</span> (parent &lt; tree.length) {
+    tree[parent] = <span class="tk-n">1</span>;
+  }
+  <span class="tk-k">return</span> parent;
+}</pre></details><div class="versions stacked"><figure><figcaption>Before</figcaption><div class="inspection"><div class="ins-panel summary"><div class="ins-unit ins-diff-del"><span class="ins-mark fail">✗</span><span class="unit">fenwickBuild@367</span><span class="verdict principled">[unverified]</span></div><div class="ins-raw ins-diff-del">source expression obligation at [<span class="tk-n">853</span>,<span class="tk-n">875</span>): No rule derives this writeAt</div><div class="ins-raw ins-diff-del">at <span class="tk-k">null</span>. This write requires index(parent) &amp;&amp; parent &lt;= tree.length;</div><div class="ins-raw ins-diff-del">premise [bounds]: <span class="tk-n">0</span> ≤ <span class="ins-slot">%parent</span> ✗</div></div></div></figure><figure><figcaption>After</figcaption><div class="inspection"><div class="ins-panel summary"><div class="ins-unit ins-diff-add"><span class="ins-mark ok">✓</span><span class="unit">fenwickBuild@367</span><span class="verdict ok">[verified]</span></div><div class="ins-unit ins-diff-add"><span class="ins-mark ok">✓</span><span class="unit">lowbitParentLarge@1140</span><span class="verdict ok">[verified]</span></div><div class="ins-node ins-diff-add"><span class="ins-nmark"> </span><span class="ins-nid">n28:</span><span class="ins-term"><span class="ins-slot">%parent</span> = (<span class="ins-slot">%i.1</span> + <span class="ins-slot">%32</span>)  → <span class="ins-slot">n27</span></span><span class="ins-loc"><span class="ins-line">line 15</span> <code>i + (i &amp; -i)</code></span></div><div class="ins-edge ins-diff-add"><span class="ins-k">edge</span> <span class="ins-cont">→ n27</span> <span>(+<span class="tk-n">3</span> <span class="tk-n">-5</span>)</span></div><div class="ins-fact add ins-diff-add"><span class="ins-fsign">+</span> <span>-<span class="ins-slot">%parent</span> ≤ <span class="tk-n">0</span></span></div><div class="ins-node ins-diff-add"><span class="ins-nmark"> </span><span class="ins-nid">n17:</span><span class="ins-term"><span class="ins-slot">%tree.1</span>.[] := <span class="ins-slot">%tree.1</span>.[][<span class="ins-slot">%parent</span>] := <span class="ins-slot">%39</span>  → <span class="ins-slot">n14</span></span></div><div class="ins-facts-head ins-diff-add"><span class="ins-k">facts</span> <span>25 active</span> <span class="ins-fcount add">+3</span> <span class="ins-fcount drop">-4</span></div><div class="ins-fact add ins-diff-add"><span class="ins-fsign">+</span> <span><span class="ins-slot">%parent</span> &lt; <span class="tk-k">len</span>(<span class="ins-slot">%tree.1</span>)</span></div><div class="ins-fact add ins-diff-add"><span class="ins-fsign">+</span> <span><span class="ins-slot">%parent</span> + -<span class="tk-k">len</span>(<span class="ins-slot">%tree.1</span>) ≤ <span class="tk-n">-1</span></span></div></div></div></figure></div>
+<h4 class="change">Soundness</h4><div class="prose"><p><code>ArithmeticRules.lowbit_sound</code>, <code>IndexWrites.boundedLengthWrite_sound</code>, and <code>IndexWrites.lengthWriteStep_sound</code> are proved in Lean. The new <code>resize</code> change composes above <code>grow</code> while dropping stale length and dense-prefix guarantees; <code>Change.grow_le_resize</code> and the framing cases are proved. <code>Verification.Tests.AxiomCheck</code> builds and the library axiom coverage check passes. Negative controls and Node witnesses cover sparse growth, unproved and invalid lengths, readonly receivers, and tuples.</p></div>
+<h4 class="change">Validation</h4><div class="prose"><p><code>lake build verifier</code> passed (1213 jobs). The final focused run passed all ten original and added cases. The full pipeline passed separately: 3946 of 3946 cases as expected, 5016 functions verified, 2067 negative controls, and 146 named gaps. Strict TypeScript, docs, generated sections, JSON field names, rule inventory (154 signatures), Node witnesses, Prettier, and git diff --check pass. A full <code>make test</code> was also attempted: 28 fast-check suites and 184 controls passed; its two failures were the rule snapshot updated in this commit and the host's Node 26.14.0 versus .nvmrc's 26.13.0. The full pipeline was therefore run separately.</p></div>
+<dl class="facts"><dt>Parts</dt><dd><span class="chip strong">lean-semantics</span> <span class="chip">lean-rules</span> <span class="chip">lean-proofs</span> <span class="chip">lean-lowering</span> <span class="chip strong">wire</span> <span class="chip">docs</span> <span class="chip">tests</span> <span class="chip">tools</span></dd><dt>Wire</dt><dd>Change/Footprint adds &quot;resize&quot; · StepEvidence adds boundedLengthWrite (receiver, index) · rule-inventory.snap regenerated</dd><dt>Trust</dt><dd><span class="trust">ECMA-262 array-length prefix truncation and signed-32-bit bitwise `&amp;` semantics, checked under Node; no new external contracts</span></dd><dt>Tests</dt><dd>array-length-truncation invalid-array-length-grow bitwise-and-lowbit-safe-integer invalid-bitwise-and-out-of-bounds invalid-array-length-unproved invalid-array-length-negative invalid-array-length-maximum invalid-array-length-readonly invalid-array-length-tuple invalid-find-recursive-constant-sparse</dd></dl>
+<details><summary>70 files changed, 1636 insertions(+), 301 deletions(-)</summary><pre class="code"> docs/ANNOTATIONS.md                                |   2 +-
+ docs/ARITHMETIC.md                                 |   8 +
+ docs/EXPRESSION-TYPING.md                          |  13 +
+ docs/FOOTPRINTS.md                                 |   6 +-
+ docs/REQUEST-PROTOCOL.md                           |   2 +-
+ docs/RULES.md                                      |  22 +-
+ docs/SEMANTICS.md                                  |  15 +
+ docs/SOURCE-ELABORATION.md                         |   6 +-
+ docs/SOURCE-FRAGMENT.md                            |   1 +
+ docs/drafts/tolerant-frames-note/note.tex          |   1 +
+ .../Programs/ArgumentRegionCertificates.lean       |  10 +-
+ .../Verification/Programs/ArgumentRegionFresh.lean |   4 +-
+ .../Verification/Programs/CertificateProducer.lean |   9 +
+ lean/Verification/Programs/ControlFlow.lean        |   2 +-
+ .../Programs/EffectSpecCheck/Defs.lean             |   3 +
+ .../Programs/EffectSpecCheck/Preservation.lean     |   5 +
+ .../Programs/EffectSpecCheck/SoundnessStep.lean    |   8 +
+ lean/Verification/Programs/ExpressionEffects.lean  |  20 +-
+ .../Programs/HeapExpressionRules/Defs.lean         |   6 +
+ .../Programs/HeapExpressionRules/StableLinks.lean  |   4 +-
+ .../Programs/HeapExpressionRules/WeakUpdate.lean   | 107 ++++++-
+ lean/Verification/Programs/IndexWrites.lean        | 323 ++++++++++++++++++++-
+ .../Programs/LocalConfinement/Defs.lean            |  16 +-
+ .../Programs/LocalConfinement/NoConfined.lean      |  53 +++-
+ .../Programs/LocalConfinement/Propose.lean         |   4 +-
+ .../Programs/LocalConfinement/Soundness.lean       |  67 ++++-
+ lean/Verification/Programs/Parametricity.lean      |   8 +
+ .../Programs/PolyCalls/GoalCheckers.lean           |   2 +-
+ lean/Verification/Programs/PolyCalls/Propose.lean  |   4 +-
+ lean/Verification/Programs/ProgramTyping.lean      |   2 +
+ lean/Verification/Programs/SinglePass.lean         |  20 +-
+ .../Programs/TolerantFramesFootprint.lean          |   5 +-
+ .../Programs/TolerantFramesPoly/SelfPolySteps.lean |  11 +-
+ lean/Verification/Programs/TolerantFramesSpec.lean |  26 ++
+ lean/Verification/Semantics/Calculus/Calculus.lean |  56 +++-
+ .../Semantics/Calculus/IndexNumbers.lean           |  38 ++-
+ .../Semantics/Calculus/SafeIntegers.lean           |  12 +
+ .../Semantics/Facts/HeapKnowledge.lean             |  45 +++
+ .../Semantics/Footprints/ArithmeticRules.lean      |  72 ++++-
+ .../Semantics/Footprints/ClosedFootprints.lean     |  39 ++-
+ .../Semantics/Footprints/Footprints.lean           | 138 ++++++++-
+ .../Semantics/Framing/SurvivalSeparation.lean      |   4 +-
+ lean/Verification/Semantics/Reach/Confinement.lean |  20 +-
+ .../Semantics/Reach/ModuleOwnership.lean           |  69 +++++
+ lean/Verification/Semantics/Reach/Scoped.lean      |   2 +
+ lean/Verification/Semantics/Reach/Steps.lean       | 205 ++++++++-----
+ lean/Verification/Semantics/Safety/Rules.lean      |  53 ++++
+ lean/Verification/Source/EffectCodec.lean          |   4 +-
+ lean/Verification/Source/EffectJson.lean           |  11 +-
+ lean/Verification/Source/Lowering/Plans.lean       |  21 +-
+ lean/Verification/Source/RequestJson.lean          |  18 +-
+ lean/Verification/Source/RuleExport.lean           |   2 +-
+ lean/Verification/Source/SourceTypes.lean          |  14 +-
+ lean/Verification/Types/Types.lean                 |  63 ++++
+ pipeline/cases.mts                                 |  17 +-
+ .../examples/array-length-truncation-refused.ts    |  17 --
+ pipeline/examples/array-length-truncation.ts       |  58 ++++
+ ...fused.ts =&gt; bitwise-and-lowbit-safe-integer.ts} |  11 +
+ pipeline/examples/invalid-array-length-maximum.ts  |   4 +
+ pipeline/examples/invalid-array-length-negative.ts |   4 +
+ pipeline/examples/invalid-array-length-readonly.ts |   4 +
+ pipeline/examples/invalid-array-length-tuple.ts    |   7 +
+ pipeline/examples/invalid-array-length-unproved.ts |   5 +
+ tests/node-runs.mts                                |  27 +-
+ tests/rule-inventory.snap                          |   1 +
+ tools/declaration-types.mts                        |   9 +-
+ tools/foreign-contracts.mts                        |  10 +-
+ tools/resolvable.d.ts                              |  58 +++-
+ tools/type-graph.mts                               |   8 +-
+ tools/type-term.mts                                |  16 +-</pre></details>
 </article>
 </main></body></html>
