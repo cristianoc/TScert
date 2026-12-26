@@ -885,6 +885,18 @@ theorem indexOfBits_safe {b : UInt64} {j : Int} (hb : SafeInt b j) (h0 : 0 ≤ j
     have : b = 0x8000000000000000 := UInt64.toNat_inj.mp (by rw [he]; simp [bitsOfNat_zero])
     subst this; rfl
 
+/-- A safe integer in `[0, 2^32 − 1]` is the array length its double denotes. -/
+theorem lengthOfBits_safe {b : UInt64} {j : Int} (hb : SafeInt b j) (h0 : 0 ≤ j)
+    (h1 : j ≤ maxArrayLength) : lengthOfBits b = some j.toNat := by
+  rcases hb.2 with ⟨-, he⟩ | ⟨hle, he⟩
+  · have : b = bitsOfNat j.natAbs := UInt64.toNat_inj.mp he
+    rw [this, lengthOfBits_bitsOfNat (by omega)]
+    congr 1; omega
+  · have hj : j = 0 := by omega
+    subst hj
+    have : b = 0x8000000000000000 := UInt64.toNat_inj.mp (by rw [he]; simp [bitsOfNat_zero])
+    subst this; rfl
+
 /-! ## Floor, ceil, trunc decoders and exact integer-boundary division -/
 
 /-- Exact mathematical floor of a finite IEEE-754 binary64 double when it fits

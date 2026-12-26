@@ -824,16 +824,17 @@ none as a readonly optional field or a persistent forbidden own key. A copy
 may extend a fresh object's finite allowed-key bound. The ordinary write
 obligation checks writes at a forbidden key against the retained bound. -/
 @[nospecialize] private def mayLack (G : PositiveGraphs.NormalGraph ι) (B : Ty ι) (fld : PropKey) : Bool :=
-  let cs := PositiveRules.expand G B
-  let optionalView := fun (os : List (OptionalField (Ty ι))) => os.any fun o => o.key == fld && o.readonly
-  cs.any (fun c => match c with
-    | .refs fs rs vs _ ms _ _ | .dict fs rs vs _ _ ms _ _ _ =>
-      !(Stored.views (fs :: rs).flatten ++ vs).any (·.1 == fld) && !ms.any (·.key == fld)
-    | _ => false) &&
-  !cs.any fun c => match c with
-    | .refs _ _ _ os _ ks _ | .dict _ _ _ _ os _ ks _ _ =>
-      optionalView os || ks.any (fun K => !K.among && !K.admits fld)
-    | _ => false
+  if fld == lengthKey && arraysOnly G B then false else
+    let cs := PositiveRules.expand G B
+    let optionalView := fun (os : List (OptionalField (Ty ι))) => os.any fun o => o.key == fld && o.readonly
+    cs.any (fun c => match c with
+      | .refs fs rs vs _ ms _ _ | .dict fs rs vs _ _ ms _ _ _ =>
+        !(Stored.views (fs :: rs).flatten ++ vs).any (·.1 == fld) && !ms.any (·.key == fld)
+      | _ => false) &&
+    !cs.any fun c => match c with
+      | .refs _ _ _ os _ ks _ | .dict _ _ _ _ os _ ks _ _ =>
+        optionalView os || ks.any (fun K => !K.among && !K.admits fld)
+      | _ => false
 
 /-- Whether no value of a type owns `__proto__`: `Object.assign` sets a
 source's `__proto__` on its target through the prototype's setter, which

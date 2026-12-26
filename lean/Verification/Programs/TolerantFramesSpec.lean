@@ -212,7 +212,7 @@ private theorem isPlainOwnAlloc_subst : ∀ {t : Tm} (d : Nat) (v : Tm),
   | .makeAt (.graph ..) _ _, _, _, h | .readAt .., _, _, h | .indexAt .., _, _, h
   | .writeAt .., _, _, h | .test .., _, _, h | .ite .., _, _, h | .arith .., _, _, h
   | .arr _, _, _, h | .viewSpine .., _, _, h | .arrLit _, _, _, h | .elemAt .., _, _, h
-  | .setElem .., _, _, h | .lenOf _, _, _, h | .spread _, _, _, h | .throw _, _, _, h
+  | .setElem .., _, _, h | .truncSpine .., _, _, h | .lenOf _, _, _, h | .spread _, _, _, h | .throw _, _, _, h
   | .merge .., _, _, h | .makeKey .., _, _, h | .goto .., _, _, h | .frame .., _, _, h => by
     simp [ProgramTyping.isPlainOwnAlloc] at h
 
@@ -227,7 +227,7 @@ private theorem isPlainOwnAlloc_instantiate : ∀ {t : Tm} (d : Nat) (ρ : Env),
   | .makeAt (.graph ..) _ _, _, _, h | .readAt .., _, _, h | .indexAt .., _, _, h
   | .writeAt .., _, _, h | .test .., _, _, h | .ite .., _, _, h | .arith .., _, _, h
   | .arr _, _, _, h | .viewSpine .., _, _, h | .arrLit _, _, _, h | .elemAt .., _, _, h
-  | .setElem .., _, _, h | .lenOf _, _, _, h | .spread _, _, _, h | .throw _, _, _, h
+  | .setElem .., _, _, h | .truncSpine .., _, _, h | .lenOf _, _, _, h | .spread _, _, _, h | .throw _, _, _, h
   | .merge .., _, _, h | .makeKey .., _, _, h | .goto .., _, _, h | .frame .., _, _, h => by
     simp [ProgramTyping.isPlainOwnAlloc] at h
 
@@ -442,6 +442,8 @@ private theorem checkStepResult_plainOwnAlloc {G : NormalGraph ι} {images : Ins
     | _ => rw [htm] at hpo; simp [ProgramTyping.isPlainOwnAlloc] at hpo
   | boundedWrite _ _ _ _ =>
     simp [HeapExpressionRules.checkStepResult] at hc
+  | boundedLengthWrite _ _ =>
+    simp [HeapExpressionRules.checkStepResult] at hc
   | boundedRead _ _ _ =>
     simp [HeapExpressionRules.checkStepResult] at hc
   | ownIndexRead _ _ _ =>
@@ -553,6 +555,29 @@ private theorem passRunChecker_plainOwnAlloc {G : NormalGraph ι} {images : Inst
         hkeepCallF, hfreshCallF, hownCallN, helemCallN, hreqCallF, Bool.false_eq_true, ↓reduceIte,
         HeapExpressionRules.checkStepResult] at hrun
       obtain ⟨_, h1, _⟩ := hrun; simp at h1
+  have hnotBLW : ∀ a i, e = .boundedLengthWrite a i → False := by
+    intro a i heq
+    subst heq
+    cases pc with
+    | ordinary _ =>
+      simp only [passRunChecker, passOrdinary, ordinaryOver, Checker.keepingStable, Checker.boundedWrites,
+        CheckResult.map, Option.map_eq_some_iff] at hrun
+      obtain ⟨_, hlw, _⟩ := hrun
+      split at hlw
+      · rename_i hcb
+        simp only [IndexWrites.boundedLengthWriteCheck, Bool.and_eq_true, beq_iff_eq] at hcb
+        have hx := IndexWrites.boundedLengthSlots_eq hcb.1.1.1.1.1
+        rw [hx] at hpo
+        simp [ProgramTyping.isPlainOwnAlloc] at hpo
+      · simp at hlw
+    | qualified _ _ =>
+      simp only [passRunChecker, Checker.withSubtyping, Checker.keepingStable, Checker.elementCalls,
+        Checker.requiringCalls, Checker.allocatingCalls, Checker.keepingOwnCalls, Checker.keepingCalls,
+        Checker.subtypingSteps, CheckResult.map, Option.map_eq_some_iff,
+        hkeepCallF, hfreshCallF, hownCallN, helemCallN, hreqCallF, Bool.false_eq_true, ↓reduceIte,
+        HeapExpressionRules.checkStepResult] at hrun
+      obtain ⟨_, h1, _⟩ := hrun
+      simp at h1
   have hnotBR : ∀ a i p, e = .boundedRead a i p → False := by
     intro a i p heq; subst heq
     cases pc with
@@ -608,6 +633,7 @@ private theorem passRunChecker_plainOwnAlloc {G : NormalGraph ι} {images : Inst
     obtain ⟨_, hrun, _⟩ := hrun
     cases he : e with
     | boundedWrite a i v p => exact absurd he (hnotBW a i v p)
+    | boundedLengthWrite a i => exact absurd he (hnotBLW a i)
     | boundedRead a i p => exact absurd he (hnotBR a i p)
     | ownIndexRead a key p => exact absurd he (hnotOIR a key p)
     | _ =>

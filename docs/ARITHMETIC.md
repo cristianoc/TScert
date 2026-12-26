@@ -173,7 +173,7 @@ The pass emits Str-Length and Concat (`Bridges.lengthReadAtoms_entry`, `concatAt
 
 ```math
 \frac{\mathrm{int}(b)\quad K\vdash 0\le b}
-     {K\vdash r\leftarrow x\mathbin{\&}b\dashv \mathrm{int}(r),\ r\le b}
+     {K\vdash r\leftarrow x\mathbin{\&}b\dashv \mathrm{int}(r),\ -b\le r\le b}
      \ \textsf{Mask}\quad x:\mathit{Num},\ b:\mathit{SafeInt}
 ```
 

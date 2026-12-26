@@ -51,6 +51,12 @@ inductive StepEvidence (ι : Type) where
   takes the value's type to the spine's element type. The base checker
   accepts none: a layer of `Checker.ordinary` checks it. -/
   | boundedWrite (receiver index value : Nat) (sub : PositiveCertificates.SubtypeChoices ι)
+  /-- A write `x.[] := take(x.[], k)` that shortens the spine of the mutable array
+  (or union of mutable arrays) in `receiver` to the length in `index`, where the
+  knowledge proves both the old length's upper bound and every arm's required-prefix
+  lower bound (`IndexWrites`, `lengthWrite-bounded`). The base checker accepts none:
+  `Checker.boundedWrites` checks it. -/
+  | boundedLengthWrite (receiver index : Nat)
   /-- A read `x.[][k]` of the spine of the non-sparse array in `receiver` at
   an index bounded strictly below the spine's length (`IndexWrites.boundedReadCheck`);
   `sub` takes the position's element type to the claimed type. The base checker

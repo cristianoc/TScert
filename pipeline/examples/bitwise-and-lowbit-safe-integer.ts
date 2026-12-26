@@ -23,3 +23,14 @@ export function fenwickBuild(values: readonly number[]): number[] {
   }
   return tree;
 }
+
+// At `i = 2^31`, signed-32-bit wrapping makes the lowbit `-2^31` and the
+// parent zero; larger indices still need the general lower bound.
+/** @requires safeInteger(i) && 2147483648 <= i && i <= 4294967295 */
+export function lowbitParentLarge(tree: number[], i: number): number {
+  const parent = i + (i & -i);
+  if (parent < tree.length) {
+    tree[parent] = 1;
+  }
+  return parent;
+}

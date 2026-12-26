@@ -1439,11 +1439,15 @@ Mappings discard only the temporaries introduced by this expression. -/
     let B ← exprType fc receiver
     let K ← exprType fc key
     let C ← exprType fc rhs
+    let G := SourceTypes.graph (← table)
     let drop := ⟨next.label, some ((next.mapping.getD (List.range (Γ.length+1))).map
       (fun i => if i == 0 then 0 else i+3))⟩
     let effects := held ⟨"",some rhs.span⟩::held ⟨"",some key.span⟩::held ⟨"",some receiver.span⟩ :: scope
     let result ← emitAt e.span (.var 0) (.bind drop) (C::K::B::Γ) A (scope := effects)
-    let write ← emitAt e.span (.writeAt fld (.var 2) (.var 0)) (.effect result) (C::K::B::Γ) [Labels.nul]
+    let writeTerm := if PropKey.str fld == lengthKey && arraysOnly G B then
+      .writeAt SourceTypes.spineField (.var 2) (.truncSpine (.readAt SourceTypes.spineField (.var 2)) (.var 0))
+    else .writeAt fld (.var 2) (.var 0)
+    let write ← emitAt e.span writeTerm (.effect result) (C::K::B::Γ) [Labels.nul]
       (scope := effects)
     let right ← compileAtom recursive fc (held ⟨"",some key.span⟩::held ⟨"",some receiver.span⟩ :: scope) (K::B::Γ) rhs write
     let middle ← compileAtom recursive fc (held ⟨"",some receiver.span⟩ :: scope) (B::Γ) key right
@@ -1492,12 +1496,16 @@ Mappings discard only the temporaries introduced by this expression. -/
   | .write _ fld receiver rhs =>
     let B ← exprType fc receiver
     let C ← exprType fc rhs
+    let G := SourceTypes.graph (← table)
     let drop := ⟨next.label, some ((next.mapping.getD (List.range (Γ.length+1))).map
       (fun i => if i == 0 then 0 else i+2))⟩
     -- JS assignment returns its evaluated RHS; the calculus write returns null.
     let effects := held ⟨"",some rhs.span⟩::held ⟨"",some receiver.span⟩ :: scope
     let result ← emitAt e.span (.var 0) (.bind drop) (C::B::Γ) A (scope := effects)
-    let write ← emitAt e.span (.writeAt fld (.var 1) (.var 0)) (.effect result) (C::B::Γ) [Labels.nul]
+    let writeTerm := if fld == lengthKey && arraysOnly G B then
+      .writeAt SourceTypes.spineField (.var 1) (.truncSpine (.readAt SourceTypes.spineField (.var 1)) (.var 0))
+    else .writeAt fld (.var 1) (.var 0)
+    let write ← emitAt e.span writeTerm (.effect result) (C::B::Γ) [Labels.nul]
       (scope := effects)
     let right ← compileAtom recursive fc (held ⟨"",some receiver.span⟩ :: scope) (B::Γ) rhs write
     compileAtom recursive fc scope Γ receiver right

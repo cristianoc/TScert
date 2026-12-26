@@ -45,6 +45,7 @@ replay_codec Target for ControlFlow.Target
 replay_codec Tag for Tag
 replay_codec Continuation for ControlFlow.Continuation
 replay_codec Invoke for Invoke
+set_option maxHeartbeats 400000 in
 replay_codec Tm for CallCode, List Tm, Tm
 replay_codec ClosureCode for HeapKnowledge.ClosureCode
 replay_codec IndexFact for HeapKnowledge.IndexFact

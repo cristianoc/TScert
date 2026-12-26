@@ -1363,6 +1363,51 @@ theorem lengthBound_sound {M : List Nat} {a : List IndexAtom} {k : Nat} {strict 
       indexOfBits b = some idx ∧ idx + (if strict then 1 else 0) ≤ ls.length :=
   lengthBoundIn_sound (knownOf_holds ha) hM hc ha
 
+/-- Whether the facts bound slot `k` as an array length: a safe integer
+between zero and `maxArrayLength`, at most the length of a spine of `x`'s
+class. Unlike an element index, the largest array length is admitted. -/
+def arrayLengthBoundIn (K : Linear.Known Term) (M : List Nat) (a : List IndexAtom) (k : Nat) : Bool :=
+  intSlot a k &&
+    (M.any fun y => termDefined a (.length y) &&
+      K.entails (.le [(.value k, 1), (.length y, -1)] 0)) &&
+    K.entails (.le [(.value k, -1)] 0) &&
+    K.entails (.le [(.value k, 1)] (maxArrayLength : Int))
+
+/-- `arrayLengthBoundIn` over the source's own facts. -/
+@[inline] def arrayLengthBound (M : List Nat) (a : List IndexAtom) (k : Nat) : Bool :=
+  arrayLengthBoundIn (knownOf a) M a k
+
+theorem arrayLengthBoundIn_sound {K : Linear.Known Term} {M : List Nat} {a : List IndexAtom} {k : Nat}
+    {ρ h} {v : Val} (hK : K.Holds (termValuation ε ρ h))
+    (hM : ∀ y ∈ M, ρ y = v) (hc : arrayLengthBoundIn K M a k = true) (ha : IndexHolds ε a ρ h) :
+    ∃ s ls b j, Footprints.spineOf v = some s ∧ h[s]? = some (.arr ls) ∧ ρ k = .num b ∧
+      SafeIntegers.SafeInt b j ∧ lengthOfBits b = some j.toNat ∧ j.toNat ≤ ls.length := by
+  simp only [arrayLengthBoundIn, Bool.and_eq_true] at hc
+  obtain ⟨⟨⟨hi, hany⟩, e1⟩, e3⟩ := hc
+  obtain ⟨y, hy, hm⟩ := List.any_eq_true.mp hany
+  simp only [Bool.and_eq_true] at hm
+  obtain ⟨hd, e2⟩ := hm
+  have f1 := Linear.Known.entails_sound hK e1
+  have f2 := Linear.Known.entails_sound hK e2
+  have f3 := Linear.Known.entails_sound hK e3
+  simp only [Linear.Fact.Holds, Linear.Form.eval] at f1 f2 f3
+  obtain ⟨n, hn⟩ := Option.isSome_iff_exists.mp (termDefined_sound ha hd)
+  obtain ⟨s, ls, hs, hl, rfl, -⟩ := lengthOf_spine hn
+  have hvn : termValuation ε ρ h (.length y) = ls.length := by simp [termValuation, hn]
+  obtain ⟨j, hj⟩ := Option.isSome_iff_exists.mp (intSlot_sound ha hi)
+  obtain ⟨b, hb, hsafe⟩ := intValue_safe hj
+  have hvi : termValuation ε ρ h (.value k) = j := by simp [termValuation, termValue_value, hj]
+  rw [hvi, hvn] at f2
+  rw [hvi] at f1 f3
+  refine ⟨s, ls, b, j, by rw [← hM y hy]; exact hs, hl, hb, hsafe, ?_, by omega⟩
+  exact SafeIntegers.lengthOfBits_safe hsafe (by omega) (by omega)
+
+theorem arrayLengthBound_sound {M : List Nat} {a : List IndexAtom} {k : Nat} {ρ h} {v : Val}
+    (hM : ∀ y ∈ M, ρ y = v) (hc : arrayLengthBound M a k = true) (ha : IndexHolds ε a ρ h) :
+    ∃ s ls b j, Footprints.spineOf v = some s ∧ h[s]? = some (.arr ls) ∧ ρ k = .num b ∧
+      SafeIntegers.SafeInt b j ∧ lengthOfBits b = some j.toNat ∧ j.toNat ≤ ls.length :=
+  arrayLengthBoundIn_sound (knownOf_holds ha) hM hc ha
+
 /-- The linear facts of the atoms conditional on slot `c` at the answer `neg`. -/
 def condFacts (as : List IndexAtom) (c : Nat) (neg : Bool) : List (Linear.Fact Term) :=
   as.filterMap fun a => if a.cond == some c && a.negated == neg then match a.fact with

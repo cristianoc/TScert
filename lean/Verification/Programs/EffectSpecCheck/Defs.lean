@@ -1158,7 +1158,9 @@ theorem stepRegionFitsSpec_le {n₀ n : Nat} {W₀ : WorldT n₀} {W : WorldT n}
               refine ⟨.allFields, by simp [rebaseForSpec, rebase, hsp], ?_⟩
               simp only [Region.mem, hu, hv, Bool.and_eq_true, Bool.not_eq_true'] at hrm ⊢
               have hia : isArr v = false := by
-                cases hv' : v <;> cases hu' : u <;> simp_all [contentsCategory, isArr]
+                cases hv' : v with
+                | arr _ | viewSpine _ _ _ => cases hu' : u <;> simp_all [contentsCategory, isArr]
+                | _ => rfl
               refine ⟨hia, ?_⟩
               cases hisp : isSpineCell initial l with
               | false => rfl

@@ -23,9 +23,9 @@ Conceptual overviews live in [EXPRESSION-TYPING.md](EXPRESSION-TYPING.md), [POSI
 | [Derivation certificates](#derivation-certificate-rules) | 62 | `Verification.ProgramCertificates.Rule` | `checkTreeUsing_sound` | `--rules evidence` |
 | [Arrow subtyping](#arrow-subtyping-rules) | 7 | `Verification.PositiveRules.CallArrow` | `checkArrowWith_sound` | `--rules arrow` |
 | [Arrow certificates](#arrow-subtyping-rules) | 7 | `Verification.PositiveCertificates.ArrowCert` | `checkArrowWith_sound` | `--rules arrowcert` |
-| [Heap step evidence](#heap-step-evidence-rules) | 14 | `Verification.HeapExpressionRules.StepEvidence` | `Checker.sound` | `--rules step` |
+| [Heap step evidence](#heap-step-evidence-rules) | 15 | `Verification.HeapExpressionRules.StepEvidence` | `Checker.sound` | `--rules step` |
 | [Arithmetic, string, view & library steps](#step-rules-arithmetic-strings-views-library) | 24 | `Verification.ArithmeticRules.rules` | `rules_sound` / audited native contracts | `--rules arithmetic` |
-| **Total** | **177** | | | `--rules` / `--rule <name>` |
+| **Total** | **178** | | | `--rules` / `--rule <name>` |
 <!-- end generated: rules-overview -->
 
 ## Expression typing rules
@@ -848,6 +848,14 @@ A write `x.[] := x.[]⟦k ↦ v⟧` of the value in `value` into the spine of th
 - **Fields:** `receiver: Nat`, `index: Nat`, `value: Nat`, `sub: PositiveCertificates.SubtypeChoices ι`
 - **Soundness:** `Verification.HeapExpressionRules.Checker.sound`
 
+### `boundedLengthWrite`
+
+A write `x.[] := take(x.[], k)` that shortens the spine of the mutable array (or union of mutable arrays) in `receiver` to the length in `index`, where the knowledge proves both the old length's upper bound and every arm's required-prefix lower bound (`IndexWrites`, `lengthWrite-bounded`). The base checker accepts none: `Checker.boundedWrites` checks it.
+
+- **Declaration:** `Verification.HeapExpressionRules.StepEvidence.boundedLengthWrite`
+- **Fields:** `receiver: Nat`, `index: Nat`
+- **Soundness:** `Verification.HeapExpressionRules.Checker.sound`
+
 ### `boundedRead`
 
 A read `x.[][k]` of the spine of the non-sparse array in `receiver` at an index bounded strictly below the spine's length (`IndexWrites.boundedReadCheck`); `sub` takes the position's element type to the claimed type. The base checker accepts none: `Checker.boundedWrites` checks it.
@@ -924,7 +932,7 @@ All rules of `Verification.ArithmeticRules.rules`, rendered identically to [ARIT
 
 ```math
 \frac{\mathrm{int}(b)\quad K\vdash 0\le b}
-     {K\vdash r\leftarrow x\mathbin{\&}b\dashv \mathrm{int}(r),\ r\le b}
+     {K\vdash r\leftarrow x\mathbin{\&}b\dashv \mathrm{int}(r),\ -b\le r\le b}
      \ \textsf{Mask}\quad x:\mathit{Num},\ b:\mathit{SafeInt}
 ```
 

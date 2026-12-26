@@ -253,17 +253,142 @@ private theorem elemWriteKeep_sound {w : Nat}
     OwnedArrays s'.h ρ pre.ownedArr (fun loc => Priv loc ∨ (s.h.length ≤ loc ∧ loc < s'.h.length)) ∧
     v = .nul := by
   let PrivExt : Nat → Prop := fun loc => Priv loc ∨ (s.h.length ≤ loc ∧ loc < s'.h.length)
-  obtain ⟨x, iv, y, hex, hxlt, hylt, hxmem, hivc⟩ :
-      ∃ x iv y, expr = .writeAt arraySpineKey (.var x) (.setElem (.readAt arraySpineKey (.var x)) iv (.var y)) ∧
+  have hnoWrite : ∀ (m : Nat) {hm h2 t0 rx}, isVal rx = true →
+      (match rx with | .objAt fs _ _ => fs.lookup arraySpineKey = none | _ => True) →
+      Steps m hm (.writeAt arraySpineKey rx t0) h2 v → False := by
+    intro m
+    induction m with
+    | zero => intro hm h2 t0 rx _ _ hst'; cases hst'; simp [isVal] at hval
+    | succ m ih =>
+      intro hm h2 t0 rx hvrx hnone hst'
+      cases hst' with
+      | next st hrest =>
+        cases rx with
+        | objAt fs c oid =>
+          cases st with
+          | writeC1 s1 => exact value_no_step hvrx s1
+          | writeC2 _ _ => exact ih hvrx hnone hrest
+          | writeField _ hfd _ => simp [hfd] at hnone
+        | _ =>
+          cases st with
+          | writeC1 s1 => exact value_no_step hvrx s1
+          | writeC2 _ _ => exact ih hvrx trivial hrest
+  obtain ⟨x, iv, hex, hxlt, hxmem, hivc⟩ | ⟨x, iv, y, hex, hxlt, hylt, hxmem, hivc⟩ :
+      (∃ x iv, expr = .writeAt arraySpineKey (.var x) (.truncSpine (.readAt arraySpineKey (.var x)) iv) ∧
+        x < w ∧ x ∈ pre.ownedArr ∧
+        (match iv with | .var i => decide (i < w) | .num _ => true | _ => false) = true) ∨
+      (∃ x iv y, expr = .writeAt arraySpineKey (.var x) (.setElem (.readAt arraySpineKey (.var x)) iv (.var y)) ∧
         x < w ∧ y < w ∧ x ∈ pre.ownedArr ∧
-        (match iv with | .var i => decide (i < w) | .num _ => true | _ => false) = true := by
+        (match iv with | .var i => decide (i < w) | .num _ => true | _ => false) = true) := by
     generalize heq : expr = e at hcw
     unfold isConfArrElemWrite at hcw
     split at hcw
     · simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq, List.contains_iff_mem] at hcw
       obtain ⟨⟨⟨⟨⟨⟨rfl, rfl⟩, rfl⟩, hxlt⟩, hylt⟩, hxmem⟩, hivc⟩ := hcw
-      exact ⟨_, _, _, rfl, hxlt, hylt, hxmem, hivc⟩
+      exact .inr ⟨_, _, _, rfl, hxlt, hylt, hxmem, hivc⟩
+    · simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq, List.contains_iff_mem] at hcw
+      obtain ⟨⟨⟨⟨⟨rfl, rfl⟩, rfl⟩, hxlt⟩, hxmem⟩, hivc⟩ := hcw
+      exact .inl ⟨_, _, rfl, hxlt, hxmem, hivc⟩
     · cases hcw
+  · rw [hex] at hsteps
+    have hvx : isVal (ρ x) = true := hval_lt x hxlt
+    have hviv : isVal (instantiate 0 ρ iv) = true := by
+      cases iv with
+      | var i =>
+        simp only [decide_eq_true_eq] at hivc
+        simpa [instantiate] using hval_lt i hivc
+      | num _ => rfl
+      | _ => simp at hivc
+    simp only [instantiate, Nat.not_lt_zero, ↓reduceIte, Nat.sub_zero] at hsteps
+    have hrunT : ∀ {k' h1 h2}, Steps k' h1 (.writeAt arraySpineKey (ρ x)
+        (.truncSpine (.readAt arraySpineKey (ρ x)) (instantiate 0 ρ iv))) h2 v →
+        h1 = s.h → h2 = s'.h →
+        (∀ loc, loc < s.h.length → ¬ Priv loc → s'.h[loc]? = s.h[loc]?) ∧
+        OwnedArrays s'.h ρ pre.ownedArr PrivExt ∧ v = .nul := by
+      intro k' h1 h2 hst hh1 hh2
+      subst hh1
+      obtain ⟨flds, cd, oid, hrx⟩ : ∃ flds cd oid, ρ x = .objAt flds cd oid := by
+        have key : ∀ {r : Tm}, (∀ f c o, r ≠ .objAt f c o) →
+            (match r with | .objAt fs _ _ => fs.lookup arraySpineKey = none | _ => True) := by
+          intro r hne; cases r with | objAt f c o => exact (hne f c o rfl).elim | _ => trivial
+        exact Classical.byContradiction fun h =>
+          hnoWrite _ hvx (key fun f c o heq => h ⟨f, c, o, heq⟩) hst
+      rw [hrx] at hst
+      cases hst with
+      | refl => simp [isVal] at hval
+      | next st1 hst1 =>
+        cases st1 with
+        | writeC1 s1 => exact absurd s1 (value_no_step rfl)
+        | writeField hv_bad _ _ => simp [isVal] at hv_bad
+        | writeC2 _ s1 =>
+          cases s1 with
+          | truncC2 hv_bad _ => simp [isVal] at hv_bad
+          | truncC1 s2 =>
+            cases s2 with
+            | readC s3 => exact absurd s3 (value_no_step rfl)
+            | readProto hnone _ _ => exact False.elim (hnoWrite _ rfl (by simp [hnone]) hst1)
+            | readMissing hnone _ => exact False.elim (hnoWrite _ rfl (by simp [hnone]) hst1)
+            | readField hfd hlu =>
+              rename_i u target
+              have htargetP : Priv target := (hoa x hxmem).1 target (by
+                simp [hrx, HeapKnowledge.elementsOf, hfd])
+              cases hst1 with
+              | refl => simp [isVal] at hval
+              | next st2 hst2 =>
+                have huval : isVal u = true := heapVals_of_indexed s target u hlu
+                generalize instantiate 0 ρ iv = ivv at st2 hviv
+                cases st2 with
+                | writeC1 s3 => exact absurd s3 (value_no_step rfl)
+                | writeField hv_bad _ _ => simp [isVal] at hv_bad
+                | writeC2 _ s3 =>
+                  cases s3 with
+                  | truncC1 s4 => exact absurd s4 (value_no_step huval)
+                  | truncC2 _ s4 => exact absurd s4 (value_no_step hviv)
+                  | truncV hdec hle =>
+                    rename_i xs b' kn
+                    cases hst2 with
+                    | refl => simp [isVal] at hval
+                    | next st3 hst3 =>
+                      cases st3 with
+                      | writeC1 s4 => exact absurd s4 (value_no_step rfl)
+                      | writeC2 _ s4 => exact absurd s4 (value_no_step (by rfl : isVal (.arr _) = true))
+                      | writeField _ hfd' _ =>
+                        rename_i target'
+                        rw [hfd] at hfd'; cases hfd'
+                        have hv_eq : s'.h = s.h.set target (.arr (xs.take kn)) ∧ v = .nul := by
+                          cases hst3 with
+                          | refl => exact ⟨hh2.symm, rfl⟩
+                          | next s4 _ => exact absurd s4 (value_no_step (by rfl : isVal .nul = true))
+                        obtain ⟨hh', rfl⟩ := hv_eq
+                        have hkeep : ∀ loc, loc < s.h.length → ¬ Priv loc → s'.h[loc]? = s.h[loc]? := by
+                          intro loc _ hnp
+                          have hnt : target ≠ loc := fun e => hnp (e ▸ htargetP)
+                          rw [hh', List.getElem?_set_ne hnt]
+                        refine ⟨hkeep, fun z hz => ⟨fun loc hl => .inl ((hoa z hz).1 loc hl),
+                          fun loc hl => ?_, (hoa z hz).2.2⟩, rfl⟩
+                        have hcellIn : ∀ {sp : Option Nat},
+                            (∀ c, some c ∈ entriesAt s.h sp → Priv c) →
+                            some loc ∈ entriesAt s'.h sp → PrivExt loc := by
+                          intro sp hspOld hme
+                          cases sp with
+                          | none => simp [entriesAt] at hme
+                          | some m =>
+                            by_cases hteq : target = m
+                            · subst hteq
+                              have hlt0 : target < s.h.length := (List.getElem?_eq_some_iff.mp hlu).1
+                              simp only [entriesAt, hh', List.getElem?_set_self hlt0,
+                                Option.bind_some, spineEntries, Option.getD_some] at hme
+                              exact .inl ((hoa x hxmem).2.1 loc (by
+                                simp only [hrx, spineCells, Footprints.fieldsOf, hfd, entriesAt, hlu,
+                                  Option.bind_some, spineEntries, List.mem_append]
+                                exact .inl (List.mem_of_mem_take hme)))
+                            · simp only [entriesAt, hh', List.getElem?_set_ne hteq] at hme
+                              exact .inl (hspOld loc hme)
+                        simp only [spineCells, List.mem_append] at hl
+                        rcases hl with hl | hl
+                        · exact hcellIn (fun c hc => (hoa z hz).2.1 c (by simp only [spineCells, List.mem_append]; exact .inl hc)) hl
+                        · exact hcellIn (fun c hc => (hoa z hz).2.1 c (by simp only [spineCells, List.mem_append]; exact .inr hc)) hl
+    exact hrunT hsteps rfl rfl
   rw [hex] at hsteps
   have hvx : isVal (ρ x) = true := hval_lt x hxlt
   have hvy : isVal (ρ y) = true := hval_lt y hylt
@@ -797,6 +922,7 @@ theorem tmVals_eq_vals (t : Tm) :
   | throw a => simp [CallEffects.tmVals, vals, tmVals_eq_vals a]
   | merge _ a b => simp [CallEffects.tmVals, vals, tmVals_eq_vals a, tmVals_eq_vals b]
   | makeKey k a => simp [CallEffects.tmVals, vals, tmVals_eq_vals k, tmVals_eq_vals a]
+  | truncSpine a b => simp [CallEffects.tmVals, vals, tmVals_eq_vals a, tmVals_eq_vals b]
   | goto E _ _ L d _ =>
     simp [CallEffects.tmVals, vals, Realm.flag, allC,
       tmValsArgs_eq_valsArgs E, tmValsArgs_eq_valsArgs L, tmVals_eq_vals d]
@@ -970,6 +1096,10 @@ theorem tmVals_trans (t : Tm) : ∀ {a b : Val}, a ∈ CallEffects.tmVals t →
     simp only [CallEffects.tmVals, List.mem_append] at ha ⊢
     exact ha.imp (fun h => tmVals_trans x h hb) (fun h => tmVals_trans y h hb)
   | makeKey x y =>
+    intro a b ha hb
+    simp only [CallEffects.tmVals, List.mem_append] at ha ⊢
+    exact ha.imp (fun h => tmVals_trans x h hb) (fun h => tmVals_trans y h hb)
+  | truncSpine x y =>
     intro a b ha hb
     simp only [CallEffects.tmVals, List.mem_append] at ha ⊢
     exact ha.imp (fun h => tmVals_trans x h hb) (fun h => tmVals_trans y h hb)
@@ -3517,45 +3647,36 @@ theorem checkNode_sound_directPublic_exits_gen {k₀ : Nat} {G : NormalGraph ι}
               by_cases hcw : isConfArrElemWrite c.context.length (conf.at l) node.expression = true
               · simp only [hcw, ↓reduceIte] at hpub0
                 have hvnul : v = .nul := by
-                  cases hex : node.expression with
-                  | writeAt f obj rhs =>
-                    cases obj with
-                    | var x =>
-                      cases rhs with
-                      | setElem rd iv val =>
-                        cases rd with
-                        | readAt f' obj' =>
-                          cases obj' with
-                          | var x' =>
-                            cases val with
-                            | var y =>
-                              rw [hex] at hcw hsteps
-                              simp only [isConfArrElemWrite, Bool.and_eq_true, decide_eq_true_eq] at hcw
-                              have hst_w : Steps k s.h (.writeAt f (ρ x) (.setElem (.readAt f' (ρ x')) (instantiate 0 ρ iv) (ρ y))) s'.h v := by
-                                simpa [instantiate] using hsteps
-                              have hxval := hval_lt x hcw.1.1.1.2
-                              generalize hrx : ρ x = rx at hst_w hxval
-                              have hres : ∀ {j h1 h2 t2}, Steps j h1 (.writeAt f rx t2) h2 v → isVal v = true → v = .nul := by
-                                intro j; induction j with
-                                | zero => intro _ _ _ h hv0; cases h; simp [isVal] at hv0
-                                | succ j' ih =>
-                                  intro _ _ _ h hv0
-                                  cases h with
-                                  | next hs hr =>
-                                    cases hs with
-                                    | writeC1 hs' => exact absurd hs' (value_no_step hxval)
-                                    | writeC2 _ _ => exact ih hr hv0
-                                    | writeField _ _ _ =>
-                                      cases hr with
-                                      | refl => rfl
-                                      | next hs2 _ => exact absurd hs2 (value_no_step (by rfl : isVal .nul = true))
-                              exact hres hst_w hval
-                            | _ => rw [hex] at hcw; simp [isConfArrElemWrite] at hcw
-                          | _ => rw [hex] at hcw; simp [isConfArrElemWrite] at hcw
-                        | _ => rw [hex] at hcw; simp [isConfArrElemWrite] at hcw
-                      | _ => rw [hex] at hcw; simp [isConfArrElemWrite] at hcw
-                    | _ => rw [hex] at hcw; simp [isConfArrElemWrite] at hcw
-                  | _ => rw [hex] at hcw; simp [isConfArrElemWrite] at hcw
+                  obtain ⟨f, x, rhs, hex, hxlt⟩ :
+                      ∃ f x rhs, node.expression = .writeAt f (.var x) rhs ∧ x < c.context.length := by
+                    generalize node.expression = e at hcw
+                    unfold isConfArrElemWrite at hcw
+                    split at hcw
+                    · simp only [Bool.and_eq_true, decide_eq_true_eq] at hcw
+                      exact ⟨_, _, _, rfl, hcw.1.1.1.2⟩
+                    · simp only [Bool.and_eq_true, decide_eq_true_eq] at hcw
+                      exact ⟨_, _, _, rfl, hcw.1.1.2⟩
+                    · cases hcw
+                  rw [hex] at hsteps
+                  have hst_w : Steps k s.h (.writeAt f (ρ x) (instantiate 0 ρ rhs)) s'.h v := by
+                    simpa [instantiate] using hsteps
+                  have hxval := hval_lt x hxlt
+                  generalize hrx : ρ x = rx at hst_w hxval
+                  have hres : ∀ {j h1 h2 t2}, Steps j h1 (.writeAt f rx t2) h2 v → isVal v = true → v = .nul := by
+                    intro j; induction j with
+                    | zero => intro _ _ _ h hv0; cases h; simp [isVal] at hv0
+                    | succ j' ih =>
+                      intro _ _ _ h hv0
+                      cases h with
+                      | next hs hr =>
+                        cases hs with
+                        | writeC1 hs' => exact absurd hs' (value_no_step hxval)
+                        | writeC2 _ _ => exact ih hr hv0
+                        | writeField _ _ _ =>
+                          cases hr with
+                          | refl => rfl
+                          | next hs2 _ => exact absurd hs2 (value_no_step (by rfl : isVal .nul = true))
+                  exact hres hst_w hval
                 rw [hvnul]; exact ModuleOwnership.DirectOldPublic.of_nul
               · simp only [hcw, Bool.false_eq_true, ↓reduceIte] at hpub0
                 have hcall_only : (if (oldPublicCallNormal G images codes sums c node stepK deriv (conf.at l) ||

@@ -409,7 +409,7 @@ def maskRange : ArithRule where
   result := .safeInteger
   conclusion := [fact [(.result, -1)] 0, fact [(.result, 1), (.right, -1)] 0]
 
-/-- **Mask**, its bound: for any number `x`, `0 ≤ x'` gives `y ≤ x'`. -/
+/-- **Mask**, its bounds: for any number `x`, `0 ≤ x'` gives `-x' ≤ y ≤ x'`. -/
 def maskBound : ArithRule where
   name := "Mask"
   op := .binary .bitAnd
@@ -417,7 +417,7 @@ def maskBound : ArithRule where
   right := .operand .safeInteger
   premises := [fact [(.right, -1)] 0]
   result := .safeInteger
-  conclusion := [fact [(.result, 1), (.right, -1)] 0]
+  conclusion := [fact [(.result, -1), (.right, -1)] 0, fact [(.result, 1), (.right, -1)] 0]
 
 /-- **Shl**: `-2^31 ≤ 2^{d'}·x < 2^31` gives `y = 2^{d'}·x`. -/
 def shl : ArithRule where
@@ -834,21 +834,20 @@ theorem maskBound_bits : maskBound.SoundBits .bitAnd := by
   have h0 := hp _ (List.mem_cons_self ..)
   simp only [fact, RuleFact.Holds, sumTerms, Coef.eval, List.map_cons, List.map_nil] at h0
   have hr := intAnd_int32 (toInt32_range a) (toInt32_range b)
-  have hle : intAnd (toInt32 a) (toInt32 b) ≤ v .right := by
-    rw [intAnd_comm]
+  have hbounds : -(v .right) ≤ intAnd (toInt32 a) (toInt32 b) ∧ intAnd (toInt32 a) (toInt32 b) ≤ v .right := by
     rcases Int.lt_or_le (v .right) (2 ^ 31) with hs | hs
     · rw [toInt32_small hb (by omega) hs]
-      obtain ⟨n, hn⟩ := Int.eq_ofNat_of_zero_le (show 0 ≤ v .right by omega)
-      rw [hn]
-      exact intAnd_le_left n _
-    · have := intAnd_int32 (toInt32_range b) (toInt32_range a); omega
+      obtain ⟨hr0, hr1⟩ := intAnd_le_right (toInt32 a) (v .right).toNat
+      rw [Int.toNat_of_nonneg (by omega)] at hr0 hr1
+      omega
+    · omega
   refine ⟨intAnd (toInt32 a) (toInt32 b), ?_, ?_⟩
   · simp only [arithBits]
     exact safe_int32 hr.1 hr.2
   · intro F hF
     simp only [List.mem_cons, List.not_mem_nil, or_false] at hF
-    subst hF
-    simp only [fact, RuleFact.Holds, sumTerms, Coef.eval, resultAt, List.map_cons, List.map_nil]; omega
+    rcases hF with rfl | rfl <;>
+      simp only [fact, RuleFact.Holds, sumTerms, Coef.eval, resultAt, List.map_cons, List.map_nil] <;> omega
 
 theorem shl_bits : shl.SoundBits .shl := by
   intro a b v ha hb hp

@@ -100,6 +100,7 @@ partial def termWith (varFmt : Nat → String) (depth : Nat := 6) (env : List St
     | .arrLit as => s!"[{args as}]"
     | .elemAt a i => s!"{go a}[{go i}]"
     | .setElem a i v => s!"{go a}[{go i}] := {go v}"
+    | .truncSpine a k => s!"take({go a}, {go k})"
     | .lenOf a => s!"len({go a})"
     | .spread a => s!"...{go a}"
     | .throw a => s!"throw {go a}"

@@ -188,6 +188,7 @@ def readTerm : Tm → Bool
   | .var _ => true
   | .readAt _ a => readTerm a
   | .elemAt a i => readTerm a && readTerm i
+  | .truncSpine a k => readTerm a && readTerm k
   | t => isVal t
 
 theorem read_value {v : Tm} (hv : isVal v = true) : readTerm v = true := by
@@ -211,6 +212,13 @@ theorem read_step {h t h' t'} (hs : Step h t h' t') (hp : readTerm t = true)
   | elemRead _ hl => exact ⟨rfl, read_value (hv _ _ hl)⟩
   | elemAbsent => exact ⟨rfl, rfl⟩
   | elemStr => exact ⟨rfl, by unfold codeUnitAt; split <;> rfl⟩
+  | truncC1 _ ih =>
+    simp only [readTerm, Bool.and_eq_true] at hp ⊢
+    exact ⟨(ih hp.1 hv).1, (ih hp.1 hv).2, hp.2⟩
+  | truncC2 _ _ ih =>
+    simp only [readTerm, Bool.and_eq_true] at hp ⊢
+    exact ⟨(ih hp.2 hv).1, hp.1, (ih hp.2 hv).2⟩
+  | truncV => exact ⟨rfl, rfl⟩
   | _ => simp [readTerm, isVal] at hp
 
 mutual
@@ -232,6 +240,7 @@ def inspectTerm : Tm → Bool
   | .readAt _ a => inspectTerm a
   | .indexAt a key => inspectTerm a && inspectTerm key
   | .elemAt a i => inspectTerm a && inspectTerm i
+  | .truncSpine a k => inspectTerm a && inspectTerm k
   | .spread a => inspectTerm a
   | .makeAt _ _ inits => inspectTermList inits
   | .arrLit inits => inspectTermList inits

@@ -48,13 +48,15 @@ array's spine, each read and written where the receiver is. -/
 private inductive Location where
   | field (object : Tm) (fld : PropKey) (contract : Ty Tree)
   | element (object : Tm) (index : Tm) (contract : Ty Tree)
+  | arrayLength (object : Tm) (contract : Ty Tree)
 
 private def Location.read : Location → Tm
   | .field object fld _ => .readAt fld object
   | .element object index _ => .elemAt (.readAt SourceTypes.spineField object) index
+  | .arrayLength object _ => .lenOf (.readAt SourceTypes.spineField object)
 
 private def Location.contract : Location → Ty Tree
-  | .field _ _ T | .element _ _ T => T
+  | .field _ _ T | .element _ _ T | .arrayLength _ T => T
 
 /-- The write of `value` at the location, its object shifted by `shift` slots. -/
 private def Location.write (shift : Nat) (value : Tm) : Location → Except String Tm
@@ -62,6 +64,9 @@ private def Location.write (shift : Nat) (value : Tm) : Location → Except Stri
   | .element (.var i) index _ =>
     let object := Tm.var (i+shift)
     pure (.writeAt SourceTypes.spineField object (.setElem (.readAt SourceTypes.spineField object) index value))
+  | .arrayLength (.var i) _ =>
+    let object := Tm.var (i+shift)
+    pure (.writeAt SourceTypes.spineField object (.truncSpine (.readAt SourceTypes.spineField object) value))
   | _ => throw "internal execution plan: reference is not a saved location"
 
 /-- The saved receiver slot of a field or element reference, and its nullish
@@ -119,6 +124,8 @@ before the member is read. -/
       | .index pos none _ _ => throw (locatedRefusal (← table) pos .storageWrite
           "a write at a key known only at run time may add the key to an object another reference holds, which would see the object's keys change: a key-adding write is typed only on a local's own fresh object that nothing else has reached, or on a module's own object, which no code but its accesses reaches")
       | _ => throw "only field and local assignments are supported"
+    if fld == lengthKey && arraysOnly (SourceTypes.graph (← table)) B then
+      return .arrayLength (.var i) (← exprType fc original)
     match PositiveRules.expand (SourceTypes.graph (← table)) B with
     | [.refs fs [] _ _ _ _ _] =>
       let some T := (Stored.views fs).lookup fld
@@ -659,17 +666,21 @@ written to the cell at its contract, and the right side's value. -/
       let result ← emitAt source (.var i) (.bind ⟨next.label, some mapping⟩) Γ A "expression-claim" (scope := scope)
       return ← emitAt source (.var i) (.effect result) Γ contract "storage-contract" (scope := scope)
     let location ← executionReference fc scope Γ reference
-    let .field object fld contract := location
-      | throw "only field and local assignments are supported"
     let (i, _) ← executionSaved scope Γ value
     let result ← emitAt source (.var i) (.bind next) Γ A "expression-claim" (scope := scope)
-    let write ← emitAt source (.writeAt fld object (.var i)) (.effect result) Γ [Labels.nul]
-      "storage-contract" (scope := scope)
-    -- An early binding's cell also holds the marker: the value is checked
-    -- at the binding's contract before it is written.
-    if (earlyLocal scope reference).isSome then
-      return ← emitAt source (.var i) (.effect write) Γ contract "storage-contract" (scope := scope)
-    return write
+    match location with
+    | .field object fld contract =>
+      let write ← emitAt source (.writeAt fld object (.var i)) (.effect result) Γ [Labels.nul]
+        "storage-contract" (scope := scope)
+      -- An early binding's cell also holds the marker: the value is checked
+      -- at the binding's contract before it is written.
+      if (earlyLocal scope reference).isSome then
+        return ← emitAt source (.var i) (.effect write) Γ contract "storage-contract" (scope := scope)
+      return write
+    | .arrayLength object _ =>
+      emitAt source (.writeAt SourceTypes.spineField object (.truncSpine (.readAt SourceTypes.spineField object) (.var i)))
+        (.effect result) Γ [Labels.nul] "storage-contract" (scope := scope)
+    | .element .. => throw "only field and local assignments are supported"
   | .updateSaved original reference previous rhs =>
     let .update _ op _ _ post := original | throw "internal execution plan: expected an update"
     let (N, delta, old) ← updateType scope Γ original reference previous rhs

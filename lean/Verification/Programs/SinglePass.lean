@@ -168,7 +168,7 @@ def mayMutateHeap : Tm → Bool
   | .letE a b => mayMutateHeap a || mayMutateHeap b
   | .makeAt _ _ args | .arrLit args => args.any mayMutateHeap
   | .readAt _ a | .test _ a | .lenOf a | .spread a | .throw a => mayMutateHeap a
-  | .arith _ a b | .elemAt a b | .indexAt a b | .merge _ a b | .makeKey a b =>
+  | .arith _ a b | .elemAt a b | .indexAt a b | .merge _ a b | .makeKey a b | .truncSpine a b =>
       mayMutateHeap a || mayMutateHeap b
   | .ite c a b => mayMutateHeap c || mayMutateHeap a || mayMutateHeap b
   | _ => false
@@ -367,7 +367,7 @@ def mentioned (d : Nat) : Tm → Option (List Nat)
   | .letE a b => do pure ((← mentioned d a) ++ (← mentioned (d+1) b))
   | .invoke f r args => do pure ((← mentioned d f) ++ (← mentioned d r) ++ (← mentionedAll d args))
   | .construct f args => do pure ((← mentioned d f) ++ (← mentionedAll d args))
-  | .writeAt _ a b | .arith _ a b | .elemAt a b | .indexAt a b | .merge _ a b | .makeKey a b =>
+  | .writeAt _ a b | .arith _ a b | .elemAt a b | .indexAt a b | .merge _ a b | .makeKey a b | .truncSpine a b =>
     do pure ((← mentioned d a) ++ (← mentioned d b))
   | .readAt _ a | .test _ a | .lenOf a | .spread a | .throw a => mentioned d a
   | .setElem a b c => do pure ((← mentioned d a) ++ (← mentioned d b) ++ (← mentioned d c))
@@ -2080,7 +2080,8 @@ def footprintCheck (G : NormalGraph ι) (images : InstanceImageCheck G) (codes :
   let derivChecked : Thunk Bool := Thunk.mk fun _ => SinglePass.stepDerivChecked G images codes sums c node stepK deriv
   let writes := fun (B : Footprints.Closed) => ExpressionEffects.writeWithin G c.context B node.expression ||
     ExpressionEffects.initWriteWithin G c.context stepK B node.expression ||
-    ExpressionEffects.denseWriteWithin G c.context stepK B node.expression
+    ExpressionEffects.denseWriteWithin G c.context stepK B node.expression ||
+    IndexWrites.lengthWriteWithin G c.context B node.expression
   let within := ExpressionEffects.check G c.context node.expression || writes Φ ||
     (GraphCode.selectedWithinAt Φ F deriv && derivChecked.get) || ExpressionEffects.emptyType G c.type ||
     emptyContextAt G c.context stepK.indices
@@ -2107,7 +2108,8 @@ def stepGrades (G : NormalGraph ι) (images : InstanceImageCheck G) (codes : Cod
     (stepK : Knowledge) (deriv : ProgramCertificates.Evidence ι) : StepGrades :=
   let writes := ExpressionEffects.writeGrades G c.context node.expression ++
     ExpressionEffects.initWriteGrades G c.context stepK node.expression ++
-    ExpressionEffects.denseWriteGrades G c.context stepK node.expression
+    ExpressionEffects.denseWriteGrades G c.context stepK node.expression ++
+    IndexWrites.lengthWriteGrades G c.context node.expression
   let selected := GraphCode.selectedGrades F deriv
   let inspection := ExpressionEffects.check G c.context node.expression
   let emptyContext : Thunk Bool := Thunk.mk fun _ => emptyContextAt G c.context stepK.indices
@@ -2148,7 +2150,8 @@ theorem footprintCheck_eq_admits (G : NormalGraph ι) (images : InstanceImageChe
         node.continuation := by
   simp only [footprintCheck, stepGrades, StepGrades.admits, Thunk.get, ExpressionEffects.writeWithin_eq_grades,
     ExpressionEffects.initWriteWithin_eq_grades, ExpressionEffects.denseWriteWithin_eq_grades,
-    GraphCode.selectedWithinAt_eq_grades, GraphCode.selectedThrowsWithinAt_eq_grades]
+    IndexWrites.lengthWriteWithin_eq_grades, GraphCode.selectedWithinAt_eq_grades,
+    GraphCode.selectedThrowsWithinAt_eq_grades]
   have hk : ∀ Φ : Footprints.Closed, (⟨.keep, .keep, .keep⟩ : Footprints.Closed).le Φ = true :=
     Footprints.Closed.empty_le
   generalize ExpressionEffects.check G c.context node.expression = a
@@ -2183,7 +2186,8 @@ def stepCertificate (G : NormalGraph ι) (images : InstanceImageCheck G) (codes 
   let writes : Thunk (List CallEffects.ExitSpec) := Thunk.mk fun _ =>
     (ExpressionEffects.writeGrades G c.context node.expression ++
       ExpressionEffects.initWriteGrades G c.context stepK node.expression ++
-      ExpressionEffects.denseWriteGrades G c.context stepK node.expression).map
+      ExpressionEffects.denseWriteGrades G c.context stepK node.expression ++
+      IndexWrites.lengthWriteGrades G c.context node.expression).map
         fun g => ({ frame := g.fp, ensures := [] } : CallEffects.ExitSpec)
   let selected := selectedSummaries deriv
   let inspection := ExpressionEffects.check G c.context node.expression
@@ -2242,15 +2246,11 @@ theorem stepCertificate_grades (G : NormalGraph ι) (images : InstanceImageCheck
   congr 1
   · split
     · rfl
-    · rw [List.map_append, hw, List.map_map, checked_map]
-      simp only [Function.comp_def]
+    · simp only [List.map_append, hw, List.map_map, checked_map, Function.comp_def]
       rw [summaries_normal]
   · split
     · rfl
-    · rw [List.map_append, hw]
-      congr 1
-      rw [List.map_map, checked_map]
-      simp only [Function.comp_def]
+    · simp only [List.map_append, hw, List.map_map, checked_map, Function.comp_def]
       rw [summaries_exceptional F deriv]
 
 /-- **A return's checks** (`GraphCode.returnOk`, `checkReturnResult`), at

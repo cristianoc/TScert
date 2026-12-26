@@ -499,7 +499,7 @@ theorem varSlots_eq : ∀ {ts : List Tm} {saved : List Nat}, varSlots ts = some 
   | .tru :: _, _, h | .fls :: _, _, h | .num _ :: _, _, h | .str _ :: _, _, h
   | .objAt .. :: _, _, h | .makeAt .. :: _, _, h | .readAt .. :: _, _, h
   | .writeAt .. :: _, _, h | .test .. :: _, _, h | .ite .. :: _, _, h | .arith .. :: _, _, h
-  | .arr _ :: _, _, h | .arrLit _ :: _, _, h | .elemAt .. :: _, _, h | .setElem .. :: _, _, h
+  | .arr _ :: _, _, h | .arrLit _ :: _, _, h | .elemAt .. :: _, _, h | .setElem .. :: _, _, h | .truncSpine .. :: _, _, h
   | .lenOf _ :: _, _, h | .spread _ :: _, _, h => by simp [varSlots] at h
 
 /-- The captures of graph code are slots below `n`. -/
@@ -1947,7 +1947,7 @@ def checkScope (d : Nat) : Tm → Bool
   | .letE a b => checkScope d a && checkScope (d+1) b
   | .invoke f r args => checkScope d f && checkScope d r && checkScopes d args
   | .construct f args => checkScope d f && checkScopes d args
-  | .writeAt _ a b | .arith _ a b | .elemAt a b | .indexAt a b | .merge _ a b | .makeKey a b =>
+  | .writeAt _ a b | .arith _ a b | .elemAt a b | .truncSpine a b | .indexAt a b | .merge _ a b | .makeKey a b =>
       checkScope d a && checkScope d b
   | .readAt _ a | .test _ a | .lenOf a | .spread a | .throw a => checkScope d a
   | .setElem a b c => checkScope d a && checkScope d b && checkScope d c

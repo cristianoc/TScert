@@ -581,6 +581,23 @@ theorem set_grow_rule {ls : List (Option Nat)} {b : UInt64} {k : Nat} {A Q : Fam
     Safe Ξ Q n W h (.setElem (.arr ls) (.num b) v) :=
   set_grow_rule_plain hA hV n W h v hval hadm hok hk hn hv (fun j hj U hx _ hlu => hq j hj U hx hlu) hsrc href
 
+/-- **A spine truncation** yields the retained prefix, without changing the heap. -/
+theorem trunc_spine_rule {ls : List (Option Nat)} {b : UInt64} {k : Nat} {Q : Fam}
+    (n : Nat) (W : WorldT n) (h : Heap) (hadm : WorldAdm W) (hok : HeapOk n W h)
+    (hb : lengthOfBits b = some k) (hk : k ≤ ls.length)
+    (hq : ∀ m (U : WorldT m), m ≤ n → Q m U (.arr (ls.take k)))
+    (href : RefsOk W (.truncSpine (.arr ls) (.num b))) :
+    Safe Ξ Q n W h (.truncSpine (.arr ls) (.num b)) := by
+  cases n with
+  | zero => exact href
+  | succ p =>
+    refine pure_step hadm hok href (.truncV hb hk) (value_safe _ _ _ _ _ rfl (hq _ _ (Nat.le_succ p)) ?_)
+    intro r hr
+    apply RefsOk_trunc _ href r
+    simp only [refs, spineRefs, List.mem_append, List.mem_filterMap] at hr ⊢
+    obtain ⟨o, ho, hm⟩ := hr
+    exact .inl ⟨o, List.mem_of_mem_take ho, hm⟩
+
 /-- **A length read** is a number. -/
 theorem len_rule {ls : List (Option Nat)} {Q : Fam}
     (n : Nat) (W : WorldT n) (h : Heap) (hadm : WorldAdm W) (hok : HeapOk n W h)

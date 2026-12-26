@@ -2765,7 +2765,7 @@ theorem isPureValArg_isVal {width : Nat} {ρ : Env}
   | .nul, _ | .undef, _ | .tru, _ | .fls, _ | .num _, _ | .str _, _ | .bigint _, _ | .sym _, _ => rfl
   | .objAt .., h | .arr _, h | .viewSpine .., h | .readAt .., h | .writeAt .., h
   | .makeAt .., h | .invoke .., h | .construct .., h | .letE .., h | .arith .., h
-  | .arrLit _, h | .elemAt .., h | .setElem .., h | .lenOf _, h | .spread _, h
+  | .arrLit _, h | .elemAt .., h | .setElem .., h | .truncSpine .., h | .lenOf _, h | .spread _, h
   | .throw _, h | .merge .., h | .makeKey .., h | .goto .., h | .frame .., h => by
     simp [isPureValArg, isInertLit] at h
 

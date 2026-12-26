@@ -158,5 +158,6 @@ StepEvidence
   allocated (proof : ProgramCertificates.Evidence ι)
   written (receiver : Nat) (value : Nat) (contents : Option ValueSets.ValueSet) (proof : ProgramCertificates.Evidence ι)
   boundedWrite (receiver : Nat) (index : Nat) (value : Nat) (sub : PositiveCertificates.SubtypeChoices ι)
+  boundedLengthWrite (receiver : Nat) (index : Nat)
   boundedRead (receiver : Nat) (index : Nat) (sub : PositiveCertificates.SubtypeChoices ι)
   ownIndexRead (receiver : Nat) (key : Nat) (sub : PositiveCertificates.SubtypeChoices ι)

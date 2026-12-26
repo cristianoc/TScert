@@ -34,6 +34,9 @@ open PositiveCertificates (InstanceImageCheck)
 
 variable {ι : Type}
 
+local instance [DecidableEq ι] (G : NormalGraph ι) (B : Ty ι) (tag : Tag) (q : Bool) :
+    Decidable (Answers G B tag q) := by unfold Answers; infer_instance
+
 /-! ## The runs the facts are read from -/
 
 /-- A thrown value reaches no value: any postcondition holds of it. -/
@@ -422,6 +425,56 @@ theorem spineSlot_sound {G : NormalGraph ι} {Γ : List (Ty ι)} {s : Nat} {ρ n
     · cases hc
   · cases hc
 
+/-- Whether a clause is a record whose invariant `[]` field holds a single
+array spine (`list` clause). -/
+def arrayClause (G : NormalGraph ι) : Clause (Ty ι) → Bool
+  | .refs fs [] _ _ _ _ _ =>
+    match (Stored.views fs).lookup arraySpineKey with
+    | some S => match expand G S with
+      | [.list _ []] => true
+      | _ => false
+    | none => false
+  | _ => false
+
+/-- Whether slot `x` holds an array (or union of arrays) whose `[]` field is an
+array spine on every arm. -/
+def arraySpineSlot (G : NormalGraph ι) (Γ : List (Ty ι)) (x : Nat) : Bool :=
+  match Γ[x]? with
+  | some R => G.plainTy R && (expand G R).all (arrayClause G)
+  | none => false
+
+theorem arraySpineSlot_sound {G : NormalGraph ι} {Γ : List (Ty ι)} {x : Nat} {ρ n W h}
+    (hc : arraySpineSlot G Γ x = true) (he : EnvOk G Γ ρ (n + 1) W) (hh : HeapOk (n + 1) W h) :
+    ∃ flds cd oid s ls, ρ x = .objAt flds cd oid ∧ flds.lookup arraySpineKey = some s ∧
+      h[s]? = some (.arr ls) ∧ ls.length ≤ maxArrayLength := by
+  unfold arraySpineSlot at hc
+  split at hc
+  · rename_i R hR
+    simp only [Bool.and_eq_true, List.all_eq_true] at hc
+    obtain ⟨c, hcm, hsem⟩ := (expand_sem G R hc.1 (n + 1) W (ρ x)).mp (he.2 x R hR)
+    have hca := hc.2 c hcm
+    cases c with
+    | refs fs rs vs os ms ks st =>
+      cases rs with
+      | nil =>
+        simp only [arrayClause] at hca
+        split at hca
+        · rename_i S hS
+          split at hca
+          · rename_i T hT
+            obtain ⟨sr, hm⟩ := Stored.mem_views.mp (PositiveRules.mem_of_lookup hS)
+            obtain ⟨flds, s, ctr, oid, ho, hf, hlc, hag⟩ :=
+              recT_at (ReferenceConjunctions.mem_famsOf.mpr ⟨S, hm, rfl⟩) hsem.1.1.1
+            obtain ⟨w, hws, hwc⟩ := hh.1.2 s ctr hlc
+            have hsp := (hag n (by omega) _ _).mp (hwc n (by omega))
+            obtain ⟨ls, rfl, -, -, hmax, -⟩ := ((represents_raw (c := .list T []) hT n _ w) hsp).1
+            exact ⟨flds, .absent, oid, s, ls, ho, hf, hws, hmax⟩
+          · cases hca
+        · cases hca
+      | cons _ _ => simp [arrayClause] at hca
+    | _ => simp [arrayClause] at hca
+  · cases hc
+
 /-- Whether slot `s` holds a string: its type answers the string test. -/
 def stringSlot (G : NormalGraph ι) (Γ : List (Ty ι)) (s : Nat) : Bool :=
   match Γ[s]? with
@@ -621,6 +674,8 @@ and an index bounded by a length (`bound-compare`, on the answer giving it). -/
 def stepAtoms [DecidableEq ι] (G : NormalGraph ι) (Γ : List (Ty ι)) (k : Knowledge) : Tm → List IndexAtom
   | .lenOf (.var s) =>
     if spineSlot G Γ s then (spineReaders k s).map fun x => ⟨.length (x + 1) 0, none, false⟩ else []
+  | .lenOf (.readAt f (.var x)) =>
+    if f == arraySpineKey && arraySpineSlot G Γ x then [⟨.length (x + 1) 0, none, false⟩] else []
   | .arith op (.var a) (.var b) =>
     if a < Γ.length ∧ b < Γ.length then
       match op with
@@ -660,23 +715,25 @@ theorem truthy_boolVal {r q : Bool} (h : tagHolds .truthy (boolVal r) = q) : r =
 
 theorem stepAtoms_shape [DecidableEq ι] {G : NormalGraph ι} {Γ : List (Ty ι)} {k : Knowledge} {t : Tm}
     (h : stepAtoms G Γ k t ≠ []) :
-    (∃ s, t = .lenOf (.var s)) ∨ (∃ op a b, t = .arith op (.var a) (.var b)) := by
+    (∃ s, t = .lenOf (.var s)) ∨ (∃ f x, t = .lenOf (.readAt f (.var x))) ∨ (∃ op a b, t = .arith op (.var a) (.var b)) := by
   unfold stepAtoms at h
   split at h
   · exact .inl ⟨_, rfl⟩
-  · exact .inr ⟨_, _, _, rfl⟩
+  · exact .inr (.inl ⟨_, _, rfl⟩)
+  · exact .inr (.inr ⟨_, _, _, rfl⟩)
   · exact absurd rfl h
 
 theorem stepAtoms_holds [DecidableEq ι] {G : NormalGraph ι} {Γ : List (Ty ι)} {k : Knowledge} {t : Tm}
     {Ξ T : Fam} {Q : Post} {ρ n W h}
-    (he : EnvOk G Γ ρ n W) (hk : Holds k ε ρ h) (hs : SafePost Ξ T Q n W h (instantiate 0 ρ t)) :
+    (he : EnvOk G Γ ρ n W) (hk : Holds k ε ρ h) (hh : HeapOk n W h)
+    (hs : SafePost Ξ T Q n W h (instantiate 0 ρ t)) :
     SafePost Ξ T (fun h' u => Q h' u ∧ IndexHolds ε (stepAtoms G Γ k t) (push u ρ) h') n W h
       (instantiate 0 ρ t) := by
   have hval : ∀ i, i < Γ.length → isVal (ρ i) = true := fun i hi =>
     (meaning_value (he.2 i _ (List.getElem?_eq_getElem hi))).1
   by_cases hnil : stepAtoms G Γ k t = []
   · rw [hnil]; exact weaken (fun _ _ hq => ⟨hq, indexHolds_nil _ _⟩) hs
-  rcases stepAtoms_shape hnil with ⟨s, rfl⟩ | ⟨op, a, b, rfl⟩
+  rcases stepAtoms_shape hnil with ⟨s, rfl⟩ | ⟨f, x, rfl⟩ | ⟨op, a, b, rfl⟩
   · -- `length-observed`
     simp only [stepAtoms]
     split
@@ -687,8 +744,27 @@ theorem stepAtoms_holds [DecidableEq ι] {G : NormalGraph ι} {Γ : List (Ty ι)
       obtain ⟨-, rfl, rfl⟩ := hq
       intro atom ha _
       obtain ⟨x, hx, rfl⟩ := List.mem_map.mp ha
-      obtain ⟨l, hl, hh⟩ := spineReaders_sound hx hk
-      exact ⟨l, ls, hl, by rw [hh, hls], rfl, hmax⟩
+      obtain ⟨l, hl, hh'⟩ := spineReaders_sound hx hk
+      exact ⟨l, ls, hl, by rw [hh', hls], rfl, hmax⟩
+    · exact weaken (fun _ _ hq => ⟨hq, indexHolds_nil _ _⟩) hs
+  · -- `length-observed` on direct spine read (`len(x.[])`, e.g. union of arrays)
+    simp only [stepAtoms]
+    split
+    · rename_i hst
+      simp only [Bool.and_eq_true, beq_iff_eq] at hst
+      obtain ⟨rfl, hst⟩ := hst
+      cases n with
+      | zero => exact hs
+      | succ p =>
+        obtain ⟨flds, cd, oid, s, ls, ho, hf, hws, hmax⟩ := arraySpineSlot_sound hst he hh
+        simp only [instantiate, Nat.not_lt_zero, ite_false, Nat.sub_zero, ho] at hs ⊢
+        have hrun : Steps 2 h (.lenOf (.readAt arraySpineKey (.objAt flds cd oid))) h (.num (bitsOfNat ls.length)) :=
+          .next (.lenC (.readField hf hws)) (.next .lenV .refl)
+        refine weaken (fun h' u hq => ⟨hq.1, ?_⟩) (steps_run hrun rfl hs)
+        obtain ⟨-, rfl, rfl⟩ := hq
+        intro atom ha _
+        simp only [List.mem_singleton] at ha; subst ha
+        exact ⟨s, ls, by simp [push, Footprints.spineOf, Footprints.fieldsOf, ho, hf], hws, rfl, hmax⟩
     · exact weaken (fun _ _ hq => ⟨hq, indexHolds_nil _ _⟩) hs
   · simp only [stepAtoms]
     split
@@ -1249,6 +1325,11 @@ def linearAtoms (G : NormalGraph ι) (Γ : List (Ty ι)) (k : Knowledge) : Tm �
            else []
        | none => [])
     else []
+  | .lenOf (.readAt f (.var x)) =>
+    if f == arraySpineKey && arraySpineSlot G Γ x then
+      [⟨.int 0, none, false⟩, ⟨.linear (valueFact (.le [(0, -1)] 0)), none, false⟩,
+        ⟨.linear (valueFact (.le [(0, 1)] maxArrayLength)), none, false⟩]
+    else []
   | .arith op a b =>
     match concatOperands G Γ op a b with
     | some (x, y) => concatAtoms x y
@@ -1675,7 +1756,8 @@ theorem ruleAtomsOf_holds {k : Knowledge} {op : Arith} {a b : Tm} {ρ h h'} {u :
 /-- **The linear atoms a step states hold of its result.** -/
 theorem linearAtoms_holds [DecidableEq ι] {G : NormalGraph ι} {Γ : List (Ty ι)} {k : Knowledge} {t : Tm}
     {Ξ T : Fam} {Q : Post} {ρ n W h}
-    (he : EnvOk G Γ ρ n W) (hk : Holds k ε ρ h) (hs : SafePost Ξ T Q n W h (instantiate 0 ρ t)) :
+    (he : EnvOk G Γ ρ n W) (hk : Holds k ε ρ h) (hh : HeapOk n W h)
+    (hs : SafePost Ξ T Q n W h (instantiate 0 ρ t)) :
     SafePost Ξ T (fun h' u => Q h' u ∧ IndexHolds ε (linearAtoms G Γ k t) (push u ρ) h') n W h
       (instantiate 0 ρ t) := by
   have hval : ∀ i, i < Γ.length → isVal (ρ i) = true := fun i hi =>
@@ -1809,6 +1891,37 @@ theorem linearAtoms_holds [DecidableEq ι] {G : NormalGraph ι} {Γ : List (Ty �
                     show Linear.Form.eval _ _ ≤ _; simp only [Linear.Form.eval, hv1]; omega
                 · exact indexHolds_nil _ _
         · exact none_case
+    | readAt f o =>
+      cases o with
+      | var x =>
+        simp only [linearAtoms]
+        split
+        · rename_i hst
+          simp only [Bool.and_eq_true, beq_iff_eq] at hst
+          obtain ⟨rfl, hst⟩ := hst
+          cases n with
+          | zero => exact hs
+          | succ p =>
+            obtain ⟨flds, cd, oid, s, ls, ho, hf, hws, hmax⟩ := arraySpineSlot_sound hst he hh
+            simp only [instantiate, Nat.not_lt_zero, ite_false, Nat.sub_zero, ho] at hs ⊢
+            have hrun : Steps 2 h (.lenOf (.readAt arraySpineKey (.objAt flds cd oid))) h (.num (bitsOfNat ls.length)) :=
+              .next (.lenC (.readField hf hws)) (.next .lenV .refl)
+            refine weaken (fun h' u hq => ⟨hq.1, ?_⟩) (steps_run hrun rfl hs)
+            obtain ⟨-, -, rfl⟩ := hq
+            have hsafe : SafeIntegers.SafeInt (bitsOfNat ls.length) (ls.length : Int) :=
+              ⟨by simp [maxArrayLength] at hmax ⊢; omega, .inl ⟨by omega, by simp⟩⟩
+            have h0 : intValue (push (.num (bitsOfNat ls.length)) ρ 0) = some (ls.length : Int) := intValue_num hsafe
+            have hv0 : valuation (push (.num (bitsOfNat ls.length)) ρ) 0 = ls.length := by simp [valuation, h0]
+            intro atom hat _
+            simp only [List.mem_cons, List.not_mem_nil, or_false] at hat
+            rcases hat with rfl | rfl | rfl
+            · show (intValue _).isSome; rw [h0]; rfl
+            · refine IndexFact.holdsAt_valueFact.mpr ⟨by simp [Linear.Fact.vars, h0], ?_⟩
+              show Linear.Form.eval _ _ ≤ _; simp [Linear.Form.eval, hv0]
+            · refine IndexFact.holdsAt_valueFact.mpr ⟨by simp [Linear.Fact.vars, h0], ?_⟩
+              show Linear.Form.eval _ _ ≤ _; simp [Linear.Form.eval, hv0]; simpa [maxArrayLength] using hmax
+        · exact none_case
+      | _ => simp only [linearAtoms]; exact none_case
     | _ => simp only [linearAtoms]; exact none_case
   | arith op a b =>
     simp only [linearAtoms]
@@ -3680,6 +3793,91 @@ theorem boundedWrite_safe_plain [DecidableEq ι] {Ξ : Fam} {G : NormalGraph ι}
       | writeField _ _ _ => exact ⟨List.length_set, .inr rfl⟩
     · exact absurd st (value_no_step hv₀)
 
+/-- **A length write that shortens a mutable array** (`lengthWrite-bounded`):
+reads the array's spine, truncates it to the checked prefix `ls.take k` via
+`trunc_spine_rule`, and writes the shortened spine back via `write_rule`. -/
+theorem boundedLengthWrite_safe [DecidableEq ι] {Ξ : Fam} {G : NormalGraph ι} {R S : Ty ι}
+    {T : Tuple (Ty ι)} {fs : List (Stored (Ty ι))} {vs : List (PropKey × Ty ι)}
+    {os : List (OptionalField (Ty ι))} {ms : List (MethodMembers.Sig (Ty ι))}
+    {ks : List KeyBound} {st : List PropKey} {sr : StorageRole}
+    (hmem : PositiveNormalization.Clause.refs fs [] vs os ms ks st ∈ expand G R)
+    (hm : (arraySpineKey, sr, S) ∈ fs)
+    (hS : Represents G S (.list T []))
+    {obj : Tm} {s : Nat} {ls : List (Option Nat)} {b : UInt64} {k : Nat}
+    {n : Nat} {W : WorldT n} {h : Heap}
+    (hraw : PositiveRules.clauseSem G (.refs fs [] vs os ms ks st) n W obj)
+    (hs : Footprints.spineOf obj = some s)
+    (hl : h[s]? = some (.arr ls)) (hb : lengthOfBits b = some k) (hk : k ≤ ls.length)
+    (hrequired : T.required.length ≤ k) (hw : WorldAdm W) (hh : HeapOk n W h)
+    (href : RefsOk W (.writeAt arraySpineKey obj (.truncSpine (.readAt arraySpineKey obj) (.num b)))) :
+    Safe Ξ nulT n W h (.writeAt arraySpineKey obj (.truncSpine (.readAt arraySpineKey obj) (.num b))) := by
+  have _ := hmem
+  obtain ⟨flds, l, c, oid, rfl, hf, hlc, hag⟩ :=
+    recT_at (ReferenceConjunctions.mem_famsOf.mpr ⟨S, hm, rfl⟩) hraw.1.1.1
+  have hsl : s = l := by
+    simp only [Footprints.spineOf, Footprints.fieldsOf] at hs
+    rw [hf] at hs; cases hs; rfl
+  subst hsl
+  cases n with
+  | zero => exact href
+  | succ p =>
+    obtain ⟨w, hws, hwc⟩ := hh.1.2 s c hlc
+    rw [hl] at hws; cases hws
+    have hspine : meaning G S p (trunc p (Nat.le_succ p) W) (.arr ls) :=
+      (hag p (by omega) _ _).mp (hwc p (by omega))
+    have hC : CtxRefs (.writeAt arraySpineKey (.objAt flds .absent oid)) := by ctx_refs
+    have hframe : RefsOk (trunc p (Nat.le_succ p) W) (.writeAt arraySpineKey (.objAt flds .absent oid) .nul) := by
+      intro r hr
+      exact RefsOk_trunc _ href r (by simp only [refs, List.mem_append, List.not_mem_nil, or_false] at hr ⊢; exact .inl hr)
+    have htrRefs : RefsOk (trunc p (Nat.le_succ p) W) (.truncSpine (.arr ls) (.num b)) := by
+      intro r hr
+      simp only [refs, List.mem_append, List.not_mem_nil, or_false] at hr
+      exact read_value_refs hh hl r hr
+    refine ⟨href, Or.inr ⟨trunc p (Nat.le_succ p) W, h, _, WExt_refl _, WorldAdm_trunc _ hw,
+      .writeC2 rfl (.truncC1 (.readField hf hl)), HeapOk_trunc p W h hh, ?_⟩⟩
+    apply Safe_bind (.writeAt arraySpineKey (.objAt flds .absent oid)) (Step.writeC2 rfl) (Raises.writeC2 rfl) hC
+      p _ h _ (WorldAdm_trunc _ hw) (HeapOk_trunc p W h hh) hframe
+      (by
+        cases p with
+        | zero => exact htrRefs
+        | succ q =>
+          refine pure_step (WorldAdm_trunc _ hw) (HeapOk_trunc _ W h hh) htrRefs (.truncV hb hk)
+            (value_safe _ _ _ _ _ rfl ?_ ?_)
+          · have hsp' := (meaning_adm G S).down q _ _ hspine
+            refine (represents_back hS q _ _) ⟨?_, by simp⟩
+            exact listT_shrink ((represents_raw hS q _ (.arr ls)) hsp').1 (by simpa [tupleFams] using hrequired) hk
+          · intro r hr
+            apply RefsOk_trunc _ htrRefs r
+            simp only [refs, spineRefs, List.mem_append, List.mem_filterMap] at hr ⊢
+            obtain ⟨o, ho, hm⟩ := hr
+            exact .inl ⟨o, List.mem_of_mem_take ho, hm⟩)
+    intro j hj U hx hu heap av hok hav ha' hvr
+    have hfin : RefsOk U (.writeAt arraySpineKey (.objAt flds .absent oid) av) :=
+      hC.ok hvr (RefsOk_mono hx (RefsOk_trunc _ hframe))
+    have hraw' : PositiveRules.clauseSem G (.refs fs [] vs os ms ks st) j U (.objAt flds .absent oid) := by
+      have hadm := PositiveGraphs.rowSem_adm G (builtinValues G) (meaning G) (argMeaning G) (.refs fs [] vs os ms ks st)
+      have hdown := hadm.down_le p j hj _ _ (hadm.down p W _ hraw)
+      exact hadm.mono j _ U hx _ hdown
+    obtain ⟨flds', l', c', oid', heq, hf', hl', hag'⟩ :=
+      recT_at (ReferenceConjunctions.mem_famsOf.mpr ⟨S, hm, rfl⟩) hraw'.1.1.1
+    cases heq
+    have hcat : ∀ r, roleAt U l' = some r → Cat r av := by
+      intro r hr
+      have hslot : RefOk U (.slot arraySpineKey l') := hfin _ (by
+        simp only [refs, List.mem_append, objRefs, List.mem_cons, List.mem_map]
+        exact .inl (.inr ⟨(arraySpineKey, l'), lookup_mem_pair hf', rfl⟩))
+      simp only [RefOk, hr] at hslot
+      obtain ⟨ls', rfl, -⟩ := ((represents_raw hS j U av) ha').1
+      cases r with
+      | mk rb ro =>
+        cases rb with
+        | spine sk =>
+          cases sk with
+          | array => exact ⟨ls', rfl⟩
+          | view fm N => simp [SlotRole] at hslot
+        | _ => simp [SlotRole] at hslot
+    exact write_rule (Ξ := Ξ) (meaning_adm G S) j U heap l' av hav hu hok hf' hl' hag' ha' hcat hfin
+
 /-- **A write at an index at most the spine's length** (`setElem-bounded`).
 The object `obj` is a record whose spine field, invariant, holds a
 homogeneous writable spine; that spine, at its location now, has `ls`, and
@@ -3814,6 +4012,334 @@ theorem boundedSlots_eq {t : Tm} {a i v : Nat} (h : boundedSlots t = some (a, i,
       cases h; rfl
     · cases h
   · cases h
+
+/-- The slots of a length write: `x.[] := take(x.[], k)`. -/
+def boundedLengthSlots : Tm → Option (Nat × Nat)
+  | .writeAt f (.var a) (.truncSpine (.readAt f' (.var a')) (.var i)) =>
+    if f = arraySpineKey ∧ f' = arraySpineKey ∧ a = a' then some (a, i) else none
+  | _ => none
+
+theorem boundedLengthSlots_eq {t : Tm} {a i : Nat} (h : boundedLengthSlots t = some (a, i)) :
+    t = .writeAt arraySpineKey (.var a) (.truncSpine (.readAt arraySpineKey (.var a)) (.var i)) := by
+  unfold boundedLengthSlots at h
+  split at h
+  · split at h
+    · rename_i hc
+      obtain ⟨rfl, rfl, rfl⟩ := hc
+      cases h; rfl
+    · cases h
+  · cases h
+
+/-- Whether the linear facts bound a slot as an array length of an array of
+`a`'s class, including `maxArrayLength` itself. -/
+def linearLengthBound (k : Knowledge) (a i : Nat) : Bool :=
+  arrayLengthBound (HeapLinks.aliases k.links a) k.indices i
+
+theorem linearLengthBound_sound {k : Knowledge} {a i : Nat} {ρ h} (hc : linearLengthBound k a i = true)
+    (hk : Holds k ε ρ h) :
+    ∃ s ls b j, Footprints.spineOf (ρ a) = some s ∧ h[s]? = some (.arr ls) ∧ ρ i = .num b ∧
+      SafeIntegers.SafeInt b j ∧ lengthOfBits b = some j.toNat ∧ j.toNat ≤ ls.length :=
+  arrayLengthBound_sound (fun _ hy => HeapLinks.aliases_eq hk.2.2.1 hy) hc hk.2.2.2.2.2
+
+/-- Required prefix length of a single mutable array clause's invariant spine. -/
+def writableClauseRequired (G : NormalGraph ι) : PositiveNormalization.Clause (Ty ι) → Option Nat
+  | .refs fs [] _ _ _ _ _ =>
+    match (Stored.views fs).lookup arraySpineKey with
+    | some S => match expand G S with
+      | [.list T []] => if T.readonly = false then some T.required.length else none
+      | _ => none
+    | none => none
+  | _ => none
+
+/-- Maximum required prefix length across all arms of a mutable array type
+(or union of mutable array types). `none` if empty or any arm is not a mutable
+array. -/
+def writableLengthRequired (G : NormalGraph ι) (R : Ty ι) : Option Nat :=
+  match expand G R with
+  | [] => none
+  | c :: cs => (c :: cs).foldlM (fun acc cl => (writableClauseRequired G cl).map (max acc)) 0
+
+private theorem foldlM_max_ge {α : Type} {f : α → Option Nat} {xs : List α} {acc r : Nat}
+    (h : xs.foldlM (fun a x => (f x).map (max a)) acc = some r) :
+    acc ≤ r ∧ ∀ x ∈ xs, ∃ m, f x = some m ∧ m ≤ r := by
+  induction xs generalizing acc with
+  | nil =>
+    simp only [List.foldlM_nil, Option.pure_def, Option.some.injEq] at h
+    subst h
+    exact ⟨Nat.le_refl _, fun _ hx => nomatch hx⟩
+  | cons x xs ih =>
+    simp only [List.foldlM_cons] at h
+    cases hm : f x with
+    | none => simp [hm] at h
+    | some m =>
+      simp only [hm, Option.map_some] at h
+      obtain ⟨hle, hall⟩ := ih h
+      refine ⟨Nat.le_trans (Nat.le_max_left acc m) hle, fun y hy => ?_⟩
+      rcases List.mem_cons.mp hy with rfl | hy
+      · exact ⟨m, hm, Nat.le_trans (Nat.le_max_right acc m) hle⟩
+      · exact hall y hy
+
+theorem writableLengthRequired_sound {G : NormalGraph ι} {R : Ty ι} {req : Nat}
+    (h : writableLengthRequired G R = some req) {n W obj} (hobj : meaning G R n W obj) :
+    ∃ fs vs os ms ks st sr S T,
+      PositiveNormalization.Clause.refs fs [] vs os ms ks st ∈ expand G R ∧
+      PositiveRules.clauseSem G (.refs fs [] vs os ms ks st) n W obj ∧
+      (arraySpineKey, sr, S) ∈ fs ∧ Represents G S (.list T []) ∧
+      T.readonly = false ∧ T.required.length ≤ req := by
+  unfold writableLengthRequired at h
+  cases hexp : expand G R with
+  | nil => rw [hexp] at h; cases h
+  | cons c0 cs =>
+    rw [hexp] at h
+    have hp : G.plainTy R = true := plain_of_mem_expand (c := c0) (by rw [hexp]; exact List.mem_cons_self)
+    obtain ⟨c, hcm, hsem⟩ := (expand_sem G R hp n W obj).mp hobj
+    rw [hexp] at hcm
+    obtain ⟨-, hall⟩ := foldlM_max_ge h
+    obtain ⟨m, hm, hle⟩ := hall c hcm
+    cases c with
+    | refs fs rs vs os ms ks st =>
+      cases rs with
+      | nil =>
+        simp only [writableClauseRequired] at hm
+        split at hm
+        · rename_i S hS
+          split at hm
+          · rename_i T hT
+            split at hm
+            · rename_i hro
+              cases hm
+              obtain ⟨sr, hmem⟩ := Stored.mem_views.mp (PositiveRules.mem_of_lookup hS)
+              exact ⟨fs, vs, os, ms, ks, st, sr, S, T, hcm, hsem,
+                hmem, hT, by simpa using hro, hle⟩
+            · cases hm
+          · cases hm
+        · cases hm
+      | cons _ _ => simp [writableClauseRequired] at hm
+    | _ => simp [writableClauseRequired] at hm
+
+/-- Whether the facts prove the tuple's required prefix below the new length. -/
+def requiredLengthBound (k : Knowledge) (i required : Nat) : Bool :=
+  required == 0 || entailsKnown k.indices (.le [(.value i, -1)] (-(required : Int)))
+
+theorem requiredLengthBound_sound {k : Knowledge} {i required : Nat} {ρ h} {b : UInt64} {j : Int}
+    (hi : ρ i = .num b) (hs : SafeIntegers.SafeInt b j)
+    (hc : requiredLengthBound k i required = true) (hk : Holds k ε ρ h) : required ≤ j.toNat := by
+  by_cases hr : required = 0
+  · simp [hr]
+  · have hg := entailsKnown_sound (goal := .le [(.value i, -1)] (-(required : Int))) hk.2.2.2.2.2 (by
+      simpa [requiredLengthBound, hr] using hc)
+    have hvi : termValuation ε ρ h (.value i) = j := by
+      simp [termValuation, termValue_value, hi, intValue_num hs]
+    simp only [Linear.Fact.Holds, Linear.Form.eval] at hg
+    rw [hvi] at hg
+    omega
+
+/-- Exact three-step postcondition of `.writeAt [] obj (.truncSpine (.readAt [] obj) v)`:
+normal exit lands at `.nul` with `h.set s (.arr (ls.take k))`; any exception keeps `h`. -/
+theorem lengthWrite_post_exc {Ξ T : Fam} {flds : List (PropKey × Nat)} {cd : CallCode} {oid s : Nat}
+    {ls : List (Option Nat)} {v : Val} {n : Nat} {W : WorldT n} {h : Heap}
+    (hvi : isVal v = true) (hf : flds.lookup arraySpineKey = some s) (hl : h[s]? = some (.arr ls))
+    (hs : Safe Ξ T n W h (.writeAt arraySpineKey (.objAt flds cd oid)
+      (.truncSpine (.readAt arraySpineKey (.objAt flds cd oid)) v))) :
+    SafePostExc Ξ T
+      (fun h' u => u = .nul ∧ ∃ b k, v = .num b ∧ lengthOfBits b = some k ∧ k ≤ ls.length ∧
+        h' = h.set s (.arr (ls.take k)))
+      (fun h' => h' = h) n W h
+      (.writeAt arraySpineKey (.objAt flds cd oid)
+        (.truncSpine (.readAt arraySpineKey (.objAt flds cd oid)) v)) := by
+  cases n with
+  | zero => exact hs
+  | succ n1 =>
+    obtain ⟨hrf1, h1⟩ := hs
+    refine ⟨hrf1, ?_⟩
+    rcases h1 with (⟨hbad, _⟩ | hr) | ⟨U1, h1', t1, hx1, hu1, step1, hh1, hs1⟩
+    · simp [isVal] at hbad
+    · exact .inl (.inr ⟨hr, rfl⟩)
+    · cases step1 with
+      | writeC1 s1 => exact False.elim (value_no_step rfl s1)
+      | writeField hv' _ _ => simp [isVal] at hv'
+      | writeC2 _ s1 =>
+        cases s1 with
+        | truncC2 hv' _ => simp [isVal] at hv'
+        | truncC1 s1' =>
+          cases s1' with
+          | readC s1'' => exact False.elim (value_no_step rfl s1'')
+          | readProto hno _ _ => rw [hf] at hno; cases hno
+          | readMissing hno _ => rw [hf] at hno; cases hno
+          | readField hf1 hl1 =>
+            rw [hf] at hf1; cases hf1
+            rw [hl] at hl1; cases hl1
+            refine .inr ⟨U1, h, _, hx1, hu1, .writeC2 rfl (.truncC1 (.readField hf hl)), hh1, ?_⟩
+            cases n1 with
+            | zero => exact hs1
+            | succ n2 =>
+              obtain ⟨hrf2, h2⟩ := hs1
+              refine ⟨hrf2, ?_⟩
+              rcases h2 with (⟨hbad, _⟩ | hr) | ⟨U2, h2', t2, hx2, hu2, step2, hh2, hs2⟩
+              · simp [isVal] at hbad
+              · exact .inl (.inr ⟨hr, rfl⟩)
+              · cases step2 with
+                | writeC1 s2 => exact False.elim (value_no_step rfl s2)
+                | writeField hv' _ _ => simp [isVal] at hv'
+                | writeC2 _ s2 =>
+                  cases s2 with
+                  | truncC1 s2' => exact False.elim (value_no_step rfl s2')
+                  | truncC2 _ s2' => exact False.elim (value_no_step hvi s2')
+                  | @truncV _ b k _ hdec hle =>
+                    refine .inr ⟨U2, h, _, hx2, hu2, .writeC2 rfl (.truncV hdec hle), hh2, ?_⟩
+                    cases n2 with
+                    | zero => exact hs2
+                    | succ n3 =>
+                      obtain ⟨hrf3, h3⟩ := hs2
+                      refine ⟨hrf3, ?_⟩
+                      rcases h3 with (⟨hbad, _⟩ | hr) | ⟨U3, h3', t3, hx3, hu3, step3, hh3, hs3⟩
+                      · simp [isVal] at hbad
+                      · exact .inl (.inr ⟨hr, rfl⟩)
+                      · obtain ⟨flds', c', oid', l3, ho, hl3, -, rfl, rfl⟩ :=
+                          HeapExpressionRules.write_inv rfl rfl step3
+                        cases ho; rw [hf] at hl3; cases hl3
+                        refine .inr ⟨U3, _, .nul, hx3, hu3, step3, hh3, ?_⟩
+                        cases n3 with
+                        | zero => exact hs3
+                        | succ n4 =>
+                          obtain ⟨hrf4, h4⟩ := hs3
+                          refine ⟨hrf4, ?_⟩
+                          rcases h4 with (⟨hv4, ht4⟩ | hr) | ⟨_, _, _, _, _, st', _, _⟩
+                          · exact .inl (.inl ⟨hv4, ht4, rfl, b, k, rfl, hdec, hle, rfl⟩)
+                          · exact absurd hr (val_not_thrown rfl)
+                          · exact False.elim (value_no_step rfl st')
+
+/-- Whether a length write is admitted (`lengthWrite-bounded`): its term is
+`x.[] := take(x.[], k)`, `x` a mutable array (or union of mutable arrays), the
+facts bounding `k` by the old spine and by every arm's required prefix, and its
+type `null`. -/
+@[nospecialize] def boundedLengthWriteCheck [DecidableEq ι] (G : NormalGraph ι)
+    (j : Sequent ι) (k : Knowledge) (a i : Nat) : Bool :=
+  boundedLengthSlots j.term == some (a, i) && decide (i < j.context.length) &&
+    intSlot k.indices i &&
+    (match j.context[a]?, j.context[i]? with
+     | some R, some I => match writableLengthRequired G R with
+       | some req => decide (Answers G I .isNum true) && requiredLengthBound k i req
+       | none => false
+     | _, _ => false) &&
+    linearLengthBound k a i && (expand G j.type == [.nul])
+
+theorem boundedLengthWrite_sound [DecidableEq ι] {G : NormalGraph ι}
+    {j : Sequent ι} {k : Knowledge} {a i : Nat}
+    (hc : boundedLengthWriteCheck G j k a i = true) {ρ n W h}
+    (he : EnvOk G j.context ρ n W) (hk : Holds k ε ρ h) (hw : WorldAdm W) (hh : HeapOk n W h)
+    (href : RefsOk W (instantiate 0 ρ j.term)) :
+    SafePost (excOf G) (meaning G j.type)
+      (fun h' u => Holds (HeapExpressionRules.ordinaryOutput k) ε (push u ρ) h') n W h (instantiate 0 ρ j.term) := by
+  simp only [boundedLengthWriteCheck, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at hc
+  obtain ⟨⟨⟨⟨⟨hslots, hi⟩, hint⟩, htypes⟩, hbd⟩, hnul⟩ := hc
+  rw [boundedLengthSlots_eq hslots] at href ⊢
+  split at htypes
+  · rename_i R I hR hI
+    split at htypes
+    · rename_i req hReq
+      obtain ⟨fs, vs, os, ms, ks, st, sr, S, T, hmem, hsem, hm, hS, hro, hTle⟩ :=
+        writableLengthRequired_sound hReq (he.2 a R hR)
+      obtain ⟨s, ls, b, jv, hs, hl, hb, hsafeInt, hdec, hle⟩ := linearLengthBound_sound hbd hk
+      have htypes' := Bool.and_eq_true _ _ |>.mp htypes
+      have hrequired := requiredLengthBound_sound hb hsafeInt htypes'.2 hk
+      have hsafe := boundedLengthWrite_safe (Ξ := excOf G) hmem hm hS hsem
+        hs hl hdec hle (Nat.le_trans hTle hrequired) hw hh (by simpa [instantiate, hb] using href)
+      simp only [instantiate, Nat.not_lt_zero, ite_false, Nat.sub_zero, hb]
+      apply HeapObservations.of_value_property (fun _ _ _ u _ => ?_)
+      · exact Safe_mono n (fun m _ X u hu => (represents_back (c := .nul) hnul m X u) hu) W h _ hsafe
+      · exact HeapExpressionRules.ordinaryOutput_holds hk u _
+    · cases htypes
+  · cases htypes
+
+def lengthWriteEffect : Footprints.Closed := ⟨.keep, .any, .keep⟩
+
+def lengthWriteStep (G : NormalGraph ι) (Γ : List (Ty ι)) (t : Tm) : Option Nat :=
+  match boundedLengthSlots t with
+  | some (a, i) => match Γ[a]?, Γ[i]? with
+    | some R, some _ => match writableLengthRequired G R with
+      | some _ => some a
+      | none => none
+    | _, _ => none
+  | none => none
+
+theorem lengthWriteStep_cases {G : NormalGraph ι} {Γ : List (Ty ι)} {t : Tm} {a : Nat}
+    (hc : lengthWriteStep G Γ t = some a) :
+    ∃ i R I req,
+      t = .writeAt arraySpineKey (.var a) (.truncSpine (.readAt arraySpineKey (.var a)) (.var i)) ∧
+      Γ[a]? = some R ∧ Γ[i]? = some I ∧ writableLengthRequired G R = some req := by
+  unfold lengthWriteStep at hc
+  split at hc
+  · rename_i a' i' hs
+    split at hc
+    · rename_i R I hR hI
+      split at hc
+      · rename_i req hReq
+        cases hc
+        exact ⟨i', R, I, req, boundedLengthSlots_eq hs, hR, hI, hReq⟩
+      · cases hc
+    · cases hc
+  · cases hc
+
+theorem lengthWriteStep_sound [DecidableEq ι] {G : NormalGraph ι} {Γ : List (Ty ι)} {t : Tm}
+    {a : Nat} {T : Fam} {ρ n W h} (hc : lengthWriteStep G Γ t = some a)
+    (he : EnvOk G Γ ρ n W) (hh : HeapOk n W h)
+    (hs : Safe Ξ T n W h (instantiate 0 ρ t)) :
+    SafePostExc Ξ T (fun h' _ => lengthWriteEffect.Holds h h')
+      (fun h' => lengthWriteEffect.Holds h h') n W h (instantiate 0 ρ t) := by
+  obtain ⟨i, R, I, req, rfl, hR, hI, hReq⟩ := lengthWriteStep_cases hc
+  obtain ⟨fs, vs, os, ms, ks, st, sr, S, Tup, -, hraw, hm, hS, -, -⟩ :=
+    writableLengthRequired_sound hReq (he.2 a R hR)
+  obtain ⟨flds, s, c, oid, ho, hf, hlc, hag⟩ :=
+    recT_at (ReferenceConjunctions.mem_famsOf.mpr ⟨S, hm, rfl⟩) hraw.1.1.1
+  have hvi := (meaning_value (he.2 i I hI)).1
+  simp only [instantiate, Nat.not_lt_zero, ite_false, Nat.sub_zero, ho] at hs ⊢
+  cases n with
+  | zero => exact hs
+  | succ p =>
+    obtain ⟨w, hws, hwc⟩ := hh.1.2 s c hlc
+    have hsp := (hag p (by omega) _ _).mp (hwc p (by omega))
+    obtain ⟨ls, rfl, -⟩ := ((represents_raw hS p _ w) hsp).1
+    refine SafePostExc.weaken (fun h' _ hq => ?_) (fun h' hq => ?_)
+      (lengthWrite_post_exc hvi hf hws hs)
+    · obtain ⟨-, b, k, -, -, -, rfl⟩ := hq
+      have hslt : s < h.length := (List.getElem?_eq_some_iff.mp hws).1
+      rw [Footprints.Closed.holds_iff]
+      refine ⟨by simp, fun l v hlv => ?_⟩
+      by_cases hls : l = s
+      · subst l
+        rw [hws] at hlv; cases hlv
+        exact ⟨.arr (ls.take k), by simp [hslt], trivial⟩
+      · exact ⟨v, by rwa [List.getElem?_set_ne (fun hc => hls hc.symm)], Footprints.Change.Holds.refl _ _ _⟩
+    · subst hq; exact Footprints.Closed.Holds.refl _ _
+
+def lengthWriteWithin (G : NormalGraph ι) (Γ : List (Ty ι)) (Φ : Footprints.Closed) (t : Tm) : Bool :=
+  match lengthWriteStep G Γ t with
+  | some _ => lengthWriteEffect.le Φ
+  | none => false
+
+theorem length_write_within_exc [DecidableEq ι] {G : NormalGraph ι} {Γ : List (Ty ι)}
+    {Φ : Footprints.Closed} {t : Tm} {T : Fam} {ρ n W h}
+    (hc : lengthWriteWithin G Γ Φ t = true) (he : EnvOk G Γ ρ n W) (hh : HeapOk n W h)
+    (hs : Safe Ξ T n W h (instantiate 0 ρ t)) :
+    SafePostExc Ξ T (fun h' _ => Φ.Holds h h') (fun h' => Φ.Holds h h') n W h (instantiate 0 ρ t) := by
+  unfold lengthWriteWithin at hc
+  split at hc
+  · rename_i a hw
+    exact SafePostExc.weaken (fun _ _ hq => Footprints.Closed.Holds.mono hc hq)
+      (fun _ hq => Footprints.Closed.Holds.mono hc hq) (lengthWriteStep_sound hw he hh hs)
+  · cases hc
+
+def lengthWriteGrades (G : NormalGraph ι) (Γ : List (Ty ι)) (t : Tm) : List Footprints.Closed :=
+  match lengthWriteStep G Γ t with
+  | some _ => [lengthWriteEffect]
+  | none => []
+
+theorem lengthWriteWithin_eq_grades (G : NormalGraph ι) (Γ : List (Ty ι))
+    (Φ : Footprints.Closed) (t : Tm) :
+    lengthWriteWithin G Γ Φ t = (lengthWriteGrades G Γ t).any (·.le Φ) := by
+  unfold lengthWriteWithin lengthWriteGrades
+  cases lengthWriteStep G Γ t <;> simp
 
 /-- The spine's element type of a homogeneous writable array type: its type a
 record whose invariant spine field holds one list contract of no required
@@ -6790,6 +7316,219 @@ theorem boundedWriteFrame_sound [DecidableEq ι] {G : NormalGraph ι} {images : 
             arrayPath := HeapExpressionRules.arrayPathOf G j.context } (.link g0))
         hr.2 hqsound hp trivial hctx hF g0 (List.mem_singleton_self _)
       simpa [push] using hres
+
+/-- The footprint of a length write to an array at slot `a`: only `a`'s spine
+location changes (the tolerant frame `{a.spine: any}`). -/
+def lengthWriteFootprint (a : Nat) : Footprints.Footprint :=
+  [(.field a arraySpineKey, .any)]
+
+/-- The heap-reading index atoms of `k` kept by a length write at slot `a`
+under the tolerant frame `{a.spine: any}`. -/
+@[nospecialize] def lengthWriteFrameAtoms [DecidableEq ι] (G : NormalGraph ι) (Γ : List (Ty ι))
+    (stable : Nat → String → Bool) (k : Knowledge) (a : Nat) : List IndexAtom :=
+  let c : Footprints.ReadContext :=
+    { (Footprints.ReadContext.ofFirst stable) with arrayPath := HeapExpressionRules.arrayPathOf G Γ }
+  let Φ := lengthWriteFootprint a
+  let ctx := Footprints.KeepsUnderCtx.ofKnowledge k
+  let typeQ := HeapExpressionRules.typeSpineQuery G Γ
+  k.indices.filter fun atom => !atom.fact.envOnly &&
+    atom.fact.keepsUnderCtxWith ctx typeQ c Φ []
+
+/-- The read links of `k` kept by a length write at slot `a` under the
+tolerant frame `{a.spine: any}`, shifted past the step's result. -/
+@[nospecialize] def lengthWriteFrameLinks [DecidableEq ι] (G : NormalGraph ι) (Γ : List (Ty ι))
+    (stable : Nat → String → Bool) (k : Knowledge) (a : Nat) : HeapLinks.Links :=
+  let q := (Footprints.knowledgeQuery k).or (HeapExpressionRules.typeSpineQuery G Γ)
+  let c : Footprints.ReadContext :=
+    { (Footprints.ReadContext.ofFirst stable) with arrayPath := HeapExpressionRules.arrayPathOf G Γ }
+  let Φ := lengthWriteFootprint a
+  (k.links.filter fun g => !g.alias && Footprints.respects q
+    ((Footprints.FactKind.link g).supportIn c) Φ).map
+    fun g => { g with cell := g.cell + 1, value := g.value + 1 }
+
+/-- Exact post-state length facts of `a.length := i`: `len(a) === i`. -/
+def lengthWritePostAtoms (a i : Nat) : List IndexAtom :=
+  [{ fact := .linear (.le [(.length a, 1), (.value i, -1)] 0) },
+   { fact := .linear (.le [(.value i, 1), (.length a, -1)] 0) }]
+
+/-- A length write `.writeAt … (.truncSpine (.readAt …) …)` takes three small
+steps before reaching a value, so any postcondition holds vacuously for `n < 4`. -/
+private theorem lengthWrite_budget4 {Ξ T : Fam} {Q : Post} {n : Nat} {W : WorldT n} {h : Heap}
+    {flds : List (PropKey × Nat)} {cd : CallCode} {oid : Nat} {b : UInt64}
+    (hn : n < 4)
+    (hs : Safe Ξ T n W h (.writeAt arraySpineKey (.objAt flds cd oid)
+      (.truncSpine (.readAt arraySpineKey (.objAt flds cd oid)) (.num b)))) :
+    SafePost Ξ T Q n W h (.writeAt arraySpineKey (.objAt flds cd oid)
+      (.truncSpine (.readAt arraySpineKey (.objAt flds cd oid)) (.num b))) := by
+  cases n with
+  | zero => exact hs
+  | succ n1 =>
+    obtain ⟨hrf1, h1⟩ := hs
+    refine ⟨hrf1, ?_⟩
+    rcases h1 with (⟨hval, -⟩ | hr) | ⟨U1, h', t1, hx1, hu1, st1, hh1, hs1⟩
+    · simp [isVal] at hval
+    · exact .inl (.inr hr)
+    · refine .inr ⟨U1, h', t1, hx1, hu1, st1, hh1, ?_⟩
+      cases st1 with
+      | writeC1 s => exact absurd s (value_no_step rfl)
+      | writeField hv' _ _ => simp [isVal] at hv'
+      | writeC2 _ st1' =>
+        cases st1' with
+        | truncC2 hv' _ => simp [isVal] at hv'
+        | truncC1 s =>
+          cases s with
+          | readC s' => exact absurd s' (value_no_step rfl)
+          | readField _ | readProto _ _ _ | readMissing _ _ =>
+            cases n1 with
+            | zero => exact hs1
+            | succ n2 =>
+              obtain ⟨hrf2, h2⟩ := hs1
+              refine ⟨hrf2, ?_⟩
+              rcases h2 with (⟨hval, -⟩ | hr) | ⟨U2, h2', t2, hx2, hu2, st2, hh2, hs2⟩
+              · simp [isVal] at hval
+              · exact .inl (.inr hr)
+              · refine .inr ⟨U2, h2', t2, hx2, hu2, st2, hh2, ?_⟩
+                cases st2 with
+                | writeC1 s => exact absurd s (value_no_step rfl)
+                | writeField hv' _ _ => simp [isVal] at hv'
+                | writeC2 _ _ =>
+                  cases n2 with
+                  | zero => exact hs2
+                  | succ n3 =>
+                    obtain ⟨hrf3, h3⟩ := hs2
+                    refine ⟨hrf3, ?_⟩
+                    rcases h3 with (⟨hval, -⟩ | hr) | ⟨U3, h3', t3, hx3, hu3, st3, hh3, hs3⟩
+                    · simp [isVal] at hval
+                    · exact .inl (.inr hr)
+                    · refine .inr ⟨U3, h3', t3, hx3, hu3, st3, hh3, ?_⟩
+                      cases n3 with
+                      | zero => exact hs3
+                      | succ _ => omega
+
+theorem boundedLengthWriteFrame_sound [DecidableEq ι] {G : NormalGraph ι}
+    {j : Sequent ι} {k : Knowledge} {a i : Nat}
+    (hc : boundedLengthWriteCheck G j k a i = true) {ρ n W h}
+    (he : EnvOk G j.context ρ n W) (hk : Holds k ε ρ h) (hw : WorldAdm W) (hh : HeapOk n W h)
+    (href : RefsOk W (instantiate 0 ρ j.term)) (hρ : RootsOk W ρ) :
+    SafePost (excOf G) (meaning G j.type)
+      (fun h' u =>
+        IndexHolds ε (lengthWriteFrameAtoms G j.context (HeapExpressionRules.stableFirst G j.context) k a) ρ h' ∧
+        HeapLinks.Holds (lengthWriteFrameLinks G j.context (HeapExpressionRules.stableFirst G j.context) k a) (push u ρ) h')
+      n W h (instantiate 0 ρ j.term) := by
+  have hs := HeapObservations.erase (boundedLengthWrite_sound hc he hk hw hh href)
+  simp only [boundedLengthWriteCheck, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at hc
+  obtain ⟨⟨⟨⟨⟨hslots, -⟩, -⟩, -⟩, hbd⟩, -⟩ := hc
+  obtain ⟨s, ls, b, jv, hs0, hl, hb, -, hdec, hle⟩ := linearLengthBound_sound hbd hk
+  obtain ⟨flds, cd, oid, hoi⟩ : ∃ flds cd oid, ρ a = .objAt flds cd oid := by
+    cases hra : ρ a
+    case objAt => exact ⟨_, _, _, rfl⟩
+    all_goals rw [hra] at hs0; simp [Footprints.spineOf, Footprints.fieldsOf] at hs0
+  have hfl : flds.lookup arraySpineKey = some s := by
+    simpa [Footprints.spineOf, Footprints.fieldsOf, hoi] using hs0
+  rw [boundedLengthSlots_eq hslots] at hs ⊢
+  simp only [instantiate, Nat.not_lt_zero, ite_false, Nat.sub_zero, hoi, hb] at hs ⊢
+  by_cases hn4 : n < 4
+  · exact lengthWrite_budget4 hn4 hs
+  · obtain ⟨nw, rfl⟩ : ∃ nw, n = nw + 4 := ⟨n - 4, by omega⟩
+    have hfp : SafePost (excOf G) (meaning G j.type)
+        (fun h' _ => Footprints.Post (lengthWriteFootprint a) ρ h h') (nw + 4) W h
+        (.writeAt arraySpineKey (.objAt flds cd oid)
+          (.truncSpine (.readAt arraySpineKey (.objAt flds cd oid)) (.num b))) := by
+      refine SafePostExc.post (SafePostExc.weaken (fun h' _ hq => ?_) (fun _ _ => trivial)
+        (lengthWrite_post_exc (v := .num b) rfl hfl hl hs))
+      obtain ⟨-, b', k', hb', hk', hle', rfl⟩ := hq
+      cases hb'
+      have hslt : s < h.length := (List.getElem?_eq_some_iff.mp hl).1
+      refine ⟨by simp, fun l v hlv => ?_⟩
+      by_cases hls : l = s
+      · subst l
+        refine ⟨.arr (ls.take k'), by simp [hslt], .inr ⟨(.field a arraySpineKey, .any),
+          List.mem_cons_self, ?_, trivial⟩⟩
+        simp [Footprints.Region.mem, Footprints.fieldsOf, hoi, hfl]
+      · refine ⟨v, by rwa [List.getElem?_set_ne (fun hc => hls hc.symm)], .inl rfl⟩
+    have hpost := HeapExpressionRules.stableFirst_frame he hw hh hfp
+    refine weaken (fun h' u hq => ?_) hpost
+    obtain ⟨hp, hst⟩ := hq
+    have htypeQ := HeapExpressionRules.typeSpineQuery_sound he hh hρ
+    have hqsound := Footprints.SepQuery.or_sound (Footprints.knowledgeQuery_sound hk hh hρ) htypeQ
+    have hctx : ({ (Footprints.ReadContext.ofFirst (HeapExpressionRules.stableFirst G j.context)) with
+        arrayPath := HeapExpressionRules.arrayPathOf G j.context } : Footprints.ReadContext).Holds ρ h h' :=
+      ⟨(Footprints.ReadContext.ofFirst_holds hst).1, HeapExpressionRules.arrayPathOf_sound he hh hρ,
+        fun _ _ _ _ _ _ _ _ _ hs => nomatch hs⟩
+    refine ⟨fun atom hm hcd => ?_, fun g hg => ?_⟩
+    · obtain ⟨ha, hkeep⟩ := List.mem_filter.mp hm
+      simp only [Bool.and_eq_true] at hkeep
+      exact Footprints.IndexFact.keepsUnderCtxWith_sound hk hh hρ htypeQ hp hctx atom.fact [] (by simp)
+        hkeep.2 (hk.2.2.2.2.2 atom ha hcd)
+    · obtain ⟨g0, hg0, rfl⟩ := List.mem_map.mp hg
+      obtain ⟨hgm, hr⟩ := List.mem_filter.mp hg0
+      simp only [Bool.and_eq_true, Bool.not_eq_true'] at hr
+      have hF : (Footprints.FactKind.link g0).Holds ρ h := fun g' hg' => by
+        rw [List.mem_singleton.mp hg']; exact hk.2.2.1 g0 hgm
+      have hres := Footprints.frame_step (D := Footprints.heaps) (m := 0)
+        (Footprints.FactKind.supportsIn
+          { (Footprints.ReadContext.ofFirst (HeapExpressionRules.stableFirst G j.context)) with
+            arrayPath := HeapExpressionRules.arrayPathOf G j.context } (.link g0))
+        hr.2 hqsound hp trivial hctx hF g0 (List.mem_singleton_self _)
+      simpa [push] using hres
+
+theorem boundedLengthWritePost_sound [DecidableEq ι] {G : NormalGraph ι}
+    {j : Sequent ι} {k : Knowledge} {a i : Nat}
+    (hc : boundedLengthWriteCheck G j k a i = true) {ρ n W h}
+    (he : EnvOk G j.context ρ n W) (hk : Holds k ε ρ h) (hw : WorldAdm W) (hh : HeapOk n W h)
+    (href : RefsOk W (instantiate 0 ρ j.term)) :
+    SafePost (excOf G) (meaning G j.type)
+      (fun h' _ => IndexHolds ε (lengthWritePostAtoms a i) ρ h') n W h (instantiate 0 ρ j.term) := by
+  have hs := HeapObservations.erase (boundedLengthWrite_sound hc he hk hw hh href)
+  simp only [boundedLengthWriteCheck, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at hc
+  obtain ⟨⟨⟨⟨⟨hslots, -⟩, -⟩, -⟩, hbd⟩, -⟩ := hc
+  obtain ⟨s, ls, b, jv, hs0, hl, hb, hsafeInt, hdec, hle⟩ := linearLengthBound_sound hbd hk
+  obtain ⟨flds, cd, oid, hoi⟩ : ∃ flds cd oid, ρ a = .objAt flds cd oid := by
+    cases hra : ρ a
+    case objAt => exact ⟨_, _, _, rfl⟩
+    all_goals rw [hra] at hs0; simp [Footprints.spineOf, Footprints.fieldsOf] at hs0
+  have hfl : flds.lookup arraySpineKey = some s := by
+    simpa [Footprints.spineOf, Footprints.fieldsOf, hoi] using hs0
+  rw [boundedLengthSlots_eq hslots] at hs ⊢
+  simp only [instantiate, Nat.not_lt_zero, ite_false, Nat.sub_zero, hoi, hb] at hs ⊢
+  refine SafePostExc.post (SafePostExc.weaken (fun h' _ hq => ?_) (fun _ _ => trivial)
+    (lengthWrite_post_exc (v := .num b) rfl hfl hl hs))
+  obtain ⟨-, b', k', hb', hdec', hle', rfl⟩ := hq
+  cases hb'
+  have hkeq : k' = jv.toNat := Option.some.inj (hdec'.symm.trans hdec)
+  subst hkeq
+  have hslt : s < h.length := (List.getElem?_eq_some_iff.mp hl).1
+  obtain ⟨hd, hmax⟩ := IndexNumbers.lengthOfBits_denotes hdec
+  have hlen' : lengthOf (h.set s (.arr (ls.take jv.toNat))) (ρ a) = some (jv.toNat : Int) := by
+    simp [lengthOf, Footprints.spineOf, Footprints.fieldsOf, hoi, hfl, hslt, List.length_take,
+      Nat.min_eq_left hle, hmax]
+  have hval_a : termValuation ε ρ (h.set s (.arr (ls.take jv.toNat))) (.length a) = (jv.toNat : Int) := by
+    simp [termValuation, hlen']
+  have hval_i : termValuation ε ρ (h.set s (.arr (ls.take jv.toNat))) (.value i) = jv := by
+    simp [termValuation, termValue_value, hb, intValue_num hsafeInt]
+  have hnn : 0 ≤ jv := by
+    rcases hsafeInt.2 with ⟨h0, -⟩ | ⟨hneg, hbeq⟩
+    · exact h0
+    · rcases hd with ⟨hbz, _⟩ | ⟨hblt, _⟩
+      · have h0 : (bitsOfNat jv.natAbs).toNat = 0 := by omega
+        by_cases hja : jv.natAbs = 0
+        · omega
+        · obtain ⟨ht, -, -, -⟩ := IndexNumbers.bitsOfNat_toNat (Nat.pos_of_ne_zero hja) hsafeInt.1
+          omega
+      · omega
+  intro atom hatom _
+  simp only [lengthWritePostAtoms, List.mem_cons, List.not_mem_nil, or_false] at hatom
+  rcases hatom with rfl | rfl <;> refine ⟨fun t ht => ?_, ?_⟩
+  · simp only [Linear.Fact.vars, List.map_cons, List.map_nil, List.mem_cons, List.not_mem_nil, or_false] at ht
+    rcases ht with rfl | rfl
+    · simp [hlen']
+    · simp [hb, intValue_num hsafeInt]
+  · simp only [Linear.Fact.Holds, Linear.Form.eval, hval_a, hval_i]; omega
+  · simp only [Linear.Fact.vars, List.map_cons, List.map_nil, List.mem_cons, List.not_mem_nil, or_false] at ht
+    rcases ht with rfl | rfl
+    · simp [hb, intValue_num hsafeInt]
+    · simp [hlen']
+  · simp only [Linear.Fact.Holds, Linear.Form.eval, hval_a, hval_i]; omega
 
 theorem boundedRegions_sound [DecidableEq ι] {G : NormalGraph ι} {images : InstanceImageCheck G}
     {j : Sequent ι} {k : Knowledge} {a i v : Nat} {sub : PositiveCertificates.SubtypeChoices ι}
@@ -12205,7 +12944,7 @@ theorem indexHolds_append {as bs : List HeapKnowledge.IndexAtom} {ρ h}
       (IndexWrites.closureAtoms_holds
         (IndexWrites.divAtoms_holds he hk
           (IndexWrites.bitMaskAtoms_holds he hk
-            (IndexWrites.lengthAtoms_holds he hk (IndexWrites.linearAtoms_holds he hk (IndexWrites.stepAtoms_holds he hk hs))))))
+            (IndexWrites.lengthAtoms_holds he hk (IndexWrites.linearAtoms_holds he hk hh (IndexWrites.stepAtoms_holds he hk hh hs))))))
   normal := base.emptyArrays.normal
   normal_sound := by
     intro j k e out codes sums hc hcodes hsums ε ρ n W h he hk hw hh href hn
@@ -12233,6 +12972,13 @@ every other step is `base`'s. -/
           (IndexWrites.writtenCells k (valuesAt G j.context k v)))
           (IndexWrites.writeFrameLinks G j.context (stableFirst G j.context) k a dense))
       else failure
+    | .boundedLengthWrite a i =>
+      if IndexWrites.boundedLengthWriteCheck G j k a i then
+        pure (IndexWrites.withLinks (IndexWrites.withWritten (HeapExpressionRules.ordinaryOutput k)
+          (IndexWrites.lengthWriteFrameAtoms G j.context (stableFirst G j.context) k a ++
+            IndexWrites.lengthWritePostAtoms a i))
+          (IndexWrites.lengthWriteFrameLinks G j.context (stableFirst G j.context) k a))
+      else failure
     | .boundedRead a i p =>
       if IndexWrites.boundedReadCheck G images j k a i p then
         pure (IndexWrites.boundedReadOutput j.term k)
@@ -12253,6 +12999,13 @@ every other step is `base`'s. -/
             IndexWrites.denseAppendAtoms G j.context k a i v))
           (IndexWrites.writtenCells k (valuesAt G j.context k v)))
           (IndexWrites.writeFrameLinks G j.context (stableFirst G j.context) k a dense))
+      else failure
+    | .boundedLengthWrite a i =>
+      if IndexWrites.boundedLengthWriteCheck G j k a i then
+        pure (IndexWrites.withLinks (IndexWrites.withWritten (HeapExpressionRules.ordinaryOutput k)
+          (IndexWrites.lengthWriteFrameAtoms G j.context (stableFirst G j.context) k a ++
+            IndexWrites.lengthWritePostAtoms a i))
+          (IndexWrites.lengthWriteFrameLinks G j.context (stableFirst G j.context) k a))
       else failure
     | .boundedRead a i p =>
       if IndexWrites.boundedReadCheck G images j k a i p then
@@ -12291,6 +13044,17 @@ every other step is `base`'s. -/
     · split at hc
       · rename_i hck
         cases hc
+        have hfr := IndexWrites.boundedLengthWriteFrame_sound hck he hk hw hh href hρ
+        apply IndexWrites.withLinks_sound (weaken (fun _ _ hq => hq.2) hfr)
+        apply IndexWrites.withWritten_sound
+          (weaken (fun _ _ hq => indexHolds_append hq.1 hq.2)
+            (IndexWrites.safePost_and (weaken (fun _ _ hq => hq.1) hfr)
+              (IndexWrites.boundedLengthWritePost_sound hck he hk hw hh href)))
+        exact IndexWrites.boundedLengthWrite_sound hck he hk hw hh href
+      · cases hc
+    · split at hc
+      · rename_i hck
+        cases hc
         exact IndexWrites.boundedRead_sound hck he hk hw hh href
       · cases hc
     · split at hc
@@ -12302,13 +13066,13 @@ every other step is `base`'s. -/
       obtain ⟨out0, hrun, rfl⟩ := hc
       exact IndexWrites.growOutput_sound he hk hw hh (base.sound hrun hcodes hsums he hk hw hh href hρ)
   normal := fun j k e codes sums => match e with
-    | .boundedWrite .. => .top
+    | .boundedWrite .. | .boundedLengthWrite .. => .top
     | .boundedRead .. | .ownIndexRead .. => .empty
     | _ => base.normal j k e codes sums
   normal_sound := by
     intro j k e out codes sums hc hcodes hsums ε ρ n W h he hk hw hh href hn
     cases e with
-    | boundedWrite => exact absurd hn Footprints.Closed.top_ne_empty
+    | boundedWrite | boundedLengthWrite => exact absurd hn Footprints.Closed.top_ne_empty
     | boundedRead a i p =>
       dsimp only at hc
       split at hc

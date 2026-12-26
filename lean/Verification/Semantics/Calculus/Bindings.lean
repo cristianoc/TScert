@@ -27,7 +27,7 @@ def Scoped (d : Nat) : Tm → Prop
   | .invoke f r args => Scoped d f ∧ Scoped d r ∧ ScopedArgs d args
   | .construct f args => Scoped d f ∧ ScopedArgs d args
   | .readAt _ a | .test _ a => Scoped d a
-  | .writeAt _ a b | .arith _ a b | .elemAt a b | .indexAt a b =>
+  | .writeAt _ a b | .arith _ a b | .elemAt a b | .truncSpine a b | .indexAt a b =>
       Scoped d a ∧ Scoped d b
   | .ite c a b | .setElem c a b => Scoped d c ∧ Scoped d a ∧ Scoped d b
   | .arrLit args => ScopedArgs d args
@@ -93,6 +93,7 @@ theorem subst_above {t : Tm} {d j : Nat} (h : Scoped d t) (hj : d ≤ j) (a : Tm
     rw [hmap]
   case elemAt b c ihb ihc => rw [ihb h.1 hj, ihc h.2 hj]
   case setElem b c e ihb ihc ihe => rw [ihb h.1 hj, ihc h.2.1 hj, ihe h.2.2 hj]
+  case truncSpine b c ihb ihc => rw [ihb h.1 hj, ihc h.2 hj]
   case lenOf b ih => rw [ih h hj]
   case spread b ih => rw [ih h hj]
   case throw b ih => rw [ih h hj]
@@ -186,6 +187,7 @@ theorem instantiate_beta (ρ : Env) (hρ : ∀ i, Scoped 0 (ρ i)) (a t : Tm) (d
     exact ihargs x hx d
   case elemAt b c ihb ihc => rw [ihb, ihc]
   case setElem b c e ihb ihc ihe => rw [ihb, ihc, ihe]
+  case truncSpine b c ihb ihc => rw [ihb, ihc]
   case lenOf b ih => rw [ih]
   case spread b ih => rw [ih]
   case throw b ih => rw [ih]
