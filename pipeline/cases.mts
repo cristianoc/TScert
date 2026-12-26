@@ -5695,4 +5695,10 @@ export const cases: Case[] = [
   negative("invalid-ragged-2d-dp-write", "Writing `dp[i][1] = 1` into an arbitrary `dp: number[][]` parameter without checking `dp[i].length` creates sparse holes on ragged empty rows", /evidence search failed: no derivation of its node-typing claim/),
   { ...negative("invalid-call-array-length", "`Array(n)` without `new` creates a sparse holey array identically to `new Array(n)` and is classified as `discouraged` (`prefer-initialized-array`) (run under Node: `!(0 in makeSparse(2))`)",
     /new Array\(…\) of a length makes holes/), expected: holesRefusal },
+  gap("map-set-copy-constructor-refused", "`new Map<K, V>(src)` on a `ReadonlyMap<K, V>` and `new Set<T>(src)` on a `ReadonlySet<T>` allocate fresh mutable copies from sound typed ES2015 iterables", "unverified", "search",
+    /evidence search failed: no derivation of its node-typing claim/),
+  gap("regexp-match-array-to-string-array-refused", "Global `String.prototype.match(/.../g) ?? []` and `Array.from(matches)` return dense `string[]` values (`RegExpMatchArray extends Array<string>`)", "unverified", "search",
+    /evidence search failed: no derivation of its return-contract claim/),
+  negative("invalid-regexp-capture-group-index", "Indexing an optional capture group `m[1]` on a non-global `RegExpMatchArray` reads `undefined` at `string` when the group did not participate (run under Node: `invalidCaptureGroupIndex(\"b\") === undefined`)",
+    /evidence search failed: no derivation of its node-typing claim/),
 ];
