@@ -4269,10 +4269,9 @@ its receiver's type deciding as for a primitive's prototype, collects the
 array prototype its result's members need; a structural `split` does not
 (`tests/trusted-inputs.mts`). Its result's spine contract has
 a required position, which forbids a removal, so the walk types a call at
-the overloads without a required result position where a later statement
-aliases the unannotated constant holding its result, returns it to a
-mutable general array contract, or calls a member that
-mutates it (`Synthesis.generalArrayUse`, `generalArrayCallee`), a result
+the overloads without a required result position whenever one of the
+[general-array context triggers](SINGLE-PASS-FRONT.md#general-array-context-triggers)
+fires (`Synthesis.GeneralArrayTrigger`, `Synthesis.generalArrayCallee`), a result
 held at an annotation is read at it, and the pass checks whichever form a
 call is typed at (`split-non-empty`'s `popped`, `aliasShrunk` and
 `annotated`; `split-non-empty-returned`). It has no limit parameter, so a

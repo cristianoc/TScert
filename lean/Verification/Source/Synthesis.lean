@@ -76,6 +76,171 @@ structure Generic where
   /-- Each binder's bound at given binder types, where it states one. -/
   bounds : List (String × Json) → SourceTypes.Lowering (List (String × Option Json)) := fun _ => pure []
 
+/-- Context conditions under which a call site prefers a mutable general array
+overload (`T[]`) over a required-position tuple overload (`[T, ...T]`).
+Untrusted proposal heuristic; `SinglePass` independently verifies whichever
+contract is chosen. -/
+inductive GeneralArrayTrigger where
+  /-- The effective expected type (`exp <|> hints.lookup at_`) contains a
+  mutable general array arm (no required positions) and no required-position
+  tuple arm (`expectsMutableGeneralArray`). -/
+  | expectedMutableArray
+  /-- The call flows directly out of the left operand of `??` (recursing
+  through nested `??` and `?:`, `generalTargetSpans`) into a mutable general
+  array context. -/
+  | coalesceOrConditional
+  /-- An unannotated `const` binding initialized directly from the call has a
+  subsequent aliasing, escaping, storing, or mutating use (`readsOnlyStmts`). -/
+  | nonReadOnlyBinding
+  deriving BEq, DecidableEq
+
+/-- Execution order of `GeneralArrayTrigger` in `isGeneralArrayCall`. -/
+@[expose] def GeneralArrayTrigger.order : List GeneralArrayTrigger :=
+  [.expectedMutableArray, .coalesceOrConditional, .nonReadOnlyBinding]
+
+/-- Structural matching rules applied in order by `matchBinder` to infer a
+generic binder `b` from a parameter type `P` and actual type `A`. Untrusted
+proposal heuristic; `SinglePass` checks the resulting instantiation. -/
+inductive BinderMatchRule where
+  /-- Parameter `P` is directly the binder `b` (or a meet naming `b`): yields
+  the actual `A`. -/
+  | bareBinder
+  /-- Parameter `P` is a union: drops labels of `A` admitted by members not
+  mentioning `b` or matched by sibling binders, then matches the remaining
+  member(s) (trying structured members before bare `b`, falling back per-label). -/
+  | unionElimination
+  /-- Parameter `P` applies a type head `H<P₁,…>` and every label of `A`
+  applies the same head `H`: matches argument-wise. -/
+  | headApplication
+  /-- Parameter `P` has an array or tuple spine: matches required and optional
+  positions by index, or the rest element type against `A`'s elements. -/
+  | arraySpine
+  /-- Parameter `P` is a constructor type: matches its first construct
+  signature's result, then its parameters. -/
+  | constructorTarget
+  /-- Parameter `P` is a dictionary: matches its index value types against
+  `A`'s elements. -/
+  | dictionaryIndex
+  /-- Parameter `P` is a record (not an array spine): matches stored and view
+  fields, optional fields (without `undefined`), then method results; when
+  `generalArray` is active and the actual's method has a required-position
+  tuple overload, prefers a matching-arity mutable general-array overload over
+  the first overload. -/
+  | recordAndMethod
+  /-- Parameter `P` is a callable: picks the first signature mentioning `b`,
+  matches its result by matching guard promise, then its parameters when the
+  result yields no candidate. -/
+  | callableTarget
+  /-- When `A` is a union of two or more labels and no structured rule matched
+  `A` as a whole, matches each label of `A` individually and joins the results. -/
+  | perLabelFallback
+  deriving BEq, DecidableEq
+
+/-- Execution order of `BinderMatchRule` in `matchBinder`. -/
+@[expose] def BinderMatchRule.order : List BinderMatchRule :=
+  [.bareBinder, .unionElimination, .headApplication, .arraySpine, .constructorTarget,
+   .dictionaryIndex, .recordAndMethod, .callableTarget, .perLabelFallback]
+
+/-- Ordered candidate-preparation, filtering, and probing stages executed by
+`applyCall` before ranking overloads. Untrusted proposal heuristic;
+`SinglePass` verifies the chosen signature. -/
+inductive OverloadCandidateStage where
+  /-- When a `GeneralArrayTrigger` is active, filters non-generic matching
+  overloads to drop required-position tuple results when a matching general
+  overload exists (`generalArrayCallee`). -/
+  | generalArrayFilter
+  /-- Merges a union of single-signature callables into one signature when
+  every arm admits the actual argument count (`armsCall`). -/
+  | callableUnionMerge
+  /-- Retains fixed signatures admitting `n` actuals (allowing omissible
+  trailing parameters) and expands variadic and pack-rest signatures to `n`. -/
+  | arityAndVariadic
+  /-- Fits literal-bounded arrays, generic tuple actuals (`tupleActual`), and
+  bounded dictionary or tuple literals for a single generic candidate, plus
+  holed actuals (`holedActuals`, also for multi-overload constructors) before
+  binder inference. -/
+  | singleCandidateContextualFit
+  /-- When candidates declare multiple distinct receiver types, retains those
+  whose receiver (at receiver-inferred binders) admits the call's receiver, if
+  any do. -/
+  | receiverFilter
+  /-- Orders candidates whose callback parameters match the guard promises of
+  passed actuals ahead of other candidates (`promisesOfActuals`). -/
+  | guardPromiseOrder
+  /-- When more than one candidate remains, walks callback literals once
+  against the first candidate's widest parameter signature (using
+  `methodBinders` for unbound callback binders) to probe their types for
+  overload ranking. -/
+  | multiOverloadCallbackProbe
+  /-- When more than one non-generic candidate remains (and not retrying), fits
+  object and array literals against the first distinct candidate parameter type
+  they satisfy. -/
+  | multiOverloadLiteralFit
+  deriving BEq, DecidableEq
+
+/-- Execution order of `OverloadCandidateStage` in `applyCall`. -/
+@[expose] def OverloadCandidateStage.order : List OverloadCandidateStage :=
+  [.generalArrayFilter, .callableUnionMerge, .arityAndVariadic, .singleCandidateContextualFit,
+   .receiverFilter, .guardPromiseOrder, .multiOverloadCallbackProbe, .multiOverloadLiteralFit]
+
+/-- Priority tiers by which `applyCall` selects one winning overload from the
+surviving candidates in declaration order. Untrusted proposal heuristic;
+`SinglePass` checks the selected call. -/
+inductive OverloadTier where
+  /-- Satisfies binder bounds, admits every walked actual, binds every
+  mentioned non-hidden binder, and admits every probed callback literal. -/
+  | fullMatch
+  /-- Satisfies binder bounds, admits every walked actual, and matches every
+  probed callback literal's guard-promise shape. -/
+  | actualsAndPromises
+  /-- Satisfies binder bounds and admits every walked actual (before or after
+  callback binder inference). -/
+  | actualsOnly
+  /-- First arity-compatible candidate in declaration order. -/
+  | firstArity
+  deriving BEq, DecidableEq
+
+/-- Execution order of `OverloadTier` in `applyCall`. -/
+@[expose] def OverloadTier.order : List OverloadTier :=
+  [.fullMatch, .actualsAndPromises, .actualsOnly, .firstArity]
+
+/-- Post-selection result refinements applied in order by `applyCall` after
+instantiating the winning overload. Untrusted proposal heuristic; `SinglePass`
+verifies the resulting expression type. -/
+inductive CallResultRefinement where
+  /-- When the selected signature states a fresh result and an expected type is
+  present, adopts the first array arm of the expected type whose element type
+  admits the result's elements (`freshAt`). -/
+  | freshArrayContext
+  /-- When the surrounding construct requires a defined value with no explicit
+  expected type (`requireDefined && hint.isNone`) and an arity-fitting overload
+  returns a subtype of `result \ {undefined}`, proposes the defined slice for
+  `SinglePass` to discharge from bounds facts. -/
+  | definedOverloadResult
+  deriving BEq, DecidableEq
+
+/-- Execution order of `CallResultRefinement` in `applyCall`. -/
+@[expose] def CallResultRefinement.order : List CallResultRefinement :=
+  [.freshArrayContext, .definedOverloadResult]
+
+/-- Retry stages applied in order by `exprCall` when the initial call walk
+leaves unadmitted actuals (`misfits`). Untrusted proposal heuristic;
+`SinglePass` checks the retried call. -/
+inductive OverloadRetryStage where
+  /-- Re-walks the call with each unadmitted actual (or hint-derived generic
+  argument) contextually typed at its selected parameter; kept when every
+  misfit is admitted. -/
+  | primaryMisfit
+  /-- For non-generic multi-overload calls whose primary retry fails, tries
+  each remaining arity-compatible overload's parameter list in order until one
+  succeeds with no misfits (`altMisfits`). -/
+  | alternateOverload
+  deriving BEq, DecidableEq
+
+/-- Execution order of `OverloadRetryStage` in `exprCall`. -/
+@[expose] def OverloadRetryStage.order : List OverloadRetryStage :=
+  [.primaryMisfit, .alternateOverload]
+
 /-- What the walk records: each expression occurrence's construct kind and
 computed type or reason, each statement entry's bindings, and the
 environments a `break` leaves with, by label; and the generic module
@@ -102,8 +267,9 @@ structure Walk where
   /-- The type expected of a value, by the value's span: a declaration's,
   an assignment's or a return's. -/
   hints : List (Span × Ty Tree) := []
-  /-- Fresh call results whose later uses require the general array contract. -/
-  generalCalls : List Span := []
+  /-- Fresh call results whose later uses require the general array contract,
+  tagged with the `GeneralArrayTrigger` that marked them. -/
+  generalCalls : List (Span × GeneralArrayTrigger) := []
   /-- The summary of the operations of the function literal being walked, at
   the class level (`ClassSummary`): each operation it meets extends it
   (`ClassSummary.extend`), its control flow composing them: an untrusted
@@ -1742,136 +1908,162 @@ private def generalTargetSpans : Expr → List Span
   | .ifBody _ _ t f => generalTargetSpans t ++ generalTargetSpans f
   | _ => []
 
+/-- Whether any `GeneralArrayTrigger` in `GeneralArrayTrigger.order` fires for
+the call at `at_` with effective expected type `expEff`. -/
+def isGeneralArrayCall (generalCalls : List (Span × GeneralArrayTrigger)) (at_ : Span)
+    (G : PositiveGraphs.NormalGraph Tree) (expEff : Option (Ty Tree)) : Bool :=
+  GeneralArrayTrigger.order.any fun
+    | .expectedMutableArray => expectsMutableGeneralArray G expEff
+    | .coalesceOrConditional => generalCalls.any fun (sp, k) => sp == at_ && k == .coalesceOrConditional
+    | .nonReadOnlyBinding => generalCalls.any fun (sp, k) => sp == at_ && k == .nonReadOnlyBinding
+
 /-- What a parameter of type `P` says the binder `b` is, given an actual of
-type `A`, matched structurally one level at a time (no search; the first
-part mentioning `b` decides): `A` where `P` is `b`; in a union, the one
-member mentioning `b` at `A` less what the others admit; in an application
-of one head, its arguments at `A`'s of that head; in an array, its elements
-at `A`'s; in a record, each field at `A`'s; in a callable, its result at
-`A`'s. -/
+type `A`, matched structurally one level at a time by executing
+`BinderMatchRule.order` (no search; the first rule yielding a candidate
+decides). -/
 partial def matchBinder (b : Tree) (P A : Ty Tree) (fuel : Nat := 6) (vars : List (String × Ty Tree) := [])
     (siblings : List Tree := []) (generalArray : Bool := false) : Compiler (Option (Ty Tree)) := do
-  if isBinder b P then return some A
-  if fuel == 0 || A.isEmpty then return none
-  -- (a type not mentioning `b` determines no type for it: every path
-  -- below returns `none` where no member of `P` mentions `b`)
-  if !P.any (occurs b) then return none
-  let T ← table
-  let G := SourceTypes.graph T
-  let (withB, others) := P.partition (occurs b)
-  -- A union: the actual less what the members not mentioning `b` admit;
-  -- each of its labels at the first member mentioning `b` it matches, the
-  -- bare binder last (the producer's arm of a part's own kind, else the
-  -- bare binder): a single label too, where several
-  -- members mention `b` (`TResult1 | PromiseLike<TResult1>` at `string`).
-  let ordered := withB.filter (!isBinder b [·]) ++ withB.filter (isBinder b [·])
-  let perLabel (A : Ty Tree) (single : Bool := false) : Compiler (Option (Ty Tree)) := do
-    if A.length < 2 && !single then return none
+  -- Fast path for `.bareBinder` avoids reading the graph table on direct hits.
+  let mut graphCache : Option (PositiveGraphs.NormalGraph Tree) := none
+  let mut singleLabel : Option Tree := none
+  let mut orderedCache : List Tree := []
+  let mut expandedCache : Option (List (PositiveNormalization.Clause (Ty Tree))) := none
+  let mut isArraySpine : Bool := false
+  let perLabel (ordered : List Tree) (A' : Ty Tree) (single : Bool := false) : Compiler (Option (Ty Tree)) := do
+    if A'.length < 2 && !single then return none
     let mut out : Ty Tree := []
-    for a in A do
+    for a in A' do
       let mut got : Option (Ty Tree) := none
       for m in ordered do
         if got.isNone then got ← matchBinder b [m] [a] (fuel - 1) vars [] generalArray
       let some B := got | return none
       out := out ++ B
     return some (norm out)
-  -- (a label another binder of the call reads off a member not mentioning
-  -- `b` is that member's: a union iteration's parts, each kind's binders
-  -- apart, as the producer's instance reads them)
-  let mut A' : Ty Tree := []
-  for a in A do
-    let mut theirs := within T [a] others
-    for m in others do
-      for b' in siblings do
-        if !theirs && b' != b && occurs b' m then
-          if (← matchBinder b' [m] [a] (fuel - 1) vars [] generalArray).isSome then theirs := true
-    if !theirs then A' := A' ++ [a]
-  let [l] := withB | do
-    if withB.isEmpty then return none
-    perLabel A' (single := true)
-  if !others.isEmpty then
-    if let some B ← matchBinder b [l] A' (fuel - 1) vars [] generalArray then return some B
-    return ← perLabel A'
-  -- One head applied: its arguments, each at `A`'s of the same head.
-  if let .app h ps := l then
-    let same := A.filterMap fun a => match a with
-      | .app h' as => if h' == h then some as else none
-      | _ => none
-    if same.length == A.length then
-      for (Pi, i) in ps.toList.zipIdx do
-        if Pi.toList.any (occurs b) then
-          let Ai := norm (same.flatMap fun as => ((as.toList[i]?).map (·.toList)).getD [])
-          if let some B ← matchBinder b Pi.toList Ai (fuel - 1) vars [] generalArray then return some B
   let first (xs : List (Ty Tree × Compiler (Ty Tree))) : Compiler (Option (Ty Tree)) := do
     for (Q, read) in xs do
       if Q.any (occurs b) then
         if let some B ← tryCatch (some <$> read) (fun _ => pure none) then
           if let some C ← matchBinder b Q B (fuel - 1) vars [] generalArray then return some C
     return none
-  if let some S := spineOf G [l] then
-    if let [.list t []] := PositiveRules.expand G S then
-      if !t.required.isEmpty || !t.optional.isEmpty then
-        let positions := (t.required ++ t.optional).zipIdx
-        if let some B ← first (positions.map fun (P, i) =>
-            (P, elementAt A (some i) (missing := false))) then return some B
-      else
-        let E := norm (t.rest.getD [])
-        if let some B ← first [(E, elementAt A none (missing := false))] then return some B
-    return ← perLabel A
-  let r ← match PositiveRules.expand G [l] with
-  | [.ctors fixed rests ..] =>
-    -- The class's own constructor is first; its result and parameters
-    -- constrain the target constructor.
-    let target := (fixed.head?.map fun a => (a.arguments, a.result)) <|>
-      (rests.head?.map fun a => (a.arguments.1, a.result))
-    let actual := match PositiveRules.expand G A with
-      | [.ctors fixed rests ..] => (fixed.head?.map fun a => (a.arguments, a.result)) <|>
+  for rule in BinderMatchRule.order do
+    match rule with
+    | .bareBinder =>
+      if isBinder b P then return some A
+      if fuel == 0 || A.isEmpty || !P.any (occurs b) then return none
+    | .unionElimination =>
+      let T ← table
+      graphCache := some (SourceTypes.graph T)
+      let (withB, others) := P.partition (occurs b)
+      let ordered := withB.filter (!isBinder b [·]) ++ withB.filter (isBinder b [·])
+      orderedCache := ordered
+      if withB.length != 1 || !others.isEmpty then
+        let mut A' : Ty Tree := []
+        for a in A do
+          let mut theirs := within T [a] others
+          for m in others do
+            for b' in siblings do
+              if !theirs && b' != b && occurs b' m then
+                if (← matchBinder b' [m] [a] (fuel - 1) vars [] generalArray).isSome then theirs := true
+          if !theirs then A' := A' ++ [a]
+        let [l] := withB | do
+          if withB.isEmpty then return none
+          return ← perLabel ordered A' (single := true)
+        if let some B ← matchBinder b [l] A' (fuel - 1) vars [] generalArray then return some B
+        return ← perLabel ordered A'
+      if let [l] := withB then singleLabel := some l
+    | .headApplication =>
+      let some (.app h ps) := singleLabel | continue
+      let same := A.filterMap fun a => match a with
+        | .app h' as => if h' == h then some as else none
+        | _ => none
+      if same.length == A.length then
+        for (Pi, i) in ps.toList.zipIdx do
+          if Pi.toList.any (occurs b) then
+            let Ai := norm (same.flatMap fun as => ((as.toList[i]?).map (·.toList)).getD [])
+            if let some B ← matchBinder b Pi.toList Ai (fuel - 1) vars [] generalArray then return some B
+    | .arraySpine =>
+      let some l := singleLabel | continue
+      let G ← match graphCache with | some G => pure G | none => do let G ← graphNow; graphCache := some G; pure G
+      if let some S := spineOf G [l] then
+        isArraySpine := true
+        if let [.list t []] := PositiveRules.expand G S then
+          if !t.required.isEmpty || !t.optional.isEmpty then
+            let positions := (t.required ++ t.optional).zipIdx
+            if let some B ← first (positions.map fun (P, i) =>
+                (P, elementAt A (some i) (missing := false))) then return some B
+          else
+            let E := norm (t.rest.getD [])
+            if let some B ← first [(E, elementAt A none (missing := false))] then return some B
+    | .constructorTarget =>
+      if isArraySpine then continue
+      let some l := singleLabel | continue
+      let G ← match graphCache with | some G => pure G | none => do let G ← graphNow; graphCache := some G; pure G
+      let clauses := expandedCache.getD (PositiveRules.expand G [l])
+      expandedCache := some clauses
+      if let [.ctors fixed rests ..] := clauses then
+        let target := (fixed.head?.map fun a => (a.arguments, a.result)) <|>
           (rests.head?.map fun a => (a.arguments.1, a.result))
-      | _ => none
-    match target, actual with
-    | some (ps, R), some (qs, S) =>
-      first ((R, pure S) :: (ps.zip qs).map fun (P, A) => (P, pure A))
-    | _, _ => pure none
-  | [.dict _ _ _ ix _ _ _ _ _] => first [(norm (ix.flatMap (·.2)), elementAt A none (missing := false))]
-  | [.refs fs [] vs os ms _ _] =>
-    first (((Stored.views fs ++ vs).filter (fun (k, _) => k != SourceTypes.protoField)).map (fun (k, F) => (F, readField vars A k)) ++
-      os.map (fun o => (o.type, do slice (← readField vars A o.key) .isUndef false)) ++
-      -- A method: its result at `A`'s member's; when the call site requires a
-      -- mutable general array (`generalArray`), skip required-position tuple
-      -- overloads in favor of a matching-arity mutable general-array overload
-      -- when one exists.
-      ms.map fun m => (norm (m.calls.flatMap (·.result)), do
-        let some m' ← memberFor vars A m.key | throw "no member"
-        let pick := if generalArray && m'.calls.any (fun a => hasRequiredTupleArm G a.result) then
-          (m'.calls.find? fun a =>
-            expectsMutableGeneralArray G (some a.result) &&
-            (m.calls.isEmpty || m.calls.any fun mc => mc.arguments.length == a.arguments.length)) <|> m'.calls.head?
-        else m'.calls.head?
-        let some a := pick | throw "no signature"
-        pure a.result))
-  | _ =>
-    -- (of a parameter stating a guard's plain row beside its promise row,
-    -- the first signature mentioning `b`: a written guard's promised type
-    -- is the binder's, the producer's `promised`)
-    let sigs := ProgramTyping.callSigs G [l]
-    let some s := (sigs.find? fun s => (s.result :: s.arguments).any (·.any (occurs b))) <|> sigs.head?
-      | return none
-    -- A callback's result supplies the lower candidate first; only a
-    -- binder absent there is read off its parameters.
-    let rows := ProgramTyping.callSigs G A
-    let row := rows.find? fun a => a.effect.promise == s.effect.promise &&
-      a.arguments.length ≤ s.arguments.length
-    let result ← first [(s.result, do
-      let rows := (ProgramTyping.callSigs G A).map (fun a => (a.effect.promise, a.result)) ++
-        (ProgramTyping.restSigs G A).map (fun a => (a.effect.promise, a.result))
-      let some (_, R) := rows.find? (·.1 == s.effect.promise) | throw "no signature"
-      pure R)]
-    if result.isSome then pure result else
-      match row with
-      | some a => first ((s.arguments.zip a.arguments).map fun (P, A) => (P, pure A))
-      | none => pure none
-  if r.isSome then return r
-  perLabel A
+        let actual := match PositiveRules.expand G A with
+          | [.ctors fixed rests ..] => (fixed.head?.map fun a => (a.arguments, a.result)) <|>
+              (rests.head?.map fun a => (a.arguments.1, a.result))
+          | _ => none
+        match target, actual with
+        | some (ps, R), some (qs, S) =>
+          if let some B ← first ((R, pure S) :: (ps.zip qs).map fun (P, A) => (P, pure A)) then return some B
+        | _, _ => pure ()
+    | .dictionaryIndex =>
+      if isArraySpine then continue
+      let some l := singleLabel | continue
+      let G ← match graphCache with | some G => pure G | none => do let G ← graphNow; graphCache := some G; pure G
+      let clauses := expandedCache.getD (PositiveRules.expand G [l])
+      expandedCache := some clauses
+      if let [.dict _ _ _ ix _ _ _ _ _] := clauses then
+        if let some B ← first [(norm (ix.flatMap (·.2)), elementAt A none (missing := false))] then return some B
+    | .recordAndMethod =>
+      if isArraySpine then continue
+      let some l := singleLabel | continue
+      let G ← match graphCache with | some G => pure G | none => do let G ← graphNow; graphCache := some G; pure G
+      let clauses := expandedCache.getD (PositiveRules.expand G [l])
+      expandedCache := some clauses
+      if let [.refs fs [] vs os ms _ _] := clauses then
+        let r ← first (((Stored.views fs ++ vs).filter (fun (k, _) => k != SourceTypes.protoField)).map (fun (k, F) => (F, readField vars A k)) ++
+          os.map (fun o => (o.type, do slice (← readField vars A o.key) .isUndef false)) ++
+          ms.map fun m => (norm (m.calls.flatMap (·.result)), do
+            let some m' ← memberFor vars A m.key | throw "no member"
+            let pick := if generalArray && m'.calls.any (fun a => hasRequiredTupleArm G a.result) then
+              (m'.calls.find? fun a =>
+                expectsMutableGeneralArray G (some a.result) &&
+                (m.calls.isEmpty || m.calls.any fun mc => mc.arguments.length == a.arguments.length)) <|> m'.calls.head?
+            else m'.calls.head?
+            let some a := pick | throw "no signature"
+            pure a.result))
+        if r.isSome then return r
+    | .callableTarget =>
+      if isArraySpine then continue
+      let some l := singleLabel | continue
+      let G ← match graphCache with | some G => pure G | none => do let G ← graphNow; graphCache := some G; pure G
+      let clauses := expandedCache.getD (PositiveRules.expand G [l])
+      expandedCache := some clauses
+      match clauses with
+      | [.ctors ..] | [.dict ..] | [.refs _ [] ..] => continue
+      | _ =>
+        let sigs := ProgramTyping.callSigs G [l]
+        let some s := (sigs.find? fun s => (s.result :: s.arguments).any (·.any (occurs b))) <|> sigs.head?
+          | return none
+        let rows := ProgramTyping.callSigs G A
+        let row := rows.find? fun a => a.effect.promise == s.effect.promise &&
+          a.arguments.length ≤ s.arguments.length
+        let result ← first [(s.result, do
+          let rows := (ProgramTyping.callSigs G A).map (fun a => (a.effect.promise, a.result)) ++
+            (ProgramTyping.restSigs G A).map (fun a => (a.effect.promise, a.result))
+          let some (_, R) := rows.find? (·.1 == s.effect.promise) | throw "no signature"
+          pure R)]
+        if result.isSome then return result
+        if let some a := row then
+          if let some B ← first ((s.arguments.zip a.arguments).map fun (P, A) => (P, pure A)) then return some B
+    | .perLabelFallback =>
+      if let some B ← perLabel orderedCache A then return some B
+  return none
 
 /-- Whether a binder supplies values in a signature. A constructor or
 callback's argument pack alone does not make it a value binder. -/
@@ -4391,7 +4583,7 @@ partial def exprAt (env : Env) (e : Expr) (exp : Option (Ty Tree) := none) (requ
     if expectsMutableGeneralArray (← StateT.lift graphNow) exp then
       let spans := generalTargetSpans l
       if !spans.isEmpty then
-        modify fun w => { w with generalCalls := spans ++ w.generalCalls }
+        modify fun w => { w with generalCalls := spans.map (·, .coalesceOrConditional) ++ w.generalCalls }
     let (L, e1) ← expr env l
     modify fun w => { w with generalCalls := savedGen }
     let expected ← match exp, L with
@@ -5302,34 +5494,38 @@ partial def exprCall (env : Env) (e : Expr) (exp : Option (Ty Tree)) (requireDef
   let mut offered := w1.offered
   let mut ctorOffered := w1.ctorOffered
   let mut restOffered := w1.restOffered
-  let exps := (List.range args.length).map fun i => w1.misfits.lookup i
-  set { w0 with misfits := [], altMisfits := [], exactMisfits := [], exactAt := w1.exactMisfits ++ w0.exactAt }
-  let r' ← exprCallAt env e exp exps (requireDefined := requireDefined)
-  modify fun w => { w with exactAt := w0.exactAt }
-  let w2 ← get
-  offered := mergeList offered w2.offered
-  ctorOffered := mergeList ctorOffered w2.ctorOffered
-  restOffered := mergeList restOffered w2.restOffered
-  let T ← StateT.lift table
-  let admitted := w1.misfits.all fun (i, P) =>
-    (args[i]?.bind fun x => (w2.exprs.get? x.span).bind (·.2.toOption)).any (within T · P)
-  if r'.1.isSome && admitted then
-    modify fun w => { w with offered, ctorOffered, restOffered }
-    return r'
-  for alt in w1.altMisfits do
-    let altExps := (List.range args.length).map fun i => alt.lookup i
-    set { w0 with misfits := [], altMisfits := [], exactMisfits := [] }
-    let r' ← exprCallAt env e exp altExps (retrying := true) (requireDefined := requireDefined)
-    let w2 ← get
-    offered := mergeList offered w2.offered
-    ctorOffered := mergeList ctorOffered w2.ctorOffered
-    restOffered := mergeList restOffered w2.restOffered
-    let T ← StateT.lift table
-    let ok := w2.misfits.isEmpty && (alt.filter fun (i, _) => i < args.length).all fun (i, P) =>
-      (args[i]?.bind fun x => (w2.exprs.get? x.span).bind (·.2.toOption)).any (within T · P)
-    if r'.1.isSome && ok then
-      modify fun w => { w with offered, ctorOffered, restOffered }
-      return r'
+  for stage in OverloadRetryStage.order do
+    match stage with
+    | .primaryMisfit =>
+      let exps := (List.range args.length).map fun i => w1.misfits.lookup i
+      set { w0 with misfits := [], altMisfits := [], exactMisfits := [], exactAt := w1.exactMisfits ++ w0.exactAt }
+      let r' ← exprCallAt env e exp exps (requireDefined := requireDefined)
+      modify fun w => { w with exactAt := w0.exactAt }
+      let w2 ← get
+      offered := mergeList offered w2.offered
+      ctorOffered := mergeList ctorOffered w2.ctorOffered
+      restOffered := mergeList restOffered w2.restOffered
+      let T ← StateT.lift table
+      let admitted := w1.misfits.all fun (i, P) =>
+        (args[i]?.bind fun x => (w2.exprs.get? x.span).bind (·.2.toOption)).any (within T · P)
+      if r'.1.isSome && admitted then
+        modify fun w => { w with offered, ctorOffered, restOffered }
+        return r'
+    | .alternateOverload =>
+      for alt in w1.altMisfits do
+        let altExps := (List.range args.length).map fun i => alt.lookup i
+        set { w0 with misfits := [], altMisfits := [], exactMisfits := [] }
+        let r' ← exprCallAt env e exp altExps (retrying := true) (requireDefined := requireDefined)
+        let w2 ← get
+        offered := mergeList offered w2.offered
+        ctorOffered := mergeList ctorOffered w2.ctorOffered
+        restOffered := mergeList restOffered w2.restOffered
+        let T ← StateT.lift table
+        let ok := w2.misfits.isEmpty && (alt.filter fun (i, _) => i < args.length).all fun (i, P) =>
+          (args[i]?.bind fun x => (w2.exprs.get? x.span).bind (·.2.toOption)).any (within T · P)
+        if r'.1.isSome && ok then
+          modify fun w => { w with offered, ctorOffered, restOffered }
+          return r'
   set { w1 with offered, ctorOffered, restOffered }
   return r
 
@@ -5681,8 +5877,7 @@ partial def called (env : Env) (c : Except String Callee) (args : List Expr) (As
   match c with
   | .ok c =>
     let expEff := exp <|> (← get).hints.lookup at_
-    let generalCall := (← get).generalCalls.contains at_ || expectsMutableGeneralArray (← StateT.lift graphNow) expEff
-    let c ← if generalCall then StateT.lift (generalArrayCallee c As) else pure c
+    let generalCall := isGeneralArrayCall (← get).generalCalls at_ (← StateT.lift graphNow) expEff
     applyCall env c args As expEff receiverFresh retrying requireDefined generalCall
   | .error m =>
     for x in args do if callback x then let _ ← walkLambda env x none
@@ -5718,13 +5913,10 @@ partial def holedActuals (env : Env) (c : Callee) (candidates : List (List (Ty T
   return As
 
 /-- A call's instance, in a fixed order (TypeScript's contextual typing of
-arguments, one pass): the signature the actuals' count and the walked
-actuals' types select; each binder from the receiver and the walked
-actuals (`matchBinder`); then each callback walked with its parameters at
-the selected signature's, under those binders, its result binding what
-remains; each literal actual at the parameter's shape (`fit`); each actual
-its parameter does not admit recorded (`misfits`). The callee's type at the
-call and the call's result. -/
+arguments, one pass): runs `OverloadCandidateStage.order`, ranks surviving
+candidates by `OverloadTier.order`, infers binders and walks callbacks, and
+applies `CallResultRefinement.order`. The callee's type at the call and the
+call's result. -/
 partial def applyCall (env : Env) (c : Callee) (args : List Expr) (As : List (Option (Ty Tree)))
     (hint : Option (Ty Tree) := none) (receiverFresh : Bool := false) (retrying : Bool := false)
     (requireDefined : Bool := false) (generalArray : Bool := false) :
@@ -5744,125 +5936,17 @@ partial def applyCall (env : Env) (c : Callee) (args : List Expr) (As : List (Op
   let hint := hint.filter fun H => !pending.any fun b => H.any (occurs b)
   let fits (a : CallEffects.Arrow (Ty Tree)) : Bool :=
     n ≤ a.arguments.length && (a.arguments.drop n).all (fun D => omissible G D || within T [Labels.undef] D)
-  -- A union of callables (`armsCall`): one signature its arms meet.
-  let c ← match ← armsCall c (args.map callback) As with
-    | .ok c => pure c
-    | .error m => do
-      for x in args do if callback x then let _ ← walkLambda env x none
-      return .error m
-  -- A variadic signature: its fixed parameters, then each further actual at
-  -- the element its rest's argument list states; a call omitting fixed
-  -- parameters that each admit `undefined` passes no rest (the producer's
-  -- `callable`).
-  let variadic := c.rests.filterMap fun r =>
-    if r.arguments.1.length ≤ n then
-      match PositiveRules.expand G r.arguments.2 with
-      | [.pack t []] => match t.rest with
-        | some E => some ((⟨r.receiver, r.arguments.1 ++ (List.replicate (n - r.arguments.1.length) E),
-            r.result, r.effect⟩ : CallEffects.Arrow (Ty Tree)), some r)
-        -- (an argument pack of required positions, a tuple instance's
-        -- argument lists: exactly its positions)
-        | none => if t.optional.isEmpty && n == r.arguments.1.length + t.required.length then
-            some (⟨r.receiver, r.arguments.1 ++ t.required, r.result, r.effect⟩, some r) else none
-      | _ => none
-    else if (r.arguments.1.drop n).all (fun D => omissible G D || within T [Labels.undef] D) then
-      some (⟨r.receiver, r.arguments.1, r.result, r.effect⟩, some r)
-    else none
-  -- A rest that is a binder's argument lists (`...args: T`): the actuals
-  -- past the fixed ones, widened, are its instance, an argument pack where
-  -- only the rest uses the binder, else the tuple of them; the other
-  -- binders are read off the fixed actuals (the producer's pack rest,
-  -- expression_calls.ml:638-689).
-  let mut packs : List (Tree × Ty Tree) := []
-  let mut packed : List (CallEffects.Arrow (Ty Tree) × Option (CallEffects.RestArrow (Ty Tree))) := []
-  for r in c.rests do
-    let [p] := r.arguments.2 | continue
-    if !c.binders.contains p || (c.seed.lookup p).isSome || n < r.arguments.1.length then continue
-    let some extras := (As.drop r.arguments.1.length).mapM id | continue
-    let Es ← extras.mapM fun A => StateT.lift (widen A)
-    let typesValue := (r.receiver :: r.result :: r.arguments.1).any (valueBinder G p)
-    let P ← StateT.lift (lower (do
-      if !typesValue then
-        return [← SourceTypes.use (.pack ⟨Es, [], none, false, .dense⟩ [])]
-      let s ← SourceTypes.use (.list ⟨Es, [], none, false, .dense⟩ [])
-      let T ← get
-      return [← SourceTypes.use (SourceTypes.arrayOf T s false)]))
-    packs := packs ++ [(p, P)]
-    packed := packed ++ [(⟨r.receiver, r.arguments.1 ++ Es, r.result, r.effect⟩, some r)]
-  let c := { c with seed := c.seed ++ packs }
-  let variadic := if packed.isEmpty then variadic else packed
-  let candidates := (c.fixed.filter fits).map (·, none) ++ variadic
-  -- Of one signature, a fresh literal at a parameter that is a bounded
-  -- binder is made at the bound where the bound names a dictionary (an
-  -- object literal) or a tuple (an array literal), as TypeScript types it
-  -- by the constraint (the producer's `dictionary_bound` and `tuple_bound`,
-  -- expression_calls.ml:806-822, 866-875, 900-916).
-  let mut As := As
-  -- A fresh array literal at a parameter whose binders are bounded by
-  -- literal types is made at the parameter read at those bounds, where
-  -- that leaves it no binder (the producer's `literal_bounds`,
-  -- expression_calls.ml:827-844, 900-902).
-  let literalLabel (l : Tree) : Bool := l == Labels.nul || l == Labels.undef ||
-    match PositiveRules.expand G [l] with
-    | [.numLit _] | [.numIn _] | [.strLit _] | [.strIn _] | [.boolLit _] | [.bigintLit _] => true
-    | _ => false
-  let literalBounds := c.bounds.filter fun (_, B) => !B.isEmpty && B.all literalLabel
-  let mut atBounds : List Nat := []
-  if let ([(a, _)], false) := (candidates, literalBounds.isEmpty) then
-    for ((x, P), i) in (args.zip a.arguments).zipIdx do
-      let .arrayLit .. := x | continue
-      let P' := substitute literalBounds P
-      if P' == P || c.binders.any (fun b => P'.any (occurs b)) then continue
-      if let some A' ← fit P' x (As[i]?.join) then
-        As := As.set i (some A')
-        atBounds := i :: atBounds
-  if let ([(a, _)], false) := (candidates, c.binders.isEmpty) then
-    for ((x, P), i) in (args.zip a.arguments).zipIdx do
-      if c.binders.any (fun b => P.any (occurs b)) && !atBounds.contains i then
-        As := As.set i (← tupleActual P x (As[i]?.join))
-  -- (`holedActuals`: the producer's `contextual_actual`)
-  As ← holedActuals env c (candidates.map (·.1.arguments)) args As atBounds
-  if let ([(a, _)], false) := (candidates, c.binders.isEmpty) then
-    for ((x, P), i) in (args.zip a.arguments).zipIdx do
-      let some A := As[i]?.join | continue
-      if !c.binders.any (isBinder · P) then continue
-      let B ← match P with
-        | [b] => match c.bounds.lookup b with
-          | some B => pure B
-          | none => StateT.lift (boundOf P)
-        | _ => StateT.lift (boundOf P)
-      if B == P then continue
-      let arms := PositiveRules.expand G B
-      let guided := match x with
-        | .alloc .. => arms.any fun | .dict .. => true | _ => false
-        | .arrayLit _ _ [] => B.any fun l => match spineOf G [l] with
-          | some S => match PositiveRules.expand G S with
-            | [.list t []] => t.rest.isNone
-            | _ => false
-          | none => false
-        | _ => false
-      if !guided then continue
-      if let some A' ← fit B x (some A) then
-        if within (← StateT.lift table) A' B then As := As.set i (some A')
-  -- A resolution's observation and result are the resolution's, never an
-  -- actual's.
-  let hidden := (c.resolution.flatMap (·.associated)).filterMap (c.binders[·]?)
-  -- A binder the signature reads only at its callbacks' parameters (each
-  -- parameter mentioning it a callable whose results do not): its
-  -- candidates are upper bounds, of which the one within every other is
-  -- taken (the producer's upper-only candidates' meet).
-  let uppersOf (a : CallEffects.Arrow (Ty Tree)) : List Tree := c.binders.filter fun b =>
-    (a.receiver :: a.arguments).any (·.any (occurs b)) &&
-    (a.receiver :: a.arguments).all fun P => !P.any (occurs b) ||
-      (let sigs := ProgramTyping.callSigs G P
-       !sigs.isEmpty && sigs.all fun s => !s.result.any (occurs b))
-  let bindFrom (σ : List (Tree × Ty Tree)) (pairs : List (Ty Tree × Ty Tree)) (receiverFirst : Bool := true)
+  let widest (P : Ty Tree) : Option (CallEffects.Arrow (Ty Tree)) :=
+    (callableSigsOf G P).foldl (fun (best : Option (CallEffects.Arrow (Ty Tree))) a =>
+      match best with
+      | some b => if Nat.blt b.arguments.length a.arguments.length then some a else some b
+      | none => some a) none
+  let mentioned (a : CallEffects.Arrow (Ty Tree)) (b : Tree) : Bool :=
+    (a.receiver :: a.result :: a.arguments).any (·.any (occurs b))
+  let bindFromFor (c : Callee) (hidden : List Tree) (σ : List (Tree × Ty Tree))
+      (pairs : List (Ty Tree × Ty Tree)) (receiverFirst : Bool := true)
       (uppers : List Tree := []) : W (List (Tree × Ty Tree)) := do
     let mut σ := σ
-    -- Each binder at what the first pair (the receiver, where the caller
-    -- passes it first) gives it, else at the join of what the others give
-    -- it (the producer's join of its lower bounds),
-    -- a primitive's members read off its prototype.
     for b in c.binders do
       if hidden.contains b || (c.seed.lookup b).isSome ||
           ((σ.lookup b).isSome && (receiverFirst || c.fixed.any (fun a => a.receiver.any (occurs b)))) then continue
@@ -5876,8 +5960,6 @@ partial def applyCall (env : Env) (c : Callee) (args : List Expr) (As : List (Op
             | none => some (norm B)
         if i == 0 && got.isSome && receiverFirst then break
       if let some B := got then
-        -- Callback results join the actuals' lower bounds (inference.ml:
-        -- 327-329, 557-569); a primitive absorbs its literal candidate.
         let B ← match σ.lookup b with
           | none => pure B
           | some A => StateT.lift (do
@@ -5885,9 +5967,6 @@ partial def applyCall (env : Env) (c : Callee) (args : List Expr) (As : List (Op
             if uppers.contains b then pure (if within T B A then B else A)
             else if within T A B then pure B else if within T B A then pure A else joinTy A B)
         σ := upd σ b B
-    -- A lower candidate for U also constrains T where U extends T.
-    -- These edges copy finite candidate sets; at most one pass per binder
-    -- propagates every path (inference.ml:540-556, saturation of bounds).
     for _ in List.range c.binders.length do
       let before := σ
       for (u, bound) in c.bounds do
@@ -5900,78 +5979,148 @@ partial def applyCall (env : Env) (c : Callee) (args : List Expr) (As : List (Op
         σ := upd σ t B
       if σ == before then break
     return σ
-  -- The first signature, in order, each walked actual is within (a
-  -- scheme's at the binders its walked actuals give); else the first the
-  -- count admits.
-  -- The signature taking the most parameters of a callback parameter.
-  let widest (P : Ty Tree) : Option (CallEffects.Arrow (Ty Tree)) :=
-    (callableSigsOf G P).foldl (fun (best : Option (CallEffects.Arrow (Ty Tree))) a =>
-      match best with
-      | some b => if Nat.blt b.arguments.length a.arguments.length then some a else some b
-      | none => some a) none
-  -- The binders a signature mentions.
-  let mentioned (a : CallEffects.Arrow (Ty Tree)) (b : Tree) : Bool :=
-    (a.receiver :: a.result :: a.arguments).any (·.any (occurs b))
-  -- Of several signatures, each callback walked first at the first one's
-  -- parameter, under the binders its receiver and other actuals give, at
-  -- its own effect: the signature chosen is the first whose parameter its
-  -- type is within (the checker's subtyping of arrows, its effect within
-  -- the parameter's), in the store after its walk (the producer's
-  -- `matches_actuals`).
-  -- A member stating its signatures at several receivers (a dense and a
-  -- sparse array's): those whose receiver, at the binders it gives, admits
-  -- the callee's, where some does (the producer reads the member at the
-  -- walked receiver).
-  let mut candidates := candidates
-  if ((candidates.map (·.1.receiver)).eraseDups).length > 1 then
-    let mut mine := []
-    for (a, r) in candidates do
-      let σr ← if c.binders.isEmpty then pure c.seed else bindFrom c.seed [(a.receiver, c.receiver)]
-      if ← withinW c.receiver (substitute σr a.receiver) then mine := mine ++ [(a, r)]
-    if !mine.isEmpty then candidates := mine
-  -- As for a written guard literal, a guard passed by name prefers the
-  -- signature whose callback states that promise. Each instance must still
-  -- pass the actuals check below.
-  let preferred := candidates.filter fun (a, _) => promisesOfActuals G As a
-  candidates := preferred ++ candidates.filter fun (a, _) => !promisesOfActuals G As a
+  let hidden := (c.resolution.flatMap (·.associated)).filterMap (c.binders[·]?)
+  let mut c := c
+  let mut As := As
+  let mut candidates : List (CallEffects.Arrow (Ty Tree) × Option (CallEffects.RestArrow (Ty Tree))) := []
   let mut walked : List (Nat × Ty Tree) := []
-  if candidates.length > 1 then
-    if let some (a0, _) := candidates.head? then
-      let σ0 ← if c.binders.isEmpty then pure c.seed else
-        bindFrom c.seed ((a0.receiver, c.receiver) :: (a0.arguments.zip As).filterMap fun (P, A) => A.map (P, ·))
-      let lambdaBinders0 := (args.zip a0.arguments).filterMap fun (x, P) => match x, P with
-        | .lambda .., [r] => if c.binders.contains r && (σ0.lookup r).isNone then some r else none
-        | _, _ => none
-      let fromActuals0 ← StateT.lift (methodBinders args a0.arguments As lambdaBinders0)
-      for ((x, P), i) in (args.zip a0.arguments).zipIdx do
-        if callback x then
-          let Pc := match P with
-            | [r] => if (σ0.lookup r).isNone then (((fromActuals0.lookup r).map (·.1)).getD (substitute σ0 P)) else substitute σ0 P
-            | _ => substitute σ0 P
-          let w0 ← get
-          modify fun w => { w with pending := c.binders.filter fun b => (σ0.lookup b).isNone }
-          let L ← walkLambda env x (widest Pc) (ctx := some Pc)
-          set w0
-          if let some L := L then walked := walked ++ [(i, L)]
-  -- An object or array literal at a parameter the candidates state
-  -- differently is made at the first candidate's parameter it fits, as
-  -- TypeScript reads a literal against each overload in turn (the
-  -- producer's `shared_actuals`).
-  if candidates.length > 1 && c.binders.isEmpty && !retrying then
-    for (x, i) in args.zipIdx do
-      let literal := match x with
-        | .alloc .. | .arrayLit _ _ [] => true
+  for stage in OverloadCandidateStage.order do
+    match stage with
+    | .generalArrayFilter =>
+      if generalArray then c ← StateT.lift (generalArrayCallee c As)
+    | .callableUnionMerge =>
+      match ← armsCall c (args.map callback) As with
+      | .ok c' => c := c'
+      | .error m =>
+        for x in args do if callback x then let _ ← walkLambda env x none
+        return .error m
+    | .arityAndVariadic =>
+      let variadic := c.rests.filterMap fun r =>
+        if r.arguments.1.length ≤ n then
+          match PositiveRules.expand G r.arguments.2 with
+          | [.pack t []] => match t.rest with
+            | some E => some ((⟨r.receiver, r.arguments.1 ++ (List.replicate (n - r.arguments.1.length) E),
+                r.result, r.effect⟩ : CallEffects.Arrow (Ty Tree)), some r)
+            | none => if t.optional.isEmpty && n == r.arguments.1.length + t.required.length then
+                some (⟨r.receiver, r.arguments.1 ++ t.required, r.result, r.effect⟩, some r) else none
+          | _ => none
+        else if (r.arguments.1.drop n).all (fun D => omissible G D || within T [Labels.undef] D) then
+          some (⟨r.receiver, r.arguments.1, r.result, r.effect⟩, some r)
+        else none
+      let mut packs : List (Tree × Ty Tree) := []
+      let mut packed : List (CallEffects.Arrow (Ty Tree) × Option (CallEffects.RestArrow (Ty Tree))) := []
+      for r in c.rests do
+        let [p] := r.arguments.2 | continue
+        if !c.binders.contains p || (c.seed.lookup p).isSome || n < r.arguments.1.length then continue
+        let some extras := (As.drop r.arguments.1.length).mapM id | continue
+        let Es ← extras.mapM fun A => StateT.lift (widen A)
+        let typesValue := (r.receiver :: r.result :: r.arguments.1).any (valueBinder G p)
+        let P ← StateT.lift (lower (do
+          if !typesValue then
+            return [← SourceTypes.use (.pack ⟨Es, [], none, false, .dense⟩ [])]
+          let s ← SourceTypes.use (.list ⟨Es, [], none, false, .dense⟩ [])
+          let T ← get
+          return [← SourceTypes.use (SourceTypes.arrayOf T s false)]))
+        packs := packs ++ [(p, P)]
+        packed := packed ++ [(⟨r.receiver, r.arguments.1 ++ Es, r.result, r.effect⟩, some r)]
+      c := { c with seed := c.seed ++ packs }
+      let variadic := if packed.isEmpty then variadic else packed
+      candidates := (c.fixed.filter fits).map (·, none) ++ variadic
+    | .singleCandidateContextualFit =>
+      let literalLabel (l : Tree) : Bool := l == Labels.nul || l == Labels.undef ||
+        match PositiveRules.expand G [l] with
+        | [.numLit _] | [.numIn _] | [.strLit _] | [.strIn _] | [.boolLit _] | [.bigintLit _] => true
         | _ => false
-      let Ds := (candidates.filterMap fun (a, _) => a.arguments[i]?).eraseDups
-      let some A := As[i]?.join | continue
-      if !literal || Ds.length < 2 then continue
-      for D in Ds do
-        let w0 ← get
-        if let some A' ← fit D x (some A) then
-          if A' != A && within (← StateT.lift table) A' D then
+      let literalBounds := c.bounds.filter fun (_, B) => !B.isEmpty && B.all literalLabel
+      let mut atBounds : List Nat := []
+      if let ([(a, _)], false) := (candidates, literalBounds.isEmpty) then
+        for ((x, P), i) in (args.zip a.arguments).zipIdx do
+          let .arrayLit .. := x | continue
+          let P' := substitute literalBounds P
+          if P' == P || c.binders.any (fun b => P'.any (occurs b)) then continue
+          if let some A' ← fit P' x (As[i]?.join) then
             As := As.set i (some A')
-            break
-        modify fun w => { w with exprs := w0.exprs }
+            atBounds := i :: atBounds
+      if let ([(a, _)], false) := (candidates, c.binders.isEmpty) then
+        for ((x, P), i) in (args.zip a.arguments).zipIdx do
+          if c.binders.any (fun b => P.any (occurs b)) && !atBounds.contains i then
+            As := As.set i (← tupleActual P x (As[i]?.join))
+      As ← holedActuals env c (candidates.map (·.1.arguments)) args As atBounds
+      if let ([(a, _)], false) := (candidates, c.binders.isEmpty) then
+        for ((x, P), i) in (args.zip a.arguments).zipIdx do
+          let some A := As[i]?.join | continue
+          if !c.binders.any (isBinder · P) then continue
+          let B ← match P with
+            | [b] => match c.bounds.lookup b with
+              | some B => pure B
+              | none => StateT.lift (boundOf P)
+            | _ => StateT.lift (boundOf P)
+          if B == P then continue
+          let arms := PositiveRules.expand G B
+          let guided := match x with
+            | .alloc .. => arms.any fun | .dict .. => true | _ => false
+            | .arrayLit _ _ [] => B.any fun l => match spineOf G [l] with
+              | some S => match PositiveRules.expand G S with
+                | [.list t []] => t.rest.isNone
+                | _ => false
+              | none => false
+            | _ => false
+          if !guided then continue
+          if let some A' ← fit B x (some A) then
+            if within (← StateT.lift table) A' B then As := As.set i (some A')
+    | .receiverFilter =>
+      if ((candidates.map (·.1.receiver)).eraseDups).length > 1 then
+        let mut mine := []
+        for (a, r) in candidates do
+          let σr ← if c.binders.isEmpty then pure c.seed else bindFromFor c hidden c.seed [(a.receiver, c.receiver)]
+          if ← withinW c.receiver (substitute σr a.receiver) then mine := mine ++ [(a, r)]
+        if !mine.isEmpty then candidates := mine
+    | .guardPromiseOrder =>
+      let preferred := candidates.filter fun (a, _) => promisesOfActuals G As a
+      candidates := preferred ++ candidates.filter fun (a, _) => !promisesOfActuals G As a
+    | .multiOverloadCallbackProbe =>
+      if candidates.length > 1 then
+        if let some (a0, _) := candidates.head? then
+          let σ0 ← if c.binders.isEmpty then pure c.seed else
+            bindFromFor c hidden c.seed ((a0.receiver, c.receiver) :: (a0.arguments.zip As).filterMap fun (P, A) => A.map (P, ·))
+          let lambdaBinders0 := (args.zip a0.arguments).filterMap fun (x, P) => match x, P with
+            | .lambda .., [r] => if c.binders.contains r && (σ0.lookup r).isNone then some r else none
+            | _, _ => none
+          let fromActuals0 ← StateT.lift (methodBinders args a0.arguments As lambdaBinders0)
+          for ((x, P), i) in (args.zip a0.arguments).zipIdx do
+            if callback x then
+              let Pc := match P with
+                | [r] => if (σ0.lookup r).isNone then (((fromActuals0.lookup r).map (·.1)).getD (substitute σ0 P)) else substitute σ0 P
+                | _ => substitute σ0 P
+              let w0 ← get
+              modify fun w => { w with pending := c.binders.filter fun b => (σ0.lookup b).isNone }
+              let L ← walkLambda env x (widest Pc) (ctx := some Pc)
+              set w0
+              if let some L := L then walked := walked ++ [(i, L)]
+    | .multiOverloadLiteralFit =>
+      if candidates.length > 1 && c.binders.isEmpty && !retrying then
+        for (x, i) in args.zipIdx do
+          let literal := match x with
+            | .alloc .. | .arrayLit _ _ [] => true
+            | _ => false
+          let Ds := (candidates.filterMap fun (a, _) => a.arguments[i]?).eraseDups
+          let some A := As[i]?.join | continue
+          if !literal || Ds.length < 2 then continue
+          for D in Ds do
+            let w0 ← get
+            if let some A' ← fit D x (some A) then
+              if A' != A && within (← StateT.lift table) A' D then
+                As := As.set i (some A')
+                break
+            modify fun w => { w with exprs := w0.exprs }
+  let uppersOf (a : CallEffects.Arrow (Ty Tree)) : List Tree := c.binders.filter fun b =>
+    (a.receiver :: a.arguments).any (·.any (occurs b)) &&
+    (a.receiver :: a.arguments).all fun P => !P.any (occurs b) ||
+      (let sigs := ProgramTyping.callSigs G P
+       !sigs.isEmpty && sigs.all fun s => !s.result.any (occurs b))
+  let bindFrom (σ : List (Tree × Ty Tree)) (pairs : List (Ty Tree × Ty Tree))
+      (receiverFirst : Bool := true) (uppers : List Tree := []) : W (List (Tree × Ty Tree)) :=
+    bindFromFor c hidden σ pairs receiverFirst uppers
   let Tw ← StateT.lift table
   let mut chosen : Option (CallEffects.Arrow (Ty Tree) × Option (CallEffects.RestArrow (Ty Tree))) := none
   let mut fallback : Option (CallEffects.Arrow (Ty Tree) × Option (CallEffects.RestArrow (Ty Tree))) := none
@@ -5996,9 +6145,6 @@ partial def applyCall (env : Env) (c : Callee) (args : List Expr) (As : List (Op
         | none => pure true
     if ← actualsOk σa then
       if fallback.isNone then fallback := some (a, r)
-      -- (where none admits a callback, the first stating each callback's
-      -- promise: the rows stating a guard's written promise first, the
-      -- producer's `states_written`)
       if promised.isNone && walked.all (fun (i, L) => match a.arguments[i]? with
           | some D =>
             let Gw := SourceTypes.graph Tw
@@ -6007,7 +6153,6 @@ partial def applyCall (env : Env) (c : Callee) (args : List Expr) (As : List (Op
           | none => false) then promised := some (a, r)
     if ← actualsOk σa' then
       if fallback.isNone then fallback := some (a, r)
-      -- With every binder it mentions the actuals and callbacks give bound.
       let bound := walked.isEmpty || c.binders.all fun b =>
         hidden.contains b || !mentioned a b || (σa'.lookup b).isSome
       if bound then
@@ -6015,8 +6160,12 @@ partial def applyCall (env : Env) (c : Callee) (args : List Expr) (As : List (Op
           | some D => withinW L (substitute σa' D)
           | none => pure false
         if cbOk then chosen := some (a, r)
-  chosen := chosen <|> promised <|> fallback
-  let some (a, rest) := chosen <|> candidates.head?
+  let pickTier : OverloadTier → Option (CallEffects.Arrow (Ty Tree) × Option (CallEffects.RestArrow (Ty Tree)))
+    | .fullMatch => chosen
+    | .actualsAndPromises => promised
+    | .actualsOnly => fallback
+    | .firstArity => candidates.head?
+  let some (a, rest) := OverloadTier.order.findSome? pickTier
     | do
       for x in args do if callback x then let _ ← walkLambda env x none
       -- One callable of no binders none of whose signatures the count
@@ -6203,23 +6352,21 @@ partial def applyCall (env : Env) (c : Callee) (args : List Expr) (As : List (Op
     modify fun w => { w with lastInstance := some (c.explicit ++
       c.names.zip (c.binders.map fun b => (σ.lookup b).getD [])), lastResolution := certificates }
   callChanges inst receiverFresh
-  -- A fresh result where a type is expected: made at the expected array.
   let mut result := inst.result
-  if let some H := hint then
-    if inst.effect.schema.normal.freshResult then
-      if let some R ← StateT.lift (tryCatch (freshAt H inst.result) fun _ => pure none) then result := R
-  -- When an enclosing index receiver or numeric operator requires a defined
-  -- value with no explicit expected type (`requireDefined && hint.isNone`) and
-  -- a fitting overload returns `result \ {undefined}` (e.g. `%ElementAt%` in
-  -- `dp[i][j]`), propose that defined type; `SinglePass` independently
-  -- discharges its preconditions.
-  if requireDefined && hint.isNone then
-    let defined ← StateT.lift (slice result .isUndef false)
-    if !defined.isEmpty && defined != result then
-      let T' ← StateT.lift table
-      let fitSigs := (c.fixed.filter fits).map (·.map sub)
-      if fitSigs.any (fun p => within T' p.result defined) then
-        result := defined
+  for ref in CallResultRefinement.order do
+    match ref with
+    | .freshArrayContext =>
+      if let some H := hint then
+        if inst.effect.schema.normal.freshResult then
+          if let some R ← StateT.lift (tryCatch (freshAt H inst.result) fun _ => pure none) then result := R
+    | .definedOverloadResult =>
+      if requireDefined && hint.isNone then
+        let defined ← StateT.lift (slice result .isUndef false)
+        if !defined.isEmpty && defined != result then
+          let T' ← StateT.lift table
+          let fitSigs := (c.fixed.filter fits).map (·.map sub)
+          if fitSigs.any (fun p => within T' p.result defined) then
+            result := defined
   -- When a generic call's inferred result does not meet its expected type `H`,
   -- an argument passed at a result or resolution-input binder can be re-walked
   -- with the type `H` gives that binder (fitting nested literals to expected
@@ -7066,7 +7213,7 @@ partial def stmt (env : Env) (s : Stmt) : W (Option Env) := do
         let after := (if rest.isEmpty then [] else [.constants p rest]) ++ (← get).following
         let generalRet := expectsMutableGeneralArray (← StateT.lift graphNow) (← get).expected
         if !readsOnlyStmts b.name generalRet after then
-          modify fun w => { w with generalCalls := b.init.span :: w.generalCalls }
+          modify fun w => { w with generalCalls := (b.init.span, .nonReadOnlyBinding) :: w.generalCalls }
       let written ← declarationHint env b false written
       if let some D := written then modify fun w => { w with hints := (b.init.span, D) :: w.hints }
       if b.name.endsWith ".[[class]]" then

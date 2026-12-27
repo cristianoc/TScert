@@ -30,6 +30,7 @@ import {
   pairedCertificatesFor,
   type CatalogField,
   type CatalogInductiveRule,
+  type CatalogOverloadRule,
   type RuleCatalog,
 } from "../tools/rule-catalog.mts";
 
@@ -826,10 +827,11 @@ function rulesOverviewMarkdown(cat: RuleCatalog): string {
     ["[Arrow certificates](#arrow-subtyping-rules)", cat.arrowCert.length, "`Verification.PositiveCertificates.ArrowCert`", "`checkArrowWith_sound`", "`--rules arrowcert`"],
     ["[Heap step evidence](#heap-step-evidence-rules)", cat.step.length, "`Verification.HeapExpressionRules.StepEvidence`", "`Checker.sound`", "`--rules step`"],
     ["[Arithmetic, string, view & library steps](#step-rules-arithmetic-strings-views-library)", cat.arithmetic.length, "`Verification.ArithmeticRules.rules`", "`rules_sound` / audited native contracts", "`--rules arithmetic`"],
+    ["[Overload selection & binder inference](#overload-selection-and-binder-inference)", cat.overload.length, "`Synthesis.*` / `SourceElaboration.{ArityBucket,SignaturePreference}`", "Untrusted proposal / lowering selection (checked by `SinglePass`)", "`--rules overload`"],
   ];
   const total = rows.reduce((n, r) => n + r[1], 0);
   const out = [
-    "| Family | Count | Lean declaration | Soundness | CLI filter |",
+    "| Family | Count | Lean declaration | Soundness / trust | CLI filter |",
     "| --- | ---: | --- | --- | --- |",
     ...rows.map(([fam, n, decl, sound, cli]) => `| ${fam} | ${n} | ${decl} | ${sound} | ${cli} |`),
     `| **Total** | **${total}** | | | \`--rules\` / \`--rule <name>\` |`,
@@ -923,6 +925,70 @@ function allArithmeticRulesMarkdown(doc: RulesDocument): string {
   return displays.map(([d, title]) => `### ${title}\n\n${markdownRules(doc, d)}`).join("\n\n");
 }
 
+function shortLeanDecl(full: string): string {
+  const parts = full.split(".");
+  if (parts.length <= 2) return full;
+  return parts.slice(-2).join(".");
+}
+
+function groupOverloadRules(rules: readonly CatalogOverloadRule[]): {
+  group: string;
+  groupTitle: string;
+  inductive: string;
+  orderDef: string;
+  trust: string;
+  items: CatalogOverloadRule[];
+}[] {
+  const out: {
+    group: string;
+    groupTitle: string;
+    inductive: string;
+    orderDef: string;
+    trust: string;
+    items: CatalogOverloadRule[];
+  }[] = [];
+  const byGroup = new Map<string, (typeof out)[number]>();
+  for (const r of rules) {
+    let entry = byGroup.get(r.group);
+    if (entry === undefined) {
+      entry = {
+        group: r.group,
+        groupTitle: r.groupTitle,
+        inductive: r.inductive,
+        orderDef: r.orderDef,
+        trust: r.trust,
+        items: [],
+      };
+      byGroup.set(r.group, entry);
+      out.push(entry);
+    }
+    entry.items.push(r);
+  }
+  return out;
+}
+
+function overloadRulesMarkdown(cat: RuleCatalog): string {
+  const groups = groupOverloadRules(cat.overload);
+  const blocks: string[] = [];
+  for (const g of groups) {
+    const lines: string[] = [
+      `### ${g.groupTitle}`,
+      "",
+      `Executed in \`${g.orderDef}\` order over \`${g.inductive}\` — **${g.trust}**.`,
+      "",
+      "| # | Rule | Behavior | Implementation |",
+      "| ---: | --- | --- | --- |",
+    ];
+    for (const r of g.items) {
+      const desc = escapeTableCell(r.doc.replace(/\s+/g, " ").trim());
+      const impls = escapeTableCell(r.implementations.map((i) => `\`${shortLeanDecl(i)}\``).join(", "));
+      lines.push(`| ${r.rank} | \`${r.name}\` | ${desc} | ${impls} |`);
+    }
+    blocks.push(lines.join("\n"));
+  }
+  return blocks.join("\n\n");
+}
+
 function protocolRuleListMarkdown(cat: RuleCatalog): string {
   const names = cat.evidence.map((e) => `\`${e.name}\``);
   if (names.length === 0) throw new Error("rule catalog has no ProgramCertificates.Rule constructors");
@@ -963,6 +1029,10 @@ export const registry: readonly Section[] = [
     produce: (): string => stepEvidenceRulesMarkdown(ruleCatalog()) },
   { id: "arithmetic-rules-all", destination: "docs/RULES.md", format: "markdown",
     produce: (): string => allArithmeticRulesMarkdown(arithmeticRules()) },
+  { id: "overload-rules", destination: "docs/RULES.md", format: "markdown",
+    produce: (): string => overloadRulesMarkdown(ruleCatalog()) },
+  { id: "front-overload-selection", destination: "docs/SINGLE-PASS-FRONT.md", format: "markdown",
+    produce: (): string => overloadRulesMarkdown(ruleCatalog()) },
 ];
 
 /** A marker line of a format: its kind and its section's identity. */
@@ -1092,6 +1162,16 @@ const MATH_UNICODE: Readonly<Record<string, { tex: string; atom?: boolean }>> = 
   "…": { tex: "\\ldots", atom: true },
   "¬": { tex: "\\neg" },
   "|": { tex: "\\mid" },
+  "₀": { tex: "{}_0", atom: true },
+  "₁": { tex: "{}_1", atom: true },
+  "₂": { tex: "{}_2", atom: true },
+  "₃": { tex: "{}_3", atom: true },
+  "₄": { tex: "{}_4", atom: true },
+  "₅": { tex: "{}_5", atom: true },
+  "₆": { tex: "{}_6", atom: true },
+  "₇": { tex: "{}_7", atom: true },
+  "₈": { tex: "{}_8", atom: true },
+  "₉": { tex: "{}_9", atom: true },
 };
 
 const TEXT_UNICODE: Readonly<Record<string, string>> = {
@@ -1474,8 +1554,9 @@ function latexInductiveSection(
 }
 
 /** Standalone pdflatex-ready LaTeX document of every verifier rule across all
- * six rule families (`HasTyWith`, `Rule`, `CallArrow`, `ArrowCert`,
- * `StepEvidence`, and `ArithmeticRules`). */
+ * seven catalog families (`HasTyWith`, `Rule`, `CallArrow`, `ArrowCert`,
+ * `StepEvidence`, `ArithmeticRules`, and overload-selection / binder-matching
+ * policies). */
 export function rulesLatex(cat: RuleCatalog, doc: RulesDocument): string {
   const total =
     cat.typing.length +
@@ -1483,7 +1564,8 @@ export function rulesLatex(cat: RuleCatalog, doc: RulesDocument): string {
     cat.arrow.length +
     cat.arrowCert.length +
     cat.step.length +
-    cat.arithmetic.length;
+    cat.arithmetic.length +
+    cat.overload.length;
   const typingNames = new Set(cat.typing.map((t) => t.name));
   const linksByEv = new Map<string, typeof cat.certLinks>();
   for (const l of cat.certLinks) {
@@ -1555,6 +1637,32 @@ export function rulesLatex(cat: RuleCatalog, doc: RulesDocument): string {
     })
     .join("\n\n");
 
+  const overloadBlocks = groupOverloadRules(cat.overload)
+    .map((g) => {
+      const rows = g.items
+        .map((r) => {
+          const impls = r.implementations.map((i) => escapeLatexCode(shortLeanDecl(i))).join(", ");
+          return `${r.rank} & ${escapeLatexCode(r.name)} & ${markdownProseToLatex(r.doc)} & ${impls} \\\\`;
+        })
+        .join("\n");
+      return [
+        `\\subsection{${escapeLatexProse(g.groupTitle)}}`,
+        `{\\raggedright\\noindent Executed in ${escapeLatexCode(g.orderDef)} order over ${escapeLatexCode(g.inductive)} --- \\textbf{${escapeLatexProse(g.trust)}}.\\par}`,
+        `{\\footnotesize`,
+        `\\begin{longtable}{@{}r >{\\raggedright\\arraybackslash}p{0.26\\linewidth} >{\\raggedright\\arraybackslash}p{0.42\\linewidth} >{\\raggedright\\arraybackslash}p{0.23\\linewidth}@{}}`,
+        `\\toprule`,
+        `\\textbf{\\#} & \\textbf{Rule} & \\textbf{Behavior} & \\textbf{Implementation} \\\\`,
+        `\\midrule`,
+        `\\endhead`,
+        `\\bottomrule`,
+        `\\endfoot`,
+        rows,
+        `\\end{longtable}`,
+        `}`,
+      ].join("\n");
+    })
+    .join("\n\n");
+
   return `\\documentclass[10pt,a4paper]{article}
 \\usepackage[margin=2.0cm]{geometry}
 \\usepackage[T1]{fontenc}
@@ -1575,14 +1683,14 @@ export function rulesLatex(cat: RuleCatalog, doc: RulesDocument): string {
 \\maketitle
 
 \\noindent
-This document is generated programmatically from ${escapeLatexCode("verifier --export rules catalog")}. Every rule, premise, conclusion, certificate field, and soundness theorem below comes directly from TScert's Lean~4 declarations (${total} declarations across six families).
+This document is generated programmatically from ${escapeLatexCode("verifier --export rules catalog")}. Every rule, premise, conclusion, certificate field, soundness theorem, and executable overload-selection policy below comes directly from TScert's Lean~4 declarations (${total} declarations across seven families).
 
 \\section{Overview}
 
 \\begin{center}
 \\begin{tabular}{@{}l r l l@{}}
 \\toprule
-\\textbf{Family} & \\textbf{Count} & \\textbf{Lean declaration} & \\textbf{Soundness} \\\\
+\\textbf{Family} & \\textbf{Count} & \\textbf{Lean declaration} & \\textbf{Soundness / trust} \\\\
 \\midrule
 \\hyperref[sec:typing]{Expression typing} & ${cat.typing.length} & ${escapeLatexCode("ProgramTyping.HasTyWith")} & ${escapeLatexCode("HasTyUsing.sound")} \\\\
 \\hyperref[sec:evidence]{Derivation certificates} & ${cat.evidence.length} & ${escapeLatexCode("ProgramCertificates.Rule")} & ${escapeLatexCode("checkTreeUsing_sound")} \\\\
@@ -1590,6 +1698,7 @@ This document is generated programmatically from ${escapeLatexCode("verifier --e
 \\hyperref[sec:arrow]{Arrow certificates} & ${cat.arrowCert.length} & ${escapeLatexCode("PositiveCertificates.ArrowCert")} & ${escapeLatexCode("checkArrowWith_sound")} \\\\
 \\hyperref[sec:step]{Heap step evidence} & ${cat.step.length} & ${escapeLatexCode("HeapExpressionRules.StepEvidence")} & ${escapeLatexCode("Checker.sound")} \\\\
 \\hyperref[sec:arithmetic]{Arithmetic, strings, views, library} & ${cat.arithmetic.length} & ${escapeLatexCode("ArithmeticRules.rules")} & ${escapeLatexCode("rules_sound")} / audited \\\\
+\\hyperref[sec:overload]{Overload selection \\& binder inference} & ${cat.overload.length} & ${escapeLatexCode("Synthesis.*")} / ${escapeLatexCode("SourceElaboration.*")} & Untrusted / lowering (checked) \\\\
 \\midrule
 \\textbf{Total} & \\textbf{${total}} & & \\\\
 \\bottomrule
@@ -1642,6 +1751,13 @@ ${stepBlocks}
 All ${cat.arithmetic.length} rules of ${escapeLatexCode("Verification.ArithmeticRules.rules")}.
 
 ${arithBlocks}
+
+\\newpage
+\\section{Overload selection and binder inference (untrusted proposals \\& lowering)}\\label{sec:overload}
+
+All ${cat.overload.length} executable policy rules governing call overload selection, binder matching, result refinement, misfit retry, and lowering signature preference. None of these rules is trusted: ${escapeLatexCode("SinglePass")} independently verifies every selected signature and instantiation (${escapeLatexCode("unitAccepted_sound")}).
+
+${overloadBlocks}
 
 \\end{document}
 `;

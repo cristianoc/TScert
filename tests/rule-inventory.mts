@@ -12,7 +12,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { present } from "../tools/files.mts";
-import { loadRuleCatalog, type CatalogInductiveRule } from "../tools/rule-catalog.mts";
+import { loadRuleCatalog, type CatalogInductiveRule, type CatalogOverloadRule } from "../tools/rule-catalog.mts";
 
 const ROOT = resolve(import.meta.dirname, "..");
 const VERIFIER = join(ROOT, "lean/.lake/build/bin/verifier");
@@ -29,6 +29,10 @@ function formatRuleSig(r: CatalogInductiveRule): string {
   return `  ${parts.join(" ")}`;
 }
 
+function formatOverloadSig(r: CatalogOverloadRule): string {
+  return `  ${r.rank}. ${r.name} [${r.implementations.join(", ")}]`;
+}
+
 const cat = loadRuleCatalog(VERIFIER);
 const families: readonly [string, readonly CatalogInductiveRule[]][] = [
   ["HasTyWith", cat.typing],
@@ -38,12 +42,24 @@ const families: readonly [string, readonly CatalogInductiveRule[]][] = [
   ["StepEvidence", cat.step],
 ];
 
-const snapshot =
-  families
-    .map(([title, rules]) => `${title}\n${rules.map(formatRuleSig).join("\n")}`)
-    .join("\n\n") + "\n";
+const overloadGroups: [string, CatalogOverloadRule[]][] = [];
+for (const r of cat.overload) {
+  const title = r.inductive.split(".").slice(-2).join(".");
+  const existing = overloadGroups.find(([t]) => t === title);
+  if (existing !== undefined) existing[1].push(r);
+  else overloadGroups.push([title, [r]]);
+}
 
-const total = families.reduce((n, [, rs]) => n + rs.length, 0);
+const sections: string[] = [
+  ...families.map(([title, rules]) => `${title}\n${rules.map(formatRuleSig).join("\n")}`),
+  ...overloadGroups.map(([title, rules]) => `${title}\n${rules.map(formatOverloadSig).join("\n")}`),
+];
+const snapshot = sections.join("\n\n") + "\n";
+
+const total =
+  families.reduce((n, [, rs]) => n + rs.length, 0) +
+  overloadGroups.reduce((n, [, rs]) => n + rs.length, 0);
+const inductiveCount = families.length + overloadGroups.length;
 
 if (process.env.UPDATE_EXPECT === "1") {
   writeFileSync(SNAP, snapshot);
@@ -55,5 +71,5 @@ if (process.env.UPDATE_EXPECT === "1") {
   process.stderr.write("rule-inventory: tests/rule-inventory.snap is stale: a rule's signature changed, so re-read its prose (UPDATE_EXPECT=1)\n");
   process.exitCode = 1;
 } else {
-  console.log(`rule-inventory: ${total} signatures across ${families.length} inductives match tests/rule-inventory.snap`);
+  console.log(`rule-inventory: ${total} signatures across ${inductiveCount} inductives match tests/rule-inventory.snap`);
 }

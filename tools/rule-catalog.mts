@@ -44,6 +44,20 @@ export type CatalogCertLink = {
   note: string;
 };
 
+export type CatalogOverloadRule = {
+  family: "overload";
+  group: string;
+  groupTitle: string;
+  inductive: string;
+  orderDef: string;
+  rank: number;
+  name: string;
+  declaration: string;
+  trust: string;
+  implementations: string[];
+  doc: string;
+};
+
 export type RuleCatalog = {
   typing: CatalogInductiveRule[];
   evidence: CatalogInductiveRule[];
@@ -51,6 +65,7 @@ export type RuleCatalog = {
   arrowCert: CatalogInductiveRule[];
   step: CatalogInductiveRule[];
   certLinks: CatalogCertLink[];
+  overload: CatalogOverloadRule[];
   arithmetic: CatalogArithRule[];
   arithmeticMarkdown: string;
 };
@@ -162,6 +177,32 @@ function decodeArithRules(raw: readonly unknown[]): CatalogArithRule[] {
   return out;
 }
 
+function numField(o: Record<string, unknown>, k: string): number {
+  const v = o[k];
+  return typeof v === "number" ? v : 0;
+}
+
+function decodeOverloadRules(raw: readonly unknown[]): CatalogOverloadRule[] {
+  const out: CatalogOverloadRule[] = [];
+  for (const item of raw) {
+    if (!isObj(item)) continue;
+    out.push({
+      family: "overload",
+      group: strField(item, "group"),
+      groupTitle: strField(item, "groupTitle"),
+      inductive: strField(item, "inductive"),
+      orderDef: strField(item, "orderDef"),
+      rank: numField(item, "rank"),
+      name: strField(item, "name"),
+      declaration: strField(item, "declaration"),
+      trust: strField(item, "trust"),
+      implementations: strArrField(item, "implementations"),
+      doc: strField(item, "doc"),
+    });
+  }
+  return out;
+}
+
 const ruleCatalogCache = new Map<string, RuleCatalog>();
 
 /** Invoke `verifier --export rules catalog` and decode the complete rule catalog
@@ -185,6 +226,7 @@ export function loadRuleCatalog(verifierPath: string): RuleCatalog {
     arrowCert: decodeInductiveRules(arrField(parsed, "arrowCert")),
     step: decodeInductiveRules(arrField(parsed, "step")),
     certLinks: decodeCertLinks(arrField(parsed, "certLinks")),
+    overload: decodeOverloadRules(arrField(parsed, "overload")),
     arithmetic: decodeArithRules(arrField(parsed, "arithmetic")),
     arithmeticMarkdown: strField(parsed, "arithmeticMarkdown"),
   };
