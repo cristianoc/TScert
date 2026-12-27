@@ -31,9 +31,10 @@ export type Stated = {
 };
 /** A standard library interface applied to arguments, such as `Set<T>`. */
 type LibraryReference = (name: string, args: TypeTerm[]) => TypeTerm;
-/** A host collection's reading view applied to arguments, `NativeSetView<T>`
- * (`array-prototype.mts`). */
-type CollectionViewReference = (kind: "Set" | "Map", args: TypeTerm[]) => TypeTerm;
+/** A host collection's reading view applied to arguments (`NativeSetView<T>`,
+ * `NativeMapView<K, V>`) or structural sync iterable (`SyncIterable<T>`,
+ * `array-prototype.mts`). */
+type CollectionViewReference = (kind: "Set" | "Map" | "SyncIterable", args: TypeTerm[]) => TypeTerm;
 /** A host collection's native iterator applied to its element type,
  * `NativeCollectionIterator<T>` (`array-prototype.mts`). */
 type CollectionIteratorReference = (element: TypeTerm) => TypeTerm;

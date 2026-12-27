@@ -217,8 +217,8 @@ function statedSignatures(entry: GlobalEntry): string[] | null | undefined {
     reference: { name, span: [0, 0], arguments: args.map(() => [0, 0]), target: { module: "typescript/lib", name, span: [0, 0] } } });
   // The shadow checks TypeScript assignability, not collection provenance.
   // Only the verifier supplies the native view / collection iterator marks.
-  const collectionView = (kind: "Set" | "Map", args: TypeTerm[]): TypeTerm =>
-    library(kind === "Set" ? "ReadonlySet" : "ReadonlyMap", args);
+  const collectionView = (kind: "Set" | "Map" | "SyncIterable", args: TypeTerm[]): TypeTerm =>
+    library(kind === "Set" ? "ReadonlySet" : kind === "Map" ? "ReadonlyMap" : "Iterable", args);
   const collectionIterator = (element: TypeTerm): TypeTerm => library("IterableIterator", [element]);
   const stated = typeof entry.stated === "function" ? entry.stated(library, collectionView, collectionIterator) : entry.stated;
   const forms = typeof entry.forms === "function" ? entry.forms(library, collectionView, collectionIterator) : entry.forms;

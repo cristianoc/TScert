@@ -3940,13 +3940,28 @@ for (const [file, call] of [
   assert.equal(runExample(negative("invalid-array-from-mutates-length"),
     "mutatedLengthRecord() === undefined"),
     true, "invalid-array-from-mutates-length: mutating spec.length inside Array.from makes arr[spec.length - 1] undefined");
-  assert.deepEqual(runPlain(ofKind("map-set-copy-constructor-refused", ["gap"]),
-    '(() => { const m = new Map([["a", 1]]); const c = cloneReadonlyMap(m); c.set("b", 2); const s = new Set(["x"]); const sc = cloneReadonlySet(s); sc.add("y"); return [m.size, c.size, s.size, sc.size]; })()'),
-    [1, 2, 1, 2], "map-set-copy-constructor-refused: copy constructors allocate independent mutable Map and Set copies");
-  assert.deepEqual(runPlain(ofKind("regexp-match-array-to-string-array-refused", ["gap"]),
-    '[tokenizeWords("Hello, World 42!"), tokenizeWords("---"), copyMatches("a1b2c")]'),
-    [["hello", "world", "42"], [], ["a", "b", "c"]], "regexp-match-array-to-string-array-refused: global match produces dense string arrays");
+  assert.deepEqual(runPlain(ofKind("map-set-copy-constructor", ["positive"]),
+    '(() => { const m = new Map([["a", 1]]); const c = cloneReadonlyMap(m); c.set("b", 2); const ci = cloneReadonlyMapInferred(m); const s = new Set(["x"]); const sc = cloneReadonlySet(s); sc.add("y"); const si = cloneReadonlySetInferred(s); const iset = fromIterableSet(["p", "q"]); const imap = fromIterableMap([["k", 3]]); const opt = cloneOptionalReadonlySet({ aliases: s }); const nul = cloneNullableReadonlyMap(null); return [m.size, c.size, ci.size, s.size, sc.size, si.size, iset.size, imap.get("k"), opt.size, nul.size, uniqueKeysCount(c)]; })()'),
+    [1, 2, 1, 1, 2, 1, 2, 3, 1, 0, 2], "map-set-copy-constructor: copy constructors allocate independent mutable Map and Set copies across ReadonlyMap/ReadonlySet, Iterable, fallbacks, and iterators");
+  assert.equal(runExample(negative("invalid-set-iterator-construction"),
+    '(() => { const xs = [1, 2]; const inner = new Map([["a", 1]]); const m = { get size() { return inner.size; }, get: (k) => inner.get(k), has: (k) => inner.has(k), forEach(f, t) { inner.forEach((v, k) => f.call(t, v, k, m)); }, entries: () => inner.entries(), values: () => inner.values(), [Symbol.iterator]: () => inner[Symbol.iterator](), keys() { xs.pop(); return inner.keys(); } }; return [xs.length, keysOf(m), xs.length].join(); })()'),
+    "2,1,1", "invalid-set-iterator-construction: new Set(m.keys()) runs a structural ReadonlyMap.keys() iterator, which pops another array");
+  assert.equal(runExample(negative("invalid-map-constructor-readonly-or-empty"),
+    '(() => { const xs = [1, 2]; const inner = new Map([["a", "b"]]); const m = { get size() { return inner.size; }, get: (k) => inner.get(k), has: (k) => inner.has(k), forEach(f, t) { inner.forEach((v, k) => f.call(t, v, k, m)); }, entries: () => inner.entries(), keys: () => inner.keys(), values: () => inner.values(), [Symbol.iterator]() { xs.pop(); return inner[Symbol.iterator](); } }; return [xs.length, copyReadonly(m).get("a"), xs.length].join(); })()'),
+    "2,b,1", "invalid-map-constructor-readonly-or-empty: new Map(m ?? []) runs a structural ReadonlyMap iterator, which pops another array");
+  assert.deepEqual(runPlain(ofKind("regexp-match-array-to-string-array", ["positive"]),
+    '[tokenizeWords("Hello, World 42!"), tokenizeWords("---"), copyMatches("a1b2c"), boundMatchesOrEmpty("x9y"), appendToMatches("hi there", "!"), chainedMatchOrEmpty("123", "ab"), passGlobalAsRegExp("abc")]'),
+    [["hello", "world", "42"], [], ["a", "b", "c"], ["x", "y"], ["hi", "there", "!"], ["ab"], "abc"], "regexp-match-array-to-string-array: global match produces dense writable string arrays");
   assert.equal(runExample(negative("invalid-regexp-capture-group-index"),
     'invalidCaptureGroupIndex("b") === undefined'),
     true, "invalid-regexp-capture-group-index: unmatched optional capture group m[1] reads undefined at string");
+  assert.equal(runExample(negative("invalid-regexp-non-global-match-to-string-array"),
+    'nonGlobalToStringArray("b")[1] === undefined'),
+    true, "invalid-regexp-non-global-match-to-string-array: non-global match array holds undefined at unmatched optional capture");
+  assert.equal(runExample(negative("invalid-regexp-dynamic-match-to-string-array"),
+    'dynamicRegExpToStringArray("b", /(a)?(b)/)[1] === undefined'),
+    true, "invalid-regexp-dynamic-match-to-string-array: dynamic match array holds undefined at unmatched optional capture");
+  assert.equal(runExample(negative("invalid-regexp-global-match-pop-read"),
+    'popThenFirst("abc") === undefined'),
+    true, "invalid-regexp-global-match-pop-read: popping a global match array empties it so m[0] reads undefined at string");
 }

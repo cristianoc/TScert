@@ -430,3 +430,21 @@ export interface NativeMapView<K, V> {
   values(): Effects<{}, NativeCollectionIterator<V>>;
   entries(): Effects<{}, NativeCollectionIterator<[K, V]>>;
 }
+
+/**
+ * Structural sync iterable consumed by host collection constructors (`new Set`,
+ * `new Map`) at top effect (`any`): `[Symbol.iterator]()` yields an iterator
+ * whose `next()` produces `{ readonly done?: false | undefined; readonly value: T } | { readonly done: true }`.
+ * Under TScert's caller and array invariants (`DESIGN.md`, "Trust surface"),
+ * yielded `readonly [K, V]` pairs are ordinary dense arrays with plain data
+ * elements at `0` and `1` and `Set.prototype.add` / `Map.prototype.set` on the
+ * fresh collection never throw, so `IteratorClose` is not entered.
+ * @typeModule tscert/collections
+ */
+export interface SyncIterable<T> {
+  [Symbol.iterator](): {
+    next():
+      | { readonly done?: false | undefined; readonly value: T }
+      | { readonly done: true };
+  };
+}
