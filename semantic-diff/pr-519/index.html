@@ -179,9 +179,9 @@ ul.effect .pipeline { color:var(--muted) } ul.effect .now.unsound { color:#b3261
 .ins-facts-head.ins-diff-add, .ins-facts-head.ins-diff-del { padding-left:12px; margin-left:20px }
 .ins-banner.ins-diff-add, .ins-banner.ins-diff-del, .ins-node.stopped.ins-diff-del, .ins-stop.ins-diff-del, .ins-fact.ins-diff-add, .ins-fact.ins-diff-del { box-shadow:none }
 a { color:var(--accent) } :focus-visible { outline:2px solid var(--accent); outline-offset:2px }
-@media (max-width:520px) { dl.facts { grid-template-columns:minmax(0,1fr) } .card > header { flex-direction:column } }</style></head><body><main><header><h1>Commit Records</h1><p class="lede">1 commit, rendered from their records.</p></header>
-<section><h2>Branches</h2><ul class="summary"><li><a href="#g-pr-519"><code>ef8c0f0e650ae49ad9d14db73c60ddadc812d24e..pr-519</code></a><ul><li>1 commit</li><li>changes: 1 Example</li><li>parts: <span class="chip">tests</span></li><li>wire: none</li></ul></li></ul></section>
-<h2 id="g-pr-519"><code>ef8c0f0e650ae49ad9d14db73c60ddadc812d24e..pr-519</code></h2><article class="card" id="c-90c6d74bc"><header><div><div class="sha">90c6d74bc · cristianocalcagno-m · Dec 26, 19:39</div><h3>Add Map/Set copy and RegExp match gap cases</h3></div><span class="pill neutral">no-behaviour-change</span></header>
+@media (max-width:520px) { dl.facts { grid-template-columns:minmax(0,1fr) } .card > header { flex-direction:column } }</style></head><body><main><header><h1>Commit Records</h1><p class="lede">2 commits, rendered from their records.</p></header>
+<section><h2>Branches</h2><ul class="summary"><li><a href="#g-pr-519"><code>aa32d8cef03cd8b851e91299b2fdc9a31a08224c..pr-519</code></a><ul><li>2 commits</li><li>changes: 1 Example, 2 Trust, 1 Proposal</li><li>parts: <span class="chip">tests</span> <span class="chip">lean-synthesis</span> <span class="chip">tools-contracts</span> <span class="chip">tools-regexp</span> <span class="chip">docs</span></li><li>new trust: <span class="trust">audited ECMA-262 Set/Map top-effect SyncIterable constructor forms and global RegExp.prototype[@@match] writable string[] | null signature, checked under Node</span></li><li>wire: none</li></ul></li></ul></section>
+<h2 id="g-pr-519"><code>aa32d8cef03cd8b851e91299b2fdc9a31a08224c..pr-519</code></h2><article class="card" id="c-0efe6f7c4"><header><div><div class="sha">0efe6f7c4 · cristianocalcagno-m · Dec 26, 19:39</div><h3>Add Map/Set copy and RegExp match gap cases</h3></div><span class="pill neutral">no-behaviour-change</span></header>
 <h4 class="change">Why</h4><div class="prose"><p>Two sound TypeScript patterns are currently refused and need general rules, beside one unsafe control that must remain refused: - The Map and Set copy constructors iterate a ReadonlyMap or ReadonlySet and allocate independent mutable collections. - A global RegExp match returns a RegExpMatchArray, which extends Array&lt;string&gt;; a null fallback or Array.from produces a dense string[]. - An optional capture group reads undefined at runtime when it did not participate, although TypeScript types that indexed read as string.</p></div>
 <h4 class="change"><span class="act added">added</span>Example</h4><div class="versions"><figure><figcaption>Before</figcaption><pre class="code"><span class="ln del"><span class="tk-t">None</span> <span class="tk-k">of</span> these three programs was registered <span class="tk-k">in</span> <span class="tk-s">`pipeline/cases.mts`</span>.</span></pre></figure><figure><figcaption>After</figcaption><pre class="code"><span class="ln add"><span class="tk-s">`map-set-copy-constructor-refused`</span> and</span><span class="ln add"><span class="tk-s">`regexp-match-array-to-string-array-refused`</span> register their current</span><span class="ln add"><span class="tk-s">`unverified`</span>/<span class="tk-s">`search`</span> refusals <span class="tk-k">as</span> named gaps.</span><span class="ln add"><span class="tk-s">`invalid-regexp-capture-group-index`</span> registers the negative control.</span><span class="ln add"><span class="tk-t">Their</span> sources are under <span class="tk-s">`pipeline/examples/`</span>, and <span class="tk-s">`tests/node-runs.mts`</span></span><span class="ln add">records the independent copies, dense match results, and <span class="tk-k">undefined</span></span><span class="ln add">optional capture read.</span></pre></figure></div>
 <h4 class="change">Effect</h4><ul class="effect"><li><code>Each of the three named cases passes `pipeline/run-cases.mts` against</code></li><li><code>its expected current outcome. The strict tools TypeScript check,</code></li><li><code>`tests/docs.mts`, `tests/node-runs.mts`, and Prettier checks pass.</code></li><li><code>No verifier or front-end behaviour changed.</code></li></ul>
@@ -191,5 +191,130 @@ a { color:var(--accent) } :focus-visible { outline:2px solid var(--accent); outl
  pipeline/examples/map-set-copy-constructor-refused.ts        | 12 ++++++++++++
  .../examples/regexp-match-array-to-string-array-refused.ts   | 11 +++++++++++
  tests/node-runs.mts                                          |  9 +++++++++</pre></details>
+</article>
+<article class="card" id="c-8e2c96af4"><header><div><div class="sha">8e2c96af4 · Cristiano Calcagno · Dec 27, 03:53</div><h3>Verify Map/Set SyncIterable copy constructors and global RegExp match string[]</h3></div><span class="pill ok">verified</span></header>
+<h4 class="change">Why</h4><div class="prose"><p><code>new Map(src)</code> / <code>new Set(src)</code> on <code>ReadonlyMap</code>, <code>ReadonlySet</code>, general <code>Iterable</code>, optional/nullable array fallbacks, and collection iterators were refused even at top effect (<code>any</code>) because <code>globals.d.ts</code> only stated empty-effect host forms (<code>NativeSetView</code>, <code>NativeMapView</code>, <code>readonly T[]</code>, <code>string</code>). Independently, global <code>text.match(/.../g)</code> only stated the readonly non-empty tuple signature <code>readonly [string, ...string[]] | null</code>, so returning or mutating a global match array as <code>string[]</code> (e.g. <code>text.toLowerCase().match(/[a-z0-9]+/g) ?? []</code>) was refused.</p></div>
+<h4 class="change"><span class="act added">added</span>Trust <span class="target">SyncIterable and top-effect Set/Map constructors</span></h4><div class="prose"><p>Declares the generic <code>@typeModule tscert/collections</code> template <code>SyncIterable&lt;T&gt;</code> in <code>tools/contracts/collections.d.ts</code> (parallel to <code>NativeSetView&lt;T&gt;</code> and <code>NativeMapView&lt;K, V&gt;</code>): <code>[Symbol.iterator](): { next(): { readonly done?: false | undefined; readonly value: T } | { readonly done: true } }</code>. Adds definite and optional/nullable top-effect (<code>any</code>, <code>FreshObject</code>) constructor forms to <code>Set</code> and <code>Map</code> in <code>tools/contracts/globals.d.ts</code> after the existing empty-effect host forms. Host <code>Set</code> / <code>Map</code> / array / string inputs continue to select the empty-effect (<code>{}</code>) host forms first, while structural iterables are admitted at <code>any</code> and remain refused at <code>Effects&lt;{}, ...&gt;</code> (preserving the Node spine-mutation witnesses in <code>invalid-set-from-readonly-set</code>, <code>invalid-map-from-readonly-map</code>, <code>invalid-set-copy-readonly</code>, <code>invalid-set-iterator-construction</code>, and <code>invalid-map-constructor-readonly-or-empty</code>).</p></div>
+<h4 class="change"><span class="act modified">modified</span>Trust <span class="target">global RegExp [Symbol.match]</span></h4><div class="prose"><p>In <code>tools/regexp.mts</code>, gives global native regex literals (<code>shape !== null &amp;&amp; shape.global</code>) the intersection of the non-empty readonly view <code>(string) =&gt; readonly [string, ...string[]] | null</code> and the writable dense array signature <code>(string) =&gt; string[] | null</code> on <code>[Symbol.match]</code>, matching ECMA-262 <code>RegExp.prototype[@@match]</code> allocating a fresh dense <code>string[]</code> while preserving <code>N(Σ) &lt;= ⟦RegExp⟧</code> and <code>all[0] : string</code>. Non-global regex literals and conservative <code>RegExp</code> annotations omit the <code>string[] | null</code> arm because optional capture slots can hold <code>undefined</code>.</p></div>
+<h4 class="change"><span class="act modified">modified</span>Proposal <span class="target">Synthesis general-array selection</span></h4><div class="prose"><p>Extends <code>Synthesis.lean</code>'s existing <code>generalCalls</code> / <code>expectsMutableGeneralArray</code> mechanism to <code>matchBinder</code>'s method branch (requiring matching arity and <code>expectsMutableGeneralArray</code> on the selected overload) and scopes <code>generalTargetSpans l</code> into <code>generalCalls</code> while walking the left-hand side of <code>.coalesce</code> when <code>expectsMutableGeneralArray</code> holds, without injecting <code>null | undefined</code> into <code>expr</code>'s hint.</p></div>
+<h4 class="change">Inspection <span class="target">map-set-copy-constructor.ts#cloneReadonlyMap -dcalculus</span></h4><details class="ins-src"><summary>Source: <code>pipeline/examples/map-set-copy-constructor.ts</code></summary><pre class="code"><span class="tk-c">// Cloning a ReadonlyMap, ReadonlySet, general Iterable, optional/nullable</span>
+<span class="tk-c">// fallback, or collection iterator through the ES2015 Map / Set constructors.</span>
+<span class="tk-c">// Both constructors consume `SyncIterable` at top effect (`any`) and allocate</span>
+<span class="tk-c">// a fresh mutable collection without aliasing the input backing store.</span>
+<span class="tk-k">export</span> <span class="tk-k">function</span> cloneReadonlyMap(
+  src: <span class="tk-t">ReadonlyMap</span>&lt;string, number&gt;,
+): <span class="tk-t">Map</span>&lt;string, number&gt; {
+  <span class="tk-k">return</span> <span class="tk-k">new</span> <span class="tk-t">Map</span>&lt;string, number&gt;(src);
+}
+
+<span class="tk-k">export</span> <span class="tk-k">function</span> cloneReadonlySet(src: <span class="tk-t">ReadonlySet</span>&lt;string&gt;): <span class="tk-t">Set</span>&lt;string&gt; {
+  <span class="tk-k">return</span> <span class="tk-k">new</span> <span class="tk-t">Set</span>&lt;string&gt;(src);
+}
+
+<span class="tk-k">export</span> <span class="tk-k">function</span> cloneReadonlyMapInferred(
+  src: <span class="tk-t">ReadonlyMap</span>&lt;string, number&gt;,
+): <span class="tk-t">Map</span>&lt;string, number&gt; {
+  <span class="tk-k">return</span> <span class="tk-k">new</span> <span class="tk-t">Map</span>(src);
+}
+
+<span class="tk-k">export</span> <span class="tk-k">function</span> cloneReadonlySetInferred(
+  src: <span class="tk-t">ReadonlySet</span>&lt;string&gt;,
+): <span class="tk-t">Set</span>&lt;string&gt; {
+  <span class="tk-k">return</span> <span class="tk-k">new</span> <span class="tk-t">Set</span>(src);
+}
+
+<span class="tk-k">export</span> <span class="tk-k">function</span> fromIterableSet(values: <span class="tk-t">Iterable</span>&lt;string&gt;): <span class="tk-t">Set</span>&lt;string&gt; {
+  <span class="tk-k">return</span> <span class="tk-k">new</span> <span class="tk-t">Set</span>(values);
+}
+
+<span class="tk-k">export</span> <span class="tk-k">function</span> fromIterableMap(
+  entries: <span class="tk-t">Iterable</span>&lt;<span class="tk-k">readonly</span> [string, number]&gt;,
+): <span class="tk-t">Map</span>&lt;string, number&gt; {
+  <span class="tk-k">return</span> <span class="tk-k">new</span> <span class="tk-t">Map</span>(entries);
+}
+
+<span class="tk-k">export</span> <span class="tk-k">function</span> cloneOptionalReadonlySet(scope: {
+  aliases?: <span class="tk-t">ReadonlySet</span>&lt;string&gt;;
+}): <span class="tk-t">Set</span>&lt;string&gt; {
+  <span class="tk-k">return</span> <span class="tk-k">new</span> <span class="tk-t">Set</span>&lt;string&gt;(scope.aliases ?? []);
+}
+
+<span class="tk-k">export</span> <span class="tk-k">function</span> cloneNullableReadonlyMap(
+  src: <span class="tk-t">ReadonlyMap</span>&lt;string, number&gt; | <span class="tk-k">null</span>,
+): <span class="tk-t">Map</span>&lt;string, number&gt; {
+  <span class="tk-k">return</span> <span class="tk-k">new</span> <span class="tk-t">Map</span>&lt;string, number&gt;(src);
+}
+
+<span class="tk-k">export</span> <span class="tk-k">function</span> uniqueKeysCount(m: <span class="tk-t">Map</span>&lt;string, number&gt;): number {
+  <span class="tk-k">return</span> <span class="tk-k">new</span> <span class="tk-t">Set</span>(m.keys()).size;
+}</pre></details><div class="versions stacked"><figure><figcaption>Before</figcaption><div class="inspection"><div class="ins-panel summary"><div class="ins-unit ins-diff-del"><span class="ins-mark fail">✗</span><span class="unit">cloneReadonlyMap@250</span><span class="verdict principled">[unverified]</span></div><div class="ins-raw ins-diff-del">subtype [arg <span class="ins-slot">#0</span> (<span class="ins-slot">%src</span>)]: { readonly size: number } &lt;: <span class="tk-k">undefined</span> | readonly readonly […, …][] ✗</div></div></div></figure><figure><figcaption>After</figcaption><div class="inspection"><div class="ins-panel summary"><div class="ins-unit ins-diff-add"><span class="ins-mark ok">✓</span><span class="unit">cloneReadonlyMap@321</span><span class="verdict ok">[verified]</span><span class="ins-chip ok">certified</span><span class="ins-eff-text">any · FreshObj</span></div><div class="ins-node ins-diff-add"><span class="ins-nmark"> </span><span class="ins-nid">n1:</span><span class="ins-term"><span class="ins-slot">%Map</span> = <span class="ins-slot">%Map</span> : <span class="tk-k">new</span> ({}) =&gt; { readonly clear: …; readonly delete: …; readonly set: …; readonly size: …, … }</span><span class="ins-cont">→ n0</span></div><div class="ins-node ins-diff-add"><span class="ins-nmark"> </span><span class="ins-nid">n0:</span><span class="ins-term"><span class="ins-slot">%2</span> = <span class="tk-k">new</span> <span class="ins-slot">%Map</span>(<span class="ins-slot">%src</span>) : { readonly clear: () =&gt; …; readonly delete: (…) =&gt; …; readonly set: (…, …) =&gt; …; readonly size: number, … };  return <span class="ins-slot">%2</span></span></div></div></div></figure></div>
+<h4 class="change">Inspection <span class="target">regexp-match-array-to-string-array.ts#tokenizeWords -dcalculus</span></h4><details class="ins-src"><summary>Source: <code>pipeline/examples/regexp-match-array-to-string-array.ts</code></summary><pre class="code"><span class="tk-c">// Global String.prototype.match(/.../g) allocates a fresh dense writable</span>
+<span class="tk-c">// string[] on every match (ECMA-262 RegExp.prototype[@@match]), so its</span>
+<span class="tk-c">// `[Symbol.match]` states both the non-empty readonly tuple signature and the</span>
+<span class="tk-c">// writable dense `string[] | null` signature.</span>
+<span class="tk-k">export</span> <span class="tk-k">function</span> tokenizeWords(text: string): string[] {
+  <span class="tk-k">return</span> text.toLowerCase().match(/[a-z0-<span class="tk-n">9</span>]+/g) ?? [];
+}
+
+<span class="tk-k">export</span> <span class="tk-k">function</span> copyMatches(text: string): string[] {
+  <span class="tk-k">const</span> matches = text.match(/[a-z]+/g);
+  <span class="tk-k">return</span> matches === <span class="tk-k">null</span> ? [] : <span class="tk-t">Array</span>.<span class="tk-k">from</span>(matches);
+}
+
+<span class="tk-k">export</span> <span class="tk-k">function</span> boundMatchesOrEmpty(text: string): string[] {
+  <span class="tk-k">const</span> matches = text.match(/[a-z]+/g);
+  <span class="tk-k">return</span> matches ?? [];
+}
+
+<span class="tk-k">export</span> <span class="tk-k">function</span> appendToMatches(text: string, suffix: string): string[] {
+  <span class="tk-k">const</span> matches = text.match(/[a-z]+/g);
+  <span class="tk-k">if</span> (matches === <span class="tk-k">null</span>) <span class="tk-k">return</span> [suffix];
+  matches.push(suffix);
+  <span class="tk-k">return</span> matches;
+}
+
+<span class="tk-k">export</span> <span class="tk-k">function</span> chainedMatchOrEmpty(a: string, b: string): string[] {
+  <span class="tk-k">return</span> a.match(/[a-z]+/g) ?? b.match(/[a-z]+/g) ?? [];
+}
+
+<span class="tk-k">function</span> runDynamic(text: string, re: <span class="tk-t">RegExp</span>): string | <span class="tk-k">null</span> {
+  <span class="tk-k">const</span> m = text.match(re);
+  <span class="tk-k">return</span> m ? m[<span class="tk-n">0</span>] : <span class="tk-k">null</span>;
+}
+
+<span class="tk-c">// A global regex literal still meets `RegExp` (`N(Σ) &lt;= ⟦RegExp⟧`).</span>
+<span class="tk-k">export</span> <span class="tk-k">function</span> passGlobalAsRegExp(text: string): string | <span class="tk-k">null</span> {
+  <span class="tk-k">return</span> runDynamic(text, /[a-z]+/g);
+}</pre></details><div class="versions stacked"><figure><figcaption>Before</figcaption><div class="inspection"><div class="ins-panel summary"><div class="ins-unit ins-diff-del"><span class="ins-mark fail">✗</span><span class="unit">tokenizeWords@252</span><span class="verdict principled">[unverified]</span></div><div class="ins-raw ins-diff-del">subtype [var <span class="ins-slot">%8</span>]: readonly [string, ...string[]] &lt;: string[] ✗</div></div></div></figure><figure><figcaption>After</figcaption><div class="inspection"><div class="ins-panel summary"><div class="ins-unit ins-diff-add"><span class="ins-mark ok">✓</span><span class="unit">tokenizeWords@288</span><span class="verdict ok">[verified]</span><span class="ins-chip ok">certified</span><span class="ins-eff-text">{ values: scalar } · on <span class="tk-k">throw</span>: any · preservesPublicHeap</span></div><div class="ins-node ins-diff-add"><span class="ins-nmark"> </span><span class="ins-nid">n4:</span><span class="ins-term"><span class="ins-slot">%8</span> = <span class="ins-slot">%4</span>.call(<span class="tk-k">undefined</span>, <span class="ins-slot">%6</span>, <span class="ins-slot">%7</span>) : <span class="tk-k">null</span> | string[]</span><span class="ins-cont">→ n3</span></div><div class="ins-node ins-diff-add"><span class="ins-nmark"> </span><span class="ins-nid">n3:</span><span class="ins-term">if (<span class="ins-slot">%8</span> == <span class="tk-k">null</span>) → <span class="ins-slot">n0</span> else → <span class="ins-slot">n1</span></span><span class="ins-role">expression-dispatch</span></div><div class="ins-node ins-diff-add"><span class="ins-nmark"> </span><span class="ins-nid">n1:</span><span class="ins-term">return <span class="ins-slot">%8</span> : string[]</span><span class="ins-role">return-contract</span></div></div></div></figure></div>
+<h4 class="change">Soundness</h4><div class="prose"><p>Under ECMA-262 <code>sec-set-iterable</code> / <code>sec-add-entries-from-iterable</code> and TScert's caller/array invariants (<code>DESIGN.md</code>, &quot;Trust surface&quot;), yielded <code>readonly [K, V]</code> pairs are ordinary dense arrays with plain data elements at <code>0</code> and <code>1</code>, and unmodified <code>Set.prototype.add</code> / <code>Map.prototype.set</code> on the fresh collection never throw or expose the collection before return, so <code>IteratorClose</code> is not entered and <code>FreshObject</code> holds at top effect (<code>any</code>, with no <code>preservesPublic</code>/<code>preservesPublicHeap</code>). Under ECMA-262 <code>RegExp.prototype[@@match]</code>, every non-null global match allocates a fresh dense writable <code>string[]</code> of length &gt;= 1; stating both signatures as an intersection on <code>[Symbol.match]</code> forces each call to select one signature, preventing any single result from being both mutated and indexed as permanently non-empty (<code>invalid-regexp-global-match-pop-read</code>). Changes in <code>Synthesis.lean</code> are untrusted proposal synthesis only; <code>SinglePass</code> and <code>unitAccepted_sound</code> are unchanged.</p></div>
+<h4 class="change">Validation</h4><div class="prose"><p><code>lake build verifier</code> passed (1213 jobs). <code>(cd tools &amp;&amp; npx tsc -p tsconfig.json)</code> and <code>(cd tools/contracts &amp;&amp; npx tsc -p tsconfig.json)</code> passed. <code>tests/docs.mts</code>, <code>tests/json-field-names.mts</code>, <code>tests/builtin-trust.mts</code>, <code>tests/contract-rows.mts</code>, <code>tests/axiom-check-imports.mts</code>, <code>tools/unchecked.mts</code>, <code>tests/node-runs.mts</code>, <code>tests/regexp-shapes.mts</code>, and all 184 <code>tests/single-pass-controls.mts</code> passed. Targeted pipeline batches passed: <code>regexp</code> (35/35), <code>set-</code> (31/31), <code>map-set</code> (5/5), <code>invalid-map-from</code> (1/1), <code>invalid-map-constructor</code> (1/1), <code>collection</code> (49/49), <code>nullish</code> (12/12). Prettier <code>--check</code> on all touched <code>.ts</code>/<code>.d.ts</code> files and <code>git diff --check</code> passed.</p></div>
+<dl class="facts"><dt>Parts</dt><dd><span class="chip">lean-synthesis</span> <span class="chip">tools-contracts</span> <span class="chip">tools-regexp</span> <span class="chip">docs</span> <span class="chip">tests</span></dd><dt>Wire</dt><dd>none</dd><dt>Trust</dt><dd><span class="trust">audited ECMA-262 Set/Map top-effect SyncIterable constructor forms and global RegExp.prototype[@@match] writable string[] | null signature, checked under Node</span></dd><dt>Tests</dt><dd>map-set-copy-constructor regexp-match-array-to-string-array invalid-regexp-capture-group-index invalid-regexp-non-global-match-to-string-array invalid-regexp-dynamic-match-to-string-array invalid-regexp-global-match-pop-read invalid-set-from-readonly-set invalid-map-from-readonly-map invalid-set-copy-readonly invalid-set-iterator-construction invalid-map-constructor-readonly-or-empty effects-nullish-coalesce</dd></dl>
+<details><summary>27 files changed, 353 insertions(+), 128 deletions(-)</summary><pre class="code"> docs/SOURCE-CONTRACTS.md                           | 53 +++++++++---
+ docs/SOURCE-REWRITES.md                            | 16 ++--
+ lean/Verification/Source/Synthesis.lean            | 97 ++++++++++++++--------
+ pipeline/cases.mts                                 | 28 ++++---
+ pipeline/examples/effects-nullish-coalesce.ts      | 16 ++++
+ pipeline/examples/invalid-map-from-readonly-map.ts | 12 +--
+ ...invalid-regexp-dynamic-match-to-string-array.ts |  7 ++
+ .../invalid-regexp-global-match-pop-read.ts        |  9 ++
+ ...alid-regexp-non-global-match-to-string-array.ts |  6 ++
+ pipeline/examples/invalid-set-copy-readonly.ts     |  6 +-
+ pipeline/examples/invalid-set-from-readonly-set.ts |  8 +-
+ .../examples/invalid-set-iterator-construction.ts  |  8 +-
+ .../examples/map-set-copy-constructor-refused.ts   | 12 ---
+ pipeline/examples/map-set-copy-constructor.ts      | 51 ++++++++++++
+ .../regexp-match-array-to-string-array-refused.ts  | 11 ---
+ .../examples/regexp-match-array-to-string-array.ts | 38 +++++++++
+ tests/node-runs.mts                                | 27 ++++--
+ tools/array-prototype.mts                          | 12 +--
+ tools/contracts/README.md                          |  4 +-
+ tools/contracts/collections.d.ts                   | 18 ++++
+ tools/contracts/globals.d.ts                       | 10 +++
+ tools/contracts/helpers.d.ts                       |  3 +
+ tools/foreign-contracts.mts                        | 10 +--
+ tools/intrinsics.mts                               |  2 +-
+ tools/library-globals.mts                          |  7 +-
+ tools/regexp.mts                                   |  6 +-
+ tools/shadow-contracts.mts                         |  4 +-</pre></details>
 </article>
 </main></body></html>
