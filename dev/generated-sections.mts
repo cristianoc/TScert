@@ -30,6 +30,7 @@ import {
   pairedCertificatesFor,
   type CatalogField,
   type CatalogInductiveRule,
+  type CatalogOverloadHelper,
   type CatalogOverloadRule,
   type RuleCatalog,
 } from "../tools/rule-catalog.mts";
@@ -931,24 +932,28 @@ function shortLeanDecl(full: string): string {
   return parts.slice(-2).join(".");
 }
 
-function groupOverloadRules(rules: readonly CatalogOverloadRule[]): {
+function groupOverloadRules(cat: RuleCatalog): {
   group: string;
   groupTitle: string;
   inductive: string;
   orderDef: string;
+  dispatcher: string;
   trust: string;
   items: CatalogOverloadRule[];
+  helpers: CatalogOverloadHelper[];
 }[] {
   const out: {
     group: string;
     groupTitle: string;
     inductive: string;
     orderDef: string;
+    dispatcher: string;
     trust: string;
     items: CatalogOverloadRule[];
+    helpers: CatalogOverloadHelper[];
   }[] = [];
   const byGroup = new Map<string, (typeof out)[number]>();
-  for (const r of rules) {
+  for (const r of cat.overload) {
     let entry = byGroup.get(r.group);
     if (entry === undefined) {
       entry = {
@@ -956,35 +961,68 @@ function groupOverloadRules(rules: readonly CatalogOverloadRule[]): {
         groupTitle: r.groupTitle,
         inductive: r.inductive,
         orderDef: r.orderDef,
+        dispatcher: r.dispatcher,
         trust: r.trust,
         items: [],
+        helpers: [],
       };
       byGroup.set(r.group, entry);
       out.push(entry);
     }
     entry.items.push(r);
   }
+  for (const entry of out) {
+    const uniqueDisps = new Set(entry.items.map((r) => r.dispatcher).filter((d) => d !== ""));
+    entry.dispatcher = uniqueDisps.size === 1 && entry.items.every((r) => r.dispatcher !== "") ? [...uniqueDisps][0] ?? "" : "";
+  }
+  for (const h of cat.overloadHelpers) {
+    const entry = byGroup.get(h.group);
+    if (entry !== undefined) entry.helpers.push(h);
+  }
   return out;
 }
 
 function overloadRulesMarkdown(cat: RuleCatalog): string {
-  const groups = groupOverloadRules(cat.overload);
+  const groups = groupOverloadRules(cat);
   const blocks: string[] = [];
   for (const g of groups) {
+    const hasFormalRules = g.items.some((r) => r.conclusion !== "");
+    const dispNote = g.dispatcher !== "" ? ` via \`${g.dispatcher}\`` : "";
     const lines: string[] = [
       `### ${g.groupTitle}`,
       "",
-      `Executed in \`${g.orderDef}\` order over \`${g.inductive}\` — **${g.trust}**.`,
+      `Executed in \`${g.orderDef}\` order over \`${g.inductive}\`${dispNote} — **${g.trust}**.`,
       "",
-      "| # | Rule | Behavior | Implementation |",
-      "| ---: | --- | --- | --- |",
     ];
-    for (const r of g.items) {
-      const desc = escapeTableCell(r.doc.replace(/\s+/g, " ").trim());
-      const impls = escapeTableCell(r.implementations.map((i) => `\`${shortLeanDecl(i)}\``).join(", "));
-      lines.push(`| ${r.rank} | \`${r.name}\` | ${desc} | ${impls} |`);
+    if (hasFormalRules) {
+      for (const r of g.items) {
+        lines.push(`#### #${r.rank} \`${r.name}\``, "");
+        if (r.doc !== "") lines.push(r.doc, "");
+        lines.push("```math", renderOverloadRuleMathBlock(r, 88), "```", "");
+        const impls = r.implementations.map((i) => `\`${shortLeanDecl(i)}\``).join(", ");
+        lines.push(`Declared by \`${r.declaration}\`; implemented by ${impls}.`, "");
+      }
+    } else {
+      lines.push(
+        "| # | Stage / Rule | Behavior | Implementation |",
+        "| ---: | --- | --- | --- |",
+      );
+      for (const r of g.items) {
+        const desc = escapeTableCell(r.doc.replace(/\s+/g, " ").trim());
+        const impls = escapeTableCell(r.implementations.map((i) => `\`${shortLeanDecl(i)}\``).join(", "));
+        lines.push(`| ${r.rank} | \`${r.name}\` | ${desc} | ${impls} |`);
+      }
+      lines.push("");
     }
-    blocks.push(lines.join("\n"));
+    if (g.helpers.length > 0) {
+      lines.push("**Defining equations & constants** (extracted from Lean):", "");
+      for (const h of g.helpers) {
+        if (h.doc !== "") lines.push(`- \`${h.name}\` (\`${shortLeanDecl(h.declaration)}\`): ${h.doc.replace(/\s+/g, " ").trim()}`);
+        else lines.push(`- \`${h.name}\` (\`${shortLeanDecl(h.declaration)}\`)`);
+        lines.push("", "```math", renderHelperMathBlock(h, 84), "```", "");
+      }
+    }
+    blocks.push(lines.join("\n").trimEnd());
   }
   return blocks.join("\n\n");
 }
@@ -1161,6 +1199,12 @@ const MATH_UNICODE: Readonly<Record<string, { tex: string; atom?: boolean }>> = 
   "≐": { tex: "\\doteq" },
   "…": { tex: "\\ldots", atom: true },
   "¬": { tex: "\\neg" },
+  "≜": { tex: "\\triangleq" },
+  "⇓": { tex: "\\Downarrow" },
+  "⇝": { tex: "\\leadsto" },
+  "▹": { tex: "\\triangleright" },
+  "⊓": { tex: "\\sqcap" },
+  "⊔": { tex: "\\sqcup" },
   "|": { tex: "\\mid" },
   "₀": { tex: "{}_0", atom: true },
   "₁": { tex: "{}_1", atom: true },
@@ -1241,6 +1285,11 @@ export function leanPropToKatex(readable: string): string {
       }
       continue;
     }
+    if (readable.startsWith("<|>", i)) {
+      tokens.push({ text: "\\mathbin{<\\!\\mid\\!>}", kind: "op" });
+      i += 3;
+      continue;
+    }
     if (readable.startsWith("++", i)) {
       tokens.push({ text: "\\mathbin{+\\!+}", kind: "op" });
       i += 2;
@@ -1265,6 +1314,20 @@ export function leanPropToKatex(readable: string): string {
       tokens.push({ text: "\\ldots", kind: "atom" });
       i += 3;
       continue;
+    }
+    if (readable[i] === "\"") {
+      let j = i + 1;
+      while (j < readable.length && readable[j] !== "\"") {
+        if (readable[j] === "\\") j++;
+        j++;
+      }
+      if (j < readable.length && readable[j] === "\"") {
+        const inner = readable.slice(i + 1, j);
+        const escaped = inner.replace(/[\\_{}%#&$]/g, (c) => (c === "\\" ? "\\textbackslash{}" : `\\${c}`));
+        tokens.push({ text: `\\mathtt{"${escaped}"}`, kind: "atom" });
+        i = j + 1;
+        continue;
+      }
     }
     const ch = readable[i] ?? "";
     const sym = MATH_UNICODE[ch];
@@ -1306,7 +1369,9 @@ export function leanPropToKatex(readable: string): string {
       }
       // Single-letter index subscript on an identifier (`Answers_G`, `Pred_H`, `Call_R`)
       const singleSub = /^([A-Za-z][A-Za-z0-9_']*)_([A-Z])$/.exec(word);
-      if (singleSub !== null && singleSub[1] !== undefined && singleSub[2] !== undefined) {
+      if (word === "_") {
+        tokens.push({ text: "\\_", kind: "atom" });
+      } else if (singleSub !== null && singleSub[1] !== undefined && singleSub[2] !== undefined) {
         tokens.push({ text: `\\mathrm{${escapeKatexText(singleSub[1])}}_${singleSub[2]}`, kind: "atom" });
       } else if (word.length === 1 || /^[A-Za-z][0-9']+$/.test(word)) {
         tokens.push({ text: word, kind: "atom" });
@@ -1326,6 +1391,16 @@ export function leanPropToKatex(readable: string): string {
     i++;
   }
 
+  const keywordAtoms = new Set([
+    "\\mathrm{if}",
+    "\\mathrm{then}",
+    "\\mathrm{else}",
+    "\\mathrm{let}",
+    "\\mathrm{in}",
+    "\\mathrm{match}",
+    "\\mathrm{with}",
+    "\\mathrm{fun}",
+  ]);
   let out = "";
   for (let k = 0; k < tokens.length; k++) {
     const cur = tokens[k];
@@ -1333,7 +1408,12 @@ export function leanPropToKatex(readable: string): string {
     if (cur.kind === "space") {
       const prev = tokens[k - 1];
       const next = tokens[k + 1];
-      out += prev !== undefined && next !== undefined && prev.kind === "atom" && next.kind === "atom" ? "\\ " : " ";
+      const needsExplicitSpace =
+        prev !== undefined &&
+        next !== undefined &&
+        ((prev.kind === "atom" && (next.kind === "atom" || next.text === "\\forall" || next.text === "\\exists")) ||
+          keywordAtoms.has(prev.text));
+      out += needsExplicitSpace ? "\\ " : " ";
     } else {
       if (/\\[A-Za-z]+$/.test(out) && /^[A-Za-z]/.test(cur.text)) {
         out += " ";
@@ -1420,6 +1500,144 @@ export function renderRuleMathBlock(rule: CatalogInductiveRule, maxRowChars: num
         ? rows[0] ?? ""
         : `\\begin{gathered} ${rows.join(" \\\\ ")} \\end{gathered}`;
   return `\\frac{${num}}{${concl}}\\ (\\textsf{${escapeKatexText(rule.name)}})`;
+}
+
+/** Render an ordered overload-policy inference rule extracted from its Lean
+ * dispatcher as a KaTeX / LaTeX `\frac{...}{...}\ (\textsf{name},\ \#rank)`
+ * expression. */
+export function renderOverloadRuleMathBlock(rule: CatalogOverloadRule, maxRowChars: number = 88): string {
+  const katexPrems = rule.premises.map(leanPropToKatex);
+  const concl = leanPropToKatex(rule.conclusion);
+  const rows = packBalancedRows(rule.premises, katexPrems, maxRowChars);
+  const num =
+    rows.length === 0
+      ? ""
+      : rows.length === 1
+        ? rows[0] ?? ""
+        : `\\begin{gathered} ${rows.join(" \\\\ ")} \\end{gathered}`;
+  return `\\frac{${num}}{${concl}}\\ (\\textsf{${escapeKatexText(rule.name)}},\\ \\#${rule.rank})`;
+}
+
+/** Split a long readable expression into balanced lines at top-level (depth 0)
+ * connectives (`∧`, `∨`, `|`, `else`, `in`) or top-level list commas so wide
+ * helper equations stay legible without extreme horizontal scaling. */
+function wrapReadableRhs(rhs: string, maxChars: number): string[] {
+  if (rhs.length <= maxChars) return [rhs];
+  // Wrap top-level list literals `[a, b, c, ...]` cleanly at commas.
+  if (rhs.startsWith("[") && rhs.endsWith("]")) {
+    const inner = rhs.slice(1, -1);
+    const items: string[] = [];
+    let cur = "";
+    let depth = 0;
+    let inStr = false;
+    for (let i = 0; i < inner.length; i++) {
+      const ch = inner[i] ?? "";
+      if (ch === "\"" && inner[i - 1] !== "\\") inStr = !inStr;
+      if (!inStr) {
+        if (ch === "(" || ch === "[" || ch === "{") depth++;
+        else if (ch === ")" || ch === "]" || ch === "}") depth = Math.max(0, depth - 1);
+        else if (ch === "," && depth === 0) {
+          items.push(cur.trim());
+          cur = "";
+          continue;
+        }
+      }
+      cur += ch;
+    }
+    if (cur.trim() !== "") items.push(cur.trim());
+    if (items.length > 4) {
+      const rows: string[] = [];
+      let row = "[";
+      for (let idx = 0; idx < items.length; idx++) {
+        const piece = items[idx] ?? "";
+        const suffix = idx + 1 < items.length ? "," : "]";
+        const candidate = row === "[" || row === "" ? `${row}${piece}${suffix}` : `${row} ${piece}${suffix}`;
+        if (row !== "[" && row !== "" && candidate.length > maxChars) {
+          rows.push(row);
+          row = `${piece}${suffix}`;
+        } else {
+          row = candidate;
+        }
+      }
+      if (row !== "") rows.push(row);
+      return rows;
+    }
+  }
+  const splitAtDepth = (text: string, maxDepth: number, breaks: readonly string[]): string[] => {
+    const parts: string[] = [];
+    let start = 0;
+    let depth = 0;
+    let inStr = false;
+    for (let i = 0; i < text.length; i++) {
+      const ch = text[i] ?? "";
+      if (ch === "\"" && text[i - 1] !== "\\") inStr = !inStr;
+      if (!inStr) {
+        if (ch === "(" || ch === "[" || ch === "{") depth++;
+        else if (ch === ")" || ch === "]" || ch === "}") depth = Math.max(0, depth - 1);
+        else if (depth <= maxDepth) {
+          const hit = breaks.find((b) => text.startsWith(b, i));
+          if (hit !== undefined && i - start >= 20) {
+            if (hit.startsWith(",")) {
+              parts.push(text.slice(start, i + 1).trimEnd());
+              start = i + 2;
+            } else {
+              parts.push(text.slice(start, i).trimEnd());
+              start = i + 1;
+            }
+          }
+        }
+      }
+    }
+    parts.push(text.slice(start).trim());
+    if (parts.length <= 1) return [text];
+    const packed: string[] = [];
+    let cur = parts[0] ?? "";
+    for (let k = 1; k < parts.length; k++) {
+      const nxt = parts[k] ?? "";
+      if (cur.length + 1 + nxt.length <= maxChars) {
+        cur = `${cur} ${nxt}`;
+      } else {
+        packed.push(cur);
+        cur = nxt;
+      }
+    }
+    if (cur !== "") packed.push(cur);
+    return packed;
+  };
+  const topBreaks = [" ∧ ", " ∨ ", " | ", " else ", " in ", " <|> "];
+  const innerBreaks = [" ∧ ", " ∨ ", " | ", " else ", " then ", " in ", " <|> ", ", let "];
+  const firstPass = splitAtDepth(rhs, 0, topBreaks);
+  const finalLines: string[] = [];
+  for (const line of firstPass) {
+    if (line.length <= maxChars + 10) {
+      finalLines.push(line);
+      continue;
+    }
+    let split = splitAtDepth(line, 1, innerBreaks);
+    if (split.some((l) => l.length > maxChars + 14)) {
+      split = split.flatMap((l) => (l.length > maxChars + 14 ? splitAtDepth(l, 2, innerBreaks) : [l]));
+    }
+    finalLines.push(...split);
+  }
+  return finalLines;
+}
+
+/** Render a kernel-extracted helper equation `lhs ≜ rhs` (or constant
+ * `name = value`) as KaTeX / LaTeX math, wrapping long RHS lines cleanly. */
+export function renderHelperMathBlock(helper: CatalogOverloadHelper, maxLineChars: number = 84): string {
+  const op = helper.isConst ? "=" : "\\triangleq";
+  const lhsTex = leanPropToKatex(helper.lhs);
+  if (helper.lhs.length + 3 + helper.rhs.length <= maxLineChars) {
+    return `${lhsTex} ${op} ${leanPropToKatex(helper.rhs)}`;
+  }
+  const lines = wrapReadableRhs(helper.rhs, Math.max(56, maxLineChars - 8));
+  if (lines.length === 1) {
+    return `${lhsTex} ${op} ${leanPropToKatex(lines[0] ?? helper.rhs)}`;
+  }
+  const rendered = lines.map((line, idx) =>
+    idx === 0 ? `${lhsTex} &${op} ${leanPropToKatex(line)}` : `&\\quad ${leanPropToKatex(line)}`,
+  );
+  return `\\begin{aligned}\n${rendered.join(" \\\\\n")}\n\\end{aligned}`;
 }
 
 function escapeLatexPlainChar(ch: string, next: string | undefined, isCode: boolean): string {
@@ -1637,29 +1855,85 @@ export function rulesLatex(cat: RuleCatalog, doc: RulesDocument): string {
     })
     .join("\n\n");
 
-  const overloadBlocks = groupOverloadRules(cat.overload)
+  const overloadBlocks = groupOverloadRules(cat)
     .map((g) => {
-      const rows = g.items
-        .map((r) => {
-          const impls = r.implementations.map((i) => escapeLatexCode(shortLeanDecl(i))).join(", ");
-          return `${r.rank} & ${escapeLatexCode(r.name)} & ${markdownProseToLatex(r.doc)} & ${impls} \\\\`;
-        })
-        .join("\n");
-      return [
+      const hasFormalRules = g.items.some((r) => r.conclusion !== "");
+      const dispNote = g.dispatcher !== "" ? ` via ${escapeLatexCode(g.dispatcher)}` : "";
+      const parts: string[] = [
+        `\\needspace{15\\baselineskip}`,
         `\\subsection{${escapeLatexProse(g.groupTitle)}}`,
-        `{\\raggedright\\noindent Executed in ${escapeLatexCode(g.orderDef)} order over ${escapeLatexCode(g.inductive)} --- \\textbf{${escapeLatexProse(g.trust)}}.\\par}`,
-        `{\\footnotesize`,
-        `\\begin{longtable}{@{}r >{\\raggedright\\arraybackslash}p{0.26\\linewidth} >{\\raggedright\\arraybackslash}p{0.42\\linewidth} >{\\raggedright\\arraybackslash}p{0.23\\linewidth}@{}}`,
-        `\\toprule`,
-        `\\textbf{\\#} & \\textbf{Rule} & \\textbf{Behavior} & \\textbf{Implementation} \\\\`,
-        `\\midrule`,
-        `\\endhead`,
-        `\\bottomrule`,
-        `\\endfoot`,
-        rows,
-        `\\end{longtable}`,
-        `}`,
-      ].join("\n");
+        `{\\raggedright\\noindent Executed in ${escapeLatexCode(g.orderDef)} order over ${escapeLatexCode(g.inductive)}${dispNote} --- \\textbf{${escapeLatexProse(g.trust)}}.\\par}\\smallskip`,
+      ];
+      if (hasFormalRules) {
+        for (const r of g.items) {
+          const impls = r.implementations.map((i) => escapeLatexCode(shortLeanDecl(i))).join(", ");
+          const rLines: string[] = [
+            `\\needspace{5\\baselineskip}`,
+            `\\subsubsection*{${r.rank}.\\ ${escapeLatexCode(r.name)}}\\label{rule:overload:${r.name}}`,
+          ];
+          if (r.doc !== "") rLines.push(markdownProseToLatex(r.doc));
+          rLines.push(fitMathLatex(renderOverloadRuleMathBlock(r, 84)));
+          rLines.push(
+            `{\\footnotesize\\raggedright\\noindent\\textbf{Declared:} ${escapeLatexCode(r.declaration)}; \\textbf{implemented by:} ${impls}.\\par}\\smallskip`,
+          );
+          parts.push(rLines.join("\n"));
+        }
+      } else {
+        const rows = g.items
+          .map((r) => {
+            const impls = r.implementations.map((i) => escapeLatexCode(shortLeanDecl(i))).join(", ");
+            return `${r.rank} & ${escapeLatexCode(r.name)} & ${markdownProseToLatex(r.doc)} & ${impls} \\\\`;
+          })
+          .join("\n");
+        if (g.items.length <= 12) {
+          parts.push(
+            [
+              `{\\footnotesize\\noindent`,
+              `\\begin{tabular}{@{}r >{\\raggedright\\arraybackslash}p{0.25\\linewidth} >{\\raggedright\\arraybackslash}p{0.43\\linewidth} >{\\raggedright\\arraybackslash}p{0.23\\linewidth}@{}}`,
+              `\\toprule`,
+              `\\textbf{\\#} & \\textbf{Stage / Rule} & \\textbf{Behavior} & \\textbf{Implementation} \\\\`,
+              `\\midrule`,
+              rows,
+              `\\bottomrule`,
+              `\\end{tabular}\\par}\\medskip`,
+            ].join("\n"),
+          );
+        } else {
+          parts.push(
+            [
+              `{\\footnotesize`,
+              `\\begin{longtable}{@{}r >{\\raggedright\\arraybackslash}p{0.25\\linewidth} >{\\raggedright\\arraybackslash}p{0.43\\linewidth} >{\\raggedright\\arraybackslash}p{0.23\\linewidth}@{}}`,
+              `\\toprule`,
+              `\\textbf{\\#} & \\textbf{Stage / Rule} & \\textbf{Behavior} & \\textbf{Implementation} \\\\`,
+              `\\midrule`,
+              `\\endfirsthead`,
+              `\\toprule`,
+              `\\textbf{\\#} & \\textbf{Stage / Rule} & \\textbf{Behavior} & \\textbf{Implementation} \\\\`,
+              `\\midrule`,
+              `\\endhead`,
+              `\\bottomrule`,
+              `\\endfoot`,
+              `\\bottomrule`,
+              `\\endlastfoot`,
+              rows,
+              `\\end{longtable}`,
+              `}`,
+            ].join("\n"),
+          );
+        }
+      }
+      if (g.helpers.length > 0) {
+        parts.push(`\\needspace{5\\baselineskip}\n\\paragraph*{Defining equations \\& constants} (extracted from Lean):`);
+        for (const h of g.helpers) {
+          const hLines: string[] = [
+            `\\needspace{4\\baselineskip}`,
+            `{\\footnotesize\\raggedright\\noindent ${escapeLatexCode(h.name)} (${escapeLatexCode(shortLeanDecl(h.declaration))})${h.doc !== "" ? `: ${markdownProseToLatex(h.doc)}` : ""}\\par}`,
+            fitMathLatex(renderHelperMathBlock(h, 82)),
+          ];
+          parts.push(hLines.join("\n"));
+        }
+      }
+      return parts.join("\n\n");
     })
     .join("\n\n");
 

@@ -127,93 +127,679 @@ proposal or lowering preference whose result `SinglePass` independently checks.
 <!-- generated: front-overload-selection -->
 ### General-array context triggers
 
-Executed in `Verification.SourceElaboration.Synthesis.GeneralArrayTrigger.order` order over `Verification.SourceElaboration.Synthesis.GeneralArrayTrigger` — **untrusted proposal (checked by SinglePass)**.
+Executed in `Verification.SourceElaboration.Synthesis.GeneralArrayTrigger.order` order over `Verification.SourceElaboration.Synthesis.GeneralArrayTrigger` via `Verification.SourceElaboration.Synthesis.matchesGeneralArrayTrigger` — **untrusted proposal (checked by SinglePass)**.
 
-| # | Rule | Behavior | Implementation |
-| ---: | --- | --- | --- |
-| 1 | `expectedMutableArray` | The effective expected type (`exp <\|> hints.lookup at_`) contains a mutable general array arm (no required positions) and no required-position tuple arm (`expectsMutableGeneralArray`). | `Synthesis.isGeneralArrayCall`, `Synthesis.expectsMutableGeneralArray` |
-| 2 | `coalesceOrConditional` | The call flows directly out of the left operand of `??` (recursing through nested `??` and `?:`, `generalTargetSpans`) into a mutable general array context. | `Synthesis.isGeneralArrayCall`, `Synthesis.exprAt` |
-| 3 | `nonReadOnlyBinding` | An unannotated `const` binding initialized directly from the call has a subsequent aliasing, escaping, storing, or mutating use (`readsOnlyStmts`). | `Synthesis.isGeneralArrayCall`, `Synthesis.readsOnlyStmts`, `Synthesis.stmt` |
+#### #1 `expectedMutableArray`
+
+The effective expected type (`exp <|> hints.lookup at_`) contains a mutable general array arm (no required positions) and no required-position tuple arm (`expectsMutableGeneralArray`).
+
+```math
+\frac{\mathrm{expectsMutableGeneralArray}_G(\mathrm{expEff})}{\mathrm{matchesGeneralArrayTrigger}_G(\mathrm{generalCalls},\ \mathrm{at\_},\ \mathrm{expEff},\ \mathrm{expectedMutableArray})}\ (\textsf{expectedMutableArray},\ \#1)
+```
+
+Declared by `Verification.SourceElaboration.Synthesis.GeneralArrayTrigger.expectedMutableArray`; implemented by `Synthesis.matchesGeneralArrayTrigger`, `Synthesis.isGeneralArrayCall`, `Synthesis.expectsMutableGeneralArray`, `Synthesis.hasRequiredTupleArm`.
+
+#### #2 `coalesceOrConditional`
+
+The call flows directly out of the left operand of `??` (recursing through nested `??` and `?:`, `generalTargetSpans`) into a mutable general array context.
+
+```math
+\frac{\exists (\mathrm{fst},\ \mathrm{snd}) \in \mathrm{generalCalls},\ \mathrm{fst} = \mathrm{at\_} \land \mathrm{snd} = \mathrm{coalesceOrConditional}}{\mathrm{matchesGeneralArrayTrigger}_G(\mathrm{generalCalls},\ \mathrm{at\_},\ \mathrm{expEff},\ \mathrm{coalesceOrConditional})}\ (\textsf{coalesceOrConditional},\ \#2)
+```
+
+Declared by `Verification.SourceElaboration.Synthesis.GeneralArrayTrigger.coalesceOrConditional`; implemented by `Synthesis.matchesGeneralArrayTrigger`, `Synthesis.isGeneralArrayCall`, `Synthesis.generalTargetSpans`, `Synthesis.exprAt`.
+
+#### #3 `nonReadOnlyBinding`
+
+An unannotated `const` binding initialized directly from the call has a subsequent aliasing, escaping, storing, or mutating use (`readsOnlyStmts`).
+
+```math
+\frac{\exists (\mathrm{fst},\ \mathrm{snd}) \in \mathrm{generalCalls},\ \mathrm{fst} = \mathrm{at\_} \land \mathrm{snd} = \mathrm{nonReadOnlyBinding}}{\mathrm{matchesGeneralArrayTrigger}_G(\mathrm{generalCalls},\ \mathrm{at\_},\ \mathrm{expEff},\ \mathrm{nonReadOnlyBinding})}\ (\textsf{nonReadOnlyBinding},\ \#3)
+```
+
+Declared by `Verification.SourceElaboration.Synthesis.GeneralArrayTrigger.nonReadOnlyBinding`; implemented by `Synthesis.matchesGeneralArrayTrigger`, `Synthesis.isGeneralArrayCall`, `Synthesis.readsOnlyStmts`, `Synthesis.arrayReadingMembers`, `Synthesis.stmt`.
+
+**Defining equations & constants** (extracted from Lean):
+
+- `hasRequiredTupleArm` (`Synthesis.hasRequiredTupleArm`): Whether `R` contains any array or tuple arm with required positions (whose required-position invariant forbids shrinking to a mutable general `T[]`).
+
+```math
+\begin{aligned}
+\mathrm{hasRequiredTupleArm}_G(R) &\triangleq \exists c \in \mathrm{expand}_G(R),\ \mathrm{match}\ c\ \mathrm{with} \\
+&\quad \mid \mathrm{refs}(\mathrm{first},\ [],\ \mathrm{views'},\ \_,\ \_,\ \_,\ \_) \Rightarrow \exists \mathrm{val} \in (\mathrm{views}(\mathrm{first}).\mathrm{lookup}(\mathrm{spineField}) \\
+&\quad \mathbin{<\!\mid\!>} \mathrm{views'}.\mathrm{lookup}(\mathrm{spineField})).\mathrm{map}(\mathrm{expand}_G),\ (\mathrm{match}\ \mathrm{val}\ \mathrm{with} \\
+&\quad \mid [\mathrm{list}(\mathrm{first'},\ [])] \Rightarrow \mathrm{first'}.\mathrm{required} \ne [] \mid \_ \Rightarrow \mathrm{false}) \\
+&\quad \mid \_ \Rightarrow \mathrm{false}
+\end{aligned}
+```
+
+- `expectsMutableGeneralArray` (`Synthesis.expectsMutableGeneralArray`): Whether `expected` contains a mutable general array arm (no required positions) and no tuple arm with required positions: returning a required-position tuple there fails because a mutable general array permits shrinking.
+
+```math
+\begin{aligned}
+\mathrm{expectsMutableGeneralArray}_G(\mathrm{expected}) &\triangleq \exists \mathrm{val} \in \mathrm{expected},\ \mathrm{let}\ \mathrm{cs} \mathrel{:=} \mathrm{expand}_G(\mathrm{val}) \\
+&\quad \mathrm{in}\ \mathrm{let}\ \mathrm{hasMutableGeneral} \mathrel{:=} \exists c \in \mathrm{cs},\ \mathrm{match}\ c\ \mathrm{with} \\
+&\quad \mid \mathrm{refs}(\mathrm{first},\ [],\ \_,\ \_,\ \_,\ \_,\ \_) \Rightarrow \exists \mathrm{val'} \in \mathrm{views}(\mathrm{first}).\mathrm{lookup}(\mathrm{spineField}).\mathrm{map}(\mathrm{expand}_G),\ (\mathrm{match}\ \mathrm{val'}\ \mathrm{with} \\
+&\quad \mid [\mathrm{list}(\mathrm{first'},\ [])] \Rightarrow \mathrm{first'}.\mathrm{required} = [] \mid \_ \Rightarrow \mathrm{false}) \\
+&\quad \mid \_ \Rightarrow \mathrm{false}\ \mathrm{in}\ \mathrm{hasMutableGeneral} \land \neg\mathrm{hasRequiredTupleArm}_G(\mathrm{val})
+\end{aligned}
+```
+
+- `generalTargetSpans` (`Synthesis.generalTargetSpans`): Call spans whose values flow directly out of an expression (through nullish coalescing and conditional branches) into a mutable general array context.
+
+```math
+\begin{aligned}
+\mathrm{generalTargetSpans}(x) &\triangleq \mathrm{match}\ x\ \mathrm{with}\ \mid \mathrm{call}(\mathrm{pos},\ \mathrm{callee},\ \mathrm{args},\ \mathrm{spreads},\ \mathrm{typeArgs},\ \mathrm{effectArgs}) \Rightarrow [\mathrm{call}(\mathrm{pos},\ \mathrm{callee},\ \mathrm{args},\ \mathrm{spreads},\ \mathrm{typeArgs},\ \mathrm{effectArgs}).\mathrm{span}] \\
+&\quad \mid \mathrm{invoke}(\mathrm{pos},\ \mathrm{callee},\ \mathrm{args},\ \mathrm{spreads},\ \mathrm{typeArgs}) \Rightarrow [\mathrm{invoke}(\mathrm{pos},\ \mathrm{callee},\ \mathrm{args},\ \mathrm{spreads},\ \mathrm{typeArgs}).\mathrm{span}] \\
+&\quad \mid \mathrm{coalesce}(\_,\ l,\ r) \Rightarrow \mathrm{generalTargetSpans}(l) \mathbin{+\!+} \mathrm{generalTargetSpans}(r) \\
+&\quad \mid \mathrm{ifBody}(\_,\ \_,\ t,\ f) \Rightarrow \mathrm{generalTargetSpans}(t) \mathbin{+\!+} \mathrm{generalTargetSpans}(f) \\
+&\quad \mid \_ \Rightarrow []
+\end{aligned}
+```
+
+- `arrayReadingMembers` (`Synthesis.arrayReadingMembers`): Array member names treated as read-only (non-mutating, non-aliasing) by `readsOnlyExpr`.
+
+```math
+\begin{aligned}
+\mathrm{arrayReadingMembers} &= [\mathtt{"map"},\ \mathtt{"filter"},\ \mathtt{"every"},\ \mathtt{"some"},\ \mathtt{"forEach"},\ \mathtt{"join"},\ \mathtt{"slice"},\ \mathtt{"at"}, \\
+&\quad \mathtt{"indexOf"},\ \mathtt{"lastIndexOf"},\ \mathtt{"includes"},\ \mathtt{"find"},\ \mathtt{"findIndex"},\ \mathtt{"flatMap"}, \\
+&\quad \mathtt{"reduce"},\ \mathtt{"reduceRight"},\ \mathtt{"entries"},\ \mathtt{"keys"},\ \mathtt{"values"},\ \mathtt{"concat"},\ \mathtt{"flat"}, \\
+&\quad \mathtt{"toString"}]
+\end{aligned}
+```
 
 ### Overload candidate preparation stages
 
 Executed in `Verification.SourceElaboration.Synthesis.OverloadCandidateStage.order` order over `Verification.SourceElaboration.Synthesis.OverloadCandidateStage` — **untrusted proposal (checked by SinglePass)**.
 
-| # | Rule | Behavior | Implementation |
+| # | Stage / Rule | Behavior | Implementation |
 | ---: | --- | --- | --- |
-| 1 | `generalArrayFilter` | When a `GeneralArrayTrigger` is active, filters non-generic matching overloads to drop required-position tuple results when a matching general overload exists (`generalArrayCallee`). | `Synthesis.applyCall`, `Synthesis.generalArrayCallee` |
+| 1 | `generalArrayFilter` | When a `GeneralArrayTrigger` is active, filters non-generic matching overloads to drop required-position tuple results when a matching general overload exists (`generalArrayCallee`). | `Synthesis.applyCall`, `Synthesis.generalArrayCallee`, `Synthesis.generalArrayOverloads`, `Synthesis.hasRequiredResult` |
 | 2 | `callableUnionMerge` | Merges a union of single-signature callables into one signature when every arm admits the actual argument count (`armsCall`). | `Synthesis.applyCall`, `Synthesis.armsCall`, `Synthesis.armsCallee` |
-| 3 | `arityAndVariadic` | Retains fixed signatures admitting `n` actuals (allowing omissible trailing parameters) and expands variadic and pack-rest signatures to `n`. | `Synthesis.applyCall`, `Synthesis.omissible` |
-| 4 | `singleCandidateContextualFit` | Fits literal-bounded arrays, generic tuple actuals (`tupleActual`), and bounded dictionary or tuple literals for a single generic candidate, plus holed actuals (`holedActuals`, also for multi-overload constructors) before binder inference. | `Synthesis.applyCall`, `Synthesis.tupleActual`, `Synthesis.holedActuals`, `Synthesis.fit` |
+| 3 | `arityAndVariadic` | Retains fixed signatures admitting `n` actuals (allowing omissible trailing parameters) and expands variadic and pack-rest signatures to `n`. | `Synthesis.applyCall`, `Synthesis.fitsArity`, `Synthesis.expandVariadicCandidate`, `Synthesis.omissible` |
+| 4 | `singleCandidateContextualFit` | Fits literal-bounded arrays, generic tuple actuals (`tupleActual`), and bounded dictionary or tuple literals for a single generic candidate, plus holed actuals (`holedActuals`, also for multi-overload constructors) before binder inference. | `Synthesis.applyCall`, `Synthesis.isLiteralLabel`, `Synthesis.tupleActual`, `Synthesis.holedActuals`, `Synthesis.holedActualsDepth`, `Synthesis.fit` |
 | 5 | `receiverFilter` | When candidates declare multiple distinct receiver types, retains those whose receiver (at receiver-inferred binders) admits the call's receiver, if any do. | `Synthesis.applyCall` |
 | 6 | `guardPromiseOrder` | Orders candidates whose callback parameters match the guard promises of passed actuals ahead of other candidates (`promisesOfActuals`). | `Synthesis.applyCall`, `Synthesis.promisesOfActuals` |
-| 7 | `multiOverloadCallbackProbe` | When more than one candidate remains, walks callback literals once against the first candidate's widest parameter signature (using `methodBinders` for unbound callback binders) to probe their types for overload ranking. | `Synthesis.applyCall`, `Synthesis.methodBinders`, `Synthesis.walkLambda` |
-| 8 | `multiOverloadLiteralFit` | When more than one non-generic candidate remains (and not retrying), fits object and array literals against the first distinct candidate parameter type they satisfy. | `Synthesis.applyCall`, `Synthesis.fit` |
+| 7 | `multiOverloadCallbackProbe` | When more than one candidate remains, walks callback literals once against the first candidate's widest parameter signature (using `methodBinders` for unbound callback binders) to probe their types for overload ranking. | `Synthesis.applyCall`, `Synthesis.callableSigsOf`, `Synthesis.widestOf`, `Synthesis.methodBinders`, `Synthesis.walkLambda` |
+| 8 | `multiOverloadLiteralFit` | When more than one non-generic candidate remains (and not retrying), fits object and array literals against the first distinct candidate parameter type they satisfy. | `Synthesis.applyCall`, `Synthesis.isLiteralDisambiguationArg`, `Synthesis.fit` |
+
+**Defining equations & constants** (extracted from Lean):
+
+- `hasRequiredResult` (`Synthesis.hasRequiredResult`): Whether a signature's result spine has at least one required tuple position.
+
+```math
+\begin{aligned}
+\mathrm{hasRequiredResult}_G(a) &\triangleq \exists \mathrm{val} \in \mathrm{spineOf}_G(a.\mathrm{result}).\mathrm{map}(\mathrm{expand}_G),\ \mathrm{match}\ \mathrm{val}\ \mathrm{with} \\
+&\quad \mid [\mathrm{list}(\mathrm{first},\ [])] \Rightarrow \mathrm{first}.\mathrm{required} \ne [] \mid \_ \Rightarrow \mathrm{false}
+\end{aligned}
+```
+
+- `generalArrayOverloads` (`Synthesis.generalArrayOverloads`): Matching non-generic overloads whose result has no required tuple positions, returned only when `c` is non-generic and has at least one required-result overload.
+
+```math
+\begin{aligned}
+\mathrm{generalArrayOverloads}_G(c,\ \mathrm{As}) &\triangleq \mathrm{if}\ c.\mathrm{binders} \ne [] \lor \neg(\exists a \in c.\mathrm{fixed},\ \mathrm{hasRequiredResult}_G(a))\ \mathrm{then}\ [] \\
+&\quad \mathrm{else}\ (\mathrm{let}\ \mathrm{matching} \mathrel{:=} c.\mathrm{fixed}.\mathrm{filter}(\mathrm{fun}\ a \Rightarrow \mathrm{As}.\mathrm{length} \le a.\mathrm{arguments}.\mathrm{length} \\
+&\quad \land (\forall D \in a.\mathrm{arguments}.\mathrm{drop}(\mathrm{As}.\mathrm{length}),\ [\mathrm{undefined}] \mathrel{<:} D) \\
+&\quad \land (\forall (\mathrm{fst},\ \mathrm{snd}) \in \mathrm{As}.\mathrm{zip}(a.\mathrm{arguments}),\ \exists A \in \mathrm{fst},\ A \mathrel{<:} \mathrm{snd})) \\
+&\quad \mathrm{in}\ \mathrm{matching}.\mathrm{filter}(\mathrm{fun}\ x \Rightarrow \neg\mathrm{hasRequiredResult}_G(x)))
+\end{aligned}
+```
+
+- `omissible` (`Synthesis.omissible`): A position a call may omit: one whose contract admits `undefined`, also beside a binder (`T | undefined`, which no clause expansion opens).
+
+```math
+\mathrm{omissible}_G(A) \triangleq \mathrm{undefined} \in A \lor \mathrm{admitsUndefined}_G(A)
+```
+
+- `fitsArity` (`Synthesis.fitsArity`): Whether fixed signature `a` admits `n` actuals (allowing omissible or `undefined`-admitting trailing parameters).
+
+```math
+\begin{aligned}
+\mathrm{fitsArity}_G(n,\ a) &\triangleq n \le a.\mathrm{arguments}.\mathrm{length} \\
+&\quad \land (\forall D \in a.\mathrm{arguments}.\mathrm{drop}(n),\ \mathrm{omissible}_G(D) \lor [\mathrm{undefined}] \mathrel{<:} D)
+\end{aligned}
+```
+
+- `expandVariadicCandidate` (`Synthesis.expandVariadicCandidate`): Expand a variadic signature `r` to a fixed candidate for `n` actuals (when its pack has a rest element, exact required length with no optionals, or omissible trailing fixed parameters).
+
+```math
+\begin{aligned}
+\mathrm{expandVariadicCandidate}_G(n,\ r) &\triangleq \mathrm{if}\ r.\mathrm{arguments}.1.\mathrm{length} \le n\ \mathrm{then}\ \mathrm{match}\ \mathrm{expand}_G(r.\mathrm{arguments}.2)\ \mathrm{with} \\
+&\quad \mid [\mathrm{pack}(\mathrm{first},\ [])] \Rightarrow (\mathrm{match}\ \mathrm{first}.\mathrm{rest}\ \mathrm{with} \\
+&\quad \mid \mathrm{some}(\mathrm{val}) \Rightarrow \mathrm{some}(\langle r.\mathrm{receiver},\ r.\mathrm{arguments}.1 \mathbin{+\!+} \mathrm{replicate}(n - r.\mathrm{arguments}.1.\mathrm{length},\ \mathrm{val}),\ r.\mathrm{result},\ r.\mathrm{effect}\rangle) \\
+&\quad \mid \mathrm{none} \Rightarrow \mathrm{if}\ \mathrm{first}.\mathrm{optional} = [] \\
+&\quad \land n = r.\mathrm{arguments}.1.\mathrm{length} + \mathrm{first}.\mathrm{required}.\mathrm{length} \\
+&\quad \mathrm{then}\ \mathrm{some}(\langle r.\mathrm{receiver},\ r.\mathrm{arguments}.1 \mathbin{+\!+} \mathrm{first}.\mathrm{required},\ r.\mathrm{result},\ r.\mathrm{effect}\rangle) \\
+&\quad \mathrm{else}\ \mathrm{none}) \\
+&\quad \mid \_ \Rightarrow \mathrm{none}\ \mathrm{else}\ \mathrm{if}\ \forall D \in r.\mathrm{arguments}.1.\mathrm{drop}(n),\ \mathrm{omissible}_G(D) \\
+&\quad \lor [\mathrm{undefined}] \mathrel{<:} D\ \mathrm{then}\ \mathrm{some}(\langle r.\mathrm{receiver},\ r.\mathrm{arguments}.1,\ r.\mathrm{result},\ r.\mathrm{effect}\rangle) \\
+&\quad \mathrm{else}\ \mathrm{none}
+\end{aligned}
+```
+
+- `isLiteralLabel` (`Synthesis.isLiteralLabel`): Whether label `l` is a singleton/literal label (`null`, `undefined`, or a literal/finite-set clause), used for literal-bounded array fitting.
+
+```math
+\begin{aligned}
+\mathrm{isLiteralLabel}_G(l) &\triangleq l = \mathrm{null} \lor l = \mathrm{undefined} \\
+&\quad \lor (\mathrm{match}\ \mathrm{expand}_G([l])\ \mathrm{with}\ \mid [\mathrm{boolLit}(\ldots)] \mid [\mathrm{numLit}(\ldots)] \\
+&\quad \mid [\mathrm{strLit}(\ldots)] \mid [\mathrm{bigintLit}(\ldots)] \mid [\mathrm{numIn}(\ldots)] \mid [\mathrm{strIn}(\ldots)] \Rightarrow \mathrm{true} \\
+&\quad \mid \_ \Rightarrow \mathrm{false})
+\end{aligned}
+```
+
+- `holedActualsDepth` (`Synthesis.holedActualsDepth`): Recursion depth limit for `placesHoles` in `holedActuals`.
+
+```math
+\mathrm{holedActualsDepth} = 4
+```
+
+- `promisesOfActuals` (`Synthesis.promisesOfActuals`): Guard values prefer parameters stating their promise among otherwise matching overloads.
+
+```math
+\begin{aligned}
+\mathrm{promisesOfActuals}_G(\mathrm{As},\ a) &\triangleq \forall (\mathrm{fst},\ \mathrm{snd}) \in \mathrm{As}.\mathrm{zip}(a.\mathrm{arguments}), \\
+&\quad \mathrm{let}\ \mathrm{rows} \mathrel{:=} \mathrm{fst}.\mathrm{toList}.\mathrm{flatMap}(\mathrm{fun}\ A \Rightarrow \mathrm{callSigs}_G(A).\mathrm{map}(\mathrm{fun}\ x \Rightarrow x.\mathrm{effect}.\mathrm{promise}) \mathbin{+\!+} \mathrm{restSigs}_G(A).\mathrm{map}(\mathrm{fun}\ x \Rightarrow x.\mathrm{effect}.\mathrm{promise})) \\
+&\quad \mathrm{in}\ \forall \mathrm{val} \in \mathrm{rows}.\mathrm{find}?(\mathrm{fun}\ x \Rightarrow x \ne \mathrm{none}),\ \mathrm{let}\ \mathrm{wanted} \mathrel{:=} \mathrm{callSigs}_G(\mathrm{snd}) \\
+&\quad \mathrm{in}\ \mathrm{wanted} \ne [] \land (\forall x \in \mathrm{wanted},\ x.\mathrm{effect}.\mathrm{promise} = \mathrm{val})
+\end{aligned}
+```
+
+- `callableSigsOf` (`Synthesis.callableSigsOf`): The fixed call signatures of a callable type, stripping `null`/`undefined` union arms so optional callback parameters (`cb?: Visitor`) supply contextual parameter types and preconditions to closure arguments.
+
+```math
+\begin{aligned}
+\mathrm{callableSigsOf}_G(P) &\triangleq \mathrm{match}\ \mathrm{expand}_G(P).\mathrm{filter}(\mathrm{fun}\ x \Rightarrow x \notin \{\mathrm{null},\ \mathrm{undefined}\})\ \mathrm{with} \\
+&\quad \mid [\mathrm{arrs}(\mathrm{arrows},\ \_)] \Rightarrow \mathrm{arrows} \mid [\mathrm{callable}(\_,\ \_,\ \mathrm{arrows},\ \_,\ \_)] \Rightarrow \mathrm{arrows} \\
+&\quad \mid \_ \Rightarrow []
+\end{aligned}
+```
+
+- `widestOf` (`Synthesis.widestOf`): The signature of a callable type taking the most parameters.
+
+```math
+\begin{aligned}
+\mathrm{widestOf}_G(P) &\triangleq \mathrm{callableSigsOf}_G(P).\mathrm{foldl}(\mathrm{fun}\ \mathrm{best}\ a \Rightarrow \mathrm{match}\ \mathrm{best}\ \mathrm{with} \\
+&\quad \mid \mathrm{some}(\mathrm{val}) \Rightarrow \mathrm{if}\ \mathrm{val}.\mathrm{arguments}.\mathrm{length} < a.\mathrm{arguments}.\mathrm{length} \\
+&\quad \mathrm{then}\ \mathrm{some}(a)\ \mathrm{else}\ \mathrm{some}(\mathrm{val}) \mid \mathrm{none} \Rightarrow \mathrm{some}(a),\ \mathrm{none})
+\end{aligned}
+```
+
+- `isLiteralDisambiguationArg` (`Synthesis.isLiteralDisambiguationArg`): Whether argument expression `x` is eligible for multi-overload literal disambiguation (an object allocation or non-spread array literal).
+
+```math
+\mathrm{isLiteralDisambiguationArg}(x) \triangleq \mathrm{match}\ x\ \mathrm{with}\ \mid \mathrm{alloc}(\ldots) \Rightarrow \mathrm{true} \mid \mathrm{arrayLit}(\_,\ \_,\ []) \Rightarrow \mathrm{true} \mid \_ \Rightarrow \mathrm{false}
+```
 
 ### Overload ranking tiers
 
-Executed in `Verification.SourceElaboration.Synthesis.OverloadTier.order` order over `Verification.SourceElaboration.Synthesis.OverloadTier` — **untrusted proposal (checked by SinglePass)**.
+Executed in `Verification.SourceElaboration.Synthesis.OverloadTier.order` order over `Verification.SourceElaboration.Synthesis.OverloadTier` via `Verification.SourceElaboration.Synthesis.matchesOverloadTier` — **untrusted proposal (checked by SinglePass)**.
 
-| # | Rule | Behavior | Implementation |
-| ---: | --- | --- | --- |
-| 1 | `fullMatch` | Satisfies binder bounds, admits every walked actual, binds every mentioned non-hidden binder, and admits every probed callback literal. | `Synthesis.applyCall` |
-| 2 | `actualsAndPromises` | Satisfies binder bounds, admits every walked actual, and matches every probed callback literal's guard-promise shape. | `Synthesis.applyCall` |
-| 3 | `actualsOnly` | Satisfies binder bounds and admits every walked actual (before or after callback binder inference). | `Synthesis.applyCall` |
-| 4 | `firstArity` | First arity-compatible candidate in declaration order. | `Synthesis.applyCall` |
+#### #1 `fullMatch`
+
+Satisfies binder bounds and admits every walked actual after callback binder inference (`actualsAfter` = `boundsAndActualsSatisfied` at `σa'`), binds every mentioned non-hidden binder (`allMentionedBound` = `allMentionedBindersBound`), and admits every probed callback literal (`callbacksAdmitted` = `callbacksAdmitted` at `σa'`).
+
+```math
+\frac{t.\mathrm{actualsAfter} \qquad t.\mathrm{allMentionedBound} \qquad t.\mathrm{callbacksAdmitted}}{\mathrm{matchesOverloadTier}(t,\ \mathrm{fullMatch})}\ (\textsf{fullMatch},\ \#1)
+```
+
+Declared by `Verification.SourceElaboration.Synthesis.OverloadTier.fullMatch`; implemented by `Synthesis.matchesOverloadTier`, `Synthesis.hiddenBinders`, `Synthesis.mentionsBinder`, `Synthesis.upperOnlyBinders`, `Synthesis.boundsAndActualsSatisfied`, `Synthesis.allMentionedBindersBound`, `Synthesis.callbacksAdmitted`.
+
+#### #2 `actualsAndPromises`
+
+Satisfies binder bounds and admits every walked actual before callback binder inference (`actualsBefore` = `boundsAndActualsSatisfied` at `σa`), and matches every probed callback literal's guard-promise shape (`promisesMatch` = `callbacksPromiseMatch`).
+
+```math
+\frac{t.\mathrm{actualsBefore} \qquad t.\mathrm{promisesMatch}}{\mathrm{matchesOverloadTier}(t,\ \mathrm{actualsAndPromises})}\ (\textsf{actualsAndPromises},\ \#2)
+```
+
+Declared by `Verification.SourceElaboration.Synthesis.OverloadTier.actualsAndPromises`; implemented by `Synthesis.matchesOverloadTier`, `Synthesis.boundsAndActualsSatisfied`, `Synthesis.callbacksPromiseMatch`.
+
+#### #3 `actualsOnly`
+
+Satisfies binder bounds and admits every walked actual before or after callback binder inference (`actualsBefore` or `actualsAfter`).
+
+```math
+\frac{t.\mathrm{actualsBefore} \lor t.\mathrm{actualsAfter}}{\mathrm{matchesOverloadTier}(t,\ \mathrm{actualsOnly})}\ (\textsf{actualsOnly},\ \#3)
+```
+
+Declared by `Verification.SourceElaboration.Synthesis.OverloadTier.actualsOnly`; implemented by `Synthesis.matchesOverloadTier`, `Synthesis.boundsAndActualsSatisfied`.
+
+#### #4 `firstArity`
+
+First arity-compatible candidate in declaration order.
+
+```math
+\frac{}{\mathrm{matchesOverloadTier}(t,\ \mathrm{firstArity})}\ (\textsf{firstArity},\ \#4)
+```
+
+Declared by `Verification.SourceElaboration.Synthesis.OverloadTier.firstArity`; implemented by `Synthesis.matchesOverloadTier`, `Synthesis.applyCall`.
+
+**Defining equations & constants** (extracted from Lean):
+
+- `hiddenBinders` (`Synthesis.hiddenBinders`): Binders hidden from direct inference because a resolution group derives them from an input binder (`c.resolution`).
+
+```math
+\mathrm{hiddenBinders}(c) \triangleq c.\mathrm{resolution}.\mathrm{flatMap}(\mathrm{fun}\ x \Rightarrow x.\mathrm{associated}).\mathrm{filterMap}(\mathrm{fun}\ x \Rightarrow c.\mathrm{binders}[x]?)
+```
+
+- `mentionsBinder` (`Synthesis.mentionsBinder`): Whether signature `a` mentions binder `b` in its receiver, result, or parameters.
+
+```math
+\mathrm{mentionsBinder}(a,\ b) \triangleq \exists x \in a.\mathrm{receiver} \mathbin{::} a.\mathrm{result} \mathbin{::} a.\mathrm{arguments},\ \exists t \in x,\ \mathrm{occurs}(b,\ t)
+```
+
+- `upperOnlyBinders` (`Synthesis.upperOnlyBinders`): Binders of `c` occurring in `a`'s receiver or parameters only inside contravariant (non-result) callback parameter positions, so multiple candidates tighten (`B <: A`) rather than widen (`A | B`).
+
+```math
+\begin{aligned}
+\mathrm{upperOnlyBinders}_G(c,\ a) &\triangleq c.\mathrm{binders}.\mathrm{filter}(\mathrm{fun}\ b \Rightarrow (\exists x \in a.\mathrm{receiver} \mathbin{::} a.\mathrm{arguments},\ \exists t \in x,\ \mathrm{occurs}(b,\ t)) \\
+&\quad \land (\forall P \in a.\mathrm{receiver} \mathbin{::} a.\mathrm{arguments}, \neg(\exists t \in P,\ \mathrm{occurs}(b,\ t)) \\
+&\quad \lor (\mathrm{let}\ \mathrm{sigs} \mathrel{:=} \mathrm{callSigs}_G(P) \\
+&\quad \mathrm{in}\ \mathrm{sigs} \ne [] \land (\forall s \in \mathrm{sigs}, \neg(\exists t \in s.\mathrm{result},\ \mathrm{occurs}(b,\ t))))))
+\end{aligned}
+```
+
+- `boundsAndActualsSatisfied` (`Synthesis.boundsAndActualsSatisfied`): Whether substitution `σ` satisfies every declared binder bound and admits every walked actual against signature `a` under subtyping check `sub`.
+
+```math
+\begin{aligned}
+\mathrm{boundsAndActualsSatisfied}(\mathrm{bounds},\ \mathrm{As},\ a,\ \sigma) &\triangleq (\forall (\mathrm{fst},\ \mathrm{snd}) \in \mathrm{bounds},\ \forall \mathrm{val} \in \sigma.\mathrm{lookup}(\mathrm{fst}),\ \mathrm{val} \mathrel{<:} \mathrm{substitute}(\sigma,\ \mathrm{snd})) \\
+&\quad \land (\forall (\mathrm{fst},\ \mathrm{snd}) \in \mathrm{As}.\mathrm{zip}(a.\mathrm{arguments}),\ \forall \mathrm{val} \in \mathrm{fst},\ \mathrm{val} \mathrel{<:} \mathrm{substitute}(\sigma,\ \mathrm{snd}))
+\end{aligned}
+```
+
+- `callbacksPromiseMatch` (`Synthesis.callbacksPromiseMatch`): Whether every probed callback literal `L` matches the guard-promise shape required by candidate `a`'s parameter `D`.
+
+```math
+\begin{aligned}
+\mathrm{callbacksPromiseMatch}_G(a,\ \mathrm{walked}) &\triangleq \forall (\mathrm{fst},\ \mathrm{snd}) \in \mathrm{walked},\ \exists \mathrm{val} \in a.\mathrm{arguments}[\mathrm{fst}]?, \\
+&\quad \mathrm{let}\ \mathrm{ps} \mathrel{:=} \mathrm{fun}\ X \Rightarrow \mathrm{callSigs}_G(X).\mathrm{map}(\mathrm{fun}\ x \Rightarrow x.\mathrm{effect}.\mathrm{promise}) \\
+&\quad \mathrm{in}\ (\exists x \in \mathrm{ps}(\mathrm{snd}),\ x \ne \mathrm{none}) = (\exists x \in \mathrm{ps}(\mathrm{val}),\ x \ne \mathrm{none}) \\
+&\quad \land (\forall x \in \mathrm{ps}(\mathrm{val}),\ x \in \mathrm{ps}(\mathrm{snd}))
+\end{aligned}
+```
+
+- `allMentionedBindersBound` (`Synthesis.allMentionedBindersBound`): When callbacks were probed, every non-hidden binder mentioned by `a` must be bound in `σ`.
+
+```math
+\mathrm{allMentionedBindersBound}(\mathrm{binders},\ \mathrm{hidden},\ a,\ \mathrm{walked},\ \sigma) \triangleq \mathrm{walked} = [] \lor (\forall b \in \mathrm{binders},\ b \in \mathrm{hidden} \lor \neg\mathrm{mentionsBinder}(a,\ b) \lor \sigma.\mathrm{lookup}(b) \ne \mathrm{none})
+```
+
+- `callbacksAdmitted` (`Synthesis.callbacksAdmitted`): Whether every probed callback literal `L` is admitted by candidate `a`'s instantiated parameter `substitute σ D` under subtyping check `sub`.
+
+```math
+\mathrm{callbacksAdmitted}(a,\ \sigma,\ \mathrm{walked}) \triangleq \forall (\mathrm{fst},\ \mathrm{snd}) \in \mathrm{walked},\ \exists \mathrm{val} \in a.\mathrm{arguments}[\mathrm{fst}]?,\ \mathrm{snd} \mathrel{<:} \mathrm{substitute}(\sigma,\ \mathrm{val})
+```
 
 ### Structural binder matching rules
 
 Executed in `Verification.SourceElaboration.Synthesis.BinderMatchRule.order` order over `Verification.SourceElaboration.Synthesis.BinderMatchRule` — **untrusted proposal (checked by SinglePass)**.
 
-| # | Rule | Behavior | Implementation |
+| # | Stage / Rule | Behavior | Implementation |
 | ---: | --- | --- | --- |
-| 1 | `bareBinder` | Parameter `P` is directly the binder `b` (or a meet naming `b`): yields the actual `A`. | `Synthesis.matchBinder`, `Synthesis.isBinder` |
-| 2 | `unionElimination` | Parameter `P` is a union: drops labels of `A` admitted by members not mentioning `b` or matched by sibling binders, then matches the remaining member(s) (trying structured members before bare `b`, falling back per-label). | `Synthesis.matchBinder` |
-| 3 | `headApplication` | Parameter `P` applies a type head `H<P₁,…>` and every label of `A` applies the same head `H`: matches argument-wise. | `Synthesis.matchBinder` |
-| 4 | `arraySpine` | Parameter `P` has an array or tuple spine: matches required and optional positions by index, or the rest element type against `A`'s elements. | `Synthesis.matchBinder`, `Synthesis.elementAt` |
-| 5 | `constructorTarget` | Parameter `P` is a constructor type: matches its first construct signature's result, then its parameters. | `Synthesis.matchBinder` |
-| 6 | `dictionaryIndex` | Parameter `P` is a dictionary: matches its index value types against `A`'s elements. | `Synthesis.matchBinder`, `Synthesis.elementAt` |
-| 7 | `recordAndMethod` | Parameter `P` is a record (not an array spine): matches stored and view fields, optional fields (without `undefined`), then method results; when `generalArray` is active and the actual's method has a required-position tuple overload, prefers a matching-arity mutable general-array overload over the first overload. | `Synthesis.matchBinder`, `Synthesis.readField`, `Synthesis.memberFor`, `Synthesis.expectsMutableGeneralArray` |
-| 8 | `callableTarget` | Parameter `P` is a callable: picks the first signature mentioning `b`, matches its result by matching guard promise, then its parameters when the result yields no candidate. | `Synthesis.matchBinder` |
+| 1 | `bareBinder` | Parameter `P` is directly the binder `b` (or a meet naming `b`): yields the actual `A`. | `Synthesis.matchBinder`, `Synthesis.matchBinderFuel`, `Synthesis.isBinder` |
+| 2 | `unionElimination` | Parameter `P` is a union: drops labels of `A` admitted by members not mentioning `b` or matched by sibling binders, then matches the remaining member(s) (trying structured members before bare `b`, falling back per-label). | `Synthesis.matchBinder`, `Synthesis.orderUnionArms` |
+| 3 | `headApplication` | Parameter `P` applies a type head `H<P₁,…>` and every label of `A` applies the same head `H`: matches argument-wise. | `Synthesis.matchBinder`, `Synthesis.sameHeadArgPairs` |
+| 4 | `arraySpine` | Parameter `P` has an array or tuple spine: matches required and optional positions by index, or the rest element type against `A`'s elements. | `Synthesis.matchBinder`, `Synthesis.spineTargetPositions`, `Synthesis.elementAt` |
+| 5 | `constructorTarget` | Parameter `P` is a constructor type: matches its first construct signature's result, then its parameters. | `Synthesis.matchBinder`, `Synthesis.ctorMatchPairs` |
+| 6 | `dictionaryIndex` | Parameter `P` is a dictionary: matches its index value types against `A`'s elements. | `Synthesis.matchBinder`, `Synthesis.dictValueTarget`, `Synthesis.elementAt` |
+| 7 | `recordAndMethod` | Parameter `P` is a record (not an array spine): matches stored and view fields, optional fields (without `undefined`), then method results; when `generalArray` is active and the actual's method has a required-position tuple overload, prefers a matching-arity mutable general-array overload over the first overload. | `Synthesis.matchBinder`, `Synthesis.pickMethodOverload`, `Synthesis.readField`, `Synthesis.memberFor` |
+| 8 | `callableTarget` | Parameter `P` is a callable: picks the first signature mentioning `b`, matches its result by matching guard promise, then its parameters when the result yields no candidate. | `Synthesis.matchBinder`, `Synthesis.pickCallableTargetSig`, `Synthesis.pickCallableActualSig` |
 | 9 | `perLabelFallback` | When `A` is a union of two or more labels and no structured rule matched `A` as a whole, matches each label of `A` individually and joins the results. | `Synthesis.matchBinder` |
+
+**Defining equations & constants** (extracted from Lean):
+
+- `matchBinderFuel` (`Synthesis.matchBinderFuel`): Structural recursion depth limit for `matchBinder`.
+
+```math
+\mathrm{matchBinderFuel} = 6
+```
+
+- `isBinder` (`Synthesis.isBinder`): Whether parameter type `P` is directly the bare binder `b` or a singleton meet (`T ⊓ U`) containing `b`.
+
+```math
+\mathrm{isBinder}(b,\ P) \triangleq P = [b] \lor (\mathrm{match}\ P\ \mathrm{with}\ \mid [\mathrm{meet}(\mathrm{parts})] \Rightarrow b \in \mathrm{parts}.\mathrm{toList} \mid \_ \Rightarrow \mathrm{false})
+```
+
+- `orderUnionArms` (`Synthesis.orderUnionArms`): Union-arm ordering for `matchBinder`: tries structured arms mentioning `b` before bare `b` arms.
+
+```math
+\mathrm{orderUnionArms}(b,\ \mathrm{withB}) \triangleq \mathrm{withB}.\mathrm{filter}(\mathrm{fun}\ x \Rightarrow \neg\mathrm{isBinder}(b,\ [x])) \mathbin{+\!+} \mathrm{withB}.\mathrm{filter}(\mathrm{fun}\ x \Rightarrow \mathrm{isBinder}(b,\ [x]))
+```
+
+- `sameHeadArgPairs` (`Synthesis.sameHeadArgPairs`): Argument pairs extracted when every label of `A` applies the same type head `h` as parameter `h<ps>`.
+
+```math
+\begin{aligned}
+\mathrm{sameHeadArgPairs}(h,\ \mathrm{ps},\ A) &\triangleq \mathrm{let}\ \mathrm{same} \mathrel{:=} A.\mathrm{filterMap}(\mathrm{fun}\ a \Rightarrow \mathrm{match}\ a\ \mathrm{with} \\
+&\quad \mid \mathrm{app}(\mathrm{head},\ \mathrm{args}) \Rightarrow \mathrm{if}\ \mathrm{head} = h\ \mathrm{then}\ \mathrm{some}(\mathrm{args})\ \mathrm{else}\ \mathrm{none} \mid \_ \Rightarrow \mathrm{none}) \\
+&\quad \mathrm{in}\ \mathrm{if}\ \mathrm{same}.\mathrm{length} = A.\mathrm{length} \\
+&\quad \mathrm{then}\ \mathrm{ps}.\mathrm{toList}.\mathrm{zipIdx}.\mathrm{map}(\mathrm{fun}\ (\mathrm{fst},\ \mathrm{snd}) \Rightarrow (\mathrm{fst}.\mathrm{toList},\ \mathrm{norm}(\mathrm{same}.\mathrm{flatMap}(\mathrm{fun}\ \mathrm{as} \Rightarrow \mathrm{as}.\mathrm{toList}[\mathrm{snd}]?.\mathrm{map}(\mathrm{fun}\ x \Rightarrow x.\mathrm{toList}).\mathrm{getD}([]))))) \\
+&\quad \mathrm{else}\ []
+\end{aligned}
+```
+
+- `spineTargetPositions` (`Synthesis.spineTargetPositions`): Indexed element targets for an array/tuple spine: required and optional positions by index when any exist, otherwise the rest element type at `none`.
+
+```math
+\begin{aligned}
+\mathrm{spineTargetPositions}(t) &\triangleq \mathrm{if}\ t.\mathrm{required} \ne [] \lor t.\mathrm{optional} \ne [] \\
+&\quad \mathrm{then}\ (t.\mathrm{required} \mathbin{+\!+} t.\mathrm{optional}).\mathrm{zipIdx}.\mathrm{map}(\mathrm{fun}\ (\mathrm{fst},\ \mathrm{snd}) \Rightarrow (\mathrm{fst},\ \mathrm{some}(\mathrm{snd}))) \\
+&\quad \mathrm{else}\ [(\mathrm{norm}(t.\mathrm{rest}.\mathrm{getD}([])),\ \mathrm{none})]
+\end{aligned}
+```
+
+- `ctorMatchPairs` (`Synthesis.ctorMatchPairs`): Result and parameter matching pairs when both parameter label `l` and actual `A` expand to a constructor clause (result first, then zipped parameters).
+
+```math
+\begin{aligned}
+\mathrm{ctorMatchPairs}_G(l,\ A) &\triangleq \mathrm{let}\ \mathrm{pick} \mathrel{:=} \mathrm{fun}\ x \Rightarrow \mathrm{match}\ x\ \mathrm{with} \\
+&\quad \mid [\mathrm{ctors}(\mathrm{signatures},\ \mathrm{variadic},\ \_,\ \_,\ \_)] \Rightarrow \mathrm{signatures}.\mathrm{head}?.\mathrm{map}(\mathrm{fun}\ a \Rightarrow (a.\mathrm{arguments},\ a.\mathrm{result})) \\
+&\quad \mathbin{<\!\mid\!>} \mathrm{variadic}.\mathrm{head}?.\mathrm{map}(\mathrm{fun}\ a \Rightarrow (a.\mathrm{arguments}.1,\ a.\mathrm{result})) \\
+&\quad \mid \_ \Rightarrow \mathrm{none}\ \mathrm{in}\ \mathrm{match}\ \mathrm{pick}(\mathrm{expand}_G([l]))\ \mathrm{with} \\
+&\quad \mid \mathrm{some}(\mathrm{val}) \Rightarrow \mathrm{let}\ (\mathrm{fst},\ \mathrm{snd}) \mathrel{:=} \mathrm{val} \\
+&\quad \mathrm{in}\ (\mathrm{match}\ \mathrm{pick}(\mathrm{expand}_G(A))\ \mathrm{with}\ \mid \mathrm{some}(\mathrm{val'}) \Rightarrow \mathrm{let}\ (\mathrm{fst'},\ \mathrm{snd'}) \mathrel{:=} \mathrm{val'} \\
+&\quad \mathrm{in}\ (\mathrm{snd},\ \mathrm{snd'}) \mathbin{::} \mathrm{fst}.\mathrm{zip}(\mathrm{fst'}) \mid \mathrm{none} \Rightarrow []) \\
+&\quad \mid \mathrm{none} \Rightarrow []
+\end{aligned}
+```
+
+- `dictValueTarget` (`Synthesis.dictValueTarget`): Target value type for a dictionary index parameter.
+
+```math
+\mathrm{dictValueTarget}(\mathrm{ix}) \triangleq \mathrm{norm}(\mathrm{ix}.\mathrm{flatMap}(\mathrm{fun}\ x \Rightarrow x.2))
+```
+
+- `pickMethodOverload` (`Synthesis.pickMethodOverload`): Select the actual method overload matched against a record-method parameter in `matchBinder`: when `generalArray` is active and the actual method has a required-position tuple overload, prefer the first matching-arity mutable general-array overload, else fall back to the first overload.
+
+```math
+\begin{aligned}
+\mathrm{pickMethodOverload}_G(\mathrm{generalArray},\ \mathrm{paramCalls},\ \mathrm{actualCalls}) &\triangleq \mathrm{if}\ \mathrm{generalArray} \land (\exists a \in \mathrm{actualCalls},\ \mathrm{hasRequiredTupleArm}_G(a.\mathrm{result})) \\
+&\quad \mathrm{then}\ \mathrm{actualCalls}.\mathrm{find}?(\mathrm{fun}\ a \Rightarrow \mathrm{expectsMutableGeneralArray}_G(\mathrm{some}(a.\mathrm{result})) \\
+&\quad \land (\mathrm{paramCalls} = [] \lor (\exists \mathrm{mc} \in \mathrm{paramCalls},\ \mathrm{mc}.\mathrm{arguments}.\mathrm{length} = a.\mathrm{arguments}.\mathrm{length}))) \\
+&\quad \mathbin{<\!\mid\!>} \mathrm{actualCalls}.\mathrm{head}?\ \mathrm{else}\ \mathrm{actualCalls}.\mathrm{head}?
+\end{aligned}
+```
+
+- `pickCallableTargetSig` (`Synthesis.pickCallableTargetSig`): Select the parameter callable signature in `matchBinder`: the first signature mentioning `b` in its result or arguments, else the first signature.
+
+```math
+\begin{aligned}
+\mathrm{pickCallableTargetSig}(b,\ \mathrm{sigs}) &\triangleq \mathrm{sigs}.\mathrm{find}?(\mathrm{fun}\ s \Rightarrow \exists x \in s.\mathrm{result} \mathbin{::} s.\mathrm{arguments},\ \exists t \in x,\ \mathrm{occurs}(b,\ t)) \\
+&\quad \mathbin{<\!\mid\!>} \mathrm{sigs}.\mathrm{head}?
+\end{aligned}
+```
+
+- `pickCallableActualSig` (`Synthesis.pickCallableActualSig`): Select the actual callable signature in `matchBinder` matching target `s`'s guard promise with at most `s.arguments.length` parameters.
+
+```math
+\begin{aligned}
+\mathrm{pickCallableActualSig}(s,\ \mathrm{rows}) &\triangleq \mathrm{rows}.\mathrm{find}?(\mathrm{fun}\ a \Rightarrow a.\mathrm{effect}.\mathrm{promise} = s.\mathrm{effect}.\mathrm{promise} \\
+&\quad \land a.\mathrm{arguments}.\mathrm{length} \le s.\mathrm{arguments}.\mathrm{length})
+\end{aligned}
+```
+
+### Post-selection binder-solving phases
+
+Executed in `Verification.SourceElaboration.Synthesis.BinderSolvePhase.order` order over `Verification.SourceElaboration.Synthesis.BinderSolvePhase` — **untrusted proposal (checked by SinglePass)**.
+
+| # | Stage / Rule | Behavior | Implementation |
+| ---: | --- | --- | --- |
+| 1 | `receiverAndActuals` | Infers binders from `(a.receiver, c.receiver)` (receiver first) and the walked non-callback actuals `(P, A)`. | `Synthesis.applyCall`, `Synthesis.skipsBindFrom` |
+| 2 | `contextualHint` | Infers remaining binders from `(a.result, narrowHintToHead a.result H)` when `hint = some H`; adopts the hinted substitution when it admits all walked actuals, or overrides `σ` with receiver+hint when `σ` binds all non-hidden binders and its result is not within `H`. | `Synthesis.applyCall`, `Synthesis.narrowHintToHead` |
+| 3 | `callbacksAndActuals` | Walks callback literals against their contextual signatures (using `methodBinders`, `holedCallback`, and `widestOf`), refines binders with `upperOnlyBinders`, offers uses/classes to variable actuals, collects unadmitted actuals into `misfits`, and fits actuals to instantiated parameters. | `Synthesis.applyCall`, `Synthesis.methodBinders`, `Synthesis.upperOnlyBinders`, `Synthesis.walkLambda` |
+| 4 | `missingDictIndex` | Binds an unbound, unbounded, non-hidden binder appearing as a dictionary index value type against a plain-record actual (`hasMissingDictIndex`) to `unknown`. | `Synthesis.applyCall`, `Synthesis.hasMissingDictIndex` |
+| 5 | `primitiveWidening` | Widens direct-actual primitive binders satisfying `canWidenBinder` when resolution and actual/hint subtyping remain satisfied (`widenActualBinders`). | `Synthesis.widenActualBinders`, `Synthesis.canWidenBinder` |
+| 6 | `resolutionCertificates` | Computes checked resolution certificates (`resolutionCertificate`, `resolutionInstance`) for each `c.resolution` group and binds its observation and result binders. | `Synthesis.applyCall` |
+| 7 | `unmentionedAndFallback` | Binds unmentioned binders to `[]` (`never`), then resolves each remaining unbound binder in `BinderFallback.order`. | `Synthesis.applyCall`, `Synthesis.mentionsBinder`, `Synthesis.matchesBinderFallback` |
+
+**Defining equations & constants** (extracted from Lean):
+
+- `skipsBindFrom` (`Synthesis.skipsBindFrom`): Whether `bindFrom` skips updating binder `b` (hidden, explicitly seeded, or already bound when receiver-first or mentioned by any fixed receiver).
+
+```math
+\begin{aligned}
+\mathrm{skipsBindFrom}(c,\ \mathrm{hidden},\ \sigma,\ \mathrm{receiverFirst},\ b) &\triangleq b \in \mathrm{hidden} \lor c.\mathrm{seed}.\mathrm{lookup}(b) \ne \mathrm{none} \lor \sigma.\mathrm{lookup}(b) \ne \mathrm{none} \\
+&\quad \land (\mathrm{receiverFirst} \lor (\exists a \in c.\mathrm{fixed},\ \exists t \in a.\mathrm{receiver},\ \mathrm{occurs}(b,\ t)))
+\end{aligned}
+```
+
+- `narrowHintToHead` (`Synthesis.narrowHintToHead`): When return type `res` is a single head application `h<…>` and hint `H` has a unique arm with head `h`, narrow `H` to that arm before hint binder matching.
+
+```math
+\begin{aligned}
+\mathrm{narrowHintToHead}(\mathrm{res},\ H) &\triangleq \mathrm{match}\ \mathrm{res}\ \mathrm{with}\ \mid [\mathrm{app}(\mathrm{head},\ \_)] \Rightarrow \mathrm{let}\ \mathrm{same} \mathrel{:=} H.\mathrm{filter}(\mathrm{fun}\ x \Rightarrow (\mathrm{match}\ x\ \mathrm{with} \\
+&\quad \mid \mathrm{app}(\mathrm{head'},\ \_) \Rightarrow \mathrm{head'} = \mathrm{head} \mid \_ \Rightarrow \mathrm{false})) \\
+&\quad \mathrm{in}\ \mathrm{if}\ \mathrm{same}.\mathrm{length} = 1\ \mathrm{then}\ \mathrm{same}\ \mathrm{else}\ H \mid \_ \Rightarrow H
+\end{aligned}
+```
+
+- `hasMissingDictIndex` (`Synthesis.hasMissingDictIndex`): Whether binder `b` appears as a dictionary index value type in some parameter paired with a non-empty plain-record actual (no spine).
+
+```math
+\begin{aligned}
+\mathrm{hasMissingDictIndex}_G(a,\ \mathrm{As},\ b) &\triangleq \exists (\mathrm{fst},\ \mathrm{snd}) \in a.\mathrm{arguments}.\mathrm{zip}(\mathrm{As}),\ \mathrm{match}\ \mathrm{expand}_G(\mathrm{fst})\ \mathrm{with} \\
+&\quad \mid [\mathrm{dict}([],\ [],\ [],\ \mathrm{indexes},\ [],\ [],\ \_,\ \_,\ \_)] \Rightarrow \exists \mathrm{val} \in \mathrm{snd},\ (\exists p \in \mathrm{indexes},\ \mathrm{isBinder}(b,\ p.2)) \\
+&\quad \land \mathrm{val} \ne [] \land (\forall l \in \mathrm{val},\ \mathrm{spineOf}_G([l]) = \mathrm{none} \\
+&\quad \land (\mathrm{match}\ \mathrm{expand}_G([l])\ \mathrm{with}\ \mid [\mathrm{refs}(\_,\ [],\ \_,\ \_,\ \_,\ \_,\ \_)] \Rightarrow \mathrm{true} \mid \_ \Rightarrow \mathrm{false})) \\
+&\quad \mid \_ \Rightarrow \mathrm{false}
+\end{aligned}
+```
+
+- `canWidenBinder` (`Synthesis.canWidenBinder`): Whether binder `b` is eligible for direct-actual primitive widening: unbounded, unseeded, non-hidden, not referenced by any other binder's bound, and not returned bare.
+
+```math
+\begin{aligned}
+\mathrm{canWidenBinder}_G(c,\ a,\ \mathrm{hidden},\ b) &\triangleq b \in c.\mathrm{widenBinders} \land c.\mathrm{seed}.\mathrm{lookup}(b) = \mathrm{none} \\
+&\quad \land (\forall B \in c.\mathrm{bounds}.\mathrm{lookup}(b),\ \mathrm{expand}_G(B) = [\mathrm{source}]) \\
+&\quad \land b \notin \mathrm{hidden} \land \neg(\exists p \in c.\mathrm{bounds},\ \exists t \in p.2,\ \mathrm{occurs}(b,\ t)) \land b \notin a.\mathrm{result}
+\end{aligned}
+```
+
+### Unbound binder fallback rules
+
+Executed in `Verification.SourceElaboration.Synthesis.BinderFallback.order` order over `Verification.SourceElaboration.Synthesis.BinderFallback` via `Verification.SourceElaboration.Synthesis.matchesBinderFallback` — **untrusted proposal (checked by SinglePass)**.
+
+#### #1 `fromHint`
+
+Takes the type inferred from the call's contextual return hint (`hinted`).
+
+```math
+\frac{\mathrm{hinted}.\mathrm{lookup}(b) \ne \mathrm{none}}{\mathrm{matchesBinderFallback}(\mathrm{binders},\ \sigma,\ \mathrm{hinted},\ \mathrm{defaults},\ \mathrm{bounds},\ b,\ \mathrm{fromHint})}\ (\textsf{fromHint},\ \#1)
+```
+
+Declared by `Verification.SourceElaboration.Synthesis.BinderFallback.fromHint`; implemented by `Synthesis.matchesBinderFallback`, `Synthesis.applyCall`.
+
+#### #2 `fromDefault`
+
+Takes the binder's declared default type substituted under `σ`, when it mentions no remaining binder (`isClosedUnder`). If open, resolution stops without falling through to bounds or `unknown`.
+
+```math
+\frac{\begin{gathered} \mathrm{hinted}.\mathrm{lookup}(b) = \mathrm{none} \\ \exists D \in \mathrm{defaults}.\mathrm{lookup}(b),\ \mathrm{isClosedUnder}(\mathrm{binders},\ \mathrm{substitute}(\sigma,\ D)) \end{gathered}}{\mathrm{matchesBinderFallback}(\mathrm{binders},\ \sigma,\ \mathrm{hinted},\ \mathrm{defaults},\ \mathrm{bounds},\ b,\ \mathrm{fromDefault})}\ (\textsf{fromDefault},\ \#2)
+```
+
+Declared by `Verification.SourceElaboration.Synthesis.BinderFallback.fromDefault`; implemented by `Synthesis.matchesBinderFallback`, `Synthesis.isClosedUnder`.
+
+#### #3 `fromBound`
+
+Takes the binder's declared upper bound substituted under `σ`, when no default is declared and the bound mentions no remaining binder (`isClosedUnder`). If open, resolution stops without falling through to `unknown`.
+
+```math
+\frac{\begin{gathered} \mathrm{hinted}.\mathrm{lookup}(b) = \mathrm{none} \qquad \mathrm{defaults}.\mathrm{lookup}(b) = \mathrm{none} \\ \exists B \in \mathrm{bounds}.\mathrm{lookup}(b),\ \mathrm{isClosedUnder}(\mathrm{binders},\ \mathrm{substitute}(\sigma,\ B)) \end{gathered}}{\mathrm{matchesBinderFallback}(\mathrm{binders},\ \sigma,\ \mathrm{hinted},\ \mathrm{defaults},\ \mathrm{bounds},\ b,\ \mathrm{fromBound})}\ (\textsf{fromBound},\ \#3)
+```
+
+Declared by `Verification.SourceElaboration.Synthesis.BinderFallback.fromBound`; implemented by `Synthesis.matchesBinderFallback`, `Synthesis.isClosedUnder`.
+
+#### #4 `defaultUnknown`
+
+Defaults an unconstrained binder with no hint, default, or bound to `unknown` (`source`).
+
+```math
+\frac{\mathrm{hinted}.\mathrm{lookup}(b) = \mathrm{none} \qquad \mathrm{defaults}.\mathrm{lookup}(b) = \mathrm{none} \qquad \mathrm{bounds}.\mathrm{lookup}(b) = \mathrm{none}}{\mathrm{matchesBinderFallback}(\mathrm{binders},\ \sigma,\ \mathrm{hinted},\ \mathrm{defaults},\ \mathrm{bounds},\ b,\ \mathrm{defaultUnknown})}\ (\textsf{defaultUnknown},\ \#4)
+```
+
+Declared by `Verification.SourceElaboration.Synthesis.BinderFallback.defaultUnknown`; implemented by `Synthesis.matchesBinderFallback`, `Synthesis.applyCall`.
+
+**Defining equations & constants** (extracted from Lean):
+
+- `isClosedUnder` (`Synthesis.isClosedUnder`): Whether type `A` mentions none of the call's binders.
+
+```math
+\mathrm{isClosedUnder}(\mathrm{binders},\ A) \triangleq \neg(\exists b \in \mathrm{binders},\ \exists t \in A,\ \mathrm{occurs}(b,\ t))
+```
 
 ### Post-selection call result refinements
 
 Executed in `Verification.SourceElaboration.Synthesis.CallResultRefinement.order` order over `Verification.SourceElaboration.Synthesis.CallResultRefinement` — **untrusted proposal (checked by SinglePass)**.
 
-| # | Rule | Behavior | Implementation |
-| ---: | --- | --- | --- |
-| 1 | `freshArrayContext` | When the selected signature states a fresh result and an expected type is present, adopts the first array arm of the expected type whose element type admits the result's elements (`freshAt`). | `Synthesis.applyCall`, `Synthesis.freshAt` |
-| 2 | `definedOverloadResult` | When the surrounding construct requires a defined value with no explicit expected type (`requireDefined && hint.isNone`) and an arity-fitting overload returns a subtype of `result \ {undefined}`, proposes the defined slice for `SinglePass` to discharge from bounds facts. | `Synthesis.applyCall` |
+#### #1 `freshArrayContext`
+
+When the selected signature states a fresh result and an expected type is present, adopts the first array arm of the expected type whose element type admits the result's elements (`freshAt`).
+
+```math
+\frac{\mathrm{hint} \ne \mathrm{none} \qquad \mathrm{inst}.\mathrm{effect}.\mathrm{schema}.\mathrm{normal}.\mathrm{freshResult}}{\mathrm{canRefineFreshArray}(\mathrm{hint},\ \mathrm{inst})}\ (\textsf{freshArrayContext},\ \#1)
+```
+
+Declared by `Verification.SourceElaboration.Synthesis.CallResultRefinement.freshArrayContext`; implemented by `Synthesis.canRefineFreshArray`, `Synthesis.freshAt`, `Synthesis.applyCall`.
+
+#### #2 `definedOverloadResult`
+
+When the surrounding construct requires a defined value with no explicit expected type (`requireDefined && hint.isNone`) and an arity-fitting overload returns a subtype of `result \ {undefined}`, proposes the defined slice for `SinglePass` to discharge from bounds facts.
+
+```math
+\frac{\begin{gathered} \mathrm{requireDefined} \qquad \mathrm{hint} = \mathrm{none} \qquad \mathrm{defined} \ne [] \\ \mathrm{defined} \ne \mathrm{result} \qquad \exists p \in \mathrm{fitSigs},\ p.\mathrm{result} \mathrel{<:} \mathrm{defined} \end{gathered}}{\mathrm{canRefineDefinedResult}(\mathrm{requireDefined},\ \mathrm{hint},\ \mathrm{result},\ \mathrm{defined},\ \mathrm{fitSigs})}\ (\textsf{definedOverloadResult},\ \#2)
+```
+
+Declared by `Verification.SourceElaboration.Synthesis.CallResultRefinement.definedOverloadResult`; implemented by `Synthesis.canRefineDefinedResult`, `Synthesis.applyCall`.
 
 ### Misfit and alternate-overload retry stages
 
 Executed in `Verification.SourceElaboration.Synthesis.OverloadRetryStage.order` order over `Verification.SourceElaboration.Synthesis.OverloadRetryStage` — **untrusted proposal (checked by SinglePass)**.
 
-| # | Rule | Behavior | Implementation |
-| ---: | --- | --- | --- |
-| 1 | `primaryMisfit` | Re-walks the call with each unadmitted actual (or hint-derived generic argument) contextually typed at its selected parameter; kept when every misfit is admitted. | `Synthesis.exprCall` |
-| 2 | `alternateOverload` | For non-generic multi-overload calls whose primary retry fails, tries each remaining arity-compatible overload's parameter list in order until one succeeds with no misfits (`altMisfits`). | `Synthesis.exprCall` |
+#### #1 `primaryMisfit`
+
+Re-walks the call with each unadmitted actual (or hint-derived generic argument) contextually typed at its selected parameter; kept when every misfit is admitted.
+
+```math
+\frac{\forall (\mathrm{fst},\ \mathrm{snd}) \in \mathrm{misfits},\ \exists x \in \mathrm{args}[\mathrm{fst}]?.\mathrm{bind}(\mathrm{fun}\ x \Rightarrow \mathrm{exprs}.\mathrm{get}?(x.\mathrm{span}).\mathrm{bind}(\mathrm{fun}\ x' \Rightarrow x'.2.\mathrm{toOption})),\ x \mathrel{<:} \mathrm{snd}}{\mathrm{primaryMisfitAdmitted}(\mathrm{args},\ \mathrm{exprs},\ \mathrm{misfits})}\ (\textsf{primaryMisfit},\ \#1)
+```
+
+Declared by `Verification.SourceElaboration.Synthesis.OverloadRetryStage.primaryMisfit`; implemented by `Synthesis.primaryMisfitAdmitted`, `Synthesis.exprCall`.
+
+#### #2 `alternateOverload`
+
+For non-generic multi-overload calls whose primary retry fails, tries each remaining arity-compatible overload's parameter list in order until one succeeds with no misfits (`altMisfits`).
+
+```math
+\frac{\begin{gathered} \mathrm{newMisfits} = [] \\ \forall (\mathrm{fst},\ \mathrm{snd}) \in \mathrm{alt}.\mathrm{filter}(\mathrm{fun}\ p \Rightarrow p.1 < \mathrm{args}.\mathrm{length}),\ \exists x \in \mathrm{args}[\mathrm{fst}]?.\mathrm{bind}(\mathrm{fun}\ x \Rightarrow \mathrm{exprs}.\mathrm{get}?(x.\mathrm{span}).\mathrm{bind}(\mathrm{fun}\ x' \Rightarrow x'.2.\mathrm{toOption})),\ x \mathrel{<:} \mathrm{snd} \end{gathered}}{\mathrm{alternateOverloadAdmitted}(\mathrm{args},\ \mathrm{exprs},\ \mathrm{alt},\ \mathrm{newMisfits})}\ (\textsf{alternateOverload},\ \#2)
+```
+
+Declared by `Verification.SourceElaboration.Synthesis.OverloadRetryStage.alternateOverload`; implemented by `Synthesis.alternateOverloadAdmitted`, `Synthesis.alternateMisfitLists`, `Synthesis.exprCall`.
+
+**Defining equations & constants** (extracted from Lean):
+
+- `alternateMisfitLists` (`Synthesis.alternateMisfitLists`): Candidate alternate parameter lists queued for `OverloadRetryStage.alternateOverload` when a non-generic multi-overload call leaves misfits on its initial walk.
+
+```math
+\begin{aligned}
+\mathrm{alternateMisfitLists}(\mathrm{retrying},\ c,\ \mathrm{candidates},\ \mathrm{selected},\ \mathrm{misfits}) &\triangleq \mathrm{if}\ \mathrm{misfits} \ne [] \land \neg\mathrm{retrying} \\
+&\quad \land c.\mathrm{binders} = [] \land \mathrm{candidates}.\mathrm{length} > 1 \\
+&\quad \mathrm{then}\ \mathrm{candidates}.\mathrm{filter}(\mathrm{fun}\ p \Rightarrow p.1 \ne \mathrm{selected}).\mathrm{map}(\mathrm{fun}\ p \Rightarrow p.1.\mathrm{arguments}.\mathrm{zipIdx}.\mathrm{map}(\mathrm{fun}\ (\mathrm{fst},\ \mathrm{snd}) \Rightarrow (\mathrm{snd},\ \mathrm{fst}))) \\
+&\quad \mathrm{else}\ []
+\end{aligned}
+```
 
 ### Lowering signature arity buckets
 
-Executed in `Verification.SourceElaboration.ArityBucket.order` order over `Verification.SourceElaboration.ArityBucket` — **lowering selection (checked by SinglePass)**.
+Executed in `Verification.SourceElaboration.ArityBucket.order` order over `Verification.SourceElaboration.ArityBucket` via `Verification.SourceElaboration.inArityBucket` — **lowering selection (checked by SinglePass)**.
 
-| # | Rule | Behavior | Implementation |
-| ---: | --- | --- | --- |
-| 1 | `exactArity` | Fixed signatures whose parameter count equals the actual argument count. | `SourceElaboration.selectSignature` |
-| 2 | `omittedTrailing` | Longer fixed signatures whose omitted trailing parameters each admit `undefined` (`admitsUndefined`). | `SourceElaboration.selectSignature`, `SourceElaboration.admitsUndefined` |
+#### #1 `exactArity`
+
+Fixed signatures whose parameter count equals the actual argument count.
+
+```math
+\frac{p.\mathrm{arguments}.\mathrm{length} = n}{\mathrm{inArityBucket}_G(n,\ p,\ \mathrm{exactArity})}\ (\textsf{exactArity},\ \#1)
+```
+
+Declared by `Verification.SourceElaboration.ArityBucket.exactArity`; implemented by `SourceElaboration.inArityBucket`, `SourceElaboration.selectSignature`.
+
+#### #2 `omittedTrailing`
+
+Longer fixed signatures whose omitted trailing parameters each admit `undefined` (`admitsUndefined`).
+
+```math
+\frac{n < p.\mathrm{arguments}.\mathrm{length} \qquad \forall A \in p.\mathrm{arguments}.\mathrm{drop}(n),\ \mathrm{admitsUndefined}_G(A)}{\mathrm{inArityBucket}_G(n,\ p,\ \mathrm{omittedTrailing})}\ (\textsf{omittedTrailing},\ \#2)
+```
+
+Declared by `Verification.SourceElaboration.ArityBucket.omittedTrailing`; implemented by `SourceElaboration.inArityBucket`, `SourceElaboration.admitsUndefined`, `SourceElaboration.selectSignature`.
+
+**Defining equations & constants** (extracted from Lean):
+
+- `admitsUndefined` (`SourceElaboration.admitsUndefined`): Label 3 is `undefined`: see `SourceTypes.initial`. A position a call may omit is one whose declared contract admits that value, because `undefined` is what the machine binds there.
+
+```math
+\mathrm{admitsUndefined}_G(A) \triangleq \exists x \in \mathrm{expand}_G(A),\ x \in \{\mathrm{undefined},\ \mathrm{unknown}\}
+```
 
 ### Lowering signature preference tiers
 
-Executed in `Verification.SourceElaboration.SignaturePreference.order` order over `Verification.SourceElaboration.SignaturePreference` — **lowering selection (checked by SinglePass)**.
+Executed in `Verification.SourceElaboration.SignaturePreference.order` order over `Verification.SourceElaboration.SignaturePreference` via `Verification.SourceElaboration.matchesSignaturePreference` — **lowering selection (checked by SinglePass)**.
 
-| # | Rule | Behavior | Implementation |
-| ---: | --- | --- | --- |
-| 1 | `coversAndReceives` | Covers every actual label (`A ⊆ D`) and matches the passed receiver labels (`Rr ⊆ receiver`). | `SourceElaboration.selectSignature` |
-| 2 | `coversActuals` | Covers every actual label (`A ⊆ D`), regardless of receiver labels. | `SourceElaboration.selectSignature` |
-| 3 | `matchesReceiver` | Matches the passed receiver labels (`Rr ⊆ receiver`), regardless of actual labels. | `SourceElaboration.selectSignature` |
-| 4 | `firstCompatible` | First arity-compatible signature in declaration order. | `SourceElaboration.selectSignature` |
+#### #1 `coversAndReceives`
+
+Covers every actual label (`A ⊆ D`) and matches the passed receiver labels (`Rr ⊆ receiver`).
+
+```math
+\frac{\mathrm{actualsCovered}(\mathrm{As},\ p) \qquad \mathrm{receiverCovered}(\mathrm{Rr},\ p)}{\mathrm{matchesSignaturePreference}(\mathrm{As},\ \mathrm{Rr},\ p,\ \mathrm{coversAndReceives})}\ (\textsf{coversAndReceives},\ \#1)
+```
+
+Declared by `Verification.SourceElaboration.SignaturePreference.coversAndReceives`; implemented by `SourceElaboration.matchesSignaturePreference`, `SourceElaboration.actualsCovered`, `SourceElaboration.receiverCovered`, `SourceElaboration.selectSignature`.
+
+#### #2 `coversActuals`
+
+Covers every actual label (`A ⊆ D`), regardless of receiver labels.
+
+```math
+\frac{\mathrm{actualsCovered}(\mathrm{As},\ p)}{\mathrm{matchesSignaturePreference}(\mathrm{As},\ \mathrm{Rr},\ p,\ \mathrm{coversActuals})}\ (\textsf{coversActuals},\ \#2)
+```
+
+Declared by `Verification.SourceElaboration.SignaturePreference.coversActuals`; implemented by `SourceElaboration.matchesSignaturePreference`, `SourceElaboration.actualsCovered`, `SourceElaboration.selectSignature`.
+
+#### #3 `matchesReceiver`
+
+Matches the passed receiver labels (`Rr ⊆ receiver`), regardless of actual labels.
+
+```math
+\frac{\mathrm{receiverCovered}(\mathrm{Rr},\ p)}{\mathrm{matchesSignaturePreference}(\mathrm{As},\ \mathrm{Rr},\ p,\ \mathrm{matchesReceiver})}\ (\textsf{matchesReceiver},\ \#3)
+```
+
+Declared by `Verification.SourceElaboration.SignaturePreference.matchesReceiver`; implemented by `SourceElaboration.matchesSignaturePreference`, `SourceElaboration.receiverCovered`, `SourceElaboration.selectSignature`.
+
+#### #4 `firstCompatible`
+
+First arity-compatible signature in declaration order.
+
+```math
+\frac{}{\mathrm{matchesSignaturePreference}(\mathrm{As},\ \mathrm{Rr},\ p,\ \mathrm{firstCompatible})}\ (\textsf{firstCompatible},\ \#4)
+```
+
+Declared by `Verification.SourceElaboration.SignaturePreference.firstCompatible`; implemented by `SourceElaboration.matchesSignaturePreference`, `SourceElaboration.selectSignature`.
+
+**Defining equations & constants** (extracted from Lean):
+
+- `actualsCovered` (`SourceElaboration.actualsCovered`): Every actual label appears in its parameter's label union (`A ⊆ D`).
+
+```math
+\mathrm{actualsCovered}(\mathrm{As},\ p) \triangleq \forall (\mathrm{fst},\ \mathrm{snd}) \in \mathrm{As}.\mathrm{zip}(p.\mathrm{arguments}),\ \forall a \in \mathrm{fst},\ a \in \mathrm{snd}
+```
+
+- `receiverCovered` (`SourceElaboration.receiverCovered`): Every receiver label appears in the signature's receiver union (`Rr ⊆ receiver`).
+
+```math
+\mathrm{receiverCovered}(\mathrm{Rr},\ p) \triangleq \forall a \in \mathrm{Rr},\ a \in p.\mathrm{receiver}
+```
 <!-- end generated: front-overload-selection -->
 
 ## Function literals

@@ -12,7 +12,12 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { present } from "../tools/files.mts";
-import { loadRuleCatalog, type CatalogInductiveRule, type CatalogOverloadRule } from "../tools/rule-catalog.mts";
+import {
+  loadRuleCatalog,
+  type CatalogInductiveRule,
+  type CatalogOverloadHelper,
+  type CatalogOverloadRule,
+} from "../tools/rule-catalog.mts";
 
 const ROOT = resolve(import.meta.dirname, "..");
 const VERIFIER = join(ROOT, "lean/.lake/build/bin/verifier");
@@ -30,7 +35,15 @@ function formatRuleSig(r: CatalogInductiveRule): string {
 }
 
 function formatOverloadSig(r: CatalogOverloadRule): string {
-  return `  ${r.rank}. ${r.name} [${r.implementations.join(", ")}]`;
+  const base = `  ${r.rank}. ${r.name} [${r.implementations.join(", ")}]`;
+  if (r.conclusion === "") return base;
+  const formal = [...r.premises, r.conclusion].filter((s) => s !== "").join(" → ");
+  return `${base} : ${formal}`;
+}
+
+function formatOverloadHelperSig(h: CatalogOverloadHelper): string {
+  const op = h.isConst ? "=" : "≜";
+  return `  [${h.group}] ${h.lhs} ${op} ${h.rhs}`;
 }
 
 const cat = loadRuleCatalog(VERIFIER);
@@ -53,12 +66,14 @@ for (const r of cat.overload) {
 const sections: string[] = [
   ...families.map(([title, rules]) => `${title}\n${rules.map(formatRuleSig).join("\n")}`),
   ...overloadGroups.map(([title, rules]) => `${title}\n${rules.map(formatOverloadSig).join("\n")}`),
+  `OverloadHelpers\n${cat.overloadHelpers.map(formatOverloadHelperSig).join("\n")}`,
 ];
 const snapshot = sections.join("\n\n") + "\n";
 
 const total =
   families.reduce((n, [, rs]) => n + rs.length, 0) +
-  overloadGroups.reduce((n, [, rs]) => n + rs.length, 0);
+  overloadGroups.reduce((n, [, rs]) => n + rs.length, 0) +
+  cat.overloadHelpers.length;
 const inductiveCount = families.length + overloadGroups.length;
 
 if (process.env.UPDATE_EXPECT === "1") {
@@ -71,5 +86,5 @@ if (process.env.UPDATE_EXPECT === "1") {
   process.stderr.write("rule-inventory: tests/rule-inventory.snap is stale: a rule's signature changed, so re-read its prose (UPDATE_EXPECT=1)\n");
   process.exitCode = 1;
 } else {
-  console.log(`rule-inventory: ${total} signatures across ${inductiveCount} inductives match tests/rule-inventory.snap`);
+  console.log(`rule-inventory: ${total} signatures across ${inductiveCount} inductives + ${cat.overloadHelpers.length} helpers match tests/rule-inventory.snap`);
 }
