@@ -8,7 +8,7 @@ import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { leanPropToKatex } from "../dev/generated-sections.mts";
+import { leanPropToKatex, renderHelperMathBlock } from "../dev/generated-sections.mts";
 import { formatRulesUsedSection } from "../pipeline/inspect-cli.mts";
 
 const root = resolve(import.meta.dirname, "..");
@@ -540,15 +540,37 @@ function main(): void {
 
     const rulesOverload = runCliProc(["--rules", "overload"], 0, env);
     assert.match(rulesOverload.stdout, /Overload selection & binder inference \(untrusted proposals \/ lowering selection, checked by SinglePass\)/);
+    assert.match(rulesOverload.stdout, /Overload selection defining equations & constants/);
     assert.match(rulesOverload.stdout, /generalArrayFilter/);
     assert.match(rulesOverload.stdout, /fullMatch/);
     assert.match(rulesOverload.stdout, /recordAndMethod/);
     assert.match(rulesOverload.stdout, /coversAndReceives/);
+    assert.match(rulesOverload.stdout, /pickMethodOverload/);
+    assert.match(rulesOverload.stdout, /matchBinderFuel/);
     assert.doesNotMatch(rulesOverload.stdout, /Expression typing \(HasTyWith\)/);
 
     const ruleFullMatch = runCliProc(["--rule", "fullMatch"], 0, env);
     assert.match(ruleFullMatch.stdout, /policy fullMatch\s+\[overload\/overload-tiers #1 · Verification\.SourceElaboration\.Synthesis\.OverloadTier\.fullMatch\]/);
     assert.match(ruleFullMatch.stdout, /trust: untrusted proposal \(checked by SinglePass\)/);
+    assert.match(ruleFullMatch.stdout, /t\.actualsAfter/);
+    assert.match(ruleFullMatch.stdout, /matchesOverloadTier\(t, fullMatch\)/);
+
+    const ruleFromDefault = runCliProc(["--rule", "fromDefault"], 0, env);
+    assert.match(ruleFromDefault.stdout, /hinted\.lookup\(b\) = none/);
+    assert.match(ruleFromDefault.stdout, /isClosedUnder\(binders, substitute\(σ, D\)\)/);
+    assert.match(ruleFromDefault.stdout, /isClosedUnder\(binders, A\) ≜/);
+
+    const rulePredicateLookup = runCliProc(["--rule", "canRefineFreshArray"], 0, env);
+    assert.match(rulePredicateLookup.stdout, /policy freshArrayContext/);
+    assert.match(rulePredicateLookup.stdout, /inst\.effect\.schema\.normal\.freshResult/);
+
+    const ruleHelperLookup = runCliProc(["--rule", "pickMethodOverload"], 0, env);
+    assert.match(ruleHelperLookup.stdout, /definition pickMethodOverload\s+\[overload\/binder-matching/);
+    assert.match(ruleHelperLookup.stdout, /pickMethodOverload_G\(generalArray, paramCalls, actualCalls\) ≜/);
+
+    const ruleConstLookup = runCliProc(["--rule", "matchBinderFuel"], 0, env);
+    assert.match(ruleConstLookup.stdout, /definition matchBinderFuel\s+\[overload\/binder-matching/);
+    assert.match(ruleConstLookup.stdout, /matchBinderFuel = 6/);
 
     const ruleRecordMethodJson = runCliProc(["--rule", "recordAndMethod", "--json"], 0, env);
     const rmParsed: unknown = JSON.parse(ruleRecordMethodJson.stdout);
@@ -564,7 +586,9 @@ function main(): void {
 
     const ruleLoweringPref = runCliProc(["--rule", "coversAndReceives"], 0, env);
     assert.match(ruleLoweringPref.stdout, /policy coversAndReceives\s+\[overload\/lowering-preference #1 · Verification\.SourceElaboration\.SignaturePreference\.coversAndReceives\]/);
-    assert.match(ruleLoweringPref.stdout, /implemented by: Verification\.SourceElaboration\.selectSignature/);
+    assert.match(ruleLoweringPref.stdout, /implemented by:.*Verification\.SourceElaboration\.selectSignature/);
+    assert.match(ruleLoweringPref.stdout, /actualsCovered\(As, p\)/);
+    assert.match(ruleLoweringPref.stdout, /receiverCovered\(Rr, p\)/);
 
     const unknownRule = runCliProc(["--rule", "elemSt"], 1, env);
     assert.match(unknownRule.stderr, /unknown rule 'elemSt'/);
@@ -594,6 +618,22 @@ function main(): void {
     assert.equal(leanPropToKatex("A <:_H B"), "A \\mathrel{<:_H} B");
     assert.equal(leanPropToKatex("A ≡_{G'} C"), "A \\equiv_{G'} C");
     assert.equal(leanPropToKatex("Answers_H(x)"), "\\mathrm{Answers}_H(x)");
+    assert.equal(leanPropToKatex("| _ => false"), "\\mid \\_ \\Rightarrow \\mathrm{false}");
+    assert.equal(leanPropToKatex("if ∀ x ∈ xs, x ≠ none"), "\\mathrm{if}\\ \\forall x \\in \\mathrm{xs},\\ x \\ne \\mathrm{none}");
+    assert.equal(leanPropToKatex("x => ∃ y ∈ xs, y = x"), "x \\Rightarrow \\exists y \\in \\mathrm{xs},\\ y = x");
+    const wrappedHelper = renderHelperMathBlock(
+      {
+        group: "test",
+        name: "h",
+        declaration: "Test.h",
+        lhs: "h(As, a)",
+        rhs: "∀ (fst, snd) ∈ As.zip(a.arguments), let rows := fst.toList.flatMap(fun A => f(A)) in ∀ val ∈ rows.find?(fun x => x ≠ none), wanted ≠ []",
+        isConst: false,
+        doc: "test",
+      },
+      70,
+    );
+    assert.match(wrappedHelper, /\\mathrm\{arguments\}\), \\\\/);
 
     process.stdout.write(
       "cli-inspection: --lang, --rule, --rules, --help, --explain, --fn, -dlowering/-dcalculus/-dfacts/-dsubtypes/-deffects/-dwork/-dcontracts/-dall, --raw-slots, --json, refused-unit STOPPED trace, edge fact projection, and refusal classifications all passed\n",

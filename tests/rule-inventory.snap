@@ -47,11 +47,11 @@ HasTyWith
   elemStr : Γ ⊢_G a : S → Answers_G(S, isStr, true) → Γ ⊢_G i : I → Answers_G(I, isNum, true) → T ≡_G string → U ≡_G undefined → Γ ⊢_G a[i] : T | U
   test : Γ ⊢_G a : A → boolLit(true) ∈ expand_G(B) → boolLit(false) ∈ expand_G(B) → Γ ⊢_G test(k, a) : B
   ifBool : Γ ⊢_G c : C → Answers_G(C, isBool, true) → Γ ⊢_G t : A → Γ ⊢_G e : A → Γ ⊢_G if c then t else e : A
-  ifKnown : Γ ⊢_G c : C → C ≡_G boolLit(q) → Γ ⊢_G if q = true then t else e : A → Γ ⊢_G if c then t else e : A
+  ifKnown : Γ ⊢_G c : C → C ≡_G boolLit(q) → Γ ⊢_G if q then t else e : A → Γ ⊢_G if c then t else e : A
   ifBoolVar : Γ[i] = C → Answers_G(C, isBool, true) → T ≡_G boolLit(true) → F ≡_G boolLit(false) → Γ.set(i, T) ⊢_G t : A → Γ.set(i, F) ⊢_G e : A → Γ ⊢_G if var(i) then t else e : A
   ifTag : Γ[i] = A → Answers_G(A, tag, q) → q = true → Γ ⊢_G u : B → q = false → Γ ⊢_G e : B → Γ ⊢_G if test(tag, var(i)) then u else e : B
   unionVar : Γ[i] = C → ∀ a ∈ members_G(C), Γ.set(i, [a]) ⊢_G t : A → Γ ⊢_G t : A
-  arrParts : ∀ p ∈ parts, Γ ⊢_G p.2.2 : p.2.1 → ∀ p ∈ parts, if p.1 = true then SpreadsInto_G(p.2.1, E) else p.2.1 = E → T ≡_G list(⟨[], [], some(E), ro, presence⟩) → Payload_G(element, E) → Γ ⊢_G [parts.map(fun p => spreadTerm((p.1, p.2.2)))] : T
+  arrParts : ∀ p ∈ parts, Γ ⊢_G p.2.2 : p.2.1 → ∀ p ∈ parts, if p.1 then SpreadsInto_G(p.2.1, E) else p.2.1 = E → T ≡_G list(⟨[], [], some(E), ro, presence⟩) → Payload_G(element, E) → Γ ⊢_G [parts.map(fun p => spreadTerm((p.1, p.2.2)))] : T
   callRest : Γ ⊢_G f : F → ⟨Rt, (xs.map(fst) ++ Us, P), B, effect⟩ ∈ restSigs_G(F) → Γ ⊢_G r : Rt → ∀ p ∈ xs, Γ ⊢_G p.2 : p.1 → ∀ A ∈ Us, Γ ⊢_G undefined : A → Us = [] ∨ parts = [] → ∀ p ∈ parts, Γ ⊢_G p.2.2 : p.2.1 → RestParts_G(P, parts.map(fun p => (p.1, p.2.1))) → effect.plain = true → Γ ⊢_G f.call(r, xs.map(snd) ++ parts.map(fun p => spreadTerm((p.1, p.2.2)))) : B
   callPacked : Γ ⊢_G f : F → ⟨Rt, (xs.map(fst), P), B, effect⟩ ∈ restSigs_G(F) → t ∈ P → Γ ⊢_G r : Rt → ∀ p ∈ xs, Γ ⊢_G p.2 : p.1 → Γ ⊢_G a : A → PackedBy_G(A, t) → effect.plain = true → Γ ⊢_G f.call(r, xs.map(snd) ++ [...a.arraySpineField]) : B
   bindE : Γ[t] = T → Γ[r] = Rt → slots.map(fun x => Γ[x]?) = Ps.map(some) → L ≠ [] → ∀ a ∈ L, ∃ s ∈ callSigs_G(T), s.receiver = Rt ∧ s.arguments = Ps ++ a.arguments ∧ s.result = a.result ∧ keeps(slots.length, s.effect) = true ∧ drop(slots.length, s.effect) = a.effect → F ≡_G arrs(L, []) → Γ ⊢_G bind(var(t), var(r), slots.map(var)) : F
@@ -163,51 +163,109 @@ StepEvidence
   ownIndexRead (receiver : Nat) (key : Nat) (sub : PositiveCertificates.SubtypeChoices ι)
 
 Synthesis.GeneralArrayTrigger
-  1. expectedMutableArray [Verification.SourceElaboration.Synthesis.isGeneralArrayCall, Verification.SourceElaboration.Synthesis.expectsMutableGeneralArray]
-  2. coalesceOrConditional [Verification.SourceElaboration.Synthesis.isGeneralArrayCall, Verification.SourceElaboration.Synthesis.exprAt]
-  3. nonReadOnlyBinding [Verification.SourceElaboration.Synthesis.isGeneralArrayCall, Verification.SourceElaboration.Synthesis.readsOnlyStmts, Verification.SourceElaboration.Synthesis.stmt]
+  1. expectedMutableArray [Verification.SourceElaboration.Synthesis.matchesGeneralArrayTrigger, Verification.SourceElaboration.Synthesis.isGeneralArrayCall, Verification.SourceElaboration.Synthesis.expectsMutableGeneralArray, Verification.SourceElaboration.Synthesis.hasRequiredTupleArm] : expectsMutableGeneralArray_G(expEff) → matchesGeneralArrayTrigger_G(generalCalls, at_, expEff, expectedMutableArray)
+  2. coalesceOrConditional [Verification.SourceElaboration.Synthesis.matchesGeneralArrayTrigger, Verification.SourceElaboration.Synthesis.isGeneralArrayCall, Verification.SourceElaboration.Synthesis.generalTargetSpans, Verification.SourceElaboration.Synthesis.exprAt] : ∃ (fst, snd) ∈ generalCalls, fst = at_ ∧ snd = coalesceOrConditional → matchesGeneralArrayTrigger_G(generalCalls, at_, expEff, coalesceOrConditional)
+  3. nonReadOnlyBinding [Verification.SourceElaboration.Synthesis.matchesGeneralArrayTrigger, Verification.SourceElaboration.Synthesis.isGeneralArrayCall, Verification.SourceElaboration.Synthesis.readsOnlyStmts, Verification.SourceElaboration.Synthesis.arrayReadingMembers, Verification.SourceElaboration.Synthesis.stmt] : ∃ (fst, snd) ∈ generalCalls, fst = at_ ∧ snd = nonReadOnlyBinding → matchesGeneralArrayTrigger_G(generalCalls, at_, expEff, nonReadOnlyBinding)
 
 Synthesis.OverloadCandidateStage
-  1. generalArrayFilter [Verification.SourceElaboration.Synthesis.applyCall, Verification.SourceElaboration.Synthesis.generalArrayCallee]
+  1. generalArrayFilter [Verification.SourceElaboration.Synthesis.applyCall, Verification.SourceElaboration.Synthesis.generalArrayCallee, Verification.SourceElaboration.Synthesis.generalArrayOverloads, Verification.SourceElaboration.Synthesis.hasRequiredResult]
   2. callableUnionMerge [Verification.SourceElaboration.Synthesis.applyCall, Verification.SourceElaboration.Synthesis.armsCall, Verification.SourceElaboration.Synthesis.armsCallee]
-  3. arityAndVariadic [Verification.SourceElaboration.Synthesis.applyCall, Verification.SourceElaboration.Synthesis.omissible]
-  4. singleCandidateContextualFit [Verification.SourceElaboration.Synthesis.applyCall, Verification.SourceElaboration.Synthesis.tupleActual, Verification.SourceElaboration.Synthesis.holedActuals, Verification.SourceElaboration.Synthesis.fit]
+  3. arityAndVariadic [Verification.SourceElaboration.Synthesis.applyCall, Verification.SourceElaboration.Synthesis.fitsArity, Verification.SourceElaboration.Synthesis.expandVariadicCandidate, Verification.SourceElaboration.Synthesis.omissible]
+  4. singleCandidateContextualFit [Verification.SourceElaboration.Synthesis.applyCall, Verification.SourceElaboration.Synthesis.isLiteralLabel, Verification.SourceElaboration.Synthesis.tupleActual, Verification.SourceElaboration.Synthesis.holedActuals, Verification.SourceElaboration.Synthesis.holedActualsDepth, Verification.SourceElaboration.Synthesis.fit]
   5. receiverFilter [Verification.SourceElaboration.Synthesis.applyCall]
   6. guardPromiseOrder [Verification.SourceElaboration.Synthesis.applyCall, Verification.SourceElaboration.Synthesis.promisesOfActuals]
-  7. multiOverloadCallbackProbe [Verification.SourceElaboration.Synthesis.applyCall, Verification.SourceElaboration.Synthesis.methodBinders, Verification.SourceElaboration.Synthesis.walkLambda]
-  8. multiOverloadLiteralFit [Verification.SourceElaboration.Synthesis.applyCall, Verification.SourceElaboration.Synthesis.fit]
+  7. multiOverloadCallbackProbe [Verification.SourceElaboration.Synthesis.applyCall, Verification.SourceElaboration.Synthesis.callableSigsOf, Verification.SourceElaboration.Synthesis.widestOf, Verification.SourceElaboration.Synthesis.methodBinders, Verification.SourceElaboration.Synthesis.walkLambda]
+  8. multiOverloadLiteralFit [Verification.SourceElaboration.Synthesis.applyCall, Verification.SourceElaboration.Synthesis.isLiteralDisambiguationArg, Verification.SourceElaboration.Synthesis.fit]
 
 Synthesis.OverloadTier
-  1. fullMatch [Verification.SourceElaboration.Synthesis.applyCall]
-  2. actualsAndPromises [Verification.SourceElaboration.Synthesis.applyCall]
-  3. actualsOnly [Verification.SourceElaboration.Synthesis.applyCall]
-  4. firstArity [Verification.SourceElaboration.Synthesis.applyCall]
+  1. fullMatch [Verification.SourceElaboration.Synthesis.matchesOverloadTier, Verification.SourceElaboration.Synthesis.hiddenBinders, Verification.SourceElaboration.Synthesis.mentionsBinder, Verification.SourceElaboration.Synthesis.upperOnlyBinders, Verification.SourceElaboration.Synthesis.boundsAndActualsSatisfied, Verification.SourceElaboration.Synthesis.allMentionedBindersBound, Verification.SourceElaboration.Synthesis.callbacksAdmitted] : t.actualsAfter → t.allMentionedBound → t.callbacksAdmitted → matchesOverloadTier(t, fullMatch)
+  2. actualsAndPromises [Verification.SourceElaboration.Synthesis.matchesOverloadTier, Verification.SourceElaboration.Synthesis.boundsAndActualsSatisfied, Verification.SourceElaboration.Synthesis.callbacksPromiseMatch] : t.actualsBefore → t.promisesMatch → matchesOverloadTier(t, actualsAndPromises)
+  3. actualsOnly [Verification.SourceElaboration.Synthesis.matchesOverloadTier, Verification.SourceElaboration.Synthesis.boundsAndActualsSatisfied] : t.actualsBefore ∨ t.actualsAfter → matchesOverloadTier(t, actualsOnly)
+  4. firstArity [Verification.SourceElaboration.Synthesis.matchesOverloadTier, Verification.SourceElaboration.Synthesis.applyCall] : matchesOverloadTier(t, firstArity)
 
 Synthesis.BinderMatchRule
-  1. bareBinder [Verification.SourceElaboration.Synthesis.matchBinder, Verification.SourceElaboration.Synthesis.isBinder]
-  2. unionElimination [Verification.SourceElaboration.Synthesis.matchBinder]
-  3. headApplication [Verification.SourceElaboration.Synthesis.matchBinder]
-  4. arraySpine [Verification.SourceElaboration.Synthesis.matchBinder, Verification.SourceElaboration.Synthesis.elementAt]
-  5. constructorTarget [Verification.SourceElaboration.Synthesis.matchBinder]
-  6. dictionaryIndex [Verification.SourceElaboration.Synthesis.matchBinder, Verification.SourceElaboration.Synthesis.elementAt]
-  7. recordAndMethod [Verification.SourceElaboration.Synthesis.matchBinder, Verification.SourceElaboration.Synthesis.readField, Verification.SourceElaboration.Synthesis.memberFor, Verification.SourceElaboration.Synthesis.expectsMutableGeneralArray]
-  8. callableTarget [Verification.SourceElaboration.Synthesis.matchBinder]
+  1. bareBinder [Verification.SourceElaboration.Synthesis.matchBinder, Verification.SourceElaboration.Synthesis.matchBinderFuel, Verification.SourceElaboration.Synthesis.isBinder]
+  2. unionElimination [Verification.SourceElaboration.Synthesis.matchBinder, Verification.SourceElaboration.Synthesis.orderUnionArms]
+  3. headApplication [Verification.SourceElaboration.Synthesis.matchBinder, Verification.SourceElaboration.Synthesis.sameHeadArgPairs]
+  4. arraySpine [Verification.SourceElaboration.Synthesis.matchBinder, Verification.SourceElaboration.Synthesis.spineTargetPositions, Verification.SourceElaboration.Synthesis.elementAt]
+  5. constructorTarget [Verification.SourceElaboration.Synthesis.matchBinder, Verification.SourceElaboration.Synthesis.ctorMatchPairs]
+  6. dictionaryIndex [Verification.SourceElaboration.Synthesis.matchBinder, Verification.SourceElaboration.Synthesis.dictValueTarget, Verification.SourceElaboration.Synthesis.elementAt]
+  7. recordAndMethod [Verification.SourceElaboration.Synthesis.matchBinder, Verification.SourceElaboration.Synthesis.pickMethodOverload, Verification.SourceElaboration.Synthesis.readField, Verification.SourceElaboration.Synthesis.memberFor]
+  8. callableTarget [Verification.SourceElaboration.Synthesis.matchBinder, Verification.SourceElaboration.Synthesis.pickCallableTargetSig, Verification.SourceElaboration.Synthesis.pickCallableActualSig]
   9. perLabelFallback [Verification.SourceElaboration.Synthesis.matchBinder]
 
+Synthesis.BinderSolvePhase
+  1. receiverAndActuals [Verification.SourceElaboration.Synthesis.applyCall, Verification.SourceElaboration.Synthesis.skipsBindFrom]
+  2. contextualHint [Verification.SourceElaboration.Synthesis.applyCall, Verification.SourceElaboration.Synthesis.narrowHintToHead]
+  3. callbacksAndActuals [Verification.SourceElaboration.Synthesis.applyCall, Verification.SourceElaboration.Synthesis.methodBinders, Verification.SourceElaboration.Synthesis.upperOnlyBinders, Verification.SourceElaboration.Synthesis.walkLambda]
+  4. missingDictIndex [Verification.SourceElaboration.Synthesis.applyCall, Verification.SourceElaboration.Synthesis.hasMissingDictIndex]
+  5. primitiveWidening [Verification.SourceElaboration.Synthesis.widenActualBinders, Verification.SourceElaboration.Synthesis.canWidenBinder]
+  6. resolutionCertificates [Verification.SourceElaboration.Synthesis.applyCall]
+  7. unmentionedAndFallback [Verification.SourceElaboration.Synthesis.applyCall, Verification.SourceElaboration.Synthesis.mentionsBinder, Verification.SourceElaboration.Synthesis.matchesBinderFallback]
+
+Synthesis.BinderFallback
+  1. fromHint [Verification.SourceElaboration.Synthesis.matchesBinderFallback, Verification.SourceElaboration.Synthesis.applyCall] : hinted.lookup(b) ≠ none → matchesBinderFallback(binders, σ, hinted, defaults, bounds, b, fromHint)
+  2. fromDefault [Verification.SourceElaboration.Synthesis.matchesBinderFallback, Verification.SourceElaboration.Synthesis.isClosedUnder] : hinted.lookup(b) = none → ∃ D ∈ defaults.lookup(b), isClosedUnder(binders, substitute(σ, D)) → matchesBinderFallback(binders, σ, hinted, defaults, bounds, b, fromDefault)
+  3. fromBound [Verification.SourceElaboration.Synthesis.matchesBinderFallback, Verification.SourceElaboration.Synthesis.isClosedUnder] : hinted.lookup(b) = none → defaults.lookup(b) = none → ∃ B ∈ bounds.lookup(b), isClosedUnder(binders, substitute(σ, B)) → matchesBinderFallback(binders, σ, hinted, defaults, bounds, b, fromBound)
+  4. defaultUnknown [Verification.SourceElaboration.Synthesis.matchesBinderFallback, Verification.SourceElaboration.Synthesis.applyCall] : hinted.lookup(b) = none → defaults.lookup(b) = none → bounds.lookup(b) = none → matchesBinderFallback(binders, σ, hinted, defaults, bounds, b, defaultUnknown)
+
 Synthesis.CallResultRefinement
-  1. freshArrayContext [Verification.SourceElaboration.Synthesis.applyCall, Verification.SourceElaboration.Synthesis.freshAt]
-  2. definedOverloadResult [Verification.SourceElaboration.Synthesis.applyCall]
+  1. freshArrayContext [Verification.SourceElaboration.Synthesis.canRefineFreshArray, Verification.SourceElaboration.Synthesis.freshAt, Verification.SourceElaboration.Synthesis.applyCall] : hint ≠ none → inst.effect.schema.normal.freshResult → canRefineFreshArray(hint, inst)
+  2. definedOverloadResult [Verification.SourceElaboration.Synthesis.canRefineDefinedResult, Verification.SourceElaboration.Synthesis.applyCall] : requireDefined → hint = none → defined ≠ [] → defined ≠ result → ∃ p ∈ fitSigs, p.result <: defined → canRefineDefinedResult(requireDefined, hint, result, defined, fitSigs)
 
 Synthesis.OverloadRetryStage
-  1. primaryMisfit [Verification.SourceElaboration.Synthesis.exprCall]
-  2. alternateOverload [Verification.SourceElaboration.Synthesis.exprCall]
+  1. primaryMisfit [Verification.SourceElaboration.Synthesis.primaryMisfitAdmitted, Verification.SourceElaboration.Synthesis.exprCall] : ∀ (fst, snd) ∈ misfits, ∃ x ∈ args[fst]?.bind(fun x => exprs.get?(x.span).bind(fun x' => x'.2.toOption)), x <: snd → primaryMisfitAdmitted(args, exprs, misfits)
+  2. alternateOverload [Verification.SourceElaboration.Synthesis.alternateOverloadAdmitted, Verification.SourceElaboration.Synthesis.alternateMisfitLists, Verification.SourceElaboration.Synthesis.exprCall] : newMisfits = [] → ∀ (fst, snd) ∈ alt.filter(fun p => p.1 < args.length), ∃ x ∈ args[fst]?.bind(fun x => exprs.get?(x.span).bind(fun x' => x'.2.toOption)), x <: snd → alternateOverloadAdmitted(args, exprs, alt, newMisfits)
 
 SourceElaboration.ArityBucket
-  1. exactArity [Verification.SourceElaboration.selectSignature]
-  2. omittedTrailing [Verification.SourceElaboration.selectSignature, Verification.SourceElaboration.admitsUndefined]
+  1. exactArity [Verification.SourceElaboration.inArityBucket, Verification.SourceElaboration.selectSignature] : p.arguments.length = n → inArityBucket_G(n, p, exactArity)
+  2. omittedTrailing [Verification.SourceElaboration.inArityBucket, Verification.SourceElaboration.admitsUndefined, Verification.SourceElaboration.selectSignature] : n < p.arguments.length → ∀ A ∈ p.arguments.drop(n), admitsUndefined_G(A) → inArityBucket_G(n, p, omittedTrailing)
 
 SourceElaboration.SignaturePreference
-  1. coversAndReceives [Verification.SourceElaboration.selectSignature]
-  2. coversActuals [Verification.SourceElaboration.selectSignature]
-  3. matchesReceiver [Verification.SourceElaboration.selectSignature]
-  4. firstCompatible [Verification.SourceElaboration.selectSignature]
+  1. coversAndReceives [Verification.SourceElaboration.matchesSignaturePreference, Verification.SourceElaboration.actualsCovered, Verification.SourceElaboration.receiverCovered, Verification.SourceElaboration.selectSignature] : actualsCovered(As, p) → receiverCovered(Rr, p) → matchesSignaturePreference(As, Rr, p, coversAndReceives)
+  2. coversActuals [Verification.SourceElaboration.matchesSignaturePreference, Verification.SourceElaboration.actualsCovered, Verification.SourceElaboration.selectSignature] : actualsCovered(As, p) → matchesSignaturePreference(As, Rr, p, coversActuals)
+  3. matchesReceiver [Verification.SourceElaboration.matchesSignaturePreference, Verification.SourceElaboration.receiverCovered, Verification.SourceElaboration.selectSignature] : receiverCovered(Rr, p) → matchesSignaturePreference(As, Rr, p, matchesReceiver)
+  4. firstCompatible [Verification.SourceElaboration.matchesSignaturePreference, Verification.SourceElaboration.selectSignature] : matchesSignaturePreference(As, Rr, p, firstCompatible)
+
+OverloadHelpers
+  [general-array-triggers] hasRequiredTupleArm_G(R) ≜ ∃ c ∈ expand_G(R), match c with | refs(first, [], views', _, _, _, _) => ∃ val ∈ (views(first).lookup(spineField) <|> views'.lookup(spineField)).map(expand_G), (match val with | [list(first', [])] => first'.required ≠ [] | _ => false) | _ => false
+  [general-array-triggers] expectsMutableGeneralArray_G(expected) ≜ ∃ val ∈ expected, let cs := expand_G(val) in let hasMutableGeneral := ∃ c ∈ cs, match c with | refs(first, [], _, _, _, _, _) => ∃ val' ∈ views(first).lookup(spineField).map(expand_G), (match val' with | [list(first', [])] => first'.required = [] | _ => false) | _ => false in hasMutableGeneral ∧ ¬hasRequiredTupleArm_G(val)
+  [general-array-triggers] generalTargetSpans(x) ≜ match x with | call(pos, callee, args, spreads, typeArgs, effectArgs) => [call(pos, callee, args, spreads, typeArgs, effectArgs).span] | invoke(pos, callee, args, spreads, typeArgs) => [invoke(pos, callee, args, spreads, typeArgs).span] | coalesce(_, l, r) => generalTargetSpans(l) ++ generalTargetSpans(r) | ifBody(_, _, t, f) => generalTargetSpans(t) ++ generalTargetSpans(f) | _ => []
+  [general-array-triggers] arrayReadingMembers = ["map", "filter", "every", "some", "forEach", "join", "slice", "at", "indexOf", "lastIndexOf", "includes", "find", "findIndex", "flatMap", "reduce", "reduceRight", "entries", "keys", "values", "concat", "flat", "toString"]
+  [candidate-stages] hasRequiredResult_G(a) ≜ ∃ val ∈ spineOf_G(a.result).map(expand_G), match val with | [list(first, [])] => first.required ≠ [] | _ => false
+  [candidate-stages] generalArrayOverloads_G(c, As) ≜ if c.binders ≠ [] ∨ ¬(∃ a ∈ c.fixed, hasRequiredResult_G(a)) then [] else (let matching := c.fixed.filter(fun a => As.length ≤ a.arguments.length ∧ (∀ D ∈ a.arguments.drop(As.length), [undefined] <: D) ∧ (∀ (fst, snd) ∈ As.zip(a.arguments), ∃ A ∈ fst, A <: snd)) in matching.filter(fun x => ¬hasRequiredResult_G(x)))
+  [candidate-stages] omissible_G(A) ≜ undefined ∈ A ∨ admitsUndefined_G(A)
+  [candidate-stages] fitsArity_G(n, a) ≜ n ≤ a.arguments.length ∧ (∀ D ∈ a.arguments.drop(n), omissible_G(D) ∨ [undefined] <: D)
+  [candidate-stages] expandVariadicCandidate_G(n, r) ≜ if r.arguments.1.length ≤ n then match expand_G(r.arguments.2) with | [pack(first, [])] => (match first.rest with | some(val) => some(⟨r.receiver, r.arguments.1 ++ replicate(n - r.arguments.1.length, val), r.result, r.effect⟩) | none => if first.optional = [] ∧ n = r.arguments.1.length + first.required.length then some(⟨r.receiver, r.arguments.1 ++ first.required, r.result, r.effect⟩) else none) | _ => none else if ∀ D ∈ r.arguments.1.drop(n), omissible_G(D) ∨ [undefined] <: D then some(⟨r.receiver, r.arguments.1, r.result, r.effect⟩) else none
+  [candidate-stages] isLiteralLabel_G(l) ≜ l = null ∨ l = undefined ∨ (match expand_G([l]) with | [boolLit(…)] | [numLit(…)] | [strLit(…)] | [bigintLit(…)] | [numIn(…)] | [strIn(…)] => true | _ => false)
+  [candidate-stages] holedActualsDepth = 4
+  [candidate-stages] promisesOfActuals_G(As, a) ≜ ∀ (fst, snd) ∈ As.zip(a.arguments), let rows := fst.toList.flatMap(fun A => callSigs_G(A).map(fun x => x.effect.promise) ++ restSigs_G(A).map(fun x => x.effect.promise)) in ∀ val ∈ rows.find?(fun x => x ≠ none), let wanted := callSigs_G(snd) in wanted ≠ [] ∧ (∀ x ∈ wanted, x.effect.promise = val)
+  [candidate-stages] callableSigsOf_G(P) ≜ match expand_G(P).filter(fun x => x ∉ {null, undefined}) with | [arrs(arrows, _)] => arrows | [callable(_, _, arrows, _, _)] => arrows | _ => []
+  [candidate-stages] widestOf_G(P) ≜ callableSigsOf_G(P).foldl(fun best a => match best with | some(val) => if val.arguments.length < a.arguments.length then some(a) else some(val) | none => some(a), none)
+  [candidate-stages] isLiteralDisambiguationArg(x) ≜ match x with | alloc(…) => true | arrayLit(_, _, []) => true | _ => false
+  [overload-tiers] hiddenBinders(c) ≜ c.resolution.flatMap(fun x => x.associated).filterMap(fun x => c.binders[x]?)
+  [overload-tiers] mentionsBinder(a, b) ≜ ∃ x ∈ a.receiver :: a.result :: a.arguments, ∃ t ∈ x, occurs(b, t)
+  [overload-tiers] upperOnlyBinders_G(c, a) ≜ c.binders.filter(fun b => (∃ x ∈ a.receiver :: a.arguments, ∃ t ∈ x, occurs(b, t)) ∧ (∀ P ∈ a.receiver :: a.arguments, ¬(∃ t ∈ P, occurs(b, t)) ∨ (let sigs := callSigs_G(P) in sigs ≠ [] ∧ (∀ s ∈ sigs, ¬(∃ t ∈ s.result, occurs(b, t))))))
+  [overload-tiers] boundsAndActualsSatisfied(bounds, As, a, σ) ≜ (∀ (fst, snd) ∈ bounds, ∀ val ∈ σ.lookup(fst), val <: substitute(σ, snd)) ∧ (∀ (fst, snd) ∈ As.zip(a.arguments), ∀ val ∈ fst, val <: substitute(σ, snd))
+  [overload-tiers] callbacksPromiseMatch_G(a, walked) ≜ ∀ (fst, snd) ∈ walked, ∃ val ∈ a.arguments[fst]?, let ps := fun X => callSigs_G(X).map(fun x => x.effect.promise) in (∃ x ∈ ps(snd), x ≠ none) = (∃ x ∈ ps(val), x ≠ none) ∧ (∀ x ∈ ps(val), x ∈ ps(snd))
+  [overload-tiers] allMentionedBindersBound(binders, hidden, a, walked, σ) ≜ walked = [] ∨ (∀ b ∈ binders, b ∈ hidden ∨ ¬mentionsBinder(a, b) ∨ σ.lookup(b) ≠ none)
+  [overload-tiers] callbacksAdmitted(a, σ, walked) ≜ ∀ (fst, snd) ∈ walked, ∃ val ∈ a.arguments[fst]?, snd <: substitute(σ, val)
+  [binder-matching] matchBinderFuel = 6
+  [binder-matching] isBinder(b, P) ≜ P = [b] ∨ (match P with | [meet(parts)] => b ∈ parts.toList | _ => false)
+  [binder-matching] orderUnionArms(b, withB) ≜ withB.filter(fun x => ¬isBinder(b, [x])) ++ withB.filter(fun x => isBinder(b, [x]))
+  [binder-matching] sameHeadArgPairs(h, ps, A) ≜ let same := A.filterMap(fun a => match a with | app(head, args) => if head = h then some(args) else none | _ => none) in if same.length = A.length then ps.toList.zipIdx.map(fun (fst, snd) => (fst.toList, norm(same.flatMap(fun as => as.toList[snd]?.map(fun x => x.toList).getD([]))))) else []
+  [binder-matching] spineTargetPositions(t) ≜ if t.required ≠ [] ∨ t.optional ≠ [] then (t.required ++ t.optional).zipIdx.map(fun (fst, snd) => (fst, some(snd))) else [(norm(t.rest.getD([])), none)]
+  [binder-matching] ctorMatchPairs_G(l, A) ≜ let pick := fun x => match x with | [ctors(signatures, variadic, _, _, _)] => signatures.head?.map(fun a => (a.arguments, a.result)) <|> variadic.head?.map(fun a => (a.arguments.1, a.result)) | _ => none in match pick(expand_G([l])) with | some(val) => let (fst, snd) := val in (match pick(expand_G(A)) with | some(val') => let (fst', snd') := val' in (snd, snd') :: fst.zip(fst') | none => []) | none => []
+  [binder-matching] dictValueTarget(ix) ≜ norm(ix.flatMap(fun x => x.2))
+  [binder-matching] pickMethodOverload_G(generalArray, paramCalls, actualCalls) ≜ if generalArray ∧ (∃ a ∈ actualCalls, hasRequiredTupleArm_G(a.result)) then actualCalls.find?(fun a => expectsMutableGeneralArray_G(some(a.result)) ∧ (paramCalls = [] ∨ (∃ mc ∈ paramCalls, mc.arguments.length = a.arguments.length))) <|> actualCalls.head? else actualCalls.head?
+  [binder-matching] pickCallableTargetSig(b, sigs) ≜ sigs.find?(fun s => ∃ x ∈ s.result :: s.arguments, ∃ t ∈ x, occurs(b, t)) <|> sigs.head?
+  [binder-matching] pickCallableActualSig(s, rows) ≜ rows.find?(fun a => a.effect.promise = s.effect.promise ∧ a.arguments.length ≤ s.arguments.length)
+  [binder-solving] skipsBindFrom(c, hidden, σ, receiverFirst, b) ≜ b ∈ hidden ∨ c.seed.lookup(b) ≠ none ∨ σ.lookup(b) ≠ none ∧ (receiverFirst ∨ (∃ a ∈ c.fixed, ∃ t ∈ a.receiver, occurs(b, t)))
+  [binder-solving] narrowHintToHead(res, H) ≜ match res with | [app(head, _)] => let same := H.filter(fun x => (match x with | app(head', _) => head' = head | _ => false)) in if same.length = 1 then same else H | _ => H
+  [binder-solving] hasMissingDictIndex_G(a, As, b) ≜ ∃ (fst, snd) ∈ a.arguments.zip(As), match expand_G(fst) with | [dict([], [], [], indexes, [], [], _, _, _)] => ∃ val ∈ snd, (∃ p ∈ indexes, isBinder(b, p.2)) ∧ val ≠ [] ∧ (∀ l ∈ val, spineOf_G([l]) = none ∧ (match expand_G([l]) with | [refs(_, [], _, _, _, _, _)] => true | _ => false)) | _ => false
+  [binder-solving] canWidenBinder_G(c, a, hidden, b) ≜ b ∈ c.widenBinders ∧ c.seed.lookup(b) = none ∧ (∀ B ∈ c.bounds.lookup(b), expand_G(B) = [source]) ∧ b ∉ hidden ∧ ¬(∃ p ∈ c.bounds, ∃ t ∈ p.2, occurs(b, t)) ∧ b ∉ a.result
+  [binder-fallbacks] isClosedUnder(binders, A) ≜ ¬(∃ b ∈ binders, ∃ t ∈ A, occurs(b, t))
+  [retry-stages] alternateMisfitLists(retrying, c, candidates, selected, misfits) ≜ if misfits ≠ [] ∧ ¬retrying ∧ c.binders = [] ∧ candidates.length > 1 then candidates.filter(fun p => p.1 ≠ selected).map(fun p => p.1.arguments.zipIdx.map(fun (fst, snd) => (snd, fst))) else []
+  [lowering-arity] admitsUndefined_G(A) ≜ ∃ x ∈ expand_G(A), x ∈ {undefined, unknown}
+  [lowering-preference] actualsCovered(As, p) ≜ ∀ (fst, snd) ∈ As.zip(p.arguments), ∀ a ∈ fst, a ∈ snd
+  [lowering-preference] receiverCovered(Rr, p) ≜ ∀ a ∈ Rr, a ∈ p.receiver

@@ -300,7 +300,7 @@ read is given an alias. -/
 /-- Label 3 is `undefined`: see `SourceTypes.initial`. A position a call may
 omit is one whose declared contract admits that value, because `undefined` is
 what the machine binds there. -/
-@[nospecialize] def admitsUndefined (G : PositiveGraphs.NormalGraph ι) (A : Ty ι) : Bool :=
+@[expose, nospecialize] def admitsUndefined (G : PositiveGraphs.NormalGraph ι) (A : Ty ι) : Bool :=
   (PositiveRules.expand G A).any fun
     | .undef | .top => true
     | _ => false
@@ -338,29 +338,36 @@ inductive SignaturePreference where
 @[expose] def SignaturePreference.order : List SignaturePreference :=
   [.coversAndReceives, .coversActuals, .matchesReceiver, .firstCompatible]
 
+/-- Every actual label appears in its parameter's label union (`A ⊆ D`). -/
+@[expose, nospecialize] def actualsCovered (As : List (Ty ι)) (p : Arrow (Ty ι)) : Bool :=
+  (As.zip p.arguments).all fun (A, D) => A.all D.contains
+
+/-- Every receiver label appears in the signature's receiver union (`Rr ⊆ receiver`). -/
+@[expose, nospecialize] def receiverCovered (Rr : Ty ι) (p : Arrow (Ty ι)) : Bool :=
+  Rr.all p.receiver.contains
+
+/-- Whether fixed signature `p` belongs to arity bucket `bucket` for `n` actuals. -/
+@[expose, nospecialize] def inArityBucket (G : PositiveGraphs.NormalGraph ι) (n : Nat) (p : Arrow (Ty ι)) : ArityBucket → Bool
+  | .exactArity => p.arguments.length == n
+  | .omittedTrailing =>
+    n < p.arguments.length && (p.arguments.drop n).all (admitsUndefined G)
+
+/-- Whether fixed signature `p` satisfies tie-breaking tier `pref` for actuals `As` and receiver `Rr`. -/
+@[expose, nospecialize] def matchesSignaturePreference (As : List (Ty ι)) (Rr : Ty ι) (p : Arrow (Ty ι)) : SignaturePreference → Bool
+  | .coversAndReceives => actualsCovered As p && receiverCovered Rr p
+  | .coversActuals => actualsCovered As p
+  | .matchesReceiver => receiverCovered Rr p
+  | .firstCompatible => true
+
 /-- Select a signature these actuals can call, iterating `ArityBucket.order`
 and `SignaturePreference.order`. No actual is invented for an omitted position;
 the call term keeps the arguments the source writes. -/
 @[nospecialize] def selectSignature (G : PositiveGraphs.NormalGraph ι) (L : PositiveRules.Ops ι) (As : List (Ty ι))
     (Rr : Ty ι := [Labels.undef]) :
     Except String (Arrow (Ty ι)) := do
-  let covers (p : Arrow (Ty ι)) :=
-    (As.zip p.arguments).all fun (A,D) => A.all D.contains
-  -- Instances of one scheme may differ only in their receiver: prefer the
-  -- signature naming the receiver passed.
-  let receives (p : Arrow (Ty ι)) := Rr.all p.receiver.contains
-  let inBucket (p : Arrow (Ty ι)) : ArityBucket → Bool
-    | .exactArity => p.arguments.length == As.length
-    | .omittedTrailing =>
-      As.length < p.arguments.length && (p.arguments.drop As.length).all (admitsUndefined G)
-  let matchesPref (p : Arrow (Ty ι)) : SignaturePreference → Bool
-    | .coversAndReceives => covers p && receives p
-    | .coversActuals => covers p
-    | .matchesReceiver => receives p
-    | .firstCompatible => true
   let some p := ArityBucket.order.findSome? fun bucket =>
-      let choices := L.filter (inBucket · bucket)
-      SignaturePreference.order.findSome? fun pref => choices.find? (matchesPref · pref)
+      let choices := L.filter (inArityBucket G As.length · bucket)
+      SignaturePreference.order.findSome? fun pref => choices.find? (matchesSignaturePreference As Rr · pref)
     | throw "callee has no signature with the actual argument count"
   return p
 

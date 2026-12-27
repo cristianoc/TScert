@@ -50,11 +50,24 @@ export type CatalogOverloadRule = {
   groupTitle: string;
   inductive: string;
   orderDef: string;
+  dispatcher: string;
   rank: number;
   name: string;
   declaration: string;
   trust: string;
   implementations: string[];
+  premises: string[];
+  conclusion: string;
+  doc: string;
+};
+
+export type CatalogOverloadHelper = {
+  group: string;
+  name: string;
+  declaration: string;
+  lhs: string;
+  rhs: string;
+  isConst: boolean;
   doc: string;
 };
 
@@ -66,6 +79,7 @@ export type RuleCatalog = {
   step: CatalogInductiveRule[];
   certLinks: CatalogCertLink[];
   overload: CatalogOverloadRule[];
+  overloadHelpers: CatalogOverloadHelper[];
   arithmetic: CatalogArithRule[];
   arithmeticMarkdown: string;
 };
@@ -192,11 +206,31 @@ function decodeOverloadRules(raw: readonly unknown[]): CatalogOverloadRule[] {
       groupTitle: strField(item, "groupTitle"),
       inductive: strField(item, "inductive"),
       orderDef: strField(item, "orderDef"),
+      dispatcher: strField(item, "dispatcher"),
       rank: numField(item, "rank"),
       name: strField(item, "name"),
       declaration: strField(item, "declaration"),
       trust: strField(item, "trust"),
       implementations: strArrField(item, "implementations"),
+      premises: strArrField(item, "premises"),
+      conclusion: strField(item, "conclusion"),
+      doc: strField(item, "doc"),
+    });
+  }
+  return out;
+}
+
+function decodeOverloadHelpers(raw: readonly unknown[]): CatalogOverloadHelper[] {
+  const out: CatalogOverloadHelper[] = [];
+  for (const item of raw) {
+    if (!isObj(item)) continue;
+    out.push({
+      group: strField(item, "group"),
+      name: strField(item, "name"),
+      declaration: strField(item, "declaration"),
+      lhs: strField(item, "lhs"),
+      rhs: strField(item, "rhs"),
+      isConst: boolField(item, "isConst"),
       doc: strField(item, "doc"),
     });
   }
@@ -227,6 +261,7 @@ export function loadRuleCatalog(verifierPath: string): RuleCatalog {
     step: decodeInductiveRules(arrField(parsed, "step")),
     certLinks: decodeCertLinks(arrField(parsed, "certLinks")),
     overload: decodeOverloadRules(arrField(parsed, "overload")),
+    overloadHelpers: decodeOverloadHelpers(arrField(parsed, "overloadHelpers")),
     arithmetic: decodeArithRules(arrField(parsed, "arithmetic")),
     arithmeticMarkdown: strField(parsed, "arithmeticMarkdown"),
   };
