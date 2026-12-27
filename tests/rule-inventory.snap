@@ -161,3 +161,53 @@ StepEvidence
   boundedLengthWrite (receiver : Nat) (index : Nat)
   boundedRead (receiver : Nat) (index : Nat) (sub : PositiveCertificates.SubtypeChoices ι)
   ownIndexRead (receiver : Nat) (key : Nat) (sub : PositiveCertificates.SubtypeChoices ι)
+
+Synthesis.GeneralArrayTrigger
+  1. expectedMutableArray [Verification.SourceElaboration.Synthesis.isGeneralArrayCall, Verification.SourceElaboration.Synthesis.expectsMutableGeneralArray]
+  2. coalesceOrConditional [Verification.SourceElaboration.Synthesis.isGeneralArrayCall, Verification.SourceElaboration.Synthesis.exprAt]
+  3. nonReadOnlyBinding [Verification.SourceElaboration.Synthesis.isGeneralArrayCall, Verification.SourceElaboration.Synthesis.readsOnlyStmts, Verification.SourceElaboration.Synthesis.stmt]
+
+Synthesis.OverloadCandidateStage
+  1. generalArrayFilter [Verification.SourceElaboration.Synthesis.applyCall, Verification.SourceElaboration.Synthesis.generalArrayCallee]
+  2. callableUnionMerge [Verification.SourceElaboration.Synthesis.applyCall, Verification.SourceElaboration.Synthesis.armsCall, Verification.SourceElaboration.Synthesis.armsCallee]
+  3. arityAndVariadic [Verification.SourceElaboration.Synthesis.applyCall, Verification.SourceElaboration.Synthesis.omissible]
+  4. singleCandidateContextualFit [Verification.SourceElaboration.Synthesis.applyCall, Verification.SourceElaboration.Synthesis.tupleActual, Verification.SourceElaboration.Synthesis.holedActuals, Verification.SourceElaboration.Synthesis.fit]
+  5. receiverFilter [Verification.SourceElaboration.Synthesis.applyCall]
+  6. guardPromiseOrder [Verification.SourceElaboration.Synthesis.applyCall, Verification.SourceElaboration.Synthesis.promisesOfActuals]
+  7. multiOverloadCallbackProbe [Verification.SourceElaboration.Synthesis.applyCall, Verification.SourceElaboration.Synthesis.methodBinders, Verification.SourceElaboration.Synthesis.walkLambda]
+  8. multiOverloadLiteralFit [Verification.SourceElaboration.Synthesis.applyCall, Verification.SourceElaboration.Synthesis.fit]
+
+Synthesis.OverloadTier
+  1. fullMatch [Verification.SourceElaboration.Synthesis.applyCall]
+  2. actualsAndPromises [Verification.SourceElaboration.Synthesis.applyCall]
+  3. actualsOnly [Verification.SourceElaboration.Synthesis.applyCall]
+  4. firstArity [Verification.SourceElaboration.Synthesis.applyCall]
+
+Synthesis.BinderMatchRule
+  1. bareBinder [Verification.SourceElaboration.Synthesis.matchBinder, Verification.SourceElaboration.Synthesis.isBinder]
+  2. unionElimination [Verification.SourceElaboration.Synthesis.matchBinder]
+  3. headApplication [Verification.SourceElaboration.Synthesis.matchBinder]
+  4. arraySpine [Verification.SourceElaboration.Synthesis.matchBinder, Verification.SourceElaboration.Synthesis.elementAt]
+  5. constructorTarget [Verification.SourceElaboration.Synthesis.matchBinder]
+  6. dictionaryIndex [Verification.SourceElaboration.Synthesis.matchBinder, Verification.SourceElaboration.Synthesis.elementAt]
+  7. recordAndMethod [Verification.SourceElaboration.Synthesis.matchBinder, Verification.SourceElaboration.Synthesis.readField, Verification.SourceElaboration.Synthesis.memberFor, Verification.SourceElaboration.Synthesis.expectsMutableGeneralArray]
+  8. callableTarget [Verification.SourceElaboration.Synthesis.matchBinder]
+  9. perLabelFallback [Verification.SourceElaboration.Synthesis.matchBinder]
+
+Synthesis.CallResultRefinement
+  1. freshArrayContext [Verification.SourceElaboration.Synthesis.applyCall, Verification.SourceElaboration.Synthesis.freshAt]
+  2. definedOverloadResult [Verification.SourceElaboration.Synthesis.applyCall]
+
+Synthesis.OverloadRetryStage
+  1. primaryMisfit [Verification.SourceElaboration.Synthesis.exprCall]
+  2. alternateOverload [Verification.SourceElaboration.Synthesis.exprCall]
+
+SourceElaboration.ArityBucket
+  1. exactArity [Verification.SourceElaboration.selectSignature]
+  2. omittedTrailing [Verification.SourceElaboration.selectSignature, Verification.SourceElaboration.admitsUndefined]
+
+SourceElaboration.SignaturePreference
+  1. coversAndReceives [Verification.SourceElaboration.selectSignature]
+  2. coversActuals [Verification.SourceElaboration.selectSignature]
+  3. matchesReceiver [Verification.SourceElaboration.selectSignature]
+  4. firstCompatible [Verification.SourceElaboration.selectSignature]

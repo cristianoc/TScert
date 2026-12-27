@@ -8,6 +8,8 @@ public meta import Verification.Programs.ProgramCertificates
 public meta import Verification.Types.PositiveRules
 public meta import Verification.Types.PositiveCertificates
 public meta import Verification.Programs.HeapExpressionRules.Defs
+public meta import Verification.Source.Lowering.Plans
+public meta import Verification.Source.Synthesis
 
 @[expose] public section
 
@@ -21,7 +23,10 @@ dependencies are linked into the `verifier` executable).
 environment (`HasTyWith`, `Rule`, `CallArrow`, `ArrowCert`, `StepEvidence`),
 formats each constructor's premises and conclusion structurally over `Lean.Expr`,
 validates the non-1:1 `Rule ↔ HasTyWith` certificate-link table at compile time,
-and emits one pre-serialized JSON string literal. -/
+extracts every executable overload-selection and binder-matching policy
+inductive in its verified `.order` execution order (checking completeness,
+non-empty docstrings, and `env.contains` on every linked Lean implementation
+declaration), and emits one pre-serialized JSON string literal. -/
 namespace Verification.RuleExportMeta
 open Lean
 
@@ -736,9 +741,87 @@ private meta def extractInductiveFamilyJson (famStr : String) (indName thmName :
     ])
   return entries
 
+open Elab Term Meta in
+/-- Extract an ordered executable policy inductive (`indName`) in the exact
+execution order stated by `orderDefName`. Enforces at compile time that:
+1. `orderDefName` is a ground list forming a bijection with `indName`'s
+   constructors (no missing, unknown, or duplicate constructors),
+2. every constructor carries a non-empty `/-- ... -/` docstring, and
+3. every constructor is mapped in `implLinks` to one or more real Lean
+   declarations present in the kernel environment (`env.contains`). -/
+private meta def extractOrderedPolicyJson
+    (groupId groupTitle trustNote : String)
+    (indName orderDefName : Name)
+    (implLinks : List (Name × List Name)) : MetaM (Array Json) := do
+  let env ← getEnv
+  let ConstantInfo.inductInfo indVal ← getConstInfo indName
+    | throwError "{indName} is not an inductive declaration"
+  let ConstantInfo.defnInfo orderVal ← getConstInfo orderDefName
+    | throwError "{orderDefName} is not a definition"
+  let some rawElems := collectListElems orderVal.value
+    | throwError "{orderDefName} must be a ground List literal of {indName} constructors (did you mark it @[expose]?)"
+  let ctorSet : Std.HashSet Name := indVal.ctors.foldl (fun s n => s.insert n) {}
+  let mut orderedCtors : Array Name := #[]
+  let mut seenOrder : Std.HashSet Name := {}
+  for elem in rawElems do
+    let some cName := elem.consumeMData.constName?
+      | throwError "{orderDefName}: list element is not a constructor constant of {indName}"
+    if !ctorSet.contains cName then
+      throwError "{orderDefName}: {cName} is not a constructor of {indName}"
+    if seenOrder.contains cName then
+      throwError "{orderDefName}: duplicate constructor {cName}"
+    seenOrder := seenOrder.insert cName
+    orderedCtors := orderedCtors.push cName
+  for ctor in indVal.ctors do
+    if !seenOrder.contains ctor then
+      throwError "{orderDefName}: missing constructor {ctor} of {indName}"
+
+  let mut implMap : Std.HashMap Name (List Name) := {}
+  for (ctor, helpers) in implLinks do
+    if !ctorSet.contains ctor then
+      throwError "extractOrderedPolicyJson ({indName}): unknown constructor {ctor}"
+    if implMap.contains ctor then
+      throwError "extractOrderedPolicyJson ({indName}): duplicate implementation link for {ctor}"
+    if helpers.isEmpty then
+      throwError "extractOrderedPolicyJson ({indName}): {ctor} must name at least one implementation declaration"
+    for h in helpers do
+      if !env.contains h then
+        throwError "extractOrderedPolicyJson ({indName}): unknown implementation declaration {h} for {ctor}"
+    implMap := implMap.insert ctor helpers
+  for ctor in indVal.ctors do
+    if !implMap.contains ctor then
+      throwError "extractOrderedPolicyJson ({indName}): missing implementation link for {ctor}"
+
+  let fileDocs ← readInductiveDocs env indName
+  let mut entries : Array Json := #[]
+  for h : idx in [:orderedCtors.size] do
+    let ctorName := orderedCtors[idx]
+    let shortName := ctorName.getString!
+    let doc := match ← findDocString? env ctorName with
+      | some d => d.trimAscii.toString
+      | none => fileDocs.getD shortName ""
+    if doc.isEmpty then
+      throwError "extractOrderedPolicyJson ({indName}): constructor {ctorName} is missing a /-- ... -/ docstring"
+    let helpers := implMap.getD ctorName []
+    entries := entries.push (Json.mkObj [
+      ("family", toJson "overload"),
+      ("group", toJson groupId),
+      ("groupTitle", toJson groupTitle),
+      ("inductive", toJson indName.toString),
+      ("orderDef", toJson orderDefName.toString),
+      ("rank", toJson (idx + 1)),
+      ("name", toJson shortName),
+      ("declaration", toJson ctorName.toString),
+      ("trust", toJson trustNote),
+      ("implementations", Json.arr (helpers.map fun n => toJson n.toString).toArray),
+      ("doc", toJson doc)
+    ])
+  return entries
+
 /-- Compile-time check and pre-serialization of all five inductive rule
-families plus the non-1:1 `Rule ↔ HasTyWith` certificate-link table into a
-single JSON string fragment. -/
+families, the non-1:1 `Rule ↔ HasTyWith` certificate-link table, and all
+ordered overload-selection and binder-matching policy inductives into a single
+JSON string fragment. -/
 syntax "inductiveCatalogFields%" : term
 
 open Elab Term Meta in
@@ -754,6 +837,143 @@ elab_rules : term
       ``Verification.PositiveCertificates.ArrowCert ``Verification.PositiveCertificates.checkArrowWith_sound
     let step ← extractInductiveFamilyJson "step"
       ``Verification.HeapExpressionRules.StepEvidence ``Verification.HeapExpressionRules.Checker.sound
+
+    let synthTrust := "untrusted proposal (checked by SinglePass)"
+    let lowerTrust := "lowering selection (checked by SinglePass)"
+    let generalArrayTriggers ← extractOrderedPolicyJson
+      "general-array-triggers" "General-array context triggers" synthTrust
+      ``Verification.SourceElaboration.Synthesis.GeneralArrayTrigger
+      ``Verification.SourceElaboration.Synthesis.GeneralArrayTrigger.order [
+        (``Verification.SourceElaboration.Synthesis.GeneralArrayTrigger.expectedMutableArray,
+          [``Verification.SourceElaboration.Synthesis.isGeneralArrayCall,
+           ``Verification.SourceElaboration.Synthesis.expectsMutableGeneralArray]),
+        (``Verification.SourceElaboration.Synthesis.GeneralArrayTrigger.coalesceOrConditional,
+          [``Verification.SourceElaboration.Synthesis.isGeneralArrayCall,
+           ``Verification.SourceElaboration.Synthesis.exprAt]),
+        (``Verification.SourceElaboration.Synthesis.GeneralArrayTrigger.nonReadOnlyBinding,
+          [``Verification.SourceElaboration.Synthesis.isGeneralArrayCall,
+           ``Verification.SourceElaboration.Synthesis.readsOnlyStmts,
+           ``Verification.SourceElaboration.Synthesis.stmt])
+      ]
+    let candidateStages ← extractOrderedPolicyJson
+      "candidate-stages" "Overload candidate preparation stages" synthTrust
+      ``Verification.SourceElaboration.Synthesis.OverloadCandidateStage
+      ``Verification.SourceElaboration.Synthesis.OverloadCandidateStage.order [
+        (``Verification.SourceElaboration.Synthesis.OverloadCandidateStage.generalArrayFilter,
+          [``Verification.SourceElaboration.Synthesis.applyCall,
+           ``Verification.SourceElaboration.Synthesis.generalArrayCallee]),
+        (``Verification.SourceElaboration.Synthesis.OverloadCandidateStage.callableUnionMerge,
+          [``Verification.SourceElaboration.Synthesis.applyCall,
+           ``Verification.SourceElaboration.Synthesis.armsCall,
+           ``Verification.SourceElaboration.Synthesis.armsCallee]),
+        (``Verification.SourceElaboration.Synthesis.OverloadCandidateStage.arityAndVariadic,
+          [``Verification.SourceElaboration.Synthesis.applyCall,
+           ``Verification.SourceElaboration.Synthesis.omissible]),
+        (``Verification.SourceElaboration.Synthesis.OverloadCandidateStage.singleCandidateContextualFit,
+          [``Verification.SourceElaboration.Synthesis.applyCall,
+           ``Verification.SourceElaboration.Synthesis.tupleActual,
+           ``Verification.SourceElaboration.Synthesis.holedActuals,
+           ``Verification.SourceElaboration.Synthesis.fit]),
+        (``Verification.SourceElaboration.Synthesis.OverloadCandidateStage.receiverFilter,
+          [``Verification.SourceElaboration.Synthesis.applyCall]),
+        (``Verification.SourceElaboration.Synthesis.OverloadCandidateStage.guardPromiseOrder,
+          [``Verification.SourceElaboration.Synthesis.applyCall,
+           ``Verification.SourceElaboration.Synthesis.promisesOfActuals]),
+        (``Verification.SourceElaboration.Synthesis.OverloadCandidateStage.multiOverloadCallbackProbe,
+          [``Verification.SourceElaboration.Synthesis.applyCall,
+           ``Verification.SourceElaboration.Synthesis.methodBinders,
+           ``Verification.SourceElaboration.Synthesis.walkLambda]),
+        (``Verification.SourceElaboration.Synthesis.OverloadCandidateStage.multiOverloadLiteralFit,
+          [``Verification.SourceElaboration.Synthesis.applyCall,
+           ``Verification.SourceElaboration.Synthesis.fit])
+      ]
+    let overloadTiers ← extractOrderedPolicyJson
+      "overload-tiers" "Overload ranking tiers" synthTrust
+      ``Verification.SourceElaboration.Synthesis.OverloadTier
+      ``Verification.SourceElaboration.Synthesis.OverloadTier.order [
+        (``Verification.SourceElaboration.Synthesis.OverloadTier.fullMatch,
+          [``Verification.SourceElaboration.Synthesis.applyCall]),
+        (``Verification.SourceElaboration.Synthesis.OverloadTier.actualsAndPromises,
+          [``Verification.SourceElaboration.Synthesis.applyCall]),
+        (``Verification.SourceElaboration.Synthesis.OverloadTier.actualsOnly,
+          [``Verification.SourceElaboration.Synthesis.applyCall]),
+        (``Verification.SourceElaboration.Synthesis.OverloadTier.firstArity,
+          [``Verification.SourceElaboration.Synthesis.applyCall])
+      ]
+    let binderRules ← extractOrderedPolicyJson
+      "binder-matching" "Structural binder matching rules" synthTrust
+      ``Verification.SourceElaboration.Synthesis.BinderMatchRule
+      ``Verification.SourceElaboration.Synthesis.BinderMatchRule.order [
+        (``Verification.SourceElaboration.Synthesis.BinderMatchRule.bareBinder,
+          [``Verification.SourceElaboration.Synthesis.matchBinder,
+           ``Verification.SourceElaboration.Synthesis.isBinder]),
+        (``Verification.SourceElaboration.Synthesis.BinderMatchRule.unionElimination,
+          [``Verification.SourceElaboration.Synthesis.matchBinder]),
+        (``Verification.SourceElaboration.Synthesis.BinderMatchRule.headApplication,
+          [``Verification.SourceElaboration.Synthesis.matchBinder]),
+        (``Verification.SourceElaboration.Synthesis.BinderMatchRule.arraySpine,
+          [``Verification.SourceElaboration.Synthesis.matchBinder,
+           ``Verification.SourceElaboration.Synthesis.elementAt]),
+        (``Verification.SourceElaboration.Synthesis.BinderMatchRule.constructorTarget,
+          [``Verification.SourceElaboration.Synthesis.matchBinder]),
+        (``Verification.SourceElaboration.Synthesis.BinderMatchRule.dictionaryIndex,
+          [``Verification.SourceElaboration.Synthesis.matchBinder,
+           ``Verification.SourceElaboration.Synthesis.elementAt]),
+        (``Verification.SourceElaboration.Synthesis.BinderMatchRule.recordAndMethod,
+          [``Verification.SourceElaboration.Synthesis.matchBinder,
+           ``Verification.SourceElaboration.Synthesis.readField,
+           ``Verification.SourceElaboration.Synthesis.memberFor,
+           ``Verification.SourceElaboration.Synthesis.expectsMutableGeneralArray]),
+        (``Verification.SourceElaboration.Synthesis.BinderMatchRule.callableTarget,
+          [``Verification.SourceElaboration.Synthesis.matchBinder]),
+        (``Verification.SourceElaboration.Synthesis.BinderMatchRule.perLabelFallback,
+          [``Verification.SourceElaboration.Synthesis.matchBinder])
+      ]
+    let resultRefinements ← extractOrderedPolicyJson
+      "result-refinements" "Post-selection call result refinements" synthTrust
+      ``Verification.SourceElaboration.Synthesis.CallResultRefinement
+      ``Verification.SourceElaboration.Synthesis.CallResultRefinement.order [
+        (``Verification.SourceElaboration.Synthesis.CallResultRefinement.freshArrayContext,
+          [``Verification.SourceElaboration.Synthesis.applyCall,
+           ``Verification.SourceElaboration.Synthesis.freshAt]),
+        (``Verification.SourceElaboration.Synthesis.CallResultRefinement.definedOverloadResult,
+          [``Verification.SourceElaboration.Synthesis.applyCall])
+      ]
+    let retryStages ← extractOrderedPolicyJson
+      "retry-stages" "Misfit and alternate-overload retry stages" synthTrust
+      ``Verification.SourceElaboration.Synthesis.OverloadRetryStage
+      ``Verification.SourceElaboration.Synthesis.OverloadRetryStage.order [
+        (``Verification.SourceElaboration.Synthesis.OverloadRetryStage.primaryMisfit,
+          [``Verification.SourceElaboration.Synthesis.exprCall]),
+        (``Verification.SourceElaboration.Synthesis.OverloadRetryStage.alternateOverload,
+          [``Verification.SourceElaboration.Synthesis.exprCall])
+      ]
+    let loweringArity ← extractOrderedPolicyJson
+      "lowering-arity" "Lowering signature arity buckets" lowerTrust
+      ``Verification.SourceElaboration.ArityBucket
+      ``Verification.SourceElaboration.ArityBucket.order [
+        (``Verification.SourceElaboration.ArityBucket.exactArity,
+          [``Verification.SourceElaboration.selectSignature]),
+        (``Verification.SourceElaboration.ArityBucket.omittedTrailing,
+          [``Verification.SourceElaboration.selectSignature,
+           ``Verification.SourceElaboration.admitsUndefined])
+      ]
+    let loweringPref ← extractOrderedPolicyJson
+      "lowering-preference" "Lowering signature preference tiers" lowerTrust
+      ``Verification.SourceElaboration.SignaturePreference
+      ``Verification.SourceElaboration.SignaturePreference.order [
+        (``Verification.SourceElaboration.SignaturePreference.coversAndReceives,
+          [``Verification.SourceElaboration.selectSignature]),
+        (``Verification.SourceElaboration.SignaturePreference.coversActuals,
+          [``Verification.SourceElaboration.selectSignature]),
+        (``Verification.SourceElaboration.SignaturePreference.matchesReceiver,
+          [``Verification.SourceElaboration.selectSignature]),
+        (``Verification.SourceElaboration.SignaturePreference.firstCompatible,
+          [``Verification.SourceElaboration.selectSignature])
+      ]
+    let overload : Array Json :=
+      generalArrayTriggers ++ candidateStages ++ overloadTiers ++ binderRules ++
+      resultRefinements ++ retryStages ++ loweringArity ++ loweringPref
 
     let typingLinks : List (Name × Name × String) := [
       (``Verification.ProgramCertificates.Rule.ifTrue, ``Verification.ProgramTyping.HasTyWith.ifTag, "recorded true answer"),
@@ -802,7 +1022,8 @@ elab_rules : term
       ("arrow", Json.arr arrow),
       ("arrowCert", Json.arr arrowCert),
       ("step", Json.arr step),
-      ("certLinks", Json.arr certLinksJson)
+      ("certLinks", Json.arr certLinksJson),
+      ("overload", Json.arr overload)
     ]
     let s := payload.compress
     let inner := ((s.drop 1).dropEnd 1).toString

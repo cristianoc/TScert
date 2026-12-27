@@ -17,7 +17,7 @@ Conceptual overviews live in [EXPRESSION-TYPING.md](EXPRESSION-TYPING.md), [POSI
 ## Overview
 
 <!-- generated: rules-overview -->
-| Family | Count | Lean declaration | Soundness | CLI filter |
+| Family | Count | Lean declaration | Soundness / trust | CLI filter |
 | --- | ---: | --- | --- | --- |
 | [Expression typing](#expression-typing-rules) | 63 | `Verification.ProgramTyping.HasTyWith` | `HasTyUsing.sound` | `--rules typing` |
 | [Derivation certificates](#derivation-certificate-rules) | 62 | `Verification.ProgramCertificates.Rule` | `checkTreeUsing_sound` | `--rules evidence` |
@@ -25,7 +25,8 @@ Conceptual overviews live in [EXPRESSION-TYPING.md](EXPRESSION-TYPING.md), [POSI
 | [Arrow certificates](#arrow-subtyping-rules) | 7 | `Verification.PositiveCertificates.ArrowCert` | `checkArrowWith_sound` | `--rules arrowcert` |
 | [Heap step evidence](#heap-step-evidence-rules) | 15 | `Verification.HeapExpressionRules.StepEvidence` | `Checker.sound` | `--rules step` |
 | [Arithmetic, string, view & library steps](#step-rules-arithmetic-strings-views-library) | 24 | `Verification.ArithmeticRules.rules` | `rules_sound` / audited native contracts | `--rules arithmetic` |
-| **Total** | **178** | | | `--rules` / `--rule <name>` |
+| [Overload selection & binder inference](#overload-selection-and-binder-inference) | 34 | `Synthesis.*` / `SourceElaboration.{ArityBucket,SignaturePreference}` | Untrusted proposal / lowering selection (checked by `SinglePass`) | `--rules overload` |
+| **Total** | **212** | | | `--rules` / `--rule <name>` |
 <!-- end generated: rules-overview -->
 
 ## Expression typing rules
@@ -1081,3 +1082,99 @@ All rules of `Verification.ArithmeticRules.rules`, rendered identically to [ARIT
      \ \textsf{New-View}\quad n:\mathit{Num}
 ```
 <!-- end generated: arithmetic-rules-all -->
+
+## Overload selection and binder inference
+
+All executable policy rules governing call overload selection, general-array context triggers, structural binder matching, result refinement, misfit retries, and lowering signature preference. **None of these rules is trusted:** every proposed signature and instantiation is independently verified by `SinglePass` (`SourceClaimJson.PassUnit.unitAccepted_sound`). Each table is extracted at compile time from the Lean inductive and its `@[expose]` `.order` list (`RuleExportMeta.extractOrderedPolicyJson`), which `Synthesis` and `SourceElaboration.selectSignature` (`Lowering/Plans.lean`) execute directly.
+
+<!-- generated: overload-rules -->
+### General-array context triggers
+
+Executed in `Verification.SourceElaboration.Synthesis.GeneralArrayTrigger.order` order over `Verification.SourceElaboration.Synthesis.GeneralArrayTrigger` — **untrusted proposal (checked by SinglePass)**.
+
+| # | Rule | Behavior | Implementation |
+| ---: | --- | --- | --- |
+| 1 | `expectedMutableArray` | The effective expected type (`exp <\|> hints.lookup at_`) contains a mutable general array arm (no required positions) and no required-position tuple arm (`expectsMutableGeneralArray`). | `Synthesis.isGeneralArrayCall`, `Synthesis.expectsMutableGeneralArray` |
+| 2 | `coalesceOrConditional` | The call flows directly out of the left operand of `??` (recursing through nested `??` and `?:`, `generalTargetSpans`) into a mutable general array context. | `Synthesis.isGeneralArrayCall`, `Synthesis.exprAt` |
+| 3 | `nonReadOnlyBinding` | An unannotated `const` binding initialized directly from the call has a subsequent aliasing, escaping, storing, or mutating use (`readsOnlyStmts`). | `Synthesis.isGeneralArrayCall`, `Synthesis.readsOnlyStmts`, `Synthesis.stmt` |
+
+### Overload candidate preparation stages
+
+Executed in `Verification.SourceElaboration.Synthesis.OverloadCandidateStage.order` order over `Verification.SourceElaboration.Synthesis.OverloadCandidateStage` — **untrusted proposal (checked by SinglePass)**.
+
+| # | Rule | Behavior | Implementation |
+| ---: | --- | --- | --- |
+| 1 | `generalArrayFilter` | When a `GeneralArrayTrigger` is active, filters non-generic matching overloads to drop required-position tuple results when a matching general overload exists (`generalArrayCallee`). | `Synthesis.applyCall`, `Synthesis.generalArrayCallee` |
+| 2 | `callableUnionMerge` | Merges a union of single-signature callables into one signature when every arm admits the actual argument count (`armsCall`). | `Synthesis.applyCall`, `Synthesis.armsCall`, `Synthesis.armsCallee` |
+| 3 | `arityAndVariadic` | Retains fixed signatures admitting `n` actuals (allowing omissible trailing parameters) and expands variadic and pack-rest signatures to `n`. | `Synthesis.applyCall`, `Synthesis.omissible` |
+| 4 | `singleCandidateContextualFit` | Fits literal-bounded arrays, generic tuple actuals (`tupleActual`), and bounded dictionary or tuple literals for a single generic candidate, plus holed actuals (`holedActuals`, also for multi-overload constructors) before binder inference. | `Synthesis.applyCall`, `Synthesis.tupleActual`, `Synthesis.holedActuals`, `Synthesis.fit` |
+| 5 | `receiverFilter` | When candidates declare multiple distinct receiver types, retains those whose receiver (at receiver-inferred binders) admits the call's receiver, if any do. | `Synthesis.applyCall` |
+| 6 | `guardPromiseOrder` | Orders candidates whose callback parameters match the guard promises of passed actuals ahead of other candidates (`promisesOfActuals`). | `Synthesis.applyCall`, `Synthesis.promisesOfActuals` |
+| 7 | `multiOverloadCallbackProbe` | When more than one candidate remains, walks callback literals once against the first candidate's widest parameter signature (using `methodBinders` for unbound callback binders) to probe their types for overload ranking. | `Synthesis.applyCall`, `Synthesis.methodBinders`, `Synthesis.walkLambda` |
+| 8 | `multiOverloadLiteralFit` | When more than one non-generic candidate remains (and not retrying), fits object and array literals against the first distinct candidate parameter type they satisfy. | `Synthesis.applyCall`, `Synthesis.fit` |
+
+### Overload ranking tiers
+
+Executed in `Verification.SourceElaboration.Synthesis.OverloadTier.order` order over `Verification.SourceElaboration.Synthesis.OverloadTier` — **untrusted proposal (checked by SinglePass)**.
+
+| # | Rule | Behavior | Implementation |
+| ---: | --- | --- | --- |
+| 1 | `fullMatch` | Satisfies binder bounds, admits every walked actual, binds every mentioned non-hidden binder, and admits every probed callback literal. | `Synthesis.applyCall` |
+| 2 | `actualsAndPromises` | Satisfies binder bounds, admits every walked actual, and matches every probed callback literal's guard-promise shape. | `Synthesis.applyCall` |
+| 3 | `actualsOnly` | Satisfies binder bounds and admits every walked actual (before or after callback binder inference). | `Synthesis.applyCall` |
+| 4 | `firstArity` | First arity-compatible candidate in declaration order. | `Synthesis.applyCall` |
+
+### Structural binder matching rules
+
+Executed in `Verification.SourceElaboration.Synthesis.BinderMatchRule.order` order over `Verification.SourceElaboration.Synthesis.BinderMatchRule` — **untrusted proposal (checked by SinglePass)**.
+
+| # | Rule | Behavior | Implementation |
+| ---: | --- | --- | --- |
+| 1 | `bareBinder` | Parameter `P` is directly the binder `b` (or a meet naming `b`): yields the actual `A`. | `Synthesis.matchBinder`, `Synthesis.isBinder` |
+| 2 | `unionElimination` | Parameter `P` is a union: drops labels of `A` admitted by members not mentioning `b` or matched by sibling binders, then matches the remaining member(s) (trying structured members before bare `b`, falling back per-label). | `Synthesis.matchBinder` |
+| 3 | `headApplication` | Parameter `P` applies a type head `H<P₁,…>` and every label of `A` applies the same head `H`: matches argument-wise. | `Synthesis.matchBinder` |
+| 4 | `arraySpine` | Parameter `P` has an array or tuple spine: matches required and optional positions by index, or the rest element type against `A`'s elements. | `Synthesis.matchBinder`, `Synthesis.elementAt` |
+| 5 | `constructorTarget` | Parameter `P` is a constructor type: matches its first construct signature's result, then its parameters. | `Synthesis.matchBinder` |
+| 6 | `dictionaryIndex` | Parameter `P` is a dictionary: matches its index value types against `A`'s elements. | `Synthesis.matchBinder`, `Synthesis.elementAt` |
+| 7 | `recordAndMethod` | Parameter `P` is a record (not an array spine): matches stored and view fields, optional fields (without `undefined`), then method results; when `generalArray` is active and the actual's method has a required-position tuple overload, prefers a matching-arity mutable general-array overload over the first overload. | `Synthesis.matchBinder`, `Synthesis.readField`, `Synthesis.memberFor`, `Synthesis.expectsMutableGeneralArray` |
+| 8 | `callableTarget` | Parameter `P` is a callable: picks the first signature mentioning `b`, matches its result by matching guard promise, then its parameters when the result yields no candidate. | `Synthesis.matchBinder` |
+| 9 | `perLabelFallback` | When `A` is a union of two or more labels and no structured rule matched `A` as a whole, matches each label of `A` individually and joins the results. | `Synthesis.matchBinder` |
+
+### Post-selection call result refinements
+
+Executed in `Verification.SourceElaboration.Synthesis.CallResultRefinement.order` order over `Verification.SourceElaboration.Synthesis.CallResultRefinement` — **untrusted proposal (checked by SinglePass)**.
+
+| # | Rule | Behavior | Implementation |
+| ---: | --- | --- | --- |
+| 1 | `freshArrayContext` | When the selected signature states a fresh result and an expected type is present, adopts the first array arm of the expected type whose element type admits the result's elements (`freshAt`). | `Synthesis.applyCall`, `Synthesis.freshAt` |
+| 2 | `definedOverloadResult` | When the surrounding construct requires a defined value with no explicit expected type (`requireDefined && hint.isNone`) and an arity-fitting overload returns a subtype of `result \ {undefined}`, proposes the defined slice for `SinglePass` to discharge from bounds facts. | `Synthesis.applyCall` |
+
+### Misfit and alternate-overload retry stages
+
+Executed in `Verification.SourceElaboration.Synthesis.OverloadRetryStage.order` order over `Verification.SourceElaboration.Synthesis.OverloadRetryStage` — **untrusted proposal (checked by SinglePass)**.
+
+| # | Rule | Behavior | Implementation |
+| ---: | --- | --- | --- |
+| 1 | `primaryMisfit` | Re-walks the call with each unadmitted actual (or hint-derived generic argument) contextually typed at its selected parameter; kept when every misfit is admitted. | `Synthesis.exprCall` |
+| 2 | `alternateOverload` | For non-generic multi-overload calls whose primary retry fails, tries each remaining arity-compatible overload's parameter list in order until one succeeds with no misfits (`altMisfits`). | `Synthesis.exprCall` |
+
+### Lowering signature arity buckets
+
+Executed in `Verification.SourceElaboration.ArityBucket.order` order over `Verification.SourceElaboration.ArityBucket` — **lowering selection (checked by SinglePass)**.
+
+| # | Rule | Behavior | Implementation |
+| ---: | --- | --- | --- |
+| 1 | `exactArity` | Fixed signatures whose parameter count equals the actual argument count. | `SourceElaboration.selectSignature` |
+| 2 | `omittedTrailing` | Longer fixed signatures whose omitted trailing parameters each admit `undefined` (`admitsUndefined`). | `SourceElaboration.selectSignature`, `SourceElaboration.admitsUndefined` |
+
+### Lowering signature preference tiers
+
+Executed in `Verification.SourceElaboration.SignaturePreference.order` order over `Verification.SourceElaboration.SignaturePreference` — **lowering selection (checked by SinglePass)**.
+
+| # | Rule | Behavior | Implementation |
+| ---: | --- | --- | --- |
+| 1 | `coversAndReceives` | Covers every actual label (`A ⊆ D`) and matches the passed receiver labels (`Rr ⊆ receiver`). | `SourceElaboration.selectSignature` |
+| 2 | `coversActuals` | Covers every actual label (`A ⊆ D`), regardless of receiver labels. | `SourceElaboration.selectSignature` |
+| 3 | `matchesReceiver` | Matches the passed receiver labels (`Rr ⊆ receiver`), regardless of actual labels. | `SourceElaboration.selectSignature` |
+| 4 | `firstCompatible` | First arity-compatible signature in declaration order. | `SourceElaboration.selectSignature` |
+<!-- end generated: overload-rules -->

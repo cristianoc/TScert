@@ -536,6 +536,35 @@ function main(): void {
     const rulesFilter = runCliProc(["--rules", "typing"], 0, env);
     assert.match(rulesFilter.stdout, /Expression typing \(HasTyWith\) \(\d+\)/);
     assert.doesNotMatch(rulesFilter.stdout, /Heap step evidence/);
+    assert.doesNotMatch(rulesFilter.stdout, /Overload selection & binder inference/);
+
+    const rulesOverload = runCliProc(["--rules", "overload"], 0, env);
+    assert.match(rulesOverload.stdout, /Overload selection & binder inference \(untrusted proposals \/ lowering selection, checked by SinglePass\)/);
+    assert.match(rulesOverload.stdout, /generalArrayFilter/);
+    assert.match(rulesOverload.stdout, /fullMatch/);
+    assert.match(rulesOverload.stdout, /recordAndMethod/);
+    assert.match(rulesOverload.stdout, /coversAndReceives/);
+    assert.doesNotMatch(rulesOverload.stdout, /Expression typing \(HasTyWith\)/);
+
+    const ruleFullMatch = runCliProc(["--rule", "fullMatch"], 0, env);
+    assert.match(ruleFullMatch.stdout, /policy fullMatch\s+\[overload\/overload-tiers #1 · Verification\.SourceElaboration\.Synthesis\.OverloadTier\.fullMatch\]/);
+    assert.match(ruleFullMatch.stdout, /trust: untrusted proposal \(checked by SinglePass\)/);
+
+    const ruleRecordMethodJson = runCliProc(["--rule", "recordAndMethod", "--json"], 0, env);
+    const rmParsed: unknown = JSON.parse(ruleRecordMethodJson.stdout);
+    assert.ok(rmParsed !== null && typeof rmParsed === "object" && "rules" in rmParsed && Array.isArray(rmParsed.rules));
+    assert.equal(rmParsed.rules.length, 1);
+    const rmRule: unknown = rmParsed.rules[0];
+    assert.ok(rmRule !== null && typeof rmRule === "object");
+    assert.equal("name" in rmRule ? rmRule.name : undefined, "recordAndMethod");
+    assert.equal("group" in rmRule ? rmRule.group : undefined, "binder-matching");
+    assert.equal("rank" in rmRule ? rmRule.rank : undefined, 7);
+    assert.match("trust" in rmRule && typeof rmRule.trust === "string" ? rmRule.trust : "", /untrusted proposal/);
+    assert.ok("implementations" in rmRule && Array.isArray(rmRule.implementations) && rmRule.implementations.includes("Verification.SourceElaboration.Synthesis.matchBinder"));
+
+    const ruleLoweringPref = runCliProc(["--rule", "coversAndReceives"], 0, env);
+    assert.match(ruleLoweringPref.stdout, /policy coversAndReceives\s+\[overload\/lowering-preference #1 · Verification\.SourceElaboration\.SignaturePreference\.coversAndReceives\]/);
+    assert.match(ruleLoweringPref.stdout, /implemented by: Verification\.SourceElaboration\.selectSignature/);
 
     const unknownRule = runCliProc(["--rule", "elemSt"], 1, env);
     assert.match(unknownRule.stderr, /unknown rule 'elemSt'/);

@@ -21,6 +21,7 @@ import {
   pairedCertificatesFor,
   type CatalogArithRule,
   type CatalogInductiveRule,
+  type CatalogOverloadRule,
   type RuleCatalog,
 } from "../tools/rule-catalog.mts";
 import { readInvocationLog, type AttemptRecord, type UnitWork } from "./stages.mts";
@@ -2758,6 +2759,23 @@ function formatArithRuleTerminal(rule: CatalogArithRule, useColor: boolean): str
   return lines.join("\n") + "\n";
 }
 
+function formatOverloadRuleTerminal(rule: CatalogOverloadRule, useColor: boolean): string {
+  const paint = (fn: (s: string) => string, s: string): string => (useColor ? fn(s) : s);
+  const lines: string[] = [];
+  lines.push(
+    `${paint(bold, "policy")} ${paint(boldCyan, rule.name)}  ${paint(dim, `[overload/${rule.group} #${rule.rank} · ${rule.declaration}]`)}`,
+  );
+  if (rule.doc !== "") {
+    for (const para of rule.doc.split("\n\n")) {
+      lines.push(`  ${para}`);
+    }
+  }
+  lines.push(`  ${paint(dim, "group:")} ${rule.groupTitle} ${paint(dim, `(order: ${rule.orderDef})`)}`);
+  lines.push(`  ${paint(dim, "implemented by:")} ${paint(cyan, rule.implementations.join(", "))}`);
+  lines.push(`  ${paint(dim, "trust:")} ${paint(yellow, rule.trust)}`);
+  return lines.join("\n") + "\n";
+}
+
 function firstSentence(doc: string): string {
   const clean = doc
     .replace(/\*\*([^*]+)\*\*/g, "$1")
@@ -2783,6 +2801,7 @@ type MatchedInductiveRule = {
 type CatalogRuleMatches = {
   inductive: MatchedInductiveRule[];
   arithmetic: CatalogArithRule[];
+  overload: CatalogOverloadRule[];
 };
 
 function derivedEvidenceMap(catalog: RuleCatalog): Map<string, { theorem: string; note: string }> {
@@ -2793,7 +2812,7 @@ function derivedEvidenceMap(catalog: RuleCatalog): Map<string, { theorem: string
   );
 }
 
-/** Shared lookup across all 6 rule families used by both `--rule` and `── rules used ──`. */
+/** Shared lookup across all 7 rule families used by both `--rule` and `── rules used ──`. */
 function lookupCatalogRuleMatches(
   catalog: RuleCatalog,
   derivedByEv: ReadonlyMap<string, { theorem: string; note: string }>,
@@ -2842,13 +2861,19 @@ function lookupCatalogRuleMatches(
         normalizeRuleKey(r.declaration) === target ||
         normalizeRuleKey(r.declaration.split(".").at(-1) ?? "") === target,
   );
-  return { inductive, arithmetic };
+  const overload = catalog.overload.filter((r) =>
+    exactNameOnly
+      ? r.name === target
+      : normalizeRuleKey(r.name) === target || normalizeRuleKey(r.declaration) === target,
+  );
+  return { inductive, arithmetic, overload };
 }
 
 function formatCatalogMatchesTerminal(matches: CatalogRuleMatches, useColor: boolean): string[] {
   return [
     ...matches.inductive.map(({ rule, paired, derived }) => formatInductiveRuleTerminal(rule, paired, derived, useColor)),
     ...matches.arithmetic.map((r) => formatArithRuleTerminal(r, useColor)),
+    ...matches.overload.map((r) => formatOverloadRuleTerminal(r, useColor)),
   ];
 }
 
@@ -2896,7 +2921,7 @@ export function runRuleQuery(
     const derivedByEv = derivedEvidenceMap(catalog);
     const matches = lookupCatalogRuleMatches(catalog, derivedByEv, ruleName, false);
 
-    if (matches.inductive.length === 0 && matches.arithmetic.length === 0) {
+    if (matches.inductive.length === 0 && matches.arithmetic.length === 0 && matches.overload.length === 0) {
       const allNames = [
         ...catalog.typing.map((r) => r.name),
         ...catalog.evidence.map((r) => r.name),
@@ -2904,6 +2929,7 @@ export function runRuleQuery(
         ...catalog.arrowCert.map((r) => r.name),
         ...catalog.step.map((r) => r.name),
         ...catalog.arithmetic.map((r) => r.name),
+        ...catalog.overload.map((r) => r.name),
       ];
       const unique = [...new Set(allNames)];
       const near = unique
@@ -2927,6 +2953,7 @@ export function runRuleQuery(
                   ...(derived !== undefined ? { justification: derived } : {}),
                 })),
                 ...matches.arithmetic,
+                ...matches.overload,
               ],
             },
             null,
@@ -2940,7 +2967,7 @@ export function runRuleQuery(
 
   // `--rules [filter]` listing
   const filter = (rulesFilter ?? "").trim().toLowerCase();
-  const isFamilyFilter = ["typing", "evidence", "arrow", "arrowcert", "step", "arithmetic"].includes(filter);
+  const isFamilyFilter = ["typing", "evidence", "arrow", "arrowcert", "step", "arithmetic", "overload"].includes(filter);
   const keepFamily = (fam: string): boolean => !isFamilyFilter || fam === filter;
   const keepName = (name: string, doc: string): boolean =>
     filter === "" || isFamilyFilter || name.toLowerCase().includes(filter) || doc.toLowerCase().includes(filter);
@@ -2952,6 +2979,9 @@ export function runRuleQuery(
     arrowCert: keepFamily("arrowcert") ? catalog.arrowCert.filter((r) => keepName(r.name, r.doc)) : [],
     step: keepFamily("step") ? catalog.step.filter((r) => keepName(r.name, r.doc)) : [],
     arithmetic: keepFamily("arithmetic") ? catalog.arithmetic.filter((r) => keepName(r.name, r.operation)) : [],
+    overload: keepFamily("overload")
+      ? catalog.overload.filter((r) => keepName(r.name, `${r.group} ${r.groupTitle} ${r.doc}`))
+      : [],
   };
 
   if (asJson) {
@@ -2970,14 +3000,16 @@ export function runRuleQuery(
     filtered.arrow.length +
     shownArrowCert.length +
     filtered.step.length +
-    filtered.arithmetic.length;
+    filtered.arithmetic.length +
+    filtered.overload.length;
   const declTotal =
     filtered.typing.length +
     filtered.evidence.length +
     filtered.arrow.length +
     filtered.arrowCert.length +
     filtered.step.length +
-    filtered.arithmetic.length;
+    filtered.arithmetic.length +
+    filtered.overload.length;
   const lines: string[] = [];
   const countLabel =
     shownCount === declTotal ? `${shownCount}` : `${shownCount} rules · ${declTotal} declarations`;
@@ -2991,7 +3023,7 @@ export function runRuleQuery(
     lines.push(`${paint(bold, title)} ${paint(dim, `(${items.length})`)}`);
     for (const item of items) {
       const sum = item.summary === "" ? "" : `  ${paint(dim, item.summary)}`;
-      lines.push(`  ${paint(cyan, item.name.padEnd(18))}${sum}`);
+      lines.push(`  ${paint(cyan, item.name.padEnd(28))}${sum}`);
     }
   };
   addSection(
@@ -3026,6 +3058,13 @@ export function runRuleQuery(
   addSection(
     "Arithmetic, string, view & library step rules (ArithmeticRules)",
     filtered.arithmetic.map((r) => ({ name: r.name, summary: `${r.display} · ${r.operation}` })),
+  );
+  addSection(
+    "Overload selection & binder inference (untrusted proposals / lowering selection, checked by SinglePass)",
+    filtered.overload.map((r) => ({
+      name: r.name,
+      summary: `[${r.group} #${r.rank}] ${firstSentence(r.doc)}`,
+    })),
   );
   return { ok: true, text: lines.join("\n") + "\n" };
 }

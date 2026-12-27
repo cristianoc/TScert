@@ -305,11 +305,42 @@ what the machine binds there. -/
     | .undef | .top => true
     | _ => false
 
-/-- Select a signature these actuals can call: one declaring exactly the
-arguments written, or a longer one whose remaining positions admit `undefined`.
-An exact signature is preferred, then one covering every actual type. No actual
-is invented for an omitted position; the call term keeps the arguments the
-source writes. -/
+/-- Arity buckets checked in order by `selectSignature` when lowering a call to a
+fixed signature. -/
+inductive ArityBucket where
+  /-- Fixed signatures whose parameter count equals the actual argument count. -/
+  | exactArity
+  /-- Longer fixed signatures whose omitted trailing parameters each admit
+  `undefined` (`admitsUndefined`). -/
+  | omittedTrailing
+  deriving BEq, DecidableEq
+
+/-- Execution order of `ArityBucket` in `selectSignature`. -/
+@[expose] def ArityBucket.order : List ArityBucket :=
+  [.exactArity, .omittedTrailing]
+
+/-- Tie-breaking tiers checked in order by `selectSignature` within each
+`ArityBucket`. -/
+inductive SignaturePreference where
+  /-- Covers every actual label (`A ⊆ D`) and matches the passed receiver labels
+  (`Rr ⊆ receiver`). -/
+  | coversAndReceives
+  /-- Covers every actual label (`A ⊆ D`), regardless of receiver labels. -/
+  | coversActuals
+  /-- Matches the passed receiver labels (`Rr ⊆ receiver`), regardless of actual
+  labels. -/
+  | matchesReceiver
+  /-- First arity-compatible signature in declaration order. -/
+  | firstCompatible
+  deriving BEq, DecidableEq
+
+/-- Execution order of `SignaturePreference` in `selectSignature`. -/
+@[expose] def SignaturePreference.order : List SignaturePreference :=
+  [.coversAndReceives, .coversActuals, .matchesReceiver, .firstCompatible]
+
+/-- Select a signature these actuals can call, iterating `ArityBucket.order`
+and `SignaturePreference.order`. No actual is invented for an omitted position;
+the call term keeps the arguments the source writes. -/
 @[nospecialize] def selectSignature (G : PositiveGraphs.NormalGraph ι) (L : PositiveRules.Ops ι) (As : List (Ty ι))
     (Rr : Ty ι := [Labels.undef]) :
     Except String (Arrow (Ty ι)) := do
@@ -318,12 +349,18 @@ source writes. -/
   -- Instances of one scheme may differ only in their receiver: prefer the
   -- signature naming the receiver passed.
   let receives (p : Arrow (Ty ι)) := Rr.all p.receiver.contains
-  let pick (choices : List (Arrow (Ty ι))) :=
-    (choices.find? fun p => covers p && receives p) <|> (choices.find? covers) <|> (choices.find? receives) <|> choices.head?
-  let exact := L.filter fun p => p.arguments.length == As.length
-  let short := L.filter fun p =>
-    As.length < p.arguments.length && (p.arguments.drop As.length).all (admitsUndefined G)
-  let some p := pick exact <|> pick short
+  let inBucket (p : Arrow (Ty ι)) : ArityBucket → Bool
+    | .exactArity => p.arguments.length == As.length
+    | .omittedTrailing =>
+      As.length < p.arguments.length && (p.arguments.drop As.length).all (admitsUndefined G)
+  let matchesPref (p : Arrow (Ty ι)) : SignaturePreference → Bool
+    | .coversAndReceives => covers p && receives p
+    | .coversActuals => covers p
+    | .matchesReceiver => receives p
+    | .firstCompatible => true
+  let some p := ArityBucket.order.findSome? fun bucket =>
+      let choices := L.filter (inBucket · bucket)
+      SignaturePreference.order.findSome? fun pref => choices.find? (matchesPref · pref)
     | throw "callee has no signature with the actual argument count"
   return p
 
