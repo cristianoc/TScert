@@ -337,7 +337,7 @@ function hasPlaceholder(term: TypeTerm): boolean {
 function resolvePlaceholders(
     term: TypeTerm,
     library?: (name: string, args: TypeTerm[]) => TypeTerm,
-    view?: (kind: "Set" | "Map", args: TypeTerm[]) => TypeTerm,
+    view?: (kind: "Set" | "Map" | "SyncIterable", args: TypeTerm[]) => TypeTerm,
     promise?: (arg: TypeTerm) => TypeTerm,
     iterator?: (element: TypeTerm) => TypeTerm,
 ): TypeTerm {
@@ -353,7 +353,7 @@ function resolvePlaceholders(
       }
       if (mod === viewPlaceholderModule) {
         if (!view) throw Error(`unresolved collection view reference ${name}`);
-        const kind = name === "NativeSetView" ? "Set" : "Map";
+        const kind = name === "NativeSetView" ? "Set" : name === "NativeMapView" ? "Map" : "SyncIterable";
         return view(kind, args);
       }
       if (mod === iteratorPlaceholderModule) {
@@ -845,7 +845,7 @@ export type IntrinsicContract = {
   readonly typeParams: SourceTypeParameter<TypeTerm>[];
   readonly build: (
     promise: (argument: TypeTerm) => TypeTerm,
-    view: (kind: "Set" | "Map", args: TypeTerm[]) => TypeTerm,
+    view: (kind: "Set" | "Map" | "SyncIterable", args: TypeTerm[]) => TypeTerm,
   ) => TypeTerm;
 };
 
@@ -3068,7 +3068,7 @@ class ContractParser {
           hasWrapper: elem.hasWrapper,
         };
       }
-      if (name === "NativeSetView" || name === "NativeMapView" || name === "Promise" || name === "NativeIterator" || libraryTypeNames.has(name)) {
+      if (name === "NativeSetView" || name === "NativeMapView" || name === "SyncIterable" || name === "Promise" || name === "NativeIterator" || libraryTypeNames.has(name)) {
         const args: TypeTerm[] = [];
         let hasWrapper = true;
         if (this.current() === SyntaxKind.LessThanToken) {
@@ -3083,7 +3083,7 @@ class ContractParser {
           this.expect(SyntaxKind.GreaterThanToken, `'>' closing ${name}`);
         }
         const mod = name === "Promise" ? promisePlaceholderModule
-          : (name === "NativeSetView" || name === "NativeMapView") ? viewPlaceholderModule
+          : (name === "NativeSetView" || name === "NativeMapView" || name === "SyncIterable") ? viewPlaceholderModule
           : name === "NativeIterator" ? iteratorPlaceholderModule
           : libPlaceholderModule;
         const target: DeclarationIdentity = { module: mod, name, span: spanZero };

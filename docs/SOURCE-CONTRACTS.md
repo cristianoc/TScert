@@ -97,8 +97,8 @@ mechanism: strictly typechecked `.d.ts` files under
   TScert's type wrappers (`Effects<P, T>`, `Footprint`, `AtMost<P>`, `Fresh<T>`,
   `FreshRegion<T>`, `FreshObject<T>`, `FreshBuffer<T>`, `Dense<T>`,
   `Sparse<T>`, `Exact<T>`, `SafeInt`, `NonHost`, `NonHostObject`, `Callable`,
-  `NativeIterator`, `NativeSetView`, `NativeMapView`, `Guards<i, T>`,
-  `Asserts<i, T>`, `Self`), states integer/range clauses with `@requires` and
+  `NativeIterator`, `NativeSetView`, `NativeMapView`, `SyncIterable`,
+  `Guards<i, T>`, `Asserts<i, T>`, `Self`), states integer/range clauses with `@requires` and
   `@ensures` (elaborated through `elaborateRequires` in
   `tools/bound-annotations.mts`), may lift a callback parameter's normal return
   postcondition to every index of the dense result spine via
@@ -4404,14 +4404,32 @@ fresh `[key, value]` array per entry, whose `0` and `1` are own data elements,
 so reading them runs no getter. It adds each element by `Set.prototype.add`, or
 sets each entry by `Map.prototype.set`, which it gets from the fresh
 collection, whose prototype is the untampered standard one, and which writes
-only that collection. A `ReadonlySet` or `ReadonlyMap` meets no view: any
-object with the readers meets it, and its iterator, and a `Map` entry's
-getters, are client code (`invalid-set-from-readonly-set`,
-`invalid-map-from-readonly-map`, run under Node). Every form keeps its parameters,
-result, effect and binder substitution. The declaration's text matches the
-reviewed one exactly; every form is decoded, and an empty or malformed list,
-or an unsupported combination of binders, is refused, never an arm dropped
-(`set-string-construction`, `blocker-collection-from-iterable`; `invalid-set-string-at-number`,
+only that collection. A `ReadonlySet`, `ReadonlyMap`, or general `Iterable`
+meets no host view: any object with the readers meets it, and its iterator
+(and, for `Map`, reading its entries) runs client code, so the empty effect
+`{}` is refused (`invalid-set-from-readonly-set`,
+`invalid-map-from-readonly-map`, `invalid-set-copy-readonly`,
+`invalid-set-iterator-construction`, `invalid-map-constructor-readonly-or-empty`,
+run under Node). After the empty-effect host forms, both `Set` and `Map` state
+top-effect (`any`, `FreshObject`) forms over the structural sync iterable
+template `SyncIterable<T>` (`tools/contracts/collections.d.ts`, requiring
+`[Symbol.iterator](): { next(): { readonly done?: false | undefined; readonly value: T } | { readonly done: true } }`):
+`new <T>(values: SyncIterable<T>): FreshObject<Set<T>>` and
+`new <T>(values?: readonly T[] | SyncIterable<T> | null): FreshObject<Set<T>>`
+for `Set`, and
+`new <K, V>(entries: SyncIterable<readonly [K, V]>): FreshObject<Map<K, V>>` and
+`new <K, V>(entries?: readonly (readonly [K, V])[] | SyncIterable<readonly [K, V]> | null): FreshObject<Map<K, V>>`
+for `Map` (`map-set-copy-constructor`). Under the caller and array invariants
+([Trust surface](DESIGN.md#trust-surface)), each yielded `readonly [K, V]` pair
+is an ordinary dense array with plain data elements at `0` and `1`, and
+`Set.prototype.add` / `Map.prototype.set` on the fresh collection never throw
+or expose the collection before return, so every yielded value satisfies `T`
+(or `[K, V]`) and `IteratorClose` is not entered. Every form keeps its
+parameters, result, effect and binder substitution. The declaration's text
+matches the reviewed one exactly; every form is decoded, and an empty or
+malformed list, or an unsupported combination of binders, is refused, never an
+arm dropped (`set-string-construction`, `blocker-collection-from-iterable`,
+`map-set-copy-constructor`; `invalid-set-string-at-number`,
 `invalid-set-iterator-construction`, `invalid-set-excess-arguments`).
 
 An entry may read a call signature as the global's construct (`construct`),
@@ -6664,6 +6682,21 @@ where $`\mu`$ is the synthetic symbol `RegExpMatcher` (`tscert/regexp`), the
 model's reading of the native `[[RegExpMatcher]]` slot, and
 $`I_N(T)=\mathtt{Iterator}\langle T\rangle\ \&\ \{\mathtt{readonly}\ [\mu_I]\colon\mathtt{undefined}\}`$
 the native match iterator, $`\mu_I`$ the synthetic `RegExpStringIterator`.
+For a global regex literal ($`\Sigma\ne\Sigma_\top`$ with flag `g`),
+[ECMA-262's `RegExp.prototype[@@match]`](REFERENCES.md#ecma-262) allocates a
+fresh writable dense array of matched strings on every non-null call, so
+`[@@match]` states the intersection of two signatures:
+$`(\mathtt{string})\Rightarrow\mathsf{Match}(\Sigma)\mid\mathtt{null}`$ (the
+non-empty readonly view, keeping $`N(\Sigma)\le⟦\mathtt{RegExp}⟧`$ and
+`all[0] : string`) and
+$`(\mathtt{string})\Rightarrow\mathtt{string}[\,]\mid\mathtt{null}`$ (a fresh
+writable dense `string[]`, `regexp-match-array-to-string-array`). Each call
+selects one signature, so one result cannot be both mutated and indexed as
+permanently non-empty (`invalid-regexp-global-match-pop-read`), and non-global
+or conservative `RegExp` values omit the `string[] | null` arm because optional
+capture slots may hold `undefined` (`invalid-regexp-capture-group-index`,
+`invalid-regexp-non-global-match-to-string-array`,
+`invalid-regexp-dynamic-match-to-string-array`, all run under Node).
 Where $`\Sigma\ne\Sigma_\top`$, the regex a literal written as the first
 argument of a string's `replace` or `replaceAll` evaluates to, $`N^R(\Sigma)`$
 (the intrinsic `%RegExp:Σ:replacer%`), also takes a replacement callback at

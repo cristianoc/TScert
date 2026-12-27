@@ -162,7 +162,11 @@ function members(shape: RegExpShape | null, keys: RegExpKeys, callback: boolean 
   return [
     scopedMethod("exec", [input], either(exec, atom("null")), execEffect),
     scopedMethod("test", [input], atom("boolean"), execTestEffect),
-    methodField({ symbol: keys.match }, [atom("string")], either(matchResult(shape), atom("null")), matchDispatchEffect),
+    { name: { symbol: keys.match }, optional: false, readonly: false, span,
+      type: shape !== null && shape.global ? { k: "intersection", span, parts: [
+        method([atom("string")], either(matchResult(shape), atom("null")), matchDispatchEffect),
+        method([atom("string")], either({ k: "array", presence: "dense", readonly: false, element: atom("string"), span }, atom("null")), matchDispatchEffect)] }
+        : method([atom("string")], either(matchResult(shape), atom("null")), matchDispatchEffect) },
     { name: { symbol: keys.replace }, optional: false, readonly: false, span,
       type: shape !== null && callback ? { k: "intersection", span, parts: [
         method([atom("string"), atom("string")], atom("string"), dispatchEffect),

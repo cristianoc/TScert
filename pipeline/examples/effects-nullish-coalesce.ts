@@ -38,3 +38,19 @@ export function fillEndsNullishViews(
   if (ends.length > 0) ends[0] = 1;
   return ends;
 }
+
+function emptyOrNull<T extends number>(): T | null {
+  return null;
+}
+
+function emptyOrUndef<T extends string>(): T | undefined {
+  return undefined;
+}
+
+export function coalesceBoundedNull(): number {
+  return emptyOrNull() ?? 0;
+}
+
+export function coalesceBoundedUndef(): string {
+  return emptyOrUndef() ?? "";
+}

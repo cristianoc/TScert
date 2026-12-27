@@ -1,7 +1,9 @@
-// `new Map` of a `ReadonlyMap`: any object with the readers meets it, its
-// iterator among them, which `new Map` runs, and whose entries' `0` and `1`
-// it reads; only a host `Map`'s reading view is stated, whose iterator is
-// the host's and yields fresh entry arrays.
-export function copy(names: ReadonlyMap<string, number>): Map<string, number> {
+// `new Map` of a `ReadonlyMap` at the empty effect: any object with the readers
+// meets `ReadonlyMap`, and `new Map` runs its iterator and reads its entries,
+// which may mutate other spines; only host `Map` inputs meet the empty-effect
+// `NativeMapView` form.
+export function copy(
+  names: ReadonlyMap<string, number>,
+): Effects<{}, Map<string, number>> {
   return new Map(names);
 }

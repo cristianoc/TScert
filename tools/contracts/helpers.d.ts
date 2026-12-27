@@ -43,6 +43,9 @@ export type NativeSetView<T> = ReadonlySet<T>;
 /** Covariant reading view of a host `Map<K, V>` (`NativeMapView<K, V>`). */
 export type NativeMapView<K, V> = ReadonlyMap<K, V>;
 
+/** Structural sync iterable consumed at top effect (`SyncIterable<T>`). */
+export type SyncIterable<T> = Iterable<T>;
+
 /** Return wrapper for a type-guard promise about parameter `Index` (0-based),
  * usable inside `Effects<E, Guards<0, S>>`. */
 export type Guards<Index extends number, T> = boolean;

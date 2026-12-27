@@ -15,6 +15,7 @@ import type {
   NativeSetView,
   NonHost,
   NonHostObject,
+  SyncIterable,
 } from "./helpers.d.ts";
 import type {
   ArrayBuffer,
@@ -1227,6 +1228,8 @@ declare const Set: {
   new <T>(
     values: readonly T[] | NativeSetView<T>,
   ): Effects<{}, FreshObject<Set<T>>>;
+  new <T>(values: SyncIterable<T>): FreshObject<Set<T>>;
+  new <T>(values?: readonly T[] | SyncIterable<T> | null): FreshObject<Set<T>>;
 };
 
 declare const WeakMap: {
@@ -1283,6 +1286,13 @@ declare const Map: {
   new <K, V>(
     entries?: readonly (readonly [K, V])[] | NativeMapView<K, V>,
   ): Effects<{}, FreshObject<Map<K, V>>>;
+  new <K, V>(entries: SyncIterable<readonly [K, V]>): FreshObject<Map<K, V>>;
+  new <K, V>(
+    entries?:
+      | readonly (readonly [K, V])[]
+      | SyncIterable<readonly [K, V]>
+      | null,
+  ): FreshObject<Map<K, V>>;
 };
 
 declare const Promise: {

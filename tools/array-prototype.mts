@@ -155,6 +155,7 @@ export const interfaceSpec: Map<string, readonly SpecEntry[]> = new Map<string, 
 const nativeCollectionIteratorTemplate = requireTemplate(loadedCollections.templates, "NativeCollectionIterator", "collections.d.ts");
 const nativeSetViewTemplate = requireTemplate(loadedCollections.templates, "NativeSetView", "collections.d.ts");
 const nativeMapViewTemplate = requireTemplate(loadedCollections.templates, "NativeMapView", "collections.d.ts");
+const syncIterableTemplate = requireTemplate(loadedCollections.templates, "SyncIterable", "collections.d.ts");
 
 /** The native collection iterator `NativeCollectionIterator<T>`, loaded from
  * `tools/contracts/collections.d.ts`. */
@@ -180,17 +181,18 @@ export const nativeCollectionIterator = (element: TypeTerm): TypeTerm => ({ k: "
   span: [0, 0], reference: { name: nativeCollectionIteratorIdentity.name, span: [0, 0], arguments: [[0, 0]],
     target: nativeCollectionIteratorIdentity } });
 
-/** The reading view of a host collection, `NativeSetView<T>` and
- * `NativeMapView<K, V>`, loaded from `tools/contracts/collections.d.ts`. */
-export type CollectionKind = "Set" | "Map";
+/** The reading view of a host collection (`NativeSetView<T>`,
+ * `NativeMapView<K, V>`) or structural sync iterable (`SyncIterable<T>`),
+ * loaded from `tools/contracts/collections.d.ts`. */
+export type CollectionKind = "Set" | "Map" | "SyncIterable";
 export const nativeCollectionViewIdentity = (kind: CollectionKind): DeclarationIdentity =>
-  (kind === "Set" ? nativeSetViewTemplate : nativeMapViewTemplate).declaration;
+  (kind === "Set" ? nativeSetViewTemplate : kind === "Map" ? nativeMapViewTemplate : syncIterableTemplate).declaration;
 /** The keys the view reads by, the well-known symbols `Symbol.iterator`
  * and `Symbol.toStringTag`, by their indices among the listed symbols. */
 export type CollectionViewKeys = { iterator: number; toStringTag: number };
 export function nativeCollectionViewDefinition(kind: CollectionKind, keys: CollectionViewKeys,
     iterator: (element: TypeTerm) => TypeTerm): TypeDefinition {
-  const tmpl = kind === "Set" ? nativeSetViewTemplate : nativeMapViewTemplate;
+  const tmpl = kind === "Set" ? nativeSetViewTemplate : kind === "Map" ? nativeMapViewTemplate : syncIterableTemplate;
   return tmpl.build({
     symbol: key => {
       if (key === "Symbol.toStringTag") return keys.toStringTag;

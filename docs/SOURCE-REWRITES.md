@@ -906,9 +906,9 @@ spread carries `spread`. The existing record contracts and narrowing on
 `TermScope.expandingAliases` in `tools/type-term.mts` holds the set of
 associated-result aliases being expanded. Its sole supplied value is a
 fresh `Set` copied from the enclosing scope and extended with the alias.
-Copying requires the host iterator contract; a structural `ReadonlySet`
-also admits client-defined iterators
-([collection construction](SOURCE-CONTRACTS.md#library-globals)).
+Copying at the empty effect requires the host iterator contract; a structural
+`ReadonlySet` also admits client-defined iterators and is admitted only at top
+effect (`any`, [collection construction](SOURCE-CONTRACTS.md#library-globals)).
 
 - **Repair:** the field states `Set<TypeAliasDeclaration>`, the type of
   every value supplied to it. Its readers use `has` and copy it with
@@ -918,7 +918,8 @@ also admits client-defined iterators
   alternatives in one parameter at the same element type. Lean checks each
   argument against the form the call selects. The case
   `blocker-census-set-copy` states the same host identity, while
-  `invalid-set-copy-readonly` exercises the structural input's refusal.
+  `invalid-set-copy-readonly` exercises the structural input's empty-effect
+  refusal.
 - **Commit:** the introducing commit.
 
 ### A guard that promises more than its body checks
@@ -4127,9 +4128,10 @@ cache carry that record's contract.
   existing generic instantiation checks and add no runtime work.
 - **Scope:** `blocker-next-optional-native-map-copy` checks the optional
   native copy with explicit arguments; `blocker-collection-from-iterable`
-  checks inference for a definite native map. The structural iterator
-  boundary remains `invalid-map-from-readonly-map`: its entry getter can
-  mutate another array under Node. The constructor's existing native
+  checks inference for a definite native map. The empty-effect structural
+  iterator boundary remains `invalid-map-from-readonly-map`: its entry getter
+  can mutate another array under Node (whereas top-effect `any` copies are
+  admitted through `SyncIterable`). The constructor's existing native
   iterator and standard-object assumptions suffice.
 
 ### A native placement Map widened to ReadonlyMap

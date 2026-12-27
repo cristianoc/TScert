@@ -600,7 +600,7 @@ export const intrinsicTrust: ReadonlyMap<string, BuiltinTrust> = new Map<string,
  * resolution, array-iterator, and indexed element/byte primitives are
  * constructed here (`tools/contracts/README.md`, "Built-in exceptions"). */
 export function intrinsics(promise: (argument: TypeTerm) => TypeTerm, needed: ReadonlySet<string>,
-    view: (kind: "Set" | "Map", args: TypeTerm[]) => TypeTerm):
+    view: (kind: "Set" | "Map" | "SyncIterable", args: TypeTerm[]) => TypeTerm):
   { name: string; typeParams: SourceTypeParameter<TypeTerm>[]; type: TypeTerm }[] {
   // `X : Resolvable`: a binder owning its observation and result;
   // `X : Awaitable`: a binder owning its observation.

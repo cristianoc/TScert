@@ -1708,6 +1708,40 @@ partial def nestedMeetsIn : Tree → List Tree
   | .meet ps => ps.toList.flatMap fun p => meetsIn p ++ nestedMeetsIn p
   | _ => []
 
+/-- Whether `R` contains any array or tuple arm with required positions (whose
+required-position invariant forbids shrinking to a mutable general `T[]`). -/
+private def hasRequiredTupleArm (G : PositiveGraphs.NormalGraph Tree) (R : Ty Tree) : Bool :=
+  (PositiveRules.expand G R).any fun c => match c with
+    | .refs fs [] vs _ _ _ _ =>
+      match ((Stored.views fs).lookup SourceTypes.spineField <|> vs.lookup SourceTypes.spineField).map (PositiveRules.expand G) with
+      | some [.list t []] => !t.required.isEmpty
+      | _ => false
+    | _ => false
+
+/-- Whether `expected` contains a mutable general array arm (no required
+positions) and no tuple arm with required positions: returning a required-position
+tuple there fails because a mutable general array permits shrinking. -/
+def expectsMutableGeneralArray (G : PositiveGraphs.NormalGraph Tree) (expected : Option (Ty Tree)) : Bool :=
+  match expected with
+  | none => false
+  | some R =>
+    let cs := PositiveRules.expand G R
+    let hasMutableGeneral := cs.any fun c => match c with
+      | .refs fs [] _ _ _ _ _ =>
+        match ((Stored.views fs).lookup SourceTypes.spineField).map (PositiveRules.expand G) with
+        | some [.list t []] => t.required.isEmpty
+        | _ => false
+      | _ => false
+    hasMutableGeneral && !hasRequiredTupleArm G R
+
+/-- Call spans whose values flow directly out of an expression (through
+nullish coalescing and conditional branches) into a mutable general array context. -/
+private def generalTargetSpans : Expr → List Span
+  | e@(.call ..) | e@(.invoke ..) => [e.span]
+  | .coalesce _ l r => generalTargetSpans l ++ generalTargetSpans r
+  | .ifBody _ _ t f => generalTargetSpans t ++ generalTargetSpans f
+  | _ => []
+
 /-- What a parameter of type `P` says the binder `b` is, given an actual of
 type `A`, matched structurally one level at a time (no search; the first
 part mentioning `b` decides): `A` where `P` is `b`; in a union, the one
@@ -1716,7 +1750,7 @@ of one head, its arguments at `A`'s of that head; in an array, its elements
 at `A`'s; in a record, each field at `A`'s; in a callable, its result at
 `A`'s. -/
 partial def matchBinder (b : Tree) (P A : Ty Tree) (fuel : Nat := 6) (vars : List (String × Ty Tree) := [])
-    (siblings : List Tree := []) : Compiler (Option (Ty Tree)) := do
+    (siblings : List Tree := []) (generalArray : Bool := false) : Compiler (Option (Ty Tree)) := do
   if isBinder b P then return some A
   if fuel == 0 || A.isEmpty then return none
   -- (a type not mentioning `b` determines no type for it: every path
@@ -1737,7 +1771,7 @@ partial def matchBinder (b : Tree) (P A : Ty Tree) (fuel : Nat := 6) (vars : Lis
     for a in A do
       let mut got : Option (Ty Tree) := none
       for m in ordered do
-        if got.isNone then got ← matchBinder b [m] [a] (fuel - 1) vars
+        if got.isNone then got ← matchBinder b [m] [a] (fuel - 1) vars [] generalArray
       let some B := got | return none
       out := out ++ B
     return some (norm out)
@@ -1750,13 +1784,13 @@ partial def matchBinder (b : Tree) (P A : Ty Tree) (fuel : Nat := 6) (vars : Lis
     for m in others do
       for b' in siblings do
         if !theirs && b' != b && occurs b' m then
-          if (← matchBinder b' [m] [a] (fuel - 1) vars).isSome then theirs := true
+          if (← matchBinder b' [m] [a] (fuel - 1) vars [] generalArray).isSome then theirs := true
     if !theirs then A' := A' ++ [a]
   let [l] := withB | do
     if withB.isEmpty then return none
     perLabel A' (single := true)
   if !others.isEmpty then
-    if let some B ← matchBinder b [l] A' (fuel - 1) vars then return some B
+    if let some B ← matchBinder b [l] A' (fuel - 1) vars [] generalArray then return some B
     return ← perLabel A'
   -- One head applied: its arguments, each at `A`'s of the same head.
   if let .app h ps := l then
@@ -1767,12 +1801,12 @@ partial def matchBinder (b : Tree) (P A : Ty Tree) (fuel : Nat := 6) (vars : Lis
       for (Pi, i) in ps.toList.zipIdx do
         if Pi.toList.any (occurs b) then
           let Ai := norm (same.flatMap fun as => ((as.toList[i]?).map (·.toList)).getD [])
-          if let some B ← matchBinder b Pi.toList Ai (fuel - 1) vars then return some B
+          if let some B ← matchBinder b Pi.toList Ai (fuel - 1) vars [] generalArray then return some B
   let first (xs : List (Ty Tree × Compiler (Ty Tree))) : Compiler (Option (Ty Tree)) := do
     for (Q, read) in xs do
       if Q.any (occurs b) then
         if let some B ← tryCatch (some <$> read) (fun _ => pure none) then
-          if let some C ← matchBinder b Q B (fuel - 1) vars then return some C
+          if let some C ← matchBinder b Q B (fuel - 1) vars [] generalArray then return some C
     return none
   if let some S := spineOf G [l] then
     if let [.list t []] := PositiveRules.expand G S then
@@ -1802,10 +1836,18 @@ partial def matchBinder (b : Tree) (P A : Ty Tree) (fuel : Nat := 6) (vars : Lis
   | [.refs fs [] vs os ms _ _] =>
     first (((Stored.views fs ++ vs).filter (fun (k, _) => k != SourceTypes.protoField)).map (fun (k, F) => (F, readField vars A k)) ++
       os.map (fun o => (o.type, do slice (← readField vars A o.key) .isUndef false)) ++
-      -- A method: its result at `A`'s member's.
+      -- A method: its result at `A`'s member's; when the call site requires a
+      -- mutable general array (`generalArray`), skip required-position tuple
+      -- overloads in favor of a matching-arity mutable general-array overload
+      -- when one exists.
       ms.map fun m => (norm (m.calls.flatMap (·.result)), do
         let some m' ← memberFor vars A m.key | throw "no member"
-        let some a := m'.calls.head? | throw "no signature"
+        let pick := if generalArray && m'.calls.any (fun a => hasRequiredTupleArm G a.result) then
+          (m'.calls.find? fun a =>
+            expectsMutableGeneralArray G (some a.result) &&
+            (m.calls.isEmpty || m.calls.any fun mc => mc.arguments.length == a.arguments.length)) <|> m'.calls.head?
+        else m'.calls.head?
+        let some a := pick | throw "no signature"
         pure a.result))
   | _ =>
     -- (of a parameter stating a guard's plain row beside its promise row,
@@ -4053,28 +4095,6 @@ def literalRows (span : Span) (a : CallEffects.Arrow (Ty Tree)) (qs : List (Ty T
     ([{ a with arguments := qs ++ a.arguments.drop qs.length }], []) else (rows, restOffers)
   return [← StateT.lift (lower (SourceTypes.use (.arrs rows restOffers)))]
 
-/-- Whether `expected` contains a mutable general array arm (no required
-positions) and no tuple arm with required positions: returning a required-position
-tuple there fails because a mutable general array permits shrinking. -/
-def expectsMutableGeneralArray (G : PositiveGraphs.NormalGraph Tree) (expected : Option (Ty Tree)) : Bool :=
-  match expected with
-  | none => false
-  | some R =>
-    let cs := PositiveRules.expand G R
-    let hasRequired := cs.any fun c => match c with
-      | .refs fs [] vs _ _ _ _ =>
-        match ((Stored.views fs).lookup SourceTypes.spineField <|> vs.lookup SourceTypes.spineField).map (PositiveRules.expand G) with
-        | some [.list t []] => !t.required.isEmpty
-        | _ => false
-      | _ => false
-    let hasMutableGeneral := cs.any fun c => match c with
-      | .refs fs [] _ _ _ _ _ =>
-        match ((Stored.views fs).lookup SourceTypes.spineField).map (PositiveRules.expand G) with
-        | some [.list t []] => t.required.isEmpty
-        | _ => false
-      | _ => false
-    hasMutableGeneral && !hasRequired
-
 private def arrayReadingMembers : List String :=
   ["map", "filter", "every", "some", "forEach", "join", "slice", "at", "indexOf",
     "lastIndexOf", "includes", "find", "findIndex", "flatMap", "reduce", "reduceRight",
@@ -4367,7 +4387,13 @@ partial def exprAt (env : Env) (e : Expr) (exp : Option (Ty Tree) := none) (requ
       joinTy (← slice L .truthy !andOp) R
     return (A, (join (some (← refine e1 l !andOp)) (some e2)).getD e2)
   | .coalesce _ l r =>
+    let savedGen := (← get).generalCalls
+    if expectsMutableGeneralArray (← StateT.lift graphNow) exp then
+      let spans := generalTargetSpans l
+      if !spans.isEmpty then
+        modify fun w => { w with generalCalls := spans ++ w.generalCalls }
     let (L, e1) ← expr env l
+    modify fun w => { w with generalCalls := savedGen }
     let expected ← match exp, L with
       | none, some L => StateT.lift (tryCatch (some <$> nonNullish L) fun _ => pure none)
       | _, _ => pure exp
@@ -5655,10 +5681,9 @@ partial def called (env : Env) (c : Except String Callee) (args : List Expr) (As
   match c with
   | .ok c =>
     let expEff := exp <|> (← get).hints.lookup at_
-    let c ← if (← get).generalCalls.contains at_ || expectsMutableGeneralArray (← StateT.lift graphNow) expEff then
-        StateT.lift (generalArrayCallee c As)
-      else pure c
-    applyCall env c args As expEff receiverFresh retrying requireDefined
+    let generalCall := (← get).generalCalls.contains at_ || expectsMutableGeneralArray (← StateT.lift graphNow) expEff
+    let c ← if generalCall then StateT.lift (generalArrayCallee c As) else pure c
+    applyCall env c args As expEff receiverFresh retrying requireDefined generalCall
   | .error m =>
     for x in args do if callback x then let _ ← walkLambda env x none
     return .error m
@@ -5702,7 +5727,7 @@ its parameter does not admit recorded (`misfits`). The callee's type at the
 call and the call's result. -/
 partial def applyCall (env : Env) (c : Callee) (args : List Expr) (As : List (Option (Ty Tree)))
     (hint : Option (Ty Tree) := none) (receiverFresh : Bool := false) (retrying : Bool := false)
-    (requireDefined : Bool := false) :
+    (requireDefined : Bool := false) (generalArray : Bool := false) :
     W (Except String (Ty Tree × Ty Tree)) := do
   let T ← StateT.lift table
   let G := SourceTypes.graph T
@@ -5843,7 +5868,7 @@ partial def applyCall (env : Env) (c : Callee) (args : List Expr) (As : List (Op
           ((σ.lookup b).isSome && (receiverFirst || c.fixed.any (fun a => a.receiver.any (occurs b)))) then continue
       let mut got : Option (Ty Tree) := none
       for ((P, A), i) in pairs.zipIdx do
-        if let some B ← StateT.lift (tryCatch (matchBinder b P A (vars := env.vars) (siblings := c.binders)) fun _ => pure none) then
+        if let some B ← StateT.lift (tryCatch (matchBinder b P A (vars := env.vars) (siblings := c.binders) (generalArray := generalArray)) fun _ => pure none) then
           let T ← StateT.lift table
           got := match got with
             | some A => if !uppers.contains b then some (norm (A ++ B))
