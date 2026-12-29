@@ -5,10 +5,20 @@
   </picture>
 </p>
 
+<p align="center">
+  <a href="https://arxiv.org/abs/2612.39996"><strong>Paper (arXiv:2612.39996)</strong></a> ·
+  <a href="https://arxiv.org/pdf/2612.39996">PDF</a> ·
+  <a href="docs/RULES.md">Rules</a> ·
+  <a href="docs/DESIGN.md">Design</a>
+</p>
+
 TScert verifies type safety for strict TypeScript functions against a formal
 operational calculus in Lean 4. Lean synthesizes untrusted type, effect, and
 loop-invariant proposals, then validates each code unit in a single forward
 pass proved sound in Lean.
+
+> **Paper:** [*TScert: Foundational Type-Safety Verification for Strict TypeScript*](https://arxiv.org/abs/2612.39996)
+> ([PDF](https://arxiv.org/pdf/2612.39996), `arXiv:2612.39996`, v2 updated for v2.1.0; [citation](docs/REFERENCES.md#the-tscert-paper)).
 
 https://github.com/user-attachments/assets/c539cf25-8956-4bd5-88ca-795873acab34
 
@@ -113,6 +123,11 @@ Exact statement and complete TCB:
 
 ### For PL and verification readers
 
+- **Paper:** [*TScert: Foundational Type-Safety Verification for Strict TypeScript*](https://arxiv.org/abs/2612.39996)
+  ([PDF](https://arxiv.org/pdf/2612.39996),
+  [REFERENCES.md](docs/REFERENCES.md#the-tscert-paper)) — architecture,
+  mechanized soundness in Lean 4, trust boundaries, and evaluation on over 58 kLOC
+  of TypeScript.
 - **Core calculus & operational TCB:** [docs/SEMANTICS.md](docs/SEMANTICS.md)
   (full `Tm`/`CallCode`/`Step`/`Raises` grammar, kinded `WorldT`, `HeapOk`,
   `Safe`/`SafeGraph`, `Promise`/`PromiseWith`, and exact TCB module list).
@@ -253,6 +268,22 @@ make help                                              # all targets
 - **Benchmarks & development:** [CENSUS.md](docs/CENSUS.md),
   [AGENTS.md](AGENTS.md), [WORK.md](WORK.md),
   [tests/README.md](tests/README.md), [REFERENCES.md](docs/REFERENCES.md).
+
+## Citation
+
+If you reference TScert in academic work, please cite the [paper](https://arxiv.org/abs/2612.39996):
+
+```bibtex
+@misc{calcagno2026tscert,
+  title         = {TScert: Foundational Type-Safety Verification for Strict TypeScript},
+  author        = {Cristiano Calcagno},
+  year          = {2026},
+  eprint        = {2612.39996},
+  archivePrefix = {arXiv},
+  primaryClass  = {cs.PL},
+  url           = {https://arxiv.org/abs/2612.39996}
+}
+```
 
 ## On the shoulders of
 
