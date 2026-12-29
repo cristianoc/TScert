@@ -191,7 +191,7 @@ recursive call, a certified import. Callers consume it alone: a call
 establishes $`K_p`$ of its actuals and its result then holds $`K_q`$, as a
 call at a promise signature consumes the promise the callee holds
 (`if-guard`; proved: `promiseCall_sound` in
-[PromiseCalls.lean](../../lean/Verification/Programs/PromiseCalls.lean)).
+[PromiseCalls.lean](../../lean/Verification/Verifier/Programs/PromiseCalls.lean)).
 The source contract of §1 is a proved consequence and is never consumed: a
 precondition `false` or a throwing postcondition gives a caller nothing.
 An imported contract is consumed only through a
@@ -203,7 +203,7 @@ closures' types rest on (conjectured to extend).
 
 **The automatic route** checks $`P`$ from entry knowledge $`K_p`$ (proved:
 `accepted_entry_safe` in
-[ControlFlow.lean](../../lean/Verification/Programs/ControlFlow.lean) takes
+[ControlFlow.lean](../../lean/Verification/Verifier/Programs/ControlFlow.lean) takes
 claimed environment and heap facts at a checked point) at a new goal
 `Goal.ensures R K_q`, whose return check maps $`K_q`$ into the return node:
 the result to the returned value's slot, the receiver and each actual to a
@@ -246,7 +246,7 @@ $`m`$ at $`v,h'`$, with $`K_q`$, a world $`W'`$ extending $`W`$ and
 $`\mathrm{HeapOk}`$ there; premise 2 at that budget makes $`q`$'s run of
 $`m`$ steps end in `true`. So no run of $`q`$ from $`h'`$ returns `false`.
 A check of $`q`$ at one finite residual budget alone would state nothing
-past it ([`SafePost`](../../lean/Verification/Semantics/Safety/HeapObservations.lean)
+past it ([`SafePost`](../../lean/Verification/Model/Denotational/Safety/HeapObservations.lean)
 states nothing at budget zero); choosing the budget from the run is what
 gives the unbounded statement.
 
@@ -267,7 +267,7 @@ take (cited).
 
 Today's value facts are, per kind, finite or cofinite sets of number bit
 patterns, strings and bigints (proved definition: `ValueSet` in
-[ValueSets.lean](../../lean/Verification/Semantics/Facts/ValueSets.lean)).
+[ValueSets.lean](../../lean/Verification/Verifier/Facts/ValueSets.lean)).
 Contracts need four more atoms:
 
 - **Order** $`x\lhd y`$, $`\lhd\in\{<,\le\}`$, between slots or a slot and a

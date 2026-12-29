@@ -32,7 +32,7 @@ public import Verification.Source.Lowering.Flow
 public import Verification.Source.SourceFacts
 -- SourceRequests.lean defines the requests and validates their evidence.
 public import Verification.Source.SourceRequests
-public import Verification.Programs.ModuleConfinement
+public import Verification.Source.ModuleConfinement
 public import Verification.Source.Fragment
 -- FlowGraph.lean owns the execution identities and control destinations that typed lowering consumes.
 public import Verification.Source.FlowGraph

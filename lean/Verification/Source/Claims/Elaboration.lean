@@ -7,7 +7,7 @@ public import Verification.Source.Claims.Plans
 public import Verification.Source.Lowering
 public import Verification.Source.FlowJson
 public import Verification.Source.FragmentTypes
-public import Verification.Programs.ModuleConfinement
+public import Verification.Source.ModuleConfinement
 
 @[expose] public section
 

@@ -18,9 +18,9 @@ public import Verification.Source.Claims.Plans
 public import Verification.Source.Claims.Elaboration
 -- Claims/Imports.lean plans certified imports: the module runs and the qualified reads.
 public import Verification.Source.Claims.Imports
-public import Verification.Programs.SinglePass
-public import Verification.Programs.CodeConditions
-public import Verification.Programs.SinglePassStats
+public import Verification.Verifier.Programs.SinglePass
+public import Verification.Verifier.Programs.CodeConditions
+public import Verification.Verifier.Programs.SinglePassStats
 public import Verification.Source.Synthesis.ExitProposals
 public import Verification.Source.Claims.CallbackPost
 

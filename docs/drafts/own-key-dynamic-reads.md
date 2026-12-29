@@ -8,7 +8,7 @@ This extends [tolerant frames and heap knowledge](../FOOTPRINTS.md) (`HeapKnowle
 
 ### Existing mechanism (read from the code)
 
-1. **Dictionary indexing (`HasTyWith.indexDict`, [ProgramTyping.lean](../../lean/Verification/Programs/ProgramTyping.lean)):**
+1. **Dictionary indexing (`HasTyWith.indexDict`, [ProgramTyping.lean](../../lean/Verification/Verifier/Programs/ProgramTyping.lean)):**
    ```text
    HasTyWith Γ a RefT
    Represents G RefT (.dict fs [] vs ix os ms ks cs st)
@@ -20,10 +20,10 @@ This extends [tolerant frames and heap knowledge](../FOOTPRINTS.md) (`HeapKnowle
    The side condition `KK ≠ .strings` exists solely because when `flds.lookup f = none`, JavaScript falls back to `Object.prototype` (`Step.indexMissing`), whereas the calculus returns `undefined`.
    Currently, [Lowering/Types.lean](../../lean/Verification/Source/Lowering/Types.lean) also refuses any `.index` with a `.str` key type eagerly during lowering with the `Object.prototype` diagnostic.
 
-2. **Guarded call postconditions (`IndexFact.guarded`, [IndexFacts.lean](../../lean/Verification/Semantics/Footprints/IndexFacts.lean), [PromiseCalls.lean](../../lean/Verification/Programs/PromiseCalls.lean)):**
+2. **Guarded call postconditions (`IndexFact.guarded`, [IndexFacts.lean](../../lean/Verification/Model/Denotational/Footprints/IndexFacts.lean), [PromiseCalls.lean](../../lean/Verification/Verifier/Programs/PromiseCalls.lean)):**
    A native contract stating `@ensures result === false || P` lowers to `IndexFact.guarded 0 [] .fls P`. On the truthy branch of `if (call(...))`, `SinglePass` unwraps the guard (`unwrapGuarded`), making `P` available in `k.indices`.
 
-3. **Knowledge-checked read steps (`StepEvidence.boundedRead`, [HeapExpressionRules/Defs.lean](../../lean/Verification/Programs/HeapExpressionRules/Defs.lean), [IndexWrites.lean](../../lean/Verification/Programs/IndexWrites.lean)):**
+3. **Knowledge-checked read steps (`StepEvidence.boundedRead`, [HeapExpressionRules/Defs.lean](../../lean/Verification/Verifier/Programs/HeapExpressionRules/Defs.lean), [IndexWrites.lean](../../lean/Verification/Verifier/Programs/IndexWrites.lean)):**
    ```text
    j.term = .elemAt (.var a) (.var i)
    bounded k a i true ∧ Represents G (j.context[a]) (array of E) ∧ E <: j.type
@@ -77,7 +77,7 @@ export function lookupIn(
 
 ### Proposed changes
 
-1. **`IndexFact.ownKey (obj key : Nat)`** ([IndexFacts.lean](../../lean/Verification/Semantics/Footprints/IndexFacts.lean)):
+1. **`IndexFact.ownKey (obj key : Nat)`** ([IndexFacts.lean](../../lean/Verification/Model/Denotational/Footprints/IndexFacts.lean)):
    - Semantics: `∃ fs c oid f l, ρ obj = .objAt fs c oid ∧ propertyKey (ρ key) = some f ∧ fs.lookup f = some l`.
    - Depends only on `ρ obj` and `ρ key` (never on the heap `h`, since an object's field map `fs` is immutable in `Tm.objAt` and TScert admits no `delete` operator): `envOnly = true`, `entrySlots = []`, `slots = [obj, key]`, `support = some ([], .slots)`.
    - Wire & annotation syntax: `ownKey(o, v)` in [tools/bound-annotations.mts](../../tools/bound-annotations.mts), `{ ownKey: { object, key } }` in [tools/declaration-types.mts](../../tools/declaration-types.mts) and [EffectCodec.lean](../../lean/Verification/Source/EffectCodec.lean).
@@ -86,7 +86,7 @@ export function lookupIn(
    - Scoped to `o: { readonly [k: string]: unknown }` (a dictionary whose family admits neither host exotic objects nor arrays, matching `Object.values<T>(o: { readonly [k: string]: T })` immediately below it in `globals.d.ts`), and `v: PropertyKey`.
    - Under ECMA-262 `sec-object.hasown`, `Object.hasOwn(o, v)` returns `true` iff `ToPropertyKey(v)` (`propertyKey`) is an own property of `o` (stored in `fs` for every plain dictionary object).
 
-3. **Proved step rule `StepEvidence.ownIndexRead (receiver key : Nat) (sub : PositiveCertificates.SubtypeChoices ι)`** ([HeapExpressionRules/Defs.lean](../../lean/Verification/Programs/HeapExpressionRules/Defs.lean), [IndexWrites.lean](../../lean/Verification/Programs/IndexWrites.lean)):
+3. **Proved step rule `StepEvidence.ownIndexRead (receiver key : Nat) (sub : PositiveCertificates.SubtypeChoices ι)`** ([HeapExpressionRules/Defs.lean](../../lean/Verification/Verifier/Programs/HeapExpressionRules/Defs.lean), [IndexWrites.lean](../../lean/Verification/Verifier/Programs/IndexWrites.lean)):
    - `ownIndexReadCheck G images j k receiver key sub` checks:
      1. `j.term = .indexAt (.var receiver) (.var key)`.
      2. `IndexFact.ownKey receiver key ∈ k.indices`.
@@ -96,7 +96,7 @@ export function lookupIn(
      From `ownKey receiver key`, obtain `fs, c, oid, f, l` with `ρ receiver = .objAt fs c oid`, `propertyKey (ρ key) = some f`, and `fs.lookup f = some l`. From `Represents G RefT (.dict ...)` and `Represents G Kt (keyClause KK)`, obtain `dictViewT KK (meaning G A)` and `KK.Admits f`. By `dictViewT_present` and `HeapOk`, `h[l]? = some v` with `meaning G A v`. Thus `Step.indexField hkey hlook hv` fires directly (leaving `h` unchanged and `SafePost` satisfied at `j.type` via `sub`, with `HeapKnowledge.shift k` preserved).
    - Exported automatically via `RuleExportMeta` (`StepEvidence`) into `--export rules catalog`, `--rule ownIndexRead`, `docs/RULES.md`, and `make rules-pdf`.
 
-4. **Defer dynamic string-key refusal from lowering to `SinglePass` + refusal rendering** ([Lowering/Types.lean](../../lean/Verification/Source/Lowering/Types.lean), [Claims/RefusalReport.lean](../../lean/Verification/Source/Claims/RefusalReport.lean), [CertificateProducer.lean](../../lean/Verification/Programs/CertificateProducer.lean)):
+4. **Defer dynamic string-key refusal from lowering to `SinglePass` + refusal rendering** ([Lowering/Types.lean](../../lean/Verification/Source/Lowering/Types.lean), [Claims/RefusalReport.lean](../../lean/Verification/Source/Claims/RefusalReport.lean), [CertificateProducer.lean](../../lean/Verification/Verifier/Programs/CertificateProducer.lean)):
    - Remove the eager lowering refusal for `.dynamic` string keys in `Lowering/Types.lean` so `map[key]` lowers to `.indexAt`.
    - When `SinglePass` refuses an `.indexAt` expression whose key type expands to include `.str` (because `HasTyWith.indexDict` rejects `KK = .strings` and `ownIndexRead` failed without `ownKey`), `FilePlans.locatedRefusal` in `Claims/RefusalReport.lean` reports the existing `Object.prototype` refusal message (for both top-level functions and closures) so all unguarded negative cases (`invalid-index-signature`, `invalid-in-operator-dynamic-key-read`, etc.) retain the clear, located diagnostic.
 

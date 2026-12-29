@@ -440,22 +440,22 @@ All modules live under `lean/Verification/`:
 
 | Module | Contents |
 | --- | --- |
-| [`Semantics/Worlds/StorageRoles.lean`](../lean/Verification/Semantics/Worlds/StorageRoles.lean) | `StorageRole`, `Stored`, `permits_unique` |
-| [`Semantics/Safety/Safety.lean`](../lean/Verification/Semantics/Safety/Safety.lean) | `callsT`, `restsT`, `Safe` |
-| [`Types/Types.lean`](../lean/Verification/Types/Types.lean) | `viewT`, `viewsT`, `arrayLenT`, `optT`, `SlotContract`, `IndexKeys`, `dictViewT`, `dictCellT`, `KeyBound`, `ownKeysT`, `listT`, `ctorsT`, `ctorRestsT` |
-| [`Types/ReferenceConjunctions.lean`](../lean/Verification/Types/ReferenceConjunctions.lean) | `refsT`, admissibility, congruence |
-| [`Types/MethodMembers.lean`](../lean/Verification/Types/MethodMembers.lean) | `methodT`, `along`, `holdsAt`, `onHost`, `boundTo` |
-| [`Types/CallableConjunctions.lean`](../lean/Verification/Types/CallableConjunctions.lean) | `objectsT`, `propsT`, `merge`, `calls_merge` |
-| [`Types/PositiveNormalization.lean`](../lean/Verification/Types/PositiveNormalization.lean) | `Clause`, `ValueSort`, `semWithArgs`, `intT`, `meet`, `meet_sound`, `Clause.consistent`, `meetLists` |
-| [`Types/GraphRows.lean`](../lean/Verification/Types/GraphRows.lean) | `GraphRow` label-independent row representation |
-| [`Types/PositiveGraphs.lean`](../lean/Verification/Types/PositiveGraphs.lean) | `NormalGraph`, `SchemeDomain`, `ArrayBuiltins`, `arrayInvariant`, `qDenoteWithArgs`, `schemeSemWithArgs` |
-| [`Types/PositiveRules.lean`](../lean/Verification/Types/PositiveRules.lean) | `CoversWith`, `CallArrow`, `SchemeCoversWith`, `CoversByProto`, `CoversByScheme`, `ClauseCovered.sound` |
-| [`Types/SchemeInstances.lean`](../lean/Verification/Types/SchemeInstances.lean) | `FreeOk`, `TableOk`, `InstanceImages`, `table_instanceImages`, `inst_covers_sound` |
-| [`Types/PairFamilies.lean`](../lean/Verification/Types/PairFamilies.lean) | `PairOk`, `FamilyValid`, `pairs_sound`, `family_sound` |
-| [`Types/ClauseSelection.lean`](../lean/Verification/Types/ClauseSelection.lean) | R1–R5 (`covers_shape`, `covers_prim`, `covers_litExcl`, `covers_keyExcl`, `covers_boundExcl`, `covers_candidate`) |
-| [`Types/SelectionPreservation.lean`](../lean/Verification/Types/SelectionPreservation.lean) | `prem_sound_closed`, `valid_selected` |
-| [`Types/PositiveCertificates.lean`](../lean/Verification/Types/PositiveCertificates.lean) | `growTable`, `gfp`, `checkStructural`, `compareInstArrsState`, `compareUsing_sound`, `checkUsing_sound` |
-| [`Types/ResolutionDescriptors.lean`](../lean/Verification/Types/ResolutionDescriptors.lean), [`Types/QualifiedGraphs.lean`](../lean/Verification/Types/QualifiedGraphs.lean), [`Types/QualifiedTemplateEmbedding.lean`](../lean/Verification/Types/QualifiedTemplateEmbedding.lean) | Qualified generic parameters and template embedding |
-| [`Types/CellUnion.lean`](../lean/Verification/Types/CellUnion.lean), [`Types/ProtoFree.lean`](../lean/Verification/Types/ProtoFree.lean), [`Types/NativePromiseSeparation.lean`](../lean/Verification/Types/NativePromiseSeparation.lean) | Cell absorption, prototype-free clauses, native `Promise` separation |
+| [`Semantics/Worlds/StorageRoles.lean`](../lean/Verification/Model/Denotational/Worlds/StorageRoles.lean) | `StorageRole`, `Stored`, `permits_unique` |
+| [`Semantics/Safety/Safety.lean`](../lean/Verification/Model/Denotational/Safety/Safety.lean) | `callsT`, `restsT`, `Safe` |
+| [`Types/Types.lean`](../lean/Verification/Model/Denotational/Worlds/SemanticTypes.lean) | `viewT`, `viewsT`, `arrayLenT`, `optT`, `SlotContract`, `IndexKeys`, `dictViewT`, `dictCellT`, `KeyBound`, `ownKeysT`, `listT`, `ctorsT`, `ctorRestsT` |
+| [`Types/ReferenceConjunctions.lean`](../lean/Verification/Model/Denotational/Types/ReferenceConjunctions.lean) | `refsT`, admissibility, congruence |
+| [`Types/MethodMembers.lean`](../lean/Verification/Model/Denotational/Types/MethodMembers.lean) | `methodT`, `along`, `holdsAt`, `onHost`, `boundTo` |
+| [`Types/CallableConjunctions.lean`](../lean/Verification/Model/Denotational/Types/CallableConjunctions.lean) | `objectsT`, `propsT`, `merge`, `calls_merge` |
+| [`Types/PositiveNormalization.lean`](../lean/Verification/Model/Denotational/Types/PositiveNormalization.lean) | `Clause`, `ValueSort`, `semWithArgs`, `intT`, `meet`, `meet_sound`, `Clause.consistent`, `meetLists` |
+| [`Types/GraphRows.lean`](../lean/Verification/Model/Denotational/Types/GraphRows.lean) | `GraphRow` label-independent row representation |
+| [`Types/PositiveGraphs.lean`](../lean/Verification/Model/Denotational/Types/PositiveGraphs.lean) | `NormalGraph`, `SchemeDomain`, `ArrayBuiltins`, `arrayInvariant`, `qDenoteWithArgs`, `schemeSemWithArgs` |
+| [`Types/PositiveRules.lean`](../lean/Verification/Verifier/Subtyping/PositiveRules.lean) | `CoversWith`, `CallArrow`, `SchemeCoversWith`, `CoversByProto`, `CoversByScheme`, `ClauseCovered.sound` |
+| [`Types/SchemeInstances.lean`](../lean/Verification/Verifier/Subtyping/SchemeInstances.lean) | `FreeOk`, `TableOk`, `InstanceImages`, `table_instanceImages`, `inst_covers_sound` |
+| [`Types/PairFamilies.lean`](../lean/Verification/Verifier/Subtyping/PairFamilies.lean) | `PairOk`, `FamilyValid`, `pairs_sound`, `family_sound` |
+| [`Types/ClauseSelection.lean`](../lean/Verification/Verifier/Subtyping/ClauseSelection.lean) | R1–R5 (`covers_shape`, `covers_prim`, `covers_litExcl`, `covers_keyExcl`, `covers_boundExcl`, `covers_candidate`) |
+| [`Types/SelectionPreservation.lean`](../lean/Verification/Verifier/Subtyping/SelectionPreservation.lean) | `prem_sound_closed`, `valid_selected` |
+| [`Types/PositiveCertificates.lean`](../lean/Verification/Verifier/Subtyping/PositiveCertificates.lean) | `growTable`, `gfp`, `checkStructural`, `compareInstArrsState`, `compareUsing_sound`, `checkUsing_sound` |
+| [`Types/ResolutionDescriptors.lean`](../lean/Verification/Model/Denotational/Types/ResolutionDescriptors.lean), [`Types/QualifiedGraphs.lean`](../lean/Verification/Verifier/Subtyping/QualifiedGraphs.lean), [`Types/QualifiedTemplateEmbedding.lean`](../lean/Verification/Verifier/Subtyping/QualifiedTemplateEmbedding.lean) | Qualified generic parameters and template embedding |
+| [`Types/CellUnion.lean`](../lean/Verification/Source/CellUnion.lean), [`Types/ProtoFree.lean`](../lean/Verification/Model/Denotational/Types/ProtoFree.lean), [`Types/NativePromiseSeparation.lean`](../lean/Verification/Verifier/Subtyping/NativePromiseSeparation.lean) | Cell absorption, prototype-free clauses, native `Promise` separation |
 
 The library builds with `cd lean && lake build` using no `sorry` and only the standard axioms `propext`, `Quot.sound`, and `Classical.choice`.

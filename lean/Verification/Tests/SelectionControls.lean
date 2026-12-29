@@ -1,7 +1,7 @@
 module
 
-public import Verification.Types.ClauseSelection
-meta import Verification.Types.ClauseSelection
+public import Verification.Verifier.Subtyping.ClauseSelection
+meta import Verification.Verifier.Subtyping.ClauseSelection
 
 @[expose] public section
 

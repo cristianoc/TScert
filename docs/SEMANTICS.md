@@ -16,7 +16,7 @@ refusal boundary in [SOURCE-MODEL.md](SOURCE-MODEL.md) and
 
 ## Operational language
 
-[Calculus.lean](../lean/Verification/Semantics/Calculus/Calculus.lean) defines
+[Calculus.lean](../lean/Verification/Model/Operational/Calculus.lean) defines
 an untyped call-by-value calculus with a mutable heap, named object properties,
 array spines, typed-array view spines, exceptions, and embedded control-flow
 graph frames.
@@ -60,7 +60,7 @@ no code):
 `inheritedKey` identifies them.
 
 Terms `Tm`, invocation descriptors `CallCode`, invocation kinds `Invoke`, and
-typed-array view formats `ViewFormat` ([ViewFormats.lean](../lean/Verification/Semantics/Calculus/ViewFormats.lean)) are:
+typed-array view formats `ViewFormat` ([ViewFormats.lean](../lean/Verification/Model/Operational/ViewFormats.lean)) are:
 
 ```math
 \begin{aligned}
@@ -110,7 +110,7 @@ v ::= \mathsf{null} \mid \mathsf{undefined} \mid \mathsf{true} \mid \mathsf{fals
 Source values (`isSourceVal`, written $`J`$) exclude the two internal spine
 forms $`\mathsf{arr}(\vec o)`$ and $`\mathsf{viewSpine}(\tau, \vec\ell)`$.
 `Val` abbreviates `Tm`. Source programs satisfy `ObjectCoherence.sourceTerm`
-([ObjectCoherence.lean](../lean/Verification/Semantics/Calculus/ObjectCoherence.lean)),
+([ObjectCoherence.lean](../lean/Verification/Model/Operational/ObjectCoherence.lean)),
 which excludes runtime-only forms: `objAt`, `arr`, `viewSpine`,
 `makeAt (.view ..)`, `goto`, and `frame`.
 
@@ -158,7 +158,7 @@ A heap $`h : \mathsf{Heap} := \mathsf{List}\;\mathsf{Val}`$ maps each location
 $`\ell < |h|`$ to its stored value. Environments $`\rho : \mathbb{N} \to \mathsf{Tm}`$
 supply closed values for de Bruijn variables; `subst` substitutes a single
 closed value and `instantiate` performs simultaneous closing substitution
-([Bindings.lean](../lean/Verification/Semantics/Calculus/Bindings.lean)).
+([Bindings.lean](../lean/Verification/Model/Operational/Bindings.lean)).
 
 The deterministic small-step relation $`h, t \to h', t'`$ (`Step`) evaluates
 subterms strictly left-to-right (callee, receiver, actuals; object, key/index,
@@ -300,10 +300,10 @@ object-to-primitive coercion is stuck. Neither equality operator throws.
 **Indices and safe integers.** `indexOfBits` decodes a double representing an
 integer in $`[0, 2^{32}-1)`$ (`maxArrayLength`); `bitsOfNat` encodes naturals
 exactly below $`2^{53}`$ (`encodeBits`).
-[SafeIntegers.lean](../lean/Verification/Semantics/Calculus/SafeIntegers.lean)
+[SafeIntegers.lean](../lean/Verification/Model/Operational/SafeIntegers.lean)
 defines $`\mathrm{SafeInt}(b, i)`$ ($`|i| < 2^{53}`$) and proves
 `safeIntOfBits_sound`, `add_safe`, `sub_safe`, and `doubleOrder_safe`;
-[IndexNumbers.lean](../lean/Verification/Semantics/Calculus/IndexNumbers.lean)
+[IndexNumbers.lean](../lean/Verification/Model/Operational/IndexNumbers.lean)
 proves `doubleOrder_denotes`.
 
 **Strings.** `lenOf` and `elemAt` read a string's UTF-16 length and code units:
@@ -344,12 +344,12 @@ Function and closure bodies are represented as control-flow graphs:
 `ControlFlow.Target` (a node label paired with an optional slot remapping
 `Option (List Nat)`) and `ControlFlow.Continuation` (`ret`, `bind target`,
 `effect target`, `branch y n`, `branchBind y n`, `tagBind q y n`) are defined
-in [Calculus.lean](../lean/Verification/Semantics/Calculus/Calculus.lean),
-while [ControlFlow.lean](../lean/Verification/Programs/ControlFlow.lean)
+in [Calculus.lean](../lean/Verification/Model/Operational/Calculus.lean),
+while [ControlFlow.lean](../lean/Verification/Verifier/Programs/ControlFlow.lean)
 defines `Node` (an expression `Tm`, a `Continuation`, and an optional exception
 handler `Option Target`), `Program`, `State`, `Transition`, and `SafeGraph`.
 
-[CallArguments.lean](../lean/Verification/Semantics/Calculus/CallArguments.lean)
+[CallArguments.lean](../lean/Verification/Model/Operational/CallArguments.lean)
 separates call preparation (`Prepare`: evaluate callee, receiver, then actuals
 left-to-right, splicing `spread (.arr ls)` via `callSpread`/`constructSpread`)
 from dispatch (`Invoke`, `call_step_iff`, `invoke_deterministic`):
@@ -396,7 +396,7 @@ s ::= \mathsf{at}(l, \rho) \mid \mathsf{eval}(t, \rho, k_c, x_h) \mid \mathsf{do
 ```
 
 `GraphCode.Sim` and `GraphCode.goto_safe`
-([GraphCode.lean](../lean/Verification/Programs/GraphCode.lean)) prove that an
+([GraphCode.lean](../lean/Verification/Verifier/Programs/GraphCode.lean)) prove that an
 embedded `goto` run simulates the graph machine and inherits its safety.
 
 <a id="computations-and-recursive-types"></a>
@@ -410,7 +410,7 @@ type soundness with exceptions
 
 ### Stratified kinded worlds
 
-[Worlds.lean](../lean/Verification/Semantics/Worlds/Worlds.lean) assigns every
+[Worlds.lean](../lean/Verification/Model/Denotational/Worlds/Worlds.lean) assigns every
 allocated location both an immutable **role** and a level-stratified
 **contract**:
 
@@ -471,7 +471,7 @@ A world at step-index level $`k`$ is defined by well-founded recursion on $`k`$:
 - `Shape W r u := Cat r u ∧ RefsOk W u`; `Shaped W h` requires every location
   declared in $`W`$ to hold a value satisfying `Shape W r u`.
 
-[Heaps.lean](../lean/Verification/Semantics/Worlds/Heaps.lean) defines heap
+[Heaps.lean](../lean/Verification/Model/Denotational/Worlds/Heaps.lean) defines heap
 satisfaction as the conjunction of level-indexed contract satisfaction and
 unindexed structural satisfaction:
 
@@ -492,7 +492,7 @@ writes, allocations, and thrown error objects.
 
 ### Step-indexed safety and guarded fixed points
 
-A semantic type (`Fam`, [Types.lean](../lean/Verification/Types/Types.lean)) is
+A semantic type (`Fam`, [Types.lean](../lean/Verification/Model/Denotational/Worlds/SemanticTypes.lean)) is
 a world-indexed predicate $`\forall k.\; \mathsf{WorldT}(k) \to \mathsf{Val} \to \mathsf{Prop}`$;
 an admissible type (`Adm`) is downward-closed under truncation and monotone
 under `WExt`. Given an exception family $`\Xi`$ (containing `thrownError`,
@@ -502,7 +502,7 @@ under `WExt`. Given an exception family $`\Xi`$ (containing `thrownError`,
 \mathsf{Thrown}(\Xi, k, W, t) \iff \exists v.\; (t\ \text{raises}\ v) \land \mathsf{Scoped}(0, v) \land \Xi(k, W, v).
 ```
 
-[Safety.lean](../lean/Verification/Semantics/Safety/Safety.lean) defines term
+[Safety.lean](../lean/Verification/Model/Denotational/Safety/Safety.lean) defines term
 safety `Safe Ξ T n W h t`:
 
 ```math
@@ -528,15 +528,15 @@ Postcondition-strengthened safety predicates add exit assertions without
 altering the operational transitions:
 
 - `SafePostW Ξ T Q` and heap-only `SafePost Ξ T Q`
-  ([HeapObservations.lean](../lean/Verification/Semantics/Safety/HeapObservations.lean))
+  ([HeapObservations.lean](../lean/Verification/Model/Denotational/Safety/HeapObservations.lean))
   require $`Q(k, W, h, v)`$ on normal values (`SafePostW.erase`).
 - `SafePostExcW Ξ T Q R`, heap-only `SafePostExc`, and thrown-value-aware
   `SafePostExcV Ξ T Q R`
-  ([ExceptionalPosts.lean](../lean/Verification/Semantics/Safety/ExceptionalPosts.lean))
+  ([ExceptionalPosts.lean](../lean/Verification/Model/Denotational/Safety/ExceptionalPosts.lean))
   additionally require $`R(k, W, h, v)`$ on thrown exits.
 
 Recursive type graphs are interpreted via guarded fixed points in
-[Tower.lean](../lean/Verification/Semantics/Safety/Tower.lean)
+[Tower.lean](../lean/Verification/Model/Denotational/Safety/Tower.lean)
 ([Nakano 2000](REFERENCES.md#nakano-2000);
 [Birkedal et al. 2012](REFERENCES.md#birkedal-et-al-2012);
 [Banach 1922](REFERENCES.md#banach-1922)): a guarded operator inspects its
@@ -575,8 +575,8 @@ variadic signatures (`restsT`) use `ArgsRest` (fixed prefix plus rest pack in
 
 ### Effect-qualified call contracts
 
-[EffectSignatures.lean](../lean/Verification/Semantics/Exits/EffectSignatures.lean)
-and [CallEffects.lean](../lean/Verification/Semantics/Exits/CallEffects.lean)
+[EffectSignatures.lean](../lean/Verification/Model/Denotational/Exits/EffectSignatures.lean)
+and [CallEffects.lean](../lean/Verification/Model/Denotational/Exits/CallEffects.lean)
 equip each signature with an `Effect`:
 
 - `exits : Exits ExitSchema` — a normal-exit and an exceptional-exit frame and
@@ -645,33 +645,41 @@ conclusion of `unitAccepted_sound`
 
 | Module | Role in the operational TCB |
 | --- | --- |
-| [Semantics/Calculus/ViewFormats.lean](../lean/Verification/Semantics/Calculus/ViewFormats.lean) | Typed-array element formats (`ViewFormat`) |
-| [Semantics/Calculus/Calculus.lean](../lean/Verification/Semantics/Calculus/Calculus.lean) | Syntax (`Tm`, `CallCode`, `Tag`, `Arith`, `PropKey`), `Step`, `Raises`, `binop`, `tagHoldsIn`, `mergeParts` |
-| [Semantics/Calculus/Bindings.lean](../lean/Verification/Semantics/Calculus/Bindings.lean) | Scoping (`Scoped`) and simultaneous substitution (`instantiate`) |
-| [Semantics/Calculus/CallArguments.lean](../lean/Verification/Semantics/Calculus/CallArguments.lean) | Call preparation (`Prepare`), dispatch (`Invoke`), `graphEntry`, `construction` |
-| [Semantics/Calculus/SafeIntegers.lean](../lean/Verification/Semantics/Calculus/SafeIntegers.lean) | Safe-integer predicate `SafeInt` (used by `ViewFormat.Stored`) |
-| [Semantics/Worlds/Worlds.lean](../lean/Verification/Semantics/Worlds/Worlds.lean) | Kinded worlds (`WorldT`, `Role`, `Kind`, `Category`), `ViewWorld`, `WorldAdm`, `RefsOk`, `Shaped` |
-| [Semantics/Worlds/Heaps.lean](../lean/Verification/Semantics/Worlds/Heaps.lean) | Heap satisfaction (`HeapMeets`, `HeapOk`) |
-| [Semantics/Safety/Safety.lean](../lean/Verification/Semantics/Safety/Safety.lean) | `Thrown`, `Safe`, `Promise`, `callsT`, `restsT`, `Constructible`, `ConstructsTo` |
-| [Semantics/Safety/HeapObservations.lean](../lean/Verification/Semantics/Safety/HeapObservations.lean) | `SafePostW`, `SafePost` |
-| [Semantics/Safety/ExceptionalPosts.lean](../lean/Verification/Semantics/Safety/ExceptionalPosts.lean) | `SafePostExcW`, `SafePostExc`, `SafePostExcV` |
-| [Programs/ControlFlow.lean](../lean/Verification/Programs/ControlFlow.lean) | `Node`, `Program`, `State`, `Transition`, `StateRefs`, `SafeGraph` |
+| [Model/Operational/ViewFormats.lean](../lean/Verification/Model/Operational/ViewFormats.lean) | Typed-array element formats (`ViewFormat`) |
+| [Model/Operational/Calculus.lean](../lean/Verification/Model/Operational/Calculus.lean) | Syntax (`Tm`, `CallCode`, `Tag`, `Arith`, `PropKey`), `Step`, `Raises`, `binop`, `tagHoldsIn`, `mergeParts`, `PointClaims.Mapping` |
+| [Model/Operational/Bindings.lean](../lean/Verification/Model/Operational/Bindings.lean) | Scoping (`Scoped`) and simultaneous substitution (`instantiate`) |
+| [Model/Operational/CallArguments.lean](../lean/Verification/Model/Operational/CallArguments.lean) | Call preparation (`Prepare`), dispatch (`Invoke`), `graphEntry`, `construction` |
+| [Model/Operational/SafeIntegers.lean](../lean/Verification/Model/Operational/SafeIntegers.lean) | Safe-integer predicate `SafeInt` (used by `ViewFormat.Stored`) |
+| [Model/Operational/ControlFlowMachine.lean](../lean/Verification/Model/Operational/ControlFlowMachine.lean) | Operational CFG machine (`Node`, `Program`, `State`, `Transition`, `Execution`) |
+| [Model/Denotational/Worlds/Worlds.lean](../lean/Verification/Model/Denotational/Worlds/Worlds.lean) | Kinded worlds (`WorldT`, `Role`, `Kind`, `Category`), `ViewWorld`, `WorldAdm`, `RefsOk`, `Shaped` |
+| [Model/Denotational/Worlds/SemanticTypes.lean](../lean/Verification/Model/Denotational/Worlds/SemanticTypes.lean) | Core step-indexed semantic types (`Fam`, `Adm`, `FamLe`, `ArgFam`, `TupleF`, `recT`, `listT`) |
+| [Model/Denotational/Worlds/Heaps.lean](../lean/Verification/Model/Denotational/Worlds/Heaps.lean) | Heap satisfaction (`HeapMeets`, `HeapOk`) |
+| [Model/Denotational/Safety/Safety.lean](../lean/Verification/Model/Denotational/Safety/Safety.lean) | `Thrown`, `Safe`, `Promise`, `callsT`, `restsT`, `Constructible`, `ConstructsTo` |
+| [Model/Denotational/Safety/HeapObservations.lean](../lean/Verification/Model/Denotational/Safety/HeapObservations.lean) | `SafePostW`, `SafePost` |
+| [Model/Denotational/Safety/ExceptionalPosts.lean](../lean/Verification/Model/Denotational/Safety/ExceptionalPosts.lean) | `SafePostExcW`, `SafePostExc`, `SafePostExcV` |
+| [Model/Denotational/Safety/SafeGraph.lean](../lean/Verification/Model/Denotational/Safety/SafeGraph.lean) | `StateRefs`, `sourceTerm_refsOk`, `SafeGraph` |
 
-### `lean/Verification/Semantics/` directory partition (88 files)
+### `lean/Verification/Model/` directory partition (87 files)
 
-All 88 modules in `lean/Verification/Semantics/` are partitioned into eight
-acyclic subdirectories:
+All 87 pure semantic modules live under `lean/Verification/Model/`, strictly
+below `Verification/Verifier/` and `Verification/Source/` (enforced by
+`tests/layer-boundaries.mts`), split into operational and denotational tiers:
 
 | Directory | Files | Scope | Owning doc |
 | --- | ---: | --- | --- |
-| `Semantics/Calculus/` | 9 | Core syntax, small-step semantics, call preparation, safe integers, index numbers, `sourceTerm`, pointer equality, purity | This document |
-| `Semantics/Worlds/` | 9 | Kinded worlds, heaps, kinded allocation/writes/capabilities, storage roles, view spines & conversions | This document |
-| `Semantics/Safety/` | 12 | `Safe`, `SafePost*`, `SafePostExc*`, guarded `Tower`, semantic rules, allocation/operation worlds, component tags, argument contracts | This document |
-| `Semantics/Footprints/` | 13 | Regions, footprints, closed footprints, element writes, linear arithmetic (`Linear`, `IndexFacts`, `StepRelations`, `ArithmeticRules`), string postconditions | [FOOTPRINTS.md](FOOTPRINTS.md), [ARITHMETIC.md](ARITHMETIC.md) |
-| `Semantics/Exits/` | 16 | Effect signatures, `PromiseWith`/`ConstructPromise`, two-state formulas, exit schemas, exit composition/conjunction/renaming | This document, [FOOTPRINTS.md](FOOTPRINTS.md) |
-| `Semantics/Facts/` | 12 | Value sets, heap atoms/facts/links/knowledge/separation, alias partitions, normal forms & expansion | [STATE-AND-REFINEMENT.md](STATE-AND-REFINEMENT.md) |
-| `Semantics/Framing/` | 12 | Indexed states, fact survival, separation evidence, footprint stability, native & kinded call/effect framing, argument spine regions | [FOOTPRINTS.md](FOOTPRINTS.md), [SINGLE-PASS-PROOF.md](SINGLE-PASS-PROOF.md) |
-| `Semantics/Reach/` | 5 | Reachability over values, steps, scopes, runs, and component confinement | [SINGLE-PASS-PROOF.md](SINGLE-PASS-PROOF.md) |
+| `Model/Operational/` | 9 | Untyped CBV syntax, small-step reduction, call preparation, safe integers, index numbers, `sourceTerm`, purity, CFG machine (zero worlds/types/footprints) | This document |
+| `Model/Denotational/Worlds/` | 10 | Kinded worlds, `SemanticTypes`, heaps, kinded allocation/writes/capabilities, storage roles, view spines & conversions | This document |
+| `Model/Denotational/Safety/` | 14 | `Safe`, `SafeGraph`, `SafePost*`, `SafePostExc*`, guarded `Tower`, semantic rules, `RestCalls`, allocation/operation worlds, component tags, argument contracts | This document |
+| `Model/Denotational/Types/` | 10 | Positive type constructors, `CallableObjects`, `MethodMembers`, `PositiveNormalization`, `PositiveGraphs`, `GraphRows`, `ResolutionDescriptors`, `EquationGraphs` | [POSITIVE-TYPES.md](POSITIVE-TYPES.md), [RECURSIVE-EQUATIONS.md](RECURSIVE-EQUATIONS.md) |
+| `Model/Denotational/Footprints/` | 12 | Regions, footprints, closed footprints, element writes, pure `LinearSpec`/`IndexFacts`/`StepRelations`, string postconditions | [FOOTPRINTS.md](FOOTPRINTS.md), [ARITHMETIC.md](ARITHMETIC.md) |
+| `Model/Denotational/Exits/` | 17 | Effect signatures, `EffectSpec`, `PromiseWith`/`PolyPromiseWith`/`ConstructPromise`, two-state formulas, exit schemas, exit composition/conjunction/renaming | This document, [FOOTPRINTS.md](FOOTPRINTS.md) |
+| `Model/Denotational/Framing/` | 8 | Indexed states & `Box` modal laws, `AdmissibleCells`, `ApartSupport`, `FootprintNatives`, kinded call/effect framing, argument spine regions | [FOOTPRINTS.md](FOOTPRINTS.md), [SINGLE-PASS-PROOF.md](SINGLE-PASS-PROOF.md) |
+| `Model/Denotational/Reach/` | 7 | Reachability over values, steps, scopes, runs, pure confinement, `ModuleOwnership`, `EntryConfined` | [SINGLE-PASS-PROOF.md](SINGLE-PASS-PROOF.md) |
+
+Executable checkers, subtyping rules/certificates, linear/knowledge solvers,
+single-pass proofs, and JSON/source lowering live above `Model/` in
+`Verification/Verifier/` (`Subtyping/`, `Facts/`, `Programs/`) and
+`Verification/Source/`.
 
 ## Model limits
 

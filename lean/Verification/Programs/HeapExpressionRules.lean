@@ -1,7 +1,0 @@
-module
-
-public import Verification.Programs.HeapExpressionRules.Defs
-public import Verification.Programs.HeapExpressionRules.WriteChanges
-public import Verification.Programs.HeapExpressionRules.SpineApartness
-public import Verification.Programs.HeapExpressionRules.WeakUpdate
-public import Verification.Programs.HeapExpressionRules.StableLinks

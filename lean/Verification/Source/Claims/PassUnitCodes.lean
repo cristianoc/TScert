@@ -1,7 +1,7 @@
 module
 
 public import Verification.Source.Claims.PassUnit
-public import Verification.Programs.CodeConditions
+public import Verification.Verifier.Programs.CodeConditions
 import all Verification.Source.Claims.MemberRun
 import all Verification.Source.Claims.CallbackPost
 

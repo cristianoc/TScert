@@ -1,7 +1,7 @@
 module
 
-public import Verification.Semantics.Facts.HeapSeparation
-meta import Verification.Semantics.Facts.HeapSeparation
+public import Verification.Verifier.Facts.HeapSeparation
+meta import Verification.Verifier.Facts.HeapSeparation
 
 @[expose] public section
 

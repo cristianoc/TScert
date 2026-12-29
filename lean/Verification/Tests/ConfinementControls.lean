@@ -1,13 +1,14 @@
 module
 
-public import Verification.Semantics.Reach.Confinement
-public import Verification.Programs.LocalConfinement
-public import Verification.Programs.ModuleConfinement
-meta import Verification.Programs.ModuleConfinement
+public import Verification.Verifier.Facts.ConfinementFraming
+public import Verification.Model.Denotational.Reach.Confinement
+public import Verification.Verifier.Programs.LocalConfinement
+public import Verification.Source.ModuleConfinement
+meta import Verification.Source.ModuleConfinement
 meta import Verification.Source.Fragment
-public import Verification.Programs.SinglePass
-public import Verification.Programs.EffectSpecCheck
-public import Verification.Programs.PromiseCalls
+public import Verification.Verifier.Programs.SinglePass
+public import Verification.Verifier.Programs.EffectSpecCheck
+public import Verification.Verifier.Programs.PromiseCalls
 
 
 /-! Controls for checked local-object confinement (`Confinement`,

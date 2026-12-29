@@ -1,8 +1,8 @@
 module
 
 public import Verification.Source.Claims.FragmentFront
-public import Verification.Programs.TolerantFramesGuaranteeTarget
-public import Verification.Semantics.Safety.SafeRet
+public import Verification.Verifier.Programs.TolerantFramesGuaranteeTarget
+public import Verification.Model.Denotational.Safety.SafeRet
 
 @[expose] public section
 

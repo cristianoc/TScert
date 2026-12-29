@@ -2,7 +2,7 @@ module
 
 public import Verification.Source.Lowering.State
 public import Verification.Source.FragmentTypes
-public import Verification.Types.ProtoFree
+public import Verification.Model.Denotational.Types.ProtoFree
 
 public section
 

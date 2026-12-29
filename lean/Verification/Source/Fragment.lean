@@ -5,8 +5,8 @@ public import Verification.Source.ResolutionWire
 meta import Verification.Source.ResolutionWire
 public import Verification.Source.EffectJson
 meta import Verification.Source.EffectJson
-public import Verification.Types.Claim
-meta import Verification.Types.Claim
+public import Verification.Source.Claim
+meta import Verification.Source.Claim
 
 @[expose] public section
 

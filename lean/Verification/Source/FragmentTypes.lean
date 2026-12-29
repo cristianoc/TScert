@@ -1,6 +1,6 @@
 module
 
-public import Verification.Types.CellUnion
+public import Verification.Source.CellUnion
 
 public section
 

@@ -4,9 +4,9 @@ public import Verification.Source.Equations.Lowering
 -- ResolutionCapabilities.lean classifies stable, native and union resolution inputs over the native Promise constructor; without it source requests have no descriptor domain.
 public import Verification.Source.ResolutionCapabilities
 -- ../Types/EquationDomains.lean proves that installing the descriptor domain preserves the native Promise region's meaning; without it the store cannot use qualified generics.
-public import Verification.Types.EquationDomains
+public import Verification.Verifier.Subtyping.EquationDomains
 -- ../Types/NativePromiseSeparation.lean proves from the source graph that no native Promise type lies within the stable bound; without it native lifting cannot meet stable exactness.
-public import Verification.Types.NativePromiseSeparation
+public import Verification.Verifier.Subtyping.NativePromiseSeparation
 
 public section
 

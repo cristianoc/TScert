@@ -41,12 +41,12 @@ storage:
   cited) hold persistent mutable state in unexported module bindings whose
   entries are loaded into local variables and mutated on demand.
 
-In TScert's kinded world (`lean/Verification/Semantics/Worlds/Worlds.lean:52-93`,
+In TScert's kinded world (`lean/Verification/Model/Denotational/Worlds/Worlds.lean:52-93`,
 cited), `Role.key?` returns a property key only for `.field k` and `.cell k`,
 and returns `none` for `.elem` and `.spine`. Element cells and array or view
 spines carry no distinguishing property key. Consequently, key-disjointness
 (`Footprints.Region.apart_of_keys`, proved in
-`lean/Verification/Semantics/Footprints/RegionBounds.lean:374-385`) and key-wide field
+`lean/Verification/Model/Denotational/Footprints/RegionBounds.lean:374-385`) and key-wide field
 regions (`*.f`) cannot separate `#buckets`'s spine or element cells from an
 unrelated caller array such as `prepared.widths: number[]`. Hardcoding `Map`
 or `WeakMap` regions into the effect language leaves `FastMap`, `LruCache`,
@@ -61,8 +61,8 @@ within those footprints, and the tolerant frame rule. This design extends four
 existing pieces directly:
 
 1. **Regions, footprints, respect, and rebasing**
-   (`lean/Verification/Semantics/Footprints/Footprints.lean`,
-   `lean/Verification/Semantics/Footprints/FootprintRebase.lean`, proved):
+   (`lean/Verification/Model/Denotational/Footprints/Footprints.lean`,
+   `lean/Verification/Model/Denotational/Footprints/FootprintRebase.lean`, proved):
 
    ```text
    Region ::= field x k | fields x | cells x | cls S | all
@@ -88,8 +88,8 @@ existing pieces directly:
    enclosing call's entry via `Footprints.rebase` (proved: `Post.compose_at`).
 
 2. **Kind- and key-based separation queries**
-   (`lean/Verification/Semantics/Footprints/RegionBounds.lean`,
-   `lean/Verification/Semantics/Framing/SeparationEvidence.lean`, proved):
+   (`lean/Verification/Model/Denotational/Footprints/RegionBounds.lean`,
+   `lean/Verification/Verifier/Facts/SeparationEvidence.lean`, proved):
 
    ```text
    Region.bound:
@@ -112,9 +112,9 @@ existing pieces directly:
    freshness stamps, and explicit separation facts (`SepEvidence.query_sound`).
 
 3. **No-forge local confinement**
-   (`lean/Verification/Semantics/Reach/Confinement.lean`,
-   `lean/Verification/Programs/LocalConfinement.lean`,
-   `lean/Verification/Programs/TolerantFramesConfined.lean`, proved):
+   (`lean/Verification/Model/Denotational/Reach/Confinement.lean`,
+   `lean/Verification/Verifier/Programs/LocalConfinement.lean`,
+   `lean/Verification/Verifier/Programs/TolerantFramesConfined.lean`, proved):
 
    ```text
    NoPriv Priv v        ⟺  ∀ l, Leaves allC v l → ¬ Priv l
@@ -378,7 +378,7 @@ Opacity alone does not imply disjointness: if `FastMap` stored a caller's own
 array inside `#buckets` and mutated it, `m.@rep` could collide with
 `prepared.widths`. Disjointness follows from a persistent **confinement
 invariant** generalizing `Confinement.ClosedOut`
-(`lean/Verification/Semantics/Reach/Confinement.lean:39-40`, proved for
+(`lean/Verification/Model/Denotational/Reach/Confinement.lean:39-40`, proved for
 function-local sets) from one activation to the lifetime of an instance or
 module, paired with dynamic-frames self-framing
 ([Kassios 2006](../REFERENCES.md#kassios-2006), cited for the self-framing
@@ -660,13 +660,13 @@ diff size is not measured):
 
 | Area | File | Lines (measured) | Role in this design |
 | --- | --- | ---: | --- |
-| Footprint core | `lean/Verification/Semantics/Footprints/Footprints.lean` | 1,261 | `Region`, `Post`, `Supported`, `respects` |
-| Region bounds & separation | `lean/Verification/Semantics/Footprints/RegionBounds.lean` | 431 | `Region.bound`, `boundQuery` |
-| Separation queries | `lean/Verification/Semantics/Framing/SeparationEvidence.lean` | 649 | `SepEvidence.query`, `query_sound` |
-| Rebasing | `lean/Verification/Semantics/Footprints/FootprintRebase.lean` | 423 | `rebase`, `Post.compose_at` |
-| Semantic confinement | `lean/Verification/Semantics/Reach/Confinement.lean` | 1,122 | `ClosedOut`, `NoPriv`, `steps_confined_unreachable` |
-| Checked confinement | `lean/Verification/Programs/LocalConfinement.lean` | 1,512 | Per-node confinement checking |
-| Pass confinement soundness | `lean/Verification/Programs/TolerantFramesConfined.lean` | 417 | `nodesChecked_confined` |
-| Single pass | `lean/Verification/Programs/SinglePass.lean` | 4,220 | Call framing and step checks |
+| Footprint core | `lean/Verification/Model/Denotational/Footprints/Footprints.lean` | 1,261 | `Region`, `Post`, `Supported`, `respects` |
+| Region bounds & separation | `lean/Verification/Model/Denotational/Footprints/RegionBounds.lean` | 431 | `Region.bound`, `boundQuery` |
+| Separation queries | `lean/Verification/Verifier/Facts/SeparationEvidence.lean` | 649 | `SepEvidence.query`, `query_sound` |
+| Rebasing | `lean/Verification/Model/Denotational/Footprints/FootprintRebase.lean` | 423 | `rebase`, `Post.compose_at` |
+| Semantic confinement | `lean/Verification/Model/Denotational/Reach/Confinement.lean` | 1,122 | `ClosedOut`, `NoPriv`, `steps_confined_unreachable` |
+| Checked confinement | `lean/Verification/Verifier/Programs/LocalConfinement.lean` | 1,512 | Per-node confinement checking |
+| Pass confinement soundness | `lean/Verification/Verifier/Programs/TolerantFramesConfined.lean` | 417 | `nodesChecked_confined` |
+| Single pass | `lean/Verification/Verifier/Programs/SinglePass.lean` | 4,220 | Call framing and step checks |
 | Source boundary & plans | `lean/Verification/Source/{Fragment,Lowering}.lean`, `Claims/{FragmentFront,ModuleInterfaces,Plans}.lean` | 3,360 | Wire, class/module region checks, `FunctionPlan.certify` |
 | Node front end & overlays | `tools/{array-prototype,type-term,fragment-classes}.mts` | 4,325 | Annotation syntax, class/module parsing, `Map`/`Set`/`WeakMap` `@rep` overlays |

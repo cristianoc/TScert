@@ -51,9 +51,9 @@ The Lean modules are
 [PassUnitInferred](../lean/Verification/Source/Claims/PassUnitInferred.lean) (the inferred route) and
 [PassUnitRun](../lean/Verification/Source/Claims/PassUnitRun.lean) (the headline over the graph theorem, both print sites) and
 [PassUnitInit](../lean/Verification/Source/Claims/PassUnitInit.lean) (the initialization's assertions), over
-[StoreMaps](../lean/Verification/Types/StoreMaps.lean) (one type's meaning in two stores) and
-[StoreMapsCheck](../lean/Verification/Types/StoreMapsCheck.lean) (the store-map check) and
-[StoreMapsBuiltins](../lean/Verification/Types/StoreMapsBuiltins.lean) (store maps and the built-ins).
+[StoreMaps](../lean/Verification/Verifier/Subtyping/StoreMaps.lean) (one type's meaning in two stores) and
+[StoreMapsCheck](../lean/Verification/Verifier/Subtyping/StoreMapsCheck.lean) (the store-map check) and
+[StoreMapsBuiltins](../lean/Verification/Verifier/Subtyping/StoreMapsBuiltins.lean) (store maps and the built-ins).
 
 ## 1. The statement
 
@@ -1252,7 +1252,7 @@ and any arrow type $`F`$ of a region of both,
 $`⟦F⟧^{G_m}_{n,W} \not\subseteq ⟦F⟧^{G}_{n,W}`$ in general: a closure that throws
 an array whose spine holds a value outside $`G`$'s `unknown` type, or whose
 prototype is not $`G`$'s, meets the first and not the second.
-[StoreMapsBuiltins](../lean/Verification/Types/StoreMapsBuiltins.lean)
+[StoreMapsBuiltins](../lean/Verification/Verifier/Subtyping/StoreMapsBuiltins.lean)
 states the store maps' side, all proved:
 
 - `StoreMap.excOf_eq`: along a store map $`m : G \to H`$,

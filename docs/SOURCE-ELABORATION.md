@@ -90,7 +90,7 @@ states these types per unit as the front. They are proposals: each is
 checked where it is used, and a wrong one is refused.
 
 The unit lowers to a program graph, and one forward pass
-([SinglePass.lean](../lean/Verification/Programs/SinglePass.lean)) checks it.
+([SinglePass.lean](../lean/Verification/Verifier/Programs/SinglePass.lean)) checks it.
 The pass cuts the graph at its statement entries and visits every node
 once, in a topological order of the graph without the edges into cuts. A
 cut holds exactly its required knowledge and the candidates inferred for it
@@ -187,7 +187,7 @@ continuation checks. The pass checks a code's definition and its effect
 the safety implication of an accepted unit
 ([what "verified" means](DESIGN.md#what-verified-means)), from the graph
 theorem `run_sound_single_pass`
-([TolerantFramesSinglePassSound.lean](../lean/Verification/Programs/TolerantFramesSinglePassSound.lean)).
+([TolerantFramesSinglePassSound.lean](../lean/Verification/Verifier/Programs/TolerantFramesSinglePassSound.lean)).
 A refusal names the first refused obligation at its source span: an
 expression or return (`source expression obligation at [a,b): evidence
 search failed: no derivation of its <role> claim`), an edge at its target
@@ -1129,7 +1129,7 @@ each parameter in order.
 **Constructor check.** Lean checks the base constructor’s code at
 $`B^\circ`$’s signature, whose result gives the exact own keys the code
 allocates. The derived constructor uses that result for the copy.
-[`ctorGraph`](../lean/Verification/Programs/ProgramTyping.lean)
+[`ctorGraph`](../lean/Verification/Verifier/Programs/ProgramTyping.lean)
 
 #### Generic bases
 
@@ -2090,7 +2090,7 @@ program or by external code, and a source write to them is refused.
 
 Implementation: `CallEffects.Effect` (`guards p`, `asserts p`) gives the
 contract; `ControlFlow.Goal` states a body's goal and `checkReturnResult` its
-check at a return; [PromiseCalls.lean](../lean/Verification/Programs/PromiseCalls.lean)
+check at a return; [PromiseCalls.lean](../lean/Verification/Verifier/Programs/PromiseCalls.lean)
 holds the yields of a returned value (`yieldFollows_sound`) and the promise
 call (`promiseCall_sound`); `Lowering.Control.promiseNarrowing` places the
 narrowed claim after a call, which the edge check verifies. Pipeline cases:
@@ -2533,7 +2533,7 @@ binds its saved value directly:
 ```
 
 The predicate's semantic guarantee is proved by `ProgramTyping.answers_sound`
-in [TypingBasics.lean](../lean/Verification/Programs/TypingBasics.lean).
+in [TypingBasics.lean](../lean/Verification/Verifier/Programs/TypingBasics.lean).
 This specializes the existing conditional semantics. The read occurs once,
 and its preceding effects are retained; the default contributes neither
 execution nor a type claim. The condition uses the read type derived by the
@@ -3927,7 +3927,7 @@ The semantic introduction and elimination rules are proved in
 signature's effect together from the code's run; a separate unqualified body check cannot introduce a qualified type.
 Rest-collecting entries retain their spine contract in the checked frame, and
 the entry allocation preserves the input heap before the checked body runs.
-The effect algorithm ([ExpressionEffects.lean](../lean/Verification/Programs/ExpressionEffects.lean))
+The effect algorithm ([ExpressionEffects.lean](../lean/Verification/Verifier/Programs/ExpressionEffects.lean))
 admits a node whose expression is an **inspection**: a term built from slots,
 values, immutable lets, tests, conditionals, operators, throws, lengths, field
 and element reads, and allocations whose initializers are slots or values,
@@ -3965,7 +3965,7 @@ rule's footprint must lie within the bound, and its operands must already be val
 The proof consumes `CallEffects.call_safe`, including padded missing arguments;
 a result-subtyping derivation retains the same postcondition. It never inspects
 the callee's implementation. Pure immutable lets also compose: $`\mathsf{Pure}(a) \land \mathsf{Pure}(b)`$ implies $`\mathsf{Pure}(\mathsf{let}\ x=a\ \mathsf{in}\ b)`$.
-[Purity.lean](../lean/Verification/Semantics/Calculus/Purity.lean) checks purity; its `pure_subst` proves preservation under the value substitution at the
+[Purity.lean](../lean/Verification/Model/Operational/Purity.lean) checks purity; its `pure_subst` proves preservation under the value substitution at the
 binding step; instantiation respects bound variables at every binder depth.
 This covers the nested lets introduced by pure coalescing and logical operands.
 Other call forms and nested heap operations remain conservative.

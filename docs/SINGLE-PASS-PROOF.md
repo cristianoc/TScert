@@ -6,8 +6,8 @@ Tolerant frames in the indexed model: the Lean reading of the working note
 accepted call of `SinglePass.run` guarantees its graph (`RunSound`, the
 interface [the unit theorem](SINGLE-PASS-THEOREM.md#2-the-hypotheses)
 reads). Its definitions and theorems are in
-`lean/Verification/Semantics/Framing/IndexedStates.lean` and
-`lean/Verification/Programs/SinglePass/GraphSafety.lean` (and the modules each
+`lean/Verification/Model/Denotational/Framing/IndexedStates.lean` and
+`lean/Verification/Verifier/Programs/SinglePass/GraphSafety.lean` (and the modules each
 section names), namespace `Verification.TolerantFrames`. Each claim below is
 labelled **proved** (with its Lean name) or **not proved**.
 
@@ -64,7 +64,7 @@ the meaning of their callable types (their contracts, below).
 The model's worlds are the note's kinded ones (§§2–3 of the
 [Tolerant frames note](REFERENCES.md#the-tolerant-frames-note)). A world
 entry is a role and a contract
-([Worlds](../lean/Verification/Semantics/Worlds/Worlds.lean)): a field F, a cell C,
+([Worlds](../lean/Verification/Model/Denotational/Worlds/Worlds.lean)): a field F, a cell C,
 an element cell E, an array's spine or a view spine of a fixed format and
 length S, an object's identity I. Extension keeps every entry and truncation
 every role. A term's references are valid (`RefsOk`) when every location it
@@ -72,7 +72,7 @@ names has the role its position demands: an identity under an object, a spine
 under `[]`, a field or a cell under any other key, an element cell in a
 spine, and, under a typed array's descriptor, a view spine of its format and
 length. A heap meets a world (`HeapOk`,
-[Heaps](../lean/Verification/Semantics/Worlds/Heaps.lean)) in its contracts below
+[Heaps](../lean/Verification/Model/Denotational/Worlds/Heaps.lean)) in its contracts below
 the level and in its shapes at every level, zero included: each location
 holds contents of its role's category (a source value in F, C and E, an
 array's spine in an array spine, in a view spine of form `view_N` a view
@@ -164,7 +164,7 @@ handler transition spend one level; no obligation is read at budget zero.
 
 ## One action per invocation
 
-Module `lean/Verification/Programs/TolerantFramesInvocation.lean`. A graph
+Module `lean/Verification/Verifier/Programs/TolerantFramesInvocation.lean`. A graph
 run from a state `GraphInv` describes, with budget left, ends in a state it
 describes, reached by an admissible transition (proved: `graph_inv_run`, each
 transition the one `graph_step` supplies, by `transition_det`). So a run of
@@ -279,7 +279,7 @@ connected.
 The pass stores facts over names and hands a step's rule the facts over the
 names its expression mentions (`SinglePass.materialize`); `applyDelta`
 removes a handed fact the rule's output lost and keeps every other stored
-fact. Module `lean/Verification/Programs/TolerantFramesNamed.lean`.
+fact. Module `lean/Verification/Verifier/Programs/TolerantFramesNamed.lean`.
 
 A named fact $`a`$ is read at a name valuation $`\eta`$ (each name its value)
 and a heap, with each name for a slot (`AtomHolds`); a separation fact
@@ -389,7 +389,7 @@ own conditions discharge it ([the selected output](#the-selected-output-under-th
 
 ### The selected output under the pass's tree check
 
-Module `lean/Verification/Programs/TolerantFramesSelect.lean`. The pass takes a
+Module `lean/Verification/Verifier/Programs/TolerantFramesSelect.lean`. The pass takes a
 step's output from `Checker.select` of the step's evidence (for a direct
 call, for a searched step, and over every fact for a writing step), and
 checks the step's derivation once where its
@@ -466,7 +466,7 @@ safety does not.
 
 ### The writing steps
 
-Module `lean/Verification/Programs/TolerantFramesWrites.lean`. A step the pass
+Module `lean/Verification/Verifier/Programs/TolerantFramesWrites.lean`. A step the pass
 does not frame reads every fact and the store keeps what its rule's
 output states. Proved:
 
@@ -505,7 +505,7 @@ field writes keep them through their rules' outputs (`IndexWrites.writeAtoms`,
 
 ### The footprint check at a node
 
-Module `lean/Verification/Programs/TolerantFramesFootprint.lean`. Where the
+Module `lean/Verification/Verifier/Programs/TolerantFramesFootprint.lean`. Where the
 invocation states a bound $`\Phi`$ (`SinglePass.footprintCheck`), the pass
 evaluates at a node with sequent $`j`$, step knowledge $`k_S`$ (`stepK`), step
 derivation $`d`$ (`stepDeriv`) and fresh receiver slots $`F`$:
@@ -563,7 +563,7 @@ writing step's effect does not tolerate a heap fact it is not handed.
 
 ## Allocated cells and separation
 
-Module `lean/Verification/Semantics/Framing/AdmissibleCells.lean`. A root's
+Module `lean/Verification/Model/Denotational/Framing/AdmissibleCells.lean`. A root's
 allocated cells, $`\mathrm{cells}(x)`$ read at the heap, is
 `HeapKnowledge.ElementsBelow` of the spine $`x`$'s spine location holds:
 every listed cell below the heap's length (`RootCells`). It holds at every
@@ -600,7 +600,7 @@ not covered: their new cells may coincide.
 
 ## The pass's named state
 
-Module `lean/Verification/Programs/TolerantFramesState.lean`. The pass's state
+Module `lean/Verification/Verifier/Programs/TolerantFramesState.lean`. The pass's state
 at a point (`SinglePass.State`) is its slots'
 names $`N`$, a store $`S`$ of facts over names (`Store`) and the
 names $`F`$ holding spines the invocation allocated; the walk keeps the
@@ -668,7 +668,7 @@ Proved, per fact and per store operation:
 
 ### The unit's entry
 
-Module `lean/Verification/Programs/TolerantFramesEntry.lean`. The pass checks
+Module `lean/Verification/Verifier/Programs/TolerantFramesEntry.lean`. The pass checks
 the unit's entry before its walk (`SinglePass.entryRefusal`), and the start's
 state is the head entry (`SinglePass.headEntry`) of its given invariant
 (`startGiven`: the written assertion with the request's entry index facts
@@ -696,7 +696,7 @@ are drawn), and the request's inputs are the start's context by the check.
 
 ### Materialization
 
-Module `lean/Verification/Programs/TolerantFramesMaterialize.lean`.
+Module `lean/Verification/Verifier/Programs/TolerantFramesMaterialize.lean`.
 
 `materialize` is `materializeFrom` at its selected facts (`materialize_eq`,
 by definition): every live fact with `whole` (`selectedAtoms_whole`), else the
@@ -729,7 +729,7 @@ every fact it returns is listed by `Store.about` of some name (proved:
 
 ### A step's delta
 
-Module `lean/Verification/Programs/TolerantFramesDelta.lean`. `applyDelta`
+Module `lean/Verification/Verifier/Programs/TolerantFramesDelta.lean`. `applyDelta`
 is two loops (`applyDelta_eq`, by
 definition): `deltaRemove` removes each handed fact whose image over the
 pushed slots the output lost, and `deltaAdd` adds each output fact not among
@@ -774,7 +774,7 @@ The state after a step, proved:
   slot $`i`$ (`stateHolds_copy`).
 
 The writing case, proved (`applyDelta_writing`, module
-`lean/Verification/Programs/TolerantFramesStore.lean`): for a well-formed
+`lean/Verification/Verifier/Programs/TolerantFramesStore.lean`): for a well-formed
 store, where every stored fact either holds after the step or is handed to
 the rule (a pair $`(x,b)`$ with $`x`$ renamed to $`b`$ by a table whose slots
 hold their names' values), every fact of the resulting store holds: a kept
@@ -796,7 +796,7 @@ holds (`applyDelta_dropHeap`).
 
 ### A merge's equalities
 
-Module `lean/Verification/Programs/TolerantFramesMerge.lean`. At a merge
+Module `lean/Verification/Verifier/Programs/TolerantFramesMerge.lean`. At a merge
 (`SinglePass.mergeState`) a predecessor renaming its name $`x`$ to fresh
 names $`\varphi_1,\dots`$ states each $`\varphi`$ equal to $`x`$ where a slot
 keeps $`x`$, and consecutive fresh names equal (`mergeEqual`, the merge's
@@ -853,7 +853,7 @@ by unfolding the `let`s); the merge theorem reads it there.
 
 ## The step
 
-Modules `lean/Verification/Programs/TolerantFramesStepLink.lean`,
+Modules `lean/Verification/Verifier/Programs/TolerantFramesStepLink.lean`,
 `TolerantFramesStepLinkSound.lean` and `TolerantFramesStepLinkReturns.lean`.
 
 **A step's conditions** (proved: `checkedStep_ok`, by unfolding the pass's
@@ -937,7 +937,7 @@ at a copy. The footprint check gives a writing step's bound.
 
 ## The edge
 
-Modules `lean/Verification/Programs/TolerantFramesEdge.lean`,
+Modules `lean/Verification/Verifier/Programs/TolerantFramesEdge.lean`,
 `TolerantFramesNodeEdges.lean`, `TolerantFramesNodeWalk.lean`,
 `TolerantFramesNodeAsserted.lean` and `TolerantFramesComposeEdges.lean`.
 An edge renames slots, never names, so every operation of an edge keeps the
@@ -1010,7 +1010,7 @@ no slot of the merge holds it. No proof reads it.
 
 ## The merge
 
-Modules `lean/Verification/Programs/TolerantFramesMergeMirror.lean` to
+Modules `lean/Verification/Verifier/Programs/TolerantFramesMergeMirror.lean` to
 `TolerantFramesMergeChecked.lean`.
 
 **The merge in parts.** `SinglePass.mergeState` is the composition of its
@@ -1106,7 +1106,7 @@ $`\mathit{fresh}`$, gives a merged state below its next fresh name.
 
 ## The head
 
-Module `lean/Verification/Programs/TolerantFramesMergeHead.lean`. A loop head
+Module `lean/Verification/Verifier/Programs/TolerantFramesMergeHead.lean`. A loop head
 enters with `SinglePass.headEntry g false`: slot $`i`$ named by the start
 name a given input `(i, q)` names, else by the promised input's start name
 where the slot is among its slots, else by $`\mathit{fresh}+i`$; the store
@@ -1140,7 +1140,7 @@ holds at every entry meeting the inputs, the separation and the index facts.
 
 ## The walk
 
-Modules `lean/Verification/Programs/TolerantFramesMergeGraph.lean`,
+Modules `lean/Verification/Verifier/Programs/TolerantFramesMergeGraph.lean`,
 `TolerantFramesNodeSound.lean`, `TolerantFramesNodeWalk.lean`,
 `TolerantFramesWalkReassignNodes.lean` and
 `TolerantFramesWalkReassignWalk.lean`.
@@ -1218,7 +1218,7 @@ driver ([the driver's record](#the-drivers-record-read-as-the-walk),
 
 ## The guarantee
 
-Modules `lean/Verification/Programs/TolerantFramesGuaranteeRuns.lean`,
+Modules `lean/Verification/Verifier/Programs/TolerantFramesGuaranteeRuns.lean`,
 `TolerantFramesGuarantee.lean`, `TolerantFramesGuaranteeWalk.lean`,
 `TolerantFramesNodeBound.lean`, `TolerantFramesNodeReturns.lean`,
 `TolerantFramesNodeAsserts.lean`, `TolerantFramesNodeGoals.lean`,
@@ -1343,7 +1343,7 @@ each admitted assignment); `Traversed.reassign`; `StartEntered.entered`.
 
 ## The graph theorem
 
-Modules `lean/Verification/Programs/TolerantFramesGuaranteeTarget.lean` (the
+Modules `lean/Verification/Verifier/Programs/TolerantFramesGuaranteeTarget.lean` (the
 unit level's definitions of `RunSound` and `RunKeepsSummaries`) and
 `TolerantFramesRunSound.lean`.
 
@@ -1562,7 +1562,7 @@ removes. The entry check `startSeparationKept` excludes this case. The checked
 projection is proved by `startWrittenImpliesStated`, as described in
 [the graph theorem's premises](#the-graph-theorems-premises).
 
-[`TolerantFramesExitHeadExtraction.lean`](../lean/Verification/Programs/TolerantFramesExitHeadExtraction.lean)
+[`TolerantFramesExitHeadExtraction.lean`](../lean/Verification/Verifier/Programs/TolerantFramesExitHeadExtraction.lean)
 proves `exitChecks_head`, `exitChecks_handler_edges`, and
 `exitChecks_handler_of_records` under explicit leaves: `r.given = passHeads c`,
 `r.ctx = passCtx c`, and `HeadEntryContract` for each given head contract
@@ -1577,7 +1577,7 @@ setup's `startNames` and `argName` equations, supplied by `EnvFacts` in
 input, argument, heap-query, and handler assertion checks.
 
 
-[`TolerantFramesExitStructural.lean`](../lean/Verification/Programs/TolerantFramesExitStructural.lean)
+[`TolerantFramesExitStructural.lean`](../lean/Verification/Verifier/Programs/TolerantFramesExitStructural.lean)
 proves `givenCorrespondence` and `contextCorrespondence` from `RunWalkA.given_eq`
 and `ctx_eq`, established at both walk constructors. `NodeExitTrace` and
 `Site.facts` retain setup provenance and the input-name bound at the visit's
@@ -1612,7 +1612,7 @@ allocation and `EnvFacts.merging` equation at the chosen node.
 ## Exit checks from the trace
 
 `ExitChecks.Site` in
-[`TolerantFramesExitsYield.lean`](../lean/Verification/Programs/TolerantFramesExitsYield.lean)
+[`TolerantFramesExitsYield.lean`](../lean/Verification/Verifier/Programs/TolerantFramesExitsYield.lean)
 contains exactly the witnesses and conjuncts of `NodeExitTrace` for the
 chosen checked node. `ExitChecks.site_of_trace` proves that the trace
 supplies such a site. The extraction witnesses are fixed:
@@ -1708,7 +1708,7 @@ The field proofs and composition theorems are checked by `AxiomCheck`.
 
 ## The per-node hypotheses from the pass's checks
 
-Modules `lean/Verification/Programs/TolerantFramesNodeBound.lean` (the
+Modules `lean/Verification/Verifier/Programs/TolerantFramesNodeBound.lean` (the
 values `run` reads at the footprint check), `TolerantFramesNodeCallFresh.lean`,
 `TolerantFramesNodeReturns.lean` and `TolerantFramesComposeRunSound.lean`.
 
@@ -1801,7 +1801,7 @@ slot's, of the claim's type, with no yields and no output facts.
 
 ## The walk side of the graph theorem
 
-Modules `lean/Verification/Programs/TolerantFramesMergeExits.lean` and
+Modules `lean/Verification/Verifier/Programs/TolerantFramesMergeExits.lean` and
 `TolerantFramesMergeNearRounds.lean`.
 
 **A merge's joined implications come with the exit into it.** The pass
@@ -1848,7 +1848,7 @@ exceeds the facts left unlisted (`nearLoop_stable`).
 
 ## The driver's record read as the walk
 
-Modules `lean/Verification/Programs/TolerantFramesMergeWritten.lean` and
+Modules `lean/Verification/Verifier/Programs/TolerantFramesMergeWritten.lean` and
 `TolerantFramesDriverWalk.lean`.
 
 **The written facts at an entry.** At a node other than a loop head the
@@ -1929,7 +1929,7 @@ every visited node ∧ `CodesSound` ⟹ `StepEdgesSoundAt pre`),
 value and mark; `nodesChecked_of_walk` gives it at `passPreU`.
 
 **The loop heads cut every cycle.** Module
-`lean/Verification/Programs/TolerantFramesDriverHeads.lean`.
+`lean/Verification/Verifier/Programs/TolerantFramesDriverHeads.lean`.
 `SinglePass.loopHeads` is the marks of `SinglePass.loopHeadsWalk`: the
 rounds `SinglePass.dfsStep` over the marks, the node states (0 new, 1 on
 the stack, 2 done) and a stack of frames, each a node with its successors
@@ -1963,7 +1963,7 @@ fuel as `linearNearFuel` (`LinearNearFuelEq`).
 
 ## The per-node side of the graph theorem
 
-Modules `lean/Verification/Programs/TolerantFramesNodeLabels.lean`,
+Modules `lean/Verification/Verifier/Programs/TolerantFramesNodeLabels.lean`,
 `TolerantFramesComposeShape.lean`, `TolerantFramesRegionalRuns.lean`,
 `TolerantFramesNodeRefined.lean`, `TolerantFramesComposeRunSound.lean` and
 `TolerantFramesComposeYields.lean`.
@@ -2040,7 +2040,7 @@ other premises are discharged as [the graph theorem's premises](#the-graph-theor
 ## The walk's premises from the driver
 
 **The depth-first walk ends within its fuel.** Module
-`lean/Verification/Programs/TolerantFramesDriverHeadsFuel.lean`. The
+`lean/Verification/Verifier/Programs/TolerantFramesDriverHeadsFuel.lean`. The
 measure of a walk's state (`dfsMeasure`) counts, for each frame, one and
 one per successor it has left to examine, and for each node below $`n`$ in
 state 0, two and one per successor. Popping a frame takes one off,
@@ -2064,7 +2064,7 @@ observation), and the verdict of each is no acceptance, so
 `StopOutcome.outcome_ne_accepted`).
 
 **The read summaries along the walk.** Module
-`lean/Verification/Programs/TolerantFramesDriverSummaries.lean`. The
+`lean/Verification/Verifier/Programs/TolerantFramesDriverSummaries.lean`. The
 setup leaves the answers it is given unchanged, where it stops and in the
 state the first visit starts from (proved: `setup_answers`). The visit
 returns or stops with its body's answers, their table restored at its
@@ -2079,7 +2079,7 @@ from a prefix of the one it returns or stops with (proved:
 call).
 
 **The record from its visits.** Module
-`lean/Verification/Programs/TolerantFramesDriverRecords.lean`. The walk's
+`lean/Verification/Verifier/Programs/TolerantFramesDriverRecords.lean`. The walk's
 state keeps an invariant (`RecInv`): the queue's labels are distinct,
 below the bound $`n`$, reached, unvisited and, other than heads, with
 in-degree 0; each visited label is reached, has in-degree 0 where it is no
@@ -2126,7 +2126,7 @@ reached labels closed under exits below $`n`$, the start reached) and
 hypotheses over the setup and the visit.
 
 **A visit's record from its parts.** Module
-`lean/Verification/Programs/TolerantFramesDriverVisit.lean`. A visit that
+`lean/Verification/Verifier/Programs/TolerantFramesDriverVisit.lean`. A visit that
 returns ran `visitEntry`, `visitStep` and `visitExits` and returns the
 state `visitBody` builds from them: the exits' arrays and threaded
 values, the label's record written once (`LabelWalk.ofVisit`), the visited
@@ -2147,8 +2147,8 @@ settled record, the merge's counter, the incoming arrays' equal sizes)
 of every visit.
 
 **The rest of a visit's facts from its parts.** Modules
-`lean/Verification/Programs/TolerantFramesDriverExits.lean` and
-`lean/Verification/Programs/TolerantFramesDriverVisitRest.lean`. One exit
+`lean/Verification/Verifier/Programs/TolerantFramesDriverExits.lean` and
+`lean/Verification/Verifier/Programs/TolerantFramesDriverVisitRest.lean`. One exit
 (`exitStep`) records one edge to its target, which has a claim; into a
 head it changes no incoming array, in-degree or queue; into another node
 it pushes `exitPushed` and implications at the target, changes the merge
@@ -2200,7 +2200,7 @@ names, the entry's fresh names and the result (proved: `pushOk_of_exit`,
 by `mapNames_length`).
 
 **The visit's footprint check as `BoundChecked`.** Module
-`lean/Verification/Programs/TolerantFramesDriverChecks.lean`.
+`lean/Verification/Verifier/Programs/TolerantFramesDriverChecks.lean`.
 `passBounded` is the visit's footprint check (`visitStep`'s `bounded`)
 over its values: under no bound it passes; under the bound
 $`(\Phi, \mathit{ret}, \mathit{exc})`$, at a label of the no-return region
@@ -2211,7 +2211,7 @@ checked node's own values, the node meets `BoundChecked` in the region
 (`nodePassChecked_of`), the check a settled record carries.
 
 **The labels the depth-first walk reaches.** Module
-`lean/Verification/Programs/TolerantFramesDriverReached.lean`. A node the
+`lean/Verification/Verifier/Programs/TolerantFramesDriverReached.lean`. A node the
 walk has seen (state other than 0) stays seen, and every marked head is
 seen (`HeadsSeen`), round after round (proved: `dfsStep_seen`,
 `dfsLoop_seen`). On an empty stack the seen nodes are closed under
@@ -2237,7 +2237,7 @@ and whose start is below $`n`$ (proved: `envFacts_of_loopHeads`); these
 four equations are what `SetupRecords` reads off the setup.
 
 **A node's yield checks at every reassignment.** Module
-`lean/Verification/Programs/TolerantFramesNodeYieldChecks.lean`. What the
+`lean/Verification/Verifier/Programs/TolerantFramesNodeYieldChecks.lean`. What the
 visit checks of the yields it keeps (`NodeChecked.ys`) and of its return
 is `NodeYieldChecks` over the pass's functions at $`G`$: the yields none or
 those `checkedYields` keeps at the label's implications, its promise check
@@ -2258,7 +2258,7 @@ graph), `ExitsYield` stating each visited node's exits and handler
 delivering with its kept yields (`NodeExitsY`).
 
 **A visited label is settled.** Modules
-`lean/Verification/Programs/TolerantFramesDriverNames.lean`,
+`lean/Verification/Verifier/Programs/TolerantFramesDriverNames.lean`,
 `TolerantFramesDriverSettleEntry.lean` and `TolerantFramesDriverSettle.lean`.
 Proved: `visitsSettle_of` derives `VisitsSettle` from
 `DirectKeepsSummaries` and `SearchKeepsSummaries`, each quantified over
@@ -2275,7 +2275,7 @@ setup equations these proofs consume; `SetupRecords` includes their
 establishment and the initial implication bound.
 
 **The regional premise from the visits' regional checks.** Module
-`lean/Verification/Programs/TolerantFramesRegionalHeld.lean`. The regional
+`lean/Verification/Verifier/Programs/TolerantFramesRegionalHeld.lean`. The regional
 check of one node and the regional derivation check give the same results
 at every reassigned graph (proved: `checkNode_reassign`,
 `regionalDerivChecked_reassign`). With the graph's tables of

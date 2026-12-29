@@ -1,9 +1,9 @@
 module
 
-public import Verification.Programs.ExpressionClaims
-public import Verification.Programs.DirectObligation
-public import Verification.Programs.ArgumentRegionCertificates
-public import Verification.Programs.EffectSpecCheck
+public import Verification.Source.ExpressionClaims
+public import Verification.Source.DirectObligation
+public import Verification.Verifier.Programs.ArgumentRegionCertificates
+public import Verification.Verifier.Programs.EffectSpecCheck
 -- SourceResolution.lean constructs the qualified body checker from the retained
 -- source signature and proves the descriptor evidence used by source instances.
 public import Verification.Source.SourceResolution

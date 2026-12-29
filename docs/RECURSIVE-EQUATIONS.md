@@ -218,18 +218,18 @@ Intersection trees flatten, sort, and deduplicate operands while preserving sing
 
 | Concept | Lean module |
 | --- | --- |
-| Definitions, terms, and unfolding (§2) | [`Types/EquationGraphs.lean`](../lean/Verification/Types/EquationGraphs.lean) |
-| Intersection tree normalization and soundness (§2.2, §8) | [`Types/EquationMeets.lean`](../lean/Verification/Types/EquationMeets.lean) |
-| Lemma 1 (support) | [`Types/EquationSupport.lean`](../lean/Verification/Types/EquationSupport.lean) |
-| Lemma 2 (congruence) | [`Types/EquationCongruence.lean`](../lean/Verification/Types/EquationCongruence.lean) |
-| Lemma 3 (substitution) | [`Types/EquationSubstitution.lean`](../lean/Verification/Types/EquationSubstitution.lean) |
-| Substitution-based `InstanceImageCheck` (§3) | [`Types/EquationCertificates.lean`](../lean/Verification/Types/EquationCertificates.lean) |
+| Definitions, terms, and unfolding (§2) | [`Types/EquationGraphs.lean`](../lean/Verification/Model/Denotational/Types/EquationGraphs.lean) |
+| Intersection tree normalization and soundness (§2.2, §8) | [`Types/EquationMeets.lean`](../lean/Verification/Verifier/Subtyping/EquationMeets.lean) |
+| Lemma 1 (support) | [`Types/EquationSupport.lean`](../lean/Verification/Verifier/Subtyping/EquationSupport.lean) |
+| Lemma 2 (congruence) | [`Types/EquationCongruence.lean`](../lean/Verification/Verifier/Subtyping/EquationCongruence.lean) |
+| Lemma 3 (substitution) | [`Types/EquationSubstitution.lean`](../lean/Verification/Verifier/Subtyping/EquationSubstitution.lean) |
+| Substitution-based `InstanceImageCheck` (§3) | [`Types/EquationCertificates.lean`](../lean/Verification/Verifier/Subtyping/EquationCertificates.lean) |
 | Quantified signatures (§4.1), assumptions and Theorem 1 (§4.2) | `Types/PositiveRules.lean`, `Types/SchemeInstances.lean`, `Types/PairFamilies.lean`, `Types/PositiveCertificates.lean` |
 | Budgeted comparison, variance, and instantiation (§4.2–4.4) | `Types/PositiveCertificates.lean` (`compareUsingCore_sound`, `compareInstArrsState_sound`, `compareStructural_sound`) |
-| Variance computation and `Var` soundness (§4.3) | [`Types/EquationFamilies.lean`](../lean/Verification/Types/EquationFamilies.lean) |
-| Qualified templates and ordinary dependency regions | [`Types/QualifiedTemplateEmbedding.lean`](../lean/Verification/Types/QualifiedTemplateEmbedding.lean), [`Types/EquationDomains.lean`](../lean/Verification/Types/EquationDomains.lean) |
-| Equation well-formedness validator | [`Types/EquationValidator.lean`](../lean/Verification/Types/EquationValidator.lean) |
-| JSON term encoding | [`Types/EquationJson.lean`](../lean/Verification/Types/EquationJson.lean) |
+| Variance computation and `Var` soundness (§4.3) | [`Types/EquationFamilies.lean`](../lean/Verification/Verifier/Subtyping/EquationFamilies.lean) |
+| Qualified templates and ordinary dependency regions | [`Types/QualifiedTemplateEmbedding.lean`](../lean/Verification/Verifier/Subtyping/QualifiedTemplateEmbedding.lean), [`Types/EquationDomains.lean`](../lean/Verification/Verifier/Subtyping/EquationDomains.lean) |
+| Equation well-formedness validator | [`Types/EquationValidator.lean`](../lean/Verification/Source/EquationValidator.lean) |
+| JSON term encoding | [`Types/EquationJson.lean`](../lean/Verification/Source/EquationJson.lean) |
 | Source declaration lowering (§5) | [`Source/Equations/Lowering.lean`](../lean/Verification/Source/Equations/Lowering.lean) |
 
 Wire encodings are in [REQUEST-PROTOCOL.md](REQUEST-PROTOCOL.md) and [SOURCE-CLAIMS.md](SOURCE-CLAIMS.md#encoding).

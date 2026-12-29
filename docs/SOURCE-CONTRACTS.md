@@ -3518,7 +3518,7 @@ answers `true` or `false`, and its `true` leaves $`v\in S`$. The callbacks
 the native runs afterwards change the heap only by writes the model admits,
 each keeping every location's contract, so the world they leave extends the
 one $`v\in S`$ held in, and membership of a type is kept by world extension
-(`Adm`'s `mono`, [Types.lean](../lean/Verification/Types/Types.lean)).
+(`Adm`'s `mono`, [Types.lean](../lean/Verification/Model/Denotational/Worlds/SemanticTypes.lean)).
 Every kept value is an $`S`$ without the bound $`S\le T`$, which the
 library spec leaves out; at $`S`$ the empty type the result is empty. The
 callback's closed footprint also bounds the native on normal return: beside
@@ -4291,7 +4291,7 @@ What is proved and what is audited:
 
 - **Proved** in the model, of the array mutators' specification steps
   (`Set` of an index, `Delete`, a length change, in the order ECMA-262 gives
-  them; `lean/Verification/Semantics/Framing/FootprintNatives.lean`), and read by no
+  them; `lean/Verification/Model/Denotational/Framing/FootprintNatives.lean`), and read by no
   acceptance theorem: a native signature's footprint enters acceptance as
   stated, and these lemmas are the argument for stating it
   ([native footprints from their steps](drafts/native-footprints-from-steps.md)

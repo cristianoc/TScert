@@ -1,7 +1,7 @@
 module
 
-public import Verification.Types.PositiveCertificates
-meta import Verification.Types.PositiveCertificates
+public import Verification.Verifier.Subtyping.PositiveCertificates
+meta import Verification.Verifier.Subtyping.PositiveCertificates
 
 @[expose] public section
 

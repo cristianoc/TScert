@@ -291,12 +291,12 @@ Argument-path spine regions extend closed footprints with exceptions naming arra
 Rebasing maps `field`/`path`/`fields`/`pathFields`/`spine` through entry paths, erases fresh-spine regions (`rebase_erases_spine_only`), preserves class regions (`Admissible.cls_mem`), and widens untracked regions by `Region.cats` (`intrinsicClasses_ok`).
 
 **Mechanization and acceptance.** Regional checking is part of CLI acceptance (`RegionalClause` of `unitAccepted_sound`):
-- [`Semantics/Framing/ArgumentSpineRegions.lean`](../lean/Verification/Semantics/Framing/ArgumentSpineRegions.lean): `ArgumentSpineRegionsWithin`, `SpineApart`, `StablePath`, `.trans`, `.nested`, `.frame_length`, `.frame_densePrefix`.
-- [`Programs/ArgumentPathTracking.lean`](../lean/Verification/Programs/ArgumentPathTracking.lean): entry/edge/handler provenance checks (`checkEntry_sound`, `checkEdges_sound`, `stableField_path`).
-- [`Programs/ArgumentRegionGraph.lean`](../lean/Verification/Programs/ArgumentRegionGraph.lean) & [`Programs/ArgumentRegionCertificates.lean`](../lean/Verification/Programs/ArgumentRegionCertificates.lean): node obligations (`nodeWithin_of_step`, `checkNodes_sound`, `checkEntry_sound`, `checkEntry_reassign`, `goto_bounded`), handling copies, `@stable` reads, closed steps, calls, element writes, field writes, and freshness (`ArgumentRegionFresh.lean`).
+- [`Semantics/Framing/ArgumentSpineRegions.lean`](../lean/Verification/Model/Denotational/Framing/ArgumentSpineRegions.lean): `ArgumentSpineRegionsWithin`, `SpineApart`, `StablePath`, `.trans`, `.nested`, `.frame_length`, `.frame_densePrefix`.
+- [`Programs/ArgumentPathTracking.lean`](../lean/Verification/Verifier/Programs/ArgumentPathTracking.lean): entry/edge/handler provenance checks (`checkEntry_sound`, `checkEdges_sound`, `stableField_path`).
+- [`Programs/ArgumentRegionGraph.lean`](../lean/Verification/Verifier/Programs/ArgumentRegionGraph.lean) & [`Programs/ArgumentRegionCertificates.lean`](../lean/Verification/Verifier/Programs/ArgumentRegionCertificates.lean): node obligations (`nodeWithin_of_step`, `checkNodes_sound`, `checkEntry_sound`, `checkEntry_reassign`, `goto_bounded`), handling copies, `@stable` reads, closed steps, calls, element writes, field writes, and freshness (`ArgumentRegionFresh.lean`).
 - Exit-schema code soundness: `GraphCodeSpec`, `exportsEstablished_sound`, `codeObligations_sound`, `Exits.allocStable_of`, `Effect.exitPost_take`.
 
-**Provenance stamps (model lemmas).** [`Semantics/Footprints/FootprintProvenance.lean`](../lean/Verification/Semantics/Footprints/FootprintProvenance.lean) proves mark-based separation (`stamps_separate`) over heap marks; these lemmas are model-only and outside the single-pass checker.
+**Provenance stamps (model lemmas).** [`Semantics/Footprints/FootprintProvenance.lean`](../lean/Verification/Model/Denotational/Footprints/FootprintProvenance.lean) proves mark-based separation (`stamps_separate`) over heap marks; these lemmas are model-only and outside the single-pass checker.
 
 ## Acceptance and Lean files
 

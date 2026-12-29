@@ -1,9 +1,9 @@
 module
 
 public import Verification.Source.Claims.PassUnitInterfaces
-public import Verification.Types.StoreMaps
-public import Verification.Types.StoreMapsCheck
-public import Verification.Types.StoreMapsBuiltins
+public import Verification.Verifier.Subtyping.StoreMaps
+public import Verification.Verifier.Subtyping.StoreMapsCheck
+public import Verification.Verifier.Subtyping.StoreMapsBuiltins
 public import Verification.Source.Claims.InterfaceRows
 
 @[expose] public section

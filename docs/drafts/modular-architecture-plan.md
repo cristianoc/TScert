@@ -46,23 +46,23 @@ Split the remaining `GraphState`-taking phases of `tools/declaration-graph.mts` 
 Each split preserves the existing module name as a thin public re-export umbrella so no external imports break:
 
 ### PR B1 — `refactor/lean-split-polycalls`
-Split `Verification/Programs/PolyCalls.lean` (6,379 lines) along its existing sections:
+Split `Verification/Verifier/Programs/PolyCalls.lean` (6,379 lines) along its existing sections:
 - `PolyCalls/Defs.lean` (Sections 1–4: `NoPrivRef`, inert types, `EffectSpec.Same`, `ClosureOrigin`, `ClosureTable`, `CallInst`, `SelfPoly`, `Goal`)
 - `PolyCalls/Checkers.lean` (Sections 5–6, 8–9a: proved checkers, `coversWith`, `EntryLinkTable`, `PolyCodeEntry`)
 - `PolyCalls/Soundness.lean` (Sections 7, 9b: `SafePostExcV`, `invoke_noPrivRef`, `polyApp`/`polyTree`, Goal soundness)
 - `PolyCalls/Propose.lean` (Section 10: untrusted proposers)
 
 ### PR B2 — `refactor/lean-split-heap-expr`
-Split `Verification/Programs/HeapExpressionRules.lean` (5,309 lines) along its section boundaries (`Defs`, `WriteChanges`, `SpineApartness`, `WeakUpdate`, `StableLinks`).
+Split `Verification/Verifier/Programs/HeapExpressionRules.lean` (5,309 lines) along its section boundaries (`Defs`, `WriteChanges`, `SpineApartness`, `WeakUpdate`, `StableLinks`).
 
 ### PR B3 — `refactor/lean-split-promise-calls`
-Split `Verification/Programs/PromiseCalls.lean` (9,934 lines) along its section boundaries (`Refinement`, `CallRules`, `QuantifiedGrowth`, `TwoStatePost`, `Framing`).
+Split `Verification/Verifier/Programs/PromiseCalls.lean` (9,934 lines) along its section boundaries (`Refinement`, `CallRules`, `QuantifiedGrowth`, `TwoStatePost`, `Framing`).
 
 ### PR B4 — `refactor/lean-split-index-writes`
-Split `Verification/Programs/IndexWrites.lean` (11,192 lines) along its section boundaries (`SlotFacts`, `LinearAndBitwise`, `CheckedAccess`, `ElementRegions`, `QuantifiedWrites`, `DenseAppend`).
+Split `Verification/Verifier/Programs/IndexWrites.lean` (11,192 lines) along its section boundaries (`SlotFacts`, `LinearAndBitwise`, `CheckedAccess`, `ElementRegions`, `QuantifiedWrites`, `DenseAppend`).
 
 ### PR B5 — `refactor/lean-split-heap-knowledge`
-Split `Verification/Semantics/Facts/HeapKnowledge.lean` (12,905 lines) along its section boundaries (`Core`, `ReadBridges`, `GuardedFacts`, `ClassQueries`, `QuantifiedReads`).
+Split `Verification/Verifier/Facts/HeapKnowledge.lean` (12,905 lines) along its section boundaries (`Core`, `ReadBridges`, `GuardedFacts`, `ClassQueries`, `QuantifiedReads`).
 
 ### PR B6 — `refactor/lean-split-singlepass-synthesis`
-Split `Verification/Programs/SinglePass.lean` (6,004 lines) and `Verification/Source/Synthesis.lean` (7,453 lines) separating executable/proposal core from proofs and helper phases.
+Split `Verification/Verifier/Programs/SinglePass.lean` (6,004 lines) and `Verification/Source/Synthesis.lean` (7,453 lines) separating executable/proposal core from proofs and helper phases.

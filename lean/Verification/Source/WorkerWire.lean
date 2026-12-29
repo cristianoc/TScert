@@ -1,7 +1,7 @@
 module
 
 public import Lean.Data.Json
-public import Verification.Types.Decode
+public import Verification.Source.Decode
 
 @[expose] public section
 

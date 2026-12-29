@@ -131,8 +131,8 @@ The project takes from it the definitions of its logic of fact preservation:
 locations by kind, changes, regions, effects and their action, the modality,
 support and respect, the tolerant frame theorem, its axioms and rules, and
 two-state postconditions. Its model rules are the theorems of
-`lean/Verification/Semantics/Framing/IndexedStates.lean` and
-`lean/Verification/Semantics/Framing/AdmissibleCells.lean`, checked by
+`lean/Verification/Model/Denotational/Framing/IndexedStates.lean` and
+`lean/Verification/Model/Denotational/Framing/AdmissibleCells.lean`, checked by
 `lean/Verification/Tests/AxiomCheck.lean`. The rule that the Lean
 states each of its notions as the note defines it is in
 [AGENTS.md](../AGENTS.md#general-statements-no-lists-of-special-cases).
@@ -175,7 +175,7 @@ The development takes the self-application semantics, not the book's Self
 types or its object subtyping.
 **Discussed in** [SOURCE-MODEL: method members are host-relative](SOURCE-MODEL.md#method-members-are-host-relative),
 [POSITIVE-TYPES: records](POSITIVE-TYPES.md#records) (`methodT`, uncited),
-`lean/Verification/Types/MethodMembers.lean` (module comment).
+`lean/Verification/Model/Denotational/Types/MethodMembers.lean` (module comment).
 
 ### Smith, Walker and Morrisett 2000
 
@@ -317,7 +317,7 @@ target's binders rigidly and the source's at them only where the binder
 counts are equal and the bounds identical, a decidable check.
 **Discussed in** [SOURCE-MODEL: method members are host-relative](SOURCE-MODEL.md#method-members-are-host-relative),
 [POSITIVE-TYPES: covered pairs](POSITIVE-TYPES.md#covered-pairs),
-`lean/Verification/Types/PositiveRules.lean`.
+`lean/Verification/Verifier/Subtyping/PositiveRules.lean`.
 
 ### Pierce 2002
 

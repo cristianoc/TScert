@@ -15,8 +15,8 @@ which `unitAccepted_sound` is stated ([SEMANTICS.md](SEMANTICS.md#lean-files)).
 
 | Language | Lean definition | TypeScript mirror | Producer |
 | --- | --- | --- | --- |
-| **Calculus** — terms, tags, call descriptors, small-step semantics | [Calculus.lean](../lean/Verification/Semantics/Calculus/Calculus.lean) | [calculus.mts](../tools/calculus.mts) | Lean lowering |
-| **ControlFlow** — program graphs, continuations, handlers, graph machine | [ControlFlow.lean](../lean/Verification/Programs/ControlFlow.lean) | [control-flow.mts](../tools/control-flow.mts) | Lean lowering |
+| **Calculus** — terms, tags, call descriptors, small-step semantics | [Calculus.lean](../lean/Verification/Model/Operational/Calculus.lean) | [calculus.mts](../tools/calculus.mts) | Lean lowering |
+| **ControlFlow** — program graphs, continuations, handlers, graph machine | [ControlFlow.lean](../lean/Verification/Verifier/Programs/ControlFlow.lean) | [control-flow.mts](../tools/control-flow.mts) | Lean lowering |
 
 ### Trusted source-boundary wire
 
@@ -36,7 +36,7 @@ and cross-module interfaces inside or between verifier invocations.
 | Language | Lean definition / codec | Other readers | Producer |
 | --- | --- | --- | --- |
 | **Source control-flow graphs (CFGs)** — type-independent statement graphs and expression/binding schedules | [FlowJson.lean](../lean/Verification/Source/FlowJson.lean), [FlowGraph.lean](../lean/Verification/Source/FlowGraph.lean), [ExpressionPlan.lean](../lean/Verification/Source/ExpressionPlan.lean), [BindingPlan.lean](../lean/Verification/Source/BindingPlan.lean), [ExecutionRoots.lean](../lean/Verification/Source/ExecutionRoots.lean) | [source-flow.mts](../tools/source-flow.mts), [lowering-dump.mts](../dev/lowering-dump.mts) (`make lowering`) | Lean lowering (`--lower-control-flow`) |
-| **TypeGraph** — normalized positive types as labelled rows | [PositiveNormalization.lean](../lean/Verification/Types/PositiveNormalization.lean) (`Clause`), [PositiveGraphs.lean](../lean/Verification/Types/PositiveGraphs.lean) (`NormalGraph`) | [type-graph.mts](../tools/type-graph.mts) | Equation lowering |
+| **TypeGraph** — normalized positive types as labelled rows | [PositiveNormalization.lean](../lean/Verification/Model/Denotational/Types/PositiveNormalization.lean) (`Clause`), [PositiveGraphs.lean](../lean/Verification/Model/Denotational/Types/PositiveGraphs.lean) (`NormalGraph`) | [type-graph.mts](../tools/type-graph.mts) | Equation lowering |
 | **Request** — a unit's lowered program and obligations in memory | [RequestJson.lean](../lean/Verification/Source/RequestJson.lean) | — | Lean elaboration |
 | **Unit input & interface** — canonical self-relative per-SCC unit payload and published function/binding interfaces hashed and replayed by the stage store | [UnitCheck.lean](../lean/Verification/Source/UnitCheck.lean), [GroupProjection.lean](../lean/Verification/Source/GroupProjection.lean) | [unit-scheduler.mts](../pipeline/unit-scheduler.mts) ([STAGE-STORE.md](STAGE-STORE.md#single-pass-module-interfaces)) | `--unit-worker`, `--check-unit` |
 
@@ -46,7 +46,7 @@ Diagnostic representations explain refusals and play no role in acceptance.
 
 | Language | Lean definition / codec | TypeScript schema & printer | Producer |
 | --- | --- | --- | --- |
-| **Claim expressions** — structural type expressions for diagnostics and internal conversion | [Claim.lean](../lean/Verification/Types/Claim.lean) | [claim.mts](../tools/claim.mts), [claim-text.mts](../tools/claim-text.mts) | Type conversion & diagnostics |
+| **Claim expressions** — structural type expressions for diagnostics and internal conversion | [Claim.lean](../lean/Verification/Source/Claim.lean) | [claim.mts](../tools/claim.mts), [claim-text.mts](../tools/claim-text.mts) | Type conversion & diagnostics |
 | **Diagnostic** — structured refusal records and source locations | [RequestJson.lean](../lean/Verification/Source/RequestJson.lean) | [diagnostic.mts](../tools/diagnostic.mts), [diagnostic-view.mts](../tools/diagnostic-view.mts) | Verifier |
 
 ## Ownership conventions and exceptions
@@ -72,7 +72,7 @@ Documented exceptions to 1:1 file correspondence:
   acceptance; TypeScript inspects selected fields for orchestration and
   diagnostics.
 - **Spans** (`tools/span.mts`) mirror the span helpers of
-  [Types/Decode.lean](../lean/Verification/Types/Decode.lean).
+  [Types/Decode.lean](../lean/Verification/Source/Decode.lean).
 
 ## Adding a language
 

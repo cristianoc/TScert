@@ -2,18 +2,20 @@ module
 
 meta import Lean.Util.CollectAxioms
 meta import Lean.Elab.Command
-public import Verification.Semantics.Footprints.FootprintProvenance
-meta import Verification.Semantics.Footprints.FootprintProvenance
-public import Verification.Semantics.Footprints.ClosedFootprints
-meta import Verification.Semantics.Footprints.ClosedFootprints
-public import Verification.Semantics.Footprints.FootprintRebase
-meta import Verification.Semantics.Footprints.FootprintRebase
-public import Verification.Semantics.Framing.FootprintNatives
-meta import Verification.Semantics.Framing.FootprintNatives
-public import Verification.Semantics.Facts.HeapFacts
-meta import Verification.Semantics.Facts.HeapFacts
-public import Verification.Types.PositiveNormalization
-meta import Verification.Types.PositiveNormalization
+public import Verification.Verifier.Facts.TolerantFrameBridge
+public meta import Verification.Verifier.Facts.FootprintStability
+public import Verification.Model.Denotational.Footprints.FootprintProvenance
+meta import Verification.Model.Denotational.Footprints.FootprintProvenance
+public import Verification.Model.Denotational.Footprints.ClosedFootprints
+meta import Verification.Model.Denotational.Footprints.ClosedFootprints
+public import Verification.Model.Denotational.Footprints.FootprintRebase
+meta import Verification.Model.Denotational.Footprints.FootprintRebase
+public import Verification.Model.Denotational.Framing.FootprintNatives
+meta import Verification.Model.Denotational.Framing.FootprintNatives
+public import Verification.Verifier.Facts.HeapFacts
+meta import Verification.Verifier.Facts.HeapFacts
+public import Verification.Model.Denotational.Types.PositiveNormalization
+meta import Verification.Model.Denotational.Types.PositiveNormalization
 
 /-! Controls for the footprint lemmas. Each counterexample a design review
 found against an earlier statement is a theorem refuting that statement, so a

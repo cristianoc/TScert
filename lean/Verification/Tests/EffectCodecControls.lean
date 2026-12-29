@@ -2,8 +2,8 @@ module
 
 public import Verification.Source.EffectCodec
 meta import Verification.Source.EffectCodec
-public import Verification.Programs.CodeConditions
-meta import Verification.Programs.CodeConditions
+public import Verification.Verifier.Programs.CodeConditions
+meta import Verification.Verifier.Programs.CodeConditions
 
 @[expose] public section
 

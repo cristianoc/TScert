@@ -1,7 +1,7 @@
 module
 
 public import Verification.Source.Claims.PassUnitLink
-public import Verification.Semantics.Safety.ComponentTags
+public import Verification.Model.Denotational.Safety.ComponentTags
 import all Verification.Source.SourceRequests
 import all Verification.Source.Claims.FragmentFront
 

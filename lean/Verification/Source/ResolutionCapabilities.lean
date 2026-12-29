@@ -1,6 +1,6 @@
 module
 
-public import Verification.Types.ResolutionDescriptors
+public import Verification.Model.Denotational.Types.ResolutionDescriptors
 
 @[expose] public section
 

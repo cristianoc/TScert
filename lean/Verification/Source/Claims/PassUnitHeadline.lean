@@ -1,7 +1,7 @@
 module
 
 public import Verification.Source.Claims.PassUnitSafe
-public import Verification.Programs.TolerantFramesSinglePassSound
+public import Verification.Verifier.Programs.TolerantFramesSinglePassSound
 import all Verification.Source.SourceRequests
 import all Verification.Source.Claims.MemberRun
 

@@ -1,7 +1,7 @@
 module
 
 public import Verification.Source.Claims.PassUnitPlans
-public import Verification.Programs.TolerantFramesComposeYields
+public import Verification.Verifier.Programs.TolerantFramesComposeYields
 
 @[expose] public section
 
