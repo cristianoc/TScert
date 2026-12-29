@@ -179,18 +179,425 @@ ul.effect .pipeline { color:var(--muted) } ul.effect .now.unsound { color:#b3261
 .ins-facts-head.ins-diff-add, .ins-facts-head.ins-diff-del { padding-left:12px; margin-left:20px }
 .ins-banner.ins-diff-add, .ins-banner.ins-diff-del, .ins-node.stopped.ins-diff-del, .ins-stop.ins-diff-del, .ins-fact.ins-diff-add, .ins-fact.ins-diff-del { box-shadow:none }
 a { color:var(--accent) } :focus-visible { outline:2px solid var(--accent); outline-offset:2px }
-@media (max-width:520px) { dl.facts { grid-template-columns:minmax(0,1fr) } .card > header { flex-direction:column } }</style></head><body><main><header><h1>Commit Records</h1><p class="lede">1 commit, rendered from their records.</p></header>
-<section><h2>Branches</h2><ul class="summary"><li><a href="#g-pr-522"><code>769d06cdbd891dc3111c296262e1f9a3a8c133d5..pr-522</code></a><ul><li>1 commit</li><li>changes: 1 Docs</li><li>parts: <span class="chip">docs</span></li><li>wire: none</li></ul></li></ul></section>
-<h2 id="g-pr-522"><code>769d06cdbd891dc3111c296262e1f9a3a8c133d5..pr-522</code></h2><article class="card" id="c-529832225"><header><div><div class="sha">529832225 · Cristiano Calcagno · Dec 29, 10:52</div><h3>Add paper on the semantics of JavaScript and types in TScert</h3></div><span class="pill neutral">no-behaviour-change</span></header>
-<h4 class="change">Why</h4><div class="prose"><p><code>papers/tscert/</code> presents the system overview and architecture of TScert, while the full formal semantics of its JavaScript operational calculus, stratified kinded worlds, positive semantic types, parameterized recursive equations, and tolerant framing existed only across Lean modules and internal design notes. A dedicated standalone paper documents both the general organization and properties of the semantics and its novel mechanisms in formal detail.</p></div>
-<h4 class="change"><span class="act added">added</span>Docs <span class="target">papers/js-semantics/</span></h4><div class="prose"><p>Adds <code>papers/js-semantics/</code> (<code>paper.tex</code>, <code>refs.bib</code>, <code>paper.bbl</code>, <code>Makefile</code>, and compiled 20-page <code>js-semantics.pdf</code>), mirroring <code>papers/tscert/</code>: - General organization &amp; operational calculus (Sections 1–2): 432-module / 318,434-LOC subsystem breakdown, acyclic dependency DAG, 11-module operational TCB, 33-constructor <code>Tm</code> / 32-constructor <code>Raises</code> / <code>Step</code>, exact IEEE-754/UTF-16/BigInt/<code>SafeInt</code> semantics, disjoint key escaping, trailing identity cells, embedded CFG frames, and core metatheory. - Stratified kinded worlds &amp; canonical <code>ViewWorld</code> (Section 3): 6-kind role- and module-owner-tagged worlds, dual-layer <code>HeapOk = HeapMeets ∧ Shaped</code> giving unconditional budget-0 structural aliasing exclusions, buffer-indexed <code>viewSpineCtr</code>, 90-line <code>Tower.denote</code>, and the 6-level safety hierarchy. - Positive semantic types &amp; stateful subtyping (Section 4): 25 positive <code>Clause</code> constructors, decoupled 3-mode <code>ArrayPresence</code>, <code>arrayInvariant</code>, exact <code>meet_sound</code>, the two stateful failures of set-theoretic subtyping (<code>CrossCompatUpTo</code>), receiver-relative prototype methods (<code>along</code>), and certificate-checked coinductive subtyping with proved-complete R1–R5 pruning. - Non-regular recursive equations, qualified <code>Promise</code>s &amp; <code>StoreMap</code> (Section 5): capture-avoidance by construction (<code>Scope.bound_fresh</code>), support/congruence/substitution metatheory, certified Tarjan-SCC variances (<code>Variances.sound</code>), level-1 counter-model separation for native promises (<code>witnessWorld</code>, <code>NativePromiseSeparation.Shape.separate</code>), and cross-module <code>StoreMap</code> homomorphisms. - Tolerant framing, relational effects, confinement &amp; scoped callbacks (Section 6): concrete aliased-array example (<code>copyAndCount</code>), 6-point <code>Change</code> chain, 12 <code>Region</code>s, <code>Supports</code>/<code>respects</code> and <code>tolerant_frame</code>/<code>TolerantFrames.Box</code>, two-exit <code>Exits ExitSchema</code>, unified <code>EffectSpec</code> with declared reach, operational local &amp; world-tagged <code>@state</code> confinement, anchored bounded effect polymorphism (<code>PolyPromiseWith</code>), and diverging-mask scoped callbacks (<code>loopFnAt</code>). - Single-pass soundness &amp; related work (Sections 7–9): direct semantic typing (<code>HasTyUsing.sound</code>), 12-layer <code>Checker</code>, single-pass Reynolds parametricity (<code>nodeChecked_reassign</code>), exhaustive <code>FunctionPlan → CertifiedPlan</code> gate, <code>PassUnit.unitAccepted_sound</code> (<code>UnitAccepted → PassUnitSafe</code> / 10-way <code>RequestSafe</code>), and 34-entry Related Work comparison.</p></div>
-<h4 class="change">Soundness</h4><div class="prose"><p>Documentation-only addition (<code>papers/js-semantics/</code>); no Lean proofs, checker rules, wire formats, or trust boundaries change. Every Lean module path, declaration name, count, and formal definition was audited against <code>lean/Verification/</code> at commit <code>06d9eec</code>.</p></div>
-<h4 class="change">Validation</h4><div class="prose"><p><code>(cd papers/js-semantics &amp;&amp; make clean &amp;&amp; make)</code> built 20-page <code>js-semantics.pdf</code> with 0 LaTeX errors, 0 warnings, 0 undefined references/citations, and 0 overfull hboxes; rendered pages visually inspected. <code>node tests/docs.mts</code> passed (59 documents, 872 citations in code, 0 problems).</p></div>
+@media (max-width:520px) { dl.facts { grid-template-columns:minmax(0,1fr) } .card > header { flex-direction:column } }</style></head><body><main><header><h1>Commit Records</h1><p class="lede">2 commits, rendered from their records.</p></header>
+<section><h2>Branches</h2><ul class="summary"><li><a href="#g-pr-522"><code>769d06cdbd891dc3111c296262e1f9a3a8c133d5..pr-522</code></a><ul><li>2 commits</li><li>changes: 1 Semantics, 1 Tooling, 2 Docs</li><li>parts: <span class="chip strong">lean-semantics</span> <span class="chip">lean-types</span> <span class="chip">lean-programs</span> <span class="chip">lean-source</span> <span class="chip">docs</span> <span class="chip">tests</span></li><li>wire: none</li></ul></li></ul></section>
+<h2 id="g-pr-522"><code>769d06cdbd891dc3111c296262e1f9a3a8c133d5..pr-522</code></h2><article class="card" id="c-295171ccd"><header><div><div class="sha">295171ccd · Cristiano Calcagno · Dec 29, 22:35</div><h3>Separate Lean semantics into Model/{Operational,Denotational} below Verifier and Source</h3></div><span class="pill neutral">no-behaviour-change</span></header>
+<h4 class="change">Why</h4><div class="prose"><p><code>lean/Verification/</code> previously mixed operational semantics, denotational type/effect models, executable solvers/checkers, and source JSON codecs across <code>Semantics/</code>, <code>Types/</code>, and <code>Programs/</code> — including 15 reverse cross-layer imports (e.g. an unused <code>Programs.PointClaims</code> import in <code>HeapAtoms.lean</code> pulling 11 <code>Programs/</code> and 14 <code>Types/</code> modules into <code>Facts/</code>, <code>Framing/</code>, and <code>Reach/</code>; <code>Programs/ControlFlow.lean</code> mixing 130 LOC of operational CFG semantics with 1,350 LOC of certificate checking; and <code>HeapKnowledge.lean</code>'s 13,250-LOC entailment engine living inside <code>Semantics/</code>). Separating the pure calculus and semantic model from checkers, solvers, and source lowering makes the semantic boundary explicit and machine-enforced.</p></div>
+<h4 class="change"><span class="act modified">modified</span>Semantics <span class="target">lean/Verification/ layered into Util, Model, Verifier, Source, Tests</span></h4><div class="rules"><div class="formulas"><div class="row"><span><span class="m-text">Reorganizes <code class="m-code">lean/<span class="tk-t">Verification</span>/</code> into six strictly acyclic layers (preserving</span></span></div><div class="row"><span><span class="m-text">all Lean namespaces so theorem names and rule exports are unchanged</span>)<span class="m-rel">:</span></span></div><div class="row"><span>- <code class="m-code"><span class="tk-t">Verification</span>/<span class="tk-t">Util</span>/</code> (5 <span class="m-text">files</span>, 1,214 <span class="m-con">LOC</span>)<span class="m-rel">:</span> <span class="m-text">zero-dependency helpers</span></span></div><div class="row cont"><span>(<code class="m-code"><span class="tk-t">WorkTable</span></code>, <code class="m-code"><span class="tk-t">PointerEquality</span></code>, <code class="m-code"><span class="tk-t">ListEquality</span></code>, <code class="m-code"><span class="tk-t">CanonicalLists</span></code>,</span></div><div class="row cont"><span><code class="m-code"><span class="tk-t">Partitions</span></code>).</span></div><div class="row"><span>- <code class="m-code"><span class="tk-t">Verification</span>/<span class="tk-t">Model</span>/<span class="tk-t">Operational</span>/</code> (9 <span class="m-text">files</span>, 7,006 <span class="m-con">LOC</span>)<span class="m-rel">:</span> <span class="m-con">untyped</span> <span class="m-con">CBV</span> <span class="m-con">JS</span></span></div><div class="row cont"><span><span class="m-text">calculus (<code class="m-code"><span class="tk-t">ViewFormats</span></code>, <code class="m-code"><span class="tk-t">Calculus</span></code> with unified</span> <code class="m-code"><span class="tk-t">PointClaims</span>.<span class="tk-t">Mapping</span></code>,</span></div><div class="row cont"><span><code class="m-code"><span class="tk-t">Bindings</span></code>, <code class="m-code"><span class="tk-t">CallArguments</span></code>, <code class="m-code"><span class="tk-t">ObjectCoherence</span></code>, <code class="m-code"><span class="tk-t">IndexNumbers</span></code>,</span></div><div class="row cont"><span><code class="m-code"><span class="tk-t">SafeIntegers</span></code>, <code class="m-code"><span class="tk-t">Purity</span></code>) <span class="m-text">and extracted operational</span> <span class="m-con">CFG</span> <span class="m-text">machine</span></span></div><div class="row cont"><span>(<code class="m-code"><span class="tk-t">ControlFlowMachine</span></code>); <span class="m-text">zero worlds, types, footprints, or checkers</span>.</span></div><div class="row"><span>- <code class="m-code"><span class="tk-t">Verification</span>/<span class="tk-t">Model</span>/<span class="tk-t">Denotational</span>/</code> (78 <span class="m-text">files</span>, 42,208 <span class="m-con">LOC</span>)<span class="m-rel">:</span> <span class="m-op">step-indexed</span></span></div><div class="row cont"><span><span class="m-text">realizability worlds (<code class="m-code"><span class="tk-t">Worlds</span>/</code>, incl</span>. <code class="m-code"><span class="tk-t">SemanticTypes</span></code> <span class="m-text">from</span> <code class="m-code"><span class="tk-t">Types</span>.lean</code>),</span></div><div class="row cont"><span><span class="m-text">safety (<code class="m-code"><span class="tk-t">Safety</span>/</code>, incl</span>. <span class="m-text">extracted <code class="m-code"><span class="tk-t">SafeGraph</span></code> and <code class="m-code"><span class="tk-t">RestCalls</span></code>), pure type</span></span></div><div class="row cont"><span><span class="m-text">denotations (<code class="m-code"><span class="tk-t">Types</span>/</code>, incl</span>. <code class="m-code"><span class="tk-t">CallableObjects</span></code>), <span class="m-text">pure footprints</span></span></div><div class="row cont"><span>(<code class="m-code"><span class="tk-t">Footprints</span>/</code>, <span class="m-text">incl</span>. <span class="m-text">extracted <code class="m-code"><span class="tk-t">LinearSpec</span></code> and pure</span> <code class="m-code"><span class="tk-t">StepRelations</span></code>),</span></div><div class="row cont"><span><span class="m-text">exits (<code class="m-code"><span class="tk-t">Exits</span>/</code>), pure framing (<code class="m-code"><span class="tk-t">Framing</span>/</code>), and pure reachability</span> /</span></div><div class="row cont"><span><span class="m-text">confinement (<code class="m-code"><span class="tk-t">Reach</span>/</code>, incl</span>. <span class="m-text">extracted</span> <code class="m-code"><span class="tk-t">EntryConfined</span></code>).</span></div><div class="row"><span>- <code class="m-code"><span class="tk-t">Verification</span>/<span class="tk-t">Verifier</span>/</code> (226 <span class="m-text">files</span>, 197,014 <span class="m-con">LOC</span>)<span class="m-rel">:</span> <code class="m-code"><span class="tk-t">Subtyping</span>/</code> (19 <span class="m-text">files</span>,</span></div><div class="row cont"><span>16,540 <span class="m-con">LOC</span>), <code class="m-code"><span class="tk-t">Facts</span>/</code> (19 <span class="m-text">files</span>, 26,733 <span class="m-con">LOC</span><span class="m-rel">:</span> <code class="m-code"><span class="tk-t">Linear</span></code> <span class="m-text">solver</span>,</span></div><div class="row cont"><span><code class="m-code"><span class="tk-t">ArithmeticRules</span></code>, <code class="m-code"><span class="tk-t">StepRelationComposer</span></code>, <code class="m-code"><span class="tk-t">HeapKnowledge</span></code>,</span></div><div class="row cont"><span><code class="m-code"><span class="tk-t">SeparationEvidence</span></code>, <code class="m-code"><span class="tk-t">FootprintStability</span></code>, <code class="m-code"><span class="tk-t">Survival</span>*</code>,</span></div><div class="row cont"><span><code class="m-code"><span class="tk-t">TolerantFrameBridge</span></code>, <code class="m-code"><span class="tk-t">ConfinementFraming</span></code>), <span class="m-text">and</span> <code class="m-code"><span class="tk-t">Programs</span>/</code> (188 <span class="m-text">files</span>,</span></div><div class="row cont"><span>153,741 <span class="m-con">LOC</span>, <span class="m-text">incl</span>. <code class="m-code"><span class="tk-t">LabelStore</span></code> <span class="m-text">and</span> <code class="m-code"><span class="tk-t">QualifiedBody</span></code> <span class="m-kw">in</span> <code class="m-code"><span class="tk-t">GraphCode</span></code>).</span></div><div class="row"><span>- <code class="m-code"><span class="tk-t">Verification</span>/<span class="tk-t">Source</span>/</code> (110 <span class="m-text">files</span>, 69,103 <span class="m-con">LOC</span>)<span class="m-rel">:</span> <span class="m-text">lowering, synthesis, wire</span></span></div><div class="row cont"><span><span class="m-text">codecs</span> (<code class="m-code"><span class="tk-t">Decode</span></code>, <code class="m-code"><span class="tk-t">Claim</span></code>, <code class="m-code"><span class="tk-t">EquationJson</span></code>, <code class="m-code"><span class="tk-t">EquationValidator</span></code>,</span></div><div class="row cont"><span><code class="m-code"><span class="tk-t">CellUnion</span></code>, <code class="m-code"><span class="tk-t">CellClaims</span></code>, <code class="m-code"><span class="tk-t">DirectObligation</span></code>, <code class="m-code"><span class="tk-t">ExpressionClaims</span></code>,</span></div><div class="row cont"><span><code class="m-code"><span class="tk-t">ModuleConfinement</span></code>), <span class="m-text">and</span> <span class="m-con">CLI</span> <span class="m-text">claims</span>.</span></div><div class="row"><span>- <code class="m-code"><span class="tk-t">Verification</span>/<span class="tk-t">Tests</span>/</code> (11 <span class="m-text">files</span>, 2,024 <span class="m-con">LOC</span>)<span class="m-rel">:</span> <code class="m-code"><span class="tk-t">AxiomCheck</span></code> <span class="m-text">covering all</span></span></div><div class="row cont"><span>438 <span class="m-text">other modules plus unit controls</span>.</span></div></div></div>
+<h4 class="change"><span class="act added">added</span>Tooling <span class="target">tests/layer-boundaries.mts, test-all.sh, lakefile.toml</span></h4><pre class="code"><span class="ln">Updates `lean/lakefile.toml` library globs to the five top-level directories</span><span class="ln">and adds `tests/layer-boundaries.mts` (registered in `test-all.sh`) to</span><span class="ln">enforce zero upward imports across the six layers in CI.</span></pre>
+<h4 class="change"><span class="act modified">modified</span>Docs <span class="target">docs/, AGENTS.md, tests/json-field-names.mts</span></h4><div class="prose"><p>Updates Lean module links across 21 Markdown documents, <code>AGENTS.md</code>, <code>docs/SEMANTICS.md</code> (Operational TCB and <code>Model/</code> partition tables), and <code>tests/json-field-names.mts</code> to the new paths.</p></div>
+<h4 class="change">Soundness</h4><div class="prose"><p>Pure structural reorganization with namespace preservation; no operational rules, semantic definitions, typing rules, checker verdicts, or trust boundaries change. <code>SourceClaimJson.PassUnit.unitAccepted_sound</code> is unchanged and <code>Verification.Tests.AxiomCheck</code> confirms zero <code>sorry</code> and zero project axioms across all 439 modules.</p></div>
+<h4 class="change">Validation</h4><div class="prose"><p><code>(cd lean &amp;&amp; lake build verifier Verification Verification.Tests.AxiomCheck)</code> passed (0 warnings, 0 project axioms). <code>node tests/layer-boundaries.mts</code> (439 modules clean: Util=5, Model.Operational=9, Model.Denotational=78, Verifier=226, Source=110, Tests=11), <code>node tests/axiom-check-imports.mts</code> (438 modules), <code>node tests/json-field-names.mts</code> (19/19), <code>node tests/docs.mts</code> (59 documents, 872 citations, 0 problems), <code>node dev/generated-sections.mts --check</code>, <code>node tests/rule-inventory.mts</code> (240 signatures + 41 helpers), <code>(cd tools &amp;&amp; npx tsc -p tsconfig.json)</code>, <code>node tools/unchecked.mts</code>, <code>prettier --check</code>, <code>node pipeline/run-cases.mts overload</code> (28/28), and <code>node tests/cli-inspection.mts</code> all passed.</p></div>
+<dl class="facts"><dt>Parts</dt><dd><span class="chip strong">lean-semantics</span> <span class="chip">lean-types</span> <span class="chip">lean-programs</span> <span class="chip">lean-source</span> <span class="chip">docs</span> <span class="chip">tests</span></dd><dt>Wire</dt><dd>none</dd><dt>Trust</dt><dd><span class="none">none</span></dd></dl>
+<details><summary>398 files changed, 3598 insertions(+), 3374 deletions(-)</summary><pre class="code"> AGENTS.md                                          |    2 +-
+ docs/ARITHMETIC.md                                 |   12 +-
+ docs/DESIGN.md                                     |    8 +-
+ docs/EXPRESSION-TYPING.md                          |   14 +-
+ docs/FOOTPRINTS.md                                 |    8 +-
+ docs/HOST-FAMILIES.md                              |    2 +-
+ docs/LANGUAGES.md                                  |   10 +-
+ docs/OBLIGATION-DIAGNOSTICS.md                     |    6 +-
+ docs/POSITIVE-TYPES.md                             |   34 +-
+ docs/RECURSIVE-EQUATIONS.md                        |   20 +-
+ docs/REFERENCES.md                                 |    8 +-
+ docs/REQUEST-PROTOCOL.md                           |    6 +-
+ docs/SEMANTICS.md                                  |   94 +-
+ docs/SINGLE-PASS-PROOF.md                          |   84 +-
+ docs/SINGLE-PASS-THEOREM.md                        |    8 +-
+ docs/SOURCE-CONTRACTS.md                           |    4 +-
+ docs/SOURCE-ELABORATION.md                         |   14 +-
+ docs/STATE-AND-REFINEMENT.md                       |   20 +-
+ docs/drafts/abstract-confined-regions.md           |   36 +-
+ docs/drafts/correctness-specs.md                   |    8 +-
+ docs/drafts/modular-architecture-plan.md           |   12 +-
+ docs/drafts/own-key-dynamic-reads.md               |   12 +-
+ .../Denotational}/Exits/AssertionScopes.lean       |    2 +-
+ .../Denotational}/Exits/CallEffects.lean           |    2 +-
+ .../Denotational}/Exits/ContractExits.lean         |   14 +-
+ .../Denotational}/Exits/EffectSignatures.lean      |   16 +-
+ .../Denotational}/Exits/EffectSpec.lean            |    2 +-
+ .../Denotational}/Exits/ExitComposition.lean       |    4 +-
+ .../Denotational}/Exits/ExitConjunction.lean       |    2 +-
+ .../Denotational}/Exits/ExitPosts.lean             |    2 +-
+ .../Denotational}/Exits/ExitRenaming.lean          |    6 +-
+ .../Denotational}/Exits/ExitSchemas.lean           |    2 +-
+ .../Denotational}/Exits/ExitScopes.lean            |    4 +-
+ .../Denotational}/Exits/ExitSummaries.lean         |    2 +-
+ .../Denotational}/Exits/ExitWorlds.lean            |    2 +-
+ .../Denotational}/Exits/FootprintJoin.lean         |    2 +-
+ .../Denotational}/Exits/ForgetActuals.lean         |    2 +-
+ .../Denotational}/Exits/FormulaScopes.lean         |    4 +-
+ .../Denotational}/Exits/TwoStateFormulas.lean      |   14 +-
+ .../Denotational}/Footprints/ClosedFootprints.lean |    4 +-
+ .../Denotational}/Footprints/ElementWrites.lean    |    6 +-
+ .../Footprints/FootprintProvenance.lean            |    2 +-
+ .../Denotational}/Footprints/FootprintRebase.lean  |    2 +-
+ .../Denotational}/Footprints/Footprints.lean       |    2 +-
+ .../Denotational}/Footprints/IndexFacts.lean       |    6 +-
+ .../Model/Denotational/Footprints/LinearSpec.lean  |  271 +++++
+ .../Denotational}/Footprints/RegionBounds.lean     |    4 +-
+ .../Denotational}/Footprints/SpineRegions.lean     |    2 +-
+ .../Denotational/Footprints/StepRelations.lean     |  188 +++
+ .../Footprints/StringPostconditions.lean           |    2 +-
+ .../Denotational}/Footprints/Support.lean          |    2 +-
+ .../Denotational}/Framing/AdmissibleCells.lean     |    2 +-
+ .../Denotational}/Framing/ApartSupport.lean        |    2 +-
+ .../Framing/ArgumentSpineRegions.lean              |    8 +-
+ .../Denotational}/Framing/FootprintNatives.lean    |   72 +-
+ .../Denotational}/Framing/IndexedStates.lean       |   14 +-
+ .../Denotational}/Framing/KindsCalls.lean          |    6 +-
+ .../Denotational}/Framing/KindsEffects.lean        |    2 +-
+ .../Denotational}/Framing/KindsNatives.lean        |    6 +-
+ .../Model/Denotational/Reach/Confinement.lean      | 1246 +++++++++++++++++++
+ .../Model/Denotational/Reach/EntryConfined.lean    |  187 +++
+ .../Denotational}/Reach/ModuleOwnership.lean       |    6 +-
+ .../Denotational}/Reach/Runs.lean                  |    4 +-
+ .../Denotational}/Reach/Scoped.lean                |    2 +-
+ .../Denotational}/Reach/Steps.lean                 |    2 +-
+ .../Denotational}/Reach/Values.lean                |    3 +-
+ .../Denotational}/Safety/AllocationWorlds.lean     |    4 +-
+ .../Denotational}/Safety/ArgumentContracts.lean    |    2 +-
+ .../Denotational}/Safety/ComponentTags.lean        |    2 +-
+ .../Denotational}/Safety/ExceptionalPosts.lean     |    2 +-
+ .../Denotational}/Safety/HeapObservations.lean     |    2 +-
+ .../Denotational}/Safety/OperationResults.lean     |    2 +-
+ .../Denotational}/Safety/OperationWorlds.lean      |    2 +-
+ .../Denotational/Safety}/RestCalls.lean            |    2 +-
+ .../Denotational}/Safety/Rules.lean                |    4 +-
+ .../Model/Denotational/Safety/SafeGraph.lean       |  105 ++
+ .../Denotational}/Safety/SafeRet.lean              |    2 +-
+ .../Denotational}/Safety/SafeUnder.lean            |    2 +-
+ .../Denotational}/Safety/Safety.lean               |    6 +-
+ .../Denotational}/Safety/Tower.lean                |    2 +-
+ .../Denotational}/Types/CallableConjunctions.lean  |    6 +-
+ .../Denotational/Types}/CallableObjects.lean       |    4 +-
+ .../Denotational}/Types/EquationGraphs.lean        |    2 +-
+ .../{ =&gt; Model/Denotational}/Types/GraphRows.lean  |    2 +-
+ .../Denotational}/Types/MethodMembers.lean         |    6 +-
+ .../Denotational}/Types/PositiveGraphs.lean        |    2 +-
+ .../Denotational}/Types/PositiveNormalization.lean |    5 +-
+ .../{ =&gt; Model/Denotational}/Types/ProtoFree.lean  |    2 +-
+ .../Denotational}/Types/ReferenceConjunctions.lean |    4 +-
+ .../Denotational}/Types/ResolutionDescriptors.lean |    2 +-
+ .../Denotational}/Worlds/Heaps.lean                |    2 +-
+ .../Denotational}/Worlds/Kinds.lean                |    2 +-
+ .../Denotational}/Worlds/KindsAllocation.lean      |    2 +-
+ .../Denotational}/Worlds/KindsCapabilities.lean    |    6 +-
+ .../Denotational}/Worlds/KindsWrites.lean          |    2 +-
+ .../Denotational/Worlds/SemanticTypes.lean}        |    4 +-
+ .../Denotational}/Worlds/StorageRoles.lean         |    2 +-
+ .../Denotational}/Worlds/ViewConversion.lean       |    4 +-
+ .../Denotational}/Worlds/ViewSpines.lean           |    4 +-
+ .../Denotational}/Worlds/Worlds.lean               |    2 +-
+ .../Calculus =&gt; Model/Operational}/Bindings.lean   |    2 +-
+ .../Calculus =&gt; Model/Operational}/Calculus.lean   |   18 +-
+ .../Operational}/CallArguments.lean                |    2 +-
+ .../Model/Operational/ControlFlowMachine.lean      |   62 +
+ .../Operational}/IndexNumbers.lean                 |    2 +-
+ .../Operational}/ObjectCoherence.lean              |    2 +-
+ .../Calculus =&gt; Model/Operational}/Purity.lean     |    2 +-
+ .../Operational}/SafeIntegers.lean                 |    4 +-
+ .../Operational}/ViewFormats.lean                  |    0
+ lean/Verification/Programs/EffectSpecCheck.lean    |    9 -
+ .../Verification/Programs/HeapExpressionRules.lean |    7 -
+ lean/Verification/Programs/LocalConfinement.lean   |    6 -
+ lean/Verification/Programs/PolyCalls.lean          |   12 -
+ lean/Verification/Programs/TolerantFramesPoly.lean |   11 -
+ .../{Programs =&gt; Source}/CellClaims.lean           |    0
+ lean/Verification/{Types =&gt; Source}/CellUnion.lean |    2 +-
+ lean/Verification/{Types =&gt; Source}/Claim.lean     |    4 +-
+ lean/Verification/Source/Claims/CallbackPost.lean  |    4 +-
+ lean/Verification/Source/Claims/Elaboration.lean   |    2 +-
+ lean/Verification/Source/Claims/HeadDiagnosis.lean |    2 +-
+ lean/Verification/Source/Claims/HeadInference.lean |    2 +-
+ lean/Verification/Source/Claims/InterfaceRows.lean |    2 +-
+ lean/Verification/Source/Claims/MemberRun.lean     |    6 +-
+ lean/Verification/Source/Claims/PassUnit.lean      |    4 +-
+ lean/Verification/Source/Claims/PassUnitCodes.lean |    2 +-
+ .../Source/Claims/PassUnitHeadline.lean            |    2 +-
+ .../Verification/Source/Claims/PassUnitMember.lean |    2 +-
+ .../Source/Claims/PassUnitRealize.lean             |    2 +-
+ lean/Verification/Source/Claims/PassUnitRun.lean   |    2 +-
+ .../Source/Claims/PassUnitSignatures.lean          |    6 +-
+ lean/Verification/{Types =&gt; Source}/Decode.lean    |    0
+ .../{Programs =&gt; Source}/DirectObligation.lean     |    0
+ lean/Verification/Source/EffectCodec.lean          |    4 +-
+ lean/Verification/Source/EffectJson.lean           |    2 +-
+ .../{Types =&gt; Source}/EquationJson.lean            |    4 +-
+ .../{Types =&gt; Source}/EquationValidator.lean       |    2 +-
+ lean/Verification/Source/Equations/Store.lean      |    4 +-
+ lean/Verification/Source/Equations/Trees.lean      |    8 +-
+ .../{Programs =&gt; Source}/ExpressionClaims.lean     |    2 +-
+ lean/Verification/Source/FlowJson.lean             |    2 +-
+ lean/Verification/Source/Fragment.lean             |    4 +-
+ lean/Verification/Source/FragmentTypes.lean        |    2 +-
+ lean/Verification/Source/Lowering.lean             |    2 +-
+ lean/Verification/Source/Lowering/State.lean       |    4 +-
+ lean/Verification/Source/Lowering/Types.lean       |    2 +-
+ .../{Programs =&gt; Source}/ModuleConfinement.lean    |  207 +---
+ lean/Verification/Source/RequestJson.lean          |   47 +-
+ .../Source/ResolutionCapabilities.lean             |    2 +-
+ lean/Verification/Source/ResolutionWire.lean       |    4 +-
+ lean/Verification/Source/RuleExport.lean           |    8 +-
+ lean/Verification/Source/RuleExportMeta.lean       |   10 +-
+ lean/Verification/Source/SourceRequests.lean       |    8 +-
+ lean/Verification/Source/SourceTypes.lean          |    2 +-
+ .../Source/Synthesis/ExitProposals.lean            |    4 +-
+ lean/Verification/Source/WorkerWire.lean           |    2 +-
+ lean/Verification/Tests/AxiomCheck.lean            |  647 +++++-----
+ lean/Verification/Tests/ConfinementControls.lean   |   15 +-
+ lean/Verification/Tests/EffectCodecControls.lean   |    4 +-
+ lean/Verification/Tests/FootprintControls.lean     |   26 +-
+ lean/Verification/Tests/LinkControls.lean          |    4 +-
+ lean/Verification/Tests/SelectionControls.lean     |    4 +-
+ lean/Verification/Tests/SeparationControls.lean    |    4 +-
+ lean/Verification/Tests/StableKeyControls.lean     |    4 +-
+ .../{Semantics/Facts =&gt; Util}/CanonicalLists.lean  |    0
+ .../Verification/{Types =&gt; Util}/ListEquality.lean |    2 +-
+ .../{Semantics/Facts =&gt; Util}/Partitions.lean      |    2 +-
+ .../Calculus =&gt; Util}/PointerEquality.lean         |    0
+ .../Verification/{Programs =&gt; Util}/WorkTable.lean |    0
+ .../Facts}/ArithmeticRules.lean                    |    4 +-
+ .../Facts/ConfinementFraming.lean}                 | 1274 +-------------------
+ .../Facts}/FootprintStability.lean                 |    3 +-
+ .../{Semantics =&gt; Verifier}/Facts/HeapAtoms.lean   |    5 +-
+ .../{Semantics =&gt; Verifier}/Facts/HeapFacts.lean   |    6 +-
+ .../Facts/HeapKnowledge.lean                       |    7 +-
+ .../{Semantics =&gt; Verifier}/Facts/HeapLinks.lean   |    3 +-
+ .../Facts/HeapSeparation.lean                      |    3 +-
+ .../Facts/KnowledgeExpand.lean                     |    2 +-
+ .../Facts/KnowledgeNormal.lean                     |    6 +-
+ .../Footprints =&gt; Verifier/Facts}/Linear.lean      |  261 +---
+ .../{Semantics =&gt; Verifier}/Facts/LinkClasses.lean |    8 +-
+ .../Facts}/SeparationEvidence.lean                 |    8 +-
+ .../Facts/SeparationNormal.lean                    |    6 +-
+ .../Facts/StepRelationComposer.lean}               |  184 +--
+ .../Framing =&gt; Verifier/Facts}/Survival.lean       |    6 +-
+ .../Facts}/SurvivalSeparation.lean                 |    4 +-
+ .../Verifier/Facts/TolerantFrameBridge.lean        |   99 ++
+ .../{Semantics =&gt; Verifier}/Facts/ValueSets.lean   |    6 +-
+ .../Programs/ArgumentPathTracking.lean             |    6 +-
+ .../Programs/ArgumentRegionCertificates.lean       |    2 +-
+ .../Programs/ArgumentRegionFresh.lean              |    2 +-
+ .../Programs/ArgumentRegionGraph.lean              |    2 +-
+ .../{ =&gt; Verifier}/Programs/BranchRefinement.lean  |    8 +-
+ .../Programs/CertificateProducer.lean              |    6 +-
+ .../{ =&gt; Verifier}/Programs/CodeConditions.lean    |    6 +-
+ .../{ =&gt; Verifier}/Programs/ComputedKey.lean       |    2 +-
+ .../{ =&gt; Verifier}/Programs/ControlFlow.lean       |  147 +--
+ .../{ =&gt; Verifier}/Programs/DebugText.lean         |   10 +-
+ .../{ =&gt; Verifier}/Programs/DirectProof.lean       |    2 +-
+ .../Verifier/Programs/EffectSpecCheck.lean         |    9 +
+ .../Programs/EffectSpecCheck/Checker.lean          |    2 +-
+ .../Programs/EffectSpecCheck/Defs.lean             |    6 +-
+ .../Programs/EffectSpecCheck/PlainFresh.lean       |    2 +-
+ .../Programs/EffectSpecCheck/Preservation.lean     |    2 +-
+ .../Programs/EffectSpecCheck/Propose.lean          |    2 +-
+ .../Programs/EffectSpecCheck/SoundnessNode.lean    |    2 +-
+ .../Programs/EffectSpecCheck/SoundnessStep.lean    |    2 +-
+ .../{ =&gt; Verifier}/Programs/ExpressionEffects.lean |    4 +-
+ .../{ =&gt; Verifier}/Programs/FrameChecks.lean       |    2 +-
+ .../{ =&gt; Verifier}/Programs/GraphCode.lean         |   51 +-
+ .../Verifier/Programs/HeapExpressionRules.lean     |    7 +
+ .../Programs/HeapExpressionRules/Defs.lean         |   12 +-
+ .../HeapExpressionRules/SpineApartness.lean        |    2 +-
+ .../Programs/HeapExpressionRules/StableLinks.lean  |    2 +-
+ .../Programs/HeapExpressionRules/WeakUpdate.lean   |    2 +-
+ .../Programs/HeapExpressionRules/WriteChanges.lean |    2 +-
+ .../{ =&gt; Verifier}/Programs/IndexWrites.lean       |   18 +-
+ .../{ =&gt; Verifier}/Programs/JsonTraversal.lean     |    2 +-
+ .../{Source =&gt; Verifier/Programs}/LabelStore.lean  |    6 +-
+ .../Verifier/Programs/LocalConfinement.lean        |    6 +
+ .../Programs/LocalConfinement/Defs.lean            |   11 +-
+ .../Programs/LocalConfinement/NoConfined.lean      |    2 +-
+ .../Programs/LocalConfinement/Propose.lean         |    2 +-
+ .../Programs/LocalConfinement/Soundness.lean       |    2 +-
+ .../{ =&gt; Verifier}/Programs/ObjectMerge.lean       |    4 +-
+ .../{ =&gt; Verifier}/Programs/OperatorTyping.lean    |    2 +-
+ .../{ =&gt; Verifier}/Programs/Parametricity.lean     |    2 +-
+ .../{ =&gt; Verifier}/Programs/PointClaims.lean       |   14 +-
+ lean/Verification/Verifier/Programs/PolyCalls.lean |   12 +
+ .../Programs/PolyCalls/Checkers.lean               |    2 +-
+ .../{ =&gt; Verifier}/Programs/PolyCalls/Defs.lean    |    4 +-
+ .../Programs/PolyCalls/EntryCheckers.lean          |    2 +-
+ .../Programs/PolyCalls/GoalCheckers.lean           |    2 +-
+ .../{ =&gt; Verifier}/Programs/PolyCalls/Propose.lean |    2 +-
+ .../Programs/ProgramCertificates.lean              |    6 +-
+ .../{ =&gt; Verifier}/Programs/ProgramTyping.lean     |    2 +-
+ .../{ =&gt; Verifier}/Programs/PromiseCalls.lean      |   11 +-
+ .../{ =&gt; Verifier}/Programs/ScopedCallbacks.lean   |    2 +-
+ .../{ =&gt; Verifier}/Programs/SinglePass.lean        |   24 +-
+ .../Programs/SinglePass/GraphSafety.lean           |    6 +-
+ .../{ =&gt; Verifier}/Programs/SinglePassClose.lean   |    2 +-
+ .../Programs/SinglePassDiagnosis.lean              |    2 +-
+ .../{ =&gt; Verifier}/Programs/SinglePassStats.lean   |    2 +-
+ .../Programs/TolerantFramesComposeEdges.lean       |    4 +-
+ .../Programs/TolerantFramesComposeRunSound.lean    |   14 +-
+ .../Programs/TolerantFramesComposeShape.lean       |    2 +-
+ .../Programs/TolerantFramesComposeYields.lean      |    6 +-
+ .../Programs/TolerantFramesConfined.lean           |    4 +-
+ .../Programs/TolerantFramesDelta.lean              |    2 +-
+ .../Programs/TolerantFramesDriverChecks.lean       |    2 +-
+ .../Programs/TolerantFramesDriverEntry.lean        |    2 +-
+ .../Programs/TolerantFramesDriverExitGrowth.lean   |    4 +-
+ .../Programs/TolerantFramesDriverExitTrace.lean    |    2 +-
+ .../Programs/TolerantFramesDriverExits.lean        |    2 +-
+ .../Programs/TolerantFramesDriverHeads.lean        |    2 +-
+ .../Programs/TolerantFramesDriverHeadsFuel.lean    |    2 +-
+ .../Programs/TolerantFramesDriverNames.lean        |    2 +-
+ .../Programs/TolerantFramesDriverReached.lean      |    2 +-
+ .../Programs/TolerantFramesDriverRecords.lean      |    8 +-
+ .../Programs/TolerantFramesDriverSettle.lean       |    8 +-
+ .../Programs/TolerantFramesDriverSettleEntry.lean  |    2 +-
+ .../Programs/TolerantFramesDriverSetup.lean        |    4 +-
+ .../Programs/TolerantFramesDriverSummaries.lean    |    2 +-
+ .../Programs/TolerantFramesDriverVisit.lean        |    4 +-
+ .../Programs/TolerantFramesDriverVisitRest.lean    |    4 +-
+ .../Programs/TolerantFramesDriverWalk.lean         |    4 +-
+ .../Programs/TolerantFramesEdge.lean               |    2 +-
+ .../Programs/TolerantFramesEntry.lean              |    2 +-
+ .../Programs/TolerantFramesExitAux.lean            |    4 +-
+ .../Programs/TolerantFramesExitChecks.lean         |    2 +-
+ .../Programs/TolerantFramesExitDelivers.lean       |    6 +-
+ .../Programs/TolerantFramesExitExecution.lean      |    4 +-
+ .../Programs/TolerantFramesExitFresh.lean          |    2 +-
+ .../Programs/TolerantFramesExitHeadChecks.lean     |    2 +-
+ .../Programs/TolerantFramesExitHeadExtraction.lean |    6 +-
+ .../TolerantFramesExitNonHeadExtraction.lean       |    4 +-
+ .../Programs/TolerantFramesExitRecords.lean        |    4 +-
+ .../Programs/TolerantFramesExitStart.lean          |    2 +-
+ .../Programs/TolerantFramesExitStructural.lean     |   10 +-
+ .../Programs/TolerantFramesExitTypeChecks.lean     |    4 +-
+ .../Programs/TolerantFramesExitTyped.lean          |    6 +-
+ .../Programs/TolerantFramesExitTypes.lean          |    2 +-
+ .../Programs/TolerantFramesExitVacuity.lean        |    2 +-
+ .../Programs/TolerantFramesExitWidths.lean         |    2 +-
+ .../Programs/TolerantFramesExitYieldCache.lean     |    4 +-
+ .../Programs/TolerantFramesExitsYield.lean         |    4 +-
+ .../Programs/TolerantFramesFootprint.lean          |    2 +-
+ .../Programs/TolerantFramesGuarantee.lean          |   10 +-
+ .../Programs/TolerantFramesGuaranteeRuns.lean      |    6 +-
+ .../Programs/TolerantFramesGuaranteeTarget.lean    |    5 +-
+ .../Programs/TolerantFramesGuaranteeWalk.lean      |    4 +-
+ .../Programs/TolerantFramesInvocation.lean         |    4 +-
+ .../Programs/TolerantFramesMapNames.lean           |    4 +-
+ .../Programs/TolerantFramesMaterialize.lean        |    2 +-
+ .../Programs/TolerantFramesMerge.lean              |    2 +-
+ .../Programs/TolerantFramesMergeBelow.lean         |    2 +-
+ .../Programs/TolerantFramesMergeChecked.lean       |    2 +-
+ .../Programs/TolerantFramesMergeEntailed.lean      |    2 +-
+ .../Programs/TolerantFramesMergeExits.lean         |    2 +-
+ .../Programs/TolerantFramesMergeGraph.lean         |    4 +-
+ .../Programs/TolerantFramesMergeGuarded.lean       |    2 +-
+ .../Programs/TolerantFramesMergeHead.lean          |    2 +-
+ .../Programs/TolerantFramesMergeHolds.lean         |    2 +-
+ .../Programs/TolerantFramesMergeJoin.lean          |    2 +-
+ .../Programs/TolerantFramesMergeMeet.lean          |    2 +-
+ .../Programs/TolerantFramesMergeMirror.lean        |    2 +-
+ .../Programs/TolerantFramesMergeNames.lean         |    2 +-
+ .../Programs/TolerantFramesMergeNear.lean          |    2 +-
+ .../Programs/TolerantFramesMergeNearRounds.lean    |    4 +-
+ .../Programs/TolerantFramesMergeWritten.lean       |    4 +-
+ .../Programs/TolerantFramesNamed.lean              |    5 +-
+ .../Programs/TolerantFramesNodeAsserted.lean       |    2 +-
+ .../Programs/TolerantFramesNodeAsserts.lean        |    8 +-
+ .../Programs/TolerantFramesNodeBound.lean          |    4 +-
+ .../Programs/TolerantFramesNodeCallFresh.lean      |    4 +-
+ .../Programs/TolerantFramesNodeEdges.lean          |    2 +-
+ .../Programs/TolerantFramesNodeExitTrace.lean      |    2 +-
+ .../Programs/TolerantFramesNodeGoals.lean          |    4 +-
+ .../Programs/TolerantFramesNodeJoined.lean         |    2 +-
+ .../Programs/TolerantFramesNodeLabels.lean         |    2 +-
+ .../Programs/TolerantFramesNodePromise.lean        |    2 +-
+ .../Programs/TolerantFramesNodeRefined.lean        |    2 +-
+ .../Programs/TolerantFramesNodeReturns.lean        |    4 +-
+ .../Programs/TolerantFramesNodeSound.lean          |    4 +-
+ .../Programs/TolerantFramesNodeWalk.lean           |    2 +-
+ .../Programs/TolerantFramesNodeYieldChecks.lean    |    4 +-
+ .../Programs/TolerantFramesNodeYielded.lean        |    6 +-
+ .../Programs/TolerantFramesNodeYields.lean         |    2 +-
+ .../Verifier/Programs/TolerantFramesPoly.lean      |   11 +
+ .../TolerantFramesPoly/CallInstBounds.lean         |    2 +-
+ .../TolerantFramesPoly/CallInstCallbacks.lean      |    2 +-
+ .../Programs/TolerantFramesPoly/CallInstCtx.lean   |    2 +-
+ .../Programs/TolerantFramesPoly/CallInstEmbed.lean |    2 +-
+ .../TolerantFramesPoly/CallInstHelpers.lean        |    2 +-
+ .../Programs/TolerantFramesPoly/CallInstSound.lean |    4 +-
+ .../Programs/TolerantFramesPoly/Helpers.lean       |    4 +-
+ .../Programs/TolerantFramesPoly/SelfPolySteps.lean |    2 +-
+ .../Programs/TolerantFramesPoly/WalkSound.lean     |    4 +-
+ .../Programs/TolerantFramesRegionalAlignment.lean  |    8 +-
+ .../Programs/TolerantFramesRegionalFacts.lean      |    2 +-
+ .../Programs/TolerantFramesRegionalHeld.lean       |    4 +-
+ .../Programs/TolerantFramesRegionalInputs.lean     |    4 +-
+ .../Programs/TolerantFramesRegionalNode.lean       |    4 +-
+ .../Programs/TolerantFramesRegionalReadback.lean   |    2 +-
+ .../Programs/TolerantFramesRegionalRecorded.lean   |    4 +-
+ .../Programs/TolerantFramesRegionalRuns.lean       |    4 +-
+ .../Programs/TolerantFramesRegionalTyping.lean     |    4 +-
+ .../Programs/TolerantFramesRunSound.lean           |   10 +-
+ .../Programs/TolerantFramesSelect.lean             |    2 +-
+ .../Programs/TolerantFramesSinglePassSound.lean    |   18 +-
+ .../Programs/TolerantFramesSpec.lean               |    2 +-
+ .../Programs/TolerantFramesState.lean              |    2 +-
+ .../Programs/TolerantFramesStepLink.lean           |    4 +-
+ .../Programs/TolerantFramesStepLinkReturns.lean    |    2 +-
+ .../Programs/TolerantFramesStepLinkSound.lean      |    2 +-
+ .../Programs/TolerantFramesStepSummaries.lean      |    4 +-
+ .../Programs/TolerantFramesSteps.lean              |    2 +-
+ .../Programs/TolerantFramesStore.lean              |    2 +-
+ .../Programs/TolerantFramesStoreOpsBelow.lean      |    2 +-
+ .../Programs/TolerantFramesStoreOpsBelowNames.lean |    2 +-
+ .../Programs/TolerantFramesStoreOpsDrop.lean       |    2 +-
+ .../Programs/TolerantFramesStoreOpsEdge.lean       |    4 +-
+ .../Programs/TolerantFramesStoreOpsNames.lean      |    4 +-
+ .../Programs/TolerantFramesVisitSummaries.lean     |    4 +-
+ .../Programs/TolerantFramesWalkExtends.lean        |    2 +-
+ .../Programs/TolerantFramesWalkJoined.lean         |    4 +-
+ .../Programs/TolerantFramesWalkReassign.lean       |    2 +-
+ .../Programs/TolerantFramesWalkReassignCall.lean   |    2 +-
+ .../Programs/TolerantFramesWalkReassignChecks.lean |    4 +-
+ .../Programs/TolerantFramesWalkReassignNodes.lean  |    6 +-
+ .../Programs/TolerantFramesWalkReassignSelect.lean |    2 +-
+ .../Programs/TolerantFramesWalkReassignStep.lean   |    6 +-
+ .../Programs/TolerantFramesWalkReassignWalk.lean   |    4 +-
+ .../Programs/TolerantFramesWrites.lean             |    2 +-
+ .../{ =&gt; Verifier}/Programs/TypingBasics.lean      |    8 +-
+ .../{ =&gt; Verifier}/Programs/VariadicTyping.lean    |    3 +-
+ .../Subtyping}/ClauseSelection.lean                |    2 +-
+ .../Subtyping}/EquationCertificates.lean           |    4 +-
+ .../Subtyping}/EquationCongruence.lean             |    2 +-
+ .../Subtyping}/EquationDomains.lean                |    4 +-
+ .../Subtyping}/EquationFamilies.lean               |    2 +-
+ .../Subtyping}/EquationMeets.lean                  |    4 +-
+ .../Subtyping}/EquationSubstitution.lean           |    2 +-
+ .../Subtyping}/EquationSupport.lean                |    2 +-
+ .../Subtyping}/NativePromiseSeparation.lean        |    2 +-
+ .../Subtyping}/PairFamilies.lean                   |    2 +-
+ .../Subtyping}/PositiveCertificates.lean           |    6 +-
+ .../Subtyping}/PositiveRules.lean                  |    2 +-
+ .../Subtyping}/QualifiedGraphs.lean                |    4 +-
+ .../Subtyping}/QualifiedTemplateEmbedding.lean     |    4 +-
+ .../Subtyping}/SchemeInstances.lean                |    2 +-
+ .../Subtyping}/SelectionPreservation.lean          |    2 +-
+ .../{Types =&gt; Verifier/Subtyping}/StoreMaps.lean   |    2 +-
+ .../Subtyping}/StoreMapsBuiltins.lean              |    2 +-
+ .../Subtyping}/StoreMapsCheck.lean                 |    2 +-
+ lean/lakefile.toml                                 |    6 +-
+ test-all.sh                                        |    2 +
+ tests/json-field-names.mts                         |    8 +-
+ tests/layer-boundaries.mts                         |   79 ++</pre></details>
+</article>
+<article class="card" id="c-590cc21ba"><header><div><div class="sha">590cc21ba · Cristiano Calcagno · Dec 29, 10:52</div><h3>Add paper on the semantics of JavaScript and types in TScert</h3></div><span class="pill neutral">no-behaviour-change</span></header>
+<h4 class="change">Why</h4><div class="prose"><p><code>papers/tscert/</code> presents the system overview and architecture of TScert, while the full formal semantics of its JavaScript operational calculus, stratified kinded worlds, positive semantic types, parameterized recursive equations, and relational tolerant framing existed only across Lean modules and internal design notes. Following the <code>Model/</code> vs. <code>Verifier/</code>/<code>Source/</code> layer separation, a dedicated standalone paper documents both the general organization (strictly separating operational semantics, denotational semantics, and verifier clients) and the novel semantic mechanisms in formal detail.</p></div>
+<h4 class="change"><span class="act added">added</span>Docs <span class="target">papers/js-semantics/</span></h4><div class="prose"><p>Adds <code>papers/js-semantics/</code> (<code>paper.tex</code>, <code>refs.bib</code>, <code>paper.bbl</code>, <code>Makefile</code>, and compiled 21-page <code>js-semantics.pdf</code>), mirroring <code>papers/tscert/</code>: - General organization &amp; operational-vs.-denotational separation (Section 1): attributes only <code>lean/Verification/Model/</code> (87 modules, 49,214 LOC, 15.4% of the 439-module / 318,570-LOC Lean codebase) to the formal semantics, split cleanly into <code>Model/Operational/</code> (9 modules, 7,006 LOC — untyped CBV calculus + CFG machine, 0 worlds/types) and <code>Model/Denotational/</code> (78 modules, 42,208 LOC — step-indexed realizability / logical-relations types and relational framing), with <code>Verifier/</code> and <code>Source/</code> (336 modules, 266,118 LOC) strictly above <code>Model/</code> as verified clients enforced by <code>tests/layer-boundaries.mts</code>, and a 13-module operational TCB housed entirely inside <code>Model/</code>. - Operational semantics of the JS calculus (Section 2): 33-constructor <code>Tm</code>, 32-constructor <code>Raises</code>, <code>Step</code>, <code>ControlFlowMachine</code>, exact IEEE-754/UTF-16/BigInt/<code>SafeInt</code> semantics, disjoint key escaping, trailing identity cells, embedded CFG frames, and core metatheory. - Denotational foundation: stratified kinded worlds &amp; canonical <code>ViewWorld</code> (Section 3): 6-kind role- and module-owner-tagged worlds, dual-layer <code>HeapOk = HeapMeets ∧ Shaped</code> giving unconditional budget-0 structural aliasing exclusions, buffer-indexed <code>viewSpineCtr</code>, 90-line <code>Tower.denote</code>, and the 6-level safety hierarchy. - Denotational positive types &amp; stateful subtyping (Section 4): 25 positive <code>Clause</code> constructors, decoupled 3-mode <code>ArrayPresence</code>, <code>arrayInvariant</code>, exact <code>meet_sound</code>, the two stateful failures of set-theoretic subtyping (<code>CrossCompatUpTo</code>), receiver-relative prototype methods (<code>along</code>), and certificate-checked coinductive subtyping in <code>Verifier/Subtyping/</code> with proved-complete R1–R5 pruning. - Non-regular recursive equations, qualified <code>Promise</code>s &amp; <code>StoreMap</code> (Section 5): capture-avoidance by construction (<code>Scope.bound_fresh</code>), support/congruence/substitution metatheory, certified Tarjan-SCC variances (<code>Variances.sound</code>), level-1 counter-model separation for native promises (<code>witnessWorld</code>, <code>NativePromiseSeparation.Shape.separate</code>), and cross-module <code>StoreMap</code> homomorphisms. - Relational denotational semantics of tolerant framing, effects &amp; confinement (Section 6): concrete aliased-array example (<code>copyAndCount</code>), 6-point <code>Change</code> chain, 12 <code>Region</code>s, <code>Supports</code>/<code>respects</code> and <code>tolerant_frame</code>/<code>TolerantFrames.Box</code>, two-exit <code>Exits ExitSchema</code>, unified <code>EffectSpec</code> with declared reach, operational local &amp; world-tagged <code>@state</code> confinement, anchored bounded effect polymorphism (<code>PolyPromiseWith</code>), and diverging-mask scoped callbacks (<code>loopFnAt</code>). - Connecting <code>Model/</code> to TScert's verifier &amp; related work (Sections 7–9): how <code>Verifier/</code> and <code>Source/</code> consume <code>Model/</code> with zero upward imports (<code>HasTyUsing.sound</code>, 12-layer <code>Checker</code>, single-pass Reynolds parametricity <code>nodeChecked_reassign</code>, exhaustive <code>FunctionPlan → CertifiedPlan</code> gate, <code>PassUnit.unitAccepted_sound</code> checked across all 439 modules by <code>AxiomCheck</code>), and a 44-reference Related Work comparison.</p></div>
+<h4 class="change">Soundness</h4><div class="prose"><p>Documentation-only addition (<code>papers/js-semantics/</code>); no Lean proofs, checker rules, wire formats, or trust boundaries change. Every Lean module path (all 47 <code>.lean</code> references), declaration name, file/LOC count, and formal definition was verified against <code>lean/Verification/</code> at commit <code>295171c</code>.</p></div>
+<h4 class="change">Validation</h4><div class="prose"><p><code>(cd papers/js-semantics &amp;&amp; make clean &amp;&amp; make)</code> built 21-page <code>js-semantics.pdf</code> with 0 LaTeX errors, 0 warnings, 0 undefined references/citations, and 0 overfull hboxes; rendered pages visually inspected (Table 1, 3-tier Figure 1 DAG, Sections 1, 2, 6, 7, and bibliography). <code>node tests/docs.mts</code> passed (59 documents, 872 citations in code, 0 problems).</p></div>
 <dl class="facts"><dt>Parts</dt><dd><span class="chip">docs</span></dd><dt>Wire</dt><dd>none</dd><dt>Trust</dt><dd><span class="none">none</span></dd></dl>
-<details><summary>5 files changed, 1570 insertions(+)</summary><pre class="code"> papers/js-semantics/Makefile         |  21 +
- papers/js-semantics/js-semantics.pdf | Bin 0 -&gt; 389083 bytes
- papers/js-semantics/paper.bbl        | 272 ++++++++++++
- papers/js-semantics/paper.tex        | 839 +++++++++++++++++++++++++++++++++++
- papers/js-semantics/refs.bib         | 438 ++++++++++++++++++</pre></details>
+<details><summary>5 files changed, 1617 insertions(+)</summary><pre class="code"> papers/js-semantics/Makefile         |  21 +
+ papers/js-semantics/js-semantics.pdf | Bin 0 -&gt; 400427 bytes
+ papers/js-semantics/paper.bbl        | 272 +++++++++++
+ papers/js-semantics/paper.tex        | 886 +++++++++++++++++++++++++++++++++++
+ papers/js-semantics/refs.bib         | 438 +++++++++++++++++</pre></details>
 </article>
 </main></body></html>
