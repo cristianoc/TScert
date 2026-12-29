@@ -2,10 +2,10 @@ module
 
 public meta import Lean.Elab.Term
 public import Lean.Data.Json
-public import Verification.Semantics.Footprints.ArithmeticRules
-meta import Verification.Semantics.Footprints.ArithmeticRules
-public import Verification.Semantics.Footprints.StringPostconditions
-meta import Verification.Semantics.Footprints.StringPostconditions
+public import Verification.Verifier.Facts.ArithmeticRules
+meta import Verification.Verifier.Facts.ArithmeticRules
+public import Verification.Model.Denotational.Footprints.StringPostconditions
+meta import Verification.Model.Denotational.Footprints.StringPostconditions
 public meta import Verification.Source.RuleExportMeta
 
 @[expose] public section

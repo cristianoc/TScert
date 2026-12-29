@@ -9,7 +9,7 @@ public import Verification.Source.ExecutionRoots
 public import Verification.Source.BindingPlan
 -- SourceFacts decides which mutable bindings a body holds in cells.
 public import Verification.Source.SourceFacts
-public import Verification.Programs.DebugText
+public import Verification.Verifier.Programs.DebugText
 
 public section
 

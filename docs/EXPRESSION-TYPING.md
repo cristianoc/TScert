@@ -1,6 +1,6 @@
 # Expression typing over positive recursive types
 
-[`ProgramTyping.lean`](../lean/Verification/Programs/ProgramTyping.lean) defines the syntactic expression-typing judgment $`\Gamma\vdash_G t:A`$ (`HasTyWith`) over positive recursive type graphs ([POSITIVE-TYPES.md](POSITIVE-TYPES.md), [RECURSIVE-EQUATIONS.md](RECURSIVE-EQUATIONS.md)) and proves its fundamental soundness theorem (`HasTyUsing.sound`) against the operational semantics ([SEMANTICS.md](SEMANTICS.md)). [`ProgramCertificates.lean`](../lean/Verification/Programs/ProgramCertificates.lean) checks finite derivation trees (`checkTreeUsing_sound`).
+[`ProgramTyping.lean`](../lean/Verification/Verifier/Programs/ProgramTyping.lean) defines the syntactic expression-typing judgment $`\Gamma\vdash_G t:A`$ (`HasTyWith`) over positive recursive type graphs ([POSITIVE-TYPES.md](POSITIVE-TYPES.md), [RECURSIVE-EQUATIONS.md](RECURSIVE-EQUATIONS.md)) and proves its fundamental soundness theorem (`HasTyUsing.sound`) against the operational semantics ([SEMANTICS.md](SEMANTICS.md)). [`ProgramCertificates.lean`](../lean/Verification/Verifier/Programs/ProgramCertificates.lean) checks finite derivation trees (`checkTreeUsing_sound`).
 
 This document explains the conceptual structure of the rules. The **complete, programmatically exported catalog** of every `HasTyWith`, `Rule`, `CallArrow`, `StepEvidence`, and `ArithmeticRules` rule — generated directly from the Lean declarations — lives in [RULES.md](RULES.md) (and via `node pipeline/verify-source.mts --rules` / `--rule <name>`).
 
@@ -287,7 +287,7 @@ A statement $`x.k = e`$ or $`x[k] = e`$ that may add a missing own key lowers to
 
 ## Binding, soundness, and evidence
 
-[`Semantics/Calculus/Bindings.lean`](../lean/Verification/Semantics/Calculus/Bindings.lean) defines de Bruijn scoping and closing substitution (`instantiate_beta`). Graph code invocation steps into the code's control-flow graph with frame `[this, args…, captures…, self]` ([SEMANTICS.md](SEMANTICS.md#graph-code)).
+[`Semantics/Calculus/Bindings.lean`](../lean/Verification/Model/Operational/Bindings.lean) defines de Bruijn scoping and closing substitution (`instantiate_beta`). Graph code invocation steps into the code's control-flow graph with frame `[this, args…, captures…, self]` ([SEMANTICS.md](SEMANTICS.md#graph-code)).
 
 **Fundamental theorem (`HasTyUsing.sound`):**
 
@@ -303,11 +303,11 @@ Safety establishes progress and partial correctness (never stuck; normal returns
 ## Lean files and adding a rule
 
 Core expression-typing modules under `lean/Verification/`:
-- [`Programs/ProgramTyping.lean`](../lean/Verification/Programs/ProgramTyping.lean): `HasTyWith` (all constructors exported in [RULES.md](RULES.md#expression-typing-rules)), `HasTyUsing`, `HasTyUsing.sound`.
-- [`Programs/ProgramCertificates.lean`](../lean/Verification/Programs/ProgramCertificates.lean): `Evidence`, `Rule` ([RULES.md](RULES.md#derivation-certificate-rules)), `LocalUsing`, `localCheckUsing`, `local_sound`, `checkTreeUsing_sound`.
-- [`Programs/TypingBasics.lean`](../lean/Verification/Programs/TypingBasics.lean), [`Programs/OperatorTyping.lean`](../lean/Verification/Programs/OperatorTyping.lean), [`Programs/VariadicTyping.lean`](../lean/Verification/Programs/VariadicTyping.lean), [`Programs/RestCalls.lean`](../lean/Verification/Programs/RestCalls.lean), [`Programs/GraphCode.lean`](../lean/Verification/Programs/GraphCode.lean), [`Programs/CallableObjects.lean`](../lean/Verification/Programs/CallableObjects.lean), [`Programs/ObjectMerge.lean`](../lean/Verification/Programs/ObjectMerge.lean), [`Programs/ComputedKey.lean`](../lean/Verification/Programs/ComputedKey.lean).
-- [`Programs/CellClaims.lean`](../lean/Verification/Programs/CellClaims.lean), [`Programs/CertificateProducer.lean`](../lean/Verification/Programs/CertificateProducer.lean), [`Programs/DirectProof.lean`](../lean/Verification/Programs/DirectProof.lean) (untrusted proof search).
-- [`Semantics/Calculus/Bindings.lean`](../lean/Verification/Semantics/Calculus/Bindings.lean), [`Semantics/Safety/Rules.lean`](../lean/Verification/Semantics/Safety/Rules.lean).
+- [`Programs/ProgramTyping.lean`](../lean/Verification/Verifier/Programs/ProgramTyping.lean): `HasTyWith` (all constructors exported in [RULES.md](RULES.md#expression-typing-rules)), `HasTyUsing`, `HasTyUsing.sound`.
+- [`Programs/ProgramCertificates.lean`](../lean/Verification/Verifier/Programs/ProgramCertificates.lean): `Evidence`, `Rule` ([RULES.md](RULES.md#derivation-certificate-rules)), `LocalUsing`, `localCheckUsing`, `local_sound`, `checkTreeUsing_sound`.
+- [`Programs/TypingBasics.lean`](../lean/Verification/Verifier/Programs/TypingBasics.lean), [`Programs/OperatorTyping.lean`](../lean/Verification/Verifier/Programs/OperatorTyping.lean), [`Programs/VariadicTyping.lean`](../lean/Verification/Verifier/Programs/VariadicTyping.lean), [`Programs/RestCalls.lean`](../lean/Verification/Model/Denotational/Safety/RestCalls.lean), [`Programs/GraphCode.lean`](../lean/Verification/Verifier/Programs/GraphCode.lean), [`Programs/CallableObjects.lean`](../lean/Verification/Model/Denotational/Types/CallableObjects.lean), [`Programs/ObjectMerge.lean`](../lean/Verification/Verifier/Programs/ObjectMerge.lean), [`Programs/ComputedKey.lean`](../lean/Verification/Verifier/Programs/ComputedKey.lean).
+- [`Programs/CellClaims.lean`](../lean/Verification/Source/CellClaims.lean), [`Programs/CertificateProducer.lean`](../lean/Verification/Verifier/Programs/CertificateProducer.lean), [`Programs/DirectProof.lean`](../lean/Verification/Verifier/Programs/DirectProof.lean) (untrusted proof search).
+- [`Semantics/Calculus/Bindings.lean`](../lean/Verification/Model/Operational/Bindings.lean), [`Semantics/Safety/Rules.lean`](../lean/Verification/Model/Denotational/Safety/Rules.lean).
 
 Adding a new expression rule touches six places:
 1. Add the constructor to `HasTyWith` (with a `/-- ... -/` docstring and `export HasTyWith`) and prove its case in `HasTyUsing.sound`.

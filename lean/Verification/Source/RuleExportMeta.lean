@@ -4,11 +4,11 @@ public meta import Lean.Elab.Term
 public meta import Lean.DocString
 public meta import Lean.Meta.Eqns
 public import Lean.Data.Json
-public meta import Verification.Programs.ProgramTyping
-public meta import Verification.Programs.ProgramCertificates
-public meta import Verification.Types.PositiveRules
-public meta import Verification.Types.PositiveCertificates
-public meta import Verification.Programs.HeapExpressionRules.Defs
+public meta import Verification.Verifier.Programs.ProgramTyping
+public meta import Verification.Verifier.Programs.ProgramCertificates
+public meta import Verification.Verifier.Subtyping.PositiveRules
+public meta import Verification.Verifier.Subtyping.PositiveCertificates
+public meta import Verification.Verifier.Programs.HeapExpressionRules.Defs
 public meta import Verification.Source.Lowering.Plans
 public meta import Verification.Source.Synthesis
 

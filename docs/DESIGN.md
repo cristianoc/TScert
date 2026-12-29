@@ -84,7 +84,7 @@ Stages 2–4 constitute [elaboration](SOURCE-ELABORATION.md#elaboration-synthesi
    ([`HeadInference.lean`](../lean/Verification/Source/Claims/HeadInference.lean))
    proposes candidate linear invariants at loop heads.
 6. **Check in one forward pass.**
-   ([`SinglePass.lean`](../lean/Verification/Programs/SinglePass.lean)) visits
+   ([`SinglePass.lean`](../lean/Verification/Verifier/Programs/SinglePass.lean)) visits
    each node of the unit's graph once in topological order (modulo back-edges to
    loop heads), applying proved expression rules (`HeapExpressionRules`) and
    checking every edge into a loop head against its invariant. Failed loop-head
@@ -353,9 +353,9 @@ Each verification concern extends one shared mechanism:
 
 | Area | Entry points |
 | --- | --- |
-| Operational semantics & TCB (`Semantics/{Calculus,Worlds,Safety,Footprints,Exits,Facts,Framing,Reach}/`) | [Calculus.lean](../lean/Verification/Semantics/Calculus/Calculus.lean), [Worlds.lean](../lean/Verification/Semantics/Worlds/Worlds.lean), [Heaps.lean](../lean/Verification/Semantics/Worlds/Heaps.lean), [Safety.lean](../lean/Verification/Semantics/Safety/Safety.lean), [CallEffects.lean](../lean/Verification/Semantics/Exits/CallEffects.lean) |
-| Types & recursive equations (`Types/`) | [Types.lean](../lean/Verification/Types/Types.lean), [PositiveNormalization.lean](../lean/Verification/Types/PositiveNormalization.lean), [PositiveGraphs.lean](../lean/Verification/Types/PositiveGraphs.lean), [PositiveRules.lean](../lean/Verification/Types/PositiveRules.lean) |
-| Control-flow machine & single pass (`Programs/`) | [ControlFlow.lean](../lean/Verification/Programs/ControlFlow.lean), [ProgramTyping.lean](../lean/Verification/Programs/ProgramTyping.lean), [SinglePass.lean](../lean/Verification/Programs/SinglePass.lean), [TolerantFramesSinglePassSound.lean](../lean/Verification/Programs/TolerantFramesSinglePassSound.lean) |
+| Operational semantics & TCB (`Semantics/{Calculus,Worlds,Safety,Footprints,Exits,Facts,Framing,Reach}/`) | [Calculus.lean](../lean/Verification/Model/Operational/Calculus.lean), [Worlds.lean](../lean/Verification/Model/Denotational/Worlds/Worlds.lean), [Heaps.lean](../lean/Verification/Model/Denotational/Worlds/Heaps.lean), [Safety.lean](../lean/Verification/Model/Denotational/Safety/Safety.lean), [CallEffects.lean](../lean/Verification/Model/Denotational/Exits/CallEffects.lean) |
+| Types & recursive equations (`Types/`) | [Types.lean](../lean/Verification/Model/Denotational/Worlds/SemanticTypes.lean), [PositiveNormalization.lean](../lean/Verification/Model/Denotational/Types/PositiveNormalization.lean), [PositiveGraphs.lean](../lean/Verification/Model/Denotational/Types/PositiveGraphs.lean), [PositiveRules.lean](../lean/Verification/Verifier/Subtyping/PositiveRules.lean) |
+| Control-flow machine & single pass (`Programs/`) | [ControlFlow.lean](../lean/Verification/Verifier/Programs/ControlFlow.lean), [ProgramTyping.lean](../lean/Verification/Verifier/Programs/ProgramTyping.lean), [SinglePass.lean](../lean/Verification/Verifier/Programs/SinglePass.lean), [TolerantFramesSinglePassSound.lean](../lean/Verification/Verifier/Programs/TolerantFramesSinglePassSound.lean) |
 | Source boundary, lowering, claims & CLI (`Source/{Lowering,Equations,Claims}/`) | [Fragment.lean](../lean/Verification/Source/Fragment.lean), [Synthesis.lean](../lean/Verification/Source/Synthesis.lean), [Lowering.lean](../lean/Verification/Source/Lowering.lean), [Equations/Lowering.lean](../lean/Verification/Source/Equations/Lowering.lean), [FragmentFront.lean](../lean/Verification/Source/Claims/FragmentFront.lean), [PassUnitRun.lean](../lean/Verification/Source/Claims/PassUnitRun.lean), [RequestCli.lean](../lean/Verification/Source/RequestCli.lean) |
 | Front end, runner & tests | [`tools/`](../tools/), [`pipeline/`](../pipeline/), [`dev/`](../dev/), [`tests/README.md`](../tests/README.md) |
 

@@ -1,12 +1,12 @@
 module
 
-public import Verification.Programs.CellClaims
+public import Verification.Source.CellClaims
 public import Verification.Source.SourceRequests
 public import Verification.Source.SourceClaims
 public import Verification.Source.Fragment
 public import Verification.Source.ExpressionPlan
 public import Verification.Source.SourceFacts
-public import Verification.Programs.WorkTable
+public import Verification.Util.WorkTable
 
 public section
 

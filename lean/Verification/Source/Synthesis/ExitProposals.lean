@@ -1,7 +1,7 @@
 module
 
-public import Verification.Semantics.Exits.FootprintJoin
-public import Verification.Programs.FrameChecks
+public import Verification.Model.Denotational.Exits.FootprintJoin
+public import Verification.Verifier.Programs.FrameChecks
 
 @[expose] public section
 

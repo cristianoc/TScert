@@ -4,7 +4,7 @@ public import Verification.Source.Claims.MemberRun
 import all Verification.Source.Claims.MemberRun
 public import Verification.Source.Claims.PassMemberPrepared
 import all Verification.Source.Claims.PassMemberPrepared
-public import Verification.Programs.SinglePassDiagnosis
+public import Verification.Verifier.Programs.SinglePassDiagnosis
 
 @[expose] public section
 

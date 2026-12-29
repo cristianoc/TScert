@@ -1,6 +1,6 @@
 module
 
-public import Verification.Types.Claim
+public import Verification.Source.Claim
 public import Verification.Source.Equations.Store
 
 public section

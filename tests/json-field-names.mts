@@ -126,7 +126,7 @@ const equationReaders = [
 // The claim-independent source execution graphs.
 {
   const ts = declared(["tools/source-flow.mts"], "function invalid");
-  const keys = read("lean/Verification/Types/Claim.lean")
+  const keys = read("lean/Verification/Source/Claim.lean")
     .match(/instance : ToJson PropKey where[\s\S]*?(?=instance : FromJson PropKey)/)?.[0] ?? "";
   const writes = new Set([...(read("lean/Verification/Source/FlowJson.lean") +
     read("lean/Verification/Source/ExpressionPlan.lean") + keys)
@@ -142,7 +142,7 @@ const equationReaders = [
   const table = protocol.slice(protocol.indexOf("**Tree spelling.**"), protocol.indexOf("Decoding refuses an unknown"));
   const documented = new Set([...table.matchAll(/"(\w+)":/g)].flatMap(captured));
   assert.ok(documented.size > 0, "the protocol's tree spelling table is found");
-  const codec = "lean/Verification/Types/EquationJson.lean";
+  const codec = "lean/Verification/Source/EquationJson.lean";
   const writes = new Set([...read(codec).matchAll(/\("(\w+)",/g)].flatMap(captured));
   const reads = lean([codec]);
   expectSubset("Lean writes of equation trees", writes, documented, {});
@@ -175,14 +175,14 @@ const equationReaders = [
 {
   const graph = read("tools/type-graph.mts");
   const tsRoles = new Set([...(graph.match(/type StorageRole = ([^;]*);/)?.[1] ?? "").matchAll(/"(\w+)"/g)].flatMap(captured));
-  const leanRoles = new Set([...(read("lean/Verification/Semantics/Worlds/StorageRoles.lean")
+  const leanRoles = new Set([...(read("lean/Verification/Model/Denotational/Worlds/StorageRoles.lean")
     .match(/inductive StorageRole where\n\s*\|([^\n]*)/)?.[1] ?? "").matchAll(/(\w+)/g)].flatMap(captured));
   assert.ok(tsRoles.size > 0 && leanRoles.size > 0, "both sides' storage roles are found");
   expectSubset("Storage roles Lean writes", leanRoles, tsRoles, {});
   expectSubset("Storage roles TypeScript reads", tsRoles, leanRoles, {});
   const tsOptional = new Set([...(graph.match(/type OptionalField<L = number> = \{([^}]*)\}/)?.[1] ?? "")
     .matchAll(/(\w+)\??\s*:/g)].flatMap(captured));
-  const leanOptional = new Set([...(read("lean/Verification/Types/Types.lean")
+  const leanOptional = new Set([...(read("lean/Verification/Model/Denotational/Worlds/SemanticTypes.lean")
     .match(/structure OptionalField \(α : Type\) where\n((?:[ \t]+.*\n)+)/)?.[1] ?? "")
     .replace(/\/-[\s\S]*?-\//g, "").matchAll(/^[ \t]+(\w+)\s*:/gm)].flatMap(captured));
   assert.ok(tsOptional.size > 0 && leanOptional.size > 0, "both sides' optional fields are found");

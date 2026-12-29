@@ -1,11 +1,11 @@
 module
 
 public import Lean.Data.Json
-public import Verification.Types.Claim
-public import Verification.Types.GraphRows
-public import Verification.Programs.Parametricity
-public import Verification.Programs.GraphCode
-public import Verification.Source.LabelStore
+public import Verification.Source.Claim
+public import Verification.Model.Denotational.Types.GraphRows
+public import Verification.Verifier.Programs.Parametricity
+public import Verification.Verifier.Programs.GraphCode
+public import Verification.Verifier.Programs.LabelStore
 public import Verification.Source.EffectJson
 
 public section
@@ -495,43 +495,6 @@ of what was checked. -/
 
 end
 
-section
-variable {ι : Type} [DecidableEq ι]
-
-/-- A qualified body's executable check and its enclosing descriptor contract.
-The ordinary graph assignment also has a proof for this same check. -/
-structure QualifiedBody (G : NormalGraph ι) (images : PositiveCertificates.InstanceImageCheck G) where
-  source : SchemeRow ι
-  stable : Fam
-  capabilities : ResolutionDescriptors.Capabilities (excOf G) stable
-  domain : G.domain = ResolutionDescriptors.descriptorDomain capabilities
-  body : BodySubtyping G
-  /-- Labels the body reads as one another, each pair denoting the same
-  values within the declared bounds (`ProgramCertificates.AliasesSound`). -/
-  aliases : List (ι × ι)
-  aliases_sound : ProgramCertificates.AliasesSound G source aliases
-  check_eq : body.check = ProgramCertificates.lexicalBodyCheck G images source aliases
-
-/-- Source instances satisfy both the descriptor contract and the declared
-bounds. Each bound is interpreted in the enclosing assignment. -/
-@[expose] def QualifiedBody.Admits {G : NormalGraph ι}
-    {images : PositiveCertificates.InstanceImageCheck G} (q : QualifiedBody G images) (η : MixedAssignment ι) : Prop :=
-  ∃ θ As, As.length = q.source.binders.length ∧ G.domain.allowed q.source As ∧
-    (∀ n, Bounded (mixedMeaning G) θ q.source As n) ∧
-    η = assign θ q.source.binders As
-
-/-- The body's rule admits every ordinary comparison. -/
-theorem QualifiedBody.ordinary {G : NormalGraph ι}
-    {images : PositiveCertificates.InstanceImageCheck G} (q : QualifiedBody G images) {A B p}
-    (h : PositiveCertificates.checkUsing G images A B p = true) : q.body.check A B p = true := by
-  rw [q.check_eq]
-  exact ProgramCertificates.lexicalBodyCheck_ordinary h
-
-@[nospecialize] def QualifiedBody.checker {G : NormalGraph ι}
-    {images : PositiveCertificates.InstanceImageCheck G} (q : QualifiedBody G images) :
-    HeapExpressionRules.Checker G images := HeapExpressionRules.Checker.withSubtyping G images q.body q.ordinary
-
-end
 
 section
 variable {σ ι : Type} [Labels ι] [StoreView σ ι]

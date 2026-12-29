@@ -1,7 +1,7 @@
 module
 
-public import Verification.Types.Decode
-public import Verification.Types.PositiveGraphs
+public import Verification.Source.Decode
+public import Verification.Model.Denotational.Types.PositiveGraphs
 
 @[expose] public section
 

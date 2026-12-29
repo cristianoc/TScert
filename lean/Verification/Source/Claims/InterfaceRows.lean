@@ -1,7 +1,7 @@
 module
 
 public import Verification.Source.Claims.MemberRun
-public import Verification.Types.StoreMapsCheck
+public import Verification.Verifier.Subtyping.StoreMapsCheck
 
 @[expose] public section
 

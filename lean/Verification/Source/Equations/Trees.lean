@@ -1,9 +1,9 @@
 module
 
-public import Verification.Types.EquationFamilies
-public import Verification.Types.EquationValidator
-public import Verification.Types.EquationJson
-public import Verification.Programs.CertificateProducer
+public import Verification.Verifier.Subtyping.EquationFamilies
+public import Verification.Source.EquationValidator
+public import Verification.Source.EquationJson
+public import Verification.Verifier.Programs.CertificateProducer
 public import Verification.Source.RequestJson
 
 public section

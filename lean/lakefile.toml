@@ -4,9 +4,9 @@ defaultTargets = ["verifier", "Verification"]
 [[lean_lib]]
 name = "Verification"
 globs = [
-  "Verification.Semantics.+",
-  "Verification.Types.+",
-  "Verification.Programs.+",
+  "Verification.Util.+",
+  "Verification.Model.+",
+  "Verification.Verifier.+",
   "Verification.Source.+",
   "Verification.Tests.+",
 ]

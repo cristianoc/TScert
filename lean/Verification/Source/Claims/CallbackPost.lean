@@ -1,8 +1,8 @@
 module
 
 public import Verification.Source.Claims.Elaboration
-public import Verification.Programs.SinglePass
-public import Verification.Programs.CodeConditions
+public import Verification.Verifier.Programs.SinglePass
+public import Verification.Verifier.Programs.CodeConditions
 
 public section
 
