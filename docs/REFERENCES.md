@@ -102,6 +102,21 @@ every interpretation, so one derivation covers every instantiation.
 [DESIGN: lasting decisions](DESIGN.md#lasting-decisions),
 [POSITIVE-TYPES: parameter and scheme rows](POSITIVE-TYPES.md#parameter-and-scheme-rows).
 
+### The TScert paper
+
+Cristiano Calcagno. *TScert: Foundational Type-Safety Verification for Strict
+TypeScript.* [arXiv:2612.39996](https://arxiv.org/abs/2612.39996) (`cs.PL`,
+[PDF](https://arxiv.org/pdf/2612.39996),
+[doi:10.48550/arXiv.2612.39996](https://doi.org/10.48550/arXiv.2612.39996)),
+December 2026 (v1: 4 December 2026; v2: 25 December 2026, updated for TScert
+v2.1.0).
+
+Presents the TScert architecture, mechanized operational calculus and soundness
+proof in Lean 4 (`unitAccepted_sound`), explicit six-layer trust surface, and
+empirical evaluation on over 58 kLOC of TypeScript (TScert's own `tools/` front
+end and all 12 library modules of Pretext).
+**Referenced from** [README.md](../README.md).
+
 ### The Tolerant frames note
 
 *Tolerant frames: a modal account of fact preservation without ownership.*
