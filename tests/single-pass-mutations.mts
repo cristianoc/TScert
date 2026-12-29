@@ -1,4 +1,4 @@
-// A verifier whose single pass (`Programs/SinglePass.lean`) has opt-in mutations, for the controls showing each check is what
+// A verifier whose single pass (`Verifier/Programs/SinglePass.lean`) has opt-in mutations, for the controls showing each check is what
 // refuses some unit (tests/single-pass-controls.mts). Built from the current
 // build's generated C of the pass's module and of the module its generic
 // code is specialized into (`Source/Claims/MemberRun`, the file plans), a
@@ -64,7 +64,7 @@ export const passMutations: readonly { name: string; check: string; returns: str
 
 /** The modules whose generated C holds the mutated checks' definitions:
  * the pass's, and the file plans' its generic code is specialized into. */
-const mutatedModules = ["Programs/SinglePass", "Source/Claims/MemberRun"];
+const mutatedModules = ["Verifier/Programs/SinglePass", "Source/Claims/MemberRun"];
 
 /** Build the mutation verifier of the pass in `dir` (a run directory of
  * this process's by default); its path. */
