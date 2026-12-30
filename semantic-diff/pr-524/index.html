@@ -179,9 +179,9 @@ ul.effect .pipeline { color:var(--muted) } ul.effect .now.unsound { color:#b3261
 .ins-facts-head.ins-diff-add, .ins-facts-head.ins-diff-del { padding-left:12px; margin-left:20px }
 .ins-banner.ins-diff-add, .ins-banner.ins-diff-del, .ins-node.stopped.ins-diff-del, .ins-stop.ins-diff-del, .ins-fact.ins-diff-add, .ins-fact.ins-diff-del { box-shadow:none }
 a { color:var(--accent) } :focus-visible { outline:2px solid var(--accent); outline-offset:2px }
-@media (max-width:520px) { dl.facts { grid-template-columns:minmax(0,1fr) } .card > header { flex-direction:column } }</style></head><body><main><header><h1>Commit Records</h1><p class="lede">1 commit, rendered from their records.</p></header>
-<section><h2>Branches</h2><ul class="summary"><li><a href="#g-pr-524"><code>769d06cdbd891dc3111c296262e1f9a3a8c133d5..pr-524</code></a><ul><li>1 commit</li><li>changes: 1 Example</li><li>parts: <span class="chip">tests</span></li></ul></li></ul></section>
-<h2 id="g-pr-524"><code>769d06cdbd891dc3111c296262e1f9a3a8c133d5..pr-524</code></h2><article class="card" id="c-014c9de5b"><header><div><div class="sha">014c9de5b · Cristiano Calcagno · Dec 30, 06:07</div><h3>Add gap and control cases for the inferred effect of a for...of loop</h3></div><span class="pill neutral">no-behaviour-change</span></header>
+@media (max-width:520px) { dl.facts { grid-template-columns:minmax(0,1fr) } .card > header { flex-direction:column } }</style></head><body><main><header><h1>Commit Records</h1><p class="lede">2 commits, rendered from their records.</p></header>
+<section><h2>Branches</h2><ul class="summary"><li><a href="#g-pr-524"><code>15b98575be2a6e99d59dedbca332ce2bac50aaa1..pr-524</code></a><ul><li>2 commits</li><li>changes: 1 Example, 1 Proposal, 1 Docs</li><li>parts: <span class="chip">tests</span> <span class="chip">lean-rules</span> <span class="chip">docs</span></li></ul></li></ul></section>
+<h2 id="g-pr-524"><code>15b98575be2a6e99d59dedbca332ce2bac50aaa1..pr-524</code></h2><article class="card" id="c-9eb82f1f5"><header><div><div class="sha">9eb82f1f5 · Cristiano Calcagno · Dec 30, 06:07</div><h3>Add gap and control cases for the inferred effect of a for...of loop</h3></div><span class="pill neutral">no-behaviour-change</span></header>
 <h4 class="change">Why</h4><div class="prose"><p>A function whose body is a <code>for...of</code> loop over an array writes only the loop's own iterator, which no other code holds. With no stated effect, its inferred effect is <code>{ values: any }</code>, so a caller loses a field's narrowing at the call. The same loop is accepted at the stated effect <code>{}</code>, and an index loop's inferred effect is <code>{}</code>.</p></div>
 <h4 class="change"><span class="act added">added</span>Example</h4><pre class="code"><span class="ln"><span class="tk-s">`for-of-inferred-effect-refused`</span> is the caller refused at its <span class="tk-k">return</span>.</span><span class="ln"><span class="tk-s">`for-of-inferred-effect-controls`</span> holds the two neighbours that verify:</span><span class="ln">the loop at the stated effect <span class="tk-s">`{}`</span>, and the index loop.</span><span class="ln"><span class="tk-s">`invalid-for-of-inferred-effect`</span> is unsafe: the loop's body writes the</span><span class="ln">element, which may be the record the caller narrowed.</span></pre>
 <h4 class="change">Effect</h4><ul class="effect"><li><details><summary><code>for-of-inferred-effect-refused</code> <span class="kind gap">gap</span> <span class="was">new</span> <span class="arrow">→</span> <span class="now">gap</span> <span class="why">null | string at string after the call</span></summary><pre class="code"><span class="tk-c">// `visit` writes nothing its caller can see: the loop steps an array iterator</span>
@@ -255,5 +255,235 @@ a { color:var(--accent) } :focus-visible { outline:2px solid var(--accent); outl
  .../examples/invalid-for-of-inferred-effect.ts     | 17 +++++++++++++
  tests/node-runs.mts                                |  9 +++++++</pre></details>
 <div class="sha">with Claude Opus 5.6</div>
+</article>
+<article class="card" id="c-d33849f96"><header><div><div class="sha">d33849f96 · Cristiano Calcagno · Dec 30, 06:20</div><h3>Infer closed-footprint effects via EffectSpecCheck</h3></div><span class="pill ok">verified</span></header>
+<h4 class="change">Why</h4><div class="prose"><p>A function whose body mutates only fresh local objects, fresh array regions, fresh view buffers, or fine-grained callee specs — such as a <code>for...of</code> loop writing only the fresh iterator returned by <code>%Iterate%</code> — was already certified at <code>{}</code> when <code>{}</code> was stated, via the proved closed-spec fallback (<code>MemberRun.tryClosedSpecLazy</code> / <code>MainAcceptedAt.closedSpec</code>), but its inferred effect stayed at the direct/regional routes' <code>{ values: any }</code> bound. Pass proposals only checked the direct and regional routes, which do not discharge field writes on fresh objects returned by calls.</p></div>
+<h4 class="change"><span class="act modified">modified</span>Proposal <span class="target">PassProposals.interface, closed-spec inference route</span></h4><div class="versions"><figure><figcaption>Before</figcaption><div class="lowering"><div class="map"><code class="src"><span class="tk-k">function</span> f</code><div class="result"><span class="to">⇒</span><span class="tgt"><span class="m-op">min</span>(<span class="m-op">direct</span>(<var>f</var>), <span class="m-op">regional</span>(<var>f</var>)) <span class="m-text">regional</span><span class="m-rel">:</span> <span class="m-text">only discharges fresh array spines (<code class="m-code"><span class="tk-t">ArgumentRegionGraph</span></code>); mutations confined to fresh local objects, fresh array regions, fresh view buffers, or fine-grained callee specs stay at the direct route's bound</span>. <span class="m-op">freshRegion</span><span class="m-rel">:</span> <span class="m-text">gated on <code class="m-code">read.fresh</code> (from <code class="m-code">freshResult</code>), so a wrapper returning a callee with <code class="m-code">freshRegionResult = <span class="tk-k">true</span></code> and <code class="m-code">freshResult = <span class="tk-k">false</span></code> lost both freshness flags</span>.</span></div></div></div></figure><figure><figcaption>After</figcaption><div class="lowering"><div class="map"><code class="src"><span class="tk-k">function</span> f</code><div class="result"><span class="to">⇒</span><span class="tgt"><span class="m-op">min</span>(<span class="m-op">direct</span>(<var>f</var>), <span class="m-op">regional</span>(<var>f</var>), <span class="m-op">closedSpec</span>(<var>f</var>)) <span class="m-text">eligible</span><span class="m-rel">:</span> <span class="m-text">not polymorphic (<code class="m-code">!isPolyUnit</code>), no stated fresh spine, spine regions, fine-grained spec, or confined entry; direct normal bound strictly above <code class="m-code">{}</code> and not already forced by non-path call frames on returning paths</span> (<code class="m-code">minNonPath</code>). <span class="m-op">closedSpec</span><span class="m-rel">:</span> <span class="m-text">reuses the completed direct walk (no extra walk) with spec-independent graph</span>/<span class="m-text">hint precomputation hoisted once per function (<code class="m-code"><span class="tk-t">EffectSpecCheck</span>.proposeTablePrecomp</code>), probes closed-footprint effect-spec checking componentwise over <code class="m-code">[floor, baseNorm]</code>, plus its throw bound; skips the regional walk when <code class="m-code">{}</code> is already reached, preserves freshness when <code class="m-code">read.fresh</code> holds by requiring <code class="m-code">freshRegion</code> to certify before committing, and checks <code class="m-code">freshRegion</code> unconditionally on non-inert returns so wrappers propagate <code class="m-code">freshRegion</code> transitively</span>.</span></div></div></div></figure></div>
+<h4 class="change"><span class="act modified">modified</span>Docs <span class="target">SINGLE-PASS-FRONT.md</span></h4><div class="prose"><p>Documented the closed-spec route alongside the direct and regional routes, its eligibility and <code>minNonPath</code> / freshness guards, and its precedence in the Declarations section.</p></div>
+<h4 class="change">Effect</h4><ul class="effect"><li><details><summary><code>for-of-inferred-effect-refused</code> <span class="kind gap">gap</span> <span class="was">gap</span> <span class="arrow">→</span> <span class="now">removed</span> <span class="why">promoted to for-of-inferred-effect</span></summary><pre class="code"><span class="tk-c">// `visit` writes nothing its caller can see: the loop steps an array iterator</span>
+<span class="tk-c">// no other code holds. Its inferred effect is `{ values: any }`, so `label`</span>
+<span class="tk-c">// loses the narrowing of `o.name` at the call. The same loop at the stated</span>
+<span class="tk-c">// effect `{}`, or over an index, verifies (for-of-inferred-effect-controls).</span>
+<span class="tk-k">function</span> visit(xs: <span class="tk-k">readonly</span> number[]): <span class="tk-k">void</span> {
+  <span class="tk-k">for</span> (<span class="tk-k">const</span> x <span class="tk-k">of</span> xs) {
+  }
+}
+
+<span class="tk-k">export</span> <span class="tk-k">function</span> label(
+  o: { name: string | <span class="tk-k">null</span> },
+  xs: <span class="tk-k">readonly</span> number[],
+): string {
+  <span class="tk-k">if</span> (o.name === <span class="tk-k">null</span>) <span class="tk-k">return</span> <span class="tk-s">&quot;&quot;</span>;
+  visit(xs);
+  <span class="tk-k">return</span> o.name;
+}</pre></details></li><li><details><summary><code>for-of-inferred-effect</code> <span class="kind positive">positive</span> <span class="was">new</span> <span class="arrow">→</span> <span class="now">verified</span> <span class="why">visit infers <code>{}</code>; caller keeps o.name narrowing</span></summary><pre class="code"><span class="tk-c">// `visit` writes nothing its caller can see: the loop steps a fresh array</span>
+<span class="tk-c">// iterator (`freshObject` + `receiverFields`) no other code holds. Its</span>
+<span class="tk-c">// inferred closed effect is `{}`, so `label` keeps the narrowing of `o.name`</span>
+<span class="tk-c">// across the call (matching the stated-effect and index-loop controls in</span>
+<span class="tk-c">// `for-of-inferred-effect-controls`).</span>
+<span class="tk-k">function</span> visit(xs: <span class="tk-k">readonly</span> number[]): <span class="tk-k">void</span> {
+  <span class="tk-k">for</span> (<span class="tk-k">const</span> x <span class="tk-k">of</span> xs) {
+  }
+}
+
+<span class="tk-k">export</span> <span class="tk-k">function</span> label(
+  o: { name: string | <span class="tk-k">null</span> },
+  xs: <span class="tk-k">readonly</span> number[],
+): string {
+  <span class="tk-k">if</span> (o.name === <span class="tk-k">null</span>) <span class="tk-k">return</span> <span class="tk-s">&quot;&quot;</span>;
+  visit(xs);
+  <span class="tk-k">return</span> o.name;
+}</pre></details></li><li><details><summary><code>for-of-inferred-effect-general</code> <span class="kind positive">positive</span> <span class="was">new</span> <span class="arrow">→</span> <span class="now">verified</span> <span class="why">for...of, fresh objects/arrays, wrapper freshRegion, onThrow try/catch, recursion, <code>{ arrays: extend }</code></span></summary><pre class="code"><span class="tk-c">// General closed-footprint inference via `EffectSpecCheck`: covers non-empty</span>
+<span class="tk-c">// and nested `for...of` loops, non-array host iterables (`string`), fresh</span>
+<span class="tk-c">// local objects and arrays mutated in loops, fresh objects returned by a</span>
+<span class="tk-c">// helper, recursive `for...of` traversal, and a `for...of` loop that pushes</span>
+<span class="tk-c">// into a parameter array (inferring `{ arrays: extend }` with `values: keep`</span>
+<span class="tk-c">// so callers preserve narrowed object fields).</span>
+<span class="tk-k">function</span> sumLoop(xs: <span class="tk-k">readonly</span> number[]): number {
+  <span class="tk-k">let</span> total = <span class="tk-n">0</span>;
+  <span class="tk-k">for</span> (<span class="tk-k">const</span> x <span class="tk-k">of</span> xs) {
+    total += x;
+  }
+  <span class="tk-k">return</span> total;
+}
+
+<span class="tk-k">function</span> sumNested(grid: <span class="tk-k">readonly</span> (<span class="tk-k">readonly</span> number[])[]): number {
+  <span class="tk-k">let</span> total = <span class="tk-n">0</span>;
+  <span class="tk-k">for</span> (<span class="tk-k">const</span> row <span class="tk-k">of</span> grid) {
+    <span class="tk-k">for</span> (<span class="tk-k">const</span> x <span class="tk-k">of</span> row) {
+      total += x;
+    }
+  }
+  <span class="tk-k">return</span> total;
+}
+
+<span class="tk-k">function</span> countChars(s: string): number {
+  <span class="tk-k">let</span> n = <span class="tk-n">0</span>;
+  <span class="tk-k">for</span> (<span class="tk-k">const</span> _ch <span class="tk-k">of</span> s) {
+    n += <span class="tk-n">1</span>;
+  }
+  <span class="tk-k">return</span> n;
+}
+
+<span class="tk-k">function</span> makeBox(): { count: number } {
+  <span class="tk-k">return</span> { count: <span class="tk-n">0</span> };
+}
+
+<span class="tk-k">function</span> bumpFreshBox(n: number): number {
+  <span class="tk-k">const</span> box = makeBox();
+  box.count = n + <span class="tk-n">1</span>;
+  <span class="tk-k">return</span> box.count;
+}
+
+<span class="tk-k">function</span> sumViaFreshBox(xs: <span class="tk-k">readonly</span> number[]): number {
+  <span class="tk-k">const</span> box = makeBox();
+  <span class="tk-k">for</span> (<span class="tk-k">const</span> x <span class="tk-k">of</span> xs) {
+    box.count += x;
+  }
+  <span class="tk-k">return</span> box.count;
+}
+
+<span class="tk-k">function</span> copyCount(xs: <span class="tk-k">readonly</span> number[]): number {
+  <span class="tk-k">const</span> tmp: number[] = [];
+  <span class="tk-k">for</span> (<span class="tk-k">const</span> x <span class="tk-k">of</span> xs) {
+    tmp.push(x);
+  }
+  <span class="tk-k">return</span> tmp.length;
+}
+
+<span class="tk-k">function</span> makeRow(xs: <span class="tk-k">readonly</span> number[]): number[] {
+  <span class="tk-k">const</span> out: number[] = [];
+  <span class="tk-k">for</span> (<span class="tk-k">const</span> x <span class="tk-k">of</span> xs) {
+    out.push(x);
+  }
+  <span class="tk-k">return</span> out;
+}
+
+<span class="tk-k">function</span> wrapRow(xs: <span class="tk-k">readonly</span> number[]): number[] {
+  <span class="tk-k">return</span> makeRow(xs);
+}
+
+<span class="tk-k">function</span> drainWrapRow(xs: <span class="tk-k">readonly</span> number[]): number {
+  <span class="tk-k">const</span> row = wrapRow(xs);
+  row.pop();
+  <span class="tk-k">return</span> row.length;
+}
+
+<span class="tk-k">function</span> appendAll(out: number[], xs: <span class="tk-k">readonly</span> number[]): <span class="tk-k">void</span> {
+  <span class="tk-k">for</span> (<span class="tk-k">const</span> x <span class="tk-k">of</span> xs) {
+    out.push(x);
+  }
+}
+
+<span class="tk-k">interface</span> <span class="tk-t">Tree</span> {
+  <span class="tk-k">readonly</span> value: number;
+  <span class="tk-k">readonly</span> kids: <span class="tk-k">readonly</span> <span class="tk-t">Tree</span>[];
+}
+
+<span class="tk-k">function</span> sumTree(t: <span class="tk-t">Tree</span>): number {
+  <span class="tk-k">let</span> total = t.value;
+  <span class="tk-k">for</span> (<span class="tk-k">const</span> kid <span class="tk-k">of</span> t.kids) {
+    total += sumTree(kid);
+  }
+  <span class="tk-k">return</span> total;
+}
+
+<span class="tk-k">function</span> tryBump(n: number): number {
+  <span class="tk-k">try</span> {
+    <span class="tk-k">return</span> bumpFreshBox(n);
+  } <span class="tk-k">catch</span> {
+    <span class="tk-k">return</span> <span class="tk-n">0</span>;
+  }
+}
+
+<span class="tk-k">export</span> <span class="tk-k">function</span> keepOnThrow(o: { name: string | <span class="tk-k">null</span> }, n: number): string {
+  <span class="tk-k">if</span> (o.name === <span class="tk-k">null</span>) <span class="tk-k">return</span> <span class="tk-s">&quot;&quot;</span>;
+  <span class="tk-k">if</span> (tryBump(n) &lt; <span class="tk-n">0</span>) <span class="tk-k">return</span> <span class="tk-s">&quot;&quot;</span>;
+  <span class="tk-k">return</span> o.name;
+}
+
+<span class="tk-k">export</span> <span class="tk-k">function</span> keepAfterGeneral(
+  o: { name: string | <span class="tk-k">null</span> },
+  xs: <span class="tk-k">readonly</span> number[],
+  grid: <span class="tk-k">readonly</span> (<span class="tk-k">readonly</span> number[])[],
+  s: string,
+  out: number[],
+  tree: <span class="tk-t">Tree</span>,
+): string {
+  <span class="tk-k">if</span> (o.name === <span class="tk-k">null</span>) <span class="tk-k">return</span> <span class="tk-s">&quot;&quot;</span>;
+  <span class="tk-k">const</span> a = sumLoop(xs);
+  <span class="tk-k">const</span> b = sumNested(grid);
+  <span class="tk-k">const</span> c = countChars(s);
+  <span class="tk-k">const</span> d = bumpFreshBox(a) + sumViaFreshBox(xs);
+  <span class="tk-k">const</span> e = copyCount(xs) + drainWrapRow(xs);
+  appendAll(out, xs);
+  <span class="tk-k">const</span> f = sumTree(tree);
+  <span class="tk-k">if</span> (a + b + c + d + e + f &lt; <span class="tk-n">0</span>) <span class="tk-k">return</span> <span class="tk-s">&quot;&quot;</span>;
+  <span class="tk-k">return</span> o.name;
+}</pre></details></li><li><details><summary><code>invalid-for-of-inferred-effect-alias</code> <span class="kind negative">negative</span> <span class="was">new</span> <span class="arrow">→</span> <span class="now">refused</span> <span class="why">conditionally returned caller record mutated in loop</span></summary><pre class="code"><span class="tk-c">// Negative control for general closed-footprint inference (MUST stay rejected):</span>
+<span class="tk-c">// `pick` returns either the caller's object or a fresh one, so its result is</span>
+<span class="tk-c">// not fresh; mutating its field inside a `for...of` loop may mutate the</span>
+<span class="tk-c">// caller's narrowed record. `label(true, { name: &quot;a&quot; }, [1])` returns `null`</span>
+<span class="tk-c">// at `string` under Node.</span>
+<span class="tk-k">function</span> pick(
+  useParam: boolean,
+  a: { name: string | <span class="tk-k">null</span> },
+): { name: string | <span class="tk-k">null</span> } {
+  <span class="tk-k">return</span> useParam ? a : { name: <span class="tk-s">&quot;fresh&quot;</span> };
+}
+
+<span class="tk-k">function</span> maybeClear(
+  useParam: boolean,
+  a: { name: string | <span class="tk-k">null</span> },
+  xs: <span class="tk-k">readonly</span> number[],
+): <span class="tk-k">void</span> {
+  <span class="tk-k">const</span> target = pick(useParam, a);
+  <span class="tk-k">for</span> (<span class="tk-k">const</span> _x <span class="tk-k">of</span> xs) {
+    target.name = <span class="tk-k">null</span>;
+  }
+}
+
+<span class="tk-k">export</span> <span class="tk-k">function</span> label(
+  useParam: boolean,
+  o: { name: string | <span class="tk-k">null</span> },
+  xs: <span class="tk-k">readonly</span> number[],
+): string {
+  <span class="tk-k">if</span> (o.name === <span class="tk-k">null</span>) <span class="tk-k">return</span> <span class="tk-s">&quot;&quot;</span>;
+  maybeClear(useParam, o, xs);
+  <span class="tk-k">return</span> o.name;
+}</pre></details></li></ul>
+<h4 class="change">Inspection <span class="target">for-of-inferred-effect#label -deffects -dwork</span></h4><details class="ins-src"><summary>Source: <code>pipeline/examples/for-of-inferred-effect.ts</code></summary><pre class="code"><span class="tk-c">// `visit` writes nothing its caller can see: the loop steps a fresh array</span>
+<span class="tk-c">// iterator (`freshObject` + `receiverFields`) no other code holds. Its</span>
+<span class="tk-c">// inferred closed effect is `{}`, so `label` keeps the narrowing of `o.name`</span>
+<span class="tk-c">// across the call (matching the stated-effect and index-loop controls in</span>
+<span class="tk-c">// `for-of-inferred-effect-controls`).</span>
+<span class="tk-k">function</span> visit(xs: <span class="tk-k">readonly</span> number[]): <span class="tk-k">void</span> {
+  <span class="tk-k">for</span> (<span class="tk-k">const</span> x <span class="tk-k">of</span> xs) {
+  }
+}
+
+<span class="tk-k">export</span> <span class="tk-k">function</span> label(
+  o: { name: string | <span class="tk-k">null</span> },
+  xs: <span class="tk-k">readonly</span> number[],
+): string {
+  <span class="tk-k">if</span> (o.name === <span class="tk-k">null</span>) <span class="tk-k">return</span> <span class="tk-s">&quot;&quot;</span>;
+  visit(xs);
+  <span class="tk-k">return</span> o.name;
+}</pre></details><div class="ins-delta"><span class="ins-delta-chip ok"><span class="ins-delta-label">verdict</span> unverified <span class="arrow">→</span> verified</span><span class="ins-delta-chip neutral"><span class="ins-delta-label">heartbeats</span> 203.0k <span class="arrow">→</span> 226.4k (+11.5%)</span><span class="ins-delta-chip neutral"><span class="ins-delta-label">subtype</span> 61 (44 core, 28% fast) <span class="arrow">→</span> 34 (23 core, 32% fast)</span><span class="ins-delta-chip neutral"><span class="ins-delta-label">steps (runs)</span> 12 (2×) <span class="arrow">→</span> 8 (2×)</span></div><div class="versions stacked"><figure><figcaption>Before</figcaption><div class="inspection"><div class="ins-panel summary"><div class="ins-banner fail ins-diff-del"><span class="pill neg">✗ unverified</span><code class="ins-file">pipeline/examples/for-of-inferred-effect-refused.ts</code><span class="ins-metrics"><span class="ins-metric">2 units</span><span class="ins-metric">203.0k heartbeats</span><span class="ins-metric">30 ms CPU</span></span></div><div class="ins-unit ins-diff-del"><span class="ins-mark ok">✓</span><span class="unit">visit@319</span><span class="verdict ok">[verified]</span><span class="ins-chip ok">certified</span><span class="ins-eff-text">{ values: any } · on <span class="tk-k">throw</span>: any · preservesPublicHeap</span></div><div class="ins-sub ins-work-line ins-diff-del"><span class="ins-k">work</span><span class="ins-v">120.2k hb · 12 steps (2×) · subtype 61 (44 core, 28% fast) · 0 narrow · 1 proposals</span></div><div class="ins-unit ins-diff-del"><span class="ins-mark fail">✗</span><span class="unit">label@403</span><span class="verdict principled">[unverified]</span><span class="ins-chip gap">sameFile</span><span class="ins-eff-text">any</span></div><div class="ins-sub ins-reason ins-diff-del"><span class="ins-k">reason</span><span class="ins-v">reject: source expression obligation at [533,539): evidence search failed: no derivation of its return-contract claim</span></div><div class="ins-raw ins-diff-del">subtype [var <span class="ins-slot">%7</span>]: <span class="tk-k">null</span> | string &lt;: string ✗ (<span class="tk-k">null</span>)</div></div><div class="ins-panel effects"><div class="ins-panel-head">effects, frames &amp; callee assumptions</div><div class="ins-graph-head ins-diff-del"><span class="ins-k">unit</span> <span class="unit">label@403</span> <span class="pill neg">refused</span></div><div class="ins-subhead">callee assumptions:</div><div class="ins-callee ins-diff-del"><span class="ins-bullet">•</span> <code>visit</code> <span class="ins-chip ok">certified, 7 rows</span> <span class="ins-eff-text">{ values: any } · on <span class="tk-k">throw</span>: any · preservesPublicHeap</span></div></div></div></figure><figure><figcaption>After</figcaption><div class="inspection"><div class="ins-panel summary"><div class="ins-banner ok ins-diff-add"><span class="pill ok">✓ verified</span><code class="ins-file">pipeline/examples/for-of-inferred-effect.ts</code><span class="ins-metrics"><span class="ins-metric">2 units</span><span class="ins-metric">226.4k heartbeats</span><span class="ins-metric">40 ms CPU</span></span></div><div class="ins-unit ins-diff-add"><span class="ins-mark ok">✓</span><span class="unit">visit@347</span><span class="verdict ok">[verified]</span><span class="ins-chip ok">certified</span><span class="ins-eff-text">pure ({}) · on <span class="tk-k">throw</span>: any · preservesPublicHeap</span></div><div class="ins-sub ins-work-line ins-diff-add"><span class="ins-k">work</span><span class="ins-v">105.4k hb · 8 steps (2×) · subtype 34 (23 core, 32% fast) · 0 narrow · 0 proposals</span></div><div class="ins-unit ins-diff-add"><span class="ins-mark ok">✓</span><span class="unit">label@431</span><span class="verdict ok">[verified]</span><span class="ins-chip ok">certified</span><span class="ins-eff-text">pure ({}) · on <span class="tk-k">throw</span>: any</span><span class="ins-inline-meta"><span class="ins-meta-tag">depends:</span> <span class="unit">visit@347</span></span></div><div class="ins-sub ins-work-line ins-diff-add"><span class="ins-k">work</span><span class="ins-v">112.4k hb · 10 steps (1×) · subtype 23 (30 core calls) · 0 narrow · 0 proposals</span></div></div><div class="ins-panel effects"><div class="ins-panel-head">effects, frames &amp; callee assumptions</div><div class="ins-graph-head ins-diff-add"><span class="ins-k">unit</span> <span class="unit">label@431</span> <span class="pill ok">verified</span></div><div class="ins-eff-row ins-diff-add"><span class="ins-k">pub fn</span> <code>label</code> <span class="ins-chip ok">certified, 10 row-table rows</span> <span class="ins-eff-text">pure ({}) · on <span class="tk-k">throw</span>: any</span></div><div class="ins-subhead">callee assumptions:</div><div class="ins-callee ins-diff-add"><span class="ins-bullet">•</span> <code>visit</code> <span class="ins-chip ok">certified, 7 rows</span> <span class="ins-eff-text">pure ({}) · on <span class="tk-k">throw</span>: any · preservesPublicHeap</span></div></div></div></figure></div>
+<h4 class="change">Soundness</h4><div class="prose"><p>The closed-spec route in pass proposals and <code>proposeTablePrecomp</code> are untrusted proposal helpers; every proposed closed footprint is independently certified for the function's own unit by the existing proved closed-spec fallback under the headline acceptance theorem, with no change to any proved checker rule, theorem, or trust boundary.</p></div>
+<h4 class="change">Counterexample</h4><pre class="code"><span class="ln"><span class="tk-s">`label(true, o, [1])`</span> <span class="tk-k">of</span> <span class="tk-s">`invalid-for-of-inferred-effect-alias`</span>, with</span><span class="ln"><span class="tk-s">`o = { name: &quot;a&quot; }`</span>, returns <span class="tk-s">`null`</span> at <span class="tk-s">`string`</span> under <span class="tk-t">Node</span>.</span></pre>
+<h4 class="change">Validation</h4><div class="prose"><p><code>lake build verifier Verification.Tests.AxiomCheck</code> (1295 jobs) passes cleanly. Pipeline suites pass: <code>for-of</code> (46/46), <code>fresh</code> (69/69), <code>effect</code> (105/105), <code>throw</code> (25/25), and <code>footprint</code> (39/39). <code>tools/</code> files with <code>for...of</code> loops verify cleanly (<code>tools/builtin-trust.mts</code>: 10/10, 23.44M hb / 2330 ms CPU, down from 23.46M hb before hoisting <code>proposeTablePrecomp</code>; <code>tools/refusal-classification.mts</code>: 10/10, 1.65M hb / 220 ms CPU, with <code>findDiscouragedEntry</code> and its callers certifying pure <code>{}</code>; <code>tools/thrown.mts</code>: 15/15, 8.88M hb / 980 ms CPU; <code>tools/guard-closure.mts</code>: 1/1, 37.93M hb / 3610 ms CPU). <code>tests/node-runs.mts</code>, <code>tests/layer-boundaries.mts</code>, <code>tests/axiom-check-imports.mts</code>, <code>tests/docs.mts</code>, <code>dev/generated-sections.mts --check</code>, <code>tests/rule-inventory.mts</code>, <code>tools</code> <code>tsc</code>, <code>tools/unchecked.mts</code>, and Prettier all pass.</p></div>
+<dl class="facts"><dt>Parts</dt><dd><span class="chip">lean-rules</span> <span class="chip">docs</span> <span class="chip">tests</span></dd><dt>Lean</dt><dd>Verification.EffectSpecCheck.ProposePrecomp · Verification.EffectSpecCheck.proposeTablePrecomp · Verification.EffectSpecCheck.proposeTableWithPrecomp · Verification.SourceClaimJson.PassProposals.interface · Verification.SourceClaimJson.PassProposals.staticMustBeTopNormal · Verification.SourceClaimJson.PassProposals.staticCannotTightenWritten</dd><dt>Trust</dt><dd><span class="none">none</span></dd><dt>Tests</dt><dd><span class="test pos">for-of-inferred-effect</span> <span class="test pos">for-of-inferred-effect-controls</span> <span class="test pos">for-of-inferred-effect-general</span> <span class="test neg">invalid-for-of-inferred-effect</span> <span class="test neg">invalid-for-of-inferred-effect-alias</span></dd></dl>
+<details><summary>11 files changed, 576 insertions(+), 136 deletions(-)</summary><pre class="code"> docs/SINGLE-PASS-FRONT.md                          |  35 ++-
+ lean/Verification/Source/Claims/PassProposals.lean | 301 +++++++++++++++++----
+ .../Verifier/Programs/EffectSpecCheck/Propose.lean | 161 ++++++++---
+ pipeline/cases.mts                                 |   6 +-
+ .../examples/for-of-inferred-effect-controls.ts    |   2 +-
+ .../examples/for-of-inferred-effect-general.ts     | 128 +++++++++
+ .../examples/for-of-inferred-effect-refused.ts     |  17 --
+ pipeline/examples/for-of-inferred-effect.ts        |  18 ++
+ .../invalid-for-of-inferred-effect-alias.ts        |  32 +++
+ .../examples/invalid-for-of-inferred-effect.ts     |   2 +-
+ tests/node-runs.mts                                |  10 +-</pre></details>
 </article>
 </main></body></html>
