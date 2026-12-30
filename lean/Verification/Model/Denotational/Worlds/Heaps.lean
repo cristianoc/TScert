@@ -268,7 +268,7 @@ theorem Shaped_appendWs {k : Nat} {W : WorldT k} {h : Heap} {es : List (Role × 
     exact hnew i r _ hr (List.getElem?_eq_getElem hi)
 
 /-- **The contract part survives appending locations** whose contents meet
-their admissible contracts: `heap_allocs` of `Semantics/Worlds/Heaps.lean` for any
+their admissible contracts: `heap_allocs` of `Model/Denotational/Worlds/Heaps.lean` for any
 appended entries. -/
 theorem HeapMeets_appendWs {n : Nat} {W : WorldT n} {h : Heap} {es : List (Role × Ctr n)}
     {vs : List Val} (hok : HeapMeets n W h) (hadm : WorldAdm W) (hcadm : ∀ e ∈ es, CtrAdm e.2)

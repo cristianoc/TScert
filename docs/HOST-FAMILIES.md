@@ -1313,7 +1313,7 @@ stable; an ordinary record states none, so a node remains below
 a join, such as a [residual](#residuals), the keys every operand states.
 
 The semantic predicate `stableKeysT` in
-[Types.lean](../lean/Verification/Model/Denotational/Worlds/SemanticTypes.lean) states the requirement,
+[SemanticTypes.lean](../lean/Verification/Model/Denotational/Worlds/SemanticTypes.lean) states the requirement,
 each key's reading by `StableAt`. `stableKeysT_at` supplies the object and
 its reading, `StableAt.present` a present key's stable contract;
 `stableKeysT_adm`, `stableKeysT_weaken` and `stableKeysT_append` prove

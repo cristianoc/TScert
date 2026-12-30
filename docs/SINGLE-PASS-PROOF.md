@@ -988,7 +988,7 @@ lemmas.
 
 ## The store operations
 
-Modules `lean/Verification/Programs/TolerantFramesStoreOps*.lean` and
+Modules `lean/Verification/Verifier/Programs/TolerantFramesStoreOps*.lean` and
 `TolerantFramesMergeBelow.lean`. Each operation against the conjuncts of
 `StateWF`: `StoreWF`, the slot and fresh names below the counter, the facts'
 names below the counter (`FactsBelow`). Every cell is proved.
@@ -1304,7 +1304,7 @@ at `passPreU`:
 
 ## The reassignment
 
-Modules `lean/Verification/Programs/TolerantFramesWalkReassign*.lean`.
+Modules `lean/Verification/Verifier/Programs/TolerantFramesWalkReassign*.lean`.
 
 **How the proved checker covers every assignment.** Its rules' soundness
 theorems are stated for every graph at the graph's own assignment; its

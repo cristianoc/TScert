@@ -1,7 +1,7 @@
 module
 
 public import Verification.Verifier.Programs.ProgramTyping
--- ../Types/QualifiedGraphs.lean checks lexical instances of schemes whose binders carry resolution descriptors; without it lexical body checking has no instance comparison.
+-- ../Subtyping/QualifiedGraphs.lean checks lexical instances of schemes whose binders carry resolution descriptors; without it lexical body checking has no instance comparison.
 public import Verification.Verifier.Subtyping.QualifiedGraphs
 -- PointerEquality.lean gives the pointer-equality fast path at a type variable; without it the generic fast equality does not compile.
 public import Verification.Util.PointerEquality

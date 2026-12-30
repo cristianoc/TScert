@@ -29,7 +29,7 @@ describes an item's design and evidence, not its progress.
 | Cross-field null implications in clauses | A clause states a null test only as a leading guard, so `a !== null \|\| (b === null && c === null)`, a clause of the paragraph handle's invariant, is refused. Next: admit `P === null` and `P !== null` as atoms. | Such a clause elaborates and is used at boundaries, with a case. |
 | [Stated effects](docs/SOURCE-ELABORATION.md#stated-effects) | `Effects<P, T>` is read and certified for parameter spine/field/cell/reach regions, fresh spines, `@state`, and slots. Open: an array literal is no `Fresh<T>` source. | An array literal establishes `Fresh<T>`, with positive and negative cases. |
 | [Tolerant frames](docs/SINGLE-PASS-PROOF.md) | Transformer soundness, bounds at read locations (`FirstKept`), and a unified change lattice containing `length` and `grow` remain separate Lean theorems. Next: state transformer soundness as one theorem. | That theorem has the footprint and index-fact mechanisms as instances. |
-| Implementation rules and paper rules | Acceptance rules and the shared model live in `lean/Verification/{Semantics,Programs,Source}/`, alongside [the Tolerant frames note](docs/drafts/tolerant-frames-note/note.tex). | Each rule acceptance applies is matched to its paper rule, or their difference is stated. |
+| Implementation rules and paper rules | Acceptance rules and the shared model live in `lean/Verification/{Model,Verifier,Source}/`, alongside [the Tolerant frames note](docs/drafts/tolerant-frames-note/note.tex). | Each rule acceptance applies is matched to its paper rule, or their difference is stated. |
 | Native footprints read by name in proposals | The front's proposals recognise natives by method name (`HeadInference.lean`'s `resized`, `touched` and `Ctx.pushed`; `Synthesis.lean`'s freshness, `generalArrayUse` and evolving writes). Next: read each from the callee's contract. | No list of method names remains. |
 | Library rules keyed by method names | `ArithmeticRules.lean` matches a call by method names and states its trust as lists of contract names. Next: match the callee's contract. | A rule matches the contract and its trust names the contract's row. |
 | Built-in prototype keys as one table | The built-ins' keys are listed in `Fragment.lean` (`functionKeys`, `typedArrayKeys`, `inKeyRefusal`) and `SourceTypes.prototypeNames`. Next: state one table. | The contracts and the refusals read that table. |
@@ -152,7 +152,7 @@ and name the failing rule.
 | [Correctness specifications](docs/drafts/correctness-specs.md) | The design is approved (2026-10-28). Next: build it. | The clamp, binary-search and JSON round-trip cases verify, their negative controls refused. |
 | [Canonical heap knowledge](docs/STATE-AND-REFINEMENT.md#stored-knowledge-and-how-it-is-read) | Normal forms are proved and stored (`CanonicalLists`, `KnowledgeNormal`, `SeparationNormal`). Open: one type context per type rather than per node. | One type context is shared per type with measured memory savings. |
 | [The type-decision procedure's remaining steps](docs/drafts/subtype-decision.md) | The draft's remaining steps (interned labels, a checker memo, a candidate index) were measured on the claims route (2026-10-24). Next: measure them on the single pass. | Each step lands with its measurement, or is closed as not worth its cost. |
-| [Structure-directed comparison's lemmas](#union-shapes-lemmas) | Proved outside the repository against `84b326a`. Next: add them as modules. | They are modules of `lean/Verification/Types/` the build checks. |
+| [Structure-directed comparison's lemmas](#union-shapes-lemmas) | Proved outside the repository against `84b326a`. Next: add them as modules. | They are modules of `lean/Verification/Verifier/Subtyping/` and `lean/Verification/Model/Denotational/Types/` the build checks. |
 | [Selected discovery and the rerun](#union-shapes-discovery) | Open: the engine has no single dependency representation. | The selected search is proved to find every certificate the full search finds, and the rerun removed where that applies. |
 | [Selection rules the data names](#union-shapes-candidates) | Open: open target arms and shared literals have no rule. | Each has a rule with its lemma, or a measurement shows it unneeded. |
 | [A semantics of the Fragment](#a-semantics-of-the-fragment) | Open. | Lowering is proved a simulation of a Lean interpreter of the Fragment. |
@@ -789,7 +789,7 @@ rules (`str_excluded`, `str_included`, `views_exclude`,
 `separation`, `numSlice_sound` and `numSlice_exact`, and the `valid'`
 lemmas) were checked in a file outside the repository against the library
 at 84b326a; within the repository they are conjectures until they are
-modules of `lean/Verification/Types/` the build checks.
+modules of `lean/Verification/Verifier/Subtyping/` and `lean/Verification/Model/Denotational/Types/` the build checks.
 
 <a id="union-shapes-discovery"></a>
 **Selected discovery and the rerun.** `valid_selected` keeps a completed

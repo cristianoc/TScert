@@ -91,7 +91,7 @@ into the proved `SinglePass` verifier without unnecessary reconciliation debt:
   propagation) land in the proved `SinglePass` pass rather than as workarounds
   in the prototype layer.
 - **Shared region vocabulary (`Footprints.Region`).** Every region form read by
-  `PaperRulesPrototype.lean` maps to `Verification.Semantics.Footprints.Region`
+  `PaperRulesPrototype.lean` maps to `Verification.Model.Denotational.Footprints.Region`
   or its type-directed declared-reach expansion. Any new region form Pretext
   requires (such as map or `WeakMap` entries for W5) is introduced in
   `Footprints.Region` and proved in `Model.lean` first, rather than as a

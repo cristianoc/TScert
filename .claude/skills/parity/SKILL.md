@@ -65,7 +65,7 @@ The order of the work:
 
 1. the implementation rules (A), the paper rules (B) and their
    correspondence (C) are made clear, B first
-   (`lean/Verification/FramingLogic/TolerantFrames/`);
+   (`lean/Verification/Model/Denotational/Framing/` and `lean/Verification/Verifier/Programs/TolerantFrames*.lean`);
 2. the checking round: every example of the note of rules is run through
    the verifier and through the paper-only agent, and the two notes are
    read again against the result;

@@ -97,7 +97,7 @@ $`\mathsf{num}\le\mathsf{int}`$ fails (witness: `0.5`). The verifier's declared 
 
 Property keys are disjoint strings and symbols: $`\kappa ::= \mathsf{str}(s) \mid \mathsf{sym}(n)`$.
 
-Each writable storage position in a record, optional field, or mutable index carries a **storage role** $`s \in \{\mathsf{field}, \mathsf{cell}, \mathsf{arraySpine}\}`$ (`StorageRole` in `Semantics/Worlds/StorageRoles.lean`), naming the kinded-world location capability the allocation created (`field` for an object property, `cell` for a mutable variable cell, `arraySpine` for an array's `[]` spine slot). Write $`\varphi ::= \overline{\kappa{:}^{s}A}`$ (`List (Stored α)`) for a record operand. Distinct storage roles denote disjoint world roles (`StorageRole.permits_unique`).
+Each writable storage position in a record, optional field, or mutable index carries a **storage role** $`s \in \{\mathsf{field}, \mathsf{cell}, \mathsf{arraySpine}\}`$ (`StorageRole` in `Model/Denotational/Worlds/StorageRoles.lean`), naming the kinded-world location capability the allocation created (`field` for an object property, `cell` for a mutable variable cell, `arraySpine` for an array's `[]` spine slot). Write $`\varphi ::= \overline{\kappa{:}^{s}A}`$ (`List (Stored α)`) for a record operand. Distinct storage roles denote disjoint world roles (`StorageRole.permits_unique`).
 
 A `refs` clause $`\mathsf{Ref}(\varphi_0\land\cdots\land\varphi_m;\,\psi;\,\omega;\,\mu;\,\beta;\,\sigma)`$ carries invariant storage operands $`\varphi_i`$, readonly views $`\psi`$, optional fields $`\omega`$, host-relative methods $`\mu`$, own-key bounds $`\beta`$, and stable keys $`\sigma`$. An optional field $`\kappa{:}^{r}_{s}T`$ carries a mode $`r \in \{\mathsf{w}, \mathsf{ro}\}`$ (and storage role $`s`$ when writable). Writing $`\ell`$ for a plain object $`\mathsf{obj}(\mathit{flds},\mathsf{absent})`$, $`c_j\equiv T_j`$ for contract agreement below level $`n`$, $`c_j\subseteq T_j`$ for implication below $`n`$, and $`c_j\sqsubseteq^{r}T_j`$ for agreement when $`r=\mathsf{w}`$ and implication when $`r=\mathsf{ro}`$ (`SlotContract`):
 
@@ -217,7 +217,7 @@ Element membership is evaluated at the current level $`k`$; the call or construc
 
 ## Parameter and scheme rows
 
-A label in a `NormalGraph` (`Types/PositiveGraphs.lean`) resolves to one of four row kinds (`GraphRows.GraphRow`):
+A label in a `NormalGraph` (`Model/Denotational/Types/PositiveGraphs.lean`) resolves to one of four row kinds (`GraphRows.GraphRow`):
 
 1. **Clause row**: a finite union of clauses.
 2. **Parameter row** (`param`): denotes the graph assignment's value/argument family restricted to the binder's sort (`selectParameter`: source values for `value`, spines for `spine`, argument lists for `arguments`, both with packability for `packed`; [EXPRESSION-TYPING.md](EXPRESSION-TYPING.md#sorts-and-categories)).
@@ -425,7 +425,7 @@ A subtype certificate carries root and prototype-member instantiation choices (`
 \forall\eta,n,W,x.\; ⟦S⟧^\eta_G(n,W,x)\Rightarrow ⟦T⟧^\eta_G(n,W,x)
 ```
 
-for both value and argument-list components. Instance proposals are untrusted (`matchRow` in `Programs/CertificateProducer.lean`).
+for both value and argument-list components. Instance proposals are untrusted (`matchRow` in `Verifier/Programs/CertificateProducer.lean`).
 
 ## Limits
 
@@ -440,22 +440,22 @@ All modules live under `lean/Verification/`:
 
 | Module | Contents |
 | --- | --- |
-| [`Semantics/Worlds/StorageRoles.lean`](../lean/Verification/Model/Denotational/Worlds/StorageRoles.lean) | `StorageRole`, `Stored`, `permits_unique` |
-| [`Semantics/Safety/Safety.lean`](../lean/Verification/Model/Denotational/Safety/Safety.lean) | `callsT`, `restsT`, `Safe` |
-| [`Types/Types.lean`](../lean/Verification/Model/Denotational/Worlds/SemanticTypes.lean) | `viewT`, `viewsT`, `arrayLenT`, `optT`, `SlotContract`, `IndexKeys`, `dictViewT`, `dictCellT`, `KeyBound`, `ownKeysT`, `listT`, `ctorsT`, `ctorRestsT` |
-| [`Types/ReferenceConjunctions.lean`](../lean/Verification/Model/Denotational/Types/ReferenceConjunctions.lean) | `refsT`, admissibility, congruence |
-| [`Types/MethodMembers.lean`](../lean/Verification/Model/Denotational/Types/MethodMembers.lean) | `methodT`, `along`, `holdsAt`, `onHost`, `boundTo` |
-| [`Types/CallableConjunctions.lean`](../lean/Verification/Model/Denotational/Types/CallableConjunctions.lean) | `objectsT`, `propsT`, `merge`, `calls_merge` |
-| [`Types/PositiveNormalization.lean`](../lean/Verification/Model/Denotational/Types/PositiveNormalization.lean) | `Clause`, `ValueSort`, `semWithArgs`, `intT`, `meet`, `meet_sound`, `Clause.consistent`, `meetLists` |
-| [`Types/GraphRows.lean`](../lean/Verification/Model/Denotational/Types/GraphRows.lean) | `GraphRow` label-independent row representation |
-| [`Types/PositiveGraphs.lean`](../lean/Verification/Model/Denotational/Types/PositiveGraphs.lean) | `NormalGraph`, `SchemeDomain`, `ArrayBuiltins`, `arrayInvariant`, `qDenoteWithArgs`, `schemeSemWithArgs` |
-| [`Types/PositiveRules.lean`](../lean/Verification/Verifier/Subtyping/PositiveRules.lean) | `CoversWith`, `CallArrow`, `SchemeCoversWith`, `CoversByProto`, `CoversByScheme`, `ClauseCovered.sound` |
-| [`Types/SchemeInstances.lean`](../lean/Verification/Verifier/Subtyping/SchemeInstances.lean) | `FreeOk`, `TableOk`, `InstanceImages`, `table_instanceImages`, `inst_covers_sound` |
-| [`Types/PairFamilies.lean`](../lean/Verification/Verifier/Subtyping/PairFamilies.lean) | `PairOk`, `FamilyValid`, `pairs_sound`, `family_sound` |
-| [`Types/ClauseSelection.lean`](../lean/Verification/Verifier/Subtyping/ClauseSelection.lean) | R1–R5 (`covers_shape`, `covers_prim`, `covers_litExcl`, `covers_keyExcl`, `covers_boundExcl`, `covers_candidate`) |
-| [`Types/SelectionPreservation.lean`](../lean/Verification/Verifier/Subtyping/SelectionPreservation.lean) | `prem_sound_closed`, `valid_selected` |
-| [`Types/PositiveCertificates.lean`](../lean/Verification/Verifier/Subtyping/PositiveCertificates.lean) | `growTable`, `gfp`, `checkStructural`, `compareInstArrsState`, `compareUsing_sound`, `checkUsing_sound` |
-| [`Types/ResolutionDescriptors.lean`](../lean/Verification/Model/Denotational/Types/ResolutionDescriptors.lean), [`Types/QualifiedGraphs.lean`](../lean/Verification/Verifier/Subtyping/QualifiedGraphs.lean), [`Types/QualifiedTemplateEmbedding.lean`](../lean/Verification/Verifier/Subtyping/QualifiedTemplateEmbedding.lean) | Qualified generic parameters and template embedding |
-| [`Types/CellUnion.lean`](../lean/Verification/Source/CellUnion.lean), [`Types/ProtoFree.lean`](../lean/Verification/Model/Denotational/Types/ProtoFree.lean), [`Types/NativePromiseSeparation.lean`](../lean/Verification/Verifier/Subtyping/NativePromiseSeparation.lean) | Cell absorption, prototype-free clauses, native `Promise` separation |
+| [`Model/Denotational/Worlds/StorageRoles.lean`](../lean/Verification/Model/Denotational/Worlds/StorageRoles.lean) | `StorageRole`, `Stored`, `permits_unique` |
+| [`Model/Denotational/Safety/Safety.lean`](../lean/Verification/Model/Denotational/Safety/Safety.lean) | `callsT`, `restsT`, `Safe` |
+| [`Model/Denotational/Worlds/SemanticTypes.lean`](../lean/Verification/Model/Denotational/Worlds/SemanticTypes.lean) | `viewT`, `viewsT`, `arrayLenT`, `optT`, `SlotContract`, `IndexKeys`, `dictViewT`, `dictCellT`, `KeyBound`, `ownKeysT`, `listT`, `ctorsT`, `ctorRestsT` |
+| [`Model/Denotational/Types/ReferenceConjunctions.lean`](../lean/Verification/Model/Denotational/Types/ReferenceConjunctions.lean) | `refsT`, admissibility, congruence |
+| [`Model/Denotational/Types/MethodMembers.lean`](../lean/Verification/Model/Denotational/Types/MethodMembers.lean) | `methodT`, `along`, `holdsAt`, `onHost`, `boundTo` |
+| [`Model/Denotational/Types/CallableConjunctions.lean`](../lean/Verification/Model/Denotational/Types/CallableConjunctions.lean) | `objectsT`, `propsT`, `merge`, `calls_merge` |
+| [`Model/Denotational/Types/PositiveNormalization.lean`](../lean/Verification/Model/Denotational/Types/PositiveNormalization.lean) | `Clause`, `ValueSort`, `semWithArgs`, `intT`, `meet`, `meet_sound`, `Clause.consistent`, `meetLists` |
+| [`Model/Denotational/Types/GraphRows.lean`](../lean/Verification/Model/Denotational/Types/GraphRows.lean) | `GraphRow` label-independent row representation |
+| [`Model/Denotational/Types/PositiveGraphs.lean`](../lean/Verification/Model/Denotational/Types/PositiveGraphs.lean) | `NormalGraph`, `SchemeDomain`, `ArrayBuiltins`, `arrayInvariant`, `qDenoteWithArgs`, `schemeSemWithArgs` |
+| [`Verifier/Subtyping/PositiveRules.lean`](../lean/Verification/Verifier/Subtyping/PositiveRules.lean) | `CoversWith`, `CallArrow`, `SchemeCoversWith`, `CoversByProto`, `CoversByScheme`, `ClauseCovered.sound` |
+| [`Verifier/Subtyping/SchemeInstances.lean`](../lean/Verification/Verifier/Subtyping/SchemeInstances.lean) | `FreeOk`, `TableOk`, `InstanceImages`, `table_instanceImages`, `inst_covers_sound` |
+| [`Verifier/Subtyping/PairFamilies.lean`](../lean/Verification/Verifier/Subtyping/PairFamilies.lean) | `PairOk`, `FamilyValid`, `pairs_sound`, `family_sound` |
+| [`Verifier/Subtyping/ClauseSelection.lean`](../lean/Verification/Verifier/Subtyping/ClauseSelection.lean) | R1–R5 (`covers_shape`, `covers_prim`, `covers_litExcl`, `covers_keyExcl`, `covers_boundExcl`, `covers_candidate`) |
+| [`Verifier/Subtyping/SelectionPreservation.lean`](../lean/Verification/Verifier/Subtyping/SelectionPreservation.lean) | `prem_sound_closed`, `valid_selected` |
+| [`Verifier/Subtyping/PositiveCertificates.lean`](../lean/Verification/Verifier/Subtyping/PositiveCertificates.lean) | `growTable`, `gfp`, `checkStructural`, `compareInstArrsState`, `compareUsing_sound`, `checkUsing_sound` |
+| [`Model/Denotational/Types/ResolutionDescriptors.lean`](../lean/Verification/Model/Denotational/Types/ResolutionDescriptors.lean), [`Verifier/Subtyping/QualifiedGraphs.lean`](../lean/Verification/Verifier/Subtyping/QualifiedGraphs.lean), [`Verifier/Subtyping/QualifiedTemplateEmbedding.lean`](../lean/Verification/Verifier/Subtyping/QualifiedTemplateEmbedding.lean) | Qualified generic parameters and template embedding |
+| [`Source/CellUnion.lean`](../lean/Verification/Source/CellUnion.lean), [`Model/Denotational/Types/ProtoFree.lean`](../lean/Verification/Model/Denotational/Types/ProtoFree.lean), [`Verifier/Subtyping/NativePromiseSeparation.lean`](../lean/Verification/Verifier/Subtyping/NativePromiseSeparation.lean) | Cell absorption, prototype-free clauses, native `Promise` separation |
 
 The library builds with `cd lean && lake build` using no `sorry` and only the standard axioms `propext`, `Quot.sound`, and `Classical.choice`.

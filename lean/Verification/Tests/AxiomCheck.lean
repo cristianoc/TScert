@@ -1,12 +1,12 @@
 module
 
-import Verification.Model.Denotational.Reach.EntryConfined
-import Verification.Verifier.Facts.ConfinementFraming
-import Verification.Verifier.Facts.TolerantFrameBridge
-import Verification.Verifier.Facts.StepRelationComposer
-import Verification.Model.Denotational.Footprints.LinearSpec
-import Verification.Model.Denotational.Safety.SafeGraph
-import Verification.Model.Operational.ControlFlowMachine
+import all Verification.Model.Denotational.Reach.EntryConfined
+import all Verification.Verifier.Facts.ConfinementFraming
+import all Verification.Verifier.Facts.TolerantFrameBridge
+import all Verification.Verifier.Facts.StepRelationComposer
+import all Verification.Model.Denotational.Footprints.LinearSpec
+import all Verification.Model.Denotational.Safety.SafeGraph
+import all Verification.Model.Operational.ControlFlowMachine
 import all Verification.Verifier.Programs.ArgumentPathTracking
 import all Verification.Verifier.Programs.ArgumentRegionCertificates
 import all Verification.Verifier.Programs.ArgumentRegionFresh

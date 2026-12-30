@@ -48,13 +48,13 @@ x.f\mapsto^{?} y &\equiv \mathrm{Read}_h(\rho(x),f,\rho(y)).
 
 Every heap-independent atom in $`\Pi`$ has empty support and survives every step and throw; atoms in $`\Sigma`$ survive steps whose effect respects their support ([FOOTPRINTS.md](FOOTPRINTS.md#support-and-respect)).
 
-`SafePost Ξ T Q n W h e` (`Semantics/Safety/HeapObservations.lean`) strengthens `Safe Ξ T n W h e` by additionally requiring `Q h v` on any normal value $`v`$ at positive budget (`erase` recovers `Safe`).
+`SafePost Ξ T Q n W h e` (`Model/Denotational/Safety/HeapObservations.lean`) strengthens `Safe Ξ T n W h e` by additionally requiring `Q h v` on any normal value $`v`$ at positive budget (`erase` recovers `Safe`).
 
 ## Refinement
 
 ### Refinement under an observed outcome
 
-[`Programs/BranchRefinement.lean`](../lean/Verification/Verifier/Programs/BranchRefinement.lean) defines one semantic refinement contract (`ObservedSub`) for an observation $`o`$ (either Boolean equality or a runtime tag test outcome):
+[`Verifier/Programs/BranchRefinement.lean`](../lean/Verification/Verifier/Programs/BranchRefinement.lean) defines one semantic refinement contract (`ObservedSub`) for an observation $`o`$ (either Boolean equality or a runtime tag test outcome):
 
 ```math
 A \preceq_o B \iff \forall n,W,v.\;\bigl(v\in⟦A⟧_{n,W}\land o(v)\bigr)\Longrightarrow v\in⟦B⟧_{n,W}.
@@ -107,7 +107,7 @@ Yields and conditional implications refine target slot $`k`$ (and its aliases vi
 
 ### Current-content rules (semantic layer)
 
-[`Programs/HeapExpressionRules.lean`](../lean/Verification/Verifier/Programs/HeapExpressionRules.lean) checks Hoare triples over ordinary expression typing, proved sound by `checkStep_sound`:
+[`Verifier/Programs/HeapExpressionRules.lean`](../lean/Verification/Verifier/Programs/HeapExpressionRules.lean) checks Hoare triples over ordinary expression typing, proved sound by `checkStep_sound`:
 
 ```math
 \Gamma;\Pi;\Sigma \vdash_G r \leftarrow t : A \dashv \Pi';\Sigma'.
@@ -145,7 +145,7 @@ Before `knowledge-edge` runs, `ControlFlow.withTypedCells` injects `typed-cell` 
 
 #### The reference operations
 
-All rules below are proved in `Programs/HeapExpressionRules.lean` and `Programs/PromiseCalls.lean`.
+All rules below are proved in `Verifier/Programs/HeapExpressionRules.lean` and `Verifier/Programs/PromiseCalls.lean`.
 
 **Allocation.** Preserves all existing facts, records known primitive predicates on initialized fields, and adds fresh-object [separation facts](#separation-facts) against every contract field of $`\Gamma`$ (`alloc_sound`):
 
@@ -208,7 +208,7 @@ A call whose normal-exit frame mutates only `fields 0` (every other entry empty;
 
 ##### Separation facts
 
-[`Semantics/Facts/HeapSeparation.lean`](../lean/Verification/Verifier/Facts/HeapSeparation.lean) stores timeless field-location inequalities as a depth $`d`$ and facts $`(x, F, O)`$ addressed by de Bruijn level $`\ell < d`$ (slot $`d-1-\ell`$):
+[`Verifier/Facts/HeapSeparation.lean`](../lean/Verification/Verifier/Facts/HeapSeparation.lean) stores timeless field-location inequalities as a depth $`d`$ and facts $`(x, F, O)`$ addressed by de Bruijn level $`\ell < d`$ (slot $`d-1-\ell`$):
 
 ```math
 ⟦(d,A)⟧\rho \iff \forall(x,F,O)\in A.\;x<d\land\forall(y,G)\in O.\;y<d\land\forall g\in G,l\in\mathrm{loc}_F(\rho(d-1-x)),l'.\;\rho(d-1-y).g\mapsto l'\Rightarrow l\ne l'.
@@ -228,7 +228,7 @@ Observation transfer across read links refines cell facts on branches (`observeT
 
 ### Supplied point claims and incoming edges
 
-[`Programs/PointClaims.lean`](../lean/Verification/Verifier/Programs/PointClaims.lean) checks per-slot type coverage along control-flow edges (`checkEdgeUsing`, `checkMappedUsing`, proved sound by `checkEdge_sound`, `checkMapped_sound`, `MappedCovers.env`):
+[`Verifier/Programs/PointClaims.lean`](../lean/Verification/Verifier/Programs/PointClaims.lean) checks per-slot type coverage along control-flow edges (`checkEdgeUsing`, `checkMappedUsing`, proved sound by `checkEdge_sound`, `checkMapped_sound`, `MappedCovers.env`):
 
 ```math
 \frac{|m|=|\Delta|\qquad \forall i<|\Delta|.\;m_i<|\Gamma|\land \Gamma_{m_i}\le_G\Delta_i}{\Gamma\preceq_G^m\Delta},
@@ -247,7 +247,7 @@ A path witness pairs a target slot $`w:A`$ with a read link $`x.f\mapsto w`$, ch
 
 ### Checked control-flow graphs
 
-[`Programs/ControlFlow.lean`](../lean/Verification/Verifier/Programs/ControlFlow.lean) defines finite CFGs over calculus terms. Each `ControlFlow.Node` pairs a term, an optional exception `handler` target, and one of six `Continuation`s: `ret`, `bind`, `effect`, `branch`, `branchBind`, and `tagBind`.
+[`Verifier/Programs/ControlFlow.lean`](../lean/Verification/Verifier/Programs/ControlFlow.lean) defines finite CFGs over calculus terms. Each `ControlFlow.Node` pairs a term, an optional exception `handler` target, and one of six `Continuation`s: `ret`, `bind`, `effect`, `branch`, `branchBind`, and `tagBind`.
 
 An uncaught throw terminates in `raised(v)`; a node with a handler binds the thrown value at a type containing `source` or `top` (`admitsAll_sound`) and transfers environment-only knowledge (`handlerFacts_holds`):
 
@@ -281,8 +281,8 @@ Acceptance (`AssertionsClause` of `PassUnitSafe`) guarantees that every required
 
 | Component | Lean modules |
 | --- | --- |
-| `SafePost` and heap observations | [`Semantics/Safety/HeapObservations.lean`](../lean/Verification/Model/Denotational/Safety/HeapObservations.lean) |
-| Cell/value facts, links, separation, `Knowledge`, expansion | [`Semantics/Facts/HeapFacts.lean`](../lean/Verification/Verifier/Facts/HeapFacts.lean), [`HeapLinks.lean`](../lean/Verification/Verifier/Facts/HeapLinks.lean), [`HeapSeparation.lean`](../lean/Verification/Verifier/Facts/HeapSeparation.lean), [`HeapKnowledge.lean`](../lean/Verification/Verifier/Facts/HeapKnowledge.lean), [`KnowledgeExpand.lean`](../lean/Verification/Verifier/Facts/KnowledgeExpand.lean), [`ValueSets.lean`](../lean/Verification/Verifier/Facts/ValueSets.lean) |
-| Branch, field, membership, and equality refinement | [`Programs/BranchRefinement.lean`](../lean/Verification/Verifier/Programs/BranchRefinement.lean), [`Programs/PromiseCalls.lean`](../lean/Verification/Verifier/Programs/PromiseCalls.lean) |
-| Checked Hoare step postconditions | [`Programs/HeapExpressionRules.lean`](../lean/Verification/Verifier/Programs/HeapExpressionRules.lean) |
-| Edge coverage and CFG soundness | [`Programs/PointClaims.lean`](../lean/Verification/Verifier/Programs/PointClaims.lean), [`Programs/ControlFlow.lean`](../lean/Verification/Verifier/Programs/ControlFlow.lean), [`Programs/SinglePass.lean`](../lean/Verification/Verifier/Programs/SinglePass.lean) |
+| `SafePost` and heap observations | [`Model/Denotational/Safety/HeapObservations.lean`](../lean/Verification/Model/Denotational/Safety/HeapObservations.lean) |
+| Cell/value facts, links, separation, `Knowledge`, expansion | [`Verifier/Facts/HeapFacts.lean`](../lean/Verification/Verifier/Facts/HeapFacts.lean), [`HeapLinks.lean`](../lean/Verification/Verifier/Facts/HeapLinks.lean), [`HeapSeparation.lean`](../lean/Verification/Verifier/Facts/HeapSeparation.lean), [`HeapKnowledge.lean`](../lean/Verification/Verifier/Facts/HeapKnowledge.lean), [`KnowledgeExpand.lean`](../lean/Verification/Verifier/Facts/KnowledgeExpand.lean), [`ValueSets.lean`](../lean/Verification/Verifier/Facts/ValueSets.lean) |
+| Branch, field, membership, and equality refinement | [`Verifier/Programs/BranchRefinement.lean`](../lean/Verification/Verifier/Programs/BranchRefinement.lean), [`Verifier/Programs/PromiseCalls.lean`](../lean/Verification/Verifier/Programs/PromiseCalls.lean) |
+| Checked Hoare step postconditions | [`Verifier/Programs/HeapExpressionRules.lean`](../lean/Verification/Verifier/Programs/HeapExpressionRules.lean) |
+| Edge coverage and CFG soundness | [`Verifier/Programs/PointClaims.lean`](../lean/Verification/Verifier/Programs/PointClaims.lean), [`Verifier/Programs/ControlFlow.lean`](../lean/Verification/Verifier/Programs/ControlFlow.lean), [`Verifier/Programs/SinglePass.lean`](../lean/Verification/Verifier/Programs/SinglePass.lean) |

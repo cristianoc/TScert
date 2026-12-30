@@ -11,7 +11,7 @@ A **fact kind** has a meaning at a heap and a **support**: the regions it
 reads, each with the largest change it tolerates. Its support lemma says that
 it survives every change within its support. **Separation** of a support
 region from a footprint region is the one disjointness check of separation
-evidence (`SepEvidence.query`, `Semantics/Framing/SeparationEvidence.lean`). The
+evidence (`SepEvidence.query`, `Verifier/Facts/SeparationEvidence.lean`). The
 **stability check** of a fact under a footprint accepts when every footprint
 entry either changes the support's regions within their tolerance or is
 apart from them; its soundness theorem gives the support's premise from the
@@ -126,7 +126,7 @@ theorem FactKind.support_sound {F : FactKind} {ρ h h'} (hF : F.Holds ρ h)
 
 /-! ## The tolerant frame
 
-The note's Theorem *Tolerant frame* is `frame_step` (`Semantics/Footprints/Support.lean`),
+The note's Theorem *Tolerant frame* is `frame_step` (`Model/Denotational/Footprints/Support.lean`),
 over any assertion (FOOTPRINTS.md, "Support and respect"); the fact kinds and
 the stability check below are its instances. -/
 

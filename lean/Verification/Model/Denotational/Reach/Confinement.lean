@@ -554,16 +554,6 @@ def specKeptReaches (sp : CallEffects.EffectSpec)
       else none
     | .base _ | .modState | .fields => none
 
-private theorem maxChanges_eq_keep {cs : List Change} (h : ∀ c ∈ cs, c = .keep) :
-    CallEffects.maxChanges cs = .keep := by
-  induction cs with
-  | nil => rfl
-  | cons c t ih =>
-    have hc : c = .keep := h c List.mem_cons_self
-    have ht : CallEffects.maxChanges t = .keep := ih fun x hx => h x (List.mem_cons_of_mem c hx)
-    simp only [CallEffects.maxChanges, List.foldr_cons] at ht ⊢
-    rw [hc, ht]; rfl
-
 /-- Whether extending access path `a` by step `f` stays on a path declared by `acc`. -/
 def accStepAllowed (acc : List CallEffects.AccPath) (a : List String) (f : String) : Bool :=
   acc.any fun e =>

@@ -4,19 +4,14 @@ public import Verification.Model.Denotational.Footprints.IndexFacts
 
 @[expose] public section
 
-/-! **Relational composition** (the note "Tolerant frames", rule Call;
-ARITHMETIC.md, "Two-state postconditions"): the linear facts after a step,
-from the linear facts before it and a relation between the two states.
-
-A step relates the state before it, `ρ, h`, and the state after it,
-`ρ', h'`, both read at one entry state `ε` (the run's own, fixed). A
-relation's variables are terms read in either state (`StepVar`): a
-`before` variable is a logical name of a value of the state before the
-step, no slot of any environment. The facts after the step are the facts
-before it with each term the step keeps read after it, and each term it
-changes replaced by its value the relation defines (`b = k - rest`), or
-eliminated by Fourier–Motzkin where the relation bounds it; what remains
-names after-terms alone. -/
+/-! **Step relations** (the note "Tolerant frames", rule Call;
+ARITHMETIC.md, "Two-state postconditions"): the two-state linear-relation
+model relating the state before a step (`ρ, h`) and the state after it
+(`ρ', h'`), both read at one fixed entry state `ε`. A relation's variables
+are terms read in either state (`StepVar`): a `before` variable is a logical
+name of a value before the step, not a slot of any environment. The
+executable composition pass (substitution and Fourier–Motzkin elimination
+`compose`) lives in `Verifier/Facts/StepRelationComposer.lean`. -/
 namespace Verification.HeapKnowledge
 
 variable {ε : EntryState}

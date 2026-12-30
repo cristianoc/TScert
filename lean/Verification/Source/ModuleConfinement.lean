@@ -18,10 +18,11 @@ Two layers, both entirely inside Lean (zero TypeScript-side escape analysis):
    excluded; when an imported module has `absent ≠ []`, no binding is
    classified as confined.
 
-2. **Semantic entry invariants (`EntryConfined`)** over world-tagged ownership
-   (`ModuleOwnership`): connects module-confined entry slots to
+2. **Semantic entry invariants (`EntryConfined`)** live in
+   `Model/Denotational/Reach/EntryConfined.lean` over world-tagged ownership
+   (`ModuleOwnership`): they connect module-confined entry slots to
    `ConfinedClosed`, `DirectNoConfined`, `OwnConfined`, and `OwnConfinedArr`,
-   and proves region disjointness, reach disjointness, write preservation, and
+   and prove region disjointness, reach disjointness, write preservation, and
    trivial satisfaction on all-public worlds (`of_all_public`). -/
 namespace Verification.ModuleConfinement
 

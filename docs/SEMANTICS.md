@@ -345,9 +345,11 @@ Function and closure bodies are represented as control-flow graphs:
 `Option (List Nat)`) and `ControlFlow.Continuation` (`ret`, `bind target`,
 `effect target`, `branch y n`, `branchBind y n`, `tagBind q y n`) are defined
 in [Calculus.lean](../lean/Verification/Model/Operational/Calculus.lean),
-while [ControlFlow.lean](../lean/Verification/Verifier/Programs/ControlFlow.lean)
+[ControlFlowMachine.lean](../lean/Verification/Model/Operational/ControlFlowMachine.lean)
 defines `Node` (an expression `Tm`, a `Continuation`, and an optional exception
-handler `Option Target`), `Program`, `State`, `Transition`, and `SafeGraph`.
+handler `Option Target`), `Program`, `State`, and `Transition`, and
+[SafeGraph.lean](../lean/Verification/Model/Denotational/Safety/SafeGraph.lean)
+defines `StateRefs` and `SafeGraph`.
 
 [CallArguments.lean](../lean/Verification/Model/Operational/CallArguments.lean)
 separates call preparation (`Prepare`: evaluate callee, receiver, then actuals
@@ -416,9 +418,10 @@ allocated location both an immutable **role** and a level-stratified
 
 ```math
 \begin{aligned}
-\mathsf{SpineForm} &::= \mathsf{array} \mid \mathsf{view}(\tau, N) \\
-\mathsf{Role} &::= \mathsf{field}(k) \mid \mathsf{cell}(k) \mid \mathsf{elem}
+\mathsf{SpineForm} &::= \mathsf{array} \mid \mathsf{view}(\tau, N, \mathit{buf}) \\
+\mathsf{BaseRole} &::= \mathsf{field}(k) \mid \mathsf{cell}(k) \mid \mathsf{elem}
   \mid \mathsf{spine}(\mathsf{SpineForm}) \mid \mathsf{identity} \\
+\mathsf{Role} &::= \langle \mathsf{base} : \mathsf{BaseRole},\; \mathsf{owner} : \mathsf{ComponentTag} \rangle \\
 \mathsf{Kind} &::= \mathsf{field} \mid \mathsf{cell} \mid \mathsf{elem}
   \mid \mathsf{arraySpine} \mid \mathsf{viewSpine} \mid \mathsf{identity} \\
 \mathsf{Category} &::= \mathsf{value} \mid \mathsf{array} \mid \mathsf{view}.
@@ -445,8 +448,8 @@ A world at step-index level $`k`$ is defined by well-founded recursion on $`k`$:
 - **Contract admissibility (`CtrAdm c`):** $`c`$ is monotone under `WExt` and
   admits only machine values (`isVal v = true`).
 - **Canonical view contracts (`ViewWorld W`):** every location of role
-  $`\mathsf{spine}(\mathsf{view}(\tau, N))`$ carries the canonical contract
-  `viewSpineCtr k τ N`, admitting all `viewSpine τ cs` of length $`N`$ whose
+  $`\mathsf{spine}(\mathsf{view}(\tau, N, \mathit{buf}))`$ carries the canonical contract
+  `viewSpineCtr k τ N buf`, admitting all `viewSpine τ buf cs` of length $`N`$ whose
   element cells (`ViewCell`) hold exactly `ViewFormat.Stored τ` values.
 - **World admissibility (`WorldAdm W`):** every contract in $`W`$ satisfies
   `CtrAdm` and `ViewWorld W` holds (`WorldAdm_trunc`, `WorldAdm_appendWs`).
@@ -462,12 +465,12 @@ A world at step-index level $`k`$ is defined by well-founded recursion on $`k`$:
 - `RefsOk W t` holds when every $`r \in \mathsf{refs}(t)`$ matches the role
   in $`W`$ (`RefOk`, `SlotRole`: `[]` maps to `spine array`, other keys map to
   `field k` or `cell k`, identities map to `identity`, elements to `elem`,
-  views to `spine (view τ N)`). `RootsOk W ρ` lifts `RefsOk` across an
+  views to `spine (view τ N _)`). `RootsOk W ρ` lifts `RefsOk` across an
   environment; `ControlFlow.StateRefs W s` lifts it to graph machine states.
   Every `sourceTerm` has empty `refs` (`sourceTerm_refsOk`).
 - `Cat r u` restricts a location's contents to its role's category: source
   values in `field`/`cell`/`elem`, `arr _` in `spine array`, length-$`N`$
-  `viewSpine τ cs` in `spine (view τ N)`, and `null` in `identity`.
+  `viewSpine τ buf cs` in `spine (view τ N buf)`, and `null` in `identity`.
 - `Shape W r u := Cat r u ∧ RefsOk W u`; `Shaped W h` requires every location
   declared in $`W`$ to hold a value satisfying `Shape W r u`.
 
@@ -492,7 +495,7 @@ writes, allocations, and thrown error objects.
 
 ### Step-indexed safety and guarded fixed points
 
-A semantic type (`Fam`, [Types.lean](../lean/Verification/Model/Denotational/Worlds/SemanticTypes.lean)) is
+A semantic type (`Fam`, [SemanticTypes.lean](../lean/Verification/Model/Denotational/Worlds/SemanticTypes.lean)) is
 a world-indexed predicate $`\forall k.\; \mathsf{WorldT}(k) \to \mathsf{Val} \to \mathsf{Prop}`$;
 an admissible type (`Adm`) is downward-closed under truncation and monotone
 under `WExt`. Given an exception family $`\Xi`$ (containing `thrownError`,
@@ -520,7 +523,9 @@ permits divergence and exceptions in $`\Xi`$. Core lemmas: `Safe_mono'`,
 `Safe_mono`, `Safe_bind`, `value_safe`, `thrown_safe`.
 
 `ControlFlow.SafeGraph Ξ P T n W h s` is the matching predicate for the graph
-machine (`ControlFlow.lean`), requiring `StateRefs W s` at budget 0 and at
+machine ([SafeGraph.lean](../lean/Verification/Model/Denotational/Safety/SafeGraph.lean)
+over [ControlFlowMachine.lean](../lean/Verification/Model/Operational/ControlFlowMachine.lean)),
+requiring `StateRefs W s` at budget 0 and at
 $`n+1`$ either `done v` with $`v \in T`$, `raised v` with closed $`v \in \Xi`$,
 or a `Transition P` step to a safe successor state.
 

@@ -9,7 +9,7 @@ public import Verification.Verifier.Facts.HeapKnowledge
 
 The separation query a state's knowledge answers (FOOTPRINTS.md, "Separation
 queries") is the one disjointness check (`SepEvidence.query`,
-`Semantics/Framing/SeparationEvidence.lean`) of the evidence the knowledge holds: its
+`Verifier/Facts/SeparationEvidence.lean`) of the evidence the knowledge holds: its
 links, which read a path up to aliases and read links; the separations its
 unconditional facts state, a spine separation of two paths and a region
 fact of two arrays; and the separations its allocations state
