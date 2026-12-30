@@ -428,7 +428,7 @@ runs, the summaries' and obligations' checks, the outcome), and
   `codeRequest r q` (`q.asRequest r.toRequest`), whose inputs and entry
   facts are `codeFrame` and `codeEntryIndices` by definition; code
   conditions and bound are the shared `ProgramTyping.codeConditions` and
-  `ProgramTyping.codeBound` (`Programs/CodeConditions.lean`); the
+  `ProgramTyping.codeBound` (`Verifier/Programs/CodeConditions.lean`); the
   table the main run reads is `admits` of the accepted codes
   (`codesInOrder_accepted`: every run `codesInOrder` returns accepted makes
   the codes `CodesAccepted` and the table every code's entry), equal to

@@ -1,9 +1,11 @@
-/** Native program-graph syntax, matching ControlFlow.lean and its derived JSON
- * codec. A node is one term plus the continuation that follows it, and every
- * destination states its label and slot map, so the graph is explicit program
- * data the reader validates rather than structure it infers from terms. As in
- * calculus.mts, the wire writes a continuation as an object with one key, its
- * constructor's name, and the decoder builds a value naming it in `kind`. */
+/** Native program-graph syntax, matching `Model/Operational/ControlFlowMachine.lean`
+ * (`Node`) and `Model/Operational/Calculus.lean` (`Target`, `Continuation`) and
+ * their derived JSON codecs in `Source/RequestJson.lean`. A node is one term plus
+ * the continuation that follows it, and every destination states its label and
+ * slot map, so the graph is explicit program data the reader validates rather
+ * than structure it infers from terms. As in calculus.mts, the wire writes a
+ * continuation as an object with one key, its constructor's name, and the
+ * decoder builds a value naming it in `kind`. */
 import { constructorOf, decodeTag, decodeTerm, fields, nat, type Json, type Tag, type Term } from "./calculus.mts";
 
 export interface Target { label: number; mapping: number[] | null }

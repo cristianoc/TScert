@@ -973,7 +973,7 @@ def fieldClass (x : Nat) (k : PropKey) (c : Selector) : ClassEvidence
 
 /-- **The intrinsic class evidence**: every region's locations lie in its
 own categories (`Region.cats`). Holds at every well-formed state
-(`intrinsicClasses_ok`, `Semantics/Footprints/RegionBounds.lean`). -/
+(`intrinsicClasses_ok`, `Model/Denotational/Footprints/RegionBounds.lean`). -/
 def intrinsicClasses : ClassEvidence := fun r => some r.cats
 
 /-- The class evidence holds at `h` for every location `h` has. -/

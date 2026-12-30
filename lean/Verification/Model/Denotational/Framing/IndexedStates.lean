@@ -21,9 +21,9 @@ footprint `Φ` at a name valuation `ρ` is an admissible transition whose heaps
 meet `Post Φ ρ`, and `Box Φ F` holds where `F` holds after every action of
 `Φ`: the weakest liberal precondition of one arbitrary such action. The name
 valuation and the entry mark are parameters of every assertion and stay fixed
-across the modality. A fact whose support an effect respects enters the
-modality (`tolerant_frame`), and a run keeps what every admissible
-transition keeps (`frame_run_top`). -/
+across the modality. A run keeps what every admissible transition keeps
+(`frame_run_top`); the bridge into `Verifier/Facts/` (`tolerant_frame`) lives
+in `Verifier/Facts/TolerantFrameBridge.lean`. -/
 namespace Verification.TolerantFrames
 variable {ε : Verification.HeapKnowledge.EntryState}
 open Verification Footprints HeapObservations

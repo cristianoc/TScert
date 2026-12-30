@@ -73,6 +73,8 @@ pipeline. `test-all.sh` runs each but `compiler-api-shapes.mts`, which
 | Tests | Coverage |
 | --- | --- |
 | [`docs.mts`](docs.mts) | Documents: links, anchors and math GitHub renders. |
+| [`layer-boundaries.mts`](layer-boundaries.mts) | Strictly acyclic Lean architectural layers (`Util < Model.Operational < Model.Denotational < Verifier < Source < Tests`, zero upward imports). |
+| [`axiom-check-imports.mts`](axiom-check-imports.mts) | `Verification.Tests.AxiomCheck` uses `import all` for every other module under `lean/Verification/`. |
 | [`json-field-names.mts`](json-field-names.mts) | TypeScript and Lean use the same JSON field names. |
 | [`node-runs.mts`](node-runs.mts) | The examples and native-contract counterexamples run under Node with the outcomes the cases state. |
 | [`trusted-inputs.mts`](trusted-inputs.mts) | The front end's trusted inputs: the Node version, pinned declarations, resolved files, imports, the array library spec. |

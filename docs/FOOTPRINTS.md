@@ -17,7 +17,7 @@ Storage contracts in a world are persistent, so well-typed writes preserve type 
 D_n\,ls \iff n \le |ls| \land \forall i < n.\; ls[i] \ne \mathsf{none}.
 ```
 
-The density predicate `Dense` reads only the array's spine location (`dense_support`, `dense_class` in `Semantics/Framing/FootprintStability.lean`).
+The density predicate `Dense` reads only the array's spine location (`dense_support`, `dense_class` in `Verifier/Facts/FootprintStability.lean`).
 
 ## Changes and footprints
 
@@ -37,7 +37,7 @@ A **change** (`Footprints.Change`) is a reflexive, transitive relation on a loca
 
 Changes form the total chain $`\mathsf{keep} \sqsubseteq \mathsf{init} \sqsubseteq \mathsf{scalar} \sqsubseteq \mathsf{extend} \sqsubseteq \mathsf{grow} \sqsubseteq \mathsf{any}`$ (proved: `Change.Holds.refl`, `.mono`, `.trans`, `Change.extend_le_grow`). Every change below `any` preserves objects (`object_kept`); `keep` and `init` preserve non-nullish values (`defined_kept`); `init` and `scalar` act as `keep` on spines (`init_spine`, `scalar_spine`); `extend` preserves existing array entries and view spines (`extend_entry`, `extend_view`).
 
-**Regions** (`Footprints.Region` in `Semantics/Footprints/Footprints.lean`) select sets of heap locations relative to an environment $`\rho`$ and heap $`h`$:
+**Regions** (`Footprints.Region` in `Model/Denotational/Footprints/Footprints.lean`) select sets of heap locations relative to an environment $`\rho`$ and heap $`h`$:
 
 | Region constructor | Selected locations |
 | --- | --- |
@@ -62,7 +62,7 @@ On a well-formed heap, `contentsCategory` matches the location's world role (`Sh
 
 The empty footprint (all `keep`) is heap preservation (`Closed.holds_empty`); $`\top`$ (all `any`) is heap growth (`Closed.holds_top`, `Closed.top_safe`). Componentwise normalized order coincides with semantic inclusion (`closed_order_exact`). Every footprint implies its closed over-approximation (`Footprint.close_sound`), and class-only footprints have exact closed forms (`Footprint.closed?_sound`).
 
-**Call effects (`EffectSignatures.Effect`).** A callable or constructor signature carries an `Effect` (`Semantics/Exits/EffectSignatures.lean`):
+**Call effects (`EffectSignatures.Effect`).** A callable or constructor signature carries an `Effect` (`Model/Denotational/Exits/EffectSignatures.lean`):
 
 - `exits : Exits ExitSchema`: paired normal and exceptional exit specifications (`ExitSchema = { frame : Footprint, ensures : List Formula }`);
 - `promise : Option TypePromise`: optional type-guard or assertion-function promise;
@@ -97,7 +97,7 @@ In a **read context** $`c`$ (`ReadContext`, tracking slot keys kept stable by th
 
 A linear term's support (`Term.support`, proved `Term.support_sound`) is empty for `old(t)` entry terms; otherwise $`\mathrm{reads}_c^{\lambda}`$ with $`\lambda=\mathsf{init}`$ for numeric/string-length endpoints and $`\lambda=\mathsf{grow}`$ for object endpoints, plus the array spine location at $`\delta \in \{\mathsf{keep}, \mathsf{grow}\}`$ for array lengths (a typed-array length is part of its descriptor and reads no heap past its path). In $`\sum_t a_t\,t \le d`$, terms with $`a_t \le 0`$ tolerate spine `grow` and others require `keep` (`linearSupport_supports`).
 
-Each `IndexFact` produces a checked `FactSupport` (`IndexFact.produceSupport`, `FactSupport.check_sound`, `IndexFact.support?_supports` in `Semantics/Framing/Survival.lean`):
+Each `IndexFact` produces a checked `FactSupport` (`IndexFact.produceSupport`, `FactSupport.check_sound`, `IndexFact.support?_supports` in `Verifier/Facts/Survival.lean`):
 - slots-only facts: empty support;
 - `length` / `bound`: spine at `keep` / `grow`;
 - `either` / `guarded`: union of sub-supports (plus guard path reads at `keep`);
@@ -109,7 +109,7 @@ Each `IndexFact` produces a checked `FactSupport` (`IndexFact.produceSupport`, `
 
 ### Separation queries
 
-`SepEvidence.query` (`Semantics/Framing/SeparationEvidence.lean`, proved sound by `SepEvidence.query_sound` under `HeapOk` and `RootsOk`) decides disjointness of two regions by three rules:
+`SepEvidence.query` (`Verifier/Facts/SeparationEvidence.lean`, proved sound by `SepEvidence.query_sound` under `HeapOk` and `RootsOk`) decides disjointness of two regions by three rules:
 
 1. **Location-kind bounds (`Region.bound_sound`, `boundQuery_cats_cls`):** each region maps to the subset of location kinds (`field`, `cell`, `element`, `arraySpine`, `viewSpine`, `identity`) it can address, narrowed by class evidence; disjoint kind sets imply disjoint regions.
 2. **Freshness (`SepEvidence.fresh`):** own locations allocated at or above a heap mark are disjoint from typed fields allocated below an earlier mark.
@@ -123,7 +123,7 @@ A call's normal-exit frame (`Effect.frame`) is instantiated at caller slots (`Re
 
 ### Frame checks
 
-At a call inside a body with entry heap length $`b`$, `Programs/FrameChecks.lean` checks the call's frame against the body's bound below $`b`$:
+At a call inside a body with entry heap length $`b`$, `Verifier/Programs/FrameChecks.lean` checks the call's frame against the body's bound below $`b`$:
 - Any entry addressing the array spine of a position known fresh at $`b`$ covers no old location and is discharged (`Region.freshSpine_mem`, rule Fresh-Eff).
 - Remaining entries close to a category bound $`\lfloor\Phi\rfloor_P`$ below $`b`$ (`Footprint.boundBelow_sound`, defined below).
 - Against a general footprint $`\Psi`$, entries are checked by freshness, region inclusion (`Region.sub`), or closed bound (`Footprint.includedIn_sound`). `Footprint.keepsHeap_prefix` checks inclusion in `Closed.empty`.
@@ -135,7 +135,7 @@ At a call inside a body with entry heap length $`b`$, `Programs/FrameChecks.lean
 
 ## Frame conditions
 
-Index and cell facts survive local steps by the tolerant frame specialized to step effects (`HeapKnowledge.Changes` in `Semantics/Facts/HeapKnowledge.lean`, `Programs/HeapExpressionRules.lean`, `Programs/IndexWrites.lean`, `Programs/PromiseCalls.lean`).
+Index and cell facts survive local steps by the tolerant frame specialized to step effects (`HeapKnowledge.Changes` in `Verifier/Facts/HeapKnowledge.lean`, `Verifier/Programs/HeapExpressionRules.lean`, `Verifier/Programs/IndexWrites.lean`, `Verifier/Programs/PromiseCalls.lean`).
 
 A coarse step change $`\chi = (o, n, s)`$ records whether object-holding locations ($`o`$) or number-holding locations ($`n`$) may change, and the spine transition $`s \in \{\mathsf{keep}, \mathsf{length}, \mathsf{grow}, \mathsf{any}\}`$. A path term is kept when every location along it is untouched by $`\chi`$, or its first field is separated from the write or marked `@stable` (`stableFirst_frame`):
 
@@ -213,7 +213,7 @@ Audited native footprints are cataloged in [SOURCE-CONTRACTS.md](SOURCE-CONTRACT
 
 A destructive mutation of a spine allocated after invocation entry $`b = |h_0|`$ modifies no location below $`b`$. `GraphCode` tracks slots holding fresh spines (`FreshAt`, `FreshOk`, `edgesFresh_sound`, `Closed.HoldsOn.below_fresh`), inferred by `inferFresh` and checked per node and edge. Calls returning `Fresh<T>` introduce fresh-spine facts; functions declaring `Fresh<T>` check every return node (`outFresh`).
 
-In regional bodies (`Programs/ArgumentRegionFresh.lean`), freshness tracks three lists against fixed entry heap length $`b = |h_0|`$:
+In regional bodies (`Verifier/Programs/ArgumentRegionFresh.lean`), freshness tracks three lists against fixed entry heap length $`b = |h_0|`$:
 - **Fresh values** $`F`$ (`FreshValue`): non-spine values whose spine, if any, lies at $`\ge b`$.
 - **Fresh cells** $`C`$: variable cells holding fresh values.
 - **Fresh fields** $`(s, f)`$ (`FieldFresh`): slot/field pairs whose read value's spine lies at $`\ge b`$, introduced by object-literal allocations of fresh values and preserved across arbitrary steps when $`f`$ is `@stable` (`fieldAlloc_fresh`, `fieldsHold_frame`, `fieldsCheck_sound`).
@@ -281,7 +281,7 @@ Argument-path spine regions extend closed footprints with exceptions naming arra
 \mathrm{within}(h_0, h') \iff |h_0| \le |h'| \land \forall l < |h_0|.\;\bigl(\forall (i,p)\in S.\; R_{i,p}(h_0,\rho_0) \ne l\bigr) \Rightarrow \Phi_{\mathrm{class}(h_0[l])}(h_0[l], h'[l]).
 ```
 
-**Step-frame composition (`Post.compose_at` in `Semantics/Footprints/FootprintRebase.lean`).** A regional body maintains $`\mathrm{Post}\,\Phi\,\rho_0\,h_0\,h`$ as a loop invariant across every node, composing each step's local frame $`\Psi`$ via rebasing evidence $`\mathit{ev}`$ (`RebaseOk`, linking step slots to entry paths, stable one-field reads, and fresh-spine paths):
+**Step-frame composition (`Post.compose_at` in `Model/Denotational/Footprints/FootprintRebase.lean`).** A regional body maintains $`\mathrm{Post}\,\Phi\,\rho_0\,h_0\,h`$ as a loop invariant across every node, composing each step's local frame $`\Psi`$ via rebasing evidence $`\mathit{ev}`$ (`RebaseOk`, linking step slots to entry paths, stable one-field reads, and fresh-spine paths):
 
 ```math
 \frac{\mathrm{Post}\,\Phi\,\rho_0\,h_0\,h \qquad \mathrm{Post}\,\Psi\,\sigma\,h\,h' \qquad \mathrm{RebaseOk}\,\mathit{ev}\,\sigma\,\rho_0\,h_0\,h \qquad \Phi \mathbin{+\!\!+} \mathrm{rebase}_{\mathit{ev}}(\Psi) \sqsubseteq \Phi}
@@ -291,20 +291,20 @@ Argument-path spine regions extend closed footprints with exceptions naming arra
 Rebasing maps `field`/`path`/`fields`/`pathFields`/`spine` through entry paths, erases fresh-spine regions (`rebase_erases_spine_only`), preserves class regions (`Admissible.cls_mem`), and widens untracked regions by `Region.cats` (`intrinsicClasses_ok`).
 
 **Mechanization and acceptance.** Regional checking is part of CLI acceptance (`RegionalClause` of `unitAccepted_sound`):
-- [`Semantics/Framing/ArgumentSpineRegions.lean`](../lean/Verification/Model/Denotational/Framing/ArgumentSpineRegions.lean): `ArgumentSpineRegionsWithin`, `SpineApart`, `StablePath`, `.trans`, `.nested`, `.frame_length`, `.frame_densePrefix`.
-- [`Programs/ArgumentPathTracking.lean`](../lean/Verification/Verifier/Programs/ArgumentPathTracking.lean): entry/edge/handler provenance checks (`checkEntry_sound`, `checkEdges_sound`, `stableField_path`).
-- [`Programs/ArgumentRegionGraph.lean`](../lean/Verification/Verifier/Programs/ArgumentRegionGraph.lean) & [`Programs/ArgumentRegionCertificates.lean`](../lean/Verification/Verifier/Programs/ArgumentRegionCertificates.lean): node obligations (`nodeWithin_of_step`, `checkNodes_sound`, `checkEntry_sound`, `checkEntry_reassign`, `goto_bounded`), handling copies, `@stable` reads, closed steps, calls, element writes, field writes, and freshness (`ArgumentRegionFresh.lean`).
+- [`Model/Denotational/Framing/ArgumentSpineRegions.lean`](../lean/Verification/Model/Denotational/Framing/ArgumentSpineRegions.lean): `ArgumentSpineRegionsWithin`, `SpineApart`, `StablePath`, `.trans`, `.nested`, `.frame_length`, `.frame_densePrefix`.
+- [`Verifier/Programs/ArgumentPathTracking.lean`](../lean/Verification/Verifier/Programs/ArgumentPathTracking.lean): entry/edge/handler provenance checks (`checkEntry_sound`, `checkEdges_sound`, `stableField_path`).
+- [`Verifier/Programs/ArgumentRegionGraph.lean`](../lean/Verification/Verifier/Programs/ArgumentRegionGraph.lean) & [`Verifier/Programs/ArgumentRegionCertificates.lean`](../lean/Verification/Verifier/Programs/ArgumentRegionCertificates.lean): node obligations (`nodeWithin_of_step`, `checkNodes_sound`, `checkEntry_sound`, `checkEntry_reassign`, `goto_bounded`), handling copies, `@stable` reads, closed steps, calls, element writes, field writes, and freshness (`ArgumentRegionFresh.lean`).
 - Exit-schema code soundness: `GraphCodeSpec`, `exportsEstablished_sound`, `codeObligations_sound`, `Exits.allocStable_of`, `Effect.exitPost_take`.
 
-**Provenance stamps (model lemmas).** [`Semantics/Footprints/FootprintProvenance.lean`](../lean/Verification/Model/Denotational/Footprints/FootprintProvenance.lean) proves mark-based separation (`stamps_separate`) over heap marks; these lemmas are model-only and outside the single-pass checker.
+**Provenance stamps (model lemmas).** [`Model/Denotational/Footprints/FootprintProvenance.lean`](../lean/Verification/Model/Denotational/Footprints/FootprintProvenance.lean) proves mark-based separation (`stamps_separate`) over heap marks; these lemmas are model-only and outside the single-pass checker.
 
 ## Acceptance and Lean files
 
 `SourceClaimJson.PassUnit.unitAccepted_sound` (`Source/Claims/PassUnitRun.lean`) concludes `PassUnitSafe`, including `FootprintClause` (closed footprint, `onThrow`, fresh result) and `RegionalClause` (argument-path spine regions) for every accepted unit, discharging code tables via `PassUnitCodes.codesAccepted_sound`.
 
 Core modules under `lean/Verification/`:
-- `Semantics/Footprints/`: `Footprints.lean`, `ClosedFootprints.lean`, `FootprintRebase.lean`, `FootprintProvenance.lean`, `RegionBounds.lean`, `SpineRegions.lean`, `ElementWrites.lean`, `Support.lean`.
-- `Semantics/Framing/`: `FootprintStability.lean`, `FootprintNatives.lean`, `SeparationEvidence.lean`, `Survival.lean`, `SurvivalSeparation.lean`, `ApartSupport.lean`, `ArgumentSpineRegions.lean`, `IndexedStates.lean`.
-- `Semantics/Exits/`: `EffectSignatures.lean`, `CallEffects.lean`, `ExitSchemas.lean`, `ExitComposition.lean`, `ForgetActuals.lean`.
-- `Programs/`: `ExpressionEffects.lean`, `FrameChecks.lean`, `GraphCode.lean`, `IndexWrites.lean`, `PromiseCalls.lean`, `ArgumentPathTracking.lean`, `ArgumentRegionFresh.lean`, `ArgumentRegionGraph.lean`, `ArgumentRegionCertificates.lean`.
+- `Model/Denotational/Footprints/`: `Footprints.lean`, `ClosedFootprints.lean`, `FootprintRebase.lean`, `FootprintProvenance.lean`, `RegionBounds.lean`, `SpineRegions.lean`, `ElementWrites.lean`, `Support.lean`.
+- `Model/Denotational/Framing/` and `Verifier/Facts/`: `FootprintStability.lean`, `FootprintNatives.lean`, `SeparationEvidence.lean`, `Survival.lean`, `SurvivalSeparation.lean`, `ApartSupport.lean`, `ArgumentSpineRegions.lean`, `IndexedStates.lean`.
+- `Model/Denotational/Exits/`: `EffectSignatures.lean`, `CallEffects.lean`, `ExitSchemas.lean`, `ExitComposition.lean`, `ForgetActuals.lean`.
+- `Verifier/Programs/`: `ExpressionEffects.lean`, `FrameChecks.lean`, `GraphCode.lean`, `IndexWrites.lean`, `PromiseCalls.lean`, `ArgumentPathTracking.lean`, `ArgumentRegionFresh.lean`, `ArgumentRegionGraph.lean`, `ArgumentRegionCertificates.lean`.
 - `Tests/FootprintControls.lean`: counterexample controls and axiom checks.

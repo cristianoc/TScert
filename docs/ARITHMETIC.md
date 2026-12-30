@@ -6,7 +6,7 @@ The surface JSDoc syntax (`@requires`, `@ensures`, `@invariant`, `@representatio
 
 ## Linear facts
 
-A **linear fact** (`Linear.Fact` in `Semantics/Footprints/Linear.lean`) over integer variables is $`c\cdot x \le d`$ or $`c\cdot x \ne d`$ with integer coefficients $`c_i`$ and integer bound $`d`$, stored in canonical sorted form (`Linear.normalize`). A **linear certificate** is a sequence of checked steps (`Linear.check`, proved `Linear.check_sound`):
+A **linear fact** (`Linear.Fact` in `Verifier/Facts/Linear.lean`) over integer variables is $`c\cdot x \le d`$ or $`c\cdot x \ne d`$ with integer coefficients $`c_i`$ and integer bound $`d`$, stored in canonical sorted form (`Linear.normalize`). A **linear certificate** is a sequence of checked steps (`Linear.check`, proved `Linear.check_sound`):
 
 ```math
 \frac{a_j\cdot x\le b_j\ \ (j\in J)\qquad \lambda_j\in\mathbb{N}\qquad g\ge 1\qquad
@@ -44,7 +44,7 @@ The system is sound and incomplete over $`\mathbb{Z}`$.
 \end{aligned}
 ```
 
-`IndexFact` (`Semantics/Footprints/IndexFacts.lean`) comprises: `index`, `length`, `bound`, `int`, `pastSafe`, `linear`, `either`, `guarded`, `element` (array element witness), `fieldRead` (field-read witness), `every` (quantified interval fact), `atIndex` (single-element fact), `apart` (element-region separation), `spineApart` (spine separation), `elemSpineApart` (nested element-spine separation), `bufferApart` (buffer separation), `same` (slot equality witness), `ownKey` (own-property witness), and `closure` (internal closure-identity witness, rejected on the wire).
+`IndexFact` (`Model/Denotational/Footprints/IndexFacts.lean`) comprises: `index`, `length`, `bound`, `int`, `pastSafe`, `linear`, `either`, `guarded`, `element` (array element witness), `fieldRead` (field-read witness), `every` (quantified interval fact), `atIndex` (single-element fact), `apart` (element-region separation), `spineApart` (spine separation), `elemSpineApart` (nested element-spine separation), `bufferApart` (buffer separation), `same` (slot equality witness), `ownKey` (own-property witness), and `closure` (internal closure-identity witness, rejected on the wire).
 
 **Entailment and range axioms.** Entailment (`HeapKnowledge.entailsKnown`, proved `entailsKnown_sound`) reads unconditional linear facts together with intrinsic bounds $`0\le|x|\le 2^{32}-1`$, $`0\le\mathrm{view}(x)\le 2^{53}-1`$, $`0\le\mathrm{strLength}(x)\le 2^{53}-1`$, and—when needed—safe-integer value ranges $`-(2^{53}-1)\le t\le 2^{53}-1`$ for every defined value or rounding term (`valueRange_holds`):
 
@@ -118,7 +118,7 @@ The pass emits Str-Length and Concat (`Bridges.lengthReadAtoms_entry`, `concatAt
 
 **Sums reaching** $`2^{53}`$. Two non-negative safe integers bounded by $`a+b \le 2^{53}`$ add either to their exact safe-integer sum or to the exact double $`2^{53}`$ (`IndexFact.pastSafe`, proved `SafeIntegers.add_two53`, `pastSafe_not_safe`). Knowing `int(r)` resolves each $`F \lor \mathrm{past}(r)`$ disjunct to $`F`$ (`releasePast`).
 
-**Arithmetic rules.** All binary arithmetic and bitwise rules are defined as data in `Semantics/Footprints/ArithmeticRules.lean` (`ArithmeticRules.rules_sound`, with commutativity `binop_comm` for `&`, `|`, `^`, `*`) and consumed by `IndexWrites.ruleAtoms_holds`, with $`M = 2^{53}-1`$:
+**Arithmetic rules.** All binary arithmetic and bitwise rules are defined as data in `Verifier/Facts/ArithmeticRules.lean` (`ArithmeticRules.rules_sound`, with commutativity `binop_comm` for `&`, `|`, `^`, `*`) and consumed by `IndexWrites.ruleAtoms_holds`, with $`M = 2^{53}-1`$:
 
 <!-- generated: arithmetic-rules -->
 <!-- Verification.ArithmeticRules.add, proved by Verification.ArithmeticRules.add_sound -->
@@ -356,7 +356,7 @@ h,\rho \models \mathrm{atIndex}(s.p,\ \tau,\ \mathit{guard},\ B) \iff
 
 - **Establishing (`HeapKnowledge.atIndexFollowsIn`, `atIndexFollowsIn_sound`, `bodyClauseEntailsIn_sound`, `eitherMono_sound`):** from an existing `atIndex` at a matching site/index/guard with entailed body, from an `element(r, x, j)` witness, or by instantiating a covering `every` fact. Dropping an element slot restates its linear facts into `atIndex` (`restateAtIndex_holds`, `restateAddedAtIndex_ok`).
 - **Instantiating (`instantiateAtIndex_holds`, `lowerAtIndexFact_holds`):** an element read `element(r, x, k)` matching array site and index instantiates the body directly (or as a guarded fact on $`r`$, unless `valExcludesTag_ne` rules out the guard).
-- **Framing (`FactSupport.atIndex`, `FactSupport.check_sound` in `Semantics/Framing/Survival.lean`):** supported by array path reads (`grow`), spine (`keep`), `pathCells` (`init` unguarded, `keep` guarded), index/free supports (`keep`), and `elemSpines` (`keep` when projecting nested element lengths).
+- **Framing (`FactSupport.atIndex`, `FactSupport.check_sound` in `Verifier/Facts/Survival.lean`):** supported by array path reads (`grow`), spine (`keep`), `pathCells` (`init` unguarded, `keep` guarded), index/free supports (`keep`), and `elemSpines` (`keep` when projecting nested element lengths).
 
 ## Spine separation
 
@@ -375,10 +375,10 @@ h,\rho\models P\mathrel{\#}Q \iff \exists u,w.\;\mathrm{read}_h(\rho\,x,p)=u\lan
 
 | Component | Lean modules |
 | --- | --- |
-| Safe-integer double arithmetic & order | [`Semantics/Calculus/SafeIntegers.lean`](../lean/Verification/Model/Operational/SafeIntegers.lean), [`Semantics/Calculus/IndexNumbers.lean`](../lean/Verification/Model/Operational/IndexNumbers.lean) |
-| Linear inequalities & Fourier–Motzkin certificates | [`Semantics/Footprints/Linear.lean`](../lean/Verification/Verifier/Facts/Linear.lean) |
-| Step rules (`ArithmeticRules.rules`) & string posts | [`Semantics/Footprints/ArithmeticRules.lean`](../lean/Verification/Verifier/Facts/ArithmeticRules.lean), [`Semantics/Footprints/StringPostconditions.lean`](../lean/Verification/Model/Denotational/Footprints/StringPostconditions.lean), [`Semantics/Footprints/StepRelations.lean`](../lean/Verification/Model/Denotational/Footprints/StepRelations.lean) |
-| `IndexFact`, read bridge, entailment, two-state composition | [`Semantics/Footprints/IndexFacts.lean`](../lean/Verification/Model/Denotational/Footprints/IndexFacts.lean), [`Semantics/Facts/HeapKnowledge.lean`](../lean/Verification/Verifier/Facts/HeapKnowledge.lean), [`Semantics/Facts/KnowledgeExpand.lean`](../lean/Verification/Verifier/Facts/KnowledgeExpand.lean) |
-| Fact supports & survival | [`Semantics/Framing/Survival.lean`](../lean/Verification/Verifier/Facts/Survival.lean), [`Semantics/Framing/SurvivalSeparation.lean`](../lean/Verification/Verifier/Facts/SurvivalSeparation.lean) |
-| Step production, calls, writes & return checks | [`Programs/IndexWrites.lean`](../lean/Verification/Verifier/Programs/IndexWrites.lean), [`Programs/PromiseCalls.lean`](../lean/Verification/Verifier/Programs/PromiseCalls.lean), [`Programs/HeapExpressionRules.lean`](../lean/Verification/Verifier/Programs/HeapExpressionRules.lean), [`Programs/GraphCode.lean`](../lean/Verification/Verifier/Programs/GraphCode.lean) |
+| Safe-integer double arithmetic & order | [`Model/Operational/SafeIntegers.lean`](../lean/Verification/Model/Operational/SafeIntegers.lean), [`Model/Operational/IndexNumbers.lean`](../lean/Verification/Model/Operational/IndexNumbers.lean) |
+| Linear inequalities & Fourier–Motzkin certificates | [`Verifier/Facts/Linear.lean`](../lean/Verification/Verifier/Facts/Linear.lean) |
+| Step rules (`ArithmeticRules.rules`) & string posts | [`Verifier/Facts/ArithmeticRules.lean`](../lean/Verification/Verifier/Facts/ArithmeticRules.lean), [`Model/Denotational/Footprints/StringPostconditions.lean`](../lean/Verification/Model/Denotational/Footprints/StringPostconditions.lean), [`Model/Denotational/Footprints/StepRelations.lean`](../lean/Verification/Model/Denotational/Footprints/StepRelations.lean) |
+| `IndexFact`, read bridge, entailment, two-state composition | [`Model/Denotational/Footprints/IndexFacts.lean`](../lean/Verification/Model/Denotational/Footprints/IndexFacts.lean), [`Verifier/Facts/HeapKnowledge.lean`](../lean/Verification/Verifier/Facts/HeapKnowledge.lean), [`Verifier/Facts/KnowledgeExpand.lean`](../lean/Verification/Verifier/Facts/KnowledgeExpand.lean) |
+| Fact supports & survival | [`Verifier/Facts/Survival.lean`](../lean/Verification/Verifier/Facts/Survival.lean), [`Verifier/Facts/SurvivalSeparation.lean`](../lean/Verification/Verifier/Facts/SurvivalSeparation.lean) |
+| Step production, calls, writes & return checks | [`Verifier/Programs/IndexWrites.lean`](../lean/Verification/Verifier/Programs/IndexWrites.lean), [`Verifier/Programs/PromiseCalls.lean`](../lean/Verification/Verifier/Programs/PromiseCalls.lean), [`Verifier/Programs/HeapExpressionRules.lean`](../lean/Verification/Verifier/Programs/HeapExpressionRules.lean), [`Verifier/Programs/GraphCode.lean`](../lean/Verification/Verifier/Programs/GraphCode.lean) |
 | Front-end elaboration, lowering & head proposals | `tools/bound-annotations.mts`, `Source/Lowering/{State,Flow}.lean`, `Source/Claims/HeadInference.lean`, `Source/EffectCodec.lean` |

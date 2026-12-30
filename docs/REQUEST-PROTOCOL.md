@@ -963,7 +963,7 @@ equations' `Equations.graph`. A tree is decoded through the validator
 (`Label.ofTree?`), and no checked request holds a name placeholder.
 
 **Tree spelling.** Each tree form has exactly one spelling
-(`Tree.toJson`, `Tree.fromJson` in `Types/EquationJson.lean`):
+(`Tree.toJson`, `Tree.fromJson` in `Source/EquationJson.lean`):
 
 | Tree                                    | Spelling                                                                                  |
 | --------------------------------------- | ----------------------------------------------------------------------------------------- |
@@ -979,7 +979,7 @@ tree, such as `{"app": h, "args": []}` for `h`. Heads become equations only
 through the validator. It checks scope, arity and lexicality,
 constructor-headed templates binding exactly their locals, meet normal form,
 and a kind per parameter. A refusal names the head and the position
-(`Equations.ofRaw`, `Types/EquationValidator.lean`). Variances are not on the
+(`Equations.ofRaw`, `Source/EquationValidator.lean`). Variances are not on the
 wire: the checker computes them from the equations when a check compares two
 applications of one head (`Equations.variances`,
 [RECURSIVE-EQUATIONS §4.3](RECURSIVE-EQUATIONS.md#43-variance)).
@@ -1033,6 +1033,6 @@ incomplete; a refusal is not a proof of untypability.
 The TypeScript front end mirrors the Lean wire datatypes with strict JSON decoders checked by `tools/tsconfig.json`:
 
 - `tools/type-graph.mts` declares `Clause`, `Arrow`, `Row`, and `TypeGraph` against `PositiveNormalization.Clause` and `RequestJson.lean` (`decodeGraph` validates every constructor, field, and label reference).
-- `tools/calculus.mts` declares `Term`, `CallCode`, and `Tag` against `Semantics/Calculus/Calculus.lean` (`decodeTerm`, `decodeTag`, `showTerm`, `showTag`), keeping native slot indices beside source-map context tables.
-- `tools/control-flow.mts` declares `Target`, `Continuation`, and `ProgramNode` against `Programs/ControlFlow.lean` (`decodeNode`).
+- `tools/calculus.mts` declares `Term`, `CallCode`, and `Tag` against `Model/Operational/Calculus.lean` (`decodeTerm`, `decodeTag`, `showTerm`, `showTag`), keeping native slot indices beside source-map context tables.
+- `tools/control-flow.mts` declares `Target`, `Continuation`, and `ProgramNode` against `Verifier/Programs/ControlFlow.lean` (`decodeNode`).
 - `tools/diagnostic.mts` and `tools/diagnostic-view.mts` decode and render failure records ([OBLIGATION-DIAGNOSTICS.md](OBLIGATION-DIAGNOSTICS.md#presentation)).

@@ -1,27 +1,16 @@
 module
 
-public import Std.Data.HashMap
 public import Std.Data.HashSet
 
 @[expose] public section
 
-/-! # Linear certificates over the integers
+/-! # Linear atoms and integer valuations
 
-The entailment steps of the linear atoms (RFC #115 §4.2): a linear atom
-`Σ cᵢ·xᵢ ≤ d` over integer variables, a disequality `Σ cᵢ·xᵢ ≠ d`, and two
-step forms, each concluding one atom from atoms already held:
-
-- **combination**: natural multipliers `λⱼ` over premises `aⱼ·x ≤ bⱼ` and a
-  divisor `g ≥ 1` give `c·x ≤ d` where `Σⱼ λⱼ·aⱼ = g·c` as linear forms and
-  `⌊(Σⱼ λⱼ·bⱼ) / g⌋ ≤ d`; with `g = 1` a nonnegative combination, with
-  `g > 1` one rounding, valid because `c·x` is an integer;
-- **disequality**: `c·x ≤ d` and `c·x ≠ d` give `c·x ≤ d - 1`.
-
-Steps chain: each conclusion is a premise of later steps. `check_sound`
-states that every fact an accepted certificate concludes holds of every
-integer valuation meeting the facts it starts from. The steps are
-incomplete for integer arithmetic: an implication no chain derives is
-refused. -/
+The linear-atom syntax and denotation (RFC #115 §4.2): a linear form
+`Σ cᵢ·xᵢ`, an inequality `Σ cᵢ·xᵢ ≤ d`, a disequality `Σ cᵢ·xᵢ ≠ d`, and
+their integer-valuation semantics `Fact.Holds`. Entailment certificates
+(`combination`, `disequality`) and their checker `check_sound` live in
+`Verifier/Facts/Linear.lean`. -/
 namespace Verification.Linear
 /-! The variables of a fact are of any type `V` with a decidable equality and
 a decidable order, which `normalize` sorts by. -/

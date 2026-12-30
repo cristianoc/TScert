@@ -3462,7 +3462,7 @@ function lowerFile(file: string, carriesContext: boolean,
  * in a source file of the program, outside the standard library, the tool's own declarations,
  * declaration files and installed packages, with the module identity the
  * declaration document gives it. Every such binding resolves to its origin
- * (`resolveRead`, `Claims/Imports.lean`), whatever value it holds. */
+ * (`resolveRead`, `Source/Claims/Imports.lean`), whatever value it holds. */
 function importedModules(importNodes: ImportDeclaration[], members: ReadonlyMap<string, NamespaceMember>, checker: Checker,
     values: Ast["declarations"]["values"], root: string | null): ImportedModule[] {
   // Each value import's local name: a named import's, and a default

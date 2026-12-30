@@ -6,9 +6,9 @@
  * module added without its import is caught here, where nothing is replayed.
  */
 import { readdirSync, readFileSync } from "node:fs";
-import { join, relative } from "node:path";
+import { join, relative, resolve } from "node:path";
 
-const ROOT = "lean";
+const ROOT = resolve(import.meta.dirname, "../lean");
 const CHECK = "Verification.Tests.AxiomCheck";
 
 function modules(dir: string): string[] {
@@ -22,15 +22,15 @@ function modules(dir: string): string[] {
 
 function imports(module: string): Set<string> {
   const text = readFileSync(join(ROOT, ...module.split(".")) + ".lean", "utf8");
-  return new Set([...text.matchAll(/^(?:(?:public|meta)\s+)*import(?:\s+all)?\s+(\S+)/gm)].map((m) => m[1] ?? ""));
+  return new Set([...text.matchAll(/^(?:(?:public|meta)\s+)*import\s+all\s+(\S+)/gm)].map((m) => m[1] ?? ""));
 }
 
 const library = modules(join(ROOT, "Verification")).filter((module) => module !== CHECK);
 const imported = imports(CHECK);
 const missing = library.filter((module) => !imported.has(module));
 if (missing.length > 0) {
-  process.stderr.write(`${CHECK} does not import ${missing.length} module(s) of Verification:\n`);
+  process.stderr.write(`${CHECK} does not \`import all\` ${missing.length} module(s) of Verification:\n`);
   for (const module of missing) process.stderr.write(`  ${module}\n`);
   process.exit(1);
 }
-process.stdout.write(`${CHECK} imports the ${library.length} other modules of Verification\n`);
+process.stdout.write(`${CHECK} imports all ${library.length} other modules of Verification\n`);

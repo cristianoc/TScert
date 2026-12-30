@@ -747,7 +747,7 @@ establishing every postcondition its signature exports
 #### The contract per exit
 
 A signature's effect is its specification per exit of a call
-(`CallEffects.Effect`, in `Semantics/Exits/EffectSignatures.lean`): its exits
+(`CallEffects.Effect`, in `Model/Denotational/Exits/EffectSignatures.lean`): its exits
 (`Effect.schema`), its promise, and its preconditions on the receiver's
 elements and on the call's values. For the normal and the exceptional exit
 it states a frame, a list of region and change entries, and a list of
@@ -760,7 +760,7 @@ at `0` and the call's positions one higher (`ensuresEnv`). The frame of a
 signature is its normal exit's (`Effect.frame`, read by `Effect.within`).
 
 The specification is stated once for every arity, as a schema (in
-`Semantics/Exits/ExitSchemas.lean`): its postconditions name the actuals from a
+`Model/Denotational/Exits/ExitSchemas.lean`): its postconditions name the actuals from a
 position on (`WitnessSeq.restFrom`, a rest parameter's actuals) and state a
 transport over every entry slot by a shift and finitely many replacements
 (`TransportSchema`). A call of `n` actuals instantiates it (`Exits.atArity`,
@@ -803,7 +803,7 @@ an assertion would carry its own arena.
 
 What a callable's type guarantees of a completion is the completion's
 instantiated specification at the call's entry and exit states
-(`Exits.exitPost`, in `Semantics/Exits/ExitPosts.lean`): the exit state is
+(`Exits.exitPost`, in `Model/Denotational/Exits/ExitPosts.lean`): the exit state is
 admissible from the entry, the heaps meet the frame, and every
 postcondition holds. Admissibility is part of the guarantee, as the note's
 action of an effect includes it. Read at worlds and heaps it holds at every
@@ -838,7 +838,7 @@ about an actual past the saved ones and no precondition (`Effect.keeps`).
 
 A call's completions read at heaps are its exits at the call's evaluated
 actuals, a construction's omitted positions `undefined`
-(`Effect.callPost`, `Effect.callExc`, in `Semantics/Exits/ContractExits.lean`;
+(`Effect.callPost`, `Effect.callExc`, in `Model/Denotational/Exits/ContractExits.lean`;
 from exits held from the call's entry: `Effect.heldPosts_call`). Each
 consequence a decision of the pass reads of a call is derived from the
 exit's frame or one of its postconditions: the frame
@@ -861,7 +861,7 @@ Two safety derivations of one invocation reach the same heaps and terms at
 worlds of their own; their guarantees conjoin at the first's worlds where
 the second's are independent of the admissible exit world at a fixed heap
 and budget (proved: `SafePostExcV.cross_independent`, `IndependentFrom`, in
-`Semantics/Exits/ExitWorlds.lean`). A guarantee whose postconditions read the exit
+`Model/Denotational/Exits/ExitWorlds.lean`). A guarantee whose postconditions read the exit
 only through its heap is (`Exits.independent`): no assertion at the exit and
 no transport certifying a rigid image, both of which read the exit's
 admissible futures. Every two-state formula is monotone in its
@@ -873,8 +873,8 @@ covers (`PromiseWith.combine`, `Effect.meetCovers`, which checks the
 second's exits read through their heaps alone, `Exits.exitHeapOnly`, and
 canonical transports on both): on each exit the conjunction holds exactly
 where both exits do (`Exits.exitPost_meet`). The signature's effect and the
-native-contract condition are in `Semantics/Exits/EffectSignatures.lean`, the
-callable contracts in `Semantics/Exits/CallEffects.lean`.
+native-contract condition are in `Model/Denotational/Exits/EffectSignatures.lean`, the
+callable contracts in `Model/Denotational/Exits/CallEffects.lean`.
 
 A guarantee stated beside the frame is a postcondition `.transition Φ`, so
 the frame and it hold of one transition. A module function's summary reads
@@ -3518,7 +3518,7 @@ answers `true` or `false`, and its `true` leaves $`v\in S`$. The callbacks
 the native runs afterwards change the heap only by writes the model admits,
 each keeping every location's contract, so the world they leave extends the
 one $`v\in S`$ held in, and membership of a type is kept by world extension
-(`Adm`'s `mono`, [Types.lean](../lean/Verification/Model/Denotational/Worlds/SemanticTypes.lean)).
+(`Adm`'s `mono`, [SemanticTypes.lean](../lean/Verification/Model/Denotational/Worlds/SemanticTypes.lean)).
 Every kept value is an $`S`$ without the bound $`S\le T`$, which the
 library spec leaves out; at $`S`$ the empty type the result is empty. The
 callback's closed footprint also bounds the native on normal return: beside
@@ -4210,7 +4210,7 @@ algorithms. Each postcondition concerns normal return; allocation failure may th
   returns a **safe integer** $`r`$ with $`0\le r\le65535`$. Its general signature
   returns `number`, including NaN. NaN passes both `r < 0` and `r > 65535`
   tests without making the result an integer. `code_unit_safe` in
-  `Semantics/Footprints/StringPostconditions.lean` proves the range and exact numeric
+  `Model/Denotational/Footprints/StringPostconditions.lean` proves the range and exact numeric
   representation of a UTF-16 unit in the model.
 - `slice(a,b)` at safe integers with
   $`0\le a\le b\le\mathrm{strLength}(s)`$ returns a string of length $`b-a`$.

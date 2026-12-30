@@ -8,7 +8,7 @@ public import Verification.Model.Denotational.Footprints.Support
 /-! # Regions bounded by location kinds
 
 A region's **bound** (`Region.bound`) is a set of location kinds
-(`Kind`, `KindSet`, `Semantics/Worlds/Worlds.lean`) that holds the kind of the role of
+(`Kind`, `KindSet`, `Model/Denotational/Worlds/Worlds.lean`) that holds the kind of the role of
 every allocated location in the region, at every well-formed state: a heap
 satisfying its world (`HeapOk`) and an environment whose roots are valid
 (`RootsOk`), `Region.bound_sound`. Two regions whose bounds have no kind in

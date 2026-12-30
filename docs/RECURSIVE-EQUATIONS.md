@@ -218,18 +218,18 @@ Intersection trees flatten, sort, and deduplicate operands while preserving sing
 
 | Concept | Lean module |
 | --- | --- |
-| Definitions, terms, and unfolding (§2) | [`Types/EquationGraphs.lean`](../lean/Verification/Model/Denotational/Types/EquationGraphs.lean) |
-| Intersection tree normalization and soundness (§2.2, §8) | [`Types/EquationMeets.lean`](../lean/Verification/Verifier/Subtyping/EquationMeets.lean) |
-| Lemma 1 (support) | [`Types/EquationSupport.lean`](../lean/Verification/Verifier/Subtyping/EquationSupport.lean) |
-| Lemma 2 (congruence) | [`Types/EquationCongruence.lean`](../lean/Verification/Verifier/Subtyping/EquationCongruence.lean) |
-| Lemma 3 (substitution) | [`Types/EquationSubstitution.lean`](../lean/Verification/Verifier/Subtyping/EquationSubstitution.lean) |
-| Substitution-based `InstanceImageCheck` (§3) | [`Types/EquationCertificates.lean`](../lean/Verification/Verifier/Subtyping/EquationCertificates.lean) |
-| Quantified signatures (§4.1), assumptions and Theorem 1 (§4.2) | `Types/PositiveRules.lean`, `Types/SchemeInstances.lean`, `Types/PairFamilies.lean`, `Types/PositiveCertificates.lean` |
-| Budgeted comparison, variance, and instantiation (§4.2–4.4) | `Types/PositiveCertificates.lean` (`compareUsingCore_sound`, `compareInstArrsState_sound`, `compareStructural_sound`) |
-| Variance computation and `Var` soundness (§4.3) | [`Types/EquationFamilies.lean`](../lean/Verification/Verifier/Subtyping/EquationFamilies.lean) |
-| Qualified templates and ordinary dependency regions | [`Types/QualifiedTemplateEmbedding.lean`](../lean/Verification/Verifier/Subtyping/QualifiedTemplateEmbedding.lean), [`Types/EquationDomains.lean`](../lean/Verification/Verifier/Subtyping/EquationDomains.lean) |
-| Equation well-formedness validator | [`Types/EquationValidator.lean`](../lean/Verification/Source/EquationValidator.lean) |
-| JSON term encoding | [`Types/EquationJson.lean`](../lean/Verification/Source/EquationJson.lean) |
+| Definitions, terms, and unfolding (§2) | [`Model/Denotational/Types/EquationGraphs.lean`](../lean/Verification/Model/Denotational/Types/EquationGraphs.lean) |
+| Intersection tree normalization and soundness (§2.2, §8) | [`Verifier/Subtyping/EquationMeets.lean`](../lean/Verification/Verifier/Subtyping/EquationMeets.lean) |
+| Lemma 1 (support) | [`Verifier/Subtyping/EquationSupport.lean`](../lean/Verification/Verifier/Subtyping/EquationSupport.lean) |
+| Lemma 2 (congruence) | [`Verifier/Subtyping/EquationCongruence.lean`](../lean/Verification/Verifier/Subtyping/EquationCongruence.lean) |
+| Lemma 3 (substitution) | [`Verifier/Subtyping/EquationSubstitution.lean`](../lean/Verification/Verifier/Subtyping/EquationSubstitution.lean) |
+| Substitution-based `InstanceImageCheck` (§3) | [`Verifier/Subtyping/EquationCertificates.lean`](../lean/Verification/Verifier/Subtyping/EquationCertificates.lean) |
+| Quantified signatures (§4.1), assumptions and Theorem 1 (§4.2) | `Verifier/Subtyping/PositiveRules.lean`, `Verifier/Subtyping/SchemeInstances.lean`, `Verifier/Subtyping/PairFamilies.lean`, `Verifier/Subtyping/PositiveCertificates.lean` |
+| Budgeted comparison, variance, and instantiation (§4.2–4.4) | `Verifier/Subtyping/PositiveCertificates.lean` (`compareUsingCore_sound`, `compareInstArrsState_sound`, `compareStructural_sound`) |
+| Variance computation and `Var` soundness (§4.3) | [`Verifier/Subtyping/EquationFamilies.lean`](../lean/Verification/Verifier/Subtyping/EquationFamilies.lean) |
+| Qualified templates and ordinary dependency regions | [`Verifier/Subtyping/QualifiedTemplateEmbedding.lean`](../lean/Verification/Verifier/Subtyping/QualifiedTemplateEmbedding.lean), [`Verifier/Subtyping/EquationDomains.lean`](../lean/Verification/Verifier/Subtyping/EquationDomains.lean) |
+| Equation well-formedness validator | [`Source/EquationValidator.lean`](../lean/Verification/Source/EquationValidator.lean) |
+| JSON term encoding | [`Source/EquationJson.lean`](../lean/Verification/Source/EquationJson.lean) |
 | Source declaration lowering (§5) | [`Source/Equations/Lowering.lean`](../lean/Verification/Source/Equations/Lowering.lean) |
 
 Wire encodings are in [REQUEST-PROTOCOL.md](REQUEST-PROTOCOL.md) and [SOURCE-CLAIMS.md](SOURCE-CLAIMS.md#encoding).

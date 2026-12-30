@@ -16,7 +16,7 @@ which `unitAccepted_sound` is stated ([SEMANTICS.md](SEMANTICS.md#lean-files)).
 | Language | Lean definition | TypeScript mirror | Producer |
 | --- | --- | --- | --- |
 | **Calculus** — terms, tags, call descriptors, small-step semantics | [Calculus.lean](../lean/Verification/Model/Operational/Calculus.lean) | [calculus.mts](../tools/calculus.mts) | Lean lowering |
-| **ControlFlow** — program graphs, continuations, handlers, graph machine | [ControlFlow.lean](../lean/Verification/Verifier/Programs/ControlFlow.lean) | [control-flow.mts](../tools/control-flow.mts) | Lean lowering |
+| **ControlFlow** — program graphs, continuations, handlers, graph machine | [ControlFlowMachine.lean](../lean/Verification/Model/Operational/ControlFlowMachine.lean), [Calculus.lean](../lean/Verification/Model/Operational/Calculus.lean) | [control-flow.mts](../tools/control-flow.mts) | Lean lowering |
 
 ### Trusted source-boundary wire
 
@@ -72,7 +72,7 @@ Documented exceptions to 1:1 file correspondence:
   acceptance; TypeScript inspects selected fields for orchestration and
   diagnostics.
 - **Spans** (`tools/span.mts`) mirror the span helpers of
-  [Types/Decode.lean](../lean/Verification/Source/Decode.lean).
+  [Source/Decode.lean](../lean/Verification/Source/Decode.lean).
 
 ## Adding a language
 

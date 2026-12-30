@@ -275,11 +275,11 @@ Any source-valued operand (`SourceValues.sound`) may be thrown at any result typ
 
 ### Allocation from parts
 
-`merge` (`Programs/ObjectMerge.lean`, `merge_values_safe`) types $`\mathsf{merge}_\delta(a, b)`$ (object spreads and `Object.assign`) clause-by-clause for host-free operands, producing a `refs` or `dict` clause whose fields, optional fields, writable indices (with `KeyBound.keeps`), and `field` storage roles cover both operands (including `array-source` for numeric indices over arrays and symbol-key conservatism). For heap knowledge, `merge` acts as an allocation (`merge_alloc_sound`).
+`merge` (`Verifier/Programs/ObjectMerge.lean`, `merge_values_safe`) types $`\mathsf{merge}_\delta(a, b)`$ (object spreads and `Object.assign`) clause-by-clause for host-free operands, producing a `refs` or `dict` clause whose fields, optional fields, writable indices (with `KeyBound.keeps`), and `field` storage roles cover both operands (including `array-source` for numeric indices over arrays and symbol-key conservatism). For heap knowledge, `merge` acts as an allocation (`merge_alloc_sound`).
 
 ### Allocation at a computed key
 
-`makeKey` (`Programs/ComputedKey.lean`, `keyed_values_safe`) types $`\mathsf{makeKey}(k, a)`$ by mapping each clause of $`k`$'s type to either a singleton-keyed `among {κ}` record or a writable `dict` over its key class (`outside {[], proto}`), checking `Payload(F, A)` and `Unreserved`.
+`makeKey` (`Verifier/Programs/ComputedKey.lean`, `keyed_values_safe`) types $`\mathsf{makeKey}(k, a)`$ by mapping each clause of $`k`$'s type to either a singleton-keyed `among {κ}` record or a writable `dict` over its key class (`outside {[], proto}`), checking `Payload(F, A)` and `Unreserved`.
 
 ### Key-adding writes
 
@@ -287,7 +287,7 @@ A statement $`x.k = e`$ or $`x[k] = e`$ that may add a missing own key lowers to
 
 ## Binding, soundness, and evidence
 
-[`Semantics/Calculus/Bindings.lean`](../lean/Verification/Model/Operational/Bindings.lean) defines de Bruijn scoping and closing substitution (`instantiate_beta`). Graph code invocation steps into the code's control-flow graph with frame `[this, args…, captures…, self]` ([SEMANTICS.md](SEMANTICS.md#graph-code)).
+[`Model/Operational/Bindings.lean`](../lean/Verification/Model/Operational/Bindings.lean) defines de Bruijn scoping and closing substitution (`instantiate_beta`). Graph code invocation steps into the code's control-flow graph with frame `[this, args…, captures…, self]` ([SEMANTICS.md](SEMANTICS.md#graph-code)).
 
 **Fundamental theorem (`HasTyUsing.sound`):**
 
@@ -303,11 +303,11 @@ Safety establishes progress and partial correctness (never stuck; normal returns
 ## Lean files and adding a rule
 
 Core expression-typing modules under `lean/Verification/`:
-- [`Programs/ProgramTyping.lean`](../lean/Verification/Verifier/Programs/ProgramTyping.lean): `HasTyWith` (all constructors exported in [RULES.md](RULES.md#expression-typing-rules)), `HasTyUsing`, `HasTyUsing.sound`.
-- [`Programs/ProgramCertificates.lean`](../lean/Verification/Verifier/Programs/ProgramCertificates.lean): `Evidence`, `Rule` ([RULES.md](RULES.md#derivation-certificate-rules)), `LocalUsing`, `localCheckUsing`, `local_sound`, `checkTreeUsing_sound`.
-- [`Programs/TypingBasics.lean`](../lean/Verification/Verifier/Programs/TypingBasics.lean), [`Programs/OperatorTyping.lean`](../lean/Verification/Verifier/Programs/OperatorTyping.lean), [`Programs/VariadicTyping.lean`](../lean/Verification/Verifier/Programs/VariadicTyping.lean), [`Programs/RestCalls.lean`](../lean/Verification/Model/Denotational/Safety/RestCalls.lean), [`Programs/GraphCode.lean`](../lean/Verification/Verifier/Programs/GraphCode.lean), [`Programs/CallableObjects.lean`](../lean/Verification/Model/Denotational/Types/CallableObjects.lean), [`Programs/ObjectMerge.lean`](../lean/Verification/Verifier/Programs/ObjectMerge.lean), [`Programs/ComputedKey.lean`](../lean/Verification/Verifier/Programs/ComputedKey.lean).
-- [`Programs/CellClaims.lean`](../lean/Verification/Source/CellClaims.lean), [`Programs/CertificateProducer.lean`](../lean/Verification/Verifier/Programs/CertificateProducer.lean), [`Programs/DirectProof.lean`](../lean/Verification/Verifier/Programs/DirectProof.lean) (untrusted proof search).
-- [`Semantics/Calculus/Bindings.lean`](../lean/Verification/Model/Operational/Bindings.lean), [`Semantics/Safety/Rules.lean`](../lean/Verification/Model/Denotational/Safety/Rules.lean).
+- [`Verifier/Programs/ProgramTyping.lean`](../lean/Verification/Verifier/Programs/ProgramTyping.lean): `HasTyWith` (all constructors exported in [RULES.md](RULES.md#expression-typing-rules)), `HasTyUsing`, `HasTyUsing.sound`.
+- [`Verifier/Programs/ProgramCertificates.lean`](../lean/Verification/Verifier/Programs/ProgramCertificates.lean): `Evidence`, `Rule` ([RULES.md](RULES.md#derivation-certificate-rules)), `LocalUsing`, `localCheckUsing`, `local_sound`, `checkTreeUsing_sound`.
+- [`Verifier/Programs/TypingBasics.lean`](../lean/Verification/Verifier/Programs/TypingBasics.lean), [`Verifier/Programs/OperatorTyping.lean`](../lean/Verification/Verifier/Programs/OperatorTyping.lean), [`Verifier/Programs/VariadicTyping.lean`](../lean/Verification/Verifier/Programs/VariadicTyping.lean), [`Model/Denotational/Safety/RestCalls.lean`](../lean/Verification/Model/Denotational/Safety/RestCalls.lean), [`Verifier/Programs/GraphCode.lean`](../lean/Verification/Verifier/Programs/GraphCode.lean), [`Model/Denotational/Types/CallableObjects.lean`](../lean/Verification/Model/Denotational/Types/CallableObjects.lean), [`Verifier/Programs/ObjectMerge.lean`](../lean/Verification/Verifier/Programs/ObjectMerge.lean), [`Verifier/Programs/ComputedKey.lean`](../lean/Verification/Verifier/Programs/ComputedKey.lean).
+- [`Source/CellClaims.lean`](../lean/Verification/Source/CellClaims.lean), [`Verifier/Programs/CertificateProducer.lean`](../lean/Verification/Verifier/Programs/CertificateProducer.lean), [`Verifier/Programs/DirectProof.lean`](../lean/Verification/Verifier/Programs/DirectProof.lean) (untrusted proof search).
+- [`Model/Operational/Bindings.lean`](../lean/Verification/Model/Operational/Bindings.lean), [`Model/Denotational/Safety/Rules.lean`](../lean/Verification/Model/Denotational/Safety/Rules.lean).
 
 Adding a new expression rule touches six places:
 1. Add the constructor to `HasTyWith` (with a `/-- ... -/` docstring and `export HasTyWith`) and prove its case in `HasTyUsing.sound`.

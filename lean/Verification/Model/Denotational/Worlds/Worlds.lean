@@ -37,7 +37,7 @@ spine has the canonical contract of its format and length (`ViewWorld`).
 
 The second half states **reference validity** (`RefsOk`): every location a
 term refers to has the role its position demands, and the **shape** each role
-demands of its contents (`Shape`); `Semantics/Worlds/Heaps.lean` relates a heap to a
+demands of its contents (`Shape`); `Model/Denotational/Worlds/Heaps.lean` relates a heap to a
 world by both.
 -/
 namespace Verification
@@ -50,7 +50,7 @@ the six **kinds** (`Kind`, `Role.kind`): field, cell, element cell, array
 spine, view spine and identity. Grouping the non-spine kinds gives the three
 **categories** (`Category`, `Kind.category`, `Role.category`): value, array
 and view. A region's bound is a set of kinds (`KindSet`, `Region.bound` in
-`Semantics/Footprints/RegionBounds.lean`). -/
+`Model/Denotational/Footprints/RegionBounds.lean`). -/
 
 /-- The six kinds of location: field, cell, element cell, array spine, view
 spine and identity. -/

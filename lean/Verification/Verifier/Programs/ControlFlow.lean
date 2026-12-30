@@ -20,7 +20,7 @@ open PromiseCalls (Implication Yield ImpliesOk YieldsOk refineBy yieldFacts edge
 open PositiveCertificates (InstanceImageCheck finiteInstanceImages)
 
 /-! `Target` and `Continuation` are declared with the calculus
-(`Semantics/Calculus/Calculus.lean`): graph code carries them. -/
+(`Model/Operational/Calculus.lean`): graph code carries them. -/
 
 /-- The typing derivation a step's evidence carries whose root is the node's
 sequent: every constructor stating `claim e = j` of its proof (`checkStepResult`).

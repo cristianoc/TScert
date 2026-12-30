@@ -136,7 +136,7 @@ alternatives; an established alternative supplies the requested derivation.
 
 A record does not embed the label store; it embeds what the store's projection
 shows of the labels the record mentions (`StoreView.project`, `Projection` in
-[Source/LabelStore.lean](../lean/Verification/Verifier/Programs/LabelStore.lean), the label and store interfaces of the source path).
+[Verifier/Programs/LabelStore.lean](../lean/Verification/Verifier/Programs/LabelStore.lean), the label and store interfaces of the source path).
 A projection is a finite table of rows over its own
 positions, the position each mentioned label is shown at, and the `names`
 entries. The record's type lists are those positions, so a reader renders

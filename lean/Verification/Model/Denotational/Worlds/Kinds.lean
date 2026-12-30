@@ -7,8 +7,8 @@ public import Verification.Model.Denotational.Worlds.Heaps
 /-!
 # Fixed location kinds: what kinded satisfaction excludes
 
-Kinded worlds (`Semantics/Worlds/Worlds.lean`) give every location a role, fixed for
-its life; heap satisfaction (`Semantics/Worlds/Heaps.lean`) requires each location's
+Kinded worlds (`Model/Denotational/Worlds/Worlds.lean`) give every location a role, fixed for
+its life; heap satisfaction (`Model/Denotational/Worlds/Heaps.lean`) requires each location's
 contents to have its role's shape. The heaps below meet no world.
 -/
 namespace Verification.Kinds

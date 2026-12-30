@@ -34,7 +34,7 @@ what it states of the two heaps alone.
   follow from the relation and the precondition from a well-formed entry
   (`Kinds.ViewWriteOf.holds`).
 
-This module is below the call effects (`Semantics/Exits/CallEffects.lean`), which
+This module is below the call effects (`Model/Denotational/Exits/CallEffects.lean`), which
 state an element write by these relations.
 -/
 namespace Verification.CallEffects
