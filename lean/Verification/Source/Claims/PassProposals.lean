@@ -526,60 +526,229 @@ def interface (f : FilePlans) (fuel : Nat) (i : Nat) («given» : Option (Std.Ha
       let some ((σ, _), _, isReg) := validWalk.get | return none
       pure (directRead G nodes claimed r.start σ.walk.visits paramCount receiverless aliasEligible, σ.walk.visited, isReg)
   let normal := read.summary.bind (·.normal)
-  -- When the direct walk already visited a returning path through a non-empty
-  -- `.invoke` step whose non-path normal frame entries (`Region.all` / `Region.cls _`,
-  -- which `rebaseAll` leaves unchanged) already force `ofFrame == some .top`,
-  -- `regionalBoth` at that step cannot beat `.top` and `composeGraph` must yield `.top`.
-  let regionalDoomed : Bool :=
-    normal == some .top &&
-    match cachedWalk with
-    | some ((σ, _), _) => Id.run do
-      let isVisitedNonEmpty (l : Nat) : Bool :=
-        match σ.walk.labels[l]?, claimed[l]? with
-        | some lw, some cl => lw.visited && !ExpressionEffects.emptyType G cl.type
-        | _, _ => false
-      let mut preds : Array (List Nat) := Array.replicate n []
-      let mut canRet : Array Bool := Array.replicate n false
-      let mut q : List Nat := []
-      for l in [:n] do
-        if !isVisitedNonEmpty l then continue
-        let some nd := nodes[l]? | continue
-        if nd.continuation matches .ret then
-          canRet := canRet.set! l true
-          q := l :: q
-        for t in successors nd.continuation do
-          if t.label < n && isVisitedNonEmpty t.label then
-            preds := preds.modify t.label (l :: ·)
-      while !q.isEmpty do
-        match q with
-        | [] => break
-        | u :: rest =>
-          q := rest
-          for p in preds[u]! do
-            if !canRet[p]! then
-              canRet := canRet.set! p true
-              q := p :: q
-      for l in [:n] do
-        if !canRet[l]! then continue
-        match σ.walk.labels[l]?, nodes[l]? with
-        | some lw, some nd =>
-          match nd.expression, lw.stepped.bind (·.stepDeriv) with
-          | .invoke _ _ _, some dv =>
-            match ExpressionEffects.selectedEffect dv with
-            | some eff =>
+  -- Componentwise lower bound forced by visited non-empty `.invoke` steps on
+  -- returning paths whose selected effect has no fine-grained `EffectSpec`:
+  -- non-path entries (`Region.all` / `Region.cls _`) are unchanged by rebasing
+  -- and cannot be discharged by freshness, so neither `regionalBoth` nor
+  -- `EffectSpecCheck` can beat this bound on any component.
+  let minNonPathOf (σ : SinglePass.WalkState (Label f) G) : Closed := Id.run do
+    let isVisitedNonEmpty (l : Nat) : Bool :=
+      match σ.walk.labels[l]?, claimed[l]? with
+      | some lw, some cl => lw.visited && !ExpressionEffects.emptyType G cl.type
+      | _, _ => false
+    let mut preds : Array (List Nat) := Array.replicate n []
+    let mut canRet : Array Bool := Array.replicate n false
+    let mut q : List Nat := []
+    for l in [:n] do
+      if !isVisitedNonEmpty l then continue
+      let some nd := nodes[l]? | continue
+      if nd.continuation matches .ret then
+        canRet := canRet.set! l true
+        q := l :: q
+      for t in successors nd.continuation do
+        if t.label < n && isVisitedNonEmpty t.label then
+          preds := preds.modify t.label (l :: ·)
+    while !q.isEmpty do
+      match q with
+      | [] => break
+      | u :: rest =>
+        q := rest
+        for p in preds[u]! do
+          if !canRet[p]! then
+            canRet := canRet.set! p true
+            q := p :: q
+    let mut lb : Closed := keepAll
+    for l in [:n] do
+      if !canRet[l]! then continue
+      match σ.walk.labels[l]?, nodes[l]? with
+      | some lw, some nd =>
+        match nd.expression, lw.stepped.bind (·.stepDeriv) with
+        | .invoke _ _ _, some dv =>
+          match ExpressionEffects.selectedEffect dv with
+          | some eff =>
+            if eff.spec.isNone then
               let nonPath := eff.schema.normal.frame.filter fun (reg, _) =>
                 match reg with | .all | .cls _ => true | _ => false
-              if ofFrame nonPath == some .top then return true
-            | none => pure ()
-          | _, _ => pure ()
+              if let some c := ofFrame nonPath then
+                lb := join lb c
+                if lb == .top then return .top
+          | none => pure ()
         | _, _ => pure ()
-      return false
-    | none => false
+      | _, _ => pure ()
+    return lb.normal
+  let cachedMinNonPath : Closed := match cachedWalk with
+    | some ((σ, _), _) => minNonPathOf σ
+    | none => keepAll
+  let regionalDoomed : Bool := normal == some .top && cachedMinNonPath == .top
+  -- The closed-spec route (`EffectSpecCheck`, mirroring `closedSpecFallbackGoal`
+  -- / `MainAcceptedAt.closedSpec`): reuses the already-completed direct walk
+  -- (`σ.walk`) with hoisted `ProposePrecomp` (no extra `SinglePass.runWalk`)
+  -- to find a strictly tighter closed footprint below the direct route's bound
+  -- (and above `minNonPath`) when fresh local objects, fresh array regions,
+  -- fresh view buffers, or fine-grained callee specs discharge mutations the
+  -- direct route cannot discharge. When `read.fresh` holds, only commits if
+  -- `freshRegion` also certifies so freshness is never lost.
+  let topS : SourceElaboration.ClassSummary := ⟨some .top, some .top⟩
+  let baseS := read.summary.getD topS
+  let baseNorm : Closed := (baseS.normal.getD .top).normal
+  let canClosedSpec : Bool :=
+    !r.fresh && r.confinedEntry == {} && r.effectSpec.isNone && r.regional.isNone && r.poly.isNone &&
+    !isPolyUnit G r &&
+    r.stated.all (fun s => s.regions.isEmpty && s.spec.isNone) &&
+    baseNorm != keepAll &&
+    !(baseNorm.le cachedMinNonPath)
+  let closedSpecRes : Option (SourceElaboration.ClassSummary × EffectSpecCheck.ProposePrecomp (Label f) × EffectSpecCheck.Table) :=
+    if !canClosedSpec then none else
+    match directWalk.get with
+    | some (.ok (σ, reach), codes) =>
+      if σ.walk.visited < reach then none
+      else SinglePass.work "propose: closed spec" (f.fr.workItem i) fun _ =>
+        let lb : Closed := match cachedWalk with
+          | some _ => cachedMinNonPath
+          | none => minNonPathOf σ
+        if baseNorm.le lb then none
+        else
+        let floor : Closed :=
+          { value := if baseNorm.value.le lb.value then baseNorm.value else lb.value
+            array := if baseNorm.array.le lb.array then baseNorm.array else lb.array
+            view := if baseNorm.view.le lb.view then baseNorm.view else lb.view }
+        let precomp := EffectSpecCheck.proposeTablePrecomp G r.program r.claims r.start
+        let img := σ.answers.images I
+        let sums := σ.answers.summaries.toList
+        let acceptsTbl (c : Closed) (ot : Bool) : Option EffectSpecCheck.Table :=
+          let sp := CallEffects.EffectSpec.ofFootprint c.fp
+          let tbl := EffectSpecCheck.proposeTableWithPrecomp G precomp r.start sp {}
+            (fun _ => false) none r.inputs.length (fun _ => []) [] (!ot) r.inputs
+          let goal : EffectSpecCheck.Goal :=
+            { spec := sp, onThrow := ot, freshRegion := false, freshObj := false, freshArrFields := false,
+              confined := {}, table := tbl }
+          if SinglePass.checkWalkEffectSpecFast G img codes sums r.program r.claims r.start goal σ.walk
+              (fun _ => none) none r.inputs.length {} (fun _ => []) [] true r.inputs then
+            some tbl
+          else none
+        let bestWithTbl : Closed × Option EffectSpecCheck.Table :=
+          match acceptsTbl floor false with
+          | some tbl => (floor, some tbl)
+          | none =>
+            -- `floor` was already tested and failed; tighten each component within `[floor, baseNorm]`.
+            let (bestV, tblV) : Footprints.Change × Option EffectSpecCheck.Table :=
+              if baseNorm.value == floor.value then (baseNorm.value, none)
+              else
+                let skipFloor := baseNorm.array == floor.array && baseNorm.view == floor.view
+                match baseNorm.value with
+                | .keep => (.keep, none)
+                | .init =>
+                  if skipFloor then (.init, none)
+                  else match acceptsTbl { baseNorm with value := floor.value } false with
+                    | some tbl => (floor.value, some tbl)
+                    | none => (.init, none)
+                | .scalar =>
+                  match (if skipFloor then none else acceptsTbl { baseNorm with value := floor.value } false) with
+                  | some tbl => (floor.value, some tbl)
+                  | none =>
+                    if floor.value.le .init && floor.value != .init then
+                      match acceptsTbl { baseNorm with value := .init } false with
+                      | some tbl => (.init, some tbl)
+                      | none => (.scalar, none)
+                    else (.scalar, none)
+                | .extend | .grow | .any =>
+                  match (if skipFloor then none else acceptsTbl { baseNorm with value := floor.value } false) with
+                  | some tbl => (floor.value, some tbl)
+                  | none =>
+                    if floor.value.le .scalar && floor.value != .scalar then
+                      match acceptsTbl { baseNorm with value := .scalar } false with
+                      | none => (.any, none)
+                      | some tblS =>
+                        if floor.value.le .init && floor.value != .init then
+                          match acceptsTbl { baseNorm with value := .init } false with
+                          | some tblI => (.init, some tblI)
+                          | none => (.scalar, some tblS)
+                        else (.scalar, some tblS)
+                    else (.any, none)
+            let curA : Closed := { baseNorm with value := bestV }
+            let (bestA, tblA) : Footprints.Change × Option EffectSpecCheck.Table :=
+              if curA.array == floor.array then (curA.array, tblV)
+              else
+                let skipFloor := bestV == floor.value && curA.view == floor.view
+                match curA.array with
+                | .keep | .init | .scalar => (.keep, tblV)
+                | .extend =>
+                  if skipFloor then (.extend, tblV)
+                  else match acceptsTbl { curA with array := floor.array } false with
+                    | some tbl => (floor.array, some tbl)
+                    | none => (.extend, tblV)
+                | .grow =>
+                  match (if skipFloor then none else acceptsTbl { curA with array := floor.array } false) with
+                  | some tbl => (floor.array, some tbl)
+                  | none =>
+                    if floor.array.le .extend && floor.array != .extend then
+                      match acceptsTbl { curA with array := .extend } false with
+                      | some tbl => (.extend, some tbl)
+                      | none => (.grow, tblV)
+                    else (.grow, tblV)
+                | .any =>
+                  match (if skipFloor then none else acceptsTbl { curA with array := floor.array } false) with
+                  | some tbl => (floor.array, some tbl)
+                  | none =>
+                    if floor.array.le .grow && floor.array != .grow then
+                      match acceptsTbl { curA with array := .grow } false with
+                      | none => (.any, tblV)
+                      | some tblG =>
+                        if floor.array.le .extend && floor.array != .extend then
+                          match acceptsTbl { curA with array := .extend } false with
+                          | some tblE => (.extend, some tblE)
+                          | none => (.grow, some tblG)
+                        else (.grow, some tblG)
+                    else (.any, tblV)
+            let curW : Closed := { curA with array := bestA }
+            let (bestW, tblW) : Footprints.Change × Option EffectSpecCheck.Table :=
+              if curW.view == floor.view then (curW.view, tblA)
+              else
+                let skipFloor := bestV == floor.value && bestA == floor.array
+                match curW.view with
+                | .keep | .init | .scalar | .extend => (.keep, tblA)
+                | .grow =>
+                  if skipFloor then (.grow, tblA)
+                  else match acceptsTbl { curW with view := floor.view } false with
+                    | some tbl => (floor.view, some tbl)
+                    | none => (.grow, tblA)
+                | .any =>
+                  match (if skipFloor then none else acceptsTbl { curW with view := floor.view } false) with
+                  | some tbl => (floor.view, some tbl)
+                  | none =>
+                    if floor.view.le .grow && floor.view != .grow then
+                      match acceptsTbl { curW with view := .grow } false with
+                      | some tbl => (.grow, some tbl)
+                      | none => (.any, tblA)
+                    else (.any, tblA)
+            ({ value := bestV, array := bestA, view := bestW }, tblW)
+        let (best, tblNorm?) := bestWithTbl
+        if best == .top || !(best.le baseNorm && !baseNorm.le best) then none
+        else
+          match tblNorm? with
+          | none => none
+          | some tblNorm =>
+            let (ot, tblFinal) := match acceptsTbl best true with
+              | some tblT => (true, tblT)
+              | none => (false, tblNorm)
+            let freshOk : Bool :=
+              if !read.fresh then true
+              else
+                let sp := CallEffects.EffectSpec.ofFootprint best.fp
+                let goal : EffectSpecCheck.Goal :=
+                  { spec := sp, onThrow := ot, freshRegion := true, freshObj := false, freshArrFields := false,
+                    confined := {}, table := tblFinal }
+                SinglePass.checkWalkEffectSpecFast G img codes sums r.program r.claims r.start goal σ.walk
+                  (fun _ => none) none r.inputs.length {} (fun _ => []) [] true r.inputs
+            if !freshOk then none
+            else some (⟨some best, some (if ot then best else .top)⟩, precomp, tblFinal)
+    | _ => none
+  let closedSpecS : Option SourceElaboration.ClassSummary := closedSpecRes.map (·.1)
   -- The regional route: the walk under the regional fallback at `top`, run
-  -- where the direct route's footprint is more than keep/keep (no footprint
-  -- is below it).
+  -- where neither the direct route nor the closed-spec route reached keep/keep
+  -- (no footprint is below it).
   let (regionalS, visitsB) : Option SourceElaboration.ClassSummary × Nat :=
-    if normal == some keepAll || r.effectSpec.isSome || regionalDoomed then (none, 0) else
+    if normal == some keepAll || closedSpecS.bind (·.normal) == some keepAll || r.effectSpec.isSome || regionalDoomed then (none, 0) else
     match regionalWalk.get with
     | none => (none, 0)
     | some (resB, _) =>
@@ -620,13 +789,19 @@ def interface (f : FilePlans) (fuel : Nat) (i : Nat) («given» : Option (Std.Ha
     | .error _ => (none, 0)
   -- The route of the less normal bound, its summary (`top` at an exit no
   -- composition settles): the member's summary.
-  let topS : SourceElaboration.ClassSummary := ⟨some .top, some .top⟩
-  let (S, usedRegional) := match read.summary, regionalS with
+  let (S12, usedReg12) : SourceElaboration.ClassSummary × Bool := match read.summary, regionalS with
     | some a, some b => if (b.normal.getD .top).le (a.normal.getD .top) && !(a.normal.getD .top).le (b.normal.getD .top)
         then (b, true) else (a, false)
     | some a, none => (a, false)
     | none, some b => (b, true)
     | none, none => (topS, false)
+  let (S, usedRegional, usedClosedSpec) : SourceElaboration.ClassSummary × Bool × Bool := match closedSpecS with
+    | some c =>
+      let cn : Closed := c.normal.getD .top
+      let sn : Closed := S12.normal.getD .top
+      if cn.le sn && !sn.le cn then (c, true, true)
+      else (S12, usedReg12, false)
+    | none => (S12, usedReg12, false)
   let fresh := read.fresh && !usedRegional && !fromRegional &&
     r.stated.all (fun s => s.regions.isEmpty && s.spec.isNone && (S.normal.getD .top).le s.closed)
   let retAllInert : Bool :=
@@ -641,8 +816,11 @@ def interface (f : FilePlans) (fuel : Nat) (i : Nat) («given» : Option (Std.Ha
           CallEffects.EffectSpec × Bool × EffectSpecCheck.ConfinedEntry × Option (List Nat) × Bool :=
         match r.effectSpec with
         | some (sp, ot) => (sp, ot, r.confinedEntry, r.publicEntry, !ot)
-        | none => ({ entries := [], dflt := .any }, false, {}, none, false)
-      let wantFR := r.effectSpec.isSome || fresh || r.fresh
+        | none =>
+          if usedClosedSpec then
+            let (fp, onT) := S.format
+            (CallEffects.EffectSpec.ofFootprint fp.fp, onT, {}, none, !onT)
+          else ({ entries := [], dflt := .any }, false, {}, none, false)
       match directWalk.get with
       | none => (false, false, false)
       | some (res, codes) =>
@@ -664,8 +842,15 @@ def interface (f : FilePlans) (fuel : Nat) (i : Nat) («given» : Option (Std.Ha
             let ownedFn : Nat → List Nat := match confOpt with
               | some c => fun l => if c.framedNodes.contains l then (c.at l).owned else []
               | none => fun _ => []
-            let tbl := EffectSpecCheck.proposeTable G r.program r.claims r.start sp ce
-              (fun _ => false) pub r.inputs.length ownedFn [] useTO r.inputs
+            let tbl :=
+              match closedSpecRes with
+              | some (_, precompCS, tblCS) =>
+                if usedClosedSpec && r.effectSpec.isNone then tblCS
+                else EffectSpecCheck.proposeTableWithPrecomp G precompCS r.start sp ce
+                  (fun _ => false) pub r.inputs.length ownedFn [] useTO r.inputs
+              | none =>
+                EffectSpecCheck.proposeTable G r.program r.claims r.start sp ce
+                  (fun _ => false) pub r.inputs.length ownedFn [] useTO r.inputs
             let retNodes := (List.range n).filter fun l =>
               match σ.walk.labels[l]?, nodes[l]? with
               | some lw, some nd => lw.visited && (nd.continuation matches .ret)
@@ -673,7 +858,7 @@ def interface (f : FilePlans) (fuel : Nat) (i : Nat) («given» : Option (Std.Ha
             let (candFR, candFO, candFAF) :=
               if retNodes.isEmpty then (false, false, false)
               else
-                retNodes.foldl (init := (wantFR, true, true)) fun (cfr, cfo, cfaf) l =>
+                retNodes.foldl (init := (true, true, true)) fun (cfr, cfo, cfaf) l =>
                   if !cfr && !cfo && !cfaf then (false, false, false)
                   else match nodes[l]?, claimed[l]? with
                   | some nd, some cl =>
@@ -688,7 +873,7 @@ def interface (f : FilePlans) (fuel : Nat) (i : Nat) («given» : Option (Std.Ha
               let check (fr fo faf : Bool) : Bool :=
                 let goal : EffectSpecCheck.Goal :=
                   { spec := sp, onThrow := ot, freshRegion := fr, freshObj := fo, freshArrFields := faf, confined := ce, table := tbl }
-                SinglePass.checkWalkEffectSpec G (σ.answers.images I) codes σ.answers.summaries.toList
+                SinglePass.checkWalkEffectSpecFast G (σ.answers.images I) codes σ.answers.summaries.toList
                   r.program r.claims r.start goal σ.walk (fun _ => none) pub r.inputs.length ce ownedFn [] useTO r.inputs
               if check candFR candFO candFAF then (candFR, candFO, candFAF)
               else (candFR && check true false false, candFO && check false true false, candFAF && check false false true)
@@ -1145,6 +1330,7 @@ private def staticMustBeTopNormal {σ ι : Type} [LabelStore.Labels ι] [LabelSt
         | [.arrs L S] | [.callable _ _ L S _] =>
           let effs := (L.map (·.effect)) ++ (S.map (·.effect))
           !effs.isEmpty && effs.all fun eff =>
+            eff.spec.isNone &&
             let nonPath := eff.schema.normal.frame.filter fun (reg, _) =>
               match reg with | .all | .cls _ => true | _ => false
             ofFrame nonPath == some .top
@@ -1346,6 +1532,7 @@ private def staticCannotTightenWritten {σ ι : Type} [LabelStore.Labels ι] [La
         | [.arrs L S] | [.callable _ _ L S _] =>
           let effs := (L.map (·.effect)) ++ (S.map (·.effect))
           !effs.isEmpty && effs.all fun eff =>
+            eff.spec.isNone &&
             let nonPath := eff.schema.normal.frame.filter fun (reg, _) =>
               match reg with | .all | .cls _ => true | _ => false
             let nonPathT := eff.schema.exceptional.frame.filter fun (reg, _) =>

@@ -3925,15 +3925,21 @@ for (const [file, call] of [
   assert.equal(runExample(negative("invalid-bitwise-and-out-of-bounds"),
     '(() => { const a = fenwickBuildUnchecked([1, 1]); return JSON.stringify([a.length, Object.keys(a), 3 in a, a[3] === undefined]); })()'),
     '[5,["0","1","2","4"],false,true]', "invalid-bitwise-and-out-of-bounds: the unchecked parent write leaves hole 3 reading undefined at number");
-  assert.equal(runPlain(ofKind("for-of-inferred-effect-refused", ["gap"]),
+  assert.equal(runPlain(ofKind("for-of-inferred-effect", ["positive"]),
     'label({ name: "a" }, [1, 2])'),
-    "a", "for-of-inferred-effect-refused: the loop leaves the caller's narrowed field unchanged");
+    "a", "for-of-inferred-effect: the loop leaves the caller's narrowed field unchanged");
   assert.deepEqual(runPlain(ofKind("for-of-inferred-effect-controls", ["positive"]),
     '[labelStated({ name: "a" }, [1, 2]), labelIndexed({ name: "a" }, [1, 2])]'),
     ["a", "a"], "for-of-inferred-effect-controls: both loops leave the caller's narrowed field unchanged");
+  assert.equal(runPlain(ofKind("for-of-inferred-effect-general", ["positive"]),
+    '(() => { const out = [0]; const r = keepAfterGeneral({ name: "ok" }, [1, 2], [[3]], "ab", out, { value: 4, kids: [{ value: 5, kids: [] }] }); return `${r}:${keepOnThrow({ name: "t" }, 3)}:${out.join(",")}`; })()'),
+    "ok:t:0,1,2", "for-of-inferred-effect-general: all helpers preserve the caller's narrowed field, keepOnThrow preserves across try/catch, and appendAll extends out");
   assert.equal(runExample(negative("invalid-for-of-inferred-effect"),
     '(() => { const o = { name: "a" }; return label(o, [o]); })()'),
     null, "invalid-for-of-inferred-effect: the loop's body writes null to the narrowed field");
+  assert.equal(runExample(negative("invalid-for-of-inferred-effect-alias"),
+    '(() => { const o = { name: "a" }; return label(true, o, [1]); })()'),
+    null, "invalid-for-of-inferred-effect-alias: conditionally returned caller record is mutated to null");
   assert.deepEqual(runPlain(ofKind("descending-loop-2d-dp", ["positive"]),
     '[lcsTable(["a", "b", "c"], ["a", "c"]), lcsTable([], ["x"]), lcsTable(["a", "b"], ["c", "d"])]'),
     [2, 0, 0], "descending-loop-2d-dp: 2D DP table computes LCS length cleanly");
