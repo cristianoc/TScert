@@ -1173,9 +1173,8 @@ private theorem heap_val_isVal {n : Nat} {W : WorldT n} {h : Heap} (hh : HeapOk 
     | field _ | cell _ | elem =>
       have hc := hsh.1
       cases v <;> simp_all [Cat, isSourceVal, isVal]
-    | spine f => cases f with
-      | array => obtain ⟨ls, rfl⟩ := hsh.1; rfl
-      | view f N => obtain ⟨cs, rfl, _⟩ := hsh.1; rfl
+    | arraySpine => obtain ⟨ls, rfl⟩ := hsh.1; rfl
+    | viewSpine f N _ => obtain ⟨cs, rfl, _⟩ := hsh.1; rfl
     | identity => rw [hsh.1]; rfl
 
 private theorem merge_readPath_eq [DecidableEq ι] {G : NormalGraph ι} {Γ : List (Ty ι)} {k : Knowledge}

@@ -201,7 +201,7 @@ theorem writeKeeps_ne {k : Knowledge} {i : Nat} {fld g : PropKey}
         cases b with
         | field key => simp only [SlotRole] at h1 h2; exact hgf' (h2.1.trans h1.1.symm)
         | cell key => simp only [SlotRole] at h1 h2; exact hgf' (h2.1.trans h1.1.symm)
-        | spine f => cases f <;> simp only [SlotRole] at h1 h2 <;> first | exact hgf' (h2.trans h1.symm) | exact h1.elim
+        | arraySpine => simp only [SlotRole] at h1 h2; exact hgf' (h2.trans h1.symm)
         | _ => simp [SlotRole] at h1
 
 theorem write_inv {f h a b h' t} (ha : isVal a = true) (hb : isVal b = true)

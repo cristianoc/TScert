@@ -4464,9 +4464,7 @@ private theorem elemCell_grown {h h' : Heap} {r : Tm} {nw : Nat} {W : WorldT nw}
     rw [hv] at hu; cases hu
     cases role with
     | mk b o =>
-      cases b with
-      | spine f => cases f <;> simp [Role.kind, BaseRole.kind] at hkrole
-      | _ => simp_all [Role.kind, BaseRole.kind, Shape, Cat, isSourceVal]
+      cases b <;> simp_all [Role.kind, BaseRole.kind, Shape, Cat, isSourceVal]
 
 open HeapKnowledge in
 /-- Whether a call growing its receiver's spine keeps a guard target at an old
@@ -5706,7 +5704,7 @@ theorem appendKept_holds {G : NormalGraph ι} {Γ : List (Ty ι)} {eff : Effect}
                       rcases hgrow l u hl with hk' | ⟨hsp2, -⟩
                       · exact hk'
                       · rw [hsp] at hsp2; cases hsp2; exact absurd rfl hne
-                  have htarg : ∃ o, roleAt W target = some (.owned o (.spine .array)) := by
+                  have htarg : ∃ o, roleAt W target = some (.owned o .arraySpine) := by
                     obtain ⟨flds, cd, oid, hoi⟩ : ∃ flds cd oid, ρ i = .objAt flds cd oid := by
                       cases hρi : ρ i <;> rw [hρi] at hsp <;> simp [Footprints.spineOf, Footprints.fieldsOf] at hsp
                       exact ⟨_, _, _, rfl⟩
@@ -5722,7 +5720,7 @@ theorem appendKept_holds {G : NormalGraph ι} {Γ : List (Ty ι)} {eff : Effect}
                       cases role with
                       | mk b o =>
                         cases b with
-                        | spine f => cases f with | array => exact ⟨o, rfl⟩ | view => simp [SlotRole] at hsr
+                        | arraySpine => exact ⟨o, rfl⟩
                         | _ => simp [SlotRole] at hsr
                   exact IndexWrites.denseAppendAtomsCore_holds hda htarg (hls'_eq ▸ hmax') he hk hok hρ hsp hb hsi a ha hcd
               | cons _ _ => cases ha
@@ -6550,9 +6548,8 @@ private theorem nonView_readPath {n : Nat} {W : WorldT n} {h h' : Heap}
             cases r with
             | mk b o =>
               cases b with
-              | spine sf => cases sf with
-                | array => obtain ⟨_, h⟩ := hsh.1; cases h
-                | view _ _ _ => rw [hrw] at hsr; exact hsr
+              | arraySpine => obtain ⟨_, h⟩ := hsh.1; cases h
+              | viewSpine _ _ _ => rw [hrw] at hsr; exact hsr
               | _ => simp [Shape, Cat, isSourceVal] at hsh
           rw [hnv l u hu hne]
           exact nonView_readPath hok hnv hsh.2 hr
@@ -6596,9 +6593,8 @@ private theorem nonView_readGuard {n : Nat} {W : WorldT n} {h h' : Heap}
             cases r with
             | mk b o =>
               cases b with
-              | spine sf => cases sf with
-                | array => obtain ⟨_, h⟩ := hsh.1; cases h
-                | view _ _ _ => rw [hrw] at hsr; exact hsr
+              | arraySpine => obtain ⟨_, h⟩ := hsh.1; cases h
+              | viewSpine _ _ _ => rw [hrw] at hsr; exact hsr
               | _ => simp [Shape, Cat, isSourceVal] at hsh
           rw [hnv l u hu hne]
           exact nonView_readGuard hok hnv hsh.2 hr
@@ -6829,13 +6825,10 @@ private theorem arrayPath_spine_kept {G : NormalGraph ι} {Γ : List (Ty ι)}
         cases role with
         | mk b o =>
           cases b with
-          | spine fl =>
-            cases fl with
-            | array =>
-              obtain ⟨u', hu', hsh⟩ := hok.2 st _ hro
-              rw [hu] at hu'; cases hu'
-              obtain ⟨_, h, -⟩ := hsh.1
-            | view _ _ _ => simp [SlotRole] at hsr
+          | arraySpine =>
+            obtain ⟨u', hu', hsh⟩ := hok.2 st _ hro
+            rw [hu] at hu'; cases hu'
+            obtain ⟨_, h, -⟩ := hsh.1
           | _ => simp [SlotRole] at hsr
     | _ => simp [Footprints.spineOf, Footprints.fieldsOf] at hsp
   exact ⟨hrp', by rw [hnv st u hu hne_view]; exact hspu⟩
@@ -8036,7 +8029,7 @@ private theorem freshCallBufferApart_holds {stable : Nat → String → Bool} {G
       have hmemRef : Ref.view st f m (fs.lookup arraySpineKey).isNone ∈ refs (.viewAt fs oid st f m) := by
         simp [refs]
       obtain ⟨bw, ov, hrole⟩ := (hrb _ hmemRef).2
-      obtain ⟨u, hu, ⟨cs, rfl, -⟩, -⟩ := hok.2 st ⟨.spine (.view f m bw), ov⟩ hrole
+      obtain ⟨u, hu, ⟨cs, rfl, -⟩, -⟩ := hok.2 st ⟨.viewSpine f m bw, ov⟩ hrole
       have hbwLt : bw < h.length := hok.view_buf_lt hu
       have hmemReg : (Footprints.Region.viewBuffer s p).mem ρ h st = true := by
         simp [Footprints.Region.mem, hw, HeapKnowledge.viewBufferOf, HeapKnowledge.descriptorSpine, hu]

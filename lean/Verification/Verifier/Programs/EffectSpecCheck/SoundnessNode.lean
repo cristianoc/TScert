@@ -158,11 +158,8 @@ private theorem captureFieldsSpec_keeps {m₀ n : Nat} {W : WorldT n} {h h' : He
             | mk base o =>
               cases base with
               | field _ | cell _ => exact ⟨rfl, by simp [Role.kind, BaseRole.kind], by simp [Role.kind, BaseRole.kind]⟩
-              | spine sf =>
-                cases sf with
-                | array => exact absurd hsr hne_k
-                | view _ _ _ => simp [SlotRole] at hsr
-              | elem | identity => simp [SlotRole] at hsr
+              | arraySpine => exact absurd hsr hne_k
+              | elem | viewSpine _ _ _ | identity => simp [SlotRole] at hsr
           obtain ⟨v, hv, hcat, -⟩ := hok.2 l' role hrl
           have hna : isArr v = false := by
             have hcc := Cat.category hcat
@@ -1935,11 +1932,8 @@ theorem checkNode_sound_normal_full_gen {G : NormalGraph ι} {images : InstanceI
                                   cases base with
                                   | field _ => exact .inl rfl
                                   | cell _ => exact .inr rfl
-                                  | spine sf =>
-                                    cases sf with
-                                    | array => exact absurd hsr hpp.2
-                                    | view _ _ _ => cases hsr
-                                  | elem | identity => cases hsr
+                                  | arraySpine => exact absurd hsr hpp.2
+                                  | elem | viewSpine _ _ _ | identity => cases hsr
                               exact hsat.purePrefix hpp.1 loc hlt₀ role hrl hk
                           · exact specKeepsBaseRegion_sound hok₀ hρ₀ hpub hwf hsat.holds hkb' hlt₀ hrm
                         · unfold HeapExpressionRules.stableFirst at hsf

@@ -107,18 +107,15 @@ theorem HeapOk.categories {n : Nat} {W : WorldT n} {h : Heap} (hok : HeapOk n W 
       cases r with
       | mk b o =>
         cases b with
-        | spine f =>
-          cases f with
-          | array =>
-            obtain ⟨ls, rfl⟩ := hc; simp [SlotRole] at hs
-            simp [hs, Selector.selects, Selector.arrays, Selector.has, contentsCategory]
-          | view N _ _ => simp [SlotRole] at hs
+        | arraySpine =>
+          obtain ⟨ls, rfl⟩ := hc; simp [SlotRole] at hs
+          simp [hs, Selector.selects, Selector.arrays, Selector.has, contentsCategory]
         | field _ | cell _ =>
           simp only [SlotRole] at hs
           obtain ⟨rfl, hs⟩ := hs
           simp only [hs, ite_false]
           cases u <;> simp_all [Cat, isSourceVal, Selector.selects, Selector.values, Selector.has, contentsCategory]
-        | elem | identity => simp [SlotRole] at hs
+        | elem | viewSpine _ _ _ | identity => simp [SlotRole] at hs
   cells s ls l u hs hl hu := by
     obtain ⟨⟨o, hr⟩, -⟩ := hok.entries_cells hs hl
     obtain ⟨u', hu', hc, -⟩ := hok.2 l _ hr

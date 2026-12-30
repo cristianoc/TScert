@@ -126,7 +126,7 @@ key. -/
 def binding (A : Fam) : Capability := ⟨valueField, fun r T => r.base = .cell valueField ∧ T = A⟩
 
 /-- An array's spine, of the spine type `A`. -/
-def arraySpine (A : Fam) : Capability := ⟨arraySpineKey, fun r T => r.base = .spine .array ∧ T = A⟩
+def arraySpine (A : Fam) : Capability := ⟨arraySpineKey, fun r T => r.base = .arraySpine ∧ T = A⟩
 
 theorem objectEntries_snd {k : Nat} {rs : List Role} {cs : List (Ctr k)}
     (h : rs.length = cs.length) : (objectEntries rs cs).map Prod.snd = cs ++ [idCtr] := by
@@ -168,9 +168,9 @@ theorem binding_holds_cell {k : Nat} (W : WorldT k) (A : Fam) :
 
 /-- **An array's spine slot is an array spine.** -/
 theorem arraySpine_holds_array {k : Nat} (W : WorldT k) (A : Fam) :
-    (arraySpine A).Holds (appendWs W (objectEntries [.spine .array] [res A]))
+    (arraySpine A).Holds (appendWs W (objectEntries [.arraySpine] [res A]))
       [(arraySpineKey, (entries W).length)] :=
-  holds_alloc W (ns := [arraySpineKey]) (rs := [.spine .array]) (As := [A])  (by simp) rfl rfl
+  holds_alloc W (ns := [arraySpineKey]) (rs := [.arraySpine]) (As := [A])  (by simp) rfl rfl
     (i := 0) (by simp) rfl ⟨rfl, rfl⟩
 
 /-- A field write's target is a field location, a binding write's a cell. -/
@@ -308,7 +308,7 @@ not of the tag's category. -/
 def _root_.Verification.StorageRole.concrete : StorageRole → PropKey → Val → Option Role
   | .field, k, v => if isSourceVal v = true then some (.field k) else none
   | .cell, k, v => if isSourceVal v = true then some (.cell k) else none
-  | .arraySpine, _, .arr _ => some (.spine .array)
+  | .arraySpine, _, .arr _ => some .arraySpine
   | _, _, _ => none
 
 /-- **Tag to role**: the recorded role is one the tag names, of the key it
@@ -325,7 +325,7 @@ theorem _root_.Verification.StorageRole.concrete_permits {s : StorageRole} {k : 
 /-- **A recorded role has the key it was recorded at**, where it is a field
 or a cell. -/
 theorem _root_.Verification.StorageRole.concrete_key {s : StorageRole} {k : PropKey} {v : Val} {r : Role}
-    (h : s.concrete k v = some r) : r.key? = some k ∨ r = .spine .array := by
+    (h : s.concrete k v = some r) : r.key? = some k ∨ r = .arraySpine := by
   unfold StorageRole.concrete at h
   split at h
   · split at h <;> cases h; exact .inl rfl
@@ -350,7 +350,7 @@ theorem _root_.Verification.StorageRole.concrete_cat {s : StorageRole} {k : Prop
 
 /-- **A recorded role is no view spine.** -/
 theorem _root_.Verification.StorageRole.concrete_plain {s : StorageRole} {k : PropKey} {v : Val} {r : Role}
-    (h : s.concrete k v = some r) : ∀ f N buf, r.base ≠ .spine (.view f N buf) := by
+    (h : s.concrete k v = some r) : ∀ f N buf, r.base ≠ .viewSpine f N buf := by
   intro f N buf hr
   unfold StorageRole.concrete at h
   split at h
@@ -452,7 +452,7 @@ theorem concreteRoles_spec : ∀ {ss : List StorageRole} {ks : List PropKey} {vs
 
 /-- **Recorded roles are no view spines.** -/
 theorem concreteRoles_plain {ss : List StorageRole} {ks : List PropKey} {vs : List Val} {rs : List Role}
-    (h : concreteRoles ss ks vs = some rs) : ∀ r ∈ rs, ∀ f N buf, r.base ≠ .spine (.view f N buf) := by
+    (h : concreteRoles ss ks vs = some rs) : ∀ r ∈ rs, ∀ f N buf, r.base ≠ .viewSpine f N buf := by
   intro r hr f N buf
   obtain ⟨hl, hkl, hrl, hall⟩ := concreteRoles_spec h
   obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem hr

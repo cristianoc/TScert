@@ -424,9 +424,9 @@ structure ViewWrite {n n' : Nat} (W : WorldT n) (h : Heap) (W' : WorldT n') (h' 
   le : n' ≤ n
   ext : WExt (trunc n' le W) W'
   ok : HeapOk n' W' h'
-  keep : ∀ (l : Nat) (r : Role), roleAt W l = some r → (∀ f N buf, r.base ≠ .spine (.view f N buf)) → h'[l]? = h[l]?
+  keep : ∀ (l : Nat) (r : Role), roleAt W l = some r → (∀ f N buf, r.base ≠ .viewSpine f N buf) → h'[l]? = h[l]?
   grow : ∀ (l : Nat) (f : ViewFormat) (N buf : Nat) (o : ComponentTag) (cs cs' : List Nat),
-    roleAt W l = some (.owned o (.spine (.view f N buf))) →
+    roleAt W l = some (.owned o (.viewSpine f N buf)) →
     h[l]? = some (Tm.viewSpine f buf cs) → h'[l]? = some (Tm.viewSpine f buf cs') →
     ∀ c ∈ cs', c ∈ cs ∨ h.length ≤ c
 
@@ -439,14 +439,14 @@ theorem roleAt (hw : ViewWrite W h W' h') {l : Nat} {r : Role} (hl : Verificatio
 
 /-- **An array's spine is kept.** -/
 theorem keeps_array (hw : ViewWrite W h W' h') {l : Nat} {o : ComponentTag}
-    (hl : Verification.roleAt W l = some (.owned o (.spine .array))) :
+    (hl : Verification.roleAt W l = some (.owned o .arraySpine)) :
     h'[l]? = h[l]? := hw.keep l _ hl (fun f N buf hN => by cases hN)
 
 /-- **An old view spine holds a replacement view spine of its fixed format,
 buffer and length, whose cells are element cells of the exit world and locations
 of the exit heap.** -/
 theorem view_spine (hw : ViewWrite W h W' h') {l : Nat} {f : ViewFormat} {N buf : Nat} {o : ComponentTag}
-    (hl : Verification.roleAt W l = some (.owned o (.spine (.view f N buf)))) :
+    (hl : Verification.roleAt W l = some (.owned o (.viewSpine f N buf))) :
     ∃ cs', h'[l]? = some (Tm.viewSpine f buf cs') ∧ cs'.length = N ∧
       ∀ c ∈ cs', (∃ oc, Verification.roleAt W' c = some (.owned oc .elem)) ∧ c < h'.length := by
   obtain ⟨u, hu, ⟨cs', rfl, hlen⟩, -⟩ := hw.ok.2 l _ (hw.roleAt hl)
@@ -481,12 +481,10 @@ theorem changes (hw : ViewWrite W h W' h') (hok : HeapOk n W h) (w : CallEffects
     cases r with
     | mk b o =>
       cases b with
-      | spine f =>
-        cases f with
-        | array => exact ⟨ls, by rw [hw.keeps_array hr, hl], rfl⟩
-        | view fm N buf =>
-          obtain ⟨cs, he, -⟩ := hc
-          cases he
+      | arraySpine => exact ⟨ls, by rw [hw.keeps_array hr, hl], rfl⟩
+      | viewSpine fm N buf =>
+        obtain ⟨cs, he, -⟩ := hc
+        cases he
       | field _ | cell _ | elem => simp [Cat, isSourceVal] at hc
       | identity => simp [Cat] at hc
 
@@ -545,16 +543,14 @@ theorem ViewWrite.frame_iff {n n' : Nat} {W : WorldT n} {h : Heap} {W' : WorldT 
       cases r with
       | mk b o =>
         cases b with
-        | spine sf =>
-          cases sf with
-          | array => exact ⟨v, by rw [hw.keeps_array hr, hv], .inl rfl⟩
-          | view f N buf =>
-            obtain ⟨cs, rfl, hcs⟩ := hc
-            obtain ⟨cs', hcs', hlen', -⟩ := hw.view_spine hr
-            refine ⟨_, hcs', .inr ⟨_, List.mem_singleton.mpr rfl, ?_, ?_⟩⟩
-            · simp [Footprints.Region.mem, hv, Footprints.Selector.selects, contentsCategory,
-                Footprints.Selector.has]
-            · exact .inr (.inr (.inr ⟨f, buf, cs, cs', rfl, rfl, by omega, hw.grow l f N buf o cs cs' hr hv hcs'⟩))
+        | arraySpine => exact ⟨v, by rw [hw.keeps_array hr, hv], .inl rfl⟩
+        | viewSpine f N buf =>
+          obtain ⟨cs, rfl, hcs⟩ := hc
+          obtain ⟨cs', hcs', hlen', -⟩ := hw.view_spine hr
+          refine ⟨_, hcs', .inr ⟨_, List.mem_singleton.mpr rfl, ?_, ?_⟩⟩
+          · simp [Footprints.Region.mem, hv, Footprints.Selector.selects, contentsCategory,
+              Footprints.Selector.has]
+          · exact .inr (.inr (.inr ⟨f, buf, cs, cs', rfl, rfl, by omega, hw.grow l f N buf o cs cs' hr hv hcs'⟩))
         | field _ | cell _ | elem | identity =>
           exact ⟨v, by rw [hw.keep l _ hr (fun f N buf hN => by cases hN), hv], .inl rfl⟩
   · rintro ⟨⟨hle, hx⟩, hok', hlen', hall⟩
@@ -582,9 +578,8 @@ theorem ViewWrite.frame_iff {n n' : Nat} {W : WorldT n} {h : Heap} {W' : WorldT 
         cases r with
         | mk b o =>
           cases b with
-          | spine sf => cases sf with
-            | array => cases hcv
-            | view f N buf => exact absurd rfl (hne f N buf)
+          | arraySpine => cases hcv
+          | viewSpine f N buf => exact absurd rfl (hne f N buf)
           | field _ | cell _ | elem | identity => cases hcv
     · obtain ⟨v', hv', hor⟩ := step hl
       rw [hl'] at hv'; cases hv'

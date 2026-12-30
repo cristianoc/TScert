@@ -528,14 +528,12 @@ theorem viewSpine_buf_of_rolesPreserved {n₀ n : Nat} {W₀ : WorldT n₀} {W :
   obtain ⟨u1, hu1, hcat1, -⟩ := hok.2 l rk hrkW
   rw [hget] at hu1; cases hu1
   cases hbk : rk.base with
-  | spine sf =>
-    cases sf with
-    | array => simp only [Cat, hbk] at hcat1; obtain ⟨_, hEq⟩ := hcat1; cases hEq
-    | view f' N' b' =>
-      simp only [Cat, hbk] at hcat0 hcat1
-      obtain ⟨cs1, hEq1, -⟩ := hcat1; cases hEq1
-      obtain ⟨cs0, hEq0, -⟩ := hcat0; subst hEq0
-      exact ⟨cs0, hu0⟩
+  | arraySpine => simp only [Cat, hbk] at hcat1; obtain ⟨_, hEq⟩ := hcat1; cases hEq
+  | viewSpine f' N' b' =>
+    simp only [Cat, hbk] at hcat0 hcat1
+    obtain ⟨cs1, hEq1, -⟩ := hcat1; cases hEq1
+    obtain ⟨cs0, hEq0, -⟩ := hcat0; subst hEq0
+    exact ⟨cs0, hu0⟩
   | field _ | cell _ | elem =>
     simp only [Cat, hbk, isSourceVal] at hcat1; cases hcat1
   | identity =>
@@ -554,14 +552,12 @@ theorem viewSpine_buf_to_ext {n₀ n : Nat} {W₀ : WorldT n₀} {W : WorldT n}
   obtain ⟨u1, hu1, hcat1, -⟩ := hok.2 l rk hrkW
   rw [hget] at hu0; cases hu0
   cases hbk : rk.base with
-  | spine sf =>
-    cases sf with
-    | array => simp only [Cat, hbk] at hcat0; obtain ⟨_, hEq⟩ := hcat0; cases hEq
-    | view f' N' b' =>
-      simp only [Cat, hbk] at hcat0 hcat1
-      obtain ⟨cs0', hEq0, -⟩ := hcat0; cases hEq0
-      obtain ⟨cs1, hEq1, -⟩ := hcat1; subst hEq1
-      exact ⟨cs1, hu1⟩
+  | arraySpine => simp only [Cat, hbk] at hcat0; obtain ⟨_, hEq⟩ := hcat0; cases hEq
+  | viewSpine f' N' b' =>
+    simp only [Cat, hbk] at hcat0 hcat1
+    obtain ⟨cs0', hEq0, -⟩ := hcat0; cases hEq0
+    obtain ⟨cs1, hEq1, -⟩ := hcat1; subst hEq1
+    exact ⟨cs1, hu1⟩
   | field _ | cell _ | elem =>
     simp only [Cat, hbk, isSourceVal] at hcat0; cases hcat0
   | identity =>
@@ -892,10 +888,7 @@ theorem nonSpineField_isFieldLoc {n₀ : Nat} {W₀ : WorldT n₀} {initial : He
     | _ => simp [Region.isNonSpineField] at hnf
   unfold isFieldLoc
   rw [hrole]
-  cases hb : role.base with
-  | spine sf =>
-    cases sf <;> simp [hb, Role.kind, BaseRole.kind, KindSet.contains, KindSet.fieldsAndCells] at hfc
-  | _ =>
+  cases hb : role.base <;>
     simp [hb, Role.kind, BaseRole.kind, KindSet.contains, KindSet.fieldsAndCells] at hfc ⊢
 
 theorem nonSpineField_mem_allFields {n₀ : Nat} {W₀ : WorldT n₀} {initial : Heap} {entry : Env}

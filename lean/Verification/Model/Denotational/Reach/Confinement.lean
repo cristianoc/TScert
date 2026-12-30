@@ -1094,12 +1094,16 @@ theorem steps_writeAt_val_confined {n k : Nat} {W : WorldT n} {h h' : Heap} {f :
           exact ⟨(f, loc), ⟨lookup_mem_pair hlu, hf⟩, rfl⟩
         have hloc_role : SlotRole f (roleAt W loc) :=
           hrefL _ (TolerantFrames.Reach.slot_mem_refs (c := cc) (i := oid) (lookup_mem_pair hlu))
-        have hne_spine : ∀ {s : Nat} {sf o}, roleAt W s = some (.owned o (.spine sf)) → s ≠ loc := by
-          intro s sf o hrs heq
+        have hne_spine : ∀ {s : Nat} {r : Role}, roleAt W s = some r → r.kind.isSpine = true → s ≠ loc := by
+          intro s r hrs hsp heq
           subst heq
           rw [hrs] at hloc_role
-          cases sf <;> simp only [SlotRole, Role.owned] at hloc_role
-          exact hf hloc_role
+          cases r with
+          | mk b o =>
+            cases b with
+            | arraySpine => simp only [SlotRole] at hloc_role; exact hf hloc_role
+            | viewSpine _ _ _ => simp only [SlotRole] at hloc_role
+            | field _ | cell _ | elem | identity => simp [Role.kind, BaseRole.kind, Kind.isSpine] at hsp
         refine ⟨by simp, ?_, ?_, ?_⟩
         · intro m hm hnp u hu
           by_cases hml : m = loc
@@ -1134,7 +1138,7 @@ theorem steps_writeAt_val_confined {n k : Nat} {W : WorldT n} {h h' : Heap} {f :
                     cases r with
                     | mk b o =>
                       cases b with
-                      | spine sf => exact hne_spine hrole
+                      | arraySpine | viewSpine _ _ _ => exact hne_spine hrole rfl
                       | field _ => rw [hrole] at hsr; exact (hsr.2 rfl).elim
                       | cell _ => rw [hrole] at hsr; exact (hsr.2 rfl).elim
                       | elem | identity => rw [hrole] at hsr; exact hsr.elim
@@ -1153,7 +1157,7 @@ theorem steps_writeAt_val_confined {n k : Nat} {W : WorldT n} {h h' : Heap} {f :
                     have hsr := hobj _ (by simp [refs] :
                       Ref.view s' fmt len (fs'.lookup arraySpineKey).isNone ∈ refs (.objAt fs' (.view s' fmt len) oid'))
                     obtain ⟨buf, ov, hov⟩ := hsr.2
-                    exact hne_spine hov
+                    exact hne_spine hov rfl
                   | _ => simp [HeapKnowledge.descriptorSpine] at hd
                 | _ => simp [HeapKnowledge.descriptorSpine] at hd
               simp [entriesAt, List.getElem?_set_ne (Ne.symm hs_ne)]

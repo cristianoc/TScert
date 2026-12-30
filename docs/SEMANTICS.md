@@ -418,9 +418,8 @@ allocated location both an immutable **role** and a level-stratified
 
 ```math
 \begin{aligned}
-\mathsf{SpineForm} &::= \mathsf{array} \mid \mathsf{view}(\tau, N, \mathit{buf}) \\
 \mathsf{BaseRole} &::= \mathsf{field}(k) \mid \mathsf{cell}(k) \mid \mathsf{elem}
-  \mid \mathsf{spine}(\mathsf{SpineForm}) \mid \mathsf{identity} \\
+  \mid \mathsf{arraySpine} \mid \mathsf{viewSpine}(\tau, N, \mathit{buf}) \mid \mathsf{identity} \\
 \mathsf{Role} &::= \langle \mathsf{base} : \mathsf{BaseRole},\; \mathsf{owner} : \mathsf{ComponentTag} \rangle \\
 \mathsf{Kind} &::= \mathsf{field} \mid \mathsf{cell} \mid \mathsf{elem}
   \mid \mathsf{arraySpine} \mid \mathsf{viewSpine} \mid \mathsf{identity} \\
@@ -448,7 +447,7 @@ A world at step-index level $`k`$ is defined by well-founded recursion on $`k`$:
 - **Contract admissibility (`CtrAdm c`):** $`c`$ is monotone under `WExt` and
   admits only machine values (`isVal v = true`).
 - **Canonical view contracts (`ViewWorld W`):** every location of role
-  $`\mathsf{spine}(\mathsf{view}(\tau, N, \mathit{buf}))`$ carries the canonical contract
+  $`\mathsf{viewSpine}(\tau, N, \mathit{buf})`$ carries the canonical contract
   `viewSpineCtr k τ N buf`, admitting all `viewSpine τ buf cs` of length $`N`$ whose
   element cells (`ViewCell`) hold exactly `ViewFormat.Stored τ` values.
 - **World admissibility (`WorldAdm W`):** every contract in $`W`$ satisfies

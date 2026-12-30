@@ -1555,9 +1555,7 @@ theorem heap_isVal {s : IndexedHeap} {l : Nat} {v : Val} (hv : s.h[l]? = some v)
     cases b with
     | field _ | cell _ | elem => exact sourceVal_isVal hcat
     | identity => subst hcat; rfl
-    | spine f =>
-      cases f with
-      | array => obtain ⟨ls, rfl⟩ := hcat; rfl
-      | view => obtain ⟨cs, rfl, -⟩ := hcat; rfl
+    | arraySpine => obtain ⟨ls, rfl⟩ := hcat; rfl
+    | viewSpine _ _ _ => obtain ⟨cs, rfl, -⟩ := hcat; rfl
 
 end Verification.TolerantFrames.Reach

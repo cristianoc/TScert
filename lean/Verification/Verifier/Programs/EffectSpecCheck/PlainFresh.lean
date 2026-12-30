@@ -89,11 +89,8 @@ private theorem field_mem_kept_of_stepKeepsFields {n : Nat} {W : WorldT n} {σ :
               cases b with
               | field _ => simp only [Role.kind, BaseRole.kind, KindSet.contains] at hbd; rw [hnf] at hbd; cases hbd
               | cell _ => simp only [Role.kind, BaseRole.kind, KindSet.contains] at hbd; rw [hnc] at hbd; cases hbd
-              | spine sf =>
-                cases sf with
-                | array => simp only [Role.kind, BaseRole.kind, KindSet.contains] at hbd; rw [hna] at hbd; cases hbd
-                | view _ _ _ => simp [SlotRole] at hsr
-              | elem | identity => simp [SlotRole] at hsr
+              | arraySpine => simp only [Role.kind, BaseRole.kind, KindSet.contains] at hbd; rw [hna] at hbd; cases hbd
+              | elem | viewSpine _ _ _ | identity => simp [SlotRole] at hsr
       rw [hu', heq, hu]
   | _ => simp [fieldsOf] at hmem
 
@@ -130,11 +127,8 @@ private theorem field_mem_kept_of_specStepKeepsFields {n : Nat} {W : WorldT n} {
               cases b with
               | field _ => simp [Role.kind, BaseRole.kind, KindSet.contains, hnf]
               | cell _ => simp [Role.kind, BaseRole.kind, KindSet.contains, hnc]
-              | spine sf =>
-                cases sf with
-                | array => simp [Role.kind, BaseRole.kind, KindSet.contains, hna]
-                | view _ _ _ => simp [SlotRole] at hsr
-              | elem | identity => simp [SlotRole] at hsr) hlt hrl
+              | arraySpine => simp [Role.kind, BaseRole.kind, KindSet.contains, hna]
+              | elem | viewSpine _ _ _ | identity => simp [SlotRole] at hsr) hlt hrl
       have hch_keep : Change.Holds .keep h.length u u' := hch.mono hle
       rw [hu', hch_keep, hu]
   | _ => simp [fieldsOf] at hmem
@@ -777,16 +771,14 @@ theorem stepCheck_plainFresh_ok_gen {G : NormalGraph ι} {images : InstanceImage
                         cases role with
                         | mk b o =>
                           cases b with
-                          | spine sf =>
-                            cases sf with
-                            | array =>
-                              have hrlU : roleAt U loc = some ⟨.spine .array, o⟩ :=
-                                WExt_roleAt hWext (by simpa [roleAt_trunc] using hrl)
-                              obtain ⟨w, hw, hshape, _⟩ := hokU.2 loc _ hrlU
-                              rw [hu] at hw; cases hw
-                              obtain ⟨ls, rfl⟩ := hshape
-                              simp [Footprints.spineOf, fieldsOf] at hsp
-                            | view _ _ _ => simp [SlotRole] at hsr
+                          | arraySpine =>
+                            have hrlU : roleAt U loc = some ⟨.arraySpine, o⟩ :=
+                              WExt_roleAt hWext (by simpa [roleAt_trunc] using hrl)
+                            obtain ⟨w, hw, hshape, _⟩ := hokU.2 loc _ hrlU
+                            rw [hu] at hw; cases hw
+                            obtain ⟨ls, rfl⟩ := hshape
+                            simp [Footprints.spineOf, fieldsOf] at hsp
+                          | viewSpine _ _ _ => simp [SlotRole] at hsr
                           | field _ | cell _ =>
                             have hlt : loc < s.h.length := by
                               have := roleAt_lt hrl

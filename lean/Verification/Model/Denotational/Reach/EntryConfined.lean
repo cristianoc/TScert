@@ -116,7 +116,7 @@ theorem directNoConfined_of_all_public {k : Nat} {W : WorldT k}
         have hrf : Ref.view s' f n (fs.lookup arraySpineKey).isNone ∈ refs (.objAt fs (.view s' f n) oid) := by
           simp [refs]
         obtain ⟨_, buf, o, ho⟩ := hr _ hrf
-        exact ⟨⟨.spine (.view f n buf), o⟩, ho, hall s' _ ho⟩
+        exact ⟨⟨.viewSpine f n buf, o⟩, ho, hall s' _ ho⟩
       | _ => simp [HeapKnowledge.descriptorSpine] at hs
     | _ => simp [HeapKnowledge.descriptorSpine] at hs
   · have hrf : Ref.elem l ∈ refs v := by

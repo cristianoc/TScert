@@ -31,9 +31,7 @@ theorem counterheap_excluded {n : Nat} (W : WorldT n) :
   rw [hr] at h1
   cases r with
   | mk b o =>
-    cases b with
-    | spine f => cases f <;> simp_all [Role.kind, BaseRole.kind]
-    | _ => simp_all [SlotRole, Role.kind, BaseRole.kind]
+    cases b <;> simp_all [SlotRole, Role.kind, BaseRole.kind]
 
 /-- **The dangling-spine transition of the untyped model is
 excluded**: no kinded world, at any level, is satisfied by a heap of three
