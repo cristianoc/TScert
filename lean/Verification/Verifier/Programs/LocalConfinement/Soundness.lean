@@ -735,15 +735,13 @@ theorem freshArrResult_owned {G : NormalGraph ι} {T : Fam} {eff : CallEffects.E
             obtain ⟨w₁, hw₁, hcat1, _⟩ := hokU.2 sp r hrU
             rw [hgs] at hw₁; cases hw₁
             cases hbk : r.base with
-            | spine sf =>
-              cases sf with
-              | array => simp only [Cat, hbk] at hcat1; obtain ⟨_, hEq⟩ := hcat1; cases hEq
-              | view f0 N0 b0 =>
-                simp only [Cat, hbk] at hcat0 hcat1
-                obtain ⟨cs0, hEq0, _⟩ := hcat0; subst hEq0
-                obtain ⟨_, hEq1, _⟩ := hcat1; cases hEq1
-                have hblt := HeapOk.view_buf_lt s.ok hw₀
-                omega
+            | arraySpine => simp only [Cat, hbk] at hcat1; obtain ⟨_, hEq⟩ := hcat1; cases hEq
+            | viewSpine f0 N0 b0 =>
+              simp only [Cat, hbk] at hcat0 hcat1
+              obtain ⟨cs0, hEq0, _⟩ := hcat0; subst hEq0
+              obtain ⟨_, hEq1, _⟩ := hcat1; cases hEq1
+              have hblt := HeapOk.view_buf_lt s.ok hw₀
+              omega
             | field _ | cell _ | elem => simp only [Cat, hbk, isSourceVal] at hcat1; cases hcat1
             | identity => simp only [Cat, hbk] at hcat1; cases hcat1
           | _ => cases hvb

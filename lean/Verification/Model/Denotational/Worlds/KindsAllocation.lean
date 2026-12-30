@@ -77,8 +77,8 @@ def objectEntries {k : Nat} (rs : List Role) (cs : List (Ctr k)) :
 
 /-- **An object allocation appends no view spine** where no field role is one. -/
 theorem objectEntries_plain {k : Nat} {rs : List Role} {cs : List (Ctr k)}
-    (hrs : ∀ r ∈ rs, ∀ f N buf, r.base ≠ .spine (.view f N buf)) :
-    ∀ e ∈ objectEntries rs cs, ∀ f N buf, e.1.base ≠ .spine (.view f N buf) := by
+    (hrs : ∀ r ∈ rs, ∀ f N buf, r.base ≠ .viewSpine f N buf) :
+    ∀ e ∈ objectEntries rs cs, ∀ f N buf, e.1.base ≠ .viewSpine f N buf := by
   intro e he f N buf
   rcases List.mem_append.mp (List.of_mem_zip he).1 with h | h
   · exact hrs _ h f N buf
@@ -265,11 +265,11 @@ an object owning it under `[]`, an array spine. -/
 theorem arrayObject_shaped {k : Nat} {W : WorldT k} {h : Heap} {ls : List (Option Nat)}
     (c : Ctr k) (hlen : h.length = (entries W).length) (hsh : Shaped W h)
     (href : RefsOk W (.arr ls)) :
-    Shaped (appendWs W (objectEntries [.spine .array] [c])) (h ++ [.arr ls] ++ [.nul]) ∧
-      RefsOk (appendWs W (objectEntries [.spine .array] [c]))
+    Shaped (appendWs W (objectEntries [.arraySpine] [c])) (h ++ [.arr ls] ++ [.nul]) ∧
+      RefsOk (appendWs W (objectEntries [.arraySpine] [c]))
         (.objAt [(arraySpineKey, h.length)] .absent (h.length + 1)) := by
   have := makeFields_shaped (c := .absent) (ns := [arraySpineKey]) (vs := [.arr ls])
-    [.spine .array] [c] hlen hsh rfl rfl rfl (fun r hr => href r (by simpa [refs_makeAt, codeRefs] using hr))
+    [.arraySpine] [c] hlen hsh rfl rfl rfl (fun r hr => href r (by simpa [refs_makeAt, codeRefs] using hr))
     (fun i hi => by
       obtain rfl : i = 0 := by simpa using hi
       rfl)
@@ -288,9 +288,9 @@ theorem viewSpine_shaped {k : Nat} {W : WorldT k} {h : Heap} {f : ViewFormat} {b
     (c : Ctr k) (hlen : h.length = (entries W).length) (hsh : Shaped W h)
     (hbuf : buf ≤ h.length)
     (hcells : ∀ l ∈ cs, roleAt W l = some .elem) :
-    Shaped (appendWs W [(.spine (.view f cs.length buf), c)]) (h ++ [.viewSpine f buf cs]) ∧
-      RefOk (appendWs W [(.spine (.view f cs.length buf), c)]) (.view h.length f cs.length true) := by
-  have hxt := WExt_appendWs W [(.spine (.view f cs.length buf), c)]
+    Shaped (appendWs W [(.viewSpine f cs.length buf, c)]) (h ++ [.viewSpine f buf cs]) ∧
+      RefOk (appendWs W [(.viewSpine f cs.length buf, c)]) (.view h.length f cs.length true) := by
+  have hxt := WExt_appendWs W [(.viewSpine f cs.length buf, c)]
   refine ⟨Shaped_appendWs hlen hsh (fun i r v hr hv => ?_) rfl, ?_⟩
   · obtain rfl : i = 0 := by have := (List.getElem?_eq_some_iff.mp hr).1; simpa using this
     simp at hr hv; subst hr hv
@@ -316,13 +316,13 @@ theorem typedArray_shaped {k : Nat} {W : WorldT k} {h : Heap} {f : ViewFormat} {
     (hplain : arraySpineKey ∉ ns) (hargs : ∀ v ∈ vs, RefsOk W v)
     (hslot : ∀ i (hi : i < ns.length), SlotRole ns[i] (some (rs[i]'(by omega))))
     (hcat : ∀ i (hi : i < ns.length), Cat (rs[i]'(by omega)) (vs[i]'(by omega))) :
-    let W₁ := appendWs W [(.spine (.view f cs.length buf), cspine)]
+    let W₁ := appendWs W [(.viewSpine f cs.length buf, cspine)]
     let W' := appendWs W₁ (objectEntries rs ccs)
     Shaped W' (h ++ [.viewSpine f buf cs] ++ vs ++ [.nul]) ∧
       RefsOk W' (.viewAt (slots (h.length + 1) ns) (h.length + 1 + vs.length) h.length f cs.length) := by
   intro W₁ W'
   obtain ⟨hsh₁, hst⟩ := viewSpine_shaped (f := f) (buf := buf) cspine hlen hsh hbuf hcells
-  have hxt := WExt_appendWs W [(.spine (.view f cs.length buf), cspine)]
+  have hxt := WExt_appendWs W [(.viewSpine f cs.length buf, cspine)]
   have hlen₁ : (h ++ [Tm.viewSpine f buf cs]).length = (entries W₁).length := by
     simp [W₁, hlen]
   have href : RefsOk W₁ (.makeAt (.view h.length f cs.length) ns vs) := by

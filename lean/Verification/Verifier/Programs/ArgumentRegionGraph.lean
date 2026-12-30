@@ -192,20 +192,17 @@ theorem cellsFrom_of_frameSpinesGrow {Ψ : Footprint} {entry : Env} {initial h :
       simp only [fieldsOf] at hs
       have hmem : Ref.slot arraySpineKey s ∈ refs (.objAt fs cd oid) := slot_mem_refs hs
       have hsr : SlotRole arraySpineKey (roleAt W₀ s) := hv _ hmem
-      have hrole : ∃ o, roleAt W₀ s = some ⟨.spine .array, o⟩ := by
+      have hrole : ∃ o, roleAt W₀ s = some ⟨.arraySpine, o⟩ := by
         rcases hr0 : roleAt W₀ s with _ | role
         · rw [hr0] at hsr; cases hsr
         · rw [hr0] at hsr
           cases role with
           | mk base owner =>
             cases base with
-            | spine sp =>
-              cases sp with
-              | array => exact ⟨owner, rfl⟩
-              | view _ _ _ => simp [SlotRole] at hsr
+            | arraySpine => exact ⟨owner, rfl⟩
             | _ => simp [SlotRole] at hsr
       obtain ⟨o, hrole⟩ := hrole
-      obtain ⟨w, hw, hsh, -⟩ := hh₀.2 s ⟨.spine .array, o⟩ hrole
+      obtain ⟨w, hw, hsh, -⟩ := hh₀.2 s ⟨.arraySpine, o⟩ hrole
       have hlt : s < initial.length := (List.getElem?_eq_some_iff.mp hw).1
       obtain ⟨ls, rfl⟩ := hsh
       exact ⟨hlt, hgrow s (.arr ls) hw (.inl rfl)⟩
@@ -220,7 +217,7 @@ theorem cellsFrom_of_frameSpinesGrow {Ψ : Footprint} {entry : Env} {initial h :
         have hmem : Ref.view sp f m (fs.lookup arraySpineKey).isNone ∈ refs (.objAt fs (.view sp f m) oid) := by
           simp [refs]
         obtain ⟨buf, ov, hrole⟩ := (hv _ hmem).2
-        obtain ⟨w, hw, hsh, -⟩ := hh₀.2 sp ⟨.spine (.view f m buf), ov⟩ hrole
+        obtain ⟨w, hw, hsh, -⟩ := hh₀.2 sp ⟨.viewSpine f m buf, ov⟩ hrole
         have hlt : sp < initial.length := (List.getElem?_eq_some_iff.mp hw).1
         obtain ⟨cs, rfl, -⟩ := hsh
         exact ⟨hlt, hgrow sp (.viewSpine f buf cs) hw (.inr rfl)⟩

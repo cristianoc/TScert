@@ -71,7 +71,7 @@ theorem writeOrdinary_shaped {k : Nat} {W : WorldT k} {h : Heap} {fs : List (Pro
   rw [hr] at hr'; cases hr'
   cases hb : r.base with
   | field | cell | elem => simp [Cat, hb, hsrc]
-  | spine fm => cases fm <;> cases r <;> simp_all [SlotRole]
+  | arraySpine | viewSpine => cases r; simp_all [SlotRole]
   | identity => cases r; simp_all [SlotRole]
 
 /-- **A binding update** writes a binding cell's location, a cell; a
@@ -95,11 +95,8 @@ theorem spineWrite_shaped {k : Nat} {W : WorldT k} {h : Heap} {fs : List (PropKe
   cases r with
   | mk b o =>
     cases b with
-    | spine fm =>
-      cases fm with
-      | array => exact ⟨ls, rfl⟩
-      | view fm N => simp [SlotRole] at hs
-    | field | cell | elem | identity => simp [SlotRole] at hs
+    | arraySpine => exact ⟨ls, rfl⟩
+    | field | cell | elem | viewSpine | identity => simp [SlotRole] at hs
 
 /-- A length write's spine lists cells of the old spine: shortened, or
 padded with holes. -/
@@ -544,7 +541,8 @@ theorem slot_src {k : Nat} {W : WorldT k} {h : Heap} {fs : List (PropKey × Nat)
       | cell _ => exact .inr (.inl ⟨_, rfl⟩)
       | elem => cases this
       | identity => cases this
-      | spine fm => cases fm <;> simp [SlotRole] at this <;> simp_all
+      | arraySpine => simp [SlotRole] at this; simp_all
+      | viewSpine _ _ _ => cases this
 
 /-- **A copy allocates source values under ordinary keys**: every property a
 merge reads is under a key other than `[]`, and holds a source value. Its

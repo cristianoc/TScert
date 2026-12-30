@@ -206,11 +206,8 @@ private theorem readPath_eq_of_purePrefix {n₀ : Nat} {W₀ : WorldT n₀} {ini
               cases base with
               | field _ => exact .inl rfl
               | cell _ => exact .inr rfl
-              | spine sf =>
-                cases sf with
-                | array => exact absurd hsr hnsp.1
-                | view _ _ _ => cases hsr
-              | elem | identity => cases hsr
+              | arraySpine => exact absurd hsr hnsp.1
+              | elem | viewSpine _ _ _ | identity => cases hsr
           obtain ⟨u, hu, -, hru⟩ := hok₀.2 loc role hrl
           simp only [hpp loc hlt role hrl hk, hu]
           exact readPath_eq_of_purePrefix hok₀ hpp hnsp.2 hru
@@ -284,14 +281,12 @@ theorem spec_compose_spec {n₀ n : Nat} {W₀ : WorldT n₀} {W : WorldT n} {in
         rw [hv1] at hu1; cases hu1
         have hcat_eq : contentsCategory v1 = contentsCategory v0 := by
           cases hb : r0.base with
-          | spine sf =>
-            cases sf with
-            | array =>
-              rw [Cat, hb] at hsh0 hsh1
-              obtain ⟨_, rfl⟩ := hsh0; obtain ⟨_, rfl⟩ := hsh1; rfl
-            | view _ _ _ =>
-              rw [Cat, hb] at hsh0 hsh1
-              obtain ⟨_, rfl, -⟩ := hsh0; obtain ⟨_, rfl, -⟩ := hsh1; rfl
+          | arraySpine =>
+            rw [Cat, hb] at hsh0 hsh1
+            obtain ⟨_, rfl⟩ := hsh0; obtain ⟨_, rfl⟩ := hsh1; rfl
+          | viewSpine _ _ _ =>
+            rw [Cat, hb] at hsh0 hsh1
+            obtain ⟨_, rfl, -⟩ := hsh0; obtain ⟨_, rfl, -⟩ := hsh1; rfl
           | field _ | cell _ | elem =>
             rw [Cat, hb] at hsh0 hsh1
             cases v0 <;> cases v1 <;> simp [isSourceVal, contentsCategory] at hsh0 hsh1 ⊢
@@ -320,11 +315,12 @@ theorem spec_compose_spec {n₀ n : Nat} {W₀ : WorldT n₀} {W : WorldT n} {in
         rw [hv1] at hu1; cases hu1
         refine ⟨?_, ?_⟩
         · cases hb : r0.base with
-          | spine sf =>
+          | arraySpine =>
             rw [Cat, hb] at hsh1
-            cases sf with
-            | array => obtain ⟨ls, rfl⟩ := hsh1; simp [isArr] at hna1
-            | view _ _ _ => obtain ⟨cs, rfl, -⟩ := hsh1; simp [isArr] at hna1
+            obtain ⟨ls, rfl⟩ := hsh1; simp [isArr] at hna1
+          | viewSpine _ _ _ =>
+            rw [Cat, hb] at hsh1
+            obtain ⟨cs, rfl, -⟩ := hsh1; simp [isArr] at hna1
           | field _ | cell _ | elem =>
             rw [Cat, hb] at hsh0; cases v0 <;> simp [isSourceVal, isArr] at hsh0 ⊢
           | identity =>
@@ -809,11 +805,8 @@ theorem freshObjArrAt_of_fields_only {n b : Nat} {W : WorldT n} {σ : Env} {Φ :
               rcases hkind with h1 | h2
               · simp [Role.kind, BaseRole.kind] at h1
               · simp [Role.kind, BaseRole.kind] at h2
-            | spine sf =>
-              cases sf with
-              | array => exact absurd (by simpa [SlotRole] using hsr) hkn
-              | view _ _ _ => simp [SlotRole] at hsr
-            | elem | identity => simp [SlotRole] at hsr
+            | arraySpine => exact absurd (by simpa [SlotRole] using hsr) hkn
+            | elem | viewSpine _ _ _ | identity => simp [SlotRole] at hsr
         | _ => simp at hfld
   obtain ⟨sp, ls, hsp, hge, hls, hcs⟩ := hf
   have hsr_sp : SlotRole arraySpineKey (roleAt W sp) := by
@@ -830,8 +823,8 @@ theorem freshObjArrAt_of_fields_only {n b : Nat} {W : WorldT n} {σ : Env} {Φ :
       cases rsp with
       | mk base o =>
         cases base with
-        | field _ | cell _ | elem | identity => simp [SlotRole] at hsr_sp
-        | spine sf => cases sf with | array => rfl | view _ _ _ => simp [SlotRole] at hsr_sp
+        | field _ | cell _ | elem | viewSpine _ _ _ | identity => simp [SlotRole] at hsr_sp
+        | arraySpine => rfl
     have hls' : h'[sp]? = some (.arr ls) := hkeep_role sp (.arr ls) hls ⟨rsp, hrsp, .inl hk_sp⟩
     obtain ⟨w, hw, -, hrw⟩ := hok.2 sp rsp hrsp
     rw [hls] at hw; cases hw
@@ -862,8 +855,8 @@ theorem freshObjArrAt_of_keep_nonfield {n b : Nat} {W : WorldT n} {h h' : Heap} 
       cases rsp with
       | mk base o =>
         cases base with
-        | field _ | cell _ | elem | identity => simp [SlotRole] at hsr_sp
-        | spine sf => cases sf with | array => rfl | view _ _ _ => simp [SlotRole] at hsr_sp
+        | field _ | cell _ | elem | viewSpine _ _ _ | identity => simp [SlotRole] at hsr_sp
+        | arraySpine => rfl
     have hls' : h'[sp]? = some (.arr ls) := hkeep sp (.arr ls) hls ⟨rsp, hrsp, .inl hk_sp⟩
     obtain ⟨w, hw, -, hrw⟩ := hok.2 sp rsp hrsp
     rw [hls] at hw; cases hw
@@ -3582,13 +3575,13 @@ theorem stepCheck_call_sound {G : NormalGraph ι} {images : InstanceImageCheck G
                       rw [hr] at hsr
                       obtain ⟨w, hw, hshape, _⟩ := s.ok.2 sp role hr
                       have hisa : isArr w = true := by
-                        have hbase : role.base = .spine .array := by
+                        have hbase : role.base = .arraySpine := by
                           rcases role with ⟨b, o⟩
                           cases b with
-                          | spine sf => cases sf with | array => rfl | view _ _ _ => cases hsr
+                          | arraySpine => rfl
                           | field _ => exact absurd hsr.2 (by simp)
                           | cell _ => exact absurd hsr.2 (by simp)
-                          | elem | identity => cases hsr
+                          | elem | viewSpine _ _ _ | identity => cases hsr
                         rw [Cat, hbase] at hshape
                         obtain ⟨ls, rfl⟩ := hshape; rfl
                       have hnc := (hpf hupf).freshViewCells (j₀, []) hm (ρ j₀) rfl sp hel

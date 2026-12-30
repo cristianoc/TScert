@@ -151,7 +151,7 @@ theorem spineSite_mem {ρ : Env} {h : Heap} {l : Nat} :
 theorem spineSite_role {n : Nat} {W : WorldT n} {ρ : Env} {h : Heap} {l : Nat}
     (hok : HeapOk n W h) (hρ : RootsOk W ρ) {r : Region} {x : Nat} {p : List String}
     (hs : spineSite r = some (x, p)) (hm : r.mem ρ h l = true) :
-    ∃ o, roleAt W l = some (.owned o (.spine .array)) := by
+    ∃ o, roleAt W l = some (.owned o .arraySpine) := by
   obtain ⟨u, hu, hsp⟩ := spineSite_mem hs hm
   have hsr := slotRole_of_refs (readPath_refs hok p (hρ x) hu) (k := arraySpineKey) (l := l) (by simpa [spineOf] using hsp)
   rcases hr : roleAt W l with _ | role
@@ -160,13 +160,11 @@ theorem spineSite_role {n : Nat} {W : WorldT n} {ρ : Env} {h : Heap} {l : Nat}
     cases role with
     | mk b o =>
       cases b with
-      | spine f => cases f with
-        | array => exact ⟨o, rfl⟩
-        | view => simp [SlotRole] at hsr
+      | arraySpine => exact ⟨o, rfl⟩
       | _ => simp [SlotRole] at hsr
 
 theorem selectedSpineSite_array_mem {n : Nat} {W : WorldT n} {ρ : Env} {h : Heap} {l : Nat}
-    (hok : HeapOk n W h) (hρ : RootsOk W ρ) (hrole : ∃ o, roleAt W l = some (.owned o (.spine .array))) :
+    (hok : HeapOk n W h) (hρ : RootsOk W ρ) (hrole : ∃ o, roleAt W l = some (.owned o .arraySpine)) :
     ∀ {r : Region} {x : Nat} {p : List String}, selectedSpineSite r = some (x, p) → r.mem ρ h l = true →
       ∃ u, readPath h (ρ x) p = some u ∧ spineOf u = some l := by
   intro r
@@ -308,13 +306,10 @@ theorem bufferSite_view_mem {n : Nat} {W : WorldT n} {ρ : Env} {h : Heap} {l : 
           · rw [hrl] at hsr
             rcases role with ⟨base, owner⟩
             cases base with
-            | spine sf =>
-              cases sf with
-              | array =>
-                obtain ⟨v', hv', hcat, -⟩ := hok.2 l ⟨.spine .array, owner⟩ hrl
-                rw [hl] at hv'; cases hv'
-                obtain ⟨_, he⟩ := hcat; cases he
-              | view => simp [SlotRole] at hsr
+            | arraySpine =>
+              obtain ⟨v', hv', hcat, -⟩ := hok.2 l ⟨.arraySpine, owner⟩ hrl
+              rw [hl] at hv'; cases hv'
+              obtain ⟨_, he⟩ := hcat; cases he
             | _ => simp [SlotRole] at hsr
         | none =>
           rw [hk] at hm

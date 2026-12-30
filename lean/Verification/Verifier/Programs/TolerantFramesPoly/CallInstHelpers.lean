@@ -734,10 +734,8 @@ theorem heapOk_vals {m : Nat} {V : WorldT m} {h₁ : Heap} (hok₁ : HeapOk m V 
     cases b with
     | field _ | cell _ | elem => exact sourceVal_isVal hcat
     | identity => subst hcat; rfl
-    | spine f =>
-      cases f with
-      | array => obtain ⟨ls, rfl⟩ := hcat; rfl
-      | view => obtain ⟨cs, rfl, -⟩ := hcat; rfl
+    | arraySpine => obtain ⟨ls, rfl⟩ := hcat; rfl
+    | viewSpine _ _ _ => obtain ⟨cs, rfl, -⟩ := hcat; rfl
 
 /-- Helper: build `Anchored` step postcondition from `SafePostExcV` on `Invoke`. -/
 theorem invoke_anchored_safe {Ξ R : Fam} {cbVal r_cb : Val} {args_cb : List Val} {res_cb : Tm}

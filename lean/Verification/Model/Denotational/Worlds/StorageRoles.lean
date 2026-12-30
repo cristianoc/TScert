@@ -91,7 +91,7 @@ key being the slot's (`SlotRole`), or an array spine. -/
 def StorageRole.permits : StorageRole → Role → Prop
   | .field, r => ∃ k, r.base = .field k
   | .cell, r => ∃ k, r.base = .cell k
-  | .arraySpine, r => r.base = .spine .array
+  | .arraySpine, r => r.base = .arraySpine
 
 /-- **Distinct tags name disjoint roles**: a role determines the tag naming it. -/
 theorem StorageRole.permits_unique {s s' : StorageRole} {r : Role}
@@ -106,7 +106,7 @@ theorem StorageRole.inhabited (s : StorageRole) : ∃ r, s.permits r := by
   cases s
   · exact ⟨.field (.str ""), _, rfl⟩
   · exact ⟨.cell (.str ""), _, rfl⟩
-  · exact ⟨.spine .array, rfl⟩
+  · exact ⟨.arraySpine, rfl⟩
 
 
 end Verification

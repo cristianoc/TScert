@@ -30,7 +30,7 @@ theorem cellsFrom_of_specSpinesGrow {n₀ : Nat} {W₀ : WorldT n₀} {initial h
   simp only [specSpinesGrow, Bool.and_eq_true, List.all_eq_true] at hsg
   obtain ⟨hdflt, hentries⟩ := hsg
   have hgrow_loc : ∀ s, s < initial.length →
-      ((∃ o, roleAt W₀ s = some ⟨.spine .array, o⟩) ∨ ∃ o f m b, roleAt W₀ s = some ⟨.spine (.view f m b), o⟩) →
+      ((∃ o, roleAt W₀ s = some ⟨.arraySpine, o⟩) ∨ ∃ o f m b, roleAt W₀ s = some ⟨.viewSpine f m b, o⟩) →
       (spec.bnd (WorldPreds.ofWorld W₀) entry initial s).le .grow = true := by
     intro s hs hsp
     have hcov : ∀ e ∈ spec.entries, e.1.mem (WorldPreds.ofWorld W₀) entry initial s = true → e.2.le .grow = true := by
@@ -84,7 +84,7 @@ theorem cellsFrom_of_specSpinesGrow {n₀ : Nat} {W₀ : WorldT n₀} {initial h
       exact hcov (R, c) he hme
   intro c hc hlt
   have check_spine : ∀ {s : Nat},
-      ((∃ o, roleAt W₀ s = some ⟨.spine .array, o⟩) ∨ ∃ o f m b, roleAt W₀ s = some ⟨.spine (.view f m b), o⟩) →
+      ((∃ o, roleAt W₀ s = some ⟨.arraySpine, o⟩) ∨ ∃ o f m b, roleAt W₀ s = some ⟨.viewSpine f m b, o⟩) →
       some c ∈ entriesAt h (some s) → some c ∈ entriesAt initial (some s) := by
     intro s hsp hch
     have hltS : s < initial.length := by
@@ -105,9 +105,9 @@ theorem cellsFrom_of_specSpinesGrow {n₀ : Nat} {W₀ : WorldT n₀} {initial h
       · exact h1
       · omega
     · rcases hsp with ⟨o, ha⟩ | ⟨o, f, m, b, hv'⟩
-      · obtain ⟨w1, hw1, ⟨ls, rfl⟩, -⟩ := hok₀.2 s ⟨.spine .array, o⟩ ha
+      · obtain ⟨w1, hw1, ⟨ls, rfl⟩, -⟩ := hok₀.2 s ⟨.arraySpine, o⟩ ha
         rw [hw₀] at hw1; cases hw1; simp [isArr] at hna
-      · obtain ⟨w1, hw1, ⟨cs, rfl, -⟩, -⟩ := hok₀.2 s ⟨.spine (.view f m b), o⟩ hv'
+      · obtain ⟨w1, hw1, ⟨cs, rfl, -⟩, -⟩ := hok₀.2 s ⟨.viewSpine f m b, o⟩ hv'
         rw [hw₀] at hw1; cases hw1; simp [isArr] at hna
     · simp only [spineEntries, Option.getD_some, List.mem_map, Option.some.injEq] at hch ⊢
       obtain ⟨c', hc', rfl⟩ := hch
@@ -130,10 +130,7 @@ theorem cellsFrom_of_specSpinesGrow {n₀ : Nat} {W₀ : WorldT n₀} {initial h
           cases r with
           | mk base owner =>
             cases base with
-            | spine sp =>
-              cases sp with
-              | array => exact check_spine (.inl ⟨owner, hrs⟩) (by simpa [fieldsOf, ho] using hc)
-              | view f m b => rw [hrs] at hsr; simp [SlotRole] at hsr
+            | arraySpine => exact check_spine (.inl ⟨owner, hrs⟩) (by simpa [fieldsOf, ho] using hc)
             | _ => rw [hrs] at hsr; simp [SlotRole] at hsr
       | _ => simp [fieldsOf] at ho
   · right
@@ -270,7 +267,7 @@ theorem freshCells_of_stepSpinesExtend {n : Nat} {W : WorldT n} {σ : Env} {b : 
     (hp : Post Φ σ h h') (hf : FreshCells b h v) :
     FreshCells b h' v := by
   have check : ∀ {s : Nat},
-      ((∃ o, roleAt W s = some ⟨.spine .array, o⟩) ∨ ∃ o f m bf, roleAt W s = some ⟨.spine (.view f m bf), o⟩) →
+      ((∃ o, roleAt W s = some ⟨.arraySpine, o⟩) ∨ ∃ o f m bf, roleAt W s = some ⟨.viewSpine f m bf, o⟩) →
       (∀ c, some c ∈ entriesAt h (some s) → b ≤ c) →
       ∀ c, some c ∈ entriesAt h' (some s) → b ≤ c := by
     intro s hsp hold c hc
@@ -292,9 +289,9 @@ theorem freshCells_of_stepSpinesExtend {n : Nat} {W : WorldT n} {σ : Env} {b : 
         rcases hex with rfl | ⟨-, hna, -⟩ | ⟨xs, extra, rfl, rfl, hextra, -⟩
         · exact hold c (by simp [entriesAt, hw, hc])
         · rcases hsp with ⟨o, ha⟩ | ⟨o, f, m, bf, hv'⟩
-          · obtain ⟨w1, hw1, ⟨ls, rfl⟩, -⟩ := hok.2 s ⟨.spine .array, o⟩ ha
+          · obtain ⟨w1, hw1, ⟨ls, rfl⟩, -⟩ := hok.2 s ⟨.arraySpine, o⟩ ha
             rw [hw] at hw1; cases hw1; simp [isArr] at hna
-          · obtain ⟨w1, hw1, ⟨cs, rfl, -⟩, -⟩ := hok.2 s ⟨.spine (.view f m bf), o⟩ hv'
+          · obtain ⟨w1, hw1, ⟨cs, rfl, -⟩, -⟩ := hok.2 s ⟨.viewSpine f m bf, o⟩ hv'
             rw [hw] at hw1; cases hw1; simp [isArr] at hna
         · simp only [spineEntries, Option.getD_some, List.mem_append] at hc
           rcases hc with hc | hc
@@ -303,11 +300,11 @@ theorem freshCells_of_stepSpinesExtend {n : Nat} {W : WorldT n} {σ : Env} {b : 
       · have hcat := intrinsicClasses_ok hok hσ r r.cats s rfl hrm hlt
         simp only [Region.mem, hw, Selector.selects] at hcat
         rcases hsp with ⟨o, ha⟩ | ⟨o, f, m, bf, hv'⟩
-        · obtain ⟨w1, hw1, ⟨ls, rfl⟩, -⟩ := hok.2 s ⟨.spine .array, o⟩ ha
+        · obtain ⟨w1, hw1, ⟨ls, rfl⟩, -⟩ := hok.2 s ⟨.arraySpine, o⟩ ha
           rw [hw] at hw1; cases hw1
           simp only [contentsCategory, Selector.has] at hcat
           rw [hna] at hcat; cases hcat
-        · obtain ⟨w1, hw1, ⟨cs, rfl, -⟩, -⟩ := hok.2 s ⟨.spine (.view f m bf), o⟩ hv'
+        · obtain ⟨w1, hw1, ⟨cs, rfl, -⟩, -⟩ := hok.2 s ⟨.viewSpine f m bf, o⟩ hv'
           rw [hw] at hw1; cases hw1
           simp only [contentsCategory, Selector.has] at hcat
           rw [hnv] at hcat; cases hcat
@@ -328,11 +325,8 @@ theorem freshCells_of_stepSpinesExtend {n : Nat} {W : WorldT n} {σ : Env} {b : 
           cases r with
           | mk base owner =>
             cases base with
-            | spine sp =>
-              cases sp with
-              | array =>
-                exact check (.inl ⟨owner, hrs⟩) (fun c' hc' => hf c' (by simp [spineCells, fieldsOf, ho, hc'])) c hc
-              | view _ _ _ => rw [hrs] at hsr; simp [SlotRole] at hsr
+            | arraySpine =>
+              exact check (.inl ⟨owner, hrs⟩) (fun c' hc' => hf c' (by simp [spineCells, fieldsOf, ho, hc'])) c hc
             | _ => rw [hrs] at hsr; simp [SlotRole] at hsr
       | _ => simp [fieldsOf] at ho
   · cases hd : HeapKnowledge.descriptorSpine v with
@@ -359,7 +353,7 @@ theorem cellsFrom_of_stepSpinesExtend {n : Nat} {W : WorldT n} {σ : Env}
     (hp : Post Φ σ h h') (hcf : CellsFrom initial h v) :
     CellsFrom initial h' v := by
   have check : ∀ {s : Nat},
-      ((∃ o, roleAt W s = some ⟨.spine .array, o⟩) ∨ ∃ o f m bf, roleAt W s = some ⟨.spine (.view f m bf), o⟩) →
+      ((∃ o, roleAt W s = some ⟨.arraySpine, o⟩) ∨ ∃ o f m bf, roleAt W s = some ⟨.viewSpine f m bf, o⟩) →
       ∀ c, c < initial.length → some c ∈ entriesAt h' (some s) → some c ∈ entriesAt h (some s) := by
     intro s hsp c hlt0 hc
     have hlt : s < h.length := by
@@ -380,9 +374,9 @@ theorem cellsFrom_of_stepSpinesExtend {n : Nat} {W : WorldT n} {σ : Env}
         rcases hex with rfl | ⟨-, hna, -⟩ | ⟨xs, extra, rfl, rfl, hextra, -⟩
         · exact hc
         · rcases hsp with ⟨o, ha⟩ | ⟨o, f, m, bf, hv'⟩
-          · obtain ⟨w1, hw1, ⟨ls, rfl⟩, -⟩ := hok.2 s ⟨.spine .array, o⟩ ha
+          · obtain ⟨w1, hw1, ⟨ls, rfl⟩, -⟩ := hok.2 s ⟨.arraySpine, o⟩ ha
             rw [hw] at hw1; cases hw1; simp [isArr] at hna
-          · obtain ⟨w1, hw1, ⟨cs, rfl, -⟩, -⟩ := hok.2 s ⟨.spine (.view f m bf), o⟩ hv'
+          · obtain ⟨w1, hw1, ⟨cs, rfl, -⟩, -⟩ := hok.2 s ⟨.viewSpine f m bf, o⟩ hv'
             rw [hw] at hw1; cases hw1; simp [isArr] at hna
         · simp only [spineEntries, Option.getD_some, List.mem_append] at hc ⊢
           rcases hc with hc | hc
@@ -391,11 +385,11 @@ theorem cellsFrom_of_stepSpinesExtend {n : Nat} {W : WorldT n} {σ : Env}
       · have hcat := intrinsicClasses_ok hok hσ r r.cats s rfl hrm hlt
         simp only [Region.mem, hw, Selector.selects] at hcat
         rcases hsp with ⟨o, ha⟩ | ⟨o, f, m, bf, hv'⟩
-        · obtain ⟨w1, hw1, ⟨ls, rfl⟩, -⟩ := hok.2 s ⟨.spine .array, o⟩ ha
+        · obtain ⟨w1, hw1, ⟨ls, rfl⟩, -⟩ := hok.2 s ⟨.arraySpine, o⟩ ha
           rw [hw] at hw1; cases hw1
           simp only [contentsCategory, Selector.has] at hcat
           rw [hna] at hcat; cases hcat
-        · obtain ⟨w1, hw1, ⟨cs, rfl, -⟩, -⟩ := hok.2 s ⟨.spine (.view f m bf), o⟩ hv'
+        · obtain ⟨w1, hw1, ⟨cs, rfl, -⟩, -⟩ := hok.2 s ⟨.viewSpine f m bf, o⟩ hv'
           rw [hw] at hw1; cases hw1
           simp only [contentsCategory, Selector.has] at hcat
           rw [hnv] at hcat; cases hcat
@@ -417,10 +411,7 @@ theorem cellsFrom_of_stepSpinesExtend {n : Nat} {W : WorldT n} {σ : Env}
           cases r with
           | mk base owner =>
             cases base with
-            | spine sp =>
-              cases sp with
-              | array => exact check (.inl ⟨owner, hrs⟩) c hlt0 (by simpa [fieldsOf, ho] using hc)
-              | view _ _ _ => rw [hrs] at hsr; simp [SlotRole] at hsr
+            | arraySpine => exact check (.inl ⟨owner, hrs⟩) c hlt0 (by simpa [fieldsOf, ho] using hc)
             | _ => rw [hrs] at hsr; simp [SlotRole] at hsr
       | _ => simp [fieldsOf] at ho
   · right
@@ -467,11 +458,8 @@ theorem cellKey_kept_of_stepKeepsCellKey {n : Nat} {W : WorldT n} {σ : Env}
           cases base with
           | field k => rw [hr] at hsr; exact .inl ⟨owner, by rw [hsr.1]⟩
           | cell k => rw [hr] at hsr; exact .inr ⟨owner, by rw [hsr.1]⟩
-          | spine sp =>
-            cases sp with
-            | array => rw [hr] at hsr; simp [SlotRole, cellKey, arraySpineKey] at hsr
-            | view _ _ => rw [hr] at hsr; simp [SlotRole] at hsr
-          | elem | identity => rw [hr] at hsr; simp [SlotRole] at hsr
+          | arraySpine => rw [hr] at hsr; simp [SlotRole, cellKey, arraySpineKey] at hsr
+          | elem | viewSpine _ _ _ | identity => rw [hr] at hsr; simp [SlotRole] at hsr
     | _ => simp [fieldsOf] at hlk
   have hlt : loc < h.length := (List.getElem?_eq_some_iff.mp hget).1
   obtain ⟨v', hv', hch⟩ := hp.2 loc v hget
@@ -856,7 +844,7 @@ theorem confinedOrFreshArr_of_stepSpinesWithin {n₀ n : Nat} {W₀ : WorldT n�
     ConfinedOrFreshArr m₀ W₀ h' v := by
   refine ⟨hf.1, hf.2.1, fun l hl => ?_⟩
   have check : ∀ {s : Nat},
-      ((∃ o, roleAt W s = some ⟨.spine .array, o⟩) ∨ ∃ o f m bf, roleAt W s = some ⟨.spine (.view f m bf), o⟩) →
+      ((∃ o, roleAt W s = some ⟨.arraySpine, o⟩) ∨ ∃ o f m bf, roleAt W s = some ⟨.viewSpine f m bf, o⟩) →
       (∀ c, some c ∈ entriesAt h (some s) → m₀ ≤ c ∨ isConfined W₀ c = true) →
       ∀ c, some c ∈ entriesAt h' (some s) → m₀ ≤ c ∨ isConfined W₀ c = true := by
     intro s hsp hold c hc
@@ -881,9 +869,9 @@ theorem confinedOrFreshArr_of_stepSpinesWithin {n₀ n : Nat} {W₀ : WorldT n�
           · exact hold c (by simp [entriesAt, hw, spineEntries, h_in])
           · exact .inl (Nat.le_trans hbm h_ge)
         · rcases hsp with ⟨_, ha⟩ | ⟨_, f, m, bf, hv'⟩
-          · obtain ⟨w1, hw1, ⟨ls, rfl⟩, -⟩ := hok.2 s ⟨.spine .array, _⟩ ha
+          · obtain ⟨w1, hw1, ⟨ls, rfl⟩, -⟩ := hok.2 s ⟨.arraySpine, _⟩ ha
             rw [hw] at hw1; cases hw1; simp [isArr] at hna'
-          · obtain ⟨w1, hw1, ⟨cs, rfl, -⟩, -⟩ := hok.2 s ⟨.spine (.view f m bf), _⟩ hv'
+          · obtain ⟨w1, hw1, ⟨cs, rfl, -⟩, -⟩ := hok.2 s ⟨.viewSpine f m bf, _⟩ hv'
             rw [hw] at hw1; cases hw1; simp [isArr] at hna'
         · simp only [entriesAt, hw', Option.bind_some, spineEntries, Option.getD_some,
             List.mem_map, Option.some.injEq] at hc
@@ -893,11 +881,11 @@ theorem confinedOrFreshArr_of_stepSpinesWithin {n₀ n : Nat} {W₀ : WorldT n�
           · exact .inl (Nat.le_trans hbm h_ge)
       · have hcat := intrinsicClasses_ok hok hσ r r.cats s rfl hrm hlt
         rcases hsp with ⟨_, ha⟩ | ⟨_, f, m, bf, hv'⟩
-        · obtain ⟨w1, hw1, ⟨ls, rfl⟩, -⟩ := hok.2 s ⟨.spine .array, _⟩ ha
+        · obtain ⟨w1, hw1, ⟨ls, rfl⟩, -⟩ := hok.2 s ⟨.arraySpine, _⟩ ha
           rw [hw] at hw1; cases hw1
           simp only [Region.mem, hw, Selector.selects, contentsCategory, Selector.has] at hcat
           rw [hna] at hcat; cases hcat
-        · obtain ⟨w1, hw1, ⟨cs, rfl, -⟩, -⟩ := hok.2 s ⟨.spine (.view f m bf), _⟩ hv'
+        · obtain ⟨w1, hw1, ⟨cs, rfl, -⟩, -⟩ := hok.2 s ⟨.viewSpine f m bf, _⟩ hv'
           rw [hw] at hw1; cases hw1
           simp only [Region.mem, hw, Selector.selects, contentsCategory, Selector.has] at hcat
           rw [hnv] at hcat; cases hcat
@@ -911,7 +899,7 @@ theorem confinedOrFreshArr_of_stepSpinesWithin {n₀ n : Nat} {W₀ : WorldT n�
             | none => rw [hlk0] at hrm; simp at hrm
             | some s' =>
               rw [hlk0] at hrm; simp only [beq_iff_eq] at hrm; exact hrm
-          have hsp_arr : ∃ o, roleAt W s = some ⟨.spine .array, o⟩ := by
+          have hsp_arr : ∃ o, roleAt W s = some ⟨.arraySpine, o⟩ := by
             have hsr : SlotRole arraySpineKey (roleAt W s) := by
               cases hσx : σ x with
               | objAt fs cd oid =>
@@ -926,10 +914,10 @@ theorem confinedOrFreshArr_of_stepSpinesWithin {n₀ n : Nat} {W₀ : WorldT n�
               cases role with
               | mk b o =>
                 cases b with
-                | spine f => cases f with | array => exact ⟨o, rfl⟩ | view _ _ _ => simp [SlotRole] at hsr
+                | arraySpine => exact ⟨o, rfl⟩
                 | _ => simp [SlotRole] at hsr
           obtain ⟨_, ha⟩ := hsp_arr
-          obtain ⟨w1, hw1, ⟨ls, rfl⟩, -⟩ := hok.2 s ⟨.spine .array, _⟩ ha
+          obtain ⟨w1, hw1, ⟨ls, rfl⟩, -⟩ := hok.2 s ⟨.arraySpine, _⟩ ha
           rw [hw] at hw1; cases hw1
           have hsp_eq : spineOf (σ x) = some s := by
             cases hσx : σ x with
@@ -954,7 +942,7 @@ theorem confinedOrFreshArr_of_stepSpinesWithin {n₀ n : Nat} {W₀ : WorldT n�
           simp only [fieldsOf] at hsp
           exact hv (.slot arraySpineKey s) (TolerantFrames.Reach.slot_mem_refs (mem_of_lookup_some hsp))
         | _ => rw [hv0] at hsp; simp [fieldsOf] at hsp
-      have hsp' : ∃ o, roleAt W s = some ⟨.spine .array, o⟩ := by
+      have hsp' : ∃ o, roleAt W s = some ⟨.arraySpine, o⟩ := by
         cases hrl : roleAt W s with
         | none => rw [hrl] at hsr; cases hsr
         | some role =>
@@ -962,10 +950,7 @@ theorem confinedOrFreshArr_of_stepSpinesWithin {n₀ n : Nat} {W₀ : WorldT n�
           cases role with
           | mk b o =>
             cases b with
-            | spine f =>
-              cases f with
-              | array => exact ⟨o, rfl⟩
-              | view _ _ _ => simp [SlotRole] at hsr
+            | arraySpine => exact ⟨o, rfl⟩
             | _ => simp [SlotRole] at hsr
       exact check (.inl hsp') (fun c hc => hf.2.2 c (List.mem_append.mpr (.inl (by rw [hsp]; exact hc)))) l hl
   · cases hd : HeapKnowledge.descriptorSpine v with
@@ -1008,7 +993,7 @@ theorem freshCells_of_stepSpinesWithin {n : Nat} {W : WorldT n} {σ : Env} {b : 
     (hf : FreshCells b h v) :
     FreshCells b h' v := by
   have check : ∀ {s : Nat},
-      ((∃ o, roleAt W s = some ⟨.spine .array, o⟩) ∨ ∃ o f m bf, roleAt W s = some ⟨.spine (.view f m bf), o⟩) →
+      ((∃ o, roleAt W s = some ⟨.arraySpine, o⟩) ∨ ∃ o f m bf, roleAt W s = some ⟨.viewSpine f m bf, o⟩) →
       (∀ c, some c ∈ entriesAt h (some s) → b ≤ c) →
       ∀ c, some c ∈ entriesAt h' (some s) → b ≤ c := by
     intro s hsp hold c hc
@@ -1033,9 +1018,9 @@ theorem freshCells_of_stepSpinesWithin {n : Nat} {W : WorldT n} {σ : Env} {b : 
           · exact hold c (by simp [entriesAt, hw, spineEntries, h_in])
           · exact Nat.le_trans hbm h_ge
         · rcases hsp with ⟨_, ha⟩ | ⟨_, f, m, bf, hv'⟩
-          · obtain ⟨w1, hw1, ⟨ls, rfl⟩, -⟩ := hok.2 s ⟨.spine .array, _⟩ ha
+          · obtain ⟨w1, hw1, ⟨ls, rfl⟩, -⟩ := hok.2 s ⟨.arraySpine, _⟩ ha
             rw [hw] at hw1; cases hw1; simp [isArr] at hna'
-          · obtain ⟨w1, hw1, ⟨cs, rfl, -⟩, -⟩ := hok.2 s ⟨.spine (.view f m bf), _⟩ hv'
+          · obtain ⟨w1, hw1, ⟨cs, rfl, -⟩, -⟩ := hok.2 s ⟨.viewSpine f m bf, _⟩ hv'
             rw [hw] at hw1; cases hw1; simp [isArr] at hna'
         · simp only [entriesAt, hw', Option.bind_some, spineEntries, Option.getD_some,
             List.mem_map, Option.some.injEq] at hc
@@ -1045,11 +1030,11 @@ theorem freshCells_of_stepSpinesWithin {n : Nat} {W : WorldT n} {σ : Env} {b : 
           · exact Nat.le_trans hbm h_ge
       · have hcat := intrinsicClasses_ok hok hσ r r.cats s rfl hrm hlt
         rcases hsp with ⟨_, ha⟩ | ⟨_, f, m, bf, hv'⟩
-        · obtain ⟨w1, hw1, ⟨ls, rfl⟩, -⟩ := hok.2 s ⟨.spine .array, _⟩ ha
+        · obtain ⟨w1, hw1, ⟨ls, rfl⟩, -⟩ := hok.2 s ⟨.arraySpine, _⟩ ha
           rw [hw] at hw1; cases hw1
           simp only [Region.mem, hw, Selector.selects, contentsCategory, Selector.has] at hcat
           rw [hna] at hcat; cases hcat
-        · obtain ⟨w1, hw1, ⟨cs, rfl, -⟩, -⟩ := hok.2 s ⟨.spine (.view f m bf), _⟩ hv'
+        · obtain ⟨w1, hw1, ⟨cs, rfl, -⟩, -⟩ := hok.2 s ⟨.viewSpine f m bf, _⟩ hv'
           rw [hw] at hw1; cases hw1
           simp only [Region.mem, hw, Selector.selects, contentsCategory, Selector.has] at hcat
           rw [hnv] at hcat; cases hcat
@@ -1062,7 +1047,7 @@ theorem freshCells_of_stepSpinesWithin {n : Nat} {W : WorldT n} {σ : Env} {b : 
             cases hlk0 : (fieldsOf (σ x)).lookup arraySpineKey with
             | none => rw [hlk0] at hrm; simp at hrm
             | some s' => rw [hlk0] at hrm; simp only [beq_iff_eq] at hrm; exact hrm
-          have hsp_arr : ∃ o, roleAt W s = some ⟨.spine .array, o⟩ := by
+          have hsp_arr : ∃ o, roleAt W s = some ⟨.arraySpine, o⟩ := by
             have hsr : SlotRole arraySpineKey (roleAt W s) := by
               cases hσx : σ x with
               | objAt fs cd oid =>
@@ -1077,10 +1062,10 @@ theorem freshCells_of_stepSpinesWithin {n : Nat} {W : WorldT n} {σ : Env} {b : 
               cases role with
               | mk b o =>
                 cases b with
-                | spine f => cases f with | array => exact ⟨o, rfl⟩ | view _ _ _ => simp [SlotRole] at hsr
+                | arraySpine => exact ⟨o, rfl⟩
                 | _ => simp [SlotRole] at hsr
           obtain ⟨_, ha⟩ := hsp_arr
-          obtain ⟨w1, hw1, ⟨ls, rfl⟩, -⟩ := hok.2 s ⟨.spine .array, _⟩ ha
+          obtain ⟨w1, hw1, ⟨ls, rfl⟩, -⟩ := hok.2 s ⟨.arraySpine, _⟩ ha
           rw [hw] at hw1; cases hw1
           have hsp_eq : spineOf (σ x) = some s := by
             cases hσx : σ x with
@@ -1105,7 +1090,7 @@ theorem freshCells_of_stepSpinesWithin {n : Nat} {W : WorldT n} {σ : Env} {b : 
           rw [hv0] at hsp hv; simp only [fieldsOf] at hsp
           exact hv (.slot arraySpineKey s) (TolerantFrames.Reach.slot_mem_refs (mem_of_lookup_some hsp))
         | _ => rw [hv0] at hsp; simp [fieldsOf] at hsp
-      have hsp' : ∃ o, roleAt W s = some ⟨.spine .array, o⟩ := by
+      have hsp' : ∃ o, roleAt W s = some ⟨.arraySpine, o⟩ := by
         cases hrl : roleAt W s with
         | none => rw [hrl] at hsr; cases hsr
         | some role =>
@@ -1113,7 +1098,7 @@ theorem freshCells_of_stepSpinesWithin {n : Nat} {W : WorldT n} {σ : Env} {b : 
           cases role with
           | mk b o =>
             cases b with
-            | spine f => cases f with | array => exact ⟨o, rfl⟩ | view _ _ _ => simp [SlotRole] at hsr
+            | arraySpine => exact ⟨o, rfl⟩
             | _ => simp [SlotRole] at hsr
       exact check (.inl hsp') (fun c hc => hf c (List.mem_append.mpr (.inl (by rw [hsp]; exact hc)))) l hl
   · cases hd : HeapKnowledge.descriptorSpine v with
@@ -1145,7 +1130,7 @@ theorem cellsFrom_of_stepSpinesWithin {n : Nat} {W : WorldT n} {σ : Env}
     (hcf : CellsFrom initial h v) :
     CellsFrom initial h' v := by
   have check : ∀ {s : Nat},
-      ((∃ o, roleAt W s = some ⟨.spine .array, o⟩) ∨ ∃ o f m bf, roleAt W s = some ⟨.spine (.view f m bf), o⟩) →
+      ((∃ o, roleAt W s = some ⟨.arraySpine, o⟩) ∨ ∃ o f m bf, roleAt W s = some ⟨.viewSpine f m bf, o⟩) →
       ∀ c, c < initial.length → some c ∈ entriesAt h' (some s) → some c ∈ entriesAt h (some s) := by
     intro s hsp c hlt0 hc
     have hlt : s < h.length := by
@@ -1169,9 +1154,9 @@ theorem cellsFrom_of_stepSpinesWithin {n : Nat} {W : WorldT n} {σ : Env}
           · simp [entriesAt, hw, spineEntries, h_in]
           · omega
         · rcases hsp with ⟨_, ha⟩ | ⟨_, f, m, bf, hv'⟩
-          · obtain ⟨w1, hw1, ⟨ls, rfl⟩, -⟩ := hok.2 s ⟨.spine .array, _⟩ ha
+          · obtain ⟨w1, hw1, ⟨ls, rfl⟩, -⟩ := hok.2 s ⟨.arraySpine, _⟩ ha
             rw [hw] at hw1; cases hw1; simp [isArr] at hna'
-          · obtain ⟨w1, hw1, ⟨cs, rfl, -⟩, -⟩ := hok.2 s ⟨.spine (.view f m bf), _⟩ hv'
+          · obtain ⟨w1, hw1, ⟨cs, rfl, -⟩, -⟩ := hok.2 s ⟨.viewSpine f m bf, _⟩ hv'
             rw [hw] at hw1; cases hw1; simp [isArr] at hna'
         · simp only [entriesAt, hw', Option.bind_some, spineEntries, Option.getD_some,
             List.mem_map, Option.some.injEq] at hc
@@ -1181,11 +1166,11 @@ theorem cellsFrom_of_stepSpinesWithin {n : Nat} {W : WorldT n} {σ : Env}
           · omega
       · have hcat := intrinsicClasses_ok hok hσ r r.cats s rfl hrm hlt
         rcases hsp with ⟨_, ha⟩ | ⟨_, f, m, bf, hv'⟩
-        · obtain ⟨w1, hw1, ⟨ls, rfl⟩, -⟩ := hok.2 s ⟨.spine .array, _⟩ ha
+        · obtain ⟨w1, hw1, ⟨ls, rfl⟩, -⟩ := hok.2 s ⟨.arraySpine, _⟩ ha
           rw [hw] at hw1; cases hw1
           simp only [Region.mem, hw, Selector.selects, contentsCategory, Selector.has] at hcat
           rw [hna] at hcat; cases hcat
-        · obtain ⟨w1, hw1, ⟨cs, rfl, -⟩, -⟩ := hok.2 s ⟨.spine (.view f m bf), _⟩ hv'
+        · obtain ⟨w1, hw1, ⟨cs, rfl, -⟩, -⟩ := hok.2 s ⟨.viewSpine f m bf, _⟩ hv'
           rw [hw] at hw1; cases hw1
           simp only [Region.mem, hw, Selector.selects, contentsCategory, Selector.has] at hcat
           rw [hnv] at hcat; cases hcat
@@ -1198,7 +1183,7 @@ theorem cellsFrom_of_stepSpinesWithin {n : Nat} {W : WorldT n} {σ : Env}
             cases hlk0 : (fieldsOf (σ x)).lookup arraySpineKey with
             | none => rw [hlk0] at hrm; simp at hrm
             | some s' => rw [hlk0] at hrm; simp only [beq_iff_eq] at hrm; exact hrm
-          have hsp_arr : ∃ o, roleAt W s = some ⟨.spine .array, o⟩ := by
+          have hsp_arr : ∃ o, roleAt W s = some ⟨.arraySpine, o⟩ := by
             have hsr : SlotRole arraySpineKey (roleAt W s) := by
               cases hσx : σ x with
               | objAt fs cd oid =>
@@ -1213,10 +1198,10 @@ theorem cellsFrom_of_stepSpinesWithin {n : Nat} {W : WorldT n} {σ : Env}
               cases role with
               | mk b o =>
                 cases b with
-                | spine f => cases f with | array => exact ⟨o, rfl⟩ | view _ _ _ => simp [SlotRole] at hsr
+                | arraySpine => exact ⟨o, rfl⟩
                 | _ => simp [SlotRole] at hsr
           obtain ⟨_, ha⟩ := hsp_arr
-          obtain ⟨w1, hw1, ⟨ls, rfl⟩, -⟩ := hok.2 s ⟨.spine .array, _⟩ ha
+          obtain ⟨w1, hw1, ⟨ls, rfl⟩, -⟩ := hok.2 s ⟨.arraySpine, _⟩ ha
           rw [hw] at hw1; cases hw1
           have hsp_eq : spineOf (σ x) = some s := by
             cases hσx : σ x with
@@ -1246,10 +1231,7 @@ theorem cellsFrom_of_stepSpinesWithin {n : Nat} {W : WorldT n} {σ : Env}
           cases r with
           | mk base owner =>
             cases base with
-            | spine sp =>
-              cases sp with
-              | array => exact check (.inl ⟨owner, hrs⟩) c hlt0 (by simpa [fieldsOf, ho] using hc)
-              | view _ _ _ => rw [hrs] at hsr; simp [SlotRole] at hsr
+            | arraySpine => exact check (.inl ⟨owner, hrs⟩) c hlt0 (by simpa [fieldsOf, ho] using hc)
             | _ => rw [hrs] at hsr; simp [SlotRole] at hsr
       | _ => simp [fieldsOf] at ho
   · right
@@ -1329,11 +1311,8 @@ theorem readPath_eq_of_stepKeepsFields {n : Nat} {W : WorldT n} {σ : Env}
                   cases b with
                   | field _ => simp only [Role.kind, BaseRole.kind, KindSet.contains] at hbd; rw [hnf] at hbd; cases hbd
                   | cell _ => simp only [Role.kind, BaseRole.kind, KindSet.contains] at hbd; rw [hnc] at hbd; cases hbd
-                  | spine sf =>
-                    cases sf with
-                    | array => simp only [Role.kind, BaseRole.kind, KindSet.contains] at hbd; rw [hna] at hbd; cases hbd
-                    | view _ _ _ => simp [SlotRole] at hsr
-                  | elem | identity => simp [SlotRole] at hsr
+                  | arraySpine => simp only [Role.kind, BaseRole.kind, KindSet.contains] at hbd; rw [hna] at hbd; cases hbd
+                  | elem | viewSpine _ _ _ | identity => simp [SlotRole] at hsr
           subst heq
           simp only [hu, hu']
           exact readPath_eq_of_stepKeepsFields hkf hok hσ hp hru
@@ -1372,11 +1351,8 @@ theorem field_kept_of_stepKeepsFields {n : Nat} {W : WorldT n} {σ : Env}
               cases b with
               | field _ => simp only [Role.kind, BaseRole.kind, KindSet.contains] at hbd; rw [hnf] at hbd; cases hbd
               | cell _ => simp only [Role.kind, BaseRole.kind, KindSet.contains] at hbd; rw [hnc] at hbd; cases hbd
-              | spine sf =>
-                cases sf with
-                | array => simp only [Role.kind, BaseRole.kind, KindSet.contains] at hbd; rw [hna] at hbd; cases hbd
-                | view _ _ _ => simp [SlotRole] at hsr
-              | elem | identity => simp [SlotRole] at hsr
+              | arraySpine => simp only [Role.kind, BaseRole.kind, KindSet.contains] at hbd; rw [hna] at hbd; cases hbd
+              | elem | viewSpine _ _ _ | identity => simp [SlotRole] at hsr
       rw [hu', heq, hu]
   | _ => simp [fieldsOf] at hlk
 
@@ -1436,25 +1412,22 @@ theorem freshArrFieldsAt_of_within_noFields {n : Nat} {W : WorldT n} {σ : Env}
               exact (hf.2 k loc u' hlk hu).imp
                 (freshRegionAt_of_stepSpinesWithin hsw hbm hok hσ hp (fun _ h => by cases h)) id
             · simp only [Role.kind, BaseRole.kind, KindSet.contains] at hbd; rw [hnc] at hbd; cases hbd
-          | spine sf =>
-            cases sf with
-            | array =>
-              obtain ⟨ls, rfl⟩ := hcu
-              have h1 := List.all_eq_true.mp hsw (r, δ) hmem
-              simp only [Bool.or_eq_true, Bool.and_eq_true, Bool.not_eq_true'] at h1
-              rcases h1 with (hle | ⟨hna, -⟩) | hspec
-              · have hgr := hδ.mono hle
-                rcases hgr with rfl | ⟨_, ls', hxeq, rfl, -⟩ | ⟨-, hna', -⟩ | ⟨_, _, _, _, hxeq, -⟩
-                · exact .inr ⟨rfl, rfl⟩
-                · exact .inr ⟨rfl, rfl⟩
-                · simp [isArr] at hna'
-                · cases hxeq
-              · have hcat := intrinsicClasses_ok hok hσ r r.cats loc rfl hrm hlt
-                simp only [Region.mem, hu, Selector.selects, contentsCategory, Selector.has] at hcat
-                rw [hna] at hcat; cases hcat
-              · cases r <;> simp at hspec
-            | view _ _ _ => simp [SlotRole] at hsr
-          | elem | identity => simp [SlotRole] at hsr
+          | arraySpine =>
+            obtain ⟨ls, rfl⟩ := hcu
+            have h1 := List.all_eq_true.mp hsw (r, δ) hmem
+            simp only [Bool.or_eq_true, Bool.and_eq_true, Bool.not_eq_true'] at h1
+            rcases h1 with (hle | ⟨hna, -⟩) | hspec
+            · have hgr := hδ.mono hle
+              rcases hgr with rfl | ⟨_, ls', hxeq, rfl, -⟩ | ⟨-, hna', -⟩ | ⟨_, _, _, _, hxeq, -⟩
+              · exact .inr ⟨rfl, rfl⟩
+              · exact .inr ⟨rfl, rfl⟩
+              · simp [isArr] at hna'
+              · cases hxeq
+            · have hcat := intrinsicClasses_ok hok hσ r r.cats loc rfl hrm hlt
+              simp only [Region.mem, hu, Selector.selects, contentsCategory, Selector.has] at hcat
+              rw [hna] at hcat; cases hcat
+            · cases r <;> simp at hspec
+          | elem | viewSpine _ _ _ | identity => simp [SlotRole] at hsr
   | _ => rw [hrx] at hlk; simp [fieldsOf] at hlk
 
 /-! ### Preservation lemmas for callee `EffectSpec` steps -/
@@ -1566,10 +1539,8 @@ private theorem post_of_specStepSpines {n : Nat} {W : WorldT n} {σ : Env}
     rw [hv] at hv1; cases hv1
     have hsp_kind : role.kind = .arraySpine ∨ role.kind = .viewSpine := by
       cases hb : role.base with
-      | spine sf =>
-        cases sf with
-        | array => exact .inl (by simp [Role.kind, hb, BaseRole.kind])
-        | view _ _ _ => exact .inr (by simp [Role.kind, hb, BaseRole.kind])
+      | arraySpine => exact .inl (by simp [Role.kind, hb, BaseRole.kind])
+      | viewSpine _ _ _ => exact .inr (by simp [Role.kind, hb, BaseRole.kind])
       | field _ | cell _ | elem =>
         rw [Cat, hb] at hshape
         cases v <;> simp [isSourceVal, isArr] at hshape hisa
@@ -1624,10 +1595,8 @@ theorem specStepSpinesKeepNonConfined_sound {n : Nat} {W : WorldT n} {σ : Env}
   rw [hw] at hv1; cases hv1
   have hsp_kind : role.kind = .arraySpine ∨ role.kind = .viewSpine := by
     cases hb : role.base with
-    | spine sf =>
-      cases sf with
-      | array => exact .inl (by simp [Role.kind, hb, BaseRole.kind])
-      | view _ _ _ => exact .inr (by simp [Role.kind, hb, BaseRole.kind])
+    | arraySpine => exact .inl (by simp [Role.kind, hb, BaseRole.kind])
+    | viewSpine _ _ _ => exact .inr (by simp [Role.kind, hb, BaseRole.kind])
     | field _ | cell _ | elem =>
       rw [Cat, hb] at hshape
       cases w <;> simp [isSourceVal, isArr] at hshape hisa
@@ -1722,11 +1691,8 @@ theorem cellKey_kept_of_specStepKeepsCellKey {n : Nat} {W : WorldT n} {σ : Env}
           cases base with
           | field k => rw [hr] at hsr; exact .inl ⟨owner, by rw [hsr.1]⟩
           | cell k => rw [hr] at hsr; exact .inr ⟨owner, by rw [hsr.1]⟩
-          | spine sp =>
-            cases sp with
-            | array => rw [hr] at hsr; simp [SlotRole, cellKey, arraySpineKey] at hsr
-            | view _ _ _ => rw [hr] at hsr; simp [SlotRole] at hsr
-          | elem | identity => rw [hr] at hsr; simp [SlotRole] at hsr
+          | arraySpine => rw [hr] at hsr; simp [SlotRole, cellKey, arraySpineKey] at hsr
+          | elem | viewSpine _ _ _ | identity => rw [hr] at hsr; simp [SlotRole] at hsr
     | _ => simp [fieldsOf] at hlk
   have hlt : loc < h.length := by
     have hlen : h.length = (entries W).length := by simpa using hok.1.1
@@ -1833,11 +1799,8 @@ theorem readPath_eq_of_specStepKeepsFields {n : Nat} {W : WorldT n} {σ : Env}
                   cases b with
                   | field _ => simp [Role.kind, BaseRole.kind, KindSet.contains, hnf]
                   | cell _ => simp [Role.kind, BaseRole.kind, KindSet.contains, hnc]
-                  | spine sf =>
-                    cases sf with
-                    | array => simp [Role.kind, BaseRole.kind, KindSet.contains, hna]
-                    | view _ _ _ => simp [SlotRole] at hsr
-                  | elem | identity => simp [SlotRole] at hsr) hlt hrl
+                  | arraySpine => simp [Role.kind, BaseRole.kind, KindSet.contains, hna]
+                  | elem | viewSpine _ _ _ | identity => simp [SlotRole] at hsr) hlt hrl
           have heq : u' = u := hch.mono hle
           subst heq
           simp only [hu, hu']
@@ -1877,11 +1840,8 @@ theorem field_kept_of_specStepKeepsFields {n : Nat} {W : WorldT n} {σ : Env}
               cases b with
               | field _ => simp [Role.kind, BaseRole.kind, KindSet.contains, hnf]
               | cell _ => simp [Role.kind, BaseRole.kind, KindSet.contains, hnc]
-              | spine sf =>
-                cases sf with
-                | array => simp [Role.kind, BaseRole.kind, KindSet.contains, hna]
-                | view _ _ _ => simp [SlotRole] at hsr
-              | elem | identity => simp [SlotRole] at hsr) hlt hrl
+              | arraySpine => simp [Role.kind, BaseRole.kind, KindSet.contains, hna]
+              | elem | viewSpine _ _ _ | identity => simp [SlotRole] at hsr) hlt hrl
       have heq : u' = u := hch.mono hle
       rw [hu', heq, hu]
   | _ => simp [fieldsOf] at hlk
@@ -2093,7 +2053,7 @@ theorem cellsFrom_of_specSpinesGrowFor {n₀ : Nat} {W₀ : WorldT n₀} {initia
   obtain ⟨hdflt, hentries⟩ := hsg
   have hgrow_loc : ∀ s, s < initial.length →
       (Region.path x p arraySpineKey).mem entry initial s = true ∨ (Region.spine x p).mem entry initial s = true →
-      ((∃ o, roleAt W₀ s = some ⟨.spine .array, o⟩) ∨ ∃ o f m bf, roleAt W₀ s = some ⟨.spine (.view f m bf), o⟩) →
+      ((∃ o, roleAt W₀ s = some ⟨.arraySpine, o⟩) ∨ ∃ o f m bf, roleAt W₀ s = some ⟨.viewSpine f m bf, o⟩) →
       (spec.bnd (WorldPreds.ofWorld W₀) entry initial s).le .grow = true := by
     intro s hs hrmS hsp
     have hcov : ∀ e ∈ spec.entries, e.1.mem (WorldPreds.ofWorld W₀) entry initial s = true → e.2.le .grow = true := by
@@ -2162,7 +2122,7 @@ theorem cellsFrom_of_specSpinesGrowFor {n₀ : Nat} {W₀ : WorldT n₀} {initia
   intro c hc hlt
   have check_spine : ∀ {s : Nat},
       ((Region.path x p arraySpineKey).mem entry initial s = true ∨ (Region.spine x p).mem entry initial s = true) →
-      ((∃ o, roleAt W₀ s = some ⟨.spine .array, o⟩) ∨ ∃ o f m bf, roleAt W₀ s = some ⟨.spine (.view f m bf), o⟩) →
+      ((∃ o, roleAt W₀ s = some ⟨.arraySpine, o⟩) ∨ ∃ o f m bf, roleAt W₀ s = some ⟨.viewSpine f m bf, o⟩) →
       some c ∈ entriesAt h (some s) → some c ∈ entriesAt initial (some s) := by
     intro s hrmS hsp hch
     have hltS : s < initial.length := by
@@ -2183,9 +2143,9 @@ theorem cellsFrom_of_specSpinesGrowFor {n₀ : Nat} {W₀ : WorldT n₀} {initia
       · exact h1
       · omega
     · rcases hsp with ⟨o, ha⟩ | ⟨o, f, m, bf, hv'⟩
-      · obtain ⟨w1, hw1, ⟨ls, rfl⟩, -⟩ := hok₀.2 s ⟨.spine .array, o⟩ ha
+      · obtain ⟨w1, hw1, ⟨ls, rfl⟩, -⟩ := hok₀.2 s ⟨.arraySpine, o⟩ ha
         rw [hw₀] at hw1; cases hw1; simp [isArr] at hna
-      · obtain ⟨w1, hw1, ⟨cs, rfl, -⟩, -⟩ := hok₀.2 s ⟨.spine (.view f m bf), o⟩ hv'
+      · obtain ⟨w1, hw1, ⟨cs, rfl, -⟩, -⟩ := hok₀.2 s ⟨.viewSpine f m bf, o⟩ hv'
         rw [hw₀] at hw1; cases hw1; simp [isArr] at hna
     · simp only [spineEntries, Option.getD_some, List.mem_map, Option.some.injEq] at hch ⊢
       obtain ⟨c', hc', rfl⟩ := hch
@@ -2210,10 +2170,7 @@ theorem cellsFrom_of_specSpinesGrowFor {n₀ : Nat} {W₀ : WorldT n₀} {initia
           cases r with
           | mk base owner =>
             cases base with
-            | spine sp =>
-              cases sp with
-              | array => exact check_spine (.inl hrmS) (.inl ⟨owner, hrs⟩) (by simpa [fieldsOf, ho] using hc)
-              | view f m b => rw [hrs] at hsr; simp [SlotRole] at hsr
+            | arraySpine => exact check_spine (.inl hrmS) (.inl ⟨owner, hrs⟩) (by simpa [fieldsOf, ho] using hc)
             | _ => rw [hrs] at hsr; simp [SlotRole] at hsr
       | _ => simp [fieldsOf] at ho
   · right
@@ -2308,11 +2265,8 @@ theorem nonSpine_field_mem_kept_of_stepKeepsOwnFields {n : Nat} {W : WorldT n} {
               cases b with
               | field _ => simp only [Role.kind, BaseRole.kind, KindSet.contains] at hbd; rw [hnf] at hbd; cases hbd
               | cell _ => simp only [Role.kind, BaseRole.kind, KindSet.contains] at hbd; rw [hnc] at hbd; cases hbd
-              | spine sf =>
-                cases sf with
-                | array => exact False.elim (hne (by simpa [SlotRole] using hsr))
-                | view _ _ _ => simp [SlotRole] at hsr
-              | elem | identity => simp [SlotRole] at hsr
+              | arraySpine => exact False.elim (hne (by simpa [SlotRole] using hsr))
+              | elem | viewSpine _ _ _ | identity => simp [SlotRole] at hsr
       rw [hu', heq, hu]
   | _ => simp [fieldsOf] at hmem
 
@@ -2350,11 +2304,8 @@ theorem nonSpine_field_mem_kept_of_specStepKeepsOwnFields {n : Nat} {W : WorldT 
               cases b with
               | field _ => simp [Role.kind, BaseRole.kind, KindSet.contains, hnf]
               | cell _ => simp [Role.kind, BaseRole.kind, KindSet.contains, hnc]
-              | spine sf =>
-                cases sf with
-                | array => exact False.elim (hne (by simpa [SlotRole] using hsr))
-                | view _ _ _ => simp [SlotRole] at hsr
-              | elem | identity => simp [SlotRole] at hsr) hlt hrl
+              | arraySpine => exact False.elim (hne (by simpa [SlotRole] using hsr))
+              | elem | viewSpine _ _ _ | identity => simp [SlotRole] at hsr) hlt hrl
       have heq : u' = u := hch.mono hle
       rw [hu', heq, hu]
   | _ => simp [fieldsOf] at hmem
@@ -2378,13 +2329,10 @@ theorem arraySpine_slot_isArr {n mU : Nat} {hmU : mU ≤ n} {W : WorldT n} {U : 
       cases role with
       | mk b o =>
         cases b with
-        | spine sf =>
-          cases sf with
-          | array => exact hshape
-          | view _ _ _ => simp [SlotRole] at hsr
+        | arraySpine => exact hshape
         | field _ => exact absurd rfl hsr.2
         | cell _ => exact absurd rfl hsr.2
-        | elem | identity => simp [SlotRole] at hsr
+        | elem | viewSpine _ _ _ | identity => simp [SlotRole] at hsr
   | _ => simp [fieldsOf] at hmem
 
 theorem stable_eq_entry_of_wext {n₀ n : Nat} {W₀ : WorldT n₀} {W : WorldT n}

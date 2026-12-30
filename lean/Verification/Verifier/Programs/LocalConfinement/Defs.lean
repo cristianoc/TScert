@@ -599,26 +599,29 @@ theorem specToFootprint_post {sp : CallEffects.EffectSpec} {Φ : Footprint}
 theorem spineCells_role_elem {n : Nat} {W : WorldT n} {h : Heap} {v : Val} {c : Nat}
     (hok : HeapOk n W h) (hv : RefsOk W v) (hc : some c ∈ spineCells h v) :
     ∃ oc, roleAt W c = some (.owned oc .elem) := by
-  have from_spine : ∀ {s : Nat}, (∃ sf os, roleAt W s = some (.owned os (.spine sf))) →
+  have from_spine : ∀ {s : Nat} {r : Role}, roleAt W s = some r → r.kind.isSpine = true →
       some c ∈ entriesAt h (some s) → ∃ oc, roleAt W c = some (.owned oc .elem) := by
-    intro s ⟨sf, os, hrs⟩ hm
-    obtain ⟨u, hu, hcat, hoku⟩ := hok.2 s _ hrs
+    intro s r hrs hsp hm
+    obtain ⟨u, hu, hcat, hoku⟩ := hok.2 s r hrs
     simp only [entriesAt, hu, Option.bind_some] at hm
-    cases sf with
-    | array =>
-      obtain ⟨ls, rfl⟩ := hcat
-      simp only [spineEntries, Option.getD_some] at hm
-      have hr : Ref.elem c ∈ refs (.arr ls) := by
-        simp only [refs, spineRefs, List.mem_filterMap]; exact ⟨some c, hm, rfl⟩
-      exact hoku _ hr
-    | view fmt len buf =>
-      obtain ⟨cs, rfl, -⟩ := hcat
-      simp only [spineEntries, Option.getD_some, List.mem_map, Option.some.injEq] at hm
-      obtain ⟨c', hc', hcc⟩ := hm
-      subst hcc
-      have hr : Ref.elem c' ∈ refs (.viewSpine fmt buf cs) := by
-        simp only [refs, List.mem_cons, List.mem_map]; exact .inr ⟨c', hc', rfl⟩
-      exact hoku _ hr
+    cases r with
+    | mk b os =>
+      cases b with
+      | arraySpine =>
+        obtain ⟨ls, rfl⟩ := hcat
+        simp only [spineEntries, Option.getD_some] at hm
+        have hr : Ref.elem c ∈ refs (.arr ls) := by
+          simp only [refs, spineRefs, List.mem_filterMap]; exact ⟨some c, hm, rfl⟩
+        exact hoku _ hr
+      | viewSpine fmt len buf =>
+        obtain ⟨cs, rfl, -⟩ := hcat
+        simp only [spineEntries, Option.getD_some, List.mem_map, Option.some.injEq] at hm
+        obtain ⟨c', hc', hcc⟩ := hm
+        subst hcc
+        have hr : Ref.elem c' ∈ refs (.viewSpine fmt buf cs) := by
+          simp only [refs, List.mem_cons, List.mem_map]; exact .inr ⟨c', hc', rfl⟩
+        exact hoku _ hr
+      | field _ | cell _ | elem | identity => simp [Role.kind, BaseRole.kind, Kind.isSpine] at hsp
   simp only [spineCells, List.mem_append] at hc
   rcases hc with hc | hc
   · cases ho : (fieldsOf v).lookup arraySpineKey with
@@ -636,7 +639,7 @@ theorem spineCells_role_elem {n : Nat} {W : WorldT n} {h : Heap} {v : Val} {c : 
           cases r with
           | mk b o =>
             cases b with
-            | spine sf => exact from_spine ⟨sf, o, hrs⟩ hc
+            | arraySpine | viewSpine _ _ _ => exact from_spine hrs rfl hc
             | field _ => rw [hrs] at hsr; exact (hsr.2 rfl).elim
             | cell _ => rw [hrs] at hsr; exact (hsr.2 rfl).elim
             | elem | identity => rw [hrs] at hsr; exact hsr.elim
@@ -654,7 +657,7 @@ theorem spineCells_role_elem {n : Nat} {W : WorldT n} {h : Heap} {v : Val} {c : 
           have hsr := hv _ (by simp [refs] :
             Ref.view s' fmt len (fs.lookup arraySpineKey).isNone ∈ refs (.objAt fs (.view s' fmt len) oid))
           obtain ⟨buf, ov, hov⟩ := hsr.2
-          exact from_spine ⟨.view fmt len buf, ov, hov⟩ hc
+          exact from_spine hov rfl hc
         | _ => simp [HeapKnowledge.descriptorSpine] at hd
       | _ => simp [HeapKnowledge.descriptorSpine] at hd
 
@@ -703,10 +706,10 @@ theorem frameConfined_sound {n n' : Nat} {W : WorldT n} {W' : WorldT n'} {Φ : F
   refine ⟨hkeep, fun x hx => ⟨fun loc hl => .inl ((hoa x hx).1 loc hl), ?_, (hoa x hx).2.2⟩⟩
   intro loc hl
   have hloc_lt : loc < h'.length := spineCells_lt hok' (hρ' x) hl
-  have spine_kept : ∀ {s : Nat} {sf os}, roleAt W s = some (.owned os (.spine sf)) →
+  have spine_kept : ∀ {s : Nat} {r : Role}, roleAt W s = some r → r.kind.isSpine = true →
       (∀ c, some c ∈ entriesAt h (some s) → Priv c) →
       some loc ∈ entriesAt h' (some s) → Priv loc ∨ (h.length ≤ loc ∧ loc < h'.length) := by
-    intro s sf os hrs hold hc'
+    intro s r hrs hsp hold hc'
     have hslt : s < h.length := by have := roleAt_lt hrs; omega
     obtain ⟨v, hv⟩ : ∃ v, h[s]? = some v := ⟨h[s], List.getElem?_eq_getElem hslt⟩
     obtain ⟨v', hv', hal⟩ := hpost.2 s v hv
@@ -728,13 +731,18 @@ theorem frameConfined_sound {n n' : Nat} {W : WorldT n} {W' : WorldT n'} {Φ : F
             have hsr : SlotRole k (roleAt W s') :=
               (hρ y) (.slot k s') (by rw [hy]; exact TolerantFrames.Reach.slot_mem_refs (c := cc) (i := oid) hpair)
             rw [hrs] at hsr
-            cases sf <;> simp only [SlotRole, Role.owned] at hsr
-            exact absurd hsr hk
+            cases r with
+            | mk b os =>
+              cases b with
+              | arraySpine => simp only [SlotRole] at hsr; exact absurd hsr hk
+              | viewSpine _ _ _ => simp only [SlotRole] at hsr
+              | field _ | cell _ | elem | identity => simp [Role.kind, BaseRole.kind, Kind.isSpine] at hsp
           all_goals (rw [hy] at hpair; simp [fieldsOf] at hpair)
         · have hm' := regionSub_mem hsub hrm
           simp only [Region.mem, List.contains_iff_mem] at hm'
           obtain ⟨oc, hel⟩ := spineCells_role_elem hok (hρ y) hm'
           rw [hrs] at hel; cases hel
+          simp [Role.kind, BaseRole.kind, Kind.isSpine, Role.owned] at hsp
         · have hle : δ.le .grow = true := by cases δ <;> simp_all [Change.le, Change.rank]
           exact .inr (Change.Holds.mono hle hch)
     simp only [entriesAt, hv', Option.bind_some] at hc'
@@ -770,8 +778,8 @@ theorem frameConfined_sound {n n' : Nat} {W : WorldT n} {W' : WorldT n'} {Φ : F
           cases r with
           | mk b o =>
             cases b with
-            | spine sf =>
-              exact spine_kept hrs (fun c hc => (hoa x hx).2.1 c (by
+            | arraySpine | viewSpine _ _ _ =>
+              exact spine_kept hrs rfl (fun c hc => (hoa x hx).2.1 c (by
                 simp only [spineCells, hvx, fieldsOf, ho, List.mem_append]; exact .inl hc)) hl
             | field _ => rw [hrs] at hsr; exact (hsr.2 rfl).elim
             | cell _ => rw [hrs] at hsr; exact (hsr.2 rfl).elim
@@ -791,7 +799,7 @@ theorem frameConfined_sound {n n' : Nat} {W : WorldT n} {W' : WorldT n'} {Φ : F
           have hsr := (hρ x) _ (by rw [hvx]; simp [refs] :
             Ref.view s' fmt len (fs.lookup arraySpineKey).isNone ∈ refs (ρ x))
           obtain ⟨buf, ov, hov⟩ := hsr.2
-          exact spine_kept hov (fun c hc => (hoa x hx).2.1 c (by
+          exact spine_kept hov rfl (fun c hc => (hoa x hx).2.1 c (by
             simp only [spineCells, hvx, HeapKnowledge.descriptorSpine, List.mem_append]; exact .inr hc)) hl
         | _ => simp [HeapKnowledge.descriptorSpine] at hd
       all_goals (rw [hvx] at hd; simp [HeapKnowledge.descriptorSpine] at hd)

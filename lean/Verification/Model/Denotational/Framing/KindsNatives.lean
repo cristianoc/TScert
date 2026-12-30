@@ -95,7 +95,7 @@ the fresh locations' contents. `array_native_post` bounds which locations
 change and gives none of them. -/
 theorem native_shaped {k : Nat} {W : WorldT k} {h h' : Heap} {s : Nat} {orig : List (Option Nat)}
     {a : Arr} (cs : List (Ctr k)) (hlen : h.length = (entries W).length) (hsh : Shaped W h)
-    (hs : roleAt W s = some (.spine .array)) (hso : h[s]? = some (.arr orig))
+    (hs : roleAt W s = some .arraySpine) (hso : h[s]? = some (.arr orig))
     (hw : a.Within h.length orig)
     (hlen' : h'.length = h.length + cs.length) (hs' : h'[s]? = some (.arr a.ls))
     (hcells : ∀ l, some l ∈ a.ls → l < h'.length)

@@ -579,7 +579,7 @@ theorem arrayPathOf_sound [DecidableEq ι] {G : NormalGraph ι} {Γ : List (Ty �
     refine ⟨hsp, fun ls hls => ?_⟩
     have hsr := Footprints.slotRole_of_refs (Footprints.readPath_refs hh p (hρ x) hr)
       (k := arraySpineKey) (l := st) (by simpa [Footprints.spineOf] using hsp)
-    have hrole : ∃ o, roleAt W st = some (.owned o (.spine .array)) := by
+    have hrole : ∃ o, roleAt W st = some (.owned o .arraySpine) := by
       cases hrt : roleAt W st with
       | none => rw [hrt] at hsr; cases hsr
       | some r =>
@@ -587,7 +587,7 @@ theorem arrayPathOf_sound [DecidableEq ι] {G : NormalGraph ι} {Γ : List (Ty �
         cases r with
         | mk b o =>
           cases b with
-          | spine f => cases f with | array => exact ⟨o, rfl⟩ | view => simp [SlotRole] at hsr
+          | arraySpine => exact ⟨o, rfl⟩
           | _ => simp [SlotRole] at hsr
     obtain ⟨o, hrole⟩ := hrole
     obtain ⟨u, hu, hsh⟩ := hh.2 st _ hrole
@@ -876,7 +876,7 @@ theorem viewPathOf_sound [DecidableEq ι] {G : NormalGraph ι} {Γ : List (Ty ι
     (he : EnvOk G Γ ρ (n + 1) W) (hh : HeapOk (n + 1) W h) :
     ∀ x p w st, viewPathOf G Γ x p = true → HeapKnowledge.readPath h (ρ x) p = some w →
       RefsOk W w → HeapKnowledge.elementsOf w = some st →
-      ∃ f N buf o, roleAt W st = some (.owned o (.spine (.view f N buf))) := by
+      ∃ f N buf o, roleAt W st = some (.owned o (.viewSpine f N buf)) := by
   intro x p w st ha hr hwr hel
   simp only [viewPathOf, Bool.and_eq_true, decide_eq_true_eq] at ha
   obtain ⟨hp, ha⟩ := ha

@@ -607,13 +607,10 @@ theorem accEntryLocs_role {n : Nat} {W : WorldT n} {h : Heap} (hok : HeapOk n W 
           cases role with
           | mk base owner =>
             cases base with
-            | spine sp =>
-              cases sp with
-              | array =>
-                exact ⟨hlt_of_role hrole, ⟨.spine .array, owner⟩, rfl,
-                  by simp [AccPath.bound, Role.kind, BaseRole.kind, KindSet.contains, hhasA],
-                  fun _ hk => by simp [Role.key?] at hk⟩
-              | view _ _ _ => simp [SlotRole] at hsr
+            | arraySpine =>
+              exact ⟨hlt_of_role hrole, ⟨.arraySpine, owner⟩, rfl,
+                by simp [AccPath.bound, Role.kind, BaseRole.kind, KindSet.contains, hhasA],
+                fun _ hk => by simp [Role.key?] at hk⟩
             | _ => simp [SlotRole] at hsr
       · cases u with
         | objAt fs c i =>
@@ -624,7 +621,7 @@ theorem accEntryLocs_role {n : Nat} {W : WorldT n} {h : Heap} (hok : HeapOk n W 
             have hmem : Ref.view s f m (fs.lookup arraySpineKey).isNone ∈ refs (.objAt fs (.view s f m) i) := by
               simp [refs]
             obtain ⟨buf, ov, hrole⟩ := (hu _ hmem).2
-            exact ⟨hlt_of_role hrole, ⟨.spine (.view f m buf), ov⟩, hrole,
+            exact ⟨hlt_of_role hrole, ⟨.viewSpine f m buf, ov⟩, hrole,
               by simp [AccPath.bound, Role.kind, BaseRole.kind, KindSet.contains, hhasA],
               fun _ hk => by simp [Role.key?] at hk⟩
           | _ => simp [HeapKnowledge.descriptorSpine] at hd
@@ -642,7 +639,6 @@ theorem accEntryLocs_role {n : Nat} {W : WorldT n} {h : Heap} (hok : HeapOk n W 
               exact ⟨hlt_of_role hrole, ⟨.elem, owner⟩, hrole,
                 by simp [AccPath.bound, Role.kind, BaseRole.kind, KindSet.contains, hhasA],
                 fun _ hkey => by simp [Role.key?] at hkey⟩
-            | spine sp => cases sp <;> simp [Role.kind, BaseRole.kind, KindSet.contains, KindSet.elems] at hk
             | _ => simp [Role.kind, BaseRole.kind, KindSet.contains, KindSet.elems] at hk
     · simp at ha
 

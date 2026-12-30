@@ -291,7 +291,7 @@ theorem tyArrayOrNonObj_sound [DecidableEq ι] {G : NormalGraph ι} {A : Ty ι} 
   exact clauseArrayOrNonObj_sound (ht.2 c hc) hsem he
 
 /-- Whether a clause admits no array spine: every well-formed member `w` with
-`elementsOf w = some st` holds a typed-array view spine (`roleAt W st = some (.spine (.view ..))`). -/
+`elementsOf w = some st` holds a typed-array view spine (`roleAt W st = some (.viewSpine ..)`). -/
 def clauseViewOrNonObj {α : Type} : PositiveNormalization.Clause α → Bool
   | .nul | .undef | .bool | .boolLit _ | .num | .numLit _ | .str | .strLit _
   | .bigint | .bigintLit _ | .symbol | .symbolLit _ | .numIn _ | .strIn _ | .int
@@ -302,7 +302,7 @@ theorem clauseViewOrNonObj_sound [DecidableEq ι] {G : NormalGraph ι} {C} {c : 
     {n W w st} (hc : clauseViewOrNonObj c = true)
     (hsem : PositiveNormalization.semWithArgsWith (builtinExc G (builtinValues G)) (meaning G) (argMeaning G) C c n W w)
     (hr : RefsOk W w) (he : HeapKnowledge.elementsOf w = some st) :
-    ∃ f N buf o, roleAt W st = some (.owned o (.spine (.view f N buf))) := by
+    ∃ f N buf o, roleAt W st = some (.owned o (.viewSpine f N buf)) := by
   cases c with
   | nul => rw [hsem] at he; simp [HeapKnowledge.elementsOf] at he
   | undef => rw [hsem] at he; simp [HeapKnowledge.elementsOf] at he
@@ -340,7 +340,7 @@ a typed-array view spine. -/
 theorem tyViewOrNonObj_sound [DecidableEq ι] {G : NormalGraph ι} {A : Ty ι} {n W w st}
     (ht : tyViewOrNonObj G A = true) (hm : meaning G A n W w)
     (hr : RefsOk W w) (he : HeapKnowledge.elementsOf w = some st) :
-    ∃ f N buf o, roleAt W st = some (.owned o (.spine (.view f N buf))) := by
+    ∃ f N buf o, roleAt W st = some (.owned o (.viewSpine f N buf)) := by
   simp only [tyViewOrNonObj, Bool.and_eq_true, List.all_eq_true] at ht
   obtain ⟨c, hc, hsem, -⟩ := (expand_sem G A ht.1 n W w).mp hm
   exact clauseViewOrNonObj_sound (ht.2 c hc) hsem hr he

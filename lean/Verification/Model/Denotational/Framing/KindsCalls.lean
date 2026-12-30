@@ -306,7 +306,7 @@ theorem callback_writeback {n : Nat} {U : WorldT n} {h : Heap} (hok : HeapOk n U
     (hcadm : ∀ c ∈ cs, CtrAdm c)
     (hvs : ∀ (i : Nat) (c : Ctr n) (u : Val), cs[i]? = some c → vs[i]? = some u →
       isSourceVal u = true ∧ RefsOk U u ∧ ∀ (j : Nat) (hj : j < n), c j hj (trunc j (Nat.le_of_lt hj) U) u)
-    {s : Nat} {orig ls' : List (Option Nat)} (hs : roleAt U s = some (.spine .array))
+    {s : Nat} {orig ls' : List (Option Nat)} (hs : roleAt U s = some .arraySpine)
     (horig : h[s]? = some (.arr orig))
     (hcells : ∀ c, some c ∈ ls' → some c ∈ orig ∨ (h.length ≤ c ∧ c < h.length + vs.length))
     (hctr : ∀ c, lookup (appendWs U (cs.map fun c => (Role.elem, c))) s = some c →
@@ -334,7 +334,7 @@ theorem callback_writeback {n : Nat} {U : WorldT n} {h : Heap} (hok : HeapOk n U
       rw [hc] at hr; cases hr
       obtain ⟨hsrc, hur, -⟩ := hvs i c u hc hu
       exact ⟨by simpa [Cat] using hsrc, RefsOk_mono hx hur⟩)
-  have hsU' : roleAt U' s = some (.spine .array) := WExt_roleAt hx hs
+  have hsU' : roleAt U' s = some .arraySpine := WExt_roleAt hx hs
   obtain ⟨c, hc⟩ : ∃ c, lookup U' s = some c := by
     obtain ⟨u, hu, -⟩ := hok'.2 s _ hsU'
     have hlt : s < (h ++ vs).length := (List.getElem?_eq_some_iff.mp hu).1
@@ -410,7 +410,7 @@ theorem allocation_not_respects : ¬ RespectsKinds (fun h h' => h.IsPrefix h') :
   cases r with
   | mk b o =>
     cases b with
-    | spine f =>
+    | arraySpine | viewSpine _ _ _ =>
       obtain ⟨_, hr5⟩ := RefsOk_arr_iff.mp href 5 (by simp)
       have := roleAt_lt hr5
       omega

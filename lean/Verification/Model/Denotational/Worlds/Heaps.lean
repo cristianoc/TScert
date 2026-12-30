@@ -84,8 +84,8 @@ theorem Cat_spine_iff {r : Role} {u : Val} {ls : List (Option Nat)} (hu : spineE
     cases u <;> simp_all [isSourceVal, spineEntries]
   | identity =>
     simp only [Cat, hb] at h; subst h; simp [spineEntries] at hu
-  | spine f =>
-    cases f <;> simp [Role.kind, BaseRole.kind, Kind.isSpine, hb]
+  | arraySpine | viewSpine =>
+    simp [Role.kind, BaseRole.kind, Kind.isSpine, hb]
 
 theorem RefsOk_spine {n} {W : WorldT n} {u : Val} {ls : List (Option Nat)} (hu : spineEntries u = some ls)
     (h : RefsOk W u) : ∀ l, some l ∈ ls → K W .elem l := by
@@ -129,11 +129,12 @@ theorem HeapOk.kinds {n : Nat} {W : WorldT n} {h : Heap} (hok : HeapOk n W h) :
     obtain ⟨r, hr, rfl⟩ := hk
     obtain ⟨u, hu, hc, -⟩ := hok.2 l r hr
     cases hb : r.base with
-    | spine f =>
+    | arraySpine =>
       simp only [Cat, hb] at hc
-      cases f with
-      | array => obtain ⟨ls, rfl⟩ := hc; exact ⟨ls, by simp [hu, spineEntries]⟩
-      | view fm N => obtain ⟨cs, rfl, -⟩ := hc; exact ⟨cs.map some, by simp [hu, spineEntries]⟩
+      obtain ⟨ls, rfl⟩ := hc; exact ⟨ls, by simp [hu, spineEntries]⟩
+    | viewSpine _ _ _ =>
+      simp only [Cat, hb] at hc
+      obtain ⟨cs, rfl, -⟩ := hc; exact ⟨cs.map some, by simp [hu, spineEntries]⟩
     | _ => simp [Role.kind, BaseRole.kind, Kind.isSpine, hb] at hsp
   · obtain ⟨r, u, hr, -, hu, hsh⟩ := spine_of l ls hs
     exact ⟨r.kind, Cat_spine_iff hu hsh.1, by simp [K, kindAt, hr]⟩
@@ -159,7 +160,6 @@ theorem HeapOk.entries_cells {n : Nat} {W : WorldT n} {h : Heap} (hok : HeapOk n
   obtain ⟨r, hr, hk'⟩ := hk1
   cases hb : r.base with
   | elem => exact ⟨r.owner, by rwa [show r = ⟨.elem, r.owner⟩ by cases r; simp_all] at hr⟩
-  | spine f => cases f <;> simp [Role.kind, BaseRole.kind, hb] at hk'
   | _ => simp [Role.kind, BaseRole.kind, hb] at hk'
 
 /-- An array's spine's cells (`HeapOk.entries_cells`). -/

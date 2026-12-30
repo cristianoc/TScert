@@ -453,7 +453,7 @@ theorem isScopedMake_step_safe {ι : Type} [DecidableEq ι] {G : NormalGraph ι}
                 rw [this.2]; exact hvCtr_adm
               · simp only [List.zip_cons_cons, List.zip_nil_right, List.mem_singleton] at h2
                 rw [h2]; exact Kinds.idCtr_adm
-            have hcanE : ∀ e ∈ es, ∀ f N buf, e.1.base = .spine (.view f N buf) → CanonicalView e.2 f N buf := by
+            have hcanE : ∀ e ∈ es, ∀ f N buf, e.1.base = .viewSpine f N buf → CanonicalView e.2 f N buf := by
               intro e he f N buf hbase
               simp only [es, Kinds.objectEntries] at he
               rw [List.zip_append (by simp)] at he
