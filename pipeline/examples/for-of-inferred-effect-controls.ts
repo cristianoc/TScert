@@ -1,4 +1,4 @@
-// The two neighbours of for-of-inferred-effect-refused that verify: the
+// The two neighbours of for-of-inferred-effect: the
 // `for...of` loop at a stated empty effect, and an index loop, whose empty
 // effect is inferred.
 function visitStated(xs: readonly number[]): Effects<{}, void> {

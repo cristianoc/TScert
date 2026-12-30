@@ -868,9 +868,78 @@ def tmMentionedAll (d : Nat) : List Tm → Option (List Nat)
   | a :: as => do pure ((← tmMentioned d a) ++ (← tmMentionedAll d as))
 end
 
-/-- Propose an untrusted `Table` for checking `spec` on `(P, claims, start)` via
-worklist greatest-fixed-point propagation from `start`, seeded with `ce`. -/
-def proposeTable (G : NormalGraph ι) (P : Program) (claims : List (PointClaim ι))
+/-- Spec-independent per-function precomputation shared across repeated
+`proposeTableWithPrecomp` probes on the same `(P, claims, start)` graph. -/
+structure ProposePrecomp (ι : Type) where
+  pArr : Array Node
+  cArr : Array (PointClaim ι)
+  widths : Array Nat
+  ctxInerts : Array (List Nat)
+  hints : Array (Option NodeHint)
+  toArr : Array Bool
+  edgeSrcs : Array (Array (Nat × Array Nat))
+  order : Array Nat
+  edgeSrcsTO : Array (Array (Nat × Array Nat))
+  orderTO : Array Nat
+  handlerRaw : Array (Option (Nat × Array Nat))
+  mentioned : Array (Option (List Nat))
+
+/-- Compute the spec-independent data for `proposeTableWithPrecomp` once per
+function. When `needBase` and `needTO` are both true and no node is throw-only,
+the base and throw-only edge tables and RPO orders are shared without
+recomputation. -/
+def proposeTablePrecomp (G : NormalGraph ι) (P : Program) (claims : List (PointClaim ι))
+    (start : Nat) (skipNodes : Nat → Bool := fun _ => false)
+    (needBase : Bool := true) (needTO : Bool := true) : ProposePrecomp ι := Id.run do
+  let pArr := P.toArray
+  let cArr := claims.toArray
+  let n := pArr.size
+  let widths : Array Nat := cArr.map (·.context.length)
+  let ctxInerts : Array (List Nat) := cArr.map fun cl =>
+    cl.context.zipIdx.filterMap fun (ty, j) => if LocalConfinement.inertTy G ty then some j else none
+  let toArr : Array Bool := if needTO then computeThrowOnly pArr start else Array.replicate n false
+  let anyTO : Bool := needTO && toArr.any id
+  let mkEdges (filterTO : Bool) : Array (Array (Nat × Array Nat)) :=
+    pArr.map fun node =>
+      ((LocalConfinement.normalExits node).filterMap fun (t, pushed) =>
+        if t.label < n && (!filterTO || !toArr.getD t.label false) then
+          some (t.label, LocalConfinement.edgeSrcIndices pushed t.mapping (widths.getD t.label 0))
+        else none).toArray
+  let (edgeSrcs, order) : Array (Array (Nat × Array Nat)) × Array Nat :=
+    if needBase || !anyTO then
+      let es := mkEdges false
+      (es, LocalConfinement.computeRpo pArr es start)
+    else (#[], #[])
+  let (edgeSrcsTO, orderTO) : Array (Array (Nat × Array Nat)) × Array Nat :=
+    if !needTO then (#[], #[])
+    else if !anyTO then (edgeSrcs, order)
+    else
+      let es := mkEdges true
+      (es, LocalConfinement.computeRpo pArr es start)
+  let handlerRaw : Array (Option (Nat × Array Nat)) := pArr.map fun node =>
+    match node.handler with
+    | none => none
+    | some t =>
+      if t.label < n then
+        some (t.label, LocalConfinement.edgeSrcIndices true t.mapping (widths.getD t.label 0))
+      else none
+  let mentioned : Array (Option (List Nat)) := pArr.map fun node => tmMentioned 0 node.expression
+  let mut hints : Array (Option NodeHint) := Array.replicate n none
+  let fillHints (ord : Array Nat) (h0 : Array (Option NodeHint)) : Array (Option NodeHint) := Id.run do
+    let mut h := h0
+    for l in ord do
+      if (h.getD l none).isNone then
+        if let (some node, some cl) := (pArr[l]?, cArr[l]?) then
+          h := h.set! l (some (classifyNode G (skipNodes l) cl node))
+    return h
+  hints := fillHints order hints
+  if anyTO && needTO then
+    hints := fillHints orderTO hints
+  return { pArr, cArr, widths, ctxInerts, hints, toArr, edgeSrcs, order, edgeSrcsTO, orderTO, handlerRaw, mentioned }
+
+/-- Propose an untrusted `Table` for checking `spec` reusing a `ProposePrecomp`
+computed once for `(P, claims, start)`. -/
+def proposeTableWithPrecomp (G : NormalGraph ι) (precomp : ProposePrecomp ι)
     (start : Nat) (spec : CallEffects.EffectSpec) (ce : ConfinedEntry := {})
     (skipNodes : Nat → Bool := fun _ => false)
     (pub : Option (List Nat) := none) (inWidth : Nat := 0)
@@ -878,17 +947,19 @@ def proposeTable (G : NormalGraph ι) (P : Program) (claims : List (PointClaim �
     (freshCodes : List (CodeEntry ι) := [])
     (allowThrowOnly : Bool := false)
     (inTys : List (Ty ι) := []) : Table := Id.run do
-  let pArr := P.toArray
-  let cArr := claims.toArray
+  let pArr := precomp.pArr
+  let cArr := precomp.cArr
   let n := pArr.size
-  let toArr : Array Bool := if allowThrowOnly then computeThrowOnly pArr start else Array.replicate n false
+  let toArr : Array Bool := if allowThrowOnly then precomp.toArr else Array.replicate n false
+  let widths := precomp.widths
+  let ctxInerts := precomp.ctxInerts
+  let edgeSrcs := if allowThrowOnly then precomp.edgeSrcsTO else precomp.edgeSrcs
+  let order := if allowThrowOnly then precomp.orderTO else precomp.order
   let mut reached : Array Bool := Array.replicate n false
   let mut nodes : Array SpecNode := Array.replicate n {}
   let mut inerts : Array (List Nat) := Array.replicate n []
-  let mut hints : Array (Option NodeHint) := Array.replicate n none
+  let mut hints : Array (Option NodeHint) := precomp.hints
   let mut dirty : Array Bool := Array.replicate n false
-  let ctxInerts : Array (List Nat) := cArr.map fun cl =>
-    cl.context.zipIdx.filterMap fun (ty, j) => if LocalConfinement.inertTy G ty then some j else none
   if start < n then
     let startWidth := match cArr[start]? with | some c => c.context.length | none => 0
     let initLinks := (List.range startWidth).map fun i => (i, i, [])
@@ -906,13 +977,6 @@ def proposeTable (G : NormalGraph ι) (P : Program) (claims : List (PointClaim �
       spinesExtendPrefix := true
     }
     inerts := inerts.set! start (ctxInerts.getD start [])
-  let widths : Array Nat := cArr.map (·.context.length)
-  let edgeSrcs : Array (Array (Nat × Array Nat)) := pArr.map fun node =>
-    ((LocalConfinement.normalExits node).filterMap fun (t, pushed) =>
-      if t.label < n && !toArr.getD t.label false then
-        some (t.label, LocalConfinement.edgeSrcIndices pushed t.mapping (widths.getD t.label 0))
-      else none).toArray
-  let order : Array Nat := LocalConfinement.computeRpo pArr edgeSrcs start
   let mut anyDirty : Bool := start < n
   let maxPasses := 64
   for _ in [:maxPasses] do
@@ -951,11 +1015,10 @@ def proposeTable (G : NormalGraph ι) (P : Program) (claims : List (PointClaim �
               inerts := inerts.set! dst mergedInert
               dirty := dirty.set! dst true
               anyDirty := true
-        match node.handler with
+        match precomp.handlerRaw.getD l none with
         | none => pure ()
-        | some t =>
-          if t.label < n && !toArr.getD t.label false then
-            let dstWidth := widths.getD t.label 0
+        | some (hlbl, rawSlots) =>
+          if !toArr.getD hlbl false then
             let excSpinesOk := match hint with
               | .skip => false
               | .pure .. | .pureThrow | .fieldWrite .. | .elemWrite .. => true
@@ -966,24 +1029,23 @@ def proposeTable (G : NormalGraph ι) (P : Program) (claims : List (PointClaim �
                  !effs.isEmpty && effs.all fun e => stepSpinesWithin e.schema.exceptional.frame [])
             let keptPreFF := pre.freshFields.filter fun p =>
               HeapExpressionRules.stableFirst G cl.context p.1 p.2 || ArgumentRegionFresh.nullishSlot G cl.context p.1
-            let rawSlots := LocalConfinement.edgeSrcIndices true t.mapping dstWidth
             let cand := mapHandlerSpecFast pre rawSlots excSpinesOk keptPreFF
             let candInert := filterNatHand preInert rawSlots
-            if !reached.getD t.label false then
-              reached := reached.set! t.label true
-              nodes := nodes.set! t.label cand
-              inerts := inerts.set! t.label candInert
-              dirty := dirty.set! t.label true
+            if !reached.getD hlbl false then
+              reached := reached.set! hlbl true
+              nodes := nodes.set! hlbl cand
+              inerts := inerts.set! hlbl candInert
+              dirty := dirty.set! hlbl true
               anyDirty := true
             else
-              let old := nodes.getD t.label {}
-              let oldInert := inerts.getD t.label []
+              let old := nodes.getD hlbl {}
+              let oldInert := inerts.getD hlbl []
               let merged := mergeHandlerSpecNode old cand oldInert candInert
               let mergedInert := listInterP oldInert candInert
               if merged != old || mergedInert != oldInert then
-                nodes := nodes.set! t.label merged
-                inerts := inerts.set! t.label mergedInert
-                dirty := dirty.set! t.label true
+                nodes := nodes.set! hlbl merged
+                inerts := inerts.set! hlbl mergedInert
+                dirty := dirty.set! hlbl true
                 anyDirty := true
       | _, _ => pure ()
   if allowThrowOnly then
@@ -998,15 +1060,12 @@ def proposeTable (G : NormalGraph ι) (P : Program) (claims : List (PointClaim �
     let w := widths.getD l 0
     let mut row := Array.replicate w false
     if reached.getD l false && !toArr.getD l false then
-      match pArr[l]? with
-      | some node =>
-        match tmMentioned 0 node.expression with
-        | some ms =>
-          for s in ms do
-            if s < w then row := row.set! s true
-        | none =>
-          row := Array.replicate w true
-      | none => pure ()
+      match precomp.mentioned.getD l none with
+      | some ms =>
+        for s in ms do
+          if s < w then row := row.set! s true
+      | none =>
+        if pArr[l]?.isSome then row := Array.replicate w true
     live := live.push row
   let revOrder := order.reverse
   let mut liveChanged := true
@@ -1028,11 +1087,10 @@ def proposeTable (G : NormalGraph ι) (P : Program) (claims : List (PointClaim �
               if k < w && !row.getD k false then
                 row := row.set! k true
                 rowChanged := true
-      match pArr[l]?.bind (·.handler) with
-      | some t =>
-        if t.label < n && !toArr.getD t.label false then
-          let dstRow := live[t.label]!
-          let rawSlots := LocalConfinement.edgeSrcIndices true t.mapping (widths.getD t.label 0)
+      match precomp.handlerRaw.getD l none with
+      | some (hlbl, rawSlots) =>
+        if !toArr.getD hlbl false then
+          let dstRow := live[hlbl]!
           for j in [:rawSlots.size] do
             if dstRow.getD j false then
               match rawSlots[j]! with
@@ -1086,6 +1144,19 @@ def proposeTable (G : NormalGraph ι) (P : Program) (claims : List (PointClaim �
         linkOrInert := sn.linkOrInert.filter fun p => keep p.1
         freshFields := sn.freshFields.filter fun p => keep p.1 }
   return { nodes }
+
+/-- Propose an untrusted `Table` for checking `spec` on `(P, claims, start)` via
+worklist greatest-fixed-point propagation from `start`, seeded with `ce`. -/
+def proposeTable (G : NormalGraph ι) (P : Program) (claims : List (PointClaim ι))
+    (start : Nat) (spec : CallEffects.EffectSpec) (ce : ConfinedEntry := {})
+    (skipNodes : Nat → Bool := fun _ => false)
+    (pub : Option (List Nat) := none) (inWidth : Nat := 0)
+    (confOwned : Nat → List Nat := fun _ => [])
+    (freshCodes : List (CodeEntry ι) := [])
+    (allowThrowOnly : Bool := false)
+    (inTys : List (Ty ι) := []) : Table :=
+  let precomp := proposeTablePrecomp G P claims start skipNodes (!allowThrowOnly) allowThrowOnly
+  proposeTableWithPrecomp G precomp start spec ce skipNodes pub inWidth confOwned freshCodes allowThrowOnly inTys
 
 /-- Untrusted diagnostic explaining why `checkNode` refused label `l`. -/
 def diagnoseNode (G : NormalGraph ι) (images : InstanceImageCheck G) (codes : CodeEntry ι → Bool)

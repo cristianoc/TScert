@@ -967,9 +967,11 @@ own checked steps establish (`PassProposals.proposals`). Its member is
 planned with every function proposed before it at its proposal and every
 other at its written effect, else at the ordinary effect, and run by the
 single pass with its footprint open, its loop heads' facts settled as its
-check settles them (`inferredSettle`). Each visited step $`n`$ has a local
-summary $`\ell_r(n)`$, a closed bound at each exit, on each of the two
-routes $`r`$ the pass checks a footprint by. On the direct route it is read
+check settles them (`inferredSettle`). The pass certifies a closed footprint
+by three routes (direct, regional, and closed-spec), and proposal inference
+reads the same three. On the direct and regional routes, each visited step
+$`n`$ has a local summary $`\ell_r(n)`$, a closed bound at each exit. On the
+direct route it is read
 from the step's visit's certificate (`SinglePass.StepCertificate`): at each
 exit the meet of the closed bounds of the exit specifications the step's
 rules establish, `top` where none bounds it (`PassProposals.localSummary`),
@@ -985,18 +987,29 @@ node $`n`$ is the join, over its predecessors $`m`$ and over the handled
 throws reaching it, of $`p_m \sqcup \ell_r(m).\mathsf{n}`$ and
 $`p_m \sqcup \ell_r(m).\mathsf{x}`$; the normal exit joins
 $`p_n \sqcup \ell_r(n).\mathsf{n}`$ at the returns, the exceptional exit
-$`p_n \sqcup \ell_r(n).\mathsf{x}`$ at the nodes with no handler. The
-proposal is the regional route's summary where its normal bound is strictly
-below the direct route's:
+$`p_n \sqcup \ell_r(n).\mathsf{x}`$ at the nodes with no handler. Where
+the member qualifies for closed-spec certification
+(`MemberRun.tryClosedSpecLazy` / `MainAcceptedAt.closedSpec`: not polymorphic,
+no stated fresh spine, spine regions, fine-grained spec, or confined entry)
+and the direct route's normal bound is strictly above keep/keep and not
+already forced by non-path call frames on returning paths, the third route
+reuses the direct walk with hoisted graph precomputation
+(`EffectSpecCheck.proposeTablePrecomp`, `EffectSpec.ofFootprint`,
+`SinglePass.checkWalkEffectSpecFast`) and probes componentwise over the closed
+lattice below the direct bound to discharge mutations confined to fresh local
+objects, fresh array regions, fresh view buffers, or fine-grained callee specs
+(skipping the regional walk when keep/keep is already reached, and committing
+for a fresh-spine return only when `freshRegion` also certifies). The regional
+route wins over the direct route when its normal bound is strictly below the
+direct route's, and the closed-spec route wins over both when its normal bound
+is strictly below theirs:
 
 ```math
-\frac{S_r=\mathrm{compose}(\ell_r)\qquad r\in\{\mathsf{direct},\mathsf{regional}\}}
-     {\mathrm{propose}(f)=\begin{cases}S_{\mathsf{regional}} & S_{\mathsf{regional}}.\mathsf{n}\sqsubset S_{\mathsf{direct}}.\mathsf{n}\\
-       S_{\mathsf{direct}} & \text{otherwise}\end{cases}}\ \textsf{steps-footprint}
+\frac{S_r=\mathrm{compose}(\ell_r)\quad r\in\{\mathsf{direct},\mathsf{regional}\}\quad S_{12}=\begin{cases}S_{\mathsf{regional}} & S_{\mathsf{regional}}.\mathsf{n}\sqsubset S_{\mathsf{direct}}.\mathsf{n}\\ S_{\mathsf{direct}} & \text{otherwise}\end{cases}\quad S_{\mathsf{spec}}=\mathrm{closedSpec}(f)}
+     {\mathrm{propose}(f)=\begin{cases}S_{\mathsf{spec}} & S_{\mathsf{spec}}.\mathsf{n}\sqsubset S_{12}.\mathsf{n}\\ S_{12} & \text{otherwise}\end{cases}}\ \textsf{steps-footprint}
 ```
 
-The regional route is run where the direct route's normal bound is more
-than keep/keep, the least footprint. A plan reads the proposal's projection:
+A plan reads the proposal's projection:
 the normal bound, its throws bounded where the exceptional bound is within
 it and it is less than the ordinary effect. A function is proposed nothing
 where its footprint is the ordinary effect or one of its runs stops. The same rule

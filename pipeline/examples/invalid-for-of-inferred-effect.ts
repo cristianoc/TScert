@@ -1,4 +1,4 @@
-// Negative control for for-of-inferred-effect-refused (MUST stay rejected):
+// Negative control for for-of-inferred-effect (MUST stay rejected):
 // the loop's body writes an element, which may be the record the caller
 // narrowed. `label(o, [o])` returns `null` at `string` under Node.
 function clear(xs: readonly { name: string | null }[]): void {
