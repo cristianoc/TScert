@@ -3134,12 +3134,15 @@ function applyCollectedDeclarations(source: SourceFile, gate: Gate, partitioned:
   const defs = new Map<string, TypeDefinition>();
   for (const d of declarations.definitions) defs.set(definitionKey(d.declaration), d);
   gate.recordDefinitions = defs;
-  if (written.length > 0)
+  if (written.length > 0) {
+    const ambientStatements = partitioned.ambientNames.map(topStatementOf);
     declarations = { ...declarations, values: declarations.values.map(v => {
       const w = written.find(w => definitionKey(w.declaration) === definitionKey(v.declaration));
-      const at = partitioned.importNodes.find(n => n.getStart(source) === v.binding.span[0]) ?? first;
+      const at = partitioned.importNodes.find(n => n.getStart(source) === v.binding.span[0]) ??
+        ambientStatements.find(n => n.getStart(source) === v.binding.span[0]) ?? first;
       return w === undefined ? v : { ...v, type: writtenImport(gate, v, w.clauses, w.parameters, w.invariants, at) };
     }) };
+  }
   for (const root of declarations.roots) {
     const identity = root.declaration;
     const definition = declarations.definitions.find(d =>
@@ -3473,67 +3476,81 @@ function writtenImport(gate: Gate, value: ValueRoot, clauses: readonly string[],
     parameters: readonly string[] | null, invariants: ImportedInvariants,
     at: Node | undefined): Effects<{ values: "any"; spines: "grow" }, TypeTerm> {
   const what = `${value.declaration.module}#${value.declaration.name}`;
+  const kind = value.binding.specifier === "ambient" ? "ambient" : "imported";
   if (parameters === null && clauses.length > 0)
-    return gate.fail(at ?? null, `an imported precondition (\`@requires\`) on an async function, one with a rest parameter or one whose parameters are not named: ${what}`);
+    return gate.fail(at ?? null, `an ${kind} precondition (\`@requires\`) on an async function, one with a rest parameter or one whose parameters are not named: ${what}`);
   const valueType = value.type;
   const forms: Extract<TypeTerm, { k: "function" }>[] = [];
   if (valueType.k === "function") forms.push(valueType);
   else if (valueType.k === "intersection") {
     for (const p of valueType.parts) if (p.k === "function") forms.push(p);
   }
-  let plain: Extract<TypeTerm, { k: "function" }> | undefined;
-  for (const f of forms) if (f.effect.promise === null) { plain = f; break; }
-  const one = plain !== undefined && !(valueType.k === "intersection" && forms.length !== valueType.parts.length);
+  const plainForms = forms.filter(f => f.effect.promise === null);
+  const firstPlain = plainForms[0];
+  const one = firstPlain !== undefined && !(valueType.k === "intersection" && forms.length !== valueType.parts.length);
   const receiver = invariants.receiver;
-  const types: (TypeTerm | undefined)[] = [];
-  if (plain !== undefined) {
+  const forPlainForm = (plain: Extract<TypeTerm, { k: "function" }>):
+      { changed: boolean; pre: IndexFact[]; ensures: IndexFact[] } => {
+    const types: (TypeTerm | undefined)[] = [];
     if (receiver) types.push(plain.receiver ?? undefined);
     for (const p of plain.params) types.push(p);
-  }
-  // The invariants of the record types its parameters and result name, read
-  // as its own module's unit reads them (`typeInvariants`).
-  let contract: { pre: IndexFact[]; ensures: IndexFact[] } | string = { pre: [], ensures: [] };
-  if (one && plain !== undefined) {
+    // The invariants of the record types its parameters and result name, read
+    // as its own module's unit reads them (`typeInvariants`).
     const invParams: { type: TypeTerm | undefined; kept: boolean }[] = [];
     for (let i = 0; i < invariants.params.length; i++) {
       const read = invariants.params[i] ?? false;
       invParams.push({ type: read ? types[i] : undefined, kept: read && (invariants.kept[i] ?? false) });
     }
-    contract = statements.typeInvariants(gate, invParams, receiver, invariants.result ? plain.result : undefined);
-  }
-  if (typeof contract === "string") return gate.fail(at ?? null, `${contract}: ${what}`);
-  if (clauses.length === 0 && invariants.ensures.length === 0 && contract.pre.length === 0 && contract.ensures.length === 0) return valueType;
-  if (!one || plain === undefined)
-    return gate.fail(at ?? null, `an imported precondition (\`@requires\`) on a function whose signature is not one function's: ${what}`);
-  if (parameters !== null && types.length !== parameters.length)
-    return gate.fail(at ?? null, `an imported precondition (\`@requires\`) whose signature's parameters are not its declaration's: ${what}`);
-  let written: IndexFact[] | string = [];
-  if (parameters !== null) {
-    const reqParams: { name: string; type: TypeTerm | undefined }[] = [];
-    for (let i = 0; i < parameters.length; i++) {
-      const name = parameters[i];
-      if (name !== undefined) reqParams.push({ name, type: types[i] });
+    const contract = statements.typeInvariants(gate, invParams, receiver, invariants.result ? plain.result : undefined);
+    if (typeof contract === "string") return gate.fail(at ?? null, `${contract}: ${what}`);
+    if (clauses.length === 0 && invariants.ensures.length === 0 && contract.pre.length === 0 && contract.ensures.length === 0)
+      return { changed: false, pre: [], ensures: [] };
+    if (parameters !== null && types.length !== parameters.length)
+      return gate.fail(at ?? null, `an ${kind} precondition (\`@requires\`) whose signature's parameters are not its declaration's: ${what}`);
+    let written: IndexFact[] | string = [];
+    if (parameters !== null) {
+      const reqParams: { name: string; type: TypeTerm | undefined }[] = [];
+      for (let i = 0; i < parameters.length; i++) {
+        const name = parameters[i];
+        if (name !== undefined) reqParams.push({ name, type: types[i] });
+      }
+      written = statements.precondition(gate, clauses, reqParams, receiver);
     }
-    written = statements.precondition(gate, clauses, reqParams, receiver);
-  }
-  if (typeof written === "string") return gate.fail(at ?? null, `${written}: ${what}`);
-  const pre = [...written, ...contract.pre];
-  const postNames = invariants.ensuresParameters;
-  if (invariants.ensures.length > 0 && (postNames === null || postNames.length !== types.length))
-    return gate.fail(at ?? null, `an imported postcondition (\`@ensures\`) requires synchronous named non-rest parameters: ${what}`);
-  let post: IndexFact[] | string = [];
-  if (postNames !== null && invariants.ensures.length > 0) {
-    const postParams: { name: string; type: TypeTerm | undefined; kept: boolean }[] = [];
-    for (let i = 0; i < postNames.length; i++) {
-      const name = postNames[i];
-      if (name !== undefined) postParams.push({ name, type: types[i], kept: invariants.kept[i] ?? false });
+    if (typeof written === "string") return gate.fail(at ?? null, `${written}: ${what}`);
+    const pre = [...written, ...contract.pre];
+    const postNames = invariants.ensuresParameters;
+    if (invariants.ensures.length > 0 && (postNames === null || postNames.length !== types.length))
+      return gate.fail(at ?? null, `an ${kind} postcondition (\`@ensures\`) requires synchronous named non-rest parameters: ${what}`);
+    let post: IndexFact[] | string = [];
+    if (postNames !== null && invariants.ensures.length > 0) {
+      const postParams: { name: string; type: TypeTerm | undefined; kept: boolean }[] = [];
+      for (let i = 0; i < postNames.length; i++) {
+        const name = postNames[i];
+        if (name !== undefined) postParams.push({ name, type: types[i], kept: invariants.kept[i] ?? false });
+      }
+      post = statements.postcondition(gate, invariants.ensures, clauses, postParams, receiver, plain.result);
     }
-    post = statements.postcondition(gate, invariants.ensures, clauses, postParams, receiver, plain.result);
+    if (typeof post === "string") return gate.fail(at ?? null, `${post}: ${what}`);
+    return { changed: true, pre, ensures: [...contract.ensures, ...post] };
+  };
+  if (!one || firstPlain === undefined) {
+    if (clauses.length === 0 && invariants.ensures.length === 0) return valueType;
+    return gate.fail(at ?? null, `an ${kind} precondition (\`@requires\`) on a function whose signature is not one function's: ${what}`);
   }
-  if (typeof post === "string") return gate.fail(at ?? null, `${post}: ${what}`);
-  const ensures = [...contract.ensures, ...post];
-  if (valueType.k === "function") return { ...valueType, effect: withConditions(valueType.effect, pre, ensures) };
+  const perPlain = new Map<Extract<TypeTerm, { k: "function" }>, { changed: boolean; pre: IndexFact[]; ensures: IndexFact[] }>();
+  let anyChanged = false;
+  for (const pf of plainForms) {
+    const res = forPlainForm(pf);
+    perPlain.set(pf, res);
+    if (res.changed) anyChanged = true;
+  }
+  if (!anyChanged) return valueType;
+  const firstRes = perPlain.get(firstPlain) ?? { changed: false, pre: [], ensures: [] };
+  if (valueType.k === "function") return { ...valueType, effect: withConditions(valueType.effect, firstRes.pre, firstRes.ensures) };
   const parts: TypeTerm[] = [];
-  for (const f of forms) parts.push({ ...f, effect: withConditions(f.effect, pre, ensures) });
+  for (const f of forms) {
+    const res = perPlain.get(f) ?? firstRes;
+    parts.push(res.changed ? { ...f, effect: withConditions(f.effect, res.pre, res.ensures) } : f);
+  }
   return { k: "intersection", parts, span: valueType.span };
 }

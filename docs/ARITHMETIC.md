@@ -222,7 +222,7 @@ f\in⟦(\vec A)\Rightarrow_{\phi}^{P}R⟧\iff\forall r,\vec a,h.\;\vec a\in⟦\v
 
 - **Code and unit entry:** graph code of arity $`n`$ assumes `pre` at entry (`GraphCode.codeEntryIndices`, `TypingBasics.PreAt`, `Effect.pre_frame`); module units assume `Request.entryIndices` in `unitAccepted_sound` (`EntryHolds`).
 - **Call sites:** every call establishes `pre` renamed to call slots (`call-requires`, `PromiseCalls.preconditionHolds_sound`).
-- **Restrictions:** preconditions are rejected on async functions, rest/pattern parameters, closures with optional/defaulted parameters, and `this` references without an explicit `this` parameter. Exported preconditions are matched between provider and importer (`writtenImport`, `importedArrow`).
+- **Restrictions:** preconditions are rejected on async functions, overloaded declarations, rest/pattern parameters, closures with optional/defaulted parameters, and `this` references without an explicit `this` parameter. Exported, ambient (`declare function` / `declare const` function types), and project `.d.ts` preconditions are attached to their external signatures (`writtenImport`, `importedArrow`) and enforced at every call site.
 
 ## Postconditions
 
@@ -233,7 +233,7 @@ A signature's normal-exit postcondition `ensures` ([ANNOTATIONS.md](ANNOTATIONS.
      {\Gamma;\Pi;\Sigma\vdash_G r\leftarrow \mathrm{invoke}(f,x,\vec y):A\dashv \Pi;\Sigma',\ \epsilon.\mathsf{ensures}[0\mapsto r,\ 1\mapsto x,\ i+2\mapsto y_i]}\ \textsf{call-ensures}.
 ```
 
-Written `@ensures` clauses are supported on synchronous, single-signature, non-nested module declarations with plain named parameters; a parameter may appear outside `old(…)` only when the body never reassigns it (`parameterKept`). The declaring unit proves every postcondition at every reachable return via `return-ensures` (`GraphCode.returnsEnsure`, `goto_ensures`, `PassUnit.EnsuresClause`).
+Written `@ensures` clauses are supported on synchronous, single-signature, non-nested module declarations with a body and plain named parameters; a parameter may appear outside `old(…)` only when the body never reassigns it (`parameterKept`). The declaring unit proves every postcondition at every reachable return via `return-ensures` (`GraphCode.returnsEnsure`, `goto_ensures`, `PassUnit.EnsuresClause`). Written `@ensures` on ambient or declaration-file functions is refused (external postconditions require an audited foreign contract in `tools/contracts/`).
 
 ### Two-state postconditions
 

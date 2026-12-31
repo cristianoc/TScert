@@ -5,7 +5,7 @@
 import * as ts from "typescript/unstable/ast";
 import type { Identifier, Node, SourceFile, TypeAliasDeclaration, TypeElement, TypeNode, TypeReferenceNode } from "typescript/unstable/ast";
 import type { Span } from "./span.mts";
-import { callbackRequiresTags, clauseParameterName, ensuresTags, functionTypeEnclosingTags, functionTypeRequiresTags, statesTag } from "./bound-annotations.mts";
+import { callbackRequiresTags, clauseParameterName, ensuresTags, functionTypeEnclosingTags, functionTypeRequiresTags, requiresTags, statesTag } from "./bound-annotations.mts";
 import { childrenOf, isTypeAlias, unparenthesized } from "./syntax.mts";
 import type { ClosedFootprint, PropertyKey, ResolutionSlots, TypeTerm } from "./declaration-types.mts";
 import type { EffectArgAst, RawEffectEntry, RawEffectSpec } from "./fragment.mts";
@@ -2056,6 +2056,8 @@ export function members(scope: TermScope, list: readonly TypeElement[], at: Node
         scope.fail(member, "`@callbackRequires` on a type member is outside the fragment");
     }
     if (ts.isPropertySignatureDeclaration(member)) {
+      const fnType = !!member.type && ts.isFunctionTypeNode(unwrap(member.type));
+      refuseMemberClauses(scope, member, "a property signature without a function type", fnType);
       // A `readonly` member is a read capability: its write contract is
       // `never`, and nothing else about the field changes. A member's `?` is
       // its postfix token: the field constrains its key only where the object
@@ -2081,6 +2083,7 @@ export function members(scope: TermScope, list: readonly TypeElement[], at: Node
         stable.push(name);
       }
     } else if (ts.isIndexSignatureDeclaration(member)) {
+      refuseMemberClauses(scope, member, "an index signature");
       const parameter = member.parameters[0];
       // A mutable index is a writable one at its read contract; Lean keeps
       // it invariant, as a mutable field is.
@@ -2101,6 +2104,7 @@ export function members(scope: TermScope, list: readonly TypeElement[], at: Node
         symbolIndex = index;
       }
     } else if (ts.isConstructSignatureDeclaration(member)) {
+      refuseMemberClauses(scope, member, "a construct signature");
       // A construct signature, read as a type literal's are
       // (`constructorForms`): the object is a class value.
       constructs.push(...constructorForms(scope, member, memberSpan));
@@ -2108,6 +2112,7 @@ export function members(scope: TermScope, list: readonly TypeElement[], at: Node
       scope.fail(at, "unsupported member in a record type");
     } else if (ts.isMethodSignatureDeclaration(member) && methods === true && typeParameters?.length &&
         !member.postfixToken && !member.modifiers?.length) {
+      refuseMemberClauses(scope, member, "a method signature");
       // A generic method is a readonly member whose type is a scheme: its own
       // type parameters are binders, named by spelling, which shadow the
       // declaration's. One whose signature is outside the fragment refuses
@@ -2128,6 +2133,7 @@ export function members(scope: TermScope, list: readonly TypeElement[], at: Node
           signatures: forms.map(m => ({ ...m, receiver: { k: "self", span: memberSpan } })),
           span: memberSpan }, span: memberSpan });
     } else if (ts.isMethodSignatureDeclaration(member)) {
+      refuseMemberClauses(scope, member, "a method signature");
       if (!methods || !member.type || typeParameters?.length || member.modifiers?.length)
         scope.fail(member, "unsupported method signature");
       if (methods === "nested" && member.postfixToken)
@@ -2144,6 +2150,7 @@ export function members(scope: TermScope, list: readonly TypeElement[], at: Node
         type: optional && scope.exactOptional === false ? optionalTerm(fnType, memberSpan) : fnType,
         span: memberSpan });
     } else if (ts.isCallSignatureDeclaration(member)) {
+      refuseMemberClauses(scope, member, "a call signature");
       if (member.typeParameters?.length || !member.type)
         scope.fail(member, "generic or incomplete call signature");
       calls.push(...signatures(scope, member.parameters, member.type, member, memberSpan));
@@ -2310,6 +2317,20 @@ function indexKinds(scope: TermScope, node: TypeNode): ("string" | "number" | "s
 export const CLASS_ACCESS: ts.SyntaxKind[] = [ts.SyntaxKind.PublicKeyword, ts.SyntaxKind.PrivateKeyword,
   ts.SyntaxKind.ProtectedKeyword];
 
+/** Refuse unsupported `@requires`, `@ensures`, and `@callbackRequires` JSDoc
+ * tags on object/interface/class members in project files (where
+ * `scope.functionRequires` is active) so clauses are never silently erased. */
+function refuseMemberClauses(scope: TermScope, member: Node, kind: string, allowFunctionTypeRequires: boolean = false): void {
+  if (!scope.functionRequires) return;
+  const trivia = scope.source.text.slice(member.pos, member.getStart(scope.source));
+  if (ensuresTags(trivia).length > 0)
+    scope.fail(member, `a postcondition (\`@ensures\`) on ${kind} is outside the fragment`);
+  if (callbackRequiresTags(trivia).length > 0)
+    scope.fail(member, `a callback precondition (\`@callbackRequires\`) on ${kind} is outside the fragment`);
+  if (requiresTags(trivia).length > 0 && !allowFunctionTypeRequires)
+    scope.fail(member, `a precondition (\`@requires\`) on ${kind} is outside the fragment`);
+}
+
 /** Whether a class declaration is ambient: inside a declaration file (`.d.ts`)
  * or carrying (or enclosed by) a `declare` modifier. */
 export function isAmbientClass(node: ts.ClassDeclaration): Effects<{ values: "any"; spines: "grow" }, boolean> {
@@ -2357,11 +2378,15 @@ export function classInstance(scope: TermScope, node: ts.ClassDeclaration, span:
     const memberSpan = spanOf(scope, member);
     // A static member is the class value's, not an instance's.
     if ((ts.isPropertyDeclaration(member) || ts.isMethodDeclaration(member)) &&
-        member.modifiers?.some(m => m.kind === ts.SyntaxKind.StaticKeyword))
+        member.modifiers?.some(m => m.kind === ts.SyntaxKind.StaticKeyword)) {
+      refuseMemberClauses(scope, member, ts.isMethodDeclaration(member) ? "a static method declaration" : "a static property declaration");
       continue;
+    }
     // A static block is code the definition runs, no member of an instance.
     if (ts.isClassStaticBlockDeclaration(member)) continue;
     if (ts.isPropertyDeclaration(member)) {
+      const fnType = !member.initializer && !!member.type && ts.isFunctionTypeNode(unwrap(member.type));
+      refuseMemberClauses(scope, member, "a property declaration without a function type", fnType);
       only(member, [ts.SyntaxKind.ReadonlyKeyword]);
       // `x?: T` is the optional field `x?: T | undefined` TypeScript
       // declares, as an optional parameter property is: a class field is
@@ -2384,6 +2409,7 @@ export function classInstance(scope: TermScope, node: ts.ClassDeclaration, span:
           : optional ? optionalTerm(declared(), memberSpan) : declared(),
         span: memberSpan });
     } else if (ts.isMethodDeclaration(member)) {
+      refuseMemberClauses(scope, member, "a method declaration");
       // An async method is one returning its promise: its annotation, which
       // its body, read with `await` and its returns as intrinsic steps, is
       // checked against.
@@ -2466,6 +2492,7 @@ export function classInstance(scope: TermScope, node: ts.ClassDeclaration, span:
       fields.push(field);
       if (ambient && !member.body && typeof name === "string") overloads.set(name, field);
     } else if (ts.isConstructorDeclaration(member)) {
+      refuseMemberClauses(scope, member, "a constructor declaration");
       // A parameter property is a field the constructor assigns from its
       // parameter. Its visibility is TypeScript's alone; `readonly` is the
       // field's. An optional one, `x?: T`, is the optional field

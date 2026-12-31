@@ -177,6 +177,146 @@ export function externalStatements(externals: readonly { what: string; type: Typ
   }
 }
 
+// Polarity bitmask: positive = caller obligation, negative = callee guarantee,
+// invariant = both (writable fields, arrays, tuples, index signatures, bounds).
+const POL_POS = 1;
+const POL_NEG = 2;
+const POL_INV = 3;
+const flipPolarity = (p: number): number => ((p & POL_POS) << 1) | ((p & POL_NEG) >> 1);
+const composePolarity = (outer: number, inner: number): number =>
+  ((outer & POL_POS) ? inner : 0) | ((outer & POL_NEG) ? flipPolarity(inner) : 0);
+
+/** A `@requires` precondition on a function type in a negative (contravariant
+ * parameter) or invariant (writable field, array, tuple, or index signature)
+ * position of an external or ambient declaration acts as an unverified callee
+ * guarantee: unchecked external code would be assumed to satisfy the clause
+ * when invoking the caller's callback. Only positive (caller-obligation)
+ * positions are admitted on external/ambient declarations. */
+export function externalPreconditions(externals: readonly { what: string; type: TypeTerm; invariant?: boolean }[],
+    definitions: readonly TypeDefinition[]): void {
+  if (externals.length === 0) return;
+  const byKey = new Map(definitions.map(d => [definitionKey(d.declaration), d] as const));
+  const variance = new Map<string, number[]>();
+  for (const d of definitions) {
+    const opaque = d.expression === null && d.bases.length === 0;
+    variance.set(definitionKey(d.declaration), d.parameters.map(() => opaque ? POL_INV : 0));
+  }
+  const argVariance = (key: string, index: number): number => variance.get(key)?.[index] ?? POL_INV;
+  const walkChildren = (term: TypeTerm, pol: number, visit: (child: TypeTerm, childPol: number) => void): void => {
+    switch (term.k) {
+      case "function":
+        if (term.receiver) visit(term.receiver, flipPolarity(pol));
+        for (const p of term.params) visit(p, flipPolarity(pol));
+        if (term.rest) visit(term.rest, flipPolarity(pol));
+        visit(term.result, pol);
+        return;
+      case "constructor":
+        for (const p of term.params) visit(p, flipPolarity(pol));
+        if (term.rest) visit(term.rest, flipPolarity(pol));
+        visit(term.result, pol);
+        for (const f of term.statics ?? []) visit(f.type, f.readonly ? pol : POL_INV);
+        return;
+      case "scheme":
+        for (const b of term.binders) {
+          if (b.bound) visit(b.bound, POL_INV);
+          if (b.default) visit(b.default, POL_INV);
+        }
+        for (const s of term.signatures) visit(s, pol);
+        return;
+      case "object":
+        for (const f of term.fields) visit(f.type, f.readonly ? pol : POL_INV);
+        for (const c of term.calls) visit(c, pol);
+        if (term.stringIndex) visit(term.stringIndex.value, term.stringIndex.readonly ? pol : POL_INV);
+        if (term.numberIndex) visit(term.numberIndex.value, term.numberIndex.readonly ? pol : POL_INV);
+        if (term.symbolIndex) visit(term.symbolIndex.value, term.symbolIndex.readonly ? pol : POL_INV);
+        if (term.prototype) visit(term.prototype, pol);
+        return;
+      case "array":
+        visit(term.element, term.readonly ? pol : POL_INV);
+        return;
+      case "tuple": {
+        const inner = term.readonly ? pol : POL_INV;
+        for (const p of term.required) visit(p, inner);
+        for (const p of term.optional) visit(p, inner);
+        if (term.rest) visit(term.rest, inner);
+        return;
+      }
+      case "union":
+      case "intersection":
+        for (const p of term.parts) visit(p, pol);
+        return;
+      case "pack":
+        visit(term.of, pol);
+        return;
+      case "atom":
+      case "literal":
+      case "unique":
+      case "callable":
+      case "self":
+      case "parameter":
+      case "binder":
+      case "reference":
+        return;
+      default: {
+        const exhaustive: never = term;
+        return exhaustive;
+      }
+    }
+  };
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const d of definitions) {
+      if (d.parameters.length === 0) continue;
+      const slots = variance.get(definitionKey(d.declaration));
+      if (!slots) continue;
+      const collectVar = (term: TypeTerm, pol: number): void => {
+        if (pol === 0) return;
+        if (term.k === "parameter") {
+          const prev = slots[term.index] ?? 0;
+          const next = prev | pol;
+          if (next !== prev) { slots[term.index] = next; changed = true; }
+          return;
+        }
+        if (term.k === "reference") {
+          const targetKey = definitionKey(term.reference.target);
+          for (let i = 0; i < term.args.length; i++) {
+            const arg = term.args[i];
+            if (arg) collectVar(arg, composePolarity(pol, argVariance(targetKey, i)));
+          }
+          return;
+        }
+        walkChildren(term, pol, collectVar);
+      };
+      if (d.expression) collectVar(d.expression, POL_POS);
+      for (const b of d.bases) collectVar(b, POL_POS);
+    }
+  }
+  const check = (term: TypeTerm, pol: number, where: string, seen: Map<string, number>): void => {
+    if (pol === 0) return;
+    if ((term.k === "function" || term.k === "constructor") && term.effect.pre.length > 0 && (pol & POL_NEG) !== 0)
+      throw Error(`a precondition (\`@requires\`) in a contravariant or writable position of external/ambient declaration ${where} states a guarantee of code no run checks`);
+    if (term.k === "reference") {
+      const key = definitionKey(term.reference.target);
+      for (let i = 0; i < term.args.length; i++) {
+        const arg = term.args[i];
+        if (arg) check(arg, composePolarity(pol, argVariance(key, i)), where, seen);
+      }
+      const def = byKey.get(key);
+      if (!def) return;
+      const prev = seen.get(key) ?? 0;
+      const added = pol & ~prev;
+      if (added === 0) return;
+      seen.set(key, prev | added);
+      if (def.expression) check(def.expression, added, where, seen);
+      for (const b of def.bases) check(b, added, where, seen);
+      return;
+    }
+    walkChildren(term, pol, (child, childPol) => check(child, childPol, where, seen));
+  };
+  for (const { what, type, invariant } of externals) check(type, invariant ? POL_INV : POL_POS, what, new Map());
+}
+
 
 /** The binders a `Promise<…>` or `PromiseLike<…>` argument of `type` names. */
 export function promisedNames(type: TypeTerm): Set<string> {

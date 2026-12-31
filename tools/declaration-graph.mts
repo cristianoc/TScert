@@ -74,7 +74,7 @@ import {
   type DeclarationInstanceRequest,
 } from "./declaration-resolution.mts";
 import {
-  appendDocumentDefinitions, closeDeclarations, collectFrom, collectInstances, externalStatements,
+  appendDocumentDefinitions, closeDeclarations, collectFrom, collectInstances, externalPreconditions, externalStatements,
   finalizeDeclarations, promisedDefinitions, promisedValues, settleDeclarations,
   type DeclarationStart,
 } from "./declaration-finalize.mts";
@@ -908,7 +908,7 @@ interface GraphOutputs {
   values: ValueRoot[];
   valueStarts: TypeDeclaration[];
   valueDeclarations: Node[];
-  externalTypes: { what: string; type: TypeTerm }[];
+  externalTypes: { what: string; type: TypeTerm; invariant?: boolean }[];
   symbols: DeclarationIdentity[];
   symbolIndex: Map<string, number>;
   specDefinitions: TypeDefinition[];
@@ -1110,9 +1110,13 @@ function graphLeft(g: GraphState, node: Node): boolean {
     g.omittedSpans.some(([start, end]) => start <= node.getStart(g.client) && node.end <= end);
 }
 
+function graphProjectFile(g: GraphState, file: SourceFile): boolean {
+  return !g.libraryFile(file) && !isHostFile(file.fileName) &&
+    !file.fileName.split(sep).includes("node_modules");
+}
+
 function graphProgramFile(g: GraphState, file: SourceFile): boolean {
-  return !file.isDeclarationFile && !g.libraryFile(file) &&
-    !isHostFile(file.fileName) && !file.fileName.split(sep).includes("node_modules");
+  return !file.isDeclarationFile && graphProjectFile(g, file);
 }
 
 function graphAmbient(node: Node): boolean {
@@ -1123,7 +1127,7 @@ function graphAmbient(node: Node): boolean {
 
 function graphWrittenClauses(g: GraphState, node: ts.FunctionDeclaration): string[] {
   const file = node.getSourceFile();
-  return graphProgramFile(g, file) && !graphAmbient(node) && node.body
+  return graphProjectFile(g, file)
     ? requiresTags(file.text.slice(node.pos, node.getStart(file))) : [];
 }
 
@@ -2061,9 +2065,8 @@ function graphIsComputedGenericFunction(g: GraphState, node: ts.FunctionDeclarat
 }
 
 function graphRegisterFunctionRequires(g: GraphState, source: SourceFile, what: string): TermScope["functionRequires"] {
-  if (!graphProgramFile(g, source)) return undefined;
+  if (!graphProjectFile(g, source)) return undefined;
   return (fnNode, clauses, forms, paramNames, hasReceiver): Extract<TypeTerm, { k: "function" }>[] => {
-    if (graphAmbient(fnNode)) return forms;
     const span: Span = [fnNode.getStart(source), fnNode.end];
     const out: Extract<TypeTerm, { k: "function" }>[] = [];
     for (const f of forms) {
@@ -2191,7 +2194,11 @@ function graphValueOf(g: GraphState, reading: DeclarationReading, declared: read
   }
   const nested = { ...reading, externalReads: reading.externalReads + (external ? 1 : 0) };
   const read = graphValueRead(g, nested, declared, what, bound);
-  if (external) g.outputs.externalTypes.push({ what, type: read.type });
+  if (external) {
+    g.outputs.externalTypes.push({ what, type: read.type });
+    for (const tp of read.typeParams)
+      if (tp.bound) g.outputs.externalTypes.push({ what: `${what}<${tp.name}>`, type: tp.bound, invariant: true });
+  }
   return declared.some(n => isHostFile(n.getSourceFile().fileName))
     ? { ...read, type: graphGuardReading(g, declared, hostBrands(read.type, true, id => graphIsBrand(g, id), message => { throw Error(`${message} in ${what}`); }), guard) }
     : read;
@@ -2276,8 +2283,12 @@ function graphValueRead(g: GraphState, reading: DeclarationReading, declared: re
         throw Error(`a statement (\`Effects\`) on an overloaded declaration is outside the fragment: ${what}`);
       if (ts.isFunctionDeclaration(n) && graphWrittenClauses(g, n).length > 0)
         throw Error(`a precondition (\`@requires\`) on an overloaded declaration is outside the fragment: ${what}`);
-      if (ensuresTags(n.getSourceFile().text.slice(n.pos, n.getStart(n.getSourceFile()))).length > 0)
+      const nFile = n.getSourceFile();
+      const nTrivia = nFile.text.slice(n.pos, n.getStart(nFile));
+      if (graphProjectFile(g, nFile) && ensuresTags(nTrivia).length > 0)
         throw Error(`a postcondition (\`@ensures\`) on an overloaded declaration is outside the fragment: ${what}`);
+      if (graphProjectFile(g, nFile) && callbackRequiresTags(nTrivia).length > 0)
+        throw Error(`a callback precondition (\`@callbackRequires\`) on an overloaded declaration is outside the fragment: ${what}`);
     }
     if (overloads.length > 1) {
       const [first] = overloads;
@@ -2333,15 +2344,46 @@ function graphValueRead(g: GraphState, reading: DeclarationReading, declared: re
       graphClean(g, part, `${g.idOf(source)}#${node.name.text}`);
     const declaration = { module: g.idOf(source), name: node.name.text, span };
     const own = graphProgramFile(g, source) && !graphAmbient(node) && !!node.body;
-    const readPoly = (): Omit<ValueRoot, "binding"> => graphCallableValue(node, declaration, own);
+    const projectFile = graphProjectFile(g, source);
+    const trivia = source.text.slice(node.pos, node.getStart(source));
+    const writtenEnsures = projectFile ? ensuresTags(trivia) : [];
+    if (!own && writtenEnsures.length > 0)
+      throw Error(`\`@ensures\` outside the program's sources, or in an ambient declaration, states a postcondition of code no run checks: ${what}`);
+    if (!own && projectFile && callbackRequiresTags(trivia).length > 0)
+      throw Error(`\`@callbackRequires\` outside the program's sources, or in an ambient declaration, states a guarantee of code no run checks: ${what}`);
+    const clauses = graphWrittenClauses(g, node);
+    const synchronous = !node.modifiers?.some(m => m.kind === ts.SyntaxKind.AsyncKeyword);
+    const plainNames = synchronous && node.parameters.every(clauseParameterName);
+    const firstParam = node.parameters[0];
+    const firstParamName = firstParam?.name;
+    const invariants: ImportedInvariants = {
+      receiver: !!firstParamName && ts.isIdentifier(firstParamName) && firstParamName.text === "this",
+      params: node.parameters.map(p => (own || projectFile) && synchronous && plainParameter(p)),
+      kept: node.parameters.map(p => own && synchronous && plainParameter(p) && parameterKept(p, node.body)),
+      result: own && synchronous, ensures: own ? writtenEnsures : [],
+      ensuresParameters: synchronous && node.parameters.every(p => !p.dotDotDotToken && ts.isIdentifier(p.name))
+        ? node.parameters.map(p => ts.isIdentifier(p.name) ? p.name.text : "") : null };
+    const recordObservation = (): void => {
+      if (clauses.length > 0 || own || (projectFile && synchronous && node.parameters.some(plainParameter)))
+        g.services.observations.requires?.(declaration, clauses,
+          plainNames ? node.parameters.map(p => ts.isIdentifier(p.name) ? p.name.text : "") : null, invariants);
+    };
+    const readPoly = (): Omit<ValueRoot, "binding"> => {
+      const { names, effectNames, typeParams } = graphBindersOf(g, reading, node.typeParameters, node, what);
+      const type = oneTerm(signature(g.valueScope(reading, node, what, names, undefined, effectNames), node.parameters, node.type, node, span, true), span);
+      recordObservation();
+      return { declaration, construct: false, typeParams, type };
+    };
     if (graphIsComputedGenericFunction(g, node)) {
       const savedStarts = g.outputs.valueStarts.length;
       try {
         return readPoly();
       } catch (error) {
         passToolFailure(error);
+        if (clauses.length > 0) throw error;
         g.outputs.valueStarts = g.outputs.valueStarts.slice(0, savedStarts);
         g.work.computedFunctionDecls.add(node);
+        recordObservation();
         return { declaration, construct: false, typeParams: [], type: { k: "callable", span } };
       }
     }
@@ -2383,6 +2425,19 @@ function graphValueRead(g: GraphState, reading: DeclarationReading, declared: re
       throw Error(`a declared value must be an annotated constant, function or class: ${what}`);
     graphClean(g, node, `${g.idOf(source)}#${varText}`);
     const type = node.type;
+    if (!node.initializer && graphProjectFile(g, source)) {
+      const stmt = ts.isVariableDeclarationList(list) && ts.isVariableStatement(list.parent) ? list.parent : null;
+      const declTrivia = source.text.slice(node.pos, node.getStart(source));
+      const stmtTrivia = stmt ? source.text.slice(stmt.pos, stmt.getStart(source)) : "";
+      if (ensuresTags(declTrivia).length > 0 || ensuresTags(stmtTrivia).length > 0)
+        throw Error(`\`@ensures\` outside the program's sources, or in an ambient declaration, states a postcondition of code no run checks: ${what}`);
+      if (callbackRequiresTags(declTrivia).length > 0 || callbackRequiresTags(stmtTrivia).length > 0)
+        throw Error(`\`@callbackRequires\` outside the program's sources, or in an ambient declaration, states a guarantee of code no run checks: ${what}`);
+      let unwrapped: TypeNode = type;
+      while (ts.isParenthesizedTypeNode(unwrapped)) unwrapped = unwrapped.type;
+      if (!ts.isFunctionTypeNode(unwrapped) && (requiresTags(declTrivia).length > 0 || requiresTags(stmtTrivia).length > 0))
+        throw Error(`a precondition (\`@requires\`) on a variable declaration requires a function type in ${what}`);
+    }
     const unique = ts.isTypeOperatorNode(type) && type.operator === ts.SyntaxKind.UniqueKeyword &&
       type.type.kind === ts.SyntaxKind.SymbolKeyword;
     const symbol = unique ? (() => { try { return graphSymbolOf(g, varName); } catch (error) { passToolFailure(error); return null; } })() : null;
@@ -2399,6 +2454,15 @@ function graphValueRead(g: GraphState, reading: DeclarationReading, declared: re
     const { names, typeParams } = graphBindersOf(g, reading, node.typeParameters, node, what);
     const scope = g.valueScope(reading, node, what, names);
     const constructor = node.members.find(ts.isConstructorDeclaration);
+    if (constructor && graphProjectFile(g, source)) {
+      const ctorTrivia = source.text.slice(constructor.pos, constructor.getStart(source));
+      if (requiresTags(ctorTrivia).length > 0)
+        throw Error(`a precondition (\`@requires\`) on a constructor declaration is outside the fragment: ${what}`);
+      if (ensuresTags(ctorTrivia).length > 0)
+        throw Error(`a postcondition (\`@ensures\`) on a constructor declaration is outside the fragment: ${what}`);
+      if (callbackRequiresTags(ctorTrivia).length > 0)
+        throw Error(`a callback precondition (\`@callbackRequires\`) on a constructor declaration is outside the fragment: ${what}`);
+    }
     const params: TypeTerm[] = [];
     for (const p of constructor?.parameters ?? []) {
       if (!ts.isIdentifier(p.name) || p.dotDotDotToken)
@@ -6032,7 +6096,7 @@ function buildCollectionContext(g: GraphState, records: Set<string>): Declaratio
     functionRequires: (source, what) => graphRegisterFunctionRequires(g, source, what),
     checkAliasRequires: (alias, aliasBody, what) => {
       const file = alias.getSourceFile();
-      if (!graphProgramFile(g, file) || graphAmbient(alias)) return;
+      if (!graphProjectFile(g, file)) return;
       const trivia = file.text.slice(alias.pos, alias.getStart(file));
       if (!ts.isFunctionTypeNode(aliasBody) && requiresTags(trivia).length > 0)
         throw Error(`a precondition (\`@requires\`) on a type alias requires a function type in ${what}`);
@@ -6047,11 +6111,13 @@ function buildCollectionContext(g: GraphState, records: Set<string>): Declaratio
     },
     invariant: (node, identity) => {
       const file = node.getSourceFile();
-      if (!graphProgramFile(g, file) || !(isTypeAlias(node) || ts.isInterfaceDeclaration(node)) ||
+      if (!graphProjectFile(g, file) || !(isTypeAlias(node) || ts.isInterfaceDeclaration(node)) ||
           node.typeParameters?.length || (g.cache.partners.get(node)?.length ?? 1) !== 1) return null;
       const trivia = file.text.slice(node.pos, node.getStart(file));
       const clauses = invariantTags(trivia);
       const named = representationTags(trivia).map(t => t.trim());
+      if (!graphProgramFile(g, file) && named.length > 0)
+        throw Error(`\`@representation\` outside the program's sources is outside the fragment: ${identity.module}#${identity.name}`);
       const [name] = named;
       if (name === undefined) {
         if (clauses.length > 0) observations.invariant?.(identity, clauses, null);
@@ -6229,6 +6295,10 @@ function closeAndFinalizeGraph(g: GraphState, initialApplications: WrittenApplic
     }
     applications = applications.map(a => ({ ...a, args: a.args.map(attachRequires),
       bounds: a.bounds.map(b => b && attachRequires(b)) }));
+    for (let i = 0; i < g.outputs.externalTypes.length; i++) {
+      const ext = g.outputs.externalTypes[i];
+      if (ext) g.outputs.externalTypes[i] = { ...ext, type: attachRequires(ext.type) };
+    }
     for (const entry of g.work.pendingComputedAnswers) {
       if (entry.result.ok) entry.result = { ok: true, value: attachRequires(entry.result.value) };
     }
@@ -6282,6 +6352,7 @@ function closeAndFinalizeGraph(g: GraphState, initialApplications: WrittenApplic
     checkClientClasses(client);
   }
   externalStatements(g.outputs.externalTypes, definitions, g.work.statedDefinitions, g.work.programClasses);
+  externalPreconditions(g.outputs.externalTypes, definitions);
   const clientModule = idOf(client);
   const trustedValues = promisedValues(values);
   const localInstances = new Set([...g.work.instances.values()].filter(i => idOf(i.node.getSourceFile()) === clientModule).map(i => i.identity.module));

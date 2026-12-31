@@ -17,10 +17,22 @@ specifies the grammar, placement, and elaboration rules.
 
 ### `@requires C`
 
-On a function declaration, an arrow, a function expression, the declarator or
-statement binding one, a function type (inline or on a callback parameter), or a type
+On a function declaration (including ambient `declare function` and project
+`.d.ts` function declarations), an arrow, a function expression, the declarator
+or statement binding one (including `declare const` with a function type), a
+readonly function-typed property signature or initializer-free property
+declaration, a function type (inline or on a callback parameter), or a type
 alias whose body is a function type. A precondition: the body (or any callback
 closure typed by that function type) assumes it, and every call establishes it.
+On an ambient or project `.d.ts` declaration, `@requires` is permitted in
+positive (caller-obligation) positions only—enforced at every call site and
+surfaced in `--contracts` under the same external-contract trust mechanism as an
+imported library declaration—while contravariant callback parameters, writable
+fields, arrays, tuples, or index signatures, and unsupported member placements
+(methods, constructors, call/construct signatures, non-function properties) are
+refused so no clause acts as an unverified callee guarantee or is silently
+erased. Parameter `@invariant` enforcement applies to synchronous function
+declarations (not function-typed `declare const` variables).
 [Preconditions](ARITHMETIC.md#preconditions).
 
 ```ts
