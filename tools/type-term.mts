@@ -5,7 +5,7 @@
 import * as ts from "typescript/unstable/ast";
 import type { Identifier, Node, SourceFile, TypeAliasDeclaration, TypeElement, TypeNode, TypeReferenceNode } from "typescript/unstable/ast";
 import type { Span } from "./span.mts";
-import { clauseParameterName, functionTypeRequiresTags, statesTag } from "./bound-annotations.mts";
+import { callbackRequiresTags, clauseParameterName, ensuresTags, functionTypeEnclosingTags, functionTypeRequiresTags, statesTag } from "./bound-annotations.mts";
 import { childrenOf, isTypeAlias, unparenthesized } from "./syntax.mts";
 import type { ClosedFootprint, PropertyKey, ResolutionSlots, TypeTerm } from "./declaration-types.mts";
 import type { EffectArgAst, RawEffectEntry, RawEffectSpec } from "./fragment.mts";
@@ -612,6 +612,12 @@ function readTypeTerm(scope: TermScope, node: TypeNode | undefined, at: Node | n
     // A rest admitting no argument list, `(...args: never) => R`: no call
     // is possible, and the type is every value with call code.
     const typeParameters = node.typeParameters;
+    if (scope.functionRequires && !isAmbientNode(node)) {
+      if (functionTypeEnclosingTags(node, "ensures").length > 0)
+        scope.fail(node, "a postcondition (`@ensures`) on a function type is outside the fragment");
+      if (functionTypeEnclosingTags(node, "callbackRequires").length > 0)
+        scope.fail(node, "`@callbackRequires` on a function type is outside the fragment");
+    }
     const reqClauses = scope.functionRequires ? functionTypeRequiresTags(node) : [];
     const last = node.parameters[node.parameters.length - 1];
     if (!typeParameters?.length && last?.dotDotDotToken && last.type) {
@@ -2042,6 +2048,13 @@ export function members(scope: TermScope, list: readonly TypeElement[], at: Node
   for (const member of ordered) {
     const typeParameters = ts.isMethodSignatureDeclaration(member) ? member.typeParameters : undefined;
     const memberSpan = spanOf(scope, member);
+    if (scope.functionRequires && !isAmbientNode(member)) {
+      const trivia = scope.source.text.slice(member.pos, member.getStart(scope.source));
+      if (ensuresTags(trivia).length > 0)
+        scope.fail(member, "a postcondition (`@ensures`) on a type member is outside the fragment");
+      if (callbackRequiresTags(trivia).length > 0)
+        scope.fail(member, "`@callbackRequires` on a type member is outside the fragment");
+    }
     if (ts.isPropertySignatureDeclaration(member)) {
       // A `readonly` member is a read capability: its write contract is
       // `never`, and nothing else about the field changes. A member's `?` is
@@ -2476,4 +2489,62 @@ export function classInstance(scope: TermScope, node: ts.ClassDeclaration, span:
   }
   const joined = fields.map((f) => typeof f.name === "string" ? overloads.get(f.name) ?? f : f);
   return { k: "object", fields: joined, stringIndex: null, calls: [], span };
+}
+
+function isAmbientNode(node: Node): boolean {
+  for (let at: Node | undefined = node; at; at = at.parent)
+    if (at.flags & ts.NodeFlags.Ambient) return true;
+  return false;
+}
+
+/** Whether `node` references a lexical `this` outside any nested function or
+ * method that binds its own `this`. */
+function readsOuterThis(node: Node): boolean {
+  if (ts.isTypeNode(node)) return false;
+  if (node.kind === ts.SyntaxKind.ThisKeyword) return true;
+  if (
+    ts.isFunctionExpression(node) ||
+    ts.isFunctionDeclaration(node) ||
+    ts.isMethodDeclaration(node) ||
+    ts.isGetAccessorDeclaration(node) ||
+    ts.isSetAccessorDeclaration(node) ||
+    ts.isConstructorDeclaration(node)
+  )
+    return false;
+  return !!node.forEachChild((c) => readsOuterThis(c) || undefined);
+}
+
+/** A top-level `const` declarator initialized by an arrow function or function
+ * expression with written parameter and result annotations, eligible to be
+ * lowered and certified as a module function: evaluating it runs no code, its
+ * binding is immutable, and an arrow function does not read module-level `this`. */
+export type CertifiableConstFunction = {
+  decl: ts.VariableDeclaration;
+  name: Identifier;
+  fn: ts.ArrowFunction | ts.FunctionExpression;
+};
+
+/** The certifiable `const` function bindings of a top-level statement, or null
+ * where any declarator is not a promoted `const` arrow or function expression. */
+export function certifiableConstFunctionStmt(s: ts.Statement): CertifiableConstFunction[] | null {
+  if (!ts.isVariableStatement(s)) return null;
+  if (s.modifiers?.some((m) => m.kind === ts.SyntaxKind.DeclareKeyword)) return null;
+  if (!(s.declarationList.flags & ts.NodeFlags.Const)) return null;
+  const out: CertifiableConstFunction[] = [];
+  for (const d of s.declarationList.declarations) {
+    if (!ts.isIdentifier(d.name) || d.type || !d.initializer) return null;
+    let init: ts.Expression = d.initializer;
+    while (ts.isParenthesizedExpression(init)) init = init.expression;
+    if (!ts.isArrowFunction(init) && !ts.isFunctionExpression(init)) return null;
+    if (init.asteriskToken || !init.type) return null;
+    if (!init.parameters.every((p) => !!p.type || literalDefaultName(p) !== null)) return null;
+    if (ts.isArrowFunction(init)) {
+      if (init.parameters.some((p) => !!p.initializer && readsOuterThis(p.initializer)) || readsOuterThis(init.body))
+        return null;
+    } else if (init.name && init.name.text !== d.name.text) {
+      return null;
+    }
+    out.push({ decl: d, name: d.name, fn: init });
+  }
+  return out.length > 0 ? out : null;
 }

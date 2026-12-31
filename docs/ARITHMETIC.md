@@ -259,7 +259,7 @@ Composition is sound and incomplete: it drops quantified bounds that reduce only
 
 A type alias or interface `R` with `/** @invariant C */` ([ANNOTATIONS.md](ANNOTATIONS.md#invariant-c-on-a-type)) defines a heap predicate $`I_R(o, h)`$ over paths of `this`. For a **sealed handle** (an opaque/branded type declaring `@representation T`), paths resolve through record or record-intersection type `T` (`tools/declaration-graph.mts`), and the handle denotes `T` ([EXPRESSION-TYPING.md](EXPRESSION-TYPING.md#a-handle-means-its-representation)).
 
-On synchronous module function declarations, the front end (`recordInvariants` in `tools/fragment-statements.mts`) elaborates invariants of named types to function boundary obligations:
+On synchronous module function declarations and promoted top-level `const` functions (top-level `const` arrows and function expressions with written parameter and result annotations, excluding non-promoted explicitly-typed `const` arrows, `export default` arrows, local closures, and methods), the front end (`typeInvariants` in `tools/fragment-statements.mts`) elaborates invariants of named types to function boundary obligations:
 
 ```math
 \frac{f(\ldots,p_i:T_i,\ldots):T\qquad T_i\ \text{names}\ R}{\mathsf{pre}_f \ni I_R[\mathtt{this}\mapsto i+1]}\ \textsf{invariant-requires}
