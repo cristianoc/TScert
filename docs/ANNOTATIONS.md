@@ -17,8 +17,8 @@ specifies the grammar, placement, and elaboration rules.
 
 ### `@requires C`
 
-On a function declaration, an arrow, a function expression, the statement
-binding one, a function type (inline or on a callback parameter), or a type
+On a function declaration, an arrow, a function expression, the declarator or
+statement binding one, a function type (inline or on a callback parameter), or a type
 alias whose body is a function type. A precondition: the body (or any callback
 closure typed by that function type) assumes it, and every call establishes it.
 [Preconditions](ARITHMETIC.md#preconditions).
@@ -85,7 +85,7 @@ function startAdvance(h: Handle, c: Cursor): number {
 
 ### `@ensures C`
 
-On a synchronous module function declaration. A postcondition: the body
+On a synchronous module function declaration or promoted top-level `const` arrow/function expression (with written parameter and result annotations). A postcondition: the body
 establishes it at each return, and each caller assumes it after the call;
 `result` names the returned value, and `old(P)` or `old(P.length)` the term
 in the state the call started in, a term of a linear clause or a prefix
@@ -102,7 +102,7 @@ function pair(a: number, b: number): number[] {
 
 ### `@callbackRequires cb: (a1, ..., aK) => C`
 
-On a top-level synchronous function declaration with a bounded, non-escaping
+On a top-level synchronous function declaration or promoted `const` function with a bounded, non-escaping
 callback parameter `cb` (`AtMost<P>`). States a precondition `C` (in the
 `@requires` clause language) over `cb`'s `K` positional arguments `a1, ..., aK`
 and the enclosing function's unassigned outer parameters. Every direct call of
@@ -127,7 +127,11 @@ export function forEachIndex<E extends AtMost<{ "xs[*]": "keep"; else: "any" }>>
 ### `@invariant C` on a type
 
 On a type alias or an interface. A type invariant over `this`: it holds of
-the parameters and results of module functions whose types name the type.
+the parameters and results of synchronous module function declarations and
+promoted top-level `const` functions (top-level `const` arrows and function
+expressions with written parameter and result annotations) whose types name
+the type; it is not enforced on non-promoted explicitly-typed `const`
+arrows, `export default` arrows, local closures, or methods.
 [Type invariants](ARITHMETIC.md#type-invariants).
 
 ```ts
@@ -168,7 +172,7 @@ Clauses in `@requires`, `@ensures`, `@invariant`, and `@representation` are pars
 | Tag | Written on | Names in scope | Rules |
 | --- | --- | --- | --- |
 | `@requires C` | function declaration, arrow, function expression, binding statement, or function type | parameters (and `this` when declared) | [Preconditions](ARITHMETIC.md#preconditions) |
-| `@ensures C` | synchronous single-signature module function declaration with plain named parameters | `result` and unassigned parameters | [Postconditions](ARITHMETIC.md#postconditions) |
+| `@ensures C` | synchronous single-signature module function (declaration or promoted `const` function) with plain named parameters | `result` and unassigned parameters | [Postconditions](ARITHMETIC.md#postconditions) |
 | `@invariant C` | type alias or interface | `this` | [Type invariants](ARITHMETIC.md#type-invariants) |
 | `@representation T` | beside `@invariant` on an opaque/branded type | underlying record or record-intersection type `T` | [Type invariants](ARITHMETIC.md#type-invariants) |
 | `@invariant C` | comment immediately before `while`, `do`, or `for` | bindings in scope at loop head | [Loop invariants](ARITHMETIC.md#loop-invariants) |

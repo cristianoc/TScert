@@ -13,6 +13,7 @@ import { enumIntrinsicName, enumMembersTerm, literalTerm } from "./intrinsics.mt
 import { errorOptions } from "./library-globals.mts";
 import { type ClassRecord, type EnumMember, FUNCTION_TO_STRING, GENERATOR, HAS_INSTANCE, PRIVATE_INHERITANCE, baseName, classKey, errorBase, fileClasses, messageArgumentName, messageName, optionsArgumentName, completes, conditionParen, enumMemberName, firstOptional, freshName, literalExpr, parameterName, propertyKeyText, prototypeName, selfConstructs, selfName, staticName, unnamedMember } from "./fragment-support.mts";
 import type { Gate } from "./fragment-parse.mts";
+import { callbackRequiresTags, ensuresTags } from "./bound-annotations.mts";
 import { ordinaryEffect } from "./type-graph.mts";
 
 /** A class declaration, in module initialization order: one constant per
@@ -609,6 +610,11 @@ export function classBody(this: Gate, node: ClassDeclaration, name: ts.Identifie
           init: { k: "apply", pos: gate.span(member), callee: block, args: [] } });
         continue;
       }
+      const memberTrivia = gate.file.text.slice(member.pos, member.getStart(gate.file));
+      if (ensuresTags(memberTrivia).length > 0)
+        gate.fail(member, "a postcondition (`@ensures`) requires a synchronous module function declaration");
+      if (callbackRequiresTags(memberTrivia).length > 0)
+        gate.fail(member, "`@callbackRequires` requires a top-level non-overloaded function declaration");
       const modifiers = childrenOf(member, "modifiers");
       if (modifiers.some((m) => m.kind !== ts.SyntaxKind.ReadonlyKeyword && m.kind !== ts.SyntaxKind.AsyncKeyword &&
           m.kind !== ts.SyntaxKind.StaticKeyword && !CLASS_ACCESS.includes(m.kind)))

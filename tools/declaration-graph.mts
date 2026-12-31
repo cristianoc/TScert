@@ -17,7 +17,7 @@ import type { ClassDeclaration, ExportDeclaration, FunctionDeclaration, Identifi
 import { auditedOpenReadKeys, receiverOpenReadKeys } from "./host-operations.mts";
 import type { Span } from "./span.mts";
 import { childOf, childrenOf, nameOf, isImport, isTypeAlias, namedAccess } from "./syntax.mts";
-import { wildcardReadings, classInstance, isAmbientClass, computedAlias, emptyObject, literalDefaultName, computedForm, deferredOf, expandMapped, mapped, mapTypeParts, typeParts, members, numericKey, oneTerm, overloadTerm, optionalTerm, reduceLiteralIntersection, restPositions, restTerm, signature, signatures, statedResult, substitute,
+import { certifiableConstFunctionStmt, wildcardReadings, classInstance, isAmbientClass, computedAlias, emptyObject, literalDefaultName, computedForm, deferredOf, expandMapped, mapped, mapTypeParts, typeParts, members, numericKey, oneTerm, overloadTerm, optionalTerm, reduceLiteralIntersection, restPositions, restTerm, signature, signatures, statedResult, substitute,
   typeTerm, validateAnnotation, visitType, WITHIN_PLACE, FRESH_PLACE, type AwaitedHook, type ComputedHook, type EnumeratedHook, type KeysHook, type Mapped, type MappedMember, type MappedTransform,
   type AliasHook, type ModifiersHook, type RecordHook, type TermScope } from "./type-term.mts";
 import { arrayPrototype, arraySpec, demandedSpecEntries, emptyKeyDemand, functionPrototype, functionPrototypeName, functionSpec, interfaceSpec, mergeKeyDemand, mergeMessage, mergeRefusal, primitiveKinds, primitivePrototype,
@@ -44,7 +44,7 @@ import { messageOf, passToolFailure, toolFailureOf } from "./thrown.mts";
 // named-record.mts reads a named type's record shape, at which a mapped type read before its definition is expanded.
 import { definitionKey, deferredInDocument, elaboratePreconditionWithRecords, identityText, settleDocument, settleTerm, termsText, termText, type NamedRecords, type SettleRecords } from "./named-record.mts";
 import { documentHolds } from "./fragment-parts.mts";
-import { closureRequiresTags, clauseParameterName, ensuresTags, invariantTags, parameterKept, plainParameter, representationTags, requiresTags, type ImportedInvariants } from "./bound-annotations.mts";
+import { callbackRequiresTags, closureTags, clauseParameterName, ensuresTags, invariantTags, parameterKept, plainParameter, representationTags, requiresTags, type ImportedInvariants } from "./bound-annotations.mts";
 // files.mts makes every file-system failure a tool failure.
 import { builtinModule, manifestMember, orAbsent, readText, realPath, remembered, type Remembered } from "./files.mts";
 import type { Json } from "./calculus.mts";
@@ -2061,9 +2061,9 @@ function graphIsComputedGenericFunction(g: GraphState, node: ts.FunctionDeclarat
 }
 
 function graphRegisterFunctionRequires(g: GraphState, source: SourceFile, what: string): TermScope["functionRequires"] {
-  const isProgram = graphProgramFile(g, source);
+  if (!graphProgramFile(g, source)) return undefined;
   return (fnNode, clauses, forms, paramNames, hasReceiver): Extract<TypeTerm, { k: "function" }>[] => {
-    if (!isProgram || graphAmbient(fnNode)) return forms;
+    if (graphAmbient(fnNode)) return forms;
     const span: Span = [fnNode.getStart(source), fnNode.end];
     const out: Extract<TypeTerm, { k: "function" }>[] = [];
     for (const f of forms) {
@@ -2302,31 +2302,38 @@ function graphValueRead(g: GraphState, reading: DeclarationReading, declared: re
     }
     return graphValueOf(g, reading, overloads, what);
   }
+  const graphCallableValue = (
+    fn: ts.FunctionDeclaration | ts.ArrowFunction | ts.FunctionExpression,
+    declaration: DeclarationIdentity,
+    own: boolean,
+    readRequires: boolean = own,
+  ): Omit<ValueRoot, "binding"> => {
+    const { names, effectNames, typeParams } = graphBindersOf(g, reading, fn.typeParameters, fn, what);
+    const clauses = readRequires ? closureTags(fn, "requires") : [];
+    const synchronous = !fn.modifiers?.some(m => m.kind === ts.SyntaxKind.AsyncKeyword);
+    const plainNames = synchronous && fn.parameters.every(clauseParameterName);
+    const firstParam = fn.parameters[0];
+    const firstParamName = firstParam?.name;
+    const invariants: ImportedInvariants = {
+      receiver: !ts.isArrowFunction(fn) && !!firstParamName && ts.isIdentifier(firstParamName) && firstParamName.text === "this",
+      params: fn.parameters.map(p => own && synchronous && plainParameter(p)),
+      kept: fn.parameters.map(p => own && synchronous && plainParameter(p) && parameterKept(p, fn.body)),
+      result: own && synchronous,
+      ensures: own ? closureTags(fn, "ensures") : [],
+      ensuresParameters: plainNames
+        ? fn.parameters.map(p => ts.isIdentifier(p.name) ? p.name.text : "") : null };
+    if (clauses.length > 0 || own)
+      g.services.observations.requires?.(declaration, clauses,
+        plainNames ? fn.parameters.map(p => ts.isIdentifier(p.name) ? p.name.text : "") : null, invariants);
+    return { declaration, construct: false, typeParams,
+      type: oneTerm(signature(g.valueScope(reading, fn, what, names, undefined, effectNames), fn.parameters, fn.type, fn, span, true), span) };
+  };
   if (ts.isFunctionDeclaration(node) && node.name) {
     for (const part of [...(node.typeParameters ?? []), ...node.parameters, ...(node.type ? [node.type] : [])])
       graphClean(g, part, `${g.idOf(source)}#${node.name.text}`);
     const declaration = { module: g.idOf(source), name: node.name.text, span };
-    const readPoly = (): Omit<ValueRoot, "binding"> => {
-      const { names, effectNames, typeParams } = graphBindersOf(g, reading, node.typeParameters, node, what);
-      const clauses = graphWrittenClauses(g, node);
-      const synchronous = !node.modifiers?.some(m => m.kind === ts.SyntaxKind.AsyncKeyword);
-      const plainNames = synchronous && node.parameters.every(clauseParameterName);
-      const own = graphProgramFile(g, node.getSourceFile()) && !graphAmbient(node) && !!node.body;
-      const firstParam = node.parameters[0];
-      const firstParamName = firstParam?.name;
-      const invariants: ImportedInvariants = {
-        receiver: !!firstParamName && ts.isIdentifier(firstParamName) && firstParamName.text === "this",
-        params: node.parameters.map(p => own && synchronous && plainParameter(p)),
-        kept: node.parameters.map(p => own && synchronous && plainParameter(p) && parameterKept(p, node.body)),
-        result: own && synchronous, ensures: own ? ensuresTags(source.text.slice(node.pos, node.getStart(source))) : [],
-        ensuresParameters: synchronous && node.parameters.every(p => !p.dotDotDotToken && ts.isIdentifier(p.name))
-          ? node.parameters.map(p => ts.isIdentifier(p.name) ? p.name.text : "") : null };
-      if (clauses.length > 0 || own)
-        g.services.observations.requires?.(declaration, clauses,
-          plainNames ? node.parameters.map(p => ts.isIdentifier(p.name) ? p.name.text : "") : null, invariants);
-      return { declaration, construct: false, typeParams,
-        type: oneTerm(signature(g.valueScope(reading, node, what, names, undefined, effectNames), node.parameters, node.type, node, span, true), span) };
-    };
+    const own = graphProgramFile(g, source) && !graphAmbient(node) && !!node.body;
+    const readPoly = (): Omit<ValueRoot, "binding"> => graphCallableValue(node, declaration, own);
     if (graphIsComputedGenericFunction(g, node)) {
       const savedStarts = g.outputs.valueStarts.length;
       try {
@@ -2361,23 +2368,16 @@ function graphValueRead(g: GraphState, reading: DeclarationReading, declared: re
         typeParams: [], type: nativeRegExp(regexpShape(pattern, flags), graphNativeMatches(g)) };
     }
     const fn = node.initializer && graphSkipParenthesized(node.initializer);
-    if (constant && !node.type && fn && (ts.isArrowFunction(fn) || ts.isFunctionExpression(fn)) && fn.type &&
+    if (constant && !node.type && fn && (ts.isArrowFunction(fn) || ts.isFunctionExpression(fn)) && !fn.asteriskToken && fn.type &&
         fn.parameters.every(p => !!p.type || literalDefaultName(p) !== null)) {
       for (const part of [...(fn.typeParameters ?? []), ...fn.parameters, fn.type])
         graphClean(g, part, `${g.idOf(source)}#${varText}`);
-      const { names, typeParams } = graphBindersOf(g, reading, fn.typeParameters, fn, what);
       const declaration = { module: g.idOf(source), name: varText, span };
-      const clauses = graphProgramFile(g, source) && !graphAmbient(node) ? closureRequiresTags(fn) : [];
-      if (clauses.length > 0) {
-        const plain = !fn.modifiers?.some(m => m.kind === ts.SyntaxKind.AsyncKeyword) && fn.parameters.every(plainParameter);
-        const fnFirst = fn.parameters[0]?.name;
-        g.services.observations.requires?.(declaration, clauses,
-          plain ? fn.parameters.map(p => ts.isIdentifier(p.name) ? p.name.text : "") : null,
-          { receiver: !!fnFirst && ts.isIdentifier(fnFirst) && fnFirst.text === "this",
-            params: [], kept: [], result: false, ensures: [], ensuresParameters: null });
-      }
-      return { declaration, construct: false, typeParams,
-        type: oneTerm(signature(g.valueScope(reading, fn, what, names), fn.parameters, fn.type, fn, span, true), span) };
+      const stmt = ts.isVariableDeclarationList(list) ? list.parent : undefined;
+      const promoted = stmt !== undefined && ts.isVariableStatement(stmt) && ts.isSourceFile(stmt.parent) &&
+        certifiableConstFunctionStmt(stmt) !== null;
+      const program = graphProgramFile(g, source) && !graphAmbient(node);
+      return graphCallableValue(fn, declaration, program && promoted, program);
     }
     if (!constant || !node.type)
       throw Error(`a declared value must be an annotated constant, function or class: ${what}`);
@@ -5761,7 +5761,7 @@ function collectEnumsAndTypeAnswers(g: GraphState): void {
       }
     }
     const onEffectCallback = typeAnswers.effectCallback;
-    if (ts.isFunctionDeclaration(node) && onEffectCallback) {
+    if ((ts.isFunctionDeclaration(node) || ts.isArrowFunction(node) || ts.isFunctionExpression(node)) && onEffectCallback) {
       const tps = node.typeParameters;
       if (tps && tps.length > 0) {
         const varMap = new Map<string, number>();
@@ -6032,9 +6032,14 @@ function buildCollectionContext(g: GraphState, records: Set<string>): Declaratio
     functionRequires: (source, what) => graphRegisterFunctionRequires(g, source, what),
     checkAliasRequires: (alias, aliasBody, what) => {
       const file = alias.getSourceFile();
-      if (!graphProgramFile(g, file) || graphAmbient(alias) || ts.isFunctionTypeNode(aliasBody)) return;
-      if (requiresTags(file.text.slice(alias.pos, alias.getStart(file))).length > 0)
+      if (!graphProgramFile(g, file) || graphAmbient(alias)) return;
+      const trivia = file.text.slice(alias.pos, alias.getStart(file));
+      if (!ts.isFunctionTypeNode(aliasBody) && requiresTags(trivia).length > 0)
         throw Error(`a precondition (\`@requires\`) on a type alias requires a function type in ${what}`);
+      if (ensuresTags(trivia).length > 0)
+        throw Error(`a postcondition (\`@ensures\`) on a type alias is outside the fragment in ${what}`);
+      if (callbackRequiresTags(trivia).length > 0)
+        throw Error(`\`@callbackRequires\` on a type alias is outside the fragment in ${what}`);
     },
     record: identity => {
       records.add(definitionKey(identity));

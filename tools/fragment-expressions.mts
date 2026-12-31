@@ -15,7 +15,7 @@ import { nameOf, isTypeAlias, namedAccess, unparenthesized } from "./syntax.mts"
 import { asyncReturnName, byteCopyName, byteCopyWithinName, byteFillName, elementAtName, hasPropertyName, literalTerm, ordinaryHasInstanceName } from "./intrinsics.mts";
 import { guardResult } from "./fragment-guards.mts";
 import { FUNCTION_TO_STRING, GENERATOR, HAS_INSTANCE, booleanForm, booleanReturn, TAG_WRITE, INSTANCE_STATIC, type ObjectPart, STATIC_INIT_CLASS, STATIC_INIT_CLOSURE, bindingScope, callableAssign, classKey, completes, firstOptional, inKey, literalExpr, parameterName, propertyKeyText, prototypeName, elementBracket, wrappedMemberCallee, WRAPPED_MEMBER_CALL, skipParentheses, staticFieldOf, staticMethodOf, staticName, fileClasses, TYPEOF_SHAPES } from "./fragment-support.mts";
-import { closureRequiresTags, plainParameter } from "./bound-annotations.mts";
+import { closureEnclosingTags, closureRequiresTags, plainParameter } from "./bound-annotations.mts";
 import { precondition } from "./fragment-statements.mts";
 import type { Gate } from "./fragment-parse.mts";
 
@@ -2352,6 +2352,10 @@ export function lambda(this: Gate,
       gate.fail(node.type ?? node, "`Effects` on a generic closure or method is outside the fragment: its code is checked at the binder bounds its claim states, which need not cover its own");
     const declaredResult: TypeTerm | null = guard ? guardResult(guard)
       : written.result || instance ? gate.typeOf(written.result, node) : null;
+    if (closureEnclosingTags(node, "ensures").length > 0)
+      gate.fail(node, "a postcondition (`@ensures`) requires a synchronous module function declaration");
+    if (closureEnclosingTags(node, "callbackRequires").length > 0)
+      gate.fail(node, "`@callbackRequires` requires a top-level non-overloaded function declaration");
     const clauses = closureRequiresTags(node);
     if (clauses.length && (isAsync || !node.parameters.every(plainParameter)))
       gate.fail(node, "a precondition (`@requires`) needs a synchronous closure with plain required parameters");

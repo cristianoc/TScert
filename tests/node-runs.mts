@@ -3964,4 +3964,34 @@ for (const [file, call] of [
   assert.equal(runExample(negative("invalid-regexp-global-match-pop-read"),
     'popThenFirst("abc") === undefined'),
     true, "invalid-regexp-global-match-pop-read: popping a global match array empties it so m[0] reads undefined at string");
+  assert.equal(runPlain(ofKind("const-arrow-contracts", ["positive"]),
+    'useConstArrowContracts([1, 2, 3])'),
+    "ayzw", "const-arrow-contracts: promoted const arrows and function expressions satisfy @ensures, @invariant, and @callbackRequires");
+  assert.equal(runExample(negative("invalid-const-arrow-ensures"),
+    'one().length === 0 && one()[0] === undefined'),
+    true, "invalid-const-arrow-ensures: exported const arrow returns [] violating @ensures result.length === 1");
+  assert.equal(runExample(negative("invalid-const-arrow-invariant"),
+    'empty().items.length === 0 && empty().items[0] === undefined'),
+    true, "invalid-const-arrow-invariant: exported const arrow returns { items: [] } violating @invariant this.items.length > 0");
+  assert.equal(runExample(negative("invalid-const-arrow-param-invariant"),
+    '(() => { const x = { items: ["a"] }; drain(x); return x.items.length === 0 && x.items[0] === undefined; })()'),
+    true, "invalid-const-arrow-param-invariant: exported const arrow empties x.items violating @invariant this.items.length > 0");
+  assert.equal(runExample(negative("invalid-const-typed-arrow-ensures"),
+    'one().length === 0 && one()[0] === undefined'),
+    true, "invalid-const-typed-arrow-ensures: explicitly typed const arrow returns [] violating @ensures result.length === 1");
+  assert.equal(runExample(negative("invalid-const-alias-ensures"),
+    'one().length === 0 && one()[0] === undefined'),
+    true, "invalid-const-alias-ensures: explicitly typed const initialized by identifier returns [] violating @ensures result.length === 1");
+  assert.equal(runExample(negative("invalid-const-cast-arrow-ensures"),
+    'one().length === 0 && one()[0] === undefined'),
+    true, "invalid-const-cast-arrow-ensures: type-asserted const arrow returns [] violating @ensures result.length === 1");
+  assert.equal(runExample(negative("invalid-interface-member-ensures"),
+    'bad.one().length === 0 && bad.one()[0] === undefined'),
+    true, "invalid-interface-member-ensures: interface method implementation returns [] violating @ensures result.length === 1");
+  assert.equal(runImporting("const-arrow-contracts-value-import",
+    'useImportedConstArrowContracts()'),
+    "axx", "const-arrow-contracts-value-import: imported const arrows return expected values");
+  assert.equal(runImporting("invalid-const-arrow-ensures-value-import",
+    'useBadImportedConstArrow() === undefined'),
+    true, "invalid-const-arrow-ensures-value-import: imported const arrow with false @ensures returns undefined at string");
 }

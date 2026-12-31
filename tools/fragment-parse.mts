@@ -29,11 +29,11 @@ import type { DeclarationIdentity, IndexFact, ResolutionSlots, TypeDefinition, T
 import type { StatedFrame } from "./type-graph.mts";
 import { withConditions } from "./type-graph.mts";
 import { deepPartMap, mapDocument, mapFunctionParts } from "./fragment-parts.mts";
-import { computedAlias, computedForm, isTransformingMappedNode, literalDefaultName, optionalTerm, parseEffectArg, parseEffectSpec, resolutionSlots, restPositions, restRefusal, restTerm, REST_PACK_BOUND, REST_PACK_VALUE, statedResult, substitute, typeTerm, visitType, mapTypeParts, type MappedMember, type TermScope } from "./type-term.mts";
+import { certifiableConstFunctionStmt, computedAlias, computedForm, isTransformingMappedNode, literalDefaultName, optionalTerm, parseEffectArg, parseEffectSpec, resolutionSlots, restPositions, restRefusal, restTerm, REST_PACK_BOUND, REST_PACK_VALUE, statedResult, substitute, typeTerm, visitType, mapTypeParts, type CertifiableConstFunction, type MappedMember, type TermScope } from "./type-term.mts";
 import type { Ast, EffectArgAst, EffectParamAst, Expr, FunctionAst, ModuleAst, Stmt, TypeParamAst } from "./fragment.mts";
 import type { Span } from "./span.mts";
 import { requireWellFormedText, wellFormedTextRefusal } from "./wire-strings.mts";
-import { clauseRoots, loopBindings, loopInvariantTags, type ImportedInvariants } from "./bound-annotations.mts";
+import { callbackRequiresTags, clauseRoots, ensuresTags, loopBindings, loopInvariantTags, type ImportedInvariants } from "./bound-annotations.mts";
 // thrown.mts reads what the TypeScript API throws into the message the gate reports, without asserting its type.
 import { messageOf, passToolFailure, toolFailureOf, toolFailureText, type ToolFailure } from "./thrown.mts";
 // syntax.mts reads the name, modifiers and other children a member or declaration of unasked kind carries, checking each is a node.
@@ -615,7 +615,6 @@ export class Gate {
    * untouched. */
   enterFunctionTypeParams(
     parameters: readonly TypeParameterDeclaration[] | undefined,
-    at: FunctionDeclaration,
   ): { typeParams: TypeParamAst[]; effectParams: EffectParamAst[] } {
     const local = new Map<string, string>();
     const effectLocal = new Map<string, number>();
@@ -1551,56 +1550,6 @@ function pureLiteralData(e: Expression, keptNames: ReadonlySet<string>): boolean
       pureLiteralData(prop.initializer, keptNames));
   }
   return false;
-}
-
-/** Whether `node` references a lexical `this` outside any nested function or
- * method that binds its own `this`. */
-function readsOuterThis(node: Node): boolean {
-  if (ts.isTypeNode(node)) return false;
-  if (node.kind === ts.SyntaxKind.ThisKeyword) return true;
-  if (
-    ts.isFunctionExpression(node) ||
-    ts.isFunctionDeclaration(node) ||
-    ts.isMethodDeclaration(node) ||
-    ts.isGetAccessorDeclaration(node) ||
-    ts.isSetAccessorDeclaration(node) ||
-    ts.isConstructorDeclaration(node)
-  )
-    return false;
-  return !!node.forEachChild((c) => readsOuterThis(c) || undefined);
-}
-
-/** A top-level `const` declarator initialized by an arrow function or function
- * expression with written parameter and result annotations (matching
- * `declaration-graph.mts`), eligible to be lowered and certified as a module
- * function in `lowerModule`: evaluating it runs no code, its binding is
- * immutable, and an arrow function does not read module-level `this`. */
-type CertifiableConstFunction = {
-  decl: ts.VariableDeclaration;
-  name: Identifier;
-  fn: ArrowFunction | FunctionExpression;
-};
-
-function certifiableConstFunctionStmt(s: Statement): CertifiableConstFunction[] | null {
-  if (!ts.isVariableStatement(s)) return null;
-  if (s.modifiers?.some((m) => m.kind === ts.SyntaxKind.DeclareKeyword)) return null;
-  if (!(s.declarationList.flags & ts.NodeFlags.Const)) return null;
-  const out: CertifiableConstFunction[] = [];
-  for (const d of s.declarationList.declarations) {
-    if (!ts.isIdentifier(d.name) || d.type || !d.initializer) return null;
-    const init = skipParentheses(d.initializer);
-    if (!ts.isArrowFunction(init) && !ts.isFunctionExpression(init)) return null;
-    if (init.asteriskToken || !init.type) return null;
-    if (!init.parameters.every((p) => !!p.type || literalDefaultName(p) !== null)) return null;
-    if (ts.isArrowFunction(init)) {
-      if (init.parameters.some((p) => !!p.initializer && readsOuterThis(p.initializer)) || readsOuterThis(init.body))
-        return null;
-    } else if (init.name && init.name.text !== d.name.text) {
-      return null;
-    }
-    out.push({ decl: d, name: d.name, fn: init });
-  }
-  return out.length > 0 ? out : null;
 }
 
 /** The top-level statement of `absolute` a gate refusal is located in: a
@@ -3404,7 +3353,14 @@ function lowerDeclarationsAndInit(source: SourceFile, checker: Checker, gate: Ga
   for (const s of initNodes) {
     if (ts.isClassDeclaration(s)) init.push(gate.classStmt(s));
     else if (ts.isEnumDeclaration(s)) init.push(...gate.enumStmt(s));
-    else if (ts.isExportAssignment(s)) init.push({ k: "effect", pos: gate.span(s), e: gate.expr(s.expression) });
+    else if (ts.isExportAssignment(s)) {
+      const trivia = source.text.slice(s.pos, s.getStart(source));
+      if (ensuresTags(trivia).length > 0)
+        gate.fail(s, "a postcondition (`@ensures`) requires a synchronous module function declaration");
+      if (callbackRequiresTags(trivia).length > 0)
+        gate.fail(s, "`@callbackRequires` requires a top-level non-overloaded function declaration");
+      init.push({ k: "effect", pos: gate.span(s), e: gate.expr(s.expression) });
+    }
     else init.push(gate.stmt(s));
   }
   const leftNames = absentNames();

@@ -133,18 +133,119 @@ export function parseCallbackRequiresTag(
   return { cbName, cbParams, clause };
 }
 
-/** The leading JSDoc of a function literal or its binding statement.
- * A statement's clauses apply to each function literal it binds. */
-export function closureRequiresTags(node: ts.Node): Effects<{ values: "any"; spines: "grow" }, string[]> {
+/** The leading JSDoc `@<tag>` clauses of a function-like node, its enclosing
+ * declarator, or its binding statement. A variable statement's clauses apply
+ * to each function literal it binds. */
+export function closureTags(node: ts.Node, tag: AnnotationTag): Effects<{ values: "any"; spines: "grow" }, string[]> {
   const file = node.getSourceFile();
-  const own = requiresTags(file.text.slice(node.pos, node.getStart(file)));
+  const out: string[] = [...tagsOf(file.text.slice(node.pos, node.getStart(file)), tag)];
   let owner = node;
-  while (ts.isParenthesizedExpression(owner.parent)) owner = owner.parent;
+  while (ts.isParenthesizedExpression(owner.parent)) {
+    owner = owner.parent;
+    for (const t of tagsOf(file.text.slice(owner.pos, owner.getStart(file)), tag)) out.push(t);
+  }
   if (ts.isVariableDeclaration(owner.parent) && owner.parent.initializer === owner) {
     owner = owner.parent;
-    if (ts.isVariableDeclarationList(owner.parent) && ts.isVariableStatement(owner.parent.parent)) owner = owner.parent.parent;
+    for (const t of tagsOf(file.text.slice(owner.pos, owner.getStart(file)), tag)) out.push(t);
+    if (ts.isVariableDeclarationList(owner.parent) && ts.isVariableStatement(owner.parent.parent)) {
+      owner = owner.parent.parent;
+      for (const t of tagsOf(file.text.slice(owner.pos, owner.getStart(file)), tag)) out.push(t);
+    }
   }
-  return [...new Set([...own, ...requiresTags(file.text.slice(owner.pos, owner.getStart(file)))])];
+  return [...new Set(out)];
+}
+
+/** Leading JSDoc `@<tag>` clauses on a function-like node or any enclosing
+ * wrapper (`(...)`, `as`, `satisfies`, variable declarator/statement, property
+ * assignment/declaration, or `export default`), used to refuse unsupported
+ * annotations (`@ensures`, `@callbackRequires`) rather than erasing them. */
+export function closureEnclosingTags(node: ts.Node, tag: AnnotationTag): Effects<{ values: "any"; spines: "grow" }, string[]> {
+  const file = node.getSourceFile();
+  const out: string[] = [...tagsOf(file.text.slice(node.pos, node.getStart(file)), tag)];
+  let owner = node;
+  while (
+    ts.isParenthesizedExpression(owner.parent) ||
+    (ts.isAsExpression(owner.parent) && owner.parent.expression === owner) ||
+    (ts.isSatisfiesExpression(owner.parent) && owner.parent.expression === owner)
+  ) {
+    owner = owner.parent;
+    for (const t of tagsOf(file.text.slice(owner.pos, owner.getStart(file)), tag)) out.push(t);
+  }
+  if (ts.isVariableDeclaration(owner.parent) && owner.parent.initializer === owner) {
+    owner = owner.parent;
+    for (const t of tagsOf(file.text.slice(owner.pos, owner.getStart(file)), tag)) out.push(t);
+    if (ts.isVariableDeclarationList(owner.parent) && ts.isVariableStatement(owner.parent.parent)) {
+      owner = owner.parent.parent;
+      for (const t of tagsOf(file.text.slice(owner.pos, owner.getStart(file)), tag)) out.push(t);
+    }
+  } else if (
+    (ts.isPropertyAssignment(owner.parent) || ts.isPropertyDeclaration(owner.parent)) &&
+    owner.parent.initializer === owner
+  ) {
+    owner = owner.parent;
+    for (const t of tagsOf(file.text.slice(owner.pos, owner.getStart(file)), tag)) out.push(t);
+  } else if (ts.isExportAssignment(owner.parent) && owner.parent.expression === owner) {
+    owner = owner.parent;
+    for (const t of tagsOf(file.text.slice(owner.pos, owner.getStart(file)), tag)) out.push(t);
+  }
+  return [...new Set(out)];
+}
+
+/** The leading JSDoc `@requires` clauses of a function literal, its enclosing
+ * declarator, or its binding statement. A statement's clauses apply to each
+ * function literal it binds. */
+export function closureRequiresTags(node: ts.Node): Effects<{ values: "any"; spines: "grow" }, string[]> {
+  return closureTags(node, "requires");
+}
+
+/** The leading JSDoc `@<tag>` clauses of a function type node, its enclosing
+ * type alias declaration (when the function type is the alias's body), or its
+ * enclosing parameter declaration (when the function type is the parameter's
+ * type annotation). */
+export function functionTypeTags(node: ts.FunctionTypeNode, tag: AnnotationTag): Effects<{ values: "any"; spines: "grow" }, string[]> {
+  const file = node.getSourceFile();
+  const own = tagsOf(file.text.slice(node.pos, node.getStart(file)), tag);
+  let owner: ts.Node = node;
+  while (ts.isParenthesizedTypeNode(owner.parent)) owner = owner.parent;
+  const parent = owner.parent;
+  const extra = (ts.isTypeAliasDeclaration(parent) && parent.type === owner) ||
+      (ts.isParameterDeclaration(parent) && parent.type === owner)
+    ? tagsOf(file.text.slice(parent.pos, parent.getStart(file)), tag)
+    : [];
+  return [...new Set([...extra, ...own])];
+}
+
+/** Leading JSDoc `@<tag>` clauses on a function type node or any enclosing
+ * type/declaration wrapper (type alias, parameter, property signature or
+ * declaration, variable declarator/statement, or type assertion/satisfies),
+ * used to refuse unsupported `@ensures` and `@callbackRequires` annotations. */
+export function functionTypeEnclosingTags(node: ts.FunctionTypeNode, tag: AnnotationTag): Effects<{ values: "any"; spines: "grow" }, string[]> {
+  const file = node.getSourceFile();
+  const out: string[] = [...functionTypeTags(node, tag)];
+  let owner: ts.Node = node;
+  while (ts.isParenthesizedTypeNode(owner.parent)) {
+    owner = owner.parent;
+    for (const t of tagsOf(file.text.slice(owner.pos, owner.getStart(file)), tag)) out.push(t);
+  }
+  const parent = owner.parent;
+  if (
+    (ts.isPropertySignatureDeclaration(parent) || ts.isPropertyDeclaration(parent)) &&
+    parent.type === owner
+  ) {
+    for (const t of tagsOf(file.text.slice(parent.pos, parent.getStart(file)), tag)) out.push(t);
+  } else if (ts.isVariableDeclaration(parent) && parent.type === owner) {
+    for (const t of tagsOf(file.text.slice(parent.pos, parent.getStart(file)), tag)) out.push(t);
+    if (ts.isVariableDeclarationList(parent.parent) && ts.isVariableStatement(parent.parent.parent)) {
+      const stmt = parent.parent.parent;
+      for (const t of tagsOf(file.text.slice(stmt.pos, stmt.getStart(file)), tag)) out.push(t);
+    }
+  } else if (
+    (ts.isAsExpression(parent) || ts.isSatisfiesExpression(parent)) &&
+    parent.type === owner
+  ) {
+    for (const t of closureEnclosingTags(parent, tag)) out.push(t);
+  }
+  return [...new Set(out)];
 }
 
 /** The leading JSDoc `@requires` tags of a function type node, its enclosing
@@ -152,16 +253,7 @@ export function closureRequiresTags(node: ts.Node): Effects<{ values: "any"; spi
  * enclosing parameter declaration (when the function type is the parameter's
  * type annotation). */
 export function functionTypeRequiresTags(node: ts.FunctionTypeNode): Effects<{ values: "any"; spines: "grow" }, string[]> {
-  const file = node.getSourceFile();
-  const own = requiresTags(file.text.slice(node.pos, node.getStart(file)));
-  let owner: ts.Node = node;
-  while (ts.isParenthesizedTypeNode(owner.parent)) owner = owner.parent;
-  const parent = owner.parent;
-  const extra = (ts.isTypeAliasDeclaration(parent) && parent.type === owner) ||
-      (ts.isParameterDeclaration(parent) && parent.type === owner)
-    ? requiresTags(file.text.slice(parent.pos, parent.getStart(file)))
-    : [];
-  return [...new Set([...extra, ...own])];
+  return functionTypeTags(node, "requires");
 }
 
 /** The text of each `@invariant` tag in the last leading JSDoc comment. */
