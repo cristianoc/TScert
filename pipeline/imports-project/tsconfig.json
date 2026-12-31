@@ -121,6 +121,7 @@
     "./stated-overload.ts",
     "./extended.ts",
     "./stated-ambient.d.ts",
+    "./bounded-ambient.d.ts",
     "./hooks-ambient.d.ts",
     "./mapped-service-api.d.ts",
     "./merged-interface-value.d.ts",

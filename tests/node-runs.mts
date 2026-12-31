@@ -3994,4 +3994,19 @@ for (const [file, call] of [
   assert.equal(runImporting("invalid-const-arrow-ensures-value-import",
     'useBadImportedConstArrow() === undefined'),
     true, "invalid-const-arrow-ensures-value-import: imported const arrow with false @ensures returns undefined at string");
+  assert.equal(runEmitted(negative("invalid-ambient-precondition"),
+    "globalThis.at = (xs, i) => xs[i]; f() === undefined"),
+    true, "invalid-ambient-precondition: calling ambient at([], 0) violates @requires and returns undefined at string");
+  assert.equal(runEmitted(negative("invalid-ambient-const-precondition"),
+    "globalThis.at = (xs, i) => xs[i]; f() === undefined"),
+    true, "invalid-ambient-const-precondition: calling ambient const at([], 0) violates @requires and returns undefined at string");
+  assert.equal(runEmitted(negative("invalid-ambient-invariant-param"),
+    "globalThis.consume = (a) => a.flags[a.starts.length - 1]; f() === undefined"),
+    true, "invalid-ambient-invariant-param: calling ambient consume with mismatched lengths violates @invariant and returns undefined at boolean");
+  assert.equal(runEmitted(negative("invalid-ambient-readonly-field-precondition"),
+    "globalThis.api = { at: (xs, i) => xs[i] }; f() === undefined"),
+    true, "invalid-ambient-readonly-field-precondition: calling ambient api.at([], 0) violates @requires and returns undefined at string");
+  assert.equal(runEmitted(negative("invalid-ambient-computed-generic-invariant"),
+    "globalThis.pick = (a, k) => (a.starts.length === a.flags.length ? a[k] : undefined); f() === undefined"),
+    true, "invalid-ambient-computed-generic-invariant: calling computed generic ambient pick with mismatched lengths violates @invariant and returns undefined at boolean[]");
 }

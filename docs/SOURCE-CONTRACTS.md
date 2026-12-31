@@ -425,10 +425,27 @@ import is. With $`D`$ the declarations TypeScript binds $`x`$ to:
      {\Gamma(x)=⟦\mathsf{type}(D)⟧}\ \textsf{ambient}
 ```
 
-where $`\mathsf{type}(D)`$ is what `import` and `overloads` read. `declare const
-k: unique symbol` names a symbol and binds no value. A name that is also an
-interface or alias denotes the value in a value position and the other
-declaration in a type position.
+where $`\mathsf{type}(D)`$ is what `import` and `overloads` read. Ambient
+declarations and project `.d.ts` declarations carry the same external-contract
+trust: `@requires` preconditions in positive (caller-obligation) positions (on
+`declare function`, `declare const` function types, return-position function
+types, and readonly function-typed properties) and parameter `@invariant`
+clauses on synchronous function declarations (not function-typed `declare
+const` variables) are enforced at call sites and surfaced by `--contracts`,
+while unverified callee guarantees (`Effects`, `Fresh`, `@ensures`,
+`@callbackRequires`, and `@requires` in contravariant callback parameters or
+writable fields, arrays, tuples, or index signatures) are refused—stronger
+guarantees for external code require an audited foreign contract in
+`tools/contracts/` or a checked program body (`ambient-precondition`,
+`invalid-ambient-precondition`, `invalid-ambient-contravariant-requires`,
+`invalid-ambient-writable-field-requires`, `invalid-ambient-ensures`,
+`ambient-dts-precondition-value-import`). Unsupported clause tags on
+object/interface/class methods, constructors, call/construct signatures, and
+non-function properties are refused rather than silently erased
+(`invalid-ambient-class-method-requires`), and `@representation` is refused in
+`.d.ts` files. `declare const k: unique symbol` names a symbol and binds no
+value. A name that is also an interface or alias denotes the value in a value
+position and the other declaration in a type position.
 
 A value name the module neither imports nor binds is a **global** when
 TypeScript binds it to a global variable. A namespace of the same name

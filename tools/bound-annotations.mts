@@ -249,11 +249,32 @@ export function functionTypeEnclosingTags(node: ts.FunctionTypeNode, tag: Annota
 }
 
 /** The leading JSDoc `@requires` tags of a function type node, its enclosing
- * type alias declaration (when the function type is the alias's body), or its
+ * type alias declaration (when the function type is the alias's body), its
  * enclosing parameter declaration (when the function type is the parameter's
- * type annotation). */
+ * type annotation), its enclosing property signature or initializer-free
+ * property declaration (`readonly at: (...) => ...`), or its enclosing
+ * initializer-free variable declaration and statement
+ * (`declare const f: (...) => ...`). */
 export function functionTypeRequiresTags(node: ts.FunctionTypeNode): Effects<{ values: "any"; spines: "grow" }, string[]> {
-  return functionTypeTags(node, "requires");
+  const file = node.getSourceFile();
+  const own = requiresTags(file.text.slice(node.pos, node.getStart(file)));
+  let owner: ts.Node = node;
+  while (ts.isParenthesizedTypeNode(owner.parent)) owner = owner.parent;
+  const parent = owner.parent;
+  let extra: string[] = [];
+  if ((ts.isTypeAliasDeclaration(parent) && parent.type === owner) ||
+      (ts.isParameterDeclaration(parent) && parent.type === owner) ||
+      (ts.isPropertySignatureDeclaration(parent) && parent.type === owner) ||
+      (ts.isPropertyDeclaration(parent) && parent.type === owner && !parent.initializer)) {
+    extra = requiresTags(file.text.slice(parent.pos, parent.getStart(file)));
+  } else if (ts.isVariableDeclaration(parent) && parent.type === owner && !parent.initializer) {
+    const declTags = requiresTags(file.text.slice(parent.pos, parent.getStart(file)));
+    const list = parent.parent;
+    const stmt = ts.isVariableDeclarationList(list) && ts.isVariableStatement(list.parent) ? list.parent : null;
+    const stmtTags = stmt ? requiresTags(file.text.slice(stmt.pos, stmt.getStart(file))) : [];
+    extra = [...stmtTags, ...declTags];
+  }
+  return [...new Set([...extra, ...own])];
 }
 
 /** The text of each `@invariant` tag in the last leading JSDoc comment. */
