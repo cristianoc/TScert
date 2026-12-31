@@ -138,6 +138,17 @@ structure Coef where
 
 def Coef.eval (c : Coef) (k : Int) : Int := c.lit + c.byConstant * k + c.byPower * 2 ^ k.toNat
 
+/-- Runtime implementation of `Coef.eval` that skips `2 ^ k.toNat` when
+`byPower = 0`, preventing `Nat.pow` overflow or large allocations at large `k`
+(such as `2^32` in `Scale`). -/
+def Coef.evalFast (c : Coef) (k : Int) : Int :=
+  c.lit + c.byConstant * k + if c.byPower == 0 then 0 else c.byPower * 2 ^ k.toNat
+
+@[csimp] theorem Coef.eval_eq_fast : @Coef.eval = @Coef.evalFast := by
+  funext c k
+  unfold Coef.eval Coef.evalFast
+  by_cases h : c.byPower = 0 <;> simp [h]
+
 /-- A linear fact over a rule's variables, `Σ aᵢ·vᵢ ≤ b`. -/
 structure RuleFact where
   terms : List (RuleVar × Coef)
@@ -987,23 +998,54 @@ where `term` gives one. -/
 def Instance.ofTerms {V : Type} (term : RuleVar → Option V) : Instance V :=
   fun x => (term x).map fun t => ([(t, 1)], 0)
 
+/-- Maximum exponent `RuleFact.instantiate` evaluates in a `2^k` coefficient
+term: every finite IEEE-754 binary64 value lies below `2^1024` (and every shift
+count below `32`), so refusing larger exponents prevents `Nat.pow` overflow or
+unbounded allocation while accepting every representable power of two. -/
+def maxPowerExp : Int := 1024
+
+/-- Evaluate a coefficient at `k` for instantiation, returning `none` if a
+nonzero power term would exceed `maxPowerExp`. -/
+def Coef.evalBounded (c : Coef) (k : Int) : Option Int :=
+  if c.byPower == 0 then some (c.lit + c.byConstant * k)
+  else if k ≤ maxPowerExp then some (c.lit + c.byConstant * k + c.byPower * 2 ^ k.toNat)
+  else none
+
+theorem Coef.evalBounded_eq {c : Coef} {k a : Int} (h : c.evalBounded k = some a) :
+    a = c.eval k := by
+  unfold Coef.evalBounded Coef.eval at *
+  split at h
+  · rename_i h0
+    have h0' : c.byPower = 0 := beq_iff_eq.mp h0
+    simp only [Option.some.injEq] at h
+    rw [← h, h0']; simp
+  · split at h
+    · cases h; rfl
+    · cases h
+
 /-- The terms of a fact substituted: their form and constant. -/
 @[nospecialize] def instTerms {V : Type} (σ : Instance V) (k : Int) :
     List (RuleVar × Coef) → Option (Linear.Form V × Int)
   | [] => some ([], 0)
   | (x, a) :: t =>
-    -- A term whose coefficient is `0` at `k` names no variable (`0·x` is
-    -- the constant `0`), so a fact outlives the variable's slots.
-    if a.eval k = 0 then instTerms σ k t
-    else match σ x, instTerms σ k t with
-      | some (F, c), some (G, d) => some (F.scale (a.eval k) ++ G, a.eval k * c + d)
-      | _, _ => none
+    match a.evalBounded k with
+    | none => none
+    | some av =>
+      -- A term whose coefficient is `0` at `k` names no variable (`0·x` is
+      -- the constant `0`), so a fact outlives the variable's slots.
+      if av = 0 then instTerms σ k t
+      else match σ x, instTerms σ k t with
+        | some (F, c), some (G, d) => some (F.scale av ++ G, av * c + d)
+        | _, _ => none
 
 /-- **A fact substituted**: `Σ aᵢ·(Fᵢ + cᵢ) ≤ b` as `Σ aᵢ·Fᵢ ≤ b − Σ aᵢ·cᵢ`;
-none where a variable it names has no form. -/
+none where a variable it names has no form or a power coefficient exceeds
+`maxPowerExp`. -/
 @[nospecialize] def RuleFact.instantiate {V : Type} (σ : Instance V) (k : Int) (F : RuleFact) :
     Option (Linear.Fact V) :=
-  (instTerms σ k F.terms).map fun (G, d) => .le G (F.bound.eval k - d)
+  match F.bound.evalBounded k, instTerms σ k F.terms with
+  | some b, some (G, d) => some (.le G (b - d))
+  | _, _ => none
 
 /-- Facts substituted, all or none. -/
 @[nospecialize] def instantiateAll {V : Type} (σ : Instance V) (k : Int) :
@@ -1024,19 +1066,24 @@ theorem instTerms_eval {V : Type} {σ : Instance V} {val : V → Int} {v : RuleV
   | [], G, d, h => by simp only [instTerms, Option.some.injEq, Prod.mk.injEq] at h; obtain ⟨rfl, rfl⟩ := h; rfl
   | (x, a) :: t, G, d, h => by
     simp only [instTerms] at h
-    split at h
-    · rename_i h0
-      have := instTerms_eval hσ k h
-      simp only [sumTerms, h0, Int.zero_mul, Int.zero_add]; exact this
-    split at h
-    · rename_i F c G' d' hx ht
-      simp only [Option.some.injEq, Prod.mk.injEq] at h
-      obtain ⟨rfl, rfl⟩ := h
-      have e1 := hσ x F c hx
-      have e2 := instTerms_eval hσ k ht
-      simp only [sumTerms, Linear.Form.eval_append, Linear.Form.eval_scale]
-      rw [← e1, ← e2, Int.mul_add]; omega
-    · cases h
+    cases ha : a.evalBounded k with
+    | none => simp [ha] at h
+    | some av =>
+      have hav : av = a.eval k := Coef.evalBounded_eq ha
+      simp only [ha] at h
+      split at h
+      · rename_i h0
+        have := instTerms_eval hσ k h
+        simp only [sumTerms, ← hav, h0, Int.zero_mul, Int.zero_add]; exact this
+      split at h
+      · rename_i F c G' d' hx ht
+        simp only [Option.some.injEq, Prod.mk.injEq] at h
+        obtain ⟨rfl, rfl⟩ := h
+        have e1 := hσ x F c hx
+        have e2 := instTerms_eval hσ k ht
+        simp only [sumTerms, ← hav, Linear.Form.eval_append, Linear.Form.eval_scale]
+        rw [← e1, ← e2, Int.mul_add]; omega
+      · cases h
 
 theorem instTerms_vars {V : Type} {σ : Instance V} {k : Int} :
     ∀ {ts : List (RuleVar × Coef)} {G : Linear.Form V} {d : Int}, instTerms σ k ts = some (G, d) →
@@ -1044,36 +1091,57 @@ theorem instTerms_vars {V : Type} {σ : Instance V} {k : Int} :
   | [], G, d, h => by simp only [instTerms, Option.some.injEq, Prod.mk.injEq] at h; obtain ⟨rfl, rfl⟩ := h; simp
   | (x, a) :: t, G, d, h => by
     simp only [instTerms] at h
-    split at h
-    · exact instTerms_vars h
-    split at h
-    · rename_i F c G' d' hx ht
-      simp only [Option.some.injEq, Prod.mk.injEq] at h
-      obtain ⟨rfl, rfl⟩ := h
-      intro u hu
-      simp only [List.map_append, List.mem_append, Linear.Form.scale, List.map_map, Function.comp_def] at hu
-      rcases hu with hu | hu
-      · exact ⟨x, F, c, hx, by simpa using hu⟩
-      · exact instTerms_vars ht u hu
-    · cases h
+    cases ha : a.evalBounded k with
+    | none => simp [ha] at h
+    | some av =>
+      simp only [ha] at h
+      split at h
+      · exact instTerms_vars h
+      split at h
+      · rename_i F c G' d' hx ht
+        simp only [Option.some.injEq, Prod.mk.injEq] at h
+        obtain ⟨rfl, rfl⟩ := h
+        intro u hu
+        simp only [List.map_append, List.mem_append, Linear.Form.scale, List.map_map, Function.comp_def] at hu
+        rcases hu with hu | hu
+        · exact ⟨x, F, c, hx, by simpa using hu⟩
+        · exact instTerms_vars ht u hu
+      · cases h
 
 /-- **The interpretation lemma**: a substituted fact holds at a valuation of
 `V` exactly where the rule's fact holds at the values the instance denotes. -/
 theorem RuleFact.instantiate_holds {V : Type} {σ : Instance V} {val : V → Int} {v : RuleVar → Int}
     (hσ : σ.Denotes val v) {k : Int} {F : RuleFact} {G : Linear.Fact V} (h : F.instantiate σ k = some G) :
     G.Holds val ↔ F.Holds k v := by
-  simp only [RuleFact.instantiate, Option.map_eq_some_iff] at h
-  obtain ⟨⟨G', d⟩, hG, rfl⟩ := h
-  have := instTerms_eval hσ k hG
-  simp only [Linear.Fact.Holds, RuleFact.Holds]
-  omega
+  simp only [RuleFact.instantiate] at h
+  cases hb : F.bound.evalBounded k with
+  | none => simp [hb] at h
+  | some b =>
+    have hbe : b = F.bound.eval k := Coef.evalBounded_eq hb
+    cases ht : instTerms σ k F.terms with
+    | none => simp [hb, ht] at h
+    | some Gd =>
+      obtain ⟨G', d⟩ := Gd
+      simp only [hb, ht, Option.some.injEq] at h
+      subst h
+      have := instTerms_eval hσ k ht
+      simp only [Linear.Fact.Holds, RuleFact.Holds, ← hbe]
+      omega
 
 /-- A substituted fact names only variables of the instance's forms. -/
 theorem RuleFact.instantiate_vars {V : Type} {σ : Instance V} {k : Int} {F : RuleFact} {G : Linear.Fact V}
     (h : F.instantiate σ k = some G) : ∀ t ∈ G.vars, ∃ x F c, σ x = some (F, c) ∧ t ∈ F.map (·.1) := by
-  simp only [RuleFact.instantiate, Option.map_eq_some_iff] at h
-  obtain ⟨⟨G', d⟩, hG, rfl⟩ := h
-  exact instTerms_vars hG
+  simp only [RuleFact.instantiate] at h
+  cases hb : F.bound.evalBounded k with
+  | none => simp [hb] at h
+  | some b =>
+    cases ht : instTerms σ k F.terms with
+    | none => simp [hb, ht] at h
+    | some Gd =>
+      obtain ⟨G', d⟩ := Gd
+      simp only [hb, ht, Option.some.injEq] at h
+      subst h
+      exact instTerms_vars ht
 
 theorem instTerms_rename {V W : Type} (g : V → W) (σ : Instance V) (k : Int) :
     ∀ ts : List (RuleVar × Coef), instTerms (σ.rename g) k ts =
@@ -1081,10 +1149,14 @@ theorem instTerms_rename {V W : Type} (g : V → W) (σ : Instance V) (k : Int) 
   | [] => rfl
   | (x, a) :: t => by
     simp only [instTerms, Instance.rename, instTerms_rename g σ k t]
-    split
-    · rfl
-    · cases σ x <;> cases instTerms σ k t <;>
-        simp [Linear.Form.scale, Function.comp_def]
+    cases a.evalBounded k with
+    | none => rfl
+    | some av =>
+      dsimp only
+      split
+      · rfl
+      · cases σ x <;> cases instTerms σ k t <;>
+          simp [Linear.Form.scale, Function.comp_def]
 
 /-- A linear fact with each variable renamed by `g`. -/
 def renameFact {V W : Type} (g : V → W) : Linear.Fact V → Linear.Fact W
@@ -1094,8 +1166,8 @@ def renameFact {V W : Type} (g : V → W) : Linear.Fact V → Linear.Fact W
 /-- **Renaming commutes with substitution.** -/
 theorem RuleFact.instantiate_rename {V W : Type} (g : V → W) (σ : Instance V) (k : Int) (F : RuleFact) :
     F.instantiate (σ.rename g) k = (F.instantiate σ k).map (renameFact g) := by
-  simp only [RuleFact.instantiate, instTerms_rename, Option.map_map]
-  cases instTerms σ k F.terms <;> rfl
+  simp only [RuleFact.instantiate, instTerms_rename]
+  cases F.bound.evalBounded k <;> cases instTerms σ k F.terms <;> rfl
 
 theorem instantiateAll_rename {V W : Type} (g : V → W) (σ : Instance V) (k : Int) :
     ∀ Fs : List RuleFact, instantiateAll (σ.rename g) k Fs = (instantiateAll σ k Fs).map (·.map (renameFact g))
@@ -1693,5 +1765,27 @@ def ArithRule.factsInteger (r : ArithRule) : Bool :=
 -- A proved rule's facts name integers alone; an assumed one may read a
 -- fact over a number as the note does, holding of an integer alone.
 #guard rules.all fun r => r.trust != .proved || r.factsInteger
+
+/-- Whether a fact uses a nonzero `2^k` coefficient. -/
+def RuleFact.usesPower (F : RuleFact) : Bool :=
+  F.bound.byPower != 0 || F.terms.any fun (_, a) => a.byPower != 0
+
+/-- Whether a rule's right operand bounds its exponent `k` within `maxPowerExp`
+whenever any of its facts uses `2^k`. -/
+def ArithRule.powerBounded (r : ArithRule) : Bool :=
+  if (r.premises ++ r.conclusion).any RuleFact.usesPower then
+    match r.right with
+    | .operand _ | .absent => true
+    | .constant c =>
+      match c.normalisation with
+      | .shiftCount => true
+      | .identity => c.upper.any (· ≤ maxPowerExp)
+  else true
+
+#guard rules.all ArithRule.powerBounded
+#guard ({ byConstant := 1 } : Coef).eval 4294967296 == 4294967296
+#guard ({ byConstant := 1 } : Coef).evalBounded (2 ^ 53 - 1) == some (2 ^ 53 - 1)
+#guard ({ byPower := 1 } : Coef).evalBounded 4294967296 == none
+#guard ({ byPower := 1 } : Coef).evalBounded 31 == some (2 ^ 31)
 
 end Verification.ArithmeticRules
