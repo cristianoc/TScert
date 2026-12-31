@@ -4009,4 +4009,10 @@ for (const [file, call] of [
   assert.equal(runEmitted(negative("invalid-ambient-computed-generic-invariant"),
     "globalThis.pick = (a, k) => (a.starts.length === a.flags.length ? a[k] : undefined); f() === undefined"),
     true, "invalid-ambient-computed-generic-invariant: calling computed generic ambient pick with mismatched lengths violates @invariant and returns undefined at boolean[]");
+  assert.equal(runExample(negative("invalid-computed-member-conditional-object"),
+    '(() => { const r = bad({ get: () => 42 }); return `${typeof r}:${String(r.tag)}`; })()'),
+    "number:undefined", "invalid-computed-member-conditional-object: Branded<number> returns a number without .tag");
+  assert.equal(runExample(negative("invalid-conditional-object-boolean-distributive"),
+    '(() => { const holder = { v: true }; corrupt(holder); return holder.v; })()'),
+    false, "invalid-conditional-object-boolean-distributive: writing false into BoxPrim<boolean> corrupts a { v: true } object");
 }

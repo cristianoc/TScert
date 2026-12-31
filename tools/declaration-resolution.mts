@@ -4,7 +4,7 @@ import { DiagnosticCategory, SymbolFlags, TypeFlags, isTypeReference, type Check
 import * as ts from "typescript/unstable/ast";
 import type { Identifier, InterfaceDeclaration, Node, SourceFile, TypeAliasDeclaration, TypeNode } from "typescript/unstable/ast";
 import type { Span } from "./span.mts";
-import { nameOf, isTypeAlias } from "./syntax.mts";
+import { childrenOf, nameOf, isTypeAlias } from "./syntax.mts";
 import { computedAlias, computedForm, FRESH_PLACE, isAmbientClass, mapped, typeTerm, visitType, WITHIN_PLACE, type TermScope } from "./type-term.mts";
 import { brandedTypes, compilerApiFamily, hostBrands, hostNodeList, hostTypeRoots } from "./compiler-api.mts";
 import { familyOfFile } from "./family-activation.mts";
@@ -12,7 +12,7 @@ import { definitions as typeDefinitions, typeEntry, type TypeEntry } from "./lib
 import type { DeclarationIdentity, TypeDefinition, TypeTerm } from "./declaration-types.mts";
 import { type MergedParameter, type ProbeProgram } from "./type-probe.mts";
 import { passToolFailure } from "./thrown.mts";
-import { identityText, termsText } from "./named-record.mts";
+import { definitionKey, identityText, termsText } from "./named-record.mts";
 import { aliasKey, declarationOrigin, isTypeDeclaration, mergedParameters, reviewedText, statementsOnPath, targetOf, type DeclarationObservations, type ExactOptional, type LibraryType, type TypeDeclaration } from "./declaration-core.mts";
 
 const compilerApiFile = (file: string): boolean => familyOfFile(file)?.marker === compilerApiFamily.marker;
@@ -494,37 +494,78 @@ export function resolutionPromise(checker: Checker, client: SourceFile, clean: (
   return promise;
 }
 
-/** Detect parameter-dependent computed members in the ordered merged parts. */
+/** Detect parameter-dependent computed members in the ordered merged parts,
+ * including transitive references (in members, heritage bases, or a non-computed
+ * generic alias's body) to declarations that themselves have computed members. */
 export function elaborationComputedMembers(partners: ReadonlyMap<TypeDeclaration, readonly TypeDeclaration[]>,
     aliasOf: (reference: ts.TypeReferenceNode) => TypeAliasDeclaration | null, node: TypeDeclaration,
-    isLibrary?: (node: Node) => boolean): boolean {
-  if (isTypeAlias(node) || !node.typeParameters?.length) return false;
+    isLibrary?: (node: Node) => boolean,
+    resolveDecl?: (reference: ts.TypeReferenceNode | ts.ExpressionWithTypeArguments) => TypeDeclaration | null,
+    seen: Set<TypeDeclaration> = new Set(),
+    cached?: ReadonlyMap<TypeDeclaration, boolean>): boolean {
+  const known = cached?.get(node);
+  if (known !== undefined) return known;
+  if (isLibrary?.(node) || !node.typeParameters?.length || seen.has(node)) return false;
+  const isComputedAlias: boolean = isTypeAlias(node) && computedAlias(node, aliasOf, new Set(), isLibrary);
+  if (isComputedAlias) return false;
+  seen.add(node);
   const names = new Set(node.typeParameters.map(p => p.name.text));
-  const mentions = (part: Node): boolean =>
-    (ts.isTypeReferenceNode(part) && ts.isIdentifier(part.typeName) && names.has(part.typeName.text)) ||
-    (part.forEachChild(c => mentions(c) || undefined) ?? false);
-  const computed = (part: Node): boolean => {
-    const alias = ts.isTypeReferenceNode(part) ? aliasOf(part) : null;
-    if (ts.isTypeNode(part) && !ts.isExpressionWithTypeArguments(part) && (computedForm(part) !== null ||
-        ts.isMappedTypeNode(part) ||
-        (alias !== null && computedAlias(alias, aliasOf, new Set(), isLibrary))) && mentions(part)) return true;
-    return part.forEachChild(c => computed(c) || undefined) ?? false;
+  const ownShadowed = (part: Node, shadowed: ReadonlySet<string>): ReadonlySet<string> => {
+    const bound = childrenOf(part, "typeParameters").filter(ts.isTypeParameterDeclaration);
+    if (!bound.length) return shadowed;
+    const next = new Set(shadowed);
+    for (const p of bound) next.add(p.name.text);
+    return next;
   };
+  const mentions = (part: Node, shadowed: ReadonlySet<string>): boolean => {
+    if (ts.isTypeReferenceNode(part) && ts.isIdentifier(part.typeName) &&
+        names.has(part.typeName.text) && !shadowed.has(part.typeName.text)) return true;
+    const next = ownShadowed(part, shadowed);
+    return part.forEachChild(c => mentions(c, next) || undefined) ?? false;
+  };
+  const targetHasComputed = (part: ts.TypeReferenceNode | ts.ExpressionWithTypeArguments): boolean => {
+    if (!resolveDecl) return false;
+    const target = resolveDecl(part);
+    if (!target || target === node || isLibrary?.(target)) return false;
+    return elaborationComputedMembers(partners, aliasOf, target, isLibrary, resolveDecl, seen, cached);
+  };
+  const computed = (part: Node, shadowed: ReadonlySet<string>): boolean => {
+    if (ts.isTypeNode(part) && !ts.isExpressionWithTypeArguments(part) && mentions(part, shadowed)) {
+      const alias = ts.isTypeReferenceNode(part) ? aliasOf(part) : null;
+      if (computedForm(part) !== null || ts.isMappedTypeNode(part) ||
+          (alias !== null && computedAlias(alias, aliasOf, new Set(), isLibrary))) return true;
+      if (ts.isTypeReferenceNode(part) && targetHasComputed(part)) return true;
+    }
+    if (ts.isExpressionWithTypeArguments(part) && mentions(part, shadowed)) {
+      const target = resolveDecl?.(part) ?? null;
+      if (target && isTypeAlias(target) && computedAlias(target, aliasOf, new Set(), isLibrary)) return true;
+      if (targetHasComputed(part)) return true;
+    }
+    const next = ownShadowed(part, shadowed);
+    return part.forEachChild(c => computed(c, next) || undefined) ?? false;
+  };
+  const empty = new Set<string>();
+  if (isTypeAlias(node)) return computed(node.type, empty);
   return (partners.get(node) ?? [node]).some(part =>
-    (ts.isClassDeclaration(part) || ts.isInterfaceDeclaration(part)) && part.members.some(computed));
+    (ts.isClassDeclaration(part) || ts.isInterfaceDeclaration(part)) &&
+    (part.members.some(m => computed(m, empty)) ||
+      (part.heritageClauses ?? []).some(cl =>
+        cl.token === ts.SyntaxKind.ExtendsKeyword && cl.types.some(t => computed(t, empty)))));
 }
 
 export interface DeclarationInstanceRequest {
   node: TypeDeclaration;
   identity: DeclarationIdentity;
   args: readonly TypeTerm[];
-  use: Node;
+  use: Node | null;
+  span: Span;
 }
 
 /** Reserve a computed declaration's identity before its body is collected. */
 export function elaborationInstanceOf(instances: Map<string, DeclarationInstanceRequest>,
+    instanceByKey: Map<string, DeclarationInstanceRequest>,
     identityOf: (node: TypeDeclaration) => DeclarationIdentity, node: TypeDeclaration,
-    args: readonly TypeTerm[], use: Node, span: Span): TypeTerm {
+    args: readonly TypeTerm[], use: Node | null, span: Span): TypeTerm {
   let open = false;
   args.forEach(arg => visitType(arg, term => { if (term.k === "binder" || term.k === "parameter") open = true; }));
   if (open) throw Error(`${node.name?.text}: computed members are read only at closed type arguments`);
@@ -536,8 +577,11 @@ export function elaborationInstanceOf(instances: Map<string, DeclarationInstance
   if (!instance) {
     if (instances.size >= 256) throw Error("computed declaration instances exceed the graph budget of 256");
     const identity = { ...original, module: `tscert/instance/${instances.size}/${original.module}` };
-    instance = { node, identity, args, use };
+    instance = { node, identity, args, use, span };
     instances.set(key, instance);
+    instanceByKey.set(definitionKey(identity), instance);
+  } else if (!instance.use && use) {
+    instance.use = use;
   }
   return { k: "reference", reference: { name: original.name, target: instance.identity, arguments: [], span }, args: [], span };
 }

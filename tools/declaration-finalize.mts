@@ -100,7 +100,7 @@ export function collectInstances(instances: ReadonlyMap<string, DeclarationInsta
     const pending = [...instances.values()].slice(collectedInstances);
     collectedInstances = instances.size;
     collectFrom(pending.map(instance => ({ node: instance.node,
-      span: [instance.use.getStart(instance.use.getSourceFile()), instance.use.end], instance })), seen, definitions, context);
+      span: instance.use ? [instance.use.getStart(instance.use.getSourceFile()), instance.use.end] : instance.span, instance })), seen, definitions, context);
   }
   return collectedInstances;
 }
