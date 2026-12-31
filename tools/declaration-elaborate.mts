@@ -253,7 +253,7 @@ export function overlaidInterface(node: InterfaceDeclaration, parts: readonly In
  * done value `BuiltinIteratorReturn` names. */
 const ecmaIterators = ["ArrayIterator", "MapIterator", "SetIterator", "StringIterator", "RegExpStringIterator"];
 
-export type DeclarationInstance = { identity: DeclarationIdentity; args: readonly TypeTerm[]; use: Node };
+export type DeclarationInstance = { identity: DeclarationIdentity; args: readonly TypeTerm[]; use: Node | null };
 
 export interface DeclarationElaborationContext {
   lookup: (identifier: Identifier, what: string) => TypeDeclaration;
@@ -261,7 +261,7 @@ export interface DeclarationElaborationContext {
    * applies (`parameterKinds`). */
   meaningless: (identifier: Identifier) => readonly ParameterKind[];
   computedMembers: (node: TypeDeclaration) => boolean;
-  instanceOf: (node: TypeDeclaration, args: readonly TypeTerm[], use: Node, span: Span) => TypeTerm;
+  instanceOf: (node: TypeDeclaration, args: readonly TypeTerm[], use: Node | null, span: Span) => TypeTerm;
   instantiate: (owner: string, node: Node, args: readonly TypeTerm[], use: Node | null) => (part: TypeNode) => TypeTerm;
   isLibrary: (node: Node) => boolean;
   computedMethod: (ownerId: DeclarationIdentity, member: ts.MethodSignatureDeclaration, memberSpan: Span) => TypeTerm | null;
@@ -425,7 +425,7 @@ export function elaborateDeclaration(node: TypeDeclaration, identity: Declaratio
   };
   const reference = (source: SourceFile, identifier: Identifier, arguments_: readonly TypeNode[], pos: Span,
       read: (part: TypeNode) => TypeTerm,
-      base = false, written?: ts.TypeReferenceNode): TypeTerm => {
+      base = false, written?: ts.TypeReferenceNode | ts.ExpressionWithTypeArguments): TypeTerm => {
     const what = `${identity.module}#${identifier.text}`;
     const known = library(identifier, what);
     // A base is a declaration whose members are inherited; a library type
@@ -456,15 +456,19 @@ export function elaborateDeclaration(node: TypeDeclaration, identity: Declaratio
     }
     // An alias TypeScript computes from its parameters is the type it
     // computes at this reference's arguments.
-    if (written && context.isComputedAlias(targetNode)) return computed(written, pos, read);
+    if (written && ts.isTypeReferenceNode(written) && context.isComputedAlias(targetNode)) return computed(written, pos, read);
     const target = identityOf(targetNode);
+    const namesOwnParam = (n: Node): boolean =>
+      (ts.isTypeReferenceNode(n) && ts.isIdentifier(n.typeName) && parameterNames.includes(n.typeName.text)) ||
+      (n.forEachChild(c => namesOwnParam(c) || undefined) ?? false);
+    const instanceUse = written && (!applied || !namesOwnParam(written)) ? written : null;
     const completed = context.complete(key, targetNode, withoutMeaning(arguments_, context.meaningless(identifier),
-      (arg, _index) => read(arg), (_arg, message) => { throw Error(message); }), written ?? null,
+      (arg, _index) => read(arg), (_arg, message) => { throw Error(message); }), instanceUse,
       `${target.module}#${target.name}`, capturedHere);
-    if (applied) context.recordApplication(key, targetNode, completed, written ?? applied.use, pos);
+    if (applied) context.recordApplication(key, targetNode, completed, instanceUse, pos);
     if (context.computedMembers(targetNode)) {
-      if (!written) throw Error(`${identifier.text}: computed members need a written type application`);
-      return context.instanceOf(targetNode, completed, written, pos);
+      if (!instanceUse && !applied) throw Error(`${identifier.text}: computed members need a written type application`);
+      return context.instanceOf(targetNode, completed, instanceUse, pos);
     }
     const argSpans: Span[] = [];
     for (const arg of arguments_) argSpans.push([arg.getStart(source), arg.end]);
@@ -1051,7 +1055,7 @@ export function elaborateDeclaration(node: TypeDeclaration, identity: Declaratio
             bases.push(errorInstance([base.getStart(file), base.end]));
           else
             bases.push(reference(file, base.expression, base.typeArguments ?? [],
-              [base.getStart(file), base.end], read, true));
+              [base.getStart(file), base.end], read, true, base));
         }
       }
     }

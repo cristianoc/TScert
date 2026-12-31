@@ -2632,17 +2632,26 @@ is refused rather than verified vacuously:
 
 ## Computed types
 
-A generic class or interface with a computed member over its own parameters
-is read at a written application with closed arguments. Omitted arguments
+A generic class, interface or non-computed type alias with a computed member
+(or heritage base, or alias body) over its own parameters—directly, or
+transitively by applying another declaration with computed members at its own
+parameters—is read at a closed application. Omitted arguments
 are completed from the declaration's defaults. Each instance has the whole
 admitted member shape and heritage, with the parameters substituted;
-recursive references at those arguments name that instance. A host instance
+recursive references at those arguments name that instance, and nested
+applications inside an instance inherit the closed argument terms directly. A host instance
 uses its [reviewed view](COMPILER-API.md), including every listed member.
 Written applications retain their [bound obligations](#written-applications).
 An open argument, an unavailable written application, an unrepresentable
 computed result or more than 256 instance equations in one graph is refused.
 The declaration's parameter list supplies arity and defaults; its instance
-equations supply the member contracts.
+equations supply the member contracts, while its original declaration identity
+and declared member/heritage shape remain available to conditional `extends`
+and `infer` checks (provided every inferred type parameter occurs in a
+non-erasing position: `computed-member-conditional-object`,
+`invalid-computed-member-nested-bound`, `computed-member-nested-binder-refused`,
+`invalid-computed-member-infer-ambiguous`,
+`invalid-computed-member-infer-erased`).
 
 
 `typeof x`, `keyof T`, `T[K]`, template literal types, conditional types and
@@ -2945,9 +2954,34 @@ work ([status](../WORK.md#status)).
   taking the true branch where it lies below a member of the extends operand,
   and otherwise the true branch is taken where every member does. A member lies
   below another where it is `never`, the other is `unknown`, they are equal,
+  it is `undefined` below `void`,
   it is a literal of the other's primitive, `true` or `false` below `boolean`
   (and `boolean` below `true | false`), or a unique symbol below `symbol`
   (`conditional-literal-primitive`, `invalid-conditional-literal-primitive`).
+- **conditional-object** (`evaluateLiteralConditional`, `decideTermExtendsAtom`,
+  `tools/computed-types.mts`). The same evaluation when the extends operand is
+  a settled union of literals, primitives, unique symbols and/or `object` (such
+  as `T extends object ? T & Managed : T`): non-object primitives, literals,
+  `SafeInt` and unique symbols are disjoint from `object`, while `object`,
+  `nonHostObject`, `function`, `class`, records, arrays, tuples, functions,
+  constructors, callables, non-empty non-wrapper classes and interfaces
+  (including stated object library types and computed-member instances) and
+  pairwise-disjoint-property intersections of plain objects/classes/interfaces
+  (at most one nominal) lie below `object`. Over a bare check parameter it
+  distributes, always splitting `boolean` into `true | false` and unfolding
+  transparent union/`boolean`/intersection aliases; an intersection containing
+  `never` reduces to `never`. Open type parameters, `unknown`, `nonHost`, `{}`
+  and empty class/interface declarations and boxed-primitive wrappers (`Object`,
+  `String`, `Number`, `Boolean`, `Symbol`, `BigInt`)—which TypeScript lets
+  primitives satisfy while extending `object`—unions inside intersections,
+  overlapping, computed-key, or indexed/callable intersections that may reduce
+  to `never`, mixed primitive-object intersections, and branded or `@representation`
+  handles are refused as ambiguous (`computed-member-conditional-object`,
+  `invalid-computed-member-conditional-object`,
+  `invalid-conditional-object-boolean-distributive`,
+  `invalid-conditional-object-empty-refused`,
+  `invalid-conditional-object-unknown-refused`,
+  `invalid-conditional-object-disjoint-intersection-refused`).
 - **conditional-nominal** (`isBareReferenceConditional`,
   `evaluateConditionalOnTerm`). `C extends R ? T : F` with `R` a reference
   without arguments to a declared type: the true branch where `C` is `R`'s own

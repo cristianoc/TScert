@@ -83,12 +83,35 @@ export type ConditionalTargetInfo = {
   isLibraryWrapper: boolean;
 };
 
-/** Metadata for a concrete reference `member` tested against `Ref<infer ...>`. */
+/** Metadata for a concrete reference `member` tested against `Ref<infer ...>`
+ * or against primitive/object conditional checks. */
 export type MemberReferenceInfo = {
+  /** When `ref` is a closed instance of a computed-member declaration, its
+   * original declaration identity and the arguments it was instantiated at. */
+  instantiated?: { identity: DeclarationIdentity; args: readonly TypeTerm[] };
   unfolded: TypeTerm | null;
   bases: readonly TypeTerm[];
   props: readonly string[] | null;
   hasStringIndex: boolean;
+  /** True when the declaration has any string, number, or symbol index signature. */
+  hasAnyIndex?: boolean;
+  /** True when the declaration has any call or construct signature. */
+  hasCallOrConstruct?: boolean;
+  /** True when the declaration has a private, protected, or computed-symbol member. */
+  hasNominalMember?: boolean;
+  /** True when the declaration has a computed-property-name member whose key is not tracked in `props`. */
+  hasComputedKey?: boolean;
+  /** True when `ref` is a host branded string or `@representation` handle
+   * whose runtime representation may differ from an object declaration. */
+  opaqueRepresentation?: boolean;
+  /** True when `ref` is a class or interface with zero members, indexes, calls,
+   * or nominal markers (which TypeScript lets primitives satisfy while extending `object`). */
+  isEmptyDeclaration?: boolean;
+  /** True when `ref` is a standard-library boxed-primitive wrapper (`Object`,
+   * `String`, `Number`, `Boolean`, `Symbol`, `BigInt`) that primitives satisfy in TS. */
+  isPrimitiveWrapper?: boolean;
+  /** True when `ref` is a class, interface, or stated object-record type. */
+  isObjectDeclaration?: boolean;
 };
 
 /** Whether a checker type denotes class instances or an interface, including
@@ -196,6 +219,22 @@ export function computedType(context: ComputedContext, node: TypeNode, span: Spa
         memberInfo: ref => context.conditionalMember?.(ref) ?? null,
       });
     }
+    if (hasObjectExtendsSyntax(node)) {
+      const checkTerm = read(node.checkType);
+      const extTerm = read(node.extendsType);
+      const decided = evaluateLiteralConditional(
+        node,
+        checkTerm,
+        extTerm,
+        false,
+        null,
+        span,
+        (branch, bindings) =>
+          context.withBindings ? context.withBindings(branch, bindings, read) : read(branch),
+        ref => context.conditionalMember?.(ref) ?? null,
+      );
+      if (decided) return decided;
+    }
   }
   if (ts.isTypeReferenceNode(node)) {
     const alias = context.alias(node);
@@ -210,6 +249,7 @@ export function computedType(context: ComputedContext, node: TypeNode, span: Spa
       const soundConditional = ts.isConditionalTypeNode(body) && (
         isTupleNeverConditional(body) !== null ||
         isReferenceInferConditional(body) ||
+        hasObjectExtendsSyntax(body) ||
         (() => { const b = isBareReferenceConditional(body); return !!b && !!context.conditionalTarget?.(b); })()
       );
       if (soundConditional || ts.isMappedTypeNode(body) || ts.isIntersectionTypeNode(body) || mappedIndexed) {
@@ -261,7 +301,7 @@ function aliasApplication(context: ComputedContext, node: TypeReferenceNode, spa
     while (ts.isParenthesizedTypeNode(obj)) obj = obj.type;
     if (ts.isMappedTypeNode(obj)) return atArguments(body);
   }
-  if (ts.isConditionalTypeNode(body)) return distributed(context, node, alias, body, span, computed, applied.members, atArguments);
+  if (ts.isConditionalTypeNode(body)) return distributed(context, node, alias, body, span, computed, applied.members, applied.args, atArguments);
   // An application of an alias that is no computed alias, one of whose
   // arguments is computed (`Pick<T, Exclude<keyof T, K>>`), is that alias
   // at the arguments, each evaluated at this reference.
@@ -329,7 +369,7 @@ function unionMembers(context: ComputedContext, node: TypeNode, read: TypeReader
  * a union of literals and primitives for it, that union was taken already. */
 function distributed(context: ComputedContext, node: TypeReferenceNode, alias: TypeAliasDeclaration,
     body: ts.ConditionalTypeNode, span: Span, computed: string, args: ReadonlyMap<Node, Member>,
-    atArguments: TypeReader): TypeTerm {
+    aliasArgs: readonly TypeTerm[], atArguments: TypeReader): TypeTerm {
   const { checker } = context;
   let check = body.checkType;
   while (ts.isParenthesizedTypeNode(check)) check = check.type;
@@ -338,32 +378,61 @@ function distributed(context: ComputedContext, node: TypeReferenceNode, alias: T
     : -1;
   const parameter = (alias.typeParameters ?? [])[index];
   const decided = parameter && args.get(parameter);
+  const readBranchWithAlias = (branch: TypeNode, bindings: ReadonlyMap<string, TypeTerm>): TypeTerm => {
+    const merged = new Map<string, TypeTerm>();
+    for (const [i, p] of (alias.typeParameters ?? []).entries()) {
+      const a = aliasArgs[i];
+      if (a !== undefined) merged.set(p.name.text, a);
+    }
+    for (const [k, v] of bindings) merged.set(k, v);
+    return context.withBindings ? context.withBindings(branch, merged, atArguments) : atArguments(branch);
+  };
+  const readCheckTerm = (): TypeTerm => {
+    if (!decided) return atArguments(body.checkType);
+    const ms: TypeTerm[] = [];
+    for (const m of unionMembers(context, decided.node, decided.read, new Set<Node>(), decided.params))
+      ms.push(m.read(m.node));
+    const [only] = ms;
+    return !only ? { k: "atom", name: "never", span } : ms.length === 1 ? only : { k: "union", parts: ms, span };
+  };
   const tupleNeverInner = isTupleNeverConditional(body);
   if (tupleNeverInner) {
     return evaluateTupleNeverConditional(body, atArguments(tupleNeverInner), span, atArguments);
   }
   const bareRef = isBareReferenceConditional(body);
   if (isReferenceInferConditional(body) || (bareRef && context.conditionalTarget?.(bareRef))) {
-    let checkTerm: TypeTerm;
-    if (decided) {
-      const ms: TypeTerm[] = [];
-      for (const m of unionMembers(context, decided.node, decided.read, new Set<Node>(), decided.params))
-        ms.push(m.read(m.node));
-      const [only] = ms;
-      checkTerm = !only ? { k: "atom", name: "never", span } : ms.length === 1 ? only : { k: "union", parts: ms, span };
-    } else {
-      checkTerm = atArguments(body.checkType);
-    }
     return evaluateConditionalOnTerm({
       body,
-      checkTerm,
+      checkTerm: readCheckTerm(),
       distributive: !!decided,
       span,
-      readBranch: (branch: TypeNode, bindings: ReadonlyMap<string, TypeTerm>): TypeTerm =>
-        context.withBindings ? context.withBindings(branch, bindings, atArguments) : atArguments(branch),
+      readBranch: readBranchWithAlias,
       targetInfo: (ref: TypeReferenceNode): ConditionalTargetInfo | null => context.conditionalTarget?.(ref) ?? null,
       memberInfo: (ref: Extract<TypeTerm, { k: "reference" }>): MemberReferenceInfo | null => context.conditionalMember?.(ref) ?? null,
     });
+  }
+  const extParamIndex = (() => {
+    let ext = body.extendsType;
+    while (ts.isParenthesizedTypeNode(ext)) ext = ext.type;
+    return ts.isTypeReferenceNode(ext) && ts.isIdentifier(ext.typeName) && !ext.typeArguments?.length
+      ? (alias.typeParameters ?? []).findIndex(p => ts.isIdentifier(ext.typeName) && p.name.text === ext.typeName.text)
+      : -1;
+  })();
+  const extParamTerm = extParamIndex >= 0 ? aliasArgs[extParamIndex] : undefined;
+  const isObjectCond = hasObjectExtendsSyntax(body) || (extParamTerm !== undefined && isCondExtendsAtom(extParamTerm) && termHasObjectAtom(extParamTerm));
+  if (isObjectCond) {
+    const extTerm = extParamTerm ?? atArguments(body.extendsType);
+    const result = evaluateLiteralConditional(
+      body,
+      readCheckTerm(),
+      extTerm,
+      !!decided,
+      parameter ? parameter.name.text : null,
+      span,
+      readBranchWithAlias,
+      ref => context.conditionalMember?.(ref) ?? null,
+    );
+    if (result) return result;
   }
   const type = checker.getTypeFromTypeNode(node);
   if (!type || generic(type))
@@ -387,10 +456,25 @@ function distributed(context: ComputedContext, node: TypeReferenceNode, alias: T
     return true;
   });
   const other = results.find(t => !covered.has(t.id));
-  if (other)
+  if (other) {
+    const extTerm = extParamTerm ?? atArguments(body.extendsType);
+    if (isCondExtendsAtom(extTerm)) {
+      const evaluated = evaluateLiteralConditional(
+        body,
+        readCheckTerm(),
+        extTerm,
+        true,
+        parameter ? parameter.name.text : null,
+        span,
+        readBranchWithAlias,
+        ref => context.conditionalMember?.(ref) ?? null,
+      );
+      if (evaluated) return evaluated;
+    }
     throw Error(`${alias.name.text} at its arguments is ${computed}, whose part ${describe(checker, other)} is ` +
       `no member of ${argument.getText(argument.getSourceFile())} as written: it is no selection of that union's ` +
       "members (a member naming a type parameter is another type at each instance)");
+  }
   const terms: TypeTerm[] = [];
   for (const member of kept) terms.push(member.read(member.node));
   const [only] = terms;
@@ -924,10 +1008,72 @@ export function evaluateTupleNeverConditional(
 
 const COND_PRIMITIVE_ATOMS = new Set(["string", "number", "bigint", "boolean", "symbol", "null", "undefined", "void", "never", "unknown"]);
 
+const EXTENDS_PRIMITIVE_OR_OBJECT_KINDS = new Set([
+  ts.SyntaxKind.StringKeyword,
+  ts.SyntaxKind.NumberKeyword,
+  ts.SyntaxKind.BigIntKeyword,
+  ts.SyntaxKind.BooleanKeyword,
+  ts.SyntaxKind.SymbolKeyword,
+  ts.SyntaxKind.NullKeyword,
+  ts.SyntaxKind.UndefinedKeyword,
+  ts.SyntaxKind.VoidKeyword,
+  ts.SyntaxKind.NeverKeyword,
+  ts.SyntaxKind.UnknownKeyword,
+  ts.SyntaxKind.ObjectKeyword,
+]);
+
+function isPrimitiveOrObjectSyntaxNode(node: TypeNode): { ok: boolean; hasObject: boolean } {
+  let n = node;
+  while (ts.isParenthesizedTypeNode(n)) n = n.type;
+  if (ts.isUnionTypeNode(n)) {
+    let hasObject = false;
+    for (const part of n.types) {
+      const sub = isPrimitiveOrObjectSyntaxNode(part);
+      if (!sub.ok) return { ok: false, hasObject: false };
+      if (sub.hasObject) hasObject = true;
+    }
+    return { ok: true, hasObject };
+  }
+  if (n.kind === ts.SyntaxKind.ObjectKeyword) return { ok: true, hasObject: true };
+  if (EXTENDS_PRIMITIVE_OR_OBJECT_KINDS.has(n.kind)) return { ok: true, hasObject: false };
+  if (ts.isLiteralTypeNode(n)) return { ok: true, hasObject: false };
+  return { ok: false, hasObject: false };
+}
+
+/** Whether `node.extendsType` is syntactically a settled union of primitives,
+ * literals and `object` that includes the `object` keyword. */
+export function hasObjectExtendsSyntax(node: ts.ConditionalTypeNode): boolean {
+  const res = isPrimitiveOrObjectSyntaxNode(node.extendsType);
+  return res.ok && res.hasObject;
+}
+
+/** Whether `node.extendsType` is syntactically a settled union of primitives,
+ * literals and/or `object`. */
+export function isPrimitiveOrObjectExtendsSyntax(node: ts.ConditionalTypeNode): boolean {
+  return isPrimitiveOrObjectSyntaxNode(node.extendsType).ok;
+}
+
 function isCondLiteralOrPrimitive(term: TypeTerm): boolean {
   if (term.k === "literal" || term.k === "unique") return true;
   if (term.k === "atom") return COND_PRIMITIVE_ATOMS.has(term.name);
   if (term.k === "union") return term.parts.every(isCondLiteralOrPrimitive);
+  return false;
+}
+
+/** Whether `term` is a settled union of primitives, literals, unique symbols
+ * and/or `object` (excluding the empty-object union `{}`). */
+export function isCondExtendsAtom(term: TypeTerm): boolean {
+  if (isEmptyObject(term)) return false;
+  if (term.k === "literal" || term.k === "unique") return true;
+  if (term.k === "atom") return COND_PRIMITIVE_ATOMS.has(term.name) || term.name === "object";
+  if (term.k === "union") return term.parts.every(isCondExtendsAtom);
+  return false;
+}
+
+/** Whether `term` contains the `object` atom. */
+export function termHasObjectAtom(term: TypeTerm): boolean {
+  if (term.k === "atom") return term.name === "object";
+  if (term.k === "union") return term.parts.some(termHasObjectAtom);
   return false;
 }
 
@@ -942,6 +1088,8 @@ function atomOrLiteralSubtype(part: TypeTerm, extParts: readonly TypeTerm[]): bo
   }
   for (const e of extParts) {
     if (part.k === "atom" && e.k === "atom" && part.name === e.name) return true;
+    if (part.k === "atom" && part.name === "undefined" && e.k === "atom" && e.name === "void") return true;
+    if (part.k === "atom" && part.name === "safeInt" && e.k === "atom" && e.name === "number") return true;
     if (part.k === "literal" && e.k === "literal" && part.name === e.name && part.text === e.text) return true;
     if (part.k === "unique" && e.k === "unique" && part.symbol === e.symbol) return true;
     if (part.k === "literal" && e.k === "atom") {
@@ -955,16 +1103,197 @@ function atomOrLiteralSubtype(part: TypeTerm, extParts: readonly TypeTerm[]): bo
   return false;
 }
 
-/** Rule **conditional-literal** (SOURCE-CONTRACTS.md, "Computed types"): a
- * conditional type whose check and extends operands are settled unions of
- * literals, primitives and unique symbols (`Exclude<U, V>` is
- * `T extends U ? never : T`). Distributive over a bare check parameter: each
- * member takes the true branch where it is a subtype of some member of the
- * extends operand by `atomOrLiteralSubtype` (`never` and anything below
- * `unknown`; equal primitives, literals and symbols; a literal below its
- * primitive; `true` and `false` below `boolean`, and `boolean` below both;
- * a unique symbol below `symbol`). Not distributive: the true branch where
- * every member is. Returns null outside that domain. */
+type CondDecision = "true" | "false" | "never" | { ambiguous: string };
+
+/** Inspect a flattened intersection for `never`, unions, open parameters, or
+ * provably disjoint inhabited plain object/class/interface operands. */
+type IntersectionCheck =
+  | { kind: "never" }
+  | { kind: "inhabited-object" }
+  | { kind: "ambiguous"; reason: string };
+
+function inspectIntersection(
+  term: Extract<TypeTerm, { k: "union" | "intersection" }>,
+  distributive: boolean,
+  memberInfo: ((ref: Extract<TypeTerm, { k: "reference" }>) => MemberReferenceInfo | null) | undefined,
+  depth: number,
+): IntersectionCheck {
+  if (depth > 16) return { kind: "ambiguous", reason: "alias unfolding exceeded depth limit" };
+  const flat: TypeTerm[] = [];
+  const flatten = (t: TypeTerm, d: number): { ok: true } | { ok: false; result: IntersectionCheck } => {
+    if (d > 16) return { ok: false, result: { kind: "ambiguous", reason: "alias unfolding exceeded depth limit" } };
+    if (t.k === "binder" || t.k === "parameter")
+      throw Error("conditional check over an open type parameter is evaluated only at a concrete instance");
+    if (isEmptyObject(t))
+      return { ok: false, result: { kind: "ambiguous", reason: "`{}` is treated as extending `object` by TypeScript while accepting primitives" } };
+    if (t.k === "atom" && t.name === "never") return { ok: false, result: { kind: "never" } };
+    if (t.k === "intersection") {
+      for (const op of t.parts) {
+        const sub = flatten(op, d + 1);
+        if (!sub.ok) return sub;
+      }
+      return { ok: true };
+    }
+    if (t.k === "reference" && memberInfo) {
+      const info = memberInfo(t);
+      if (info && !info.opaqueRepresentation && info.unfolded) return flatten(info.unfolded, d + 1);
+    }
+    flat.push(t);
+    return { ok: true };
+  };
+  const flattened = flatten(term, depth);
+  if (!flattened.ok) return flattened.result;
+  const seenKeys = new Set<string>();
+  let nominalCount = 0;
+  for (const op of flat) {
+    if (op.k === "union" || (distributive && op.k === "atom" && op.name === "boolean"))
+      return { kind: "ambiguous", reason: "intersection with a union operand distributes in TypeScript and cannot be decided without expansion" };
+    if (op.k === "atom" && (op.name === "object" || op.name === "nonHostObject")) continue;
+    if (op.k === "object") {
+      if (op.stringIndex || op.numberIndex || op.symbolIndex || op.calls.length || op.prototype)
+        return { kind: "ambiguous", reason: "intersection with indexed, callable, or prototype-bearing object cannot be proven inhabited" };
+      for (const f of op.fields) {
+        const k = typeof f.name === "string" ? `s:${f.name}` : `u:${f.name.symbol}`;
+        if (seenKeys.has(k))
+          return { kind: "ambiguous", reason: `intersection operands share property ${String(f.name)} and may reduce to \`never\`` };
+        seenKeys.add(k);
+      }
+      continue;
+    }
+    if (op.k === "reference") {
+      if (op.reference.target.module === "#deferred-mapped-identity")
+        return { kind: "ambiguous", reason: "unsettled deferred mapped type" };
+      const info = memberInfo?.(op);
+      if (!info) return { kind: "ambiguous", reason: `no declaration shape for ${op.reference.name}` };
+      if (info.opaqueRepresentation)
+        return { kind: "ambiguous", reason: `${op.reference.name} has an opaque or branded representation` };
+      if (info.isPrimitiveWrapper || info.isEmptyDeclaration)
+        return { kind: "ambiguous", reason: `${op.reference.name} accepts primitives in TypeScript while extending \`object\`` };
+      if (!info.isObjectDeclaration || info.hasAnyIndex || info.hasCallOrConstruct || info.hasComputedKey || info.props === null)
+        return { kind: "ambiguous", reason: `intersection operand ${op.reference.name} cannot be proven disjoint from sibling operands` };
+      if (info.hasNominalMember) {
+        nominalCount++;
+        if (nominalCount > 1)
+          return { kind: "ambiguous", reason: "intersection of multiple nominal declarations may reduce to `never`" };
+      }
+      for (const p of info.props) {
+        const k = `s:${p}`;
+        if (seenKeys.has(k))
+          return { kind: "ambiguous", reason: `intersection operands share property ${p} and may reduce to \`never\`` };
+        seenKeys.add(k);
+      }
+      continue;
+    }
+    return { kind: "ambiguous", reason: "intersection with non-record operand cannot be proven inhabited" };
+  }
+  return { kind: "inhabited-object" };
+}
+
+function decideTermExtendsAtom(
+  part: TypeTerm,
+  extParts: readonly TypeTerm[],
+  hasObject: boolean,
+  hasUnknown: boolean,
+  distributive: boolean,
+  memberInfo: ((ref: Extract<TypeTerm, { k: "reference" }>) => MemberReferenceInfo | null) | undefined,
+  depth: number,
+): CondDecision {
+  if (depth > 16) return { ambiguous: "alias unfolding exceeded depth limit" };
+  if (part.k === "binder" || part.k === "parameter")
+    throw Error("conditional check over an open type parameter is evaluated only at a concrete instance");
+  if (isEmptyObject(part))
+    return { ambiguous: "`{}` is treated as extending `object` by TypeScript while accepting primitives" };
+  if (part.k === "atom" && part.name === "never") return "never";
+  if (part.k === "reference" && part.reference.target.module === "#deferred-mapped-identity")
+    return { ambiguous: "unsettled deferred mapped type" };
+  switch (part.k) {
+    case "atom": {
+      switch (part.name) {
+        case "never":
+          return "never";
+        case "unknown":
+        case "nonHost":
+          return hasUnknown ? "true" : { ambiguous: `\`${part.name}\` may or may not extend the target` };
+        case "object":
+        case "nonHostObject":
+        case "function":
+        case "class":
+          return hasUnknown || hasObject ? "true" : "false";
+        case "null":
+        case "undefined":
+        case "boolean":
+        case "number":
+        case "safeInt":
+        case "string":
+        case "bigint":
+        case "symbol":
+        case "void":
+          return atomOrLiteralSubtype(part, extParts) ? "true" : "false";
+        default: {
+          const _exhaustive: never = part;
+          return { ambiguous: `unhandled atom ${String(_exhaustive)}` };
+        }
+      }
+    }
+    case "literal":
+    case "unique":
+      return atomOrLiteralSubtype(part, extParts) ? "true" : "false";
+    case "object":
+    case "array":
+    case "tuple":
+    case "function":
+    case "constructor":
+    case "callable":
+      return hasUnknown || hasObject ? "true" : "false";
+    case "reference": {
+      const info = memberInfo?.(part);
+      if (!info) return { ambiguous: `no declaration shape for ${part.reference.name}` };
+      if (info.opaqueRepresentation)
+        return { ambiguous: `${part.reference.name} has an opaque or branded representation` };
+      if (info.isPrimitiveWrapper)
+        return { ambiguous: `${part.reference.name} accepts primitives in TypeScript while extending \`object\`` };
+      if (info.isEmptyDeclaration)
+        return { ambiguous: `empty declaration ${part.reference.name} accepts primitives in TypeScript while extending \`object\`` };
+      if (info.unfolded)
+        return decideTermExtendsAtom(info.unfolded, extParts, hasObject, hasUnknown, distributive, memberInfo, depth + 1);
+      if (info.isObjectDeclaration) return hasUnknown || hasObject ? "true" : "false";
+      return { ambiguous: `cannot decide whether ${part.reference.name} is an object` };
+    }
+    case "intersection": {
+      const check = inspectIntersection(part, distributive, memberInfo, depth);
+      if (check.kind === "never") return "never";
+      if (check.kind === "ambiguous") return { ambiguous: check.reason };
+      return hasUnknown || hasObject ? "true" : "false";
+    }
+    case "union": {
+      let allNever = true;
+      let allTrue = true;
+      for (const p of part.parts) {
+        if (p.k === "atom" && p.name === "never") continue;
+        const sub = decideTermExtendsAtom(p, extParts, hasObject, hasUnknown, distributive, memberInfo, depth + 1);
+        if (typeof sub !== "string") return sub;
+        if (sub === "never") continue;
+        allNever = false;
+        if (sub === "false") allTrue = false;
+      }
+      if (allNever) return "never";
+      return allTrue ? "true" : "false";
+    }
+    default:
+      return { ambiguous: `cannot soundly decide conditional over ${part.k}` };
+  }
+}
+
+/** Rules **conditional-literal** and **conditional-object** (SOURCE-CONTRACTS.md,
+ * "Computed types"): a conditional type whose extends operand is a settled union
+ * of literals, primitives, unique symbols and/or `object`. Over a bare check
+ * parameter it distributes (including splitting `boolean` into `true | false`
+ * and unfolding transparent union/`boolean`/intersection aliases while refusing
+ * `{}` and open type parameters); non-object primitives, literals and symbols
+ * are disjoint from `object`, while records, arrays, tuples, functions,
+ * classes, non-empty non-wrapper interfaces and disjoint-key object
+ * intersections extend `object`. Returns null when `extTerm` is outside that
+ * domain. */
 export function evaluateLiteralConditional(
   body: ts.ConditionalTypeNode,
   checkTerm: TypeTerm,
@@ -973,16 +1302,91 @@ export function evaluateLiteralConditional(
   checkParamName: string | null,
   span: Span,
   readBranch: (branch: TypeNode, bindings: ReadonlyMap<string, TypeTerm>) => TypeTerm,
+  memberInfo?: (ref: Extract<TypeTerm, { k: "reference" }>) => MemberReferenceInfo | null,
 ): TypeTerm | null {
-  if (!isCondLiteralOrPrimitive(checkTerm) || !isCondLiteralOrPrimitive(extTerm)) return null;
+  if (!isCondExtendsAtom(extTerm)) return null;
   const extParts = flattenUnion(extTerm).filter(p => !(p.k === "atom" && p.name === "never"));
-  const checkParts = flattenUnion(checkTerm).filter(p => !(p.k === "atom" && p.name === "never"));
+  if (isCondLiteralOrPrimitive(checkTerm) && isCondLiteralOrPrimitive(extTerm)) {
+    const rawParts = flattenUnion(checkTerm).filter(p => !(p.k === "atom" && p.name === "never"));
+    const checkParts: TypeTerm[] = [];
+    for (const p of rawParts) {
+      if (distributive && p.k === "atom" && p.name === "boolean") {
+        checkParts.push({ k: "literal", name: "true", text: "true", span }, { k: "literal", name: "false", text: "false", span });
+      } else {
+        checkParts.push(p);
+      }
+    }
+    if (distributive) {
+      if (!checkParts.length) return { k: "atom", name: "never", span };
+      const results: TypeTerm[] = [];
+      for (const part of checkParts) {
+        const bindings = checkParamName ? new Map<string, TypeTerm>([[checkParamName, part]]) : new Map<string, TypeTerm>();
+        const branch = atomOrLiteralSubtype(part, extParts)
+          ? readBranch(body.trueType, bindings)
+          : readBranch(body.falseType, bindings);
+        for (const r of flattenUnion(branch)) {
+          if (!(r.k === "atom" && r.name === "never")) results.push(r);
+        }
+      }
+      const [only] = results;
+      if (!only) return { k: "atom", name: "never", span };
+      return results.length === 1 ? only : { k: "union", parts: results, span };
+    }
+    const holds = checkParts.every(p => atomOrLiteralSubtype(p, extParts));
+    return readBranch(holds ? body.trueType : body.falseType, new Map());
+  }
+  const hasObject = extParts.some(e => e.k === "atom" && e.name === "object");
+  const hasUnknown = extParts.some(e => e.k === "atom" && e.name === "unknown");
+  const checkParts: TypeTerm[] = [];
+  const unfoldsToUnion = (term: TypeTerm, depth: number): TypeTerm | null => {
+    if (depth > 16) throw Error("conditional check is ambiguous: alias unfolding exceeded depth limit");
+    if (isEmptyObject(term))
+      throw Error("conditional check is ambiguous: `{}` is treated as extending `object` by TypeScript while accepting primitives");
+    if (term.k === "union" || term.k === "intersection" || (term.k === "atom" && (term.name === "never" || term.name === "boolean"))) return term;
+    if (term.k === "reference" && memberInfo) {
+      const info = memberInfo(term);
+      if (info && !info.opaqueRepresentation && info.unfolded) return unfoldsToUnion(info.unfolded, depth + 1);
+    }
+    return null;
+  };
+  const collectParts = (term: TypeTerm, depth: number): void => {
+    if (depth > 16) throw Error("conditional check is ambiguous: alias unfolding exceeded depth limit");
+    if (isEmptyObject(term))
+      throw Error("conditional check is ambiguous: `{}` is treated as extending `object` by TypeScript while accepting primitives");
+    if (term.k === "binder" || term.k === "parameter")
+      throw Error("conditional check over an open type parameter is evaluated only at a concrete instance");
+    if (term.k === "union") {
+      for (const p of term.parts) collectParts(p, depth);
+      return;
+    }
+    if (term.k === "intersection") {
+      const check = inspectIntersection(term, distributive, memberInfo, depth);
+      if (check.kind === "never") return;
+      if (check.kind === "ambiguous") throw Error(`conditional check is ambiguous: ${check.reason}`);
+      checkParts.push(term);
+      return;
+    }
+    if (distributive && term.k === "reference" && memberInfo) {
+      const expanded = unfoldsToUnion(term, depth);
+      if (expanded) { collectParts(expanded, depth + 1); return; }
+    }
+    if (distributive && term.k === "atom" && term.name === "boolean") {
+      checkParts.push({ k: "literal", name: "true", text: "true", span }, { k: "literal", name: "false", text: "false", span });
+      return;
+    }
+    if (!(term.k === "atom" && term.name === "never")) checkParts.push(term);
+  };
+  collectParts(checkTerm, 0);
   if (distributive) {
     if (!checkParts.length) return { k: "atom", name: "never", span };
     const results: TypeTerm[] = [];
     for (const part of checkParts) {
+      const decision = decideTermExtendsAtom(part, extParts, hasObject, hasUnknown, true, memberInfo, 0);
+      if (typeof decision !== "string")
+        throw Error(`conditional check is ambiguous: ${decision.ambiguous}`);
+      if (decision === "never") continue;
       const bindings = checkParamName ? new Map<string, TypeTerm>([[checkParamName, part]]) : new Map<string, TypeTerm>();
-      const branch = atomOrLiteralSubtype(part, extParts)
+      const branch = decision === "true"
         ? readBranch(body.trueType, bindings)
         : readBranch(body.falseType, bindings);
       for (const r of flattenUnion(branch)) {
@@ -993,8 +1397,14 @@ export function evaluateLiteralConditional(
     if (!only) return { k: "atom", name: "never", span };
     return results.length === 1 ? only : { k: "union", parts: results, span };
   }
-  const holds = checkParts.every(p => atomOrLiteralSubtype(p, extParts));
-  return readBranch(holds ? body.trueType : body.falseType, new Map());
+  let allTrue = true;
+  for (const part of checkParts) {
+    const decision = decideTermExtendsAtom(part, extParts, hasObject, hasUnknown, false, memberInfo, 0);
+    if (typeof decision !== "string")
+      throw Error(`conditional check is ambiguous: ${decision.ambiguous}`);
+    if (decision === "false") allTrue = false;
+  }
+  return readBranch(allTrue ? body.trueType : body.falseType, new Map());
 }
 
 /** Whether `body`'s `extendsType` is a generic reference containing `infer` parameters. */
@@ -1043,8 +1453,8 @@ export function evaluateConditionalOnTerm(options: ConditionalEvalOptions): Type
   const target = targetInfo(ext);
   if (!target)
     throw Error(`conditional \`infer\` target ${ext.typeName.getText(ext.getSourceFile())} is not a declared generic class, interface or alias`);
-  if (!target.isClassOrInterface && !target.allParamsUsed)
-    throw Error(`conditional \`infer\` target alias ${target.identity.name} drops a type parameter, which cannot be inferred soundly`);
+  if (!target.allParamsUsed)
+    throw Error(`conditional \`infer\` target ${target.identity.name} drops or erases a type parameter, which cannot be inferred soundly`);
   if (target.paramCount !== inferNames.length)
     throw Error(`conditional \`infer\` target ${target.identity.name} takes ${target.paramCount} type arguments, not ${inferNames.length}`);
 
@@ -1064,6 +1474,12 @@ export function evaluateConditionalOnTerm(options: ConditionalEvalOptions): Type
         continue;
       }
       const info = memberInfo(base);
+      if (info?.instantiated && sameIdentity(info.instantiated.identity, target.identity) &&
+          info.instantiated.args.length === inferNames.length) {
+        if (found && !sameTermList(found, info.instantiated.args)) return { kind: "conflict" };
+        found = info.instantiated.args;
+        continue;
+      }
       if (info && info.bases.length) {
         const sub = searchBases(info.bases, depth + 1);
         if (sub.kind === "conflict") return { kind: "conflict" };
@@ -1084,6 +1500,9 @@ export function evaluateConditionalOnTerm(options: ConditionalEvalOptions): Type
           return { kind: "match", args: member.args };
         const info = memberInfo(member);
         if (!info) return { kind: "ambiguous", reason: `no declaration shape for ${member.reference.name}` };
+        if (info.instantiated && sameIdentity(info.instantiated.identity, target.identity) &&
+            info.instantiated.args.length === inferNames.length)
+          return { kind: "match", args: info.instantiated.args };
         if (info.unfolded) return matchSingle(info.unfolded, depth + 1);
         if (info.bases.length) {
           const inherited = searchBases(info.bases, depth + 1);

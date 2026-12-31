@@ -35,7 +35,7 @@ import { literalParts, regexpShape } from "./regexp-shape.mts";
 import { dispatchIntrinsic, dispatchName, isDispatchMethod, libraryRegExpNames, libraryRegExpTerm, marks, nativeIterator, nativeIteratorDefinition,
   nativeRegExp, regexpIntrinsicName, reviewedRegExpMembers,
   type RegExpKeys } from "./regexp.mts";
-import { computedType, enclosingBinders, evaluateConditionalOnTerm, evaluateLiteralConditional, evaluateTupleNeverConditional, inferredTerm, isBareReferenceConditional, isInstanceReference, isReferenceInferConditional, isTupleNeverConditional, keyofTerm, literalUnion, projectTerm, type ComputedContext, type ConditionalTargetInfo, type MemberReferenceInfo } from "./computed-types.mts";
+import { computedType, enclosingBinders, evaluateConditionalOnTerm, evaluateLiteralConditional, evaluateTupleNeverConditional, hasObjectExtendsSyntax, inferredTerm, isBareReferenceConditional, isCondExtendsAtom, isInstanceReference, isPrimitiveOrObjectExtendsSyntax, isReferenceInferConditional, isTupleNeverConditional, keyofTerm, literalUnion, projectTerm, type ComputedContext, type ConditionalTargetInfo, type MemberReferenceInfo } from "./computed-types.mts";
 import type { DeclarationIdentity, DeclarationDocument, PropertyKey, Reference, Region, SourceTypeParameter, TypeDefinition, TypeRoot, TypeTerm, ValueRoot, WrittenApplication } from "./declaration-types.mts";
 import { FRAME_ARGUMENT, literal, parameterKinds, SweepError, sweepErrorSpanOf, withoutMeaning, writtenApplications, type Entity, type ParameterKind, type SweepContext } from "./written-applications.mts";
 import { makeProbe, type MergedParameter, type ProbeProgram, type ProbeRequest } from "./type-probe.mts";
@@ -901,6 +901,7 @@ interface GraphCaches {
   aliasNodes: Map<string, ts.TypeAliasDeclaration>;
   captures: Map<string, ts.TypeParameterDeclaration[]>;
   computedBoundsCache: Map<Node, boolean>;
+  computedMembersCache: Map<TypeDeclaration, boolean>;
 }
 
 interface GraphOutputs {
@@ -933,6 +934,7 @@ interface GraphWork {
   computedMethodOwners: Set<string>;
   computedFunctionDecls: Set<Node>;
   instances: Map<string, DeclarationInstanceRequest>;
+  instanceByKey: Map<string, DeclarationInstanceRequest>;
   assertionSpans: Span[];
   serializedReads: { span: Span; name: string }[];
   resolutionContextAt: Span | undefined;
@@ -996,6 +998,7 @@ function createGraphCaches(): GraphCaches {
     aliasNodes: new Map(),
     captures: new Map(),
     computedBoundsCache: new Map(),
+    computedMembersCache: new Map(),
   };
 }
 
@@ -1032,6 +1035,7 @@ function createGraphWork(): GraphWork {
     computedMethodOwners: new Set(),
     computedFunctionDecls: new Set(),
     instances: new Map(),
+    instanceByKey: new Map(),
     assertionSpans: [],
     serializedReads: [],
     resolutionContextAt: undefined,
@@ -2005,8 +2009,35 @@ function graphIsComputedAlias(g: GraphState, node: Node): node is TypeAliasDecla
   return computedAlias(node, ref => graphAliasOf(g, ref), new Set(), n => graphIsLibraryDecl(g, n));
 }
 
+function graphResolveDeclRef(g: GraphState, reference: ts.TypeReferenceNode | ts.ExpressionWithTypeArguments): TypeDeclaration | null {
+  const name = ts.isTypeReferenceNode(reference)
+    ? (ts.isIdentifier(reference.typeName) ? reference.typeName : graphAmbientQualifiedType(g, reference.typeName))
+    : (ts.isIdentifier(reference.expression) ? reference.expression : null);
+  if (!name) return null;
+  try {
+    const decls = graphTypeDeclarationsOf(g, name).filter(isTypeDeclaration);
+    if (!decls.length || decls.every(d => graphIsLibraryDecl(g, d))) return null;
+    return graphDeclarationOf(g, decls, name.text);
+  } catch (error) {
+    passToolFailure(error);
+    return null;
+  }
+}
+
 function graphComputedMembers(g: GraphState, node: TypeDeclaration): boolean {
-  return elaborationComputedMembers(g.cache.partners, ref => graphAliasOf(g, ref), node, n => graphIsLibraryDecl(g, n));
+  const cached = g.cache.computedMembersCache.get(node);
+  if (cached !== undefined) return cached;
+  const result = elaborationComputedMembers(
+    g.cache.partners,
+    ref => graphAliasOf(g, ref),
+    node,
+    n => graphIsLibraryDecl(g, n),
+    ref => graphResolveDeclRef(g, ref),
+    new Set(),
+    g.cache.computedMembersCache,
+  );
+  g.cache.computedMembersCache.set(node, result);
+  return result;
 }
 
 function graphComputedBounds(g: GraphState, node: TypeDeclaration, seen: Set<Node> = new Set()): boolean {
@@ -2080,8 +2111,8 @@ function graphRegisterFunctionRequires(g: GraphState, source: SourceFile, what: 
   };
 }
 
-function graphInstanceOf(g: GraphState, node: TypeDeclaration, args: readonly TypeTerm[], use: Node, span: Span): TypeTerm {
-  return elaborationInstanceOf(g.work.instances, n => graphIdentityOf(g, n), node, args, use, span);
+function graphInstanceOf(g: GraphState, node: TypeDeclaration, args: readonly TypeTerm[], use: Node | null, span: Span): TypeTerm {
+  return elaborationInstanceOf(g.work.instances, g.work.instanceByKey, n => graphIdentityOf(g, n), node, args, use, span);
 }
 
 function graphValueScope(g: GraphState, reading: DeclarationReading, node: Node, what: string, binders: string[] = [],
@@ -2849,29 +2880,60 @@ function graphRecordInstantiatedApplication(g: GraphState, reading: DeclarationR
   }
 }
 
+const PRIMITIVE_WRAPPER_NAMES = new Set(["Object", "String", "Number", "Boolean", "Symbol", "BigInt"]);
+const PRESERVING_LIBRARY_TYPES = new Set([
+  "Array", "ReadonlyArray", "Map", "ReadonlyMap", "Set", "ReadonlySet",
+  "Promise", "Partial", "Readonly", "Required",
+]);
+
 function graphCollectDeclShapeInfo(g: GraphState, decl: TypeDeclaration, visited: Set<string> = new Set()): {
-  requiredProps: string[]; allProps: string[]; hasNominalMember: boolean; hasStringIndex: boolean;
+  requiredProps: string[]; allProps: string[]; hasNominalMember: boolean; hasComputedKey: boolean;
+  hasStringIndex: boolean; hasAnyIndex: boolean; hasCallOrConstruct: boolean; propsComplete: boolean;
 } {
   const key = definitionKey(graphIdentityOf(g, decl));
-  if (visited.has(key)) return { requiredProps: [], allProps: [], hasNominalMember: false, hasStringIndex: false };
+  if (visited.has(key))
+    return {
+      requiredProps: [], allProps: [], hasNominalMember: false, hasComputedKey: false,
+      hasStringIndex: false, hasAnyIndex: false, hasCallOrConstruct: false, propsComplete: true,
+    };
   visited.add(key);
   const requiredProps: string[] = [];
   const allProps: string[] = [];
   let hasNominalMember = false;
+  let hasComputedKey = false;
   let hasStringIndex = false;
+  let hasAnyIndex = false;
+  let hasCallOrConstruct = false;
+  let propsComplete = true;
   const addProp = (name: string, optional: boolean): void => {
     if (!allProps.includes(name)) allProps.push(name);
     if (!optional && !requiredProps.includes(name)) requiredProps.push(name);
+  };
+  const mergeSub = (sub: ReturnType<typeof graphCollectDeclShapeInfo>): void => {
+    for (const rp of sub.requiredProps) addProp(rp, false);
+    for (const ap of sub.allProps) if (!allProps.includes(ap)) allProps.push(ap);
+    if (sub.hasNominalMember) hasNominalMember = true;
+    if (sub.hasComputedKey) hasComputedKey = true;
+    if (sub.hasStringIndex) hasStringIndex = true;
+    if (sub.hasAnyIndex) hasAnyIndex = true;
+    if (sub.hasCallOrConstruct) hasCallOrConstruct = true;
+    if (!sub.propsComplete) propsComplete = false;
   };
   const parts = g.cache.partners.get(decl) ?? [decl];
   for (const part of parts) {
     if (ts.isInterfaceDeclaration(part) || ts.isClassDeclaration(part)) {
       for (const member of part.members) {
-        if (ts.isClassDeclaration(part) && (ts.isPropertyDeclaration(member) || ts.isMethodDeclaration(member)) &&
+        if (ts.isClassDeclaration(part) && (ts.isPropertyDeclaration(member) || ts.isMethodDeclaration(member) ||
+            ts.isGetAccessorDeclaration(member) || ts.isSetAccessorDeclaration(member)) &&
             member.modifiers?.some(m => m.kind === ts.SyntaxKind.StaticKeyword)) continue;
         if (ts.isIndexSignatureDeclaration(member)) {
+          hasAnyIndex = true;
           const pt = member.parameters[0]?.type;
           if (pt && pt.kind === ts.SyntaxKind.StringKeyword) hasStringIndex = true;
+          continue;
+        }
+        if (ts.isCallSignatureDeclaration(member) || ts.isConstructSignatureDeclaration(member)) {
+          hasCallOrConstruct = true;
           continue;
         }
         if (ts.isConstructorDeclaration(member)) {
@@ -2884,7 +2946,8 @@ function graphCollectDeclShapeInfo(g: GraphState, decl: TypeDeclaration, visited
           continue;
         }
         if (ts.isPropertySignatureDeclaration(member) || ts.isMethodSignatureDeclaration(member) ||
-            ts.isPropertyDeclaration(member) || ts.isMethodDeclaration(member)) {
+            ts.isPropertyDeclaration(member) || ts.isMethodDeclaration(member) ||
+            ts.isGetAccessorDeclaration(member) || ts.isSetAccessorDeclaration(member)) {
           const mods = childrenOf(member, "modifiers");
           if (mods.some(m => m.kind === ts.SyntaxKind.PrivateKeyword || m.kind === ts.SyntaxKind.ProtectedKeyword))
             hasNominalMember = true;
@@ -2892,7 +2955,7 @@ function graphCollectDeclShapeInfo(g: GraphState, decl: TypeDeclaration, visited
             !!childOf(member, "questionToken");
           const mName = member.name;
           if (mName && ts.isPrivateIdentifier(mName)) hasNominalMember = true;
-          else if (mName && ts.isComputedPropertyName(mName)) hasNominalMember = true;
+          else if (mName && ts.isComputedPropertyName(mName)) { hasNominalMember = true; hasComputedKey = true; }
           else if (mName && (ts.isIdentifier(mName) || ts.isStringLiteral(mName))) addProp(mName.text, optional);
           else if (mName && ts.isNumericLiteral(mName)) addProp(numericKey(mName.text), optional);
         }
@@ -2900,19 +2963,9 @@ function graphCollectDeclShapeInfo(g: GraphState, decl: TypeDeclaration, visited
       for (const clause of part.heritageClauses ?? []) {
         if (clause.token !== ts.SyntaxKind.ExtendsKeyword) continue;
         for (const expr of clause.types) {
-          const baseExpr = expr.expression;
-          if (ts.isIdentifier(baseExpr)) {
-            const baseSpelling = baseExpr.text;
-            const baseDecls = graphTypeDeclarationsOf(g, baseExpr).filter(isTypeDeclaration);
-            if (baseDecls.length) {
-              const base = graphDeclarationOf(g, baseDecls, baseSpelling);
-              const sub = graphCollectDeclShapeInfo(g, base, visited);
-              for (const rp of sub.requiredProps) addProp(rp, false);
-              for (const ap of sub.allProps) if (!allProps.includes(ap)) allProps.push(ap);
-              if (sub.hasNominalMember) hasNominalMember = true;
-              if (sub.hasStringIndex) hasStringIndex = true;
-            }
-          }
+          const base = graphResolveDeclRef(g, expr);
+          if (!base) { propsComplete = false; continue; }
+          mergeSub(graphCollectDeclShapeInfo(g, base, visited));
         }
       }
     } else if (isTypeAlias(part)) {
@@ -2921,20 +2974,31 @@ function graphCollectDeclShapeInfo(g: GraphState, decl: TypeDeclaration, visited
       if (ts.isTypeLiteralNode(body)) {
         for (const member of body.members) {
           if (ts.isIndexSignatureDeclaration(member)) {
+            hasAnyIndex = true;
             const pt = member.parameters[0]?.type;
             if (pt && pt.kind === ts.SyntaxKind.StringKeyword) hasStringIndex = true;
-          } else if (ts.isPropertySignatureDeclaration(member) || ts.isMethodSignatureDeclaration(member)) {
-            const optional = member.postfixToken?.kind === ts.SyntaxKind.QuestionToken;
+          } else if (ts.isCallSignatureDeclaration(member) || ts.isConstructSignatureDeclaration(member)) {
+            hasCallOrConstruct = true;
+          } else if (ts.isPropertySignatureDeclaration(member) || ts.isMethodSignatureDeclaration(member) ||
+              ts.isGetAccessorDeclaration(member) || ts.isSetAccessorDeclaration(member)) {
+            const optional = childOf(member, "postfixToken")?.kind === ts.SyntaxKind.QuestionToken ||
+              !!childOf(member, "questionToken");
             const mName = member.name;
-            if (mName && ts.isComputedPropertyName(mName)) hasNominalMember = true;
+            if (mName && ts.isComputedPropertyName(mName)) { hasNominalMember = true; hasComputedKey = true; }
             else if (mName && (ts.isIdentifier(mName) || ts.isStringLiteral(mName))) addProp(mName.text, optional);
             else if (mName && ts.isNumericLiteral(mName)) addProp(numericKey(mName.text), optional);
           }
         }
+      } else if (ts.isTypeReferenceNode(body)) {
+        const base = graphResolveDeclRef(g, body);
+        if (!base) propsComplete = false;
+        else mergeSub(graphCollectDeclShapeInfo(g, base, visited));
+      } else {
+        propsComplete = false;
       }
     }
   }
-  return { requiredProps, allProps, hasNominalMember, hasStringIndex };
+  return { requiredProps, allProps, hasNominalMember, hasComputedKey, hasStringIndex, hasAnyIndex, hasCallOrConstruct, propsComplete };
 }
 
 function graphNodeMentionsAny(node: Node, names: ReadonlySet<string>): boolean {
@@ -2942,6 +3006,265 @@ function graphNodeMentionsAny(node: Node, names: ReadonlySet<string>): boolean {
   let found = false;
   node.forEachChild(c => { if (!found && graphNodeMentionsAny(c, names)) found = true; });
   return found;
+}
+
+const NON_ABSORBING_PRIMITIVE_KINDS = new Set([
+  ts.SyntaxKind.StringKeyword,
+  ts.SyntaxKind.NumberKeyword,
+  ts.SyntaxKind.BigIntKeyword,
+  ts.SyntaxKind.BooleanKeyword,
+  ts.SyntaxKind.SymbolKeyword,
+  ts.SyntaxKind.NullKeyword,
+  ts.SyntaxKind.UndefinedKeyword,
+  ts.SyntaxKind.VoidKeyword,
+  ts.SyntaxKind.NeverKeyword,
+]);
+
+/** Whether a sibling union arm `node` cannot absorb TypeScript's object
+ * variance probes (refusing `unknown`, `any`, `object`, `{}`, boxed wrappers,
+ * empty declarations, open type parameters, and computed aliases). */
+function graphIsNonAbsorbingUnionArm(g: GraphState, node: TypeNode, depth: number): boolean {
+  if (depth > 16) return false;
+  let n = node;
+  while (ts.isParenthesizedTypeNode(n)) n = n.type;
+  if (NON_ABSORBING_PRIMITIVE_KINDS.has(n.kind) || ts.isLiteralTypeNode(n)) return true;
+  if (ts.isTypeLiteralNode(n)) return n.members.length > 0;
+  if (ts.isArrayTypeNode(n) || ts.isTupleTypeNode(n) || ts.isFunctionTypeNode(n) || ts.isConstructorTypeNode(n))
+    return true;
+  if (ts.isTypeOperatorNode(n)) {
+    if (n.operator === ts.SyntaxKind.UniqueKeyword) return true;
+    if (n.operator === ts.SyntaxKind.ReadonlyKeyword) return graphIsNonAbsorbingUnionArm(g, n.type, depth + 1);
+    return false;
+  }
+  if (ts.isUnionTypeNode(n) || ts.isIntersectionTypeNode(n))
+    return n.types.every(t => graphIsNonAbsorbingUnionArm(g, t, depth + 1));
+  if (ts.isTypeReferenceNode(n)) {
+    const target = graphResolveDeclRef(g, n);
+    if (!target) return false;
+    if (isTypeAlias(target)) {
+      const targetIsComputed: boolean = graphIsComputedAlias(g, target);
+      if (targetIsComputed) return false;
+      return graphIsNonAbsorbingUnionArm(g, target.type, depth + 1);
+    }
+    if (ts.isClassDeclaration(target) || ts.isInterfaceDeclaration(target)) {
+      if (graphIsLibraryDecl(g, target) && !!target.name && PRIMITIVE_WRAPPER_NAMES.has(target.name.text))
+        return false;
+      const shape = graphCollectDeclShapeInfo(g, target);
+      return shape.allProps.length > 0 || shape.hasNominalMember || shape.hasComputedKey ||
+        shape.hasAnyIndex || shape.hasCallOrConstruct;
+    }
+  }
+  return false;
+}
+
+/** Whether an intersection operand `node` may reduce to `never` (direct
+ * `never`, an alias unfolding to `never`, a computed alias, or an open
+ * parameter other than `paramName`). */
+function graphMayReduceToNever(
+  g: GraphState,
+  node: TypeNode,
+  paramName: string,
+  shadowed: ReadonlySet<string>,
+  depth: number,
+): boolean {
+  if (depth > 16) return true;
+  let n = node;
+  while (ts.isParenthesizedTypeNode(n)) n = n.type;
+  if (n.kind === ts.SyntaxKind.NeverKeyword) return true;
+  if (NON_ABSORBING_PRIMITIVE_KINDS.has(n.kind) || n.kind === ts.SyntaxKind.ObjectKeyword ||
+      n.kind === ts.SyntaxKind.UnknownKeyword || ts.isLiteralTypeNode(n) || ts.isTypeLiteralNode(n) ||
+      ts.isArrayTypeNode(n) || ts.isTupleTypeNode(n) || ts.isFunctionTypeNode(n) || ts.isConstructorTypeNode(n))
+    return false;
+  if (ts.isTypeOperatorNode(n)) {
+    if (n.operator === ts.SyntaxKind.UniqueKeyword) return false;
+    if (n.operator === ts.SyntaxKind.ReadonlyKeyword)
+      return graphMayReduceToNever(g, n.type, paramName, shadowed, depth + 1);
+    return true;
+  }
+  if (ts.isIntersectionTypeNode(n))
+    return n.types.some(t => graphMayReduceToNever(g, t, paramName, shadowed, depth + 1));
+  if (ts.isUnionTypeNode(n))
+    return n.types.every(t => graphMayReduceToNever(g, t, paramName, shadowed, depth + 1));
+  if (ts.isTypeReferenceNode(n)) {
+    if (ts.isIdentifier(n.typeName) && !n.typeArguments?.length &&
+        n.typeName.text === paramName && !shadowed.has(paramName))
+      return false;
+    const target = graphResolveDeclRef(g, n);
+    if (!target) return true;
+    if (isTypeAlias(target)) {
+      const targetIsComputed: boolean = graphIsComputedAlias(g, target);
+      if (targetIsComputed) return true;
+      return graphMayReduceToNever(g, target.type, "", new Set(), depth + 1);
+    }
+    return !(ts.isClassDeclaration(target) || ts.isInterfaceDeclaration(target));
+  }
+  return true;
+}
+
+/** Whether `node` denotes a provably non-empty `Record` key type (`string`,
+ * `number`, `symbol`, a string/numeric literal, a union containing one, or a
+ * non-computed alias unfolding to one). */
+function graphIsProvablyNonEmptyKey(g: GraphState, node: TypeNode, depth: number): boolean {
+  if (depth > 16) return false;
+  let n = node;
+  while (ts.isParenthesizedTypeNode(n)) n = n.type;
+  if (n.kind === ts.SyntaxKind.StringKeyword || n.kind === ts.SyntaxKind.NumberKeyword ||
+      n.kind === ts.SyntaxKind.SymbolKeyword) return true;
+  if (ts.isLiteralTypeNode(n)) {
+    return ts.isStringLiteral(n.literal) || ts.isNumericLiteral(n.literal) ||
+      (ts.isPrefixUnaryExpression(n.literal) && ts.isNumericLiteral(n.literal.operand));
+  }
+  if (ts.isUnionTypeNode(n)) return n.types.some(t => graphIsProvablyNonEmptyKey(g, t, depth + 1));
+  if (ts.isTypeReferenceNode(n)) {
+    const target = graphResolveDeclRef(g, n);
+    if (!target || !isTypeAlias(target)) return false;
+    const targetIsComputed: boolean = graphIsComputedAlias(g, target);
+    if (targetIsComputed) return false;
+    return graphIsProvablyNonEmptyKey(g, target.type, depth + 1);
+  }
+  return false;
+}
+
+/** Whether `node` uses `paramName` in at least one non-erasing (preserving)
+ * type position so TypeScript's conditional `infer` recovers the type argument
+ * faithfully rather than dropping it to `unknown` or failing structurally. */
+function graphTypeNodePreservesParam(
+  g: GraphState,
+  node: TypeNode,
+  paramName: string,
+  shadowed: ReadonlySet<string>,
+  seen: Set<string>,
+): boolean {
+  let n = node;
+  while (ts.isParenthesizedTypeNode(n)) n = n.type;
+  if (ts.isTypeReferenceNode(n)) {
+    if (ts.isIdentifier(n.typeName) && !n.typeArguments?.length &&
+        n.typeName.text === paramName && !shadowed.has(paramName))
+      return true;
+    const args = n.typeArguments ?? [];
+    if (!args.length) return false;
+    const preservedIndices: number[] = [];
+    for (let i = 0; i < args.length; i++) {
+      const arg = args[i];
+      if (arg && graphTypeNodePreservesParam(g, arg, paramName, shadowed, seen)) preservedIndices.push(i);
+    }
+    if (!preservedIndices.length) return false;
+    if (ts.isIdentifier(n.typeName)) {
+      if (n.typeName.text === "Record") {
+        const libDecls = graphTypeDeclarationsOf(g, n.typeName).filter(isTypeDeclaration);
+        if (libDecls.length && libDecls.every(d => graphIsLibraryDecl(g, d))) {
+          return preservedIndices.includes(1) && !!args[0] && graphIsProvablyNonEmptyKey(g, args[0], 0);
+        }
+      } else if (PRESERVING_LIBRARY_TYPES.has(n.typeName.text)) {
+        const libDecls = graphTypeDeclarationsOf(g, n.typeName).filter(isTypeDeclaration);
+        if (libDecls.length && libDecls.every(d => graphIsLibraryDecl(g, d))) return true;
+      }
+    }
+    const target = graphResolveDeclRef(g, n);
+    if (!target) return false;
+    return preservedIndices.some(i => graphParamPreservedInDecl(g, target, i, seen));
+  }
+  if (ts.isUnionTypeNode(n)) {
+    let preserved = false;
+    for (const t of n.types) {
+      if (graphTypeNodePreservesParam(g, t, paramName, shadowed, seen)) {
+        preserved = true;
+      } else if (!graphIsNonAbsorbingUnionArm(g, t, 0)) {
+        return false;
+      }
+    }
+    return preserved;
+  }
+  if (ts.isIntersectionTypeNode(n)) {
+    if (n.types.some(t => graphMayReduceToNever(g, t, paramName, shadowed, 0))) return false;
+    return n.types.some(t => graphTypeNodePreservesParam(g, t, paramName, shadowed, seen));
+  }
+  if (ts.isConditionalTypeNode(n)) {
+    return graphTypeNodePreservesParam(g, n.trueType, paramName, shadowed, seen) &&
+      graphTypeNodePreservesParam(g, n.falseType, paramName, shadowed, seen);
+  }
+  if (ts.isArrayTypeNode(n)) return graphTypeNodePreservesParam(g, n.elementType, paramName, shadowed, seen);
+  if (ts.isTupleTypeNode(n))
+    return n.elements.some(e => graphTypeNodePreservesParam(g, e, paramName, shadowed, seen));
+  if (ts.isOptionalTypeNode(n) || ts.isRestTypeNode(n) || ts.isNamedTupleMember(n))
+    return graphTypeNodePreservesParam(g, n.type, paramName, shadowed, seen);
+  if (ts.isTypeOperatorNode(n))
+    return n.operator === ts.SyntaxKind.ReadonlyKeyword && graphTypeNodePreservesParam(g, n.type, paramName, shadowed, seen);
+  if (ts.isFunctionTypeNode(n) || ts.isConstructorTypeNode(n)) {
+    const next = new Set(shadowed);
+    for (const tp of n.typeParameters ?? []) next.add(tp.name.text);
+    if (n.type && graphTypeNodePreservesParam(g, n.type, paramName, next, seen)) return true;
+    return n.parameters.some(p => !!p.type && graphTypeNodePreservesParam(g, p.type, paramName, next, seen));
+  }
+  if (ts.isTypeLiteralNode(n))
+    return n.members.some(m => graphMemberPreservesParam(g, m, paramName, shadowed, seen));
+  return false;
+}
+
+function graphMemberPreservesParam(
+  g: GraphState,
+  member: Node,
+  paramName: string,
+  shadowed: ReadonlySet<string>,
+  seen: Set<string>,
+): boolean {
+  const next = new Set(shadowed);
+  for (const tp of childrenOf(member, "typeParameters").filter(ts.isTypeParameterDeclaration))
+    next.add(tp.name.text);
+  if (ts.isPropertySignatureDeclaration(member) || ts.isPropertyDeclaration(member))
+    return !!member.type && graphTypeNodePreservesParam(g, member.type, paramName, next, seen);
+  if (ts.isMethodSignatureDeclaration(member) || ts.isMethodDeclaration(member) ||
+      ts.isCallSignatureDeclaration(member) || ts.isConstructSignatureDeclaration(member)) {
+    if (member.type && graphTypeNodePreservesParam(g, member.type, paramName, next, seen)) return true;
+    return member.parameters.some(p => !!p.type && graphTypeNodePreservesParam(g, p.type, paramName, next, seen));
+  }
+  if (ts.isIndexSignatureDeclaration(member))
+    return !!member.type && graphTypeNodePreservesParam(g, member.type, paramName, next, seen);
+  if (ts.isConstructorDeclaration(member))
+    return member.parameters.some(p => !!p.modifiers?.length && !!p.type &&
+      graphTypeNodePreservesParam(g, p.type, paramName, next, seen));
+  return false;
+}
+
+function graphParamPreservedInDecl(
+  g: GraphState,
+  decl: TypeDeclaration,
+  paramIndex: number,
+  seen: Set<string>,
+): boolean {
+  const key = `${definitionKey(graphIdentityOf(g, decl))}:${paramIndex}`;
+  if (seen.has(key)) return false;
+  seen.add(key);
+  const merged = graphParametersOf(g, decl);
+  const paramName = merged[paramIndex]?.name.text;
+  if (!paramName) return false;
+  const empty = new Set<string>();
+  if (isTypeAlias(decl))
+    return graphTypeNodePreservesParam(g, decl.type, paramName, empty, seen);
+  for (const part of g.cache.partners.get(decl) ?? [decl]) {
+    if (!ts.isInterfaceDeclaration(part) && !ts.isClassDeclaration(part)) continue;
+    for (const member of part.members) {
+      if (ts.isClassDeclaration(part) && (ts.isPropertyDeclaration(member) || ts.isMethodDeclaration(member)) &&
+          member.modifiers?.some(m => m.kind === ts.SyntaxKind.StaticKeyword)) continue;
+      if (graphMemberPreservesParam(g, member, paramName, empty, seen)) return true;
+    }
+    for (const clause of part.heritageClauses ?? []) {
+      if (clause.token !== ts.SyntaxKind.ExtendsKeyword) continue;
+      for (const expr of clause.types) {
+        const args = expr.typeArguments ?? [];
+        if (!args.length) continue;
+        const baseTarget = graphResolveDeclRef(g, expr);
+        if (!baseTarget) continue;
+        for (let i = 0; i < args.length; i++) {
+          const arg = args[i];
+          if (arg && graphTypeNodePreservesParam(g, arg, paramName, empty, seen) &&
+              graphParamPreservedInDecl(g, baseTarget, i, seen))
+            return true;
+        }
+      }
+    }
+  }
+  return false;
 }
 
 function graphConditionalTargetInfo(g: GraphState, reading: DeclarationReading, ref: ts.TypeReferenceNode): ConditionalTargetInfo | null {
@@ -2966,7 +3289,7 @@ function graphConditionalTargetInfo(g: GraphState, reading: DeclarationReading, 
     target = graphDeclarationOf(g, innerDecls, innerName.text);
   }
   const targetIsComputed: boolean = graphIsComputedAlias(g, target);
-  if (targetIsComputed || graphComputedMembers(g, target)) return null;
+  if (targetIsComputed) return null;
   const merged = graphParametersOf(g, target);
   if (merged.some(p => p.captured)) return null;
   const ownNames = new Set(merged.map(p => p.name.text));
@@ -2983,11 +3306,8 @@ function graphConditionalTargetInfo(g: GraphState, reading: DeclarationReading, 
   const shape = graphCollectDeclShapeInfo(g, target);
   const isClassOrInterface = ts.isClassDeclaration(target) || ts.isInterfaceDeclaration(target);
   let allParamsUsed = true;
-  if (isTypeAlias(target)) {
-    const aliasBody = target.type;
-    for (const p of merged) {
-      if (!graphNodeMentionsAny(aliasBody, new Set([p.name.text]))) { allParamsUsed = false; break; }
-    }
+  for (let i = 0; i < merged.length; i++) {
+    if (!graphParamPreservedInDecl(g, target, i, new Set())) { allParamsUsed = false; break; }
   }
   return {
     identity: graphIdentityOf(g, target),
@@ -3001,16 +3321,45 @@ function graphConditionalTargetInfo(g: GraphState, reading: DeclarationReading, 
   };
 }
 
+function graphResolveReference(g: GraphState, ref: Extract<TypeTerm, { k: "reference" }>): {
+  decl: TypeDeclaration;
+  args: readonly TypeTerm[];
+  instantiated: boolean;
+} | null {
+  const key = definitionKey(ref.reference.target);
+  const inst = g.work.instanceByKey.get(key);
+  if (inst) return { decl: inst.node, args: inst.args, instantiated: true };
+  const decl = g.cache.declarationByKey.get(key);
+  return decl ? { decl, args: ref.args, instantiated: false } : null;
+}
+
+function graphHasRepresentationTag(g: GraphState, decl: TypeDeclaration): boolean {
+  const file = decl.getSourceFile();
+  if (!graphProgramFile(g, file) || !(isTypeAlias(decl) || ts.isInterfaceDeclaration(decl)) ||
+      decl.typeParameters?.length || (g.cache.partners.get(decl)?.length ?? 1) !== 1) return false;
+  return representationTags(file.text.slice(decl.pos, decl.getStart(file))).length > 0;
+}
+
 function graphConditionalMemberInfo(g: GraphState, reading: DeclarationReading, ref: Extract<TypeTerm, { k: "reference" }>): MemberReferenceInfo | null {
-  const decl = g.cache.declarationByKey.get(definitionKey(ref.reference.target));
-  if (!decl) return null;
+  const resolved = graphResolveReference(g, ref);
+  if (!resolved) {
+    const key = definitionKey(ref.reference.target);
+    const spec = g.outputs.specDefinitions.find(d => definitionKey(d.declaration) === key);
+    if (spec?.expression?.k === "object")
+      return { unfolded: null, bases: [], props: null, hasStringIndex: false, isObjectDeclaration: true };
+    return null;
+  }
+  const { decl, args: effectiveArgs, instantiated } = resolved;
+  const originalIdentity = graphIdentityOf(g, decl);
+  const opaqueRepresentation = graphIsBrand(g, originalIdentity) || graphHasRepresentationTag(g, decl);
+  const instInfo = instantiated ? { instantiated: { identity: originalIdentity, args: effectiveArgs } } : {};
   if (isTypeAlias(decl)) {
     const declIsComputed: boolean = graphIsComputedAlias(g, decl);
     if (declIsComputed) return null;
-    const unfolded = g.instantiateAt(reading, decl, ref.args, null)(decl.type);
-    return { unfolded, bases: [], props: null, hasStringIndex: false };
+    const unfolded = g.instantiateAt(reading, decl, effectiveArgs, null)(decl.type);
+    return { ...instInfo, unfolded, bases: [], props: null, hasStringIndex: false, opaqueRepresentation };
   }
-  const inst = g.instantiateAt(reading, decl, ref.args, null);
+  const inst = g.instantiateAt(reading, decl, effectiveArgs, null);
   const bases: TypeTerm[] = [];
   for (const part of g.cache.partners.get(decl) ?? [decl]) {
     if (!ts.isInterfaceDeclaration(part) && !ts.isClassDeclaration(part)) continue;
@@ -3037,16 +3386,36 @@ function graphConditionalMemberInfo(g: GraphState, reading: DeclarationReading, 
     }
   }
   const shape = graphCollectDeclShapeInfo(g, decl);
-  return { unfolded: null, bases, props: shape.allProps, hasStringIndex: shape.hasStringIndex };
+  const isObjectDeclaration = ts.isClassDeclaration(decl) || ts.isInterfaceDeclaration(decl);
+  const isPrimitiveWrapper = graphIsLibraryDecl(g, decl) && !!decl.name && PRIMITIVE_WRAPPER_NAMES.has(decl.name.text);
+  const isEmptyDeclaration = isObjectDeclaration && !graphIsLibraryDecl(g, decl) &&
+    shape.allProps.length === 0 && !shape.hasNominalMember && !shape.hasComputedKey && !shape.hasAnyIndex && !shape.hasCallOrConstruct;
+  return {
+    ...instInfo,
+    unfolded: null,
+    bases,
+    props: shape.propsComplete ? shape.allProps : null,
+    hasStringIndex: shape.hasStringIndex,
+    hasAnyIndex: shape.hasAnyIndex,
+    hasCallOrConstruct: shape.hasCallOrConstruct,
+    hasNominalMember: shape.hasNominalMember,
+    hasComputedKey: shape.hasComputedKey,
+    opaqueRepresentation,
+    isEmptyDeclaration,
+    isPrimitiveWrapper,
+    isObjectDeclaration,
+  };
 }
 
 function graphReferenceKeysOf(g: GraphState, reading: DeclarationReading, ref: Extract<TypeTerm, { k: "reference" }>, span: Span): TypeTerm | null {
-  const decl = g.cache.declarationByKey.get(definitionKey(ref.reference.target));
-  if (!decl || graphIsLibraryDecl(g, decl) || graphHostType(g, decl) || ts.isClassDeclaration(decl)) return null;
+  const resolved = graphResolveReference(g, ref);
+  if (!resolved) return null;
+  const { decl, args: effectiveArgs } = resolved;
+  if (graphIsLibraryDecl(g, decl) || graphHostType(g, decl) || ts.isClassDeclaration(decl)) return null;
   if (isTypeAlias(decl)) {
     const declIsComputed: boolean = graphIsComputedAlias(g, decl);
     if (declIsComputed) return null;
-    const unfolded = g.instantiateAt(reading, decl, ref.args, null)(decl.type);
+    const unfolded = g.instantiateAt(reading, decl, effectiveArgs, null)(decl.type);
     return keyofTerm(unfolded, span, r => graphReferenceKeysOf(g, reading, r, span));
   }
   const keyParts: TypeTerm[] = [];
@@ -3146,7 +3515,8 @@ function graphReadWithInferBindings(g: GraphState, reading: DeclarationReading, 
           const [firstDecl] = decls;
           if (firstDecl && !graphIsLibraryDecl(g, firstDecl)) {
             const target = graphDeclarationOf(g, decls, spelling);
-            graphRecordInstantiatedApplication(g, reading, target, result.args, null, pos, `${g.idOf(source)}#${spelling}`);
+            const resolvedArgs = graphResolveReference(g, result)?.args ?? result.args;
+            graphRecordInstantiatedApplication(g, reading, target, resolvedArgs, null, pos, `${g.idOf(source)}#${spelling}`);
           }
         }
       }
@@ -3160,13 +3530,15 @@ function graphRecordShapeOf(g: GraphState, reading: DeclarationReading, ref: Ext
     seen: ReadonlySet<string> = new Set()): Extract<TypeTerm, { k: "object" }> | null {
   const key = definitionKey(ref.reference.target);
   if (seen.has(key)) return null;
-  const decl = g.cache.declarationByKey.get(key);
-  if (!decl || graphIsLibraryDecl(g, decl) || graphHostType(g, decl) || ts.isClassDeclaration(decl)) return null;
+  const resolved = graphResolveReference(g, ref);
+  if (!resolved) return null;
+  const { decl, args: effectiveArgs } = resolved;
+  if (graphIsLibraryDecl(g, decl) || graphHostType(g, decl) || ts.isClassDeclaration(decl)) return null;
   const nextSeen = new Set([...seen, key]);
   if (isTypeAlias(decl)) {
     const declIsComputed: boolean = graphIsComputedAlias(g, decl);
     if (declIsComputed) return null;
-    const body = g.instantiateAt(reading, decl, ref.args, null)(decl.type);
+    const body = g.instantiateAt(reading, decl, effectiveArgs, null)(decl.type);
     if (body.k === "object" && !body.calls.length && !body.prototype && !body.host && !body.view) return body;
     if (body.k === "reference" && !deferredOf(body)) return graphRecordShapeOf(g, reading, body, nextSeen);
     return null;
@@ -3178,7 +3550,7 @@ function graphRecordShapeOf(g: GraphState, reading: DeclarationReading, ref: Ext
     if (!ts.isInterfaceDeclaration(part)) return null;
     const file = part.getSourceFile();
     const span: Span = [part.getStart(file), part.end];
-    const partScope = graphInstantiateAtScope(g, reading, part, ref.args, null);
+    const partScope = graphInstantiateAtScope(g, reading, part, effectiveArgs, null);
     const m = members(partScope, part.members, part, span, true);
     if (m.k !== "object" || m.calls.length || m.prototype || m.host || m.view) return null;
     ownParts.push(m);
@@ -3219,7 +3591,7 @@ function graphRecordShapeOf(g: GraphState, reading: DeclarationReading, ref: Ext
     if (!merged) return null;
     shape = merged;
   }
-  const inst = g.instantiateAt(reading, decl, ref.args, null);
+  const inst = g.instantiateAt(reading, decl, effectiveArgs, null);
   for (const part of parts) {
     if (!ts.isInterfaceDeclaration(part)) continue;
     for (const clause of part.heritageClauses ?? []) {
@@ -3283,7 +3655,7 @@ function graphEvaluateTermConditional(
       memberInfo: ref => graphConditionalMemberInfo(g, reading, ref),
     });
   }
-  if (!allowLiteralCond) return null;
+  if (!allowLiteralCond && !hasObjectExtendsSyntax(part)) return null;
   const checkTerm = read(part.checkType);
   const extTerm = read(part.extendsType);
   return evaluateLiteralConditional(
@@ -3294,6 +3666,7 @@ function graphEvaluateTermConditional(
     nakedName,
     pos,
     (branch, bindings) => graphReadWithInferBindings(g, reading, branch, bindings, n => typeTerm(scope, n), scope),
+    ref => graphConditionalMemberInfo(g, reading, ref),
   );
 }
 
@@ -3422,20 +3795,29 @@ function graphInstantiateAtScope(g: GraphState, reading: DeclarationReading, dec
           while (ts.isParenthesizedTypeNode(obj)) obj = obj.type;
           return ts.isMappedTypeNode(obj);
         })();
+        const paramExtIndex = ts.isConditionalTypeNode(body) ? (() => {
+          let ext = body.extendsType;
+          while (ts.isParenthesizedTypeNode(ext)) ext = ext.type;
+          return ts.isTypeReferenceNode(ext) && ts.isIdentifier(ext.typeName) && !ext.typeArguments?.length
+            ? graphParametersOf(g, alias).findIndex(p => ts.isIdentifier(ext.typeName) && p.name.text === ext.typeName.text)
+            : -1;
+        })() : -1;
         const termComputed = ts.isMappedTypeNode(body) ||
           ts.isIntersectionTypeNode(body) ||
           mappedIndexed ||
           (ts.isConditionalTypeNode(body) && (
             isTupleNeverConditional(body) !== null ||
             isReferenceInferConditional(body) ||
+            isPrimitiveOrObjectExtendsSyntax(body) ||
             (() => { const b = isBareReferenceConditional(body); return !!b && !!graphConditionalTargetInfo(g, reading, b); })()
           ));
-        if (termComputed || !canProbe) {
+        if (termComputed || !canProbe || paramExtIndex >= 0) {
           const argTerms: TypeTerm[] = [];
           for (const a of part.typeArguments ?? []) argTerms.push(read(a));
-          const completed = graphCompleteArguments(g, reading, alias, argTerms, use, alias.name.text, captured);
-          if (!completed.some(graphHasOpenTypeParam)) {
-            graphRecordInstantiatedApplication(g, reading, alias, completed, use, pos, what);
+          const completed = graphCompleteArguments(g, reading, alias, argTerms, null, alias.name.text, captured);
+          const paramExtAtom = paramExtIndex >= 0 && completed[paramExtIndex] !== undefined && isCondExtendsAtom(completed[paramExtIndex]);
+          if ((termComputed || !canProbe || paramExtAtom) && !completed.some(graphHasOpenTypeParam)) {
+            graphRecordInstantiatedApplication(g, reading, alias, completed, null, pos, what);
             return g.instantiateAt(reading, alias, completed, null)(alias.type);
           }
         }
@@ -5182,7 +5564,7 @@ function graphReadContextualTerm(
       if (graphComputedMembers(g, typeNode)) {
         if (args.some(graphHasOpenTypeParam)) throw Error(`the contextual type ${text()} needs closed type arguments to read its computed members`);
         graphRecordInstantiatedApplication(g, emptyDeclarationReading, typeNode, args, null, span, `${idOf(client)}#${typeNode.name.text}`);
-        return graphInstanceOf(g, typeNode, args, client, span);
+        return graphInstanceOf(g, typeNode, args, null, span);
       }
       const declared = graphDeclarationOf(g, nonLibTypeNodes, text());
       g.work.contextualStarts.push({ node: declared, span });
@@ -5725,13 +6107,15 @@ function collectEnumsAndTypeAnswers(g: GraphState): void {
     const aggregate = ts.isTypeReferenceNode(node) && ts.isIdentifier(node.typeName)
       && graphTypeDeclarationsOf(g, node.typeName).some(d => ts.isClassDeclaration(d) || ts.isInterfaceDeclaration(d))
       ? graphLookup(g, node.typeName, node.typeName.text) : null;
+    const computedMemberTarget = aggregate ?? alias;
+    const hasComputedMembers = !!computedMemberTarget && graphComputedMembers(g, computedMemberTarget);
     if (ts.isTypeReferenceNode(node) && !isAmb &&
-        !(alias && graphIsComputedAlias(g, alias)) && !(aggregate && graphComputedMembers(g, aggregate))) continue;
+        !(alias && graphIsComputedAlias(g, alias)) && !hasComputedMembers) continue;
     const what = `${idOf(client)}#${node.getText(client)}`;
     const scope = graphValueScope(g, emptyDeclarationReading, node, what, enclosingBinders(node));
     try {
       if (isAmb) graphClean(g, node, what);
-      const value = isAmb || ts.isMappedTypeNode(node) || (aggregate && graphComputedMembers(g, aggregate))
+      const value = isAmb || ts.isMappedTypeNode(node) || hasComputedMembers
         ? typeTerm(scope, node)
         : computedType(graphComputedContext(g, emptyDeclarationReading), node, span, part => typeTerm(scope, part));
       g.work.pendingComputedAnswers.push({ span, result: { ok: true, value } });
