@@ -10,6 +10,7 @@
 import { createHash } from "node:crypto";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { ContractMeta, FilePin, PackagePin } from "./builtin-trust.mts";
+import type { TypeTerm } from "./declaration-types.mts";
 import {
   arraySpec, functionSpec, interfaceSpec, primitiveKinds, primitiveSpec,
   type PrimitiveKind, type SpecEntry,
@@ -56,16 +57,17 @@ export type CheckedPackagePin = {
  * replays report identical attribution without changing Lean's wire format. */
 export type ContractProvenance = {
   readonly kind: "ambient" | "module" | "global" | "prototype" | "interface" | "type";
-  /** Matching key used by `contractsOf` (`pipeline/verify-source.mts`) to attribute
-   * Lean `ContractRead` records back to this user contract entry. */
+  /** Exact matching key used by `contractsOf` (`pipeline/verify-source.mts`) to
+   * attribute Lean `ContractRead` records unambiguously back to this user contract:
+   * value reads match `(specifier, imported, local)` verbatim; member reads match
+   * the emitted `DeclarationIdentity` `(declModule, declName)` plus optional `memberKey`. */
   readonly target: {
     readonly specifier?: string;
     readonly imported?: string;
     readonly local?: string;
-    readonly global?: string;
-    readonly member?: string;
-    readonly owner?: string;
-    readonly typeName?: string;
+    readonly declModule?: string;
+    readonly declName?: string;
+    readonly memberKey?: string;
   };
   readonly file: string;
   readonly line: number;
@@ -136,15 +138,26 @@ function insideNodeModules(filePath: string): boolean {
 
 function isOutsideRoot(filePath: string, rootDir: string): boolean {
   const rel = relative(rootDir, filePath);
-  return rel.startsWith("..") || isAbsolute(rel);
+  return rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel);
 }
 
 function normalizeDisplayPath(absPath: string, baseDir: string | null): string {
   if (baseDir !== null) {
     const rel = relative(baseDir, absPath).split(sep).join("/");
-    if (!rel.startsWith("..") && !isAbsolute(rel)) return rel;
+    if (rel !== ".." && !rel.startsWith("../") && !isAbsolute(rel)) return rel;
   }
   return absPath;
+}
+
+/** Whether `filePath` has a TypeScript declaration file extension (`.d.ts`, `.d.mts`, `.d.cts`). */
+export function isContractDeclarationFile(filePath: string): boolean {
+  return filePath.endsWith(".d.ts") || filePath.endsWith(".d.mts") || filePath.endsWith(".d.cts");
+}
+
+function assertContractFileExtension(filePath: string, where: string): void {
+  if (!isContractDeclarationFile(filePath)) {
+    throw Error(`${where}: adopted contract file must be a declaration file (.d.ts, .d.mts, or .d.cts), got ${JSON.stringify(filePath)}`);
+  }
 }
 
 /** Read and validate a project's `tscert.contracts.json` manifest if present
@@ -152,7 +165,8 @@ function normalizeDisplayPath(absPath: string, baseDir: string | null): string {
 export function readProjectContractManifest(tsconfigPath: string | undefined): AdoptedContractSpec[] {
   if (tsconfigPath === undefined) return [];
   const projectDir = dirname(resolve(tsconfigPath));
-  if (insideNodeModules(projectDir)) return [];
+  const realProjectDir = orAbsent(realPath, projectDir) ?? projectDir;
+  if (insideNodeModules(projectDir) || insideNodeModules(realProjectDir)) return [];
   const manifestPath = join(projectDir, contractsManifestName);
   if (!present(manifestPath)) return [];
   return parseContractManifestFile(manifestPath, projectDir);
@@ -212,6 +226,7 @@ export function parseContractManifestFile(manifestPath: string, projectDir: stri
       throw Error(`${where}: expected a contract file path string or { "path", "sha256"? } object`);
     }
     const absPath = resolve(projectDir, rawPath);
+    assertContractFileExtension(rawPath, where);
     const resolvedReal = orAbsent(realPath, absPath) ?? absPath;
     if (!present(absPath)) {
       throw Error(`${where}: adopted contract file not found: ${rawPath} (resolved to ${absPath})`);
@@ -246,6 +261,7 @@ export function resolveAdoptedContracts(
   const out: AdoptedContractSpec[] = [...manifestEntries];
   const seen = new Set<string>(manifestEntries.map(e => orAbsent(realPath, e.path) ?? e.path));
   for (const raw of cliAdopted) {
+    assertContractFileExtension(raw, "--adopt");
     const absPath = resolve(raw);
     if (!present(absPath)) {
       throw Error(`--adopt: contract file not found: ${raw} (resolved to ${absPath})`);
@@ -275,10 +291,16 @@ function isLanguageLevelModule(entry: ModuleEntry): boolean {
   return entry.lowering !== undefined || entry.serialized !== undefined;
 }
 
-/** Check whether a built-in TypeEntry uses language-level view or host tags. */
+function typeTermHasHostTag(term: TypeTerm | null | undefined): boolean {
+  if (term === null || term === undefined) return false;
+  if (term.k === "object") return term.host !== undefined;
+  if (term.k === "intersection" || term.k === "union") return term.parts.some(typeTermHasHostTag);
+  return false;
+}
+
+/** Check whether a built-in TypeEntry uses language-level view or host tags (including across intersections). */
 function isLanguageLevelType(entry: TypeEntry): boolean {
-  return entry.view !== undefined ||
-    (entry.definition.expression?.k === "object" && entry.definition.expression.host !== undefined);
+  return entry.view !== undefined || typeTermHasHostTag(entry.definition.expression);
 }
 
 /** Validate that a parsed foreign contract file contains no language-level constructs (Scope). */
@@ -306,6 +328,11 @@ export function assertUserContractScope(parsed: ForeignContracts, fileDisplay: s
   if (parsed.openReadKeys.size > 0 || parsed.receiverOpenReadKeys.size > 0) {
     throw Error(
       `${fileDisplay}: user contracts cannot declare @openRead or @openReadReceiver keys (language-level contracts stay with the verifier)`,
+    );
+  }
+  if (parsed.definitions.size > 0 || parsed.templates.size > 0) {
+    throw Error(
+      `${fileDisplay}: user contracts cannot declare @nominal or @typeModule definitions/templates (language-level contracts stay with the verifier)`,
     );
   }
   const checkMeta = (meta: ContractMeta | undefined, label: string): void => {
@@ -393,8 +420,10 @@ export function verifyPackagePin(declFilePath: string, pin: PackagePin, meta: Co
 }
 
 /** Parse one user contract file from disk (through `tools/files.mts`), verifying
- * manifest `sha256`, syntax, trust fields, bounds, scope, and `@pin` file digests. */
+ * `.d.ts` extension, manifest `sha256`, syntax, trust fields, bounds, scope,
+ * and `@pin` file digests. */
 export function loadSingleUserContract(spec: AdoptedContractSpec): ForeignContracts {
+  assertContractFileExtension(spec.path, spec.display);
   const bytes = readBytes(spec.path);
   if (spec.sha256 !== undefined) {
     const actual = sha256Hex(bytes);
@@ -411,6 +440,7 @@ export function loadSingleUserContract(spec: AdoptedContractSpec): ForeignContra
     companions: typeCompanions,
     viewsUnion: views,
     recordMeta: true,
+    userScope: true,
   });
   assertUserContractScope(parsed, spec.display);
   const allMetas: (ContractMeta | undefined)[] = [
@@ -441,6 +471,7 @@ const specKey = (iface: string, e: SpecEntry): string => `${iface}\0${e.name}\0$
 export function mergeActiveContracts(
   userSpecs: readonly AdoptedContractSpec[],
   base: BuiltinContractSet = defaultBuiltinContracts(),
+  preloaded?: ReadonlyMap<string, ForeignContracts>,
 ): ActiveContracts {
   if (userSpecs.length === 0) {
     return {
@@ -480,7 +511,7 @@ export function mergeActiveContracts(
   };
 
   for (const spec of userSpecs) {
-    const parsed = loadSingleUserContract(spec);
+    const parsed = preloaded?.get(spec.path) ?? loadSingleUserContract(spec);
     adoptedFiles.push(spec.display);
 
     // 1. Module entries

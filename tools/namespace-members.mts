@@ -27,7 +27,7 @@
  * import of that module: each member read `fs.x` is the binding `fs.x`, of
  * the named export `x`, and any other mention is refused as a namespace
  * import's is. The binding `fs` itself is never read. */
-import { moduleEntries, moduleObjectDefault, moduleObjectExport } from "./library-modules.mts";
+import { moduleEntries, moduleObjectDefault, moduleObjectExport, modulesSpec, type ModuleEntry } from "./library-modules.mts";
 import { isImport } from "./syntax.mts";
 import type { Checker } from "typescript/unstable/sync";
 import * as ts from "typescript/unstable/ast";
@@ -51,7 +51,8 @@ export const memberLocal = (namespace: string, member: string): string => `${nam
  * outside member reads and qualified names. */
 export function namespaceMembers(file: SourceFile, checker: Checker,
     fail: (node: Node, message: string) => never,
-    scan: (find: (node: Node) => void) => void = (find) => find(file)): Map<string, NamespaceMember> {
+    scan: (find: (node: Node) => void) => void = (find) => find(file),
+    modules: readonly ModuleEntry[] = modulesSpec): Map<string, NamespaceMember> {
   const members = new Map<string, NamespaceMember>();
   const imports = file.statements.filter((s): s is ImportDeclaration =>
     isImport(s) && !!s.importClause?.namedBindings && ts.isNamespaceImport(s.importClause.namedBindings));
@@ -60,11 +61,11 @@ export function namespaceMembers(file: SourceFile, checker: Checker,
     isImport(s) && !!s.importClause?.name &&
     (!s.importClause.namedBindings || ts.isNamedImports(s.importClause.namedBindings)) &&
     ts.isStringLiteral(s.moduleSpecifier) &&
-    moduleEntries(s.moduleSpecifier.text, "default").some(e => e.member !== undefined));
+    moduleEntries(s.moduleSpecifier.text, "default", modules).some(e => e.member !== undefined));
   // Default imports of a module whose default export is its object.
   const objects = file.statements.filter((s): s is ImportDeclaration =>
     isImport(s) && !!s.importClause?.name && ts.isStringLiteral(s.moduleSpecifier) &&
-    moduleObjectDefault(s.moduleSpecifier.text));
+    moduleObjectDefault(s.moduleSpecifier.text, modules));
   // Named imports of a Node built-in module that re-export another built-in
   // module's object (`import { types } from "node:util"` for `node:util/types`).
   const exportedObjects = file.statements.flatMap(declaration => {

@@ -10,6 +10,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import type { CallEffect, ExitSchema, GuardTag, IndexFact, Region, TypeTerm } from "./declaration-types.mts";
 import { parseForeignContracts } from "./foreign-contracts.mts";
+import { typeCompanions, typeRegistry, views } from "./library-types.mts";
 import { assertUserContractScope } from "./user-contracts.mts";
 
 export type AnyTypedView = Uint8Array | Uint16Array | Int32Array | Float64Array;
@@ -337,8 +338,15 @@ export function loadContractEffects(
     options?: { readonly enforceUserScope?: boolean }): { effects: CallEffect[]; hasReceiver: boolean } {
   const absolute = resolve(contractFile);
   const text = readFileSync(absolute, "utf8");
-  const parsed = parseForeignContracts(text, absolute, { recordMeta: true });
-  if (options?.enforceUserScope !== false) {
+  const enforceUserScope = options?.enforceUserScope !== false;
+  const parsed = parseForeignContracts(text, absolute, {
+    definitions: typeRegistry,
+    companions: typeCompanions,
+    viewsUnion: views,
+    recordMeta: true,
+    userScope: enforceUserScope,
+  });
+  if (enforceUserScope) {
     assertUserContractScope(parsed, contractFile);
   }
   const effects: CallEffect[] = [];

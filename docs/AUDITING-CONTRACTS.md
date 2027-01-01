@@ -22,88 +22,86 @@ internals to follow it.
 
 ## 1. A worked example: `total`
 
-Suppose your project calls a local or third-party helper `format(x: number): string`
-inside a loop over an array `xs`:
+Suppose your project calls an outside helper `total(xs: number[]): number`
+before indexing `xs[0]`:
 
 ```ts
-declare function format(x: number): string;
+declare function total(xs: number[]): number;
 
-export function total(xs: number[]): number {
-  let n = 0;
-  for (let i = 0; i < xs.length; i++) {
-    format(xs[i]!);
-    n += xs[i]!;
-  }
-  return n;
+export function f(xs: number[]): number | undefined {
+  if (xs.length === 0) return undefined;
+  total(xs);
+  return xs[0];
 }
 ```
 
-Without an audited contract for `format`, TScert refuses `total`: `format` is
-outside code, so as far as TScert knows `format` might shrink `xs`, leaving
-`xs[i]` out of bounds on the next line.
+Without an audited contract for `total`, TScert refuses `f`: `total` is
+outside code, so as far as TScert knows `total` might shrink `xs`, leaving
+`xs[0]` out of bounds on the next line.
 
-You can make `total` verify in five short steps:
+You can make `f` verify in five short steps:
 
 ### Step 1: Scaffold a contract file
 
 ```sh
 npx tscert contracts scaffold \
-  --source src/total.ts \
-  --name format \
-  --impl src/format.js \
-  --out contracts/format.d.ts
+  --source src/f.ts \
+  --name total \
+  --impl runtime/total.js \
+  --out contracts/total.d.ts
 ```
 
 For an npm package instead of an ambient declaration, use `--package`:
 
 ```sh
 npx tscert contracts scaffold \
-  --package my-formatter \
+  --package my-math \
   --from . \
-  --export format \
-  --out contracts/my-formatter.d.ts
+  --export total \
+  --out contracts/my-math.d.ts
 ```
 
 `scaffold` copies the exact declaration text into `@reviewed` and computes the
-SHA-256 digest of `src/format.js` (`@pin`) or the installed package version
+SHA-256 digest of `runtime/total.js` (`@pin`) or the installed package version
 (`@package`).
 
 ### Step 2: Read the implementation and complete the audit
 
-Open `src/format.js` (or the installed JS inside `node_modules/my-formatter/`)
+Open `runtime/total.js` (or the installed JS inside `node_modules/my-math/`)
 and answer the audit questions in [Section 2](#2-what-to-read-and-what-to-ask).
-Suppose `format` is:
+Suppose `total` is:
 
 ```js
-export function format(x) {
-  return String(x);
+export function total(xs) {
+  let sum = 0;
+  for (let i = 0; i < xs.length; i++) sum += xs[i];
+  return sum;
 }
 ```
 
-It only reads its `number` argument, calls no callbacks, mutates nothing on
-normal return or throw, and returns a `string`. Update `contracts/format.d.ts`:
+It only reads `xs[0..xs.length-1]`, calls no callbacks, mutates nothing on
+normal return or throw, and returns a `number`. Update `contracts/total.d.ts`:
 
 ```ts
 /**
  * @origin ambient
- * @spec Converts a primitive number to its decimal string; mutates no heap state on return or throw.
- * @pin ../src/format.js sha256:<digest-from-scaffold>
- * @tests ./format.contract.test.mts
- * @reviewed declare function format(x: number): string;
+ * @spec Sums xs[0..xs.length-1]; invokes no callbacks and mutates no heap state on return or throw.
+ * @pin ../runtime/total.js sha256:<digest-from-scaffold>
+ * @tests ./total.contract.test.mts
+ * @onThrow footprint
+ * @reviewed declare function total(xs: number[]): number;
  */
-declare function format(x: number): Effects<{}, string>;
+declare function total(xs: number[]): Effects<{ onThrow: true }, number>;
 ```
 
-`Effects<{}, string>` states that `format` leaves all previously allocated
-objects and arrays unchanged on normal return. Because the contract does not
-set `@onThrow`, TScert verifies `onThrow` consistency: a pure `{}` contract
-must also not mutate modeled state before throwing (or state `@onThrow`
-explicitly if it can mutate before throwing).
+`Effects<{ onThrow: true }, number>` with `@onThrow footprint` states that
+`total` leaves all previously allocated objects and arrays unchanged on both
+normal return and throw.
 
 ### Step 3: Check the contract mechanically
 
 ```sh
-npx tscert contracts check contracts/format.d.ts
+npx tscert contracts check contracts/total.d.ts
 ```
 
 This runs TScert's unified contract loader, trust-tag validator, user-scope
@@ -115,22 +113,22 @@ Write a small test script using `@cristianoc/tscert/contract-test` (the same
 fact and frame harness TScert uses for its own library contracts):
 
 ```ts
-// contracts/format.contract.test.mts
+// contracts/total.contract.test.mts
 import { checkContract } from "@cristianoc/tscert/contract-test";
-import { format } from "../src/format.js";
+import { total } from "../runtime/total.js";
 
 checkContract(
-  new URL("./format.d.ts", import.meta.url).pathname,
-  { ambient: "format" },
-  [[0], [-1], [42], [3.14], [Number.NaN]],
-  ([x]) => format(x),
+  new URL("./total.d.ts", import.meta.url).pathname,
+  { ambient: "total" },
+  [[[]], [[1, 2, 3]], [[-5, 5]]],
+  ([xs]) => total(xs),
 );
 ```
 
 Run it with:
 
 ```sh
-npx tscert contracts test contracts/format.d.ts
+npx tscert contracts test contracts/total.d.ts
 ```
 
 Passing tests check `@requires`, `@ensures`, and claimed array-frame
@@ -145,19 +143,19 @@ Create `tscert.contracts.json` next to your project's `tsconfig.json`:
 ```json
 {
   "contracts": [
-    "contracts/format.d.ts"
+    "contracts/total.d.ts"
   ]
 }
 ```
 
-Or pass `--adopt contracts/format.d.ts` on the command line for a one-off run.
-Now verify `src/total.ts` and inspect `--contracts`:
+Or pass `--adopt contracts/total.d.ts` on the command line for a one-off run.
+Now verify `src/f.ts` and inspect `--contracts`:
 
 ```sh
-npx tscert src/total.ts --project . --contracts
+npx tscert src/f.ts --project . --contracts
 ```
 
-`total` verifies, and the `--contracts` output explicitly attributes `format`
+`f` verifies, and the `--contracts` output explicitly attributes `total`
 to **your project** (with its file, line, checked `@pin` / `@reviewed` pins,
 `@spec` summary, and `@tests` path) separately from TScert's built-in library
 contracts.
@@ -319,10 +317,9 @@ npx tscert contracts pin --check --project .
 ## 6. CLI reference
 
 ```sh
-# Scaffold a starter contract from ambient declarations, an npm package, or a host family
+# Scaffold a starter contract from ambient declarations or an npm package
 npx tscert contracts scaffold --source <file.ts> [--name <sym>] [--impl <file.js>] [--out <file.d.ts>]
 npx tscert contracts scaffold --package <pkg> [--from <dir>] [--export <name>] [--out <file.d.ts>]
-npx tscert contracts scaffold --host-family <pkg> --root <Interface> --tag <field>:<number|string>:<Enum> [--out <file.d.ts>]
 
 # Mechanically validate syntax, trust tags, bounds, scope, pins, overlap, and strict tsc
 npx tscert contracts check [<file.d.ts> ...] [--project <dir>] [--manifest <tscert.contracts.json>]
@@ -334,6 +331,6 @@ npx tscert contracts pin [<file.d.ts> ...] [--check | --write] [--project <dir>]
 npx tscert contracts test [<file.d.ts> ...] [--run <test.mts>]
 
 # Verify with explicit adoption and inspect attributed contracts
-npx tscert src/file.ts --project . --adopt contracts/format.d.ts --contracts
+npx tscert src/file.ts --project . --adopt contracts/total.d.ts --contracts
 npx tscert src/file.ts --project . --contracts=ts
 ```

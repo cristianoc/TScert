@@ -340,7 +340,7 @@ export interface DeclarationElaborationContext {
   /** Active library interface contracts (defaulting to built-in `interfaceSpec`). */
   interfaceSpecs?: ReadonlyMap<string, readonly SpecEntry[]>;
   /** Called for each interface contract entry applied during elaboration. */
-  onInterfaceEntry?: (iface: string, entry: SpecEntry) => void;
+  onInterfaceEntry?: (identity: DeclarationIdentity, entry: SpecEntry) => void;
 }
 
 export interface DeclarationCollectionContext extends DeclarationElaborationContext {
@@ -578,7 +578,7 @@ export function elaborateDeclaration(node: TypeDeclaration, identity: Declaratio
   const overlaid = ts.isInterfaceDeclaration(node) && parts.every(part => context.libraryFile(part.getSourceFile()))
     ? activeInterfaces.get(node.name.text) : undefined;
   if (overlaid && ts.isInterfaceDeclaration(node)) {
-    for (const entry of overlaid) context.onInterfaceEntry?.(node.name.text, entry);
+    for (const entry of overlaid) context.onInterfaceEntry?.(identity, entry);
     pushDefinition({ declaration: identity, parameters, bases: [],
       expression: overlaidInterface(node, parts.filter(ts.isInterfaceDeclaration), overlaid, partScope,
         identityOf, symbol, (name, span) => {

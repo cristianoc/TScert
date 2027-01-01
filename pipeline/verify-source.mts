@@ -7,7 +7,7 @@ import { basename, resolve, join } from "node:path";
 import { createHash } from "node:crypto";
 // ../tools/fragment-parse.mts is the trusted parser and syntactic gate: without it no source becomes the Fragment Lean reads.
 import { close as closeParser } from "../tools/fragment-parse.mts";
-import { diagnosticsCall, parseCall, type Parsed } from "./parse-stage.mts";
+import { diagnosticsCall, parseCall, parseStageDirect, type Parsed } from "./parse-stage.mts";
 import { readClassification, unknownClassification, type UnsupportedClassification } from "../tools/refusal-classification.mts";
 import { processInconsistency, processRetirement } from "../tools/files.mts";
 import { retainDeclarationSessions } from "../tools/declaration-session.mts";
@@ -286,9 +286,10 @@ export function parseSource(source: string, tsconfigPath: string | undefined, ar
   const resolution = tsconfigPath ? resolve(source) : snapshot;
   // The parse stage, an observed stage.
   const givenSelection = selection ? new Map<string, readonly (string | number)[]>(Object.entries(selection)) : undefined;
-  const parsed = invokeInProcess(parseCall(bytes, snapshot, tsconfigPath, resolution, omitted, givenSelection,
-    adopted, activeContracts),
-    { force: false, recorder }).value;
+  const parsed = activeContracts !== undefined
+    ? parseStageDirect(snapshot, tsconfigPath, resolution, omitted, givenSelection, adopted, activeContracts)
+    : invokeInProcess(parseCall(bytes, snapshot, tsconfigPath, resolution, omitted, givenSelection, adopted),
+        { force: false, recorder }).value;
   // The TypeScript errors the parser's gate read are kept beside its log,
   // accepted or not: they are where a refusal over one of them points.
   writeFileSync(join(artifacts, "typescript-diagnostics.json"), JSON.stringify(parsed.seen, null, 1) + "\n");
@@ -626,18 +627,17 @@ function readContractProvenanceList(value: unknown): ContractProvenance[] {
       return { path, sha256, status: "matched" };
     });
     const specifier = optStr(targetRaw, "specifier"), imported = optStr(targetRaw, "imported"),
-      local = optStr(targetRaw, "local"), globalName = optStr(targetRaw, "global"),
-      member = optStr(targetRaw, "member"), owner = optStr(targetRaw, "owner"), typeName = optStr(targetRaw, "typeName");
+      local = optStr(targetRaw, "local"), declModule = optStr(targetRaw, "declModule"),
+      declName = optStr(targetRaw, "declName"), memberKey = optStr(targetRaw, "memberKey");
     return {
       kind,
       target: {
         ...(specifier !== undefined ? { specifier } : {}),
         ...(imported !== undefined ? { imported } : {}),
         ...(local !== undefined ? { local } : {}),
-        ...(globalName !== undefined ? { global: globalName } : {}),
-        ...(member !== undefined ? { member } : {}),
-        ...(owner !== undefined ? { owner } : {}),
-        ...(typeName !== undefined ? { typeName } : {}),
+        ...(declModule !== undefined ? { declModule } : {}),
+        ...(declName !== undefined ? { declName } : {}),
+        ...(memberKey !== undefined ? { memberKey } : {}),
       },
       file, line, spec, reviewed, packagePin, filePins, tests, overrides,
     };
@@ -981,7 +981,7 @@ export type ContractOrigin = "checked file" | "project" | "standard library" | "
  * TypeScript's standard library or of a package, read as its declaration
  * states, or of a type of the project's own sources. */
 export type ContractEntry = { kind: "value" | "member"; module: string; name: string; key: string | null;
-  specifier: string | null; origin: ContractOrigin; supplier: ContractSupplier; spec: ContractSpec | null;
+  specifier: string | null; origin: ContractOrigin; supplier: ContractSupplier | null; spec: ContractSpec | null;
   trust: TrustRow | null; userContract?: UserContractAttribution;
   /** The type the declaration document states for it, the document the
    * check read (`statedType`): one line per signature of an overloaded
@@ -1438,9 +1438,13 @@ function regionText(r: Region): string {
   return `${pathText(r.spine.x, r.spine.fields)} spine`;
 }
 
-function supplierForSpec(spec: ContractSpec | null): ContractSupplier {
-  if (spec === null || spec === "userContracts" || spec === "ambient" || spec === "imported") return "user";
+function supplierForKnownSpec(spec: ContractSpec): ContractSupplier {
+  if (spec === "userContracts" || spec === "ambient" || spec === "imported") return "user";
   return "tscert";
+}
+
+function supplierForSpec(spec: ContractSpec | null): ContractSupplier | null {
+  return spec === null ? null : supplierForKnownSpec(spec);
 }
 
 function userAttributionOf(p: ContractProvenance): UserContractAttribution {
@@ -1462,40 +1466,22 @@ function matchValueProvenance(
     local: string,
     provenance: readonly ContractProvenance[]): ContractProvenance | undefined {
   for (const p of provenance) {
-    if (p.kind === "ambient" && specifier === "ambient" && p.target.local === local) return p;
-    if (p.kind === "module" && p.target.specifier === specifier &&
-        (p.target.imported === imported || p.target.local === local) && p.target.member === undefined) return p;
-    if (p.kind === "global" && specifier === "global" && p.target.global === local && p.target.member === undefined) return p;
+    if (p.target.memberKey !== undefined) continue;
+    if (p.target.specifier === specifier && p.target.imported === imported && p.target.local === local) return p;
   }
   return undefined;
 }
 
-function prototypeOwnerForModule(module: string): string | null {
-  if (module.startsWith("tscert/array-prototype/") || module.startsWith("tscert/array-conversion/")) return "Array";
-  if (module.startsWith("tscert/function-prototype/")) return "Function";
-  for (const kind of primitiveKinds) {
-    if (module.startsWith(`tscert/${kind}-prototype/`)) {
-      return kind === "string" ? "String" : kind === "number" ? "Number" : kind === "bigint" ? "BigInt" : "Boolean";
-    }
-  }
-  return null;
-}
-
 function matchMemberProvenance(
+    document: DeclarationDocument,
     module: string,
     declName: string,
     key: string | { symbol: number },
     provenance: readonly ContractProvenance[]): ContractProvenance | undefined {
-  const memberName = typeof key === "string" ? key : undefined;
-  const protoOwner = prototypeOwnerForModule(module);
+  const memberName = typeof key === "string" ? key : keyText(document, key);
   for (const p of provenance) {
-    if (p.kind === "global" && p.target.global === declName && p.target.member === memberName) return p;
-    if (p.kind === "module" && p.target.member === memberName &&
-        (p.target.imported === declName || p.target.local === declName)) return p;
-    if (p.kind === "interface" && p.target.owner === declName && p.target.member === memberName) return p;
-    if (p.kind === "prototype" && p.target.member === memberName &&
-        (p.target.owner === declName || (protoOwner !== null && p.target.owner === protoOwner))) return p;
-    if (p.kind === "type" && p.target.typeName === declName) return p;
+    if (p.target.declModule === module && p.target.declName === declName &&
+        (p.target.memberKey === undefined || p.target.memberKey === memberName)) return p;
   }
   return undefined;
 }
@@ -1535,7 +1521,7 @@ function placedContracts(
     valueSpecs.set(`${module}\n${name}`, spec);
     if (matched !== undefined) valueProvenance.set(`${module}\n${name}`, matched);
     placed.push({ read: r, entry: { kind: "value", module, name: local, key: null, specifier,
-      origin: specifier === "ambient" ? "ambient" : originOf(module), supplier: supplierForSpec(spec),
+      origin: specifier === "ambient" ? "ambient" : originOf(module), supplier: supplierForKnownSpec(spec),
       spec, trust: contractSpecs[spec].trust,
       ...(matched !== undefined ? { userContract: userAttributionOf(matched) } : {}),
       type: statedType(document, r) } });
@@ -1544,7 +1530,7 @@ function placedContracts(
   for (const r of once) {
     if (!("member" in r)) continue;
     const { declaration: { module, name }, key: member } = r.member;
-    const matched = matchMemberProvenance(module, name, member, provenance) ?? valueProvenance.get(`${module}\n${name}`);
+    const matched = matchMemberProvenance(document, module, name, member, provenance) ?? valueProvenance.get(`${module}\n${name}`);
     const spec = matched !== undefined ? "userContracts" : valueSpecs.get(`${module}\n${name}`) ?? typeSpec({ module, name });
     if (spec === null && originOf(module) === "checked file") { ownMembers++; continue; }
     placed.push({ read: r, entry: { kind: "member", module, name, key: keyText(document, member), specifier: null,
@@ -1568,7 +1554,7 @@ function contractGroups<T>(items: readonly T[], entry: (t: T) => ContractEntry):
     if (read.length === 0) continue;
     const { stated, trust } = contractSpecs[spec];
     const at = [stated.names.map((n) => `\`${n}\``).join(", "), stated.in ?? ""].filter((t) => t !== "").join(" in ");
-    groups.push({ items: read, spec, supplier: supplierForSpec(spec), trust, stated: at });
+    groups.push({ items: read, spec, supplier: supplierForKnownSpec(spec), trust, stated: at });
   }
   const unstated = items.filter((t) => entry(t).trust === null);
   for (const origin of ["standard library", "package", "project", "reader", "checked file"] as const) {

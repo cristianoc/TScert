@@ -1442,8 +1442,7 @@ export type ImportedModule = { absolute: string; location: string };
  * one. */
 export type ModuleRequest = { absolute: string; location: string; tsconfigPath: string | undefined;
   selection: ReadonlyMap<string, readonly TagValue[]> | undefined;
-  adopted?: readonly string[];
-  contracts?: ActiveContracts };
+  adopted?: readonly string[] };
 /** An imported module lowered, as `M`, with the program modules it imports
  * functions from; or the gate's refusal of it. */
 export type LoweredModule<M> = { module: M; imported: ImportedModule[]; provenance?: ContractProvenance[]; refused?: never } | { refused: string };
@@ -1612,11 +1611,17 @@ function refusedPlace(absolute: string, tsconfigPath: string | undefined, refusa
  * released after it; the gate's refusal of it, or, on a tool failure, that
  * failure reported in the module. */
 export function lowerModule(request: ModuleRequest): LoweredModule<ModuleAst> {
+  return lowerModuleWithContracts(request, undefined);
+}
+
+function lowerModuleWithContracts(
+    request: ModuleRequest,
+    overrideContracts: ActiveContracts | undefined): LoweredModule<ModuleAst> {
   release(null);
   let lowered: Lowered;
   const provenance: ContractProvenance[] = [];
   try {
-    const contracts = request.contracts ?? loadContractsOrGateFail(request.tsconfigPath, request.adopted ?? []);
+    const contracts = overrideContracts ?? loadContractsOrGateFail(request.tsconfigPath, request.adopted ?? []);
     const selection = request.selection;
     // Each read of the run's selection, by family, is a read of the stage's
     // named input (STAGE-STORE.md, "Shared work").
@@ -1684,9 +1689,7 @@ export function lowerModule(request: ModuleRequest): LoweredModule<ModuleAst> {
   return { module: lowered.module, imported: lowered.imported, ...(provenance.length > 0 ? { provenance } : {}) };
 }
 
-/** `lowerModule`'s lowering with the module's entry as text. */
-export function lowerModuleText(request: ModuleRequest): LoweredModule<ModuleText> {
-  const lowered = lowerModule(request);
+function moduleAstToText(lowered: LoweredModule<ModuleAst>): LoweredModule<ModuleText> {
   if (lowered.refused !== undefined) return lowered;
   const text = JSON.stringify(lowered.module);
   if (typeof text !== "string") throw Error("tool failure: JSON.stringify produced no text");
@@ -1695,6 +1698,19 @@ export function lowerModuleText(request: ModuleRequest): LoweredModule<ModuleTex
     imported: lowered.imported,
     ...(lowered.provenance !== undefined ? { provenance: lowered.provenance } : {}),
   };
+}
+
+/** `lowerModule`'s lowering with the module's entry as text. */
+export function lowerModuleText(request: ModuleRequest): LoweredModule<ModuleText> {
+  return moduleAstToText(lowerModule(request));
+}
+
+/** Uncached `lowerModuleText` with a programmatic `ActiveContracts` override
+ * (used only outside the stage store for movable-contract tests). */
+export function lowerModuleTextWithContracts(
+    request: ModuleRequest,
+    contracts: ActiveContracts): LoweredModule<ModuleText> {
+  return moduleAstToText(lowerModuleWithContracts(request, contracts));
 }
 
 /** The fragment of `file` without its modules, and each program module it
@@ -1734,7 +1750,6 @@ function parseModules<M>(file: string, carriesContext: boolean, tsconfigPath: st
     const lowered = lower({
       absolute: next.absolute, location: next.location, tsconfigPath, selection,
       ...(adopted.length > 0 ? { adopted } : {}),
-      ...(contracts !== undefined ? { contracts } : {}),
     });
     if (lowered.refused !== undefined) continue;
     if (lowered.provenance !== undefined && contractUsed !== undefined) {
@@ -3447,7 +3462,7 @@ function lowerFile(file: string, carriesContext: boolean,
   const gate = new Gate(source);
   const ctx = buildFileOmissions(source, gate, location, omitted, moduleLeftOut);
   const members = namespaceMembers(source, checker, (node, message) => gate.fail(node, message),
-    (find) => scanFile(source, ctx, find));
+    (find) => scanFile(source, ctx, find), contracts?.modules);
   gate.namespaceUses = memberUses(members, source);
   const memberNodes = [...gate.namespaceUses.values()].map(({ use }) => use.node);
   const partitioned = partitionFileStatements(source, checker, gate, ctx, carriesContext);
