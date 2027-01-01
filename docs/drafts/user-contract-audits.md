@@ -121,3 +121,196 @@ code; this design gives users a place of their own.
 - **Evidence in the report.** Whether the report shows what evidence a
   contract records, such as its pin and its tests, and how it avoids
   presenting that as confirmation.
+
+---
+
+## Design
+
+### How the existing mechanism works (read from the code)
+
+TScert's built-in library contracts flow through four layers:
+
+```text
+1. Static load at module init (tools/foreign-contracts.mts + tools/library-*.mts):
+   parseForeignContracts(text, fileName, options)
+     ├─ parses interface / declare namespace / declare module / declare function / declare const
+     ├─ validates every JSDoc tag against knownTags (rejects typos)
+     ├─ requires @spec and checks @onThrow / @stores / @callsArgs via checkTrust (tools/builtin-trust.mts)
+     └─ elaborates @requires / @ensures via attachBounds -> elaborateRequires (tools/bound-annotations.mts)
+   Built-in registries loaded once from fixed files under tools/contracts/:
+     typesSpec       <- loadTypeContracts("tools/contracts/types.d.ts")
+     arraySpec       <- loadForeignContracts("tools/contracts/arrays.d.ts")
+     primitiveSpec   <- loadPrimitiveContracts("tools/contracts/primitives.d.ts")
+     interfaceSpec   <- loadForeignContracts("tools/contracts/collections.d.ts")
+     globalsSpec     <- loadGlobalContracts("tools/contracts/{node-,}globals.d.ts")
+     modulesSpec     <- loadModuleContracts("tools/contracts/node-modules.d.ts")
+
+2. Declaration collection (tools/declaration-graph.mts, tools/declaration-globals.mts,
+   tools/declaration-elaborate.mts):
+   - Imported Node built-in modules:
+       collectImportsAndRoots -> moduleEntries(specifier, imported)
+       -> graphModuleValue(g, nodes, reviewed, name)
+         checks declaring file is in @types/node/, matches exact @reviewed text, emits ValueRoot
+   - Non-Node imports:
+       collectImportsAndRoots -> graphValueOf(g, reading, valueNodes, name)
+         reads declared type; refuses Effects/Fresh/@ensures on external .d.ts (PR #527)
+   - Ambient declarations (`declare function total(...)`):
+       collectImportsAndRoots -> rootsRequested.ambient -> graphValueOf(...)
+         reads declared type; refuses Effects/Fresh/@ensures (PR #527)
+   - Globals (`Math.abs`, `process.argv`, `parseInt`):
+       collectGlobalValues -> selectGlobal(checker, uses, { spec: globalsSpec, ... })
+         matches globalEntry by global, member, exact @reviewed text, and declarationOrigin
+   - Prototypes and library interfaces:
+       arrayPrototype / primitivePrototype / overlaidInterface consult arraySpec,
+       primitiveSpec, interfaceSpec; typeEntry consults typesSpec.
+
+3. Stage caching (pipeline/parse-stage.mts, pipeline/stage-execution.mts):
+   - tools/contracts/*.d.ts and *.audit.json are hashed into inProcessCode.
+   - parseCall / moduleCall run inside observed stages where all filesystem reads
+     go through tools/files.mts.
+
+4. Reporting and tooling (pipeline/verify-source.mts, dev/host-audit.mts, tests/native-contracts.mts):
+   - Lean's VerdictLine records every ContractRead ({ value } or { member }) read by a unit.
+   - contractsOf(units, document) classifies each read via valueSpec / typeSpec into
+     contractSpecs (each mapped to a row of docs/DESIGN.md#trust-surface).
+   - Host-family scaffolding/locking lives in dev/host-audit.mts (not packaged).
+   - Runtime Node fact checking (`holds`, `checkEffects`) lives in tests/native-contracts.mts (not packaged).
+```
+
+#### Walking `total` through the existing mechanism
+
+1. `parseFragment` (`tools/fragment-parse.mts`) sees `declare function total(xs: number[]): number;` and records its identifier span in `rootsRequested.ambient`.
+2. `collectImportsAndRoots` (`tools/declaration-graph.mts`) resolves `total` and calls `graphValueOf(...)`. No foreign contract table is consulted for ambient declarations.
+3. With plain `number`, `total` receives `ordinaryEffect` (may mutate any value or array spine). At `xs[0]`, the length fact `0 < xs.length` established by `if (xs.length === 0) return 0` is cleared by the call, and Lean refuses `f` (`unverified`).
+4. If the user writes `declare function total(xs: number[]): Effects<{}, number>;`, `graphStatement` (`tools/declaration-graph.mts`) refuses at parse time: `` `Effects` outside the program's sources, or in an ambient declaration, states an effect of code no run checks ``.
+
+### Proposed change
+
+Extend the exact same loader, declaration collector, stage boundary, CLI, and npm package so user-adopted contracts travel the same route as TScert's library contracts:
+
+```text
+1. One contract language & loader (tools/foreign-contracts.mts + tools/user-contracts.mts):
+   - Extend knownTags with four general audit/adoption tags:
+       @package <name>@<version>        (optional package version pin)
+       @pin <rel-path> sha256:<64-hex>  (optional repeatable file digest pin)
+       @override                        (explicit opt-in to replace a non-lowering built-in)
+       @tests <rel-path>                (optional repeatable recorded test path)
+   - Every parsed entry records source provenance (file, 1-based line, spec, reviewed texts,
+     packagePin, filePins, tests, override).
+   - validateUserContracts(files, options) parses each adopted file through parseForeignContracts,
+     rejects language-level constructs (Scope: @lowering, @intrinsic, Intrinsics namespace,
+     @absentHook, @requiredBy, @symbolMark, @openRead, @openReadReceiver, @view, @hostTag),
+     verifies every @pin digest through tools/files.mts, checks for accidental overlaps with
+     built-ins (refusing unless @override on a non-lowering/non-intrinsic library contract) and
+     for duplicates across adopted files, and produces a MergedContracts view combining
+     TScert's built-ins with the user's adopted contracts.
+
+2. Explicit adoption (tools/user-contracts.mts + pipeline/parse-stage.mts):
+   - No automatic discovery inside node_modules/.
+   - A project adopts contracts explicitly in either or both ways:
+       (a) `tscert.contracts.json` in the project directory (beside tsconfig.json),
+           owned by the project:
+             { "contracts": ["./contracts/total.d.ts",
+                             { "path": "./node_modules/@org/contracts/math.d.ts", "sha256": "..." }] }
+           Any path resolving into node_modules/ or outside the project root REQUIRES "sha256".
+       (b) CLI flag `--adopt <file.d.ts>` (repeatable).
+   - `parseCall` and `moduleCall` carry the canonical adopted contract list in stage `inputs`,
+     and all reads of `tscert.contracts.json`, adopted `.d.ts` files, `@pin` files, and
+     `@package` `package.json` files pass through `tools/files.mts` (observed stage cache
+     invalidates automatically on any edit).
+
+3. Unified declaration collection (tools/declaration-graph.mts, tools/declaration-globals.mts,
+   tools/declaration-elaborate.mts, tools/declaration-resolution.mts):
+   - DeclarationPolicy carries `contracts?: ActiveContracts` (defaults to TScert's built-ins).
+   - All five lookup sites read from `policy.contracts` instead of hardcoded module constants:
+       • Ambient declarations (`rootsRequested.ambient`): consult ambient entries (`@origin ambient`),
+         verify exact `@reviewed` match against resolved ambient node(s) and `@pin` digests,
+         emit stated signature + `CallEffect` + record provenance.
+       • Module imports (`collectImportsAndRoots` -> `graphModuleValue`): consult merged module
+         entries for ANY specifier (Node built-ins, npm packages, or project `.d.ts` modules);
+         verify `@reviewed`, `@package` (when declared), `@pin`, and `.d.ts` / `@types/node`
+         origin; record provenance.
+       • Globals (`selectGlobal`): pass merged globals entries; verify `@package` and `@pin`;
+         record provenance.
+       • Prototypes and interfaces (`arrayPrototype`, `primitivePrototype`, `overlaidInterface`):
+         consult merged prototype/interface entries; record provenance.
+       • Stated types (`typeEntry`): consult merged type entries; record provenance.
+   - Lean's Fragment wire format and soundness theorem are completely unchanged.
+   - `Parsed` (pipeline/parse-stage.mts) records `contractProvenance: ContractProvenance[]`
+     alongside `out` (the Fragment JSON) so warm stage replays preserve exact attribution.
+
+4. Attribution and non-endorsement reporting (pipeline/verify-source.mts, docs/DESIGN.md):
+   - Add `userContracts` to `ContractSpec` and a dedicated trust row in `docs/DESIGN.md#trust-surface`.
+   - Every `ContractEntry` carries `supplier: "tscert" | "user"` and optional `userContract`
+     metadata (`file`, `line`, `spec`, `reviewed`, `packagePin`, `filePins`, `tests`, `overrides`).
+   - `--contracts` and `--contracts=ts` clearly attribute each contract to TScert or the user's
+     project, surface checked pins neutrally, list any recorded `@tests` as unverified user
+     metadata, and state what TScert checked mechanically vs. what the user vouches for.
+
+5. Complete user toolkit in `@cristianoc/tscert` (pipeline/contracts-cli.mts,
+   tools/contract-harness.mts, dev/pack-cli.mts, docs/AUDITING-CONTRACTS.md):
+   - `tscert contracts scaffold` — starter `.d.ts` from a `--source` ambient/import,
+     `--package` export, or `--host-family` package.
+   - `tscert contracts check` — unified loader + scope/overlap/pin checks + isolated strict
+     `tsc` check (matching `tools/contracts/tsconfig.json`).
+   - `tscert contracts pin` — check or write `@pin` file SHA-256s, `@package` versions,
+     manifest `sha256` digests, and host-family `.audit.json` lockfiles.
+   - `tscert contracts test` — run recorded `@tests` or `--run <file>` under Node, backed by
+     the shared `@cristianoc/tscert/contract-test` harness (`tools/contract-harness.mts`, also
+     used by `tests/native-contracts.mts`).
+   - `@cristianoc/tscert/contract-helpers` (`tools/contracts/helpers.d.ts`) and
+     `@cristianoc/tscert/auditing-contracts` (`docs/AUDITING-CONTRACTS.md`).
+```
+
+#### Walking `total` through the proposed change
+
+1. User runs `tscert contracts scaffold --source src/f.ts --name total --impl ./runtime/total.js --out contracts/total.d.ts`.
+   TScert reads `src/f.ts`, extracts `declare function total(xs: number[]): number;`, hashes `./runtime/total.js`, and writes `contracts/total.d.ts`:
+   ```ts
+   /**
+    * @spec Audited runtime/total.js: sums xs[0..xs.length-1], mutates nothing, invokes no callbacks
+    * @origin ambient
+    * @reviewed declare function total(xs: number[]): number;
+    * @pin ../runtime/total.js sha256:<hex>
+    * @tests ../tests/total.contract.test.mts
+    * @onThrow footprint
+    */
+   declare function total(xs: number[]): Effects<{ onThrow: true }, number>;
+   ```
+2. User writes a Node test using `@cristianoc/tscert/contract-test` (`checkContract`), checks the contract with `tscert contracts check contracts/total.d.ts`, and runs `tscert contracts test contracts/total.d.ts`.
+3. User adopts the contract explicitly via `tscert.contracts.json` (`{ "contracts": ["./contracts/total.d.ts"] }`) or `--adopt contracts/total.d.ts`.
+4. User runs `tscert src/f.ts --project . --contracts`:
+   - `parseCall` reads `tscert.contracts.json`, `contracts/total.d.ts`, and `runtime/total.js` via `tools/files.mts`.
+   - `loadUserContracts` parses `contracts/total.d.ts` with `parseForeignContracts`, checks `@spec`, `@onThrow`, scope rules, and `@pin` SHA-256.
+   - `collectImportsAndRoots` matches `declare function total(xs: number[]): number;` verbatim against `@reviewed`, attaches `Effects<{ onThrow: true }, number>`, and records provenance `{ supplier: "user", file: "contracts/total.d.ts", line: ..., spec: ..., filePins: [...] }`.
+   - Lean verifies `f`: `total(xs)` has an empty frame `{}`, so `0 < xs.length` survives the call and `xs[0]` verifies (`status: "verified"`).
+   - `--contracts` attributes `total` to the user's project (`supplier: "user"`), names `contracts/total.d.ts`, reports the checked `@reviewed` and `@pin` digests, lists `@tests` neutrally, and states that TScert checked syntax, trust-tag consistency, pins, and caller preconditions while the user vouches for the behavioral audit.
+5. If `src/f.ts` later changes `declare function total(xs: number[], scale?: number): number;` or `runtime/total.js` is edited, TScert refuses at parse time with the exact contract location and stale pin, instructing the user to re-audit and run `tscert contracts pin`.
+
+### Decisions on the four open questions
+
+1. **What an ambient declaration is pinned to.** Every contract pins its exact declaration text via `@reviewed` (checked verbatim against TypeScript's resolved declaration node). Package-backed contracts may additionally pin `@package <name>@<version>` (checked against the declaring file's enclosing `package.json`). Ambient or local-module contracts with accessible implementation files on disk may additionally pin one or more `@pin <rel-path> sha256:<hex>` file digests (checked via `tools/files.mts`, invalidating the stage store on edit). When no implementation file exists on disk (e.g., host-injected runtime globals), `@reviewed` and `@spec` remain mandatory and `--contracts` reports plainly that only the declaration text is pinned.
+2. **Overlap with TScert's own contracts.**
+   - Language-level contracts (`@lowering`, `@intrinsic`, `Intrinsics`, `@absentHook`, `@openRead`, `@view`, `@hostTag`, `@symbolMark`) stay strictly with the verifier and are refused in user contracts, even with `@override`.
+   - Different targets or additional overloads of an existing library symbol extend the contract set with no conflict.
+   - An entry targeting the exact same symbol and `@reviewed` text as a TScert built-in library contract is refused by default (preventing silent override); adding `@override` permits explicitly replacing a non-lowering, non-intrinsic library contract, and `--contracts` attributes the active contract to the user while noting which built-in it overrides.
+   - Duplicate entries across user-adopted contracts are always refused.
+3. **Sharing between projects given explicit adoption.** TScert never discovers or loads contracts from `node_modules/`. A project adopts contracts exclusively through its own `tscert.contracts.json` (beside its `tsconfig.json`) or explicit `--adopt` CLI flags. A shared contract located inside `node_modules/` (or outside the project root) may be adopted in `tscert.contracts.json` only with a pinned `"sha256": "<64-hex>"` digest of the contract file's bytes, so upgrading a dependency never silently alters a project's trust assumptions.
+4. **Evidence in the report.** `--contracts` (text, `--contracts=ts`, and JSON) separates mechanically verified facts from user-recorded metadata:
+   - Attributes every relied-on contract to `supplier: "tscert"` or `supplier: "user"`.
+   - Reports mechanically checked pins (`@reviewed` text match, `@package` version match, `@pin` SHA-256 match) and any `@override`.
+   - Reports `@spec` and optional `@tests` paths neutrally as user-recorded notes ("not run by verification; user vouches for the audit"), never as confirmation that the process was followed or that tests suffice.
+
+### What this duplicates
+
+| Concept | Existing model | How this design reuses it |
+| --- | --- | --- |
+| Contract syntax, type wrappers, JSDoc parsing | `tools/foreign-contracts.mts` (`parseForeignContracts`) | Extended in place with `@package`, `@pin`, `@override`, `@tests` and source line numbers; zero second parser. |
+| Trust-tag validation | `tools/builtin-trust.mts` (`checkTrust`, `checkStatedTrust`) | Called identically inside `parseForeignContracts` for both built-in and user contracts. |
+| `@requires` / `@ensures` elaboration | `tools/bound-annotations.mts` (`elaborateRequires`) via `attachBounds` | Identical path; unrepresentable clauses refused identically (Property 8). |
+| Declaration pin matching & ValueRoot emission | `tools/declaration-graph.mts` (`graphModuleValue`), `tools/declaration-globals.mts` (`selectGlobal`), `tools/array-prototype.mts`, `tools/declaration-elaborate.mts`, `tools/library-types.mts` | Parameterized over `ActiveContracts` (defaulting to TScert's built-ins); ambient declarations reuse the exact same `ModuleEntry`/callable emission and verbatim `@reviewed` matching. |
+| Host-family scaffolding & lockfile verification | `dev/host-audit.mts` | Shared helper exposed via `tscert contracts scaffold --host-family` and `tscert contracts pin`; `dev/host-audit.mts` remains a thin wrapper. |
+| Runtime Node fact evaluation | `tests/native-contracts.mts` (`holds`, `afterFacts`, `checkEffects`) | Extracted into `tools/contract-harness.mts`, imported by `tests/native-contracts.mts` and exported as `@cristianoc/tscert/contract-test`. |
+| Stage-store observation & invalidation | `tools/files.mts` + `pipeline/parse-stage.mts` | All manifest, contract `.d.ts`, `@pin`, and `@package` reads pass through `tools/files.mts`; `--adopt` paths enter `parseCall`/`moduleCall` inputs. |
+| Attribution & trust surface | `pipeline/verify-source.mts` (`contractSpecs`, `contractsOf`, `contractsText`, `contractsDeclarations`) + `docs/DESIGN.md#trust-surface` | Adds one `userContracts` spec/trust row and `supplier` attribution; zero parallel reporting format. |
+
