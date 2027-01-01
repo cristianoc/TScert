@@ -36,6 +36,7 @@ import { emptyEffect, ordinaryEffect } from "./type-graph.mts";
 import type { CallEffect } from "./type-graph.mts";
 import { checkTrust, type BuiltinTrust, type ContractMeta } from "./builtin-trust.mts";
 import { loadForeignContracts, loadPrimitiveContracts, type GenericTypeTemplate } from "./foreign-contracts.mts";
+import { assertNoBypassedAnnotations, bypassedAnnotationTags } from "./bound-annotations.mts";
 import { moduleLocation } from "./url-strings.mts";
 
 export type SpecEntry = {
@@ -602,6 +603,10 @@ export function mergeRefusal(checker: Checker, libraryFile: (file: ts.SourceFile
   };
   for (const part of parts) {
     if (isLibrary(part)) continue;
+    const partTags = bypassedAnnotationTags([part]);
+    if (partTags.length > 0) {
+      return { refusal: `inline TScert JSDoc annotation(s) (${partTags.map((t) => `@${t}`).join(", ")})`, admitted: new Set() };
+    }
     const refused = visit(part, positional(part));
     if (refused) return { refusal: refused, admitted: new Set() };
   }
@@ -625,6 +630,10 @@ export function mergeRefusal(checker: Checker, libraryFile: (file: ts.SourceFile
   }
   const admitted = new Set<string>();
   for (const { member, binders } of merged) {
+    const memberTags = bypassedAnnotationTags([member]);
+    if (memberTags.length > 0) {
+      return { refusal: `inline TScert JSDoc annotation(s) (${memberTags.map((t) => `@${t}`).join(", ")})`, admitted: new Set() };
+    }
     const name = nameOf(member);
     const stated = contract(member, binders);
     if (name === null || stated === null || !contracts.includes(`${name} ${stated}`))
@@ -734,6 +743,11 @@ function prototype(checker: Checker, at: Node, library: SpecLibrary, proto: Prot
     const [only, ...more] = found;
     if (!only || more.length)
       throw Error(`${entry.from}.${entry.name} is not declared as reviewed: ${entry.signature}`);
+    assertNoBypassedAnnotations(
+      [only.member],
+      `${entry.from}.prototype.${entry.name}`,
+      entry.meta ? `${entry.meta.file}:${entry.meta.line}` : undefined,
+    );
     fields.push(...field(entry, only.member, only.source));
   }
   const definition: TypeDefinition = { declaration: proto.identity, parameters: [], bases: [],

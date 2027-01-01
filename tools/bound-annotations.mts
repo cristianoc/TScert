@@ -362,6 +362,72 @@ export function statesTag(trivia: string, name: AnnotationTag): Effects<{ values
   return close >= 0 && new RegExp(`(^|[\\s*])@${name}\\b`).test(trivia.slice(open + 3, close));
 }
 
+/** Every TScert JSDoc annotation tag (`annotationTags`) stated in the leading
+ * trivia of any node in `nodes`, its enclosing `VariableDeclarationList` /
+ * `VariableStatement` (for a `VariableDeclaration`), or any descendant node in
+ * its AST subtree.
+ *
+ * Used wherever a declarative foreign contract substitutes for a TypeScript
+ * declaration pinned by `@reviewed` (`node.getText(sf)` strips JSDoc): any
+ * TScert annotation on or inside the matched declaration would otherwise be
+ * silently dropped. */
+export function bypassedAnnotationTags(nodes: readonly (ts.Node | undefined)[]): AnnotationTag[] {
+  const found: AnnotationTag[] = [];
+  const seen = new Set<AnnotationTag>();
+  const scanTrivia = (trivia: string): void => {
+    if (!trivia.includes("/**")) return;
+    for (const tag of annotationTags) {
+      if (!seen.has(tag) && statesTag(trivia, tag)) {
+        seen.add(tag);
+        found.push(tag);
+      }
+    }
+  };
+  const visit = (node: ts.Node, file: ts.SourceFile): void => {
+    scanTrivia(file.text.slice(node.pos, node.getStart(file)));
+    if (seen.size === annotationTags.length) return;
+    node.forEachChild((child) => {
+      if (seen.size < annotationTags.length) visit(child, file);
+    });
+  };
+  for (const node of nodes) {
+    if (node === undefined) continue;
+    const file = node.getSourceFile();
+    if (ts.isVariableDeclaration(node)) {
+      const list = node.parent;
+      if (list && ts.isVariableDeclarationList(list)) {
+        scanTrivia(file.text.slice(list.pos, list.getStart(file)));
+        const stmt = list.parent;
+        if (stmt && ts.isVariableStatement(stmt)) {
+          scanTrivia(file.text.slice(stmt.pos, stmt.getStart(file)));
+        }
+      }
+    }
+    visit(node, file);
+    if (seen.size === annotationTags.length) break;
+  }
+  return found;
+}
+
+/** Refuse substituting a foreign contract for `nodes` when any node (or its
+ * enclosing `VariableStatement` or AST subtree) carries a TScert JSDoc
+ * annotation tag (`annotationTags`) that `@reviewed` strips and would silently
+ * drop. */
+export function assertNoBypassedAnnotations(
+    nodes: readonly (ts.Node | undefined)[],
+    what: string,
+    contractLoc?: string): void {
+  const tags = bypassedAnnotationTags(nodes);
+  if (tags.length === 0) return;
+  const prefix = contractLoc !== undefined ? `${contractLoc}: ` : "";
+  const listed = tags.map((t) => `@${t}`).join(", ");
+  throw Error(
+    `${prefix}declaration \`${what}\` carries inline TScert JSDoc annotation(s) (${listed}) ` +
+    `that would be bypassed by the foreign contract (@reviewed strips JSDoc); ` +
+    `move those clauses into the contract file or remove them from the declaration`,
+  );
+}
+
 function tagsOf(trivia: string, name: AnnotationTag): Effects<{ values: "any"; spines: "grow" }, string[]> {
   const open = trivia.lastIndexOf("/**");
   if (open < 0) return [];
