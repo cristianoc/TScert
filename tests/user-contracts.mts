@@ -38,7 +38,7 @@ import {
 } from "../pipeline/verify-source.mts";
 import { checkContract } from "../tools/contract-harness.mts";
 import {
-  defaultBuiltinContracts, mergeActiveContracts, type BuiltinContractSet,
+  defaultBuiltinContracts, mergeActiveContracts, type ActiveContracts, type BuiltinContractSet,
 } from "../tools/user-contracts.mts";
 import { fieldOf } from "../tools/thrown.mts";
 
@@ -982,7 +982,7 @@ try {
     ].join("\n"));
     const inlineReqRes = runCli([inlineReqTs, "--project", dir, "--adopt", guardedContract], dir, isolatedEnv);
     assert.equal(inlineReqRes.status, 1, "inline @requires on ambient declare must not be silently dropped");
-    assert.match(String(fieldOf(JSON.parse(inlineReqRes.stdout), "detail")), /inline TScert JSDoc tags/);
+    assert.match(String(fieldOf(JSON.parse(inlineReqRes.stdout), "detail")), /inline TScert JSDoc annotation\(s\) \(@requires\)/);
 
     console.log("user contracts [9/10]: B3 ambient hazards (--omit not intercepted, non-.d.ts refused, inline @requires preserved)");
   }
@@ -1141,10 +1141,332 @@ try {
       defaultOut[Symbol.dispose]();
     }
 
-    console.log("user contracts [10/10]: B4 attribution (null supplier, prototype, constructor-interface global, aliased import, default-object import)");
+    console.log("user contracts [10/11]: B4 attribution (null supplier, prototype, constructor-interface global, aliased import, default-object import)");
   }
 
-  console.log("user contracts: all 10 suites passed");
+  // -------------------------------------------------------------------------
+  // 11. General bypassed-annotation refusal across ALL contract substitution sites
+  // -------------------------------------------------------------------------
+  {
+    const dir = makeProjectDir(scratch, "bypassed-annotations");
+    const contractsDir = join(dir, "contracts");
+    mkdirSync(contractsDir, { recursive: true });
+
+    // (a) Exact `head([])` scenario: local `.d.ts` `export declare function` with `@requires xs.length > 0`
+    writeFileSync(join(dir, "head.d.ts"), [
+      "/** @requires xs.length > 0 */",
+      "export declare function head(xs: string[]): string;",
+      "",
+    ].join("\n"));
+    const useHeadTs = join(dir, "use-head.ts");
+    writeFileSync(useHeadTs, [
+      'import { head } from "./head";',
+      "export function bad(): string { return head([]); }",
+      "",
+    ].join("\n"));
+    // Without adoption: refused (unverified because [] violates @requires xs.length > 0)
+    const headNoAdopt = runCli([useHeadTs, "--project", dir], dir, isolatedEnv);
+    assert.equal(headNoAdopt.status, 1, "head([]) without adoption must be refused");
+    assert.equal(fieldOf(JSON.parse(headNoAdopt.stdout), "status"), "unverified");
+
+    // With adopted module contract omitting @requires: MUST be refused naming @requires!
+    const headContract = join(contractsDir, "head-contract.d.ts");
+    writeFileSync(headContract, [
+      'declare module "./head" {',
+      "  /**",
+      "   * @spec Pure first-element read.",
+      "   * @reviewed export declare function head(xs: string[]): string;",
+      "   */",
+      "  export function head(xs: string[]): Effects<{}, string>;",
+      "}",
+      "",
+    ].join("\n"));
+    const headBypass = runCli([useHeadTs, "--project", dir, "--adopt", headContract], dir, isolatedEnv);
+    assert.equal(headBypass.status, 1, "adopting module contract over @requires .d.ts must be refused");
+    assert.match(String(fieldOf(JSON.parse(headBypass.stdout), "detail")), /inline TScert JSDoc annotation\(s\) \(@requires\)/);
+
+    // (b) `export declare const head: (xs: string[]) => string;` with `/** @requires xs.length > 0 */`
+    writeFileSync(join(dir, "head-const.d.ts"), [
+      "/** @requires xs.length > 0 */",
+      "export declare const headConst: (xs: string[]) => string;",
+      "",
+    ].join("\n"));
+    const useHeadConstTs = join(dir, "use-head-const.ts");
+    writeFileSync(useHeadConstTs, [
+      'import { headConst } from "./head-const";',
+      "export function bad(): string { return headConst([]); }",
+      "",
+    ].join("\n"));
+    const headConstContract = join(contractsDir, "head-const-contract.d.ts");
+    writeFileSync(headConstContract, [
+      'declare module "./head-const" {',
+      "  /**",
+      "   * @spec Pure first-element read.",
+      "   * @reviewed export declare const headConst: (xs: string[]) => string;",
+      "   */",
+      "  export function headConst(xs: string[]): Effects<{}, string>;",
+      "}",
+      "",
+    ].join("\n"));
+    const headConstBypass = runCli([useHeadConstTs, "--project", dir, "--adopt", headConstContract], dir, isolatedEnv);
+    assert.equal(headConstBypass.status, 1, "adopting module contract over @requires export declare const must be refused");
+    assert.match(String(fieldOf(JSON.parse(headConstBypass.stdout), "detail")), /inline TScert JSDoc annotation\(s\) \(@requires\)/);
+
+    // (c) `viaInterface` callable (`export declare const headViaIface: HeadFn` with `@requires` on call signature)
+    writeFileSync(join(dir, "head-iface.d.ts"), [
+      "export interface HeadFn {",
+      "  /** @requires xs.length > 0 */",
+      "  (xs: string[]): string;",
+      "}",
+      "export declare const headViaIface: HeadFn;",
+      "",
+    ].join("\n"));
+    const useHeadIfaceTs = join(dir, "use-head-iface.ts");
+    writeFileSync(useHeadIfaceTs, [
+      'import { headViaIface } from "./head-iface";',
+      "export function bad(): string { return headViaIface([]); }",
+      "",
+    ].join("\n"));
+    const headIfaceContract = join(contractsDir, "head-iface-contract.d.ts");
+    writeFileSync(headIfaceContract, [
+      'declare module "./head-iface" {',
+      "  /**",
+      "   * @spec Pure first-element read via callable interface.",
+      "   * @reviewed (xs: string[]): string;",
+      "   */",
+      "  export function headViaIface(xs: string[]): Effects<{}, string>;",
+      "}",
+      "",
+    ].join("\n"));
+    const headIfaceBypass = runCli([useHeadIfaceTs, "--project", dir, "--adopt", headIfaceContract], dir, isolatedEnv);
+    assert.equal(headIfaceBypass.status, 1, "adopting module contract over viaInterface @requires call signature must be refused");
+    assert.match(String(fieldOf(JSON.parse(headIfaceBypass.stdout), "detail")), /inline TScert JSDoc annotation\(s\) \(@requires\)/);
+
+    // (d) `/** @stable */` on an imported `.d.ts` constant substituted by a user contract
+    writeFileSync(join(dir, "cfg.d.ts"), [
+      "/** @stable */",
+      "export declare const cfg: { readonly count: number };",
+      "",
+    ].join("\n"));
+    const useCfgTs = join(dir, "use-cfg.ts");
+    writeFileSync(useCfgTs, [
+      'import { cfg } from "./cfg";',
+      "export function getCount(): number { return cfg.count; }",
+      "",
+    ].join("\n"));
+    const cfgContract = join(contractsDir, "cfg-contract.d.ts");
+    writeFileSync(cfgContract, [
+      'declare module "./cfg" {',
+      "  /**",
+      "   * @spec Constant config object.",
+      "   * @reviewed export declare const cfg: { readonly count: number };",
+      "   */",
+      "  export const cfg: { readonly count: number };",
+      "}",
+      "",
+    ].join("\n"));
+    const cfgBypass = runCli([useCfgTs, "--project", dir, "--adopt", cfgContract], dir, isolatedEnv);
+    assert.equal(cfgBypass.status, 1, "adopting constant contract over @stable export declare const must be refused");
+    assert.match(String(fieldOf(JSON.parse(cfgBypass.stdout), "detail")), /inline TScert JSDoc annotation\(s\) \(@stable\)/);
+
+    // (e) `/** @invariant ... */` and nested `/** @stable */` on stated types substituted via `graphStatedType`
+    writeFileSync(join(dir, "stable-box.d.ts"), [
+      "export interface StableBox {",
+      "  /** @stable */",
+      "  readonly count: number;",
+      "}",
+      "",
+    ].join("\n"));
+    const useStableBoxTs = join(dir, "use-stable-box.ts");
+    writeFileSync(useStableBoxTs, [
+      'import type { StableBox } from "./stable-box";',
+      "export function readCount(b: StableBox): number { return b.count; }",
+      "",
+    ].join("\n"));
+    writeFileSync(join(dir, "non-neg-box.d.ts"), [
+      "/** @invariant 0 <= this.n */",
+      "export interface NonNegBox {",
+      "  readonly n: number;",
+      "}",
+      "",
+    ].join("\n"));
+    const useBoxTs = join(dir, "use-box.ts");
+    writeFileSync(useBoxTs, [
+      'import type { NonNegBox } from "./non-neg-box";',
+      "export function readN(b: NonNegBox): number { return b.n; }",
+      "",
+    ].join("\n"));
+    const zeroSpan: [number, number] = [0, 0];
+    const baseContracts = defaultBuiltinContracts();
+    const withStatedTypes: ActiveContracts = {
+      ...baseContracts,
+      types: [
+        ...baseContracts.types,
+        {
+          name: "StableBox",
+          parts: [{ origin: "project", heading: "export interface StableBox {" }],
+          definition: {
+            declaration: { module: "test/stable-box", name: "StableBox", span: zeroSpan },
+            parameters: [],
+            bases: [],
+            expression: {
+              k: "object",
+              fields: [{ name: "count", optional: false, readonly: true, type: { k: "atom", name: "number", span: zeroSpan }, span: zeroSpan }],
+              stringIndex: null,
+              calls: [],
+              span: zeroSpan,
+            },
+          },
+        },
+        {
+          name: "NonNegBox",
+          parts: [{ origin: "project", heading: "export interface NonNegBox {" }],
+          definition: {
+            declaration: { module: "test/non-neg-box", name: "NonNegBox", span: zeroSpan },
+            parameters: [],
+            bases: [],
+            expression: {
+              k: "object",
+              fields: [{ name: "n", optional: false, readonly: true, type: { k: "atom", name: "number", span: zeroSpan }, span: zeroSpan }],
+              stringIndex: null,
+              calls: [],
+              span: zeroSpan,
+            },
+          },
+        },
+      ],
+      userEntries: new Set<object>(),
+      overrides: new Map<object, string>(),
+      adoptedFiles: [],
+    };
+    const stableBoxOut = check(useStableBoxTs, join(dir, "tsconfig.json"), false, undefined, false, {
+      omitted: [], select: null, adopted: [], activeContracts: withStatedTypes,
+    });
+    try {
+      assert.equal(stableBoxOut.status, "unsupported", "stated-type contract over nested @stable property must be refused");
+      assert.match(stableBoxOut.detail, /inline TScert JSDoc annotation\(s\) \(@stable\)/);
+    } finally {
+      stableBoxOut[Symbol.dispose]();
+    }
+    const nonNegBoxOut = check(useBoxTs, join(dir, "tsconfig.json"), false, undefined, false, {
+      omitted: [], select: null, adopted: [], activeContracts: withStatedTypes,
+    });
+    try {
+      assert.equal(nonNegBoxOut.status, "unsupported", "stated-type contract over @invariant interface must be refused");
+      assert.match(nonNegBoxOut.detail, /inline TScert JSDoc annotation\(s\) \(@invariant\)/);
+    } finally {
+      nonNegBoxOut[Symbol.dispose]();
+    }
+
+    // (f) `/** @requires ... */` on a global declaration AND a global interface member in a project `.d.ts`
+    const globalDir = makeProjectDir(scratch, "bypassed-global");
+    const globalContractsDir = join(globalDir, "contracts");
+    mkdirSync(globalContractsDir, { recursive: true });
+    writeFileSync(join(globalDir, "global-head.d.ts"), [
+      "/** @requires xs.length > 0 */",
+      "declare function gHead(xs: string[]): string;",
+      "interface GTools {",
+      "  /** @requires xs.length > 0 */",
+      "  first(xs: string[]): string;",
+      "}",
+      "declare const GTools: GTools;",
+      "",
+    ].join("\n"));
+    const useGlobalTs = join(globalDir, "use-ghead.ts");
+    writeFileSync(useGlobalTs, [
+      "export function bad(): string { return gHead([]); }",
+      "",
+    ].join("\n"));
+    const gHeadContract = join(globalContractsDir, "ghead-contract.d.ts");
+    writeFileSync(gHeadContract, [
+      "/**",
+      " * @origin project",
+      " * @spec Pure global head.",
+      " * @reviewed declare function gHead(xs: string[]): string;",
+      " */",
+      "declare function gHead(xs: string[]): Effects<{}, string>;",
+      "",
+    ].join("\n"));
+    const gHeadBypass = runCli([useGlobalTs, "--project", globalDir, "--adopt", gHeadContract], globalDir, isolatedEnv);
+    assert.equal(gHeadBypass.status, 1, "adopting global contract over @requires global declare must be refused");
+    assert.match(String(fieldOf(JSON.parse(gHeadBypass.stdout), "detail")), /inline TScert JSDoc annotation\(s\) \(@requires\)/);
+
+    const useGlobalMemberTs = join(globalDir, "use-gmember.ts");
+    writeFileSync(useGlobalMemberTs, [
+      "export function bad(): string { return GTools.first([]); }",
+      "",
+    ].join("\n"));
+    const gMemberContract = join(globalContractsDir, "gmember-contract.d.ts");
+    writeFileSync(gMemberContract, [
+      "declare const GTools: {",
+      "  /**",
+      "   * @origin project",
+      "   * @spec Pure global interface method.",
+      "   * @reviewed first(xs: string[]): string;",
+      "   */",
+      "  first(xs: string[]): Effects<{}, string>;",
+      "};",
+      "",
+    ].join("\n"));
+    const gMemberBypass = runCli([useGlobalMemberTs, "--project", globalDir, "--adopt", gMemberContract], globalDir, isolatedEnv);
+    assert.equal(gMemberBypass.status, 1, "adopting global member contract over @requires interface method must be refused");
+    assert.match(String(fieldOf(JSON.parse(gMemberBypass.stdout), "detail")), /inline TScert JSDoc annotation\(s\) \(@requires\)/);
+
+    // (f) Merged prototype augmentation with inline `@requires` refused by `mergeRefusal`
+    const protoDir = makeProjectDir(scratch, "bypassed-proto-merge");
+    writeFileSync(join(protoDir, "aug.d.ts"), [
+      "interface String {",
+      "  /** @requires 0 < this.length */",
+      "  trim(): string;",
+      "}",
+      "",
+    ].join("\n"));
+    const useAugTs = join(protoDir, "use-aug.ts");
+    writeFileSync(useAugTs, "export function clean(s: string): string { return s.trim(); }\n");
+    const protoBypass = runCli([useAugTs, "--project", protoDir], protoDir, isolatedEnv);
+    assert.equal(protoBypass.status, 1, "merged prototype augmentation with inline @requires must be refused");
+    assert.match(String(fieldOf(JSON.parse(protoBypass.stdout), "detail")), /@requires/);
+
+    // (g) Positive & negative control: clean `clean-head.d.ts` (no inline JSDoc tags) with `@requires` in the adopted contract
+    writeFileSync(join(dir, "clean-head.d.ts"), [
+      "export declare function cleanHead(xs: string[]): string;",
+      "",
+    ].join("\n"));
+    const cleanHeadContract = join(contractsDir, "clean-head-contract.d.ts");
+    writeFileSync(cleanHeadContract, [
+      'declare module "./clean-head" {',
+      "  /**",
+      "   * @spec Pure first-element read on non-empty array.",
+      "   * @requires 0 < xs.length",
+      "   * @reviewed export declare function cleanHead(xs: string[]): string;",
+      "   */",
+      "  export function cleanHead(xs: string[]): Effects<{}, string>;",
+      "}",
+      "",
+    ].join("\n"));
+    const cleanGoodTs = join(dir, "clean-good.ts");
+    writeFileSync(cleanGoodTs, [
+      'import { cleanHead } from "./clean-head";',
+      'export function ok(): string { return cleanHead(["a"]); }',
+      "",
+    ].join("\n"));
+    const cleanBadTs = join(dir, "clean-bad.ts");
+    writeFileSync(cleanBadTs, [
+      'import { cleanHead } from "./clean-head";',
+      "export function bad(): string { return cleanHead([]); }",
+      "",
+    ].join("\n"));
+    const cleanGood = runCli([cleanGoodTs, "--project", dir, "--adopt", cleanHeadContract], dir, isolatedEnv);
+    assert.equal(cleanGood.status, 0, cleanGood.stderr || cleanGood.stdout);
+    assert.equal(fieldOf(JSON.parse(cleanGood.stdout), "status"), "verified");
+    const cleanBad = runCli([cleanBadTs, "--project", dir, "--adopt", cleanHeadContract], dir, isolatedEnv);
+    assert.equal(cleanBad.status, 1, "cleanHead([]) must be rejected by adopted contract @requires");
+    assert.equal(fieldOf(JSON.parse(cleanBad.stdout), "status"), "unverified");
+
+    console.log("user contracts [11/11]: general bypassed-annotation refusal (module fn, const fn, @stable prop, @invariant type, global fn, proto merge, clean control)");
+  }
+
+  console.log("user contracts: all 11 suites passed");
 } finally {
   rmSync(scratch, { recursive: true, force: true });
 }

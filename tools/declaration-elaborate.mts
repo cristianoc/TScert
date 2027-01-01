@@ -19,7 +19,7 @@ import { withoutMeaning, type ParameterKind } from "./written-applications.mts";
 import { type MergedParameter } from "./type-probe.mts";
 import { type CallEffect } from "./type-graph.mts";
 import { termText } from "./named-record.mts";
-import { invariantTags, representationTags } from "./bound-annotations.mts";
+import { assertNoBypassedAnnotations, invariantTags, representationTags } from "./bound-annotations.mts";
 import type { DeclarationObservations, ExactOptional, LibraryType, TypeDeclaration } from "./declaration-core.mts";
 
 /** Whether `file` is a declaration of the compiler API's installation, the
@@ -210,6 +210,11 @@ export function overlaidInterface(node: InterfaceDeclaration, parts: readonly In
     const [only, ...more] = found;
     if (!only || more.length) throw Error(`${where}.${entry.name} is not declared as reviewed: ${entry.signature}`);
     const { member, source, part } = only;
+    assertNoBypassedAnnotations(
+      [member],
+      `${node.name.text}.${entry.name}`,
+      entry.meta ? `${entry.meta.file}:${entry.meta.line}` : undefined,
+    );
     const scope = scopeOf(part);
     const span: Span = [member.getStart(source), member.end];
     const name = member.name;
@@ -246,6 +251,8 @@ export function overlaidInterface(node: InterfaceDeclaration, parts: readonly In
     fields.push({ name: key, optional: false, readonly: receiverScoped, span,
       type: oneTerm(forms.map(f => ({ ...f, receiver, effect: entry.effect ?? f.effect })), span) });
   }
+  const firstMeta = entries[0]?.meta;
+  assertNoBypassedAnnotations(parts, node.name.text, firstMeta ? `${firstMeta.file}:${firstMeta.line}` : undefined);
   return { k: "object", fields, stringIndex: null, calls: [], span: identityOf(node).span };
 }
 

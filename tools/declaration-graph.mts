@@ -48,7 +48,7 @@ import { messageOf, passToolFailure, toolFailureOf } from "./thrown.mts";
 // named-record.mts reads a named type's record shape, at which a mapped type read before its definition is expanded.
 import { definitionKey, deferredInDocument, elaboratePreconditionWithRecords, identityText, settleDocument, settleTerm, termsText, termText, type NamedRecords, type SettleRecords } from "./named-record.mts";
 import { documentHolds } from "./fragment-parts.mts";
-import { callbackRequiresTags, closureTags, clauseParameterName, ensuresTags, invariantTags, parameterKept, plainParameter, representationTags, requiresTags, type ImportedInvariants } from "./bound-annotations.mts";
+import { assertNoBypassedAnnotations, callbackRequiresTags, closureTags, clauseParameterName, ensuresTags, invariantTags, parameterKept, plainParameter, representationTags, requiresTags, type ImportedInvariants } from "./bound-annotations.mts";
 // files.mts makes every file-system failure a tool failure.
 import { builtinModule, manifestMember, orAbsent, readText, realPath, remembered, type Remembered } from "./files.mts";
 import type { Json } from "./calculus.mts";
@@ -1906,6 +1906,9 @@ function graphDefineSpec(g: GraphState, definition: TypeDefinition): void {
 
 function graphStatedType(g: GraphState, nodes: readonly (Node | undefined)[]): TypeEntry | null {
   const entry = resolutionStatedType(g.libraryFile, nodes, g.contracts.types);
+  if (entry !== null) {
+    assertNoBypassedAnnotations(nodes, entry.name, entry.meta ? `${entry.meta.file}:${entry.meta.line}` : undefined);
+  }
   if (entry !== null && g.contracts.userEntries.has(entry) && entry.meta !== undefined) {
     const firstNode = nodes.find((n): n is Node => n !== undefined);
     const pkgPin: CheckedPackagePin | null = entry.meta.packagePin !== undefined && firstNode !== undefined
@@ -2588,6 +2591,11 @@ function graphModuleValue(
       }
       throw Error(`${what} is not declared as reviewed: ${entries.map(e => e.signature).join(" ")}`);
     }
+    assertNoBypassedAnnotations(
+      [match],
+      `${bindingInfo.specifier}:${what}`,
+      entry.meta ? `${entry.meta.file}:${entry.meta.line}` : undefined,
+    );
     const source = match.getSourceFile();
     const pkgPin: CheckedPackagePin | null = entry.meta?.packagePin !== undefined
       ? verifyPackagePin(source.fileName, entry.meta.packagePin, entry.meta)
@@ -2635,6 +2643,12 @@ function graphModuleValue(
     }
     throw Error(`${what} (${bindingInfo.specifier}) must resolve to an external .d.ts declaration to use a foreign contract`);
   }
+  const firstMeta = entries[0]?.meta;
+  assertNoBypassedAnnotations(
+    viaInterface ? [...callable, viaInterface, ...overloads] : [...callable, ...overloads],
+    `${bindingInfo.specifier}:${what}`,
+    firstMeta ? `${firstMeta.file}:${firstMeta.line}` : undefined,
+  );
   const forms: { module: string; span: Span; term: FunctionTerm }[] = [];
   let binders: string[] | null = null;
   for (const entry of entries) {
@@ -2729,29 +2743,8 @@ function graphAmbientContractValue(
     entries: readonly GlobalEntry[],
     what: string,
 ): Omit<ValueRoot, "binding"> {
-  // Never silently drop inline TScert contract tags (@requires/@ensures/@invariant/@callbackRequires)
-  // written on the ambient declaration in source when substituting an adopted ambient contract.
-  for (const node of declared) {
-    const source = node.getSourceFile();
-    const trivias: string[] = [source.text.slice(node.pos, node.getStart(source))];
-    if (ts.isVariableDeclaration(node)) {
-      const stmt = node.parent?.parent;
-      if (stmt && ts.isVariableStatement(stmt)) {
-        trivias.push(source.text.slice(stmt.pos, stmt.getStart(source)));
-      }
-    }
-    for (const trivia of trivias) {
-      if (requiresTags(trivia).length > 0 || ensuresTags(trivia).length > 0 ||
-          invariantTags(trivia).length > 0 || callbackRequiresTags(trivia).length > 0) {
-        const firstMeta = entries[0]?.meta;
-        const loc = firstMeta ? `${firstMeta.file}:${firstMeta.line}` : what;
-        throw Error(
-          `${loc}: ambient declaration \`${what}\` carries inline TScert JSDoc tags (@requires/@ensures/@invariant/@callbackRequires) ` +
-          `that would be bypassed by the adopted ambient contract; move those clauses into the adopted contract file`,
-        );
-      }
-    }
-  }
+  const firstMeta = entries[0]?.meta;
+  assertNoBypassedAnnotations(declared, what, firstMeta ? `${firstMeta.file}:${firstMeta.line}` : undefined);
   for (const definition of entries.flatMap(e => e.definitions ?? [])) graphDefineSpec(g, definition);
   const resolveStated = (s: NonNullable<GlobalEntry["stated"]>): Stated =>
     typeof s === "function"
@@ -4262,6 +4255,11 @@ function graphNamespaceFunction(g: GraphState, binding: { name: string; at: Iden
     const entry = declaration ? entries.find(e => e.member === memberNameStr && e.signature === written) : undefined;
     if (!entry)
       throw Error(`${memberNameStr === undefined ? binding.name : `${binding.name}.${memberNameStr}`}(…) is not declared as reviewed: ${text}`);
+    assertNoBypassedAnnotations(
+      [declaration],
+      memberNameStr === undefined ? binding.name : `${binding.name}.${memberNameStr}`,
+      entry.meta ? `${entry.meta.file}:${entry.meta.line}` : undefined,
+    );
     if (declaration && entry.meta !== undefined) {
       const pkgPin: CheckedPackagePin | null = entry.meta.packagePin !== undefined
         ? verifyPackagePin(declaration.getSourceFile().fileName, entry.meta.packagePin, entry.meta)

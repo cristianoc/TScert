@@ -13,6 +13,7 @@ import { dataViewMethodNames, dataViewPropertyNames, definitions as typeDefiniti
 import type { DeclarationIdentity, TypeDefinition, TypeTerm, ValueRoot } from "./declaration-types.mts";
 import { footprintEffect, emptyFootprint, ordinaryEffect, type CallEffect } from "./type-graph.mts";
 import { termText } from "./named-record.mts";
+import { assertNoBypassedAnnotations } from "./bound-annotations.mts";
 import { declarationError, declarationOrigin, reviewedText, type FunctionTerm, type TypeDeclaration } from "./declaration-core.mts";
 import { attachClassification, discouraged, discouragedMessage, type DiscouragedCode } from "./refusal-classification.mts";
 
@@ -168,6 +169,7 @@ function globalNamespace(checker: Checker, name: string, uses: readonly Identifi
         declarationOrigin(resolved.getSourceFile(), context.libraryFile));
       if (!entry || !entry.intrinsic)
         throw declarationError(spanOf(call), `${what} is not in the audited library-globals spec: ${reviewedText(text)}`);
+      assertNoBypassedAnnotations([resolved, variable, statement], what, entry.meta ? `${entry.meta.file}:${entry.meta.line}` : undefined);
       const intrinsic = entry.intrinsic;
       for (const definition of entry.definitions ?? []) context.define(definition);
       context.intrinsic(spanOf(call), intrinsic);
@@ -186,12 +188,14 @@ function globalNamespace(checker: Checker, name: string, uses: readonly Identifi
     const entry = globalEntry(context.spec, name, access.name.text, signature => signature === text,
       declarationOrigin(overload.getSourceFile(), context.libraryFile));
     if (entry?.receiverApply) {
+      assertNoBypassedAnnotations([overload], what, entry.meta ? `${entry.meta.file}:${entry.meta.line}` : undefined);
       if (call.arguments.length !== 3)
         throw Error(`${what} requires a target, receiver and argument list`);
       context.receiverApply(spanOf(call));
       continue;
     }
     if (!entry?.intrinsic) throw Error(`${what} is not in the audited library-globals spec: ${reviewedText(text)}`);
+    assertNoBypassedAnnotations([overload], what, entry.meta ? `${entry.meta.file}:${entry.meta.line}` : undefined);
     context.intrinsic(spanOf(call), entry.intrinsic);
   }
   const [declaration] = namespaces;
@@ -239,6 +243,7 @@ function globalFunction(checker: Checker, name: string, uses: readonly Identifie
       }
       throw Error(`${what} is not in the audited library-globals spec: ${text}`);
     }
+    assertNoBypassedAnnotations([overload], what, entry.meta ? `${entry.meta.file}:${entry.meta.line}` : undefined);
     context.onEntry?.(entry, overload.getSourceFile().fileName);
     for (const definition of entry.definitions ?? []) context.define(definition);
     if (overload.typeParameters?.length && !entry.stated) throw Error(`${what} is generic`);
@@ -472,6 +477,7 @@ function reviewedGlobalForms(context: SelectionContext, name: string, member: st
     missingGlobalEntryErrors.set(missing, true);
     throw missing;
   }
+  assertNoBypassedAnnotations([node], what, entry.meta ? `${entry.meta.file}:${entry.meta.line}` : undefined);
   context.onEntry?.(entry, node.getSourceFile().fileName);
   for (const definition of entry.definitions ?? []) context.define(definition);
   const written = entry.stated;
@@ -1150,15 +1156,18 @@ export function selectGlobal(checker: Checker, uses: readonly Identifier[], cont
   const constructed = variables.length === 1 ? globalEntry(context.spec, name, undefined,
     signature => signature === declaredText, declarationOrigin(declaration.getSourceFile(), context.libraryFile)) : undefined;
   if (constructed?.constructs) {
+    assertNoBypassedAnnotations([declaration], name, constructed.meta ? `${constructed.meta.file}:${constructed.meta.line}` : undefined);
     context.onEntry?.(constructed, declaration.getSourceFile().fileName);
     return selectConstructedGlobal(checker, name, declaration, constructed, uses, context);
   }
   // A constant of the standard library (`GlobalEntry.constant`): its one
   // declaration as reviewed, every reference a read of the value.
   if (constructed?.constant) {
+    assertNoBypassedAnnotations([declaration], name, constructed.meta ? `${constructed.meta.file}:${constructed.meta.line}` : undefined);
     context.onEntry?.(constructed, declaration.getSourceFile().fileName);
     return selectConstantGlobal(name, declaration, constructed, uses, context);
   }
+  assertNoBypassedAnnotations(variables, name);
   // The interface the variable is annotated with, a plain or qualified name.
   const annotation = declaration.type;
   const written = annotation && ts.isTypeReferenceNode(annotation)
@@ -1336,6 +1345,7 @@ export function selectImportMeta(checker: Checker, uses: readonly ts.MetaPropert
       declarationOrigin(declaration.getSourceFile(), context.libraryFile));
     const intrinsic = entry?.intrinsic;
     if (!intrinsic) throw Error(`${what} is not in the audited library-globals spec: ${text}`);
+    assertNoBypassedAnnotations([declaration], what, entry.meta ? `${entry.meta.file}:${entry.meta.line}` : undefined);
     context.clean(declaration, where(declaration, key));
     for (const access of accesses) {
       if (ts.isMethodSignatureDeclaration(declaration)) {
