@@ -228,10 +228,13 @@ human-readable per-unit verdicts (with `--fn <name>`, `-d*` stage dumps such as
 `-dlowering`/`-dcalculus`/`-dfacts`/`-deffects`/`-dwork`, and `--lang` to print
 the calculus language). Projects writing effect or arithmetic
 annotations (`Effects`, `Footprint`, `AtMost`, `Join`, `Fresh`, `SafeInt`,
-`Dense`) add `"@cristianoc/tscert/effects"` to `compilerOptions.types`. Full
-CLI and `--contracts` / `--contracts=ts` output documentation lives in
-[REQUEST-PROTOCOL.md](docs/REQUEST-PROTOCOL.md) and
-[AGENT-GUIDE.md](docs/AGENT-GUIDE.md).
+`Dense`) add `"@cristianoc/tscert/effects"` to `compilerOptions.types`. To
+state, audit, pin, test, and adopt contracts for external libraries or ambient
+declarations (`tscert contracts scaffold|check|pin|test`, `--adopt`, or
+`tscert.contracts.json`), read the bundled guides shipped in the npm package:
+`AGENT-GUIDE.md` (`@cristianoc/tscert/agent-guide`) and
+`AUDITING-CONTRACTS.md` (`@cristianoc/tscert/auditing-contracts`), plus
+[REQUEST-PROTOCOL.md](docs/REQUEST-PROTOCOL.md).
 
 ## Build and test from source
 

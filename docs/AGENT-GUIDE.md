@@ -95,6 +95,12 @@ Environment variables:
   `{ "reason": "discouraged", "code": "...", "alternative": "..." }`.
 - `units`: per-unit verdicts (`unit`, `members`, `status`, `phase`, `detail`,
   `depends`). Module top-level code appears as `:init`.
+- `contracts` (when `--contracts` or `--contracts=ts` is passed): every external
+  value or member read a verdict relies on (`origin`, `supplier`: `"tscert"`,
+  `"user"`, or `null` for plain TS declarations, `trust`, and for user-adopted
+  contracts `userContract` with file/line, checked `@reviewed`/`@package`/`@pin`,
+  `overrides`, and user-recorded `@tests` not run by verification). User-adopted
+  contracts are assumptions your project vouches for, not proved by TScert.
 - `artifacts`: path to the run directory holding `fragment.json`, `pass.log`,
   and `invocations.jsonl`.
 
@@ -348,3 +354,9 @@ foreign `unknown` error reflection) cannot be proved inside the fragment.
   exposes narrow, honest TypeScript signatures.
 - Keep the boundary module tiny and audited; verify every caller against its
   signatures rather than relaxing checks across the rest of the codebase.
+- When callers also need an audited effect or bound on outside code (an ambient
+  declaration, local `.d.ts`, or npm package), scaffold, audit, pin, test
+  (`@cristianoc/tscert/contract-test`), and explicitly adopt a contract via
+  `tscert.contracts.json` or `--adopt` — see `AUDITING-CONTRACTS.md`
+  (`@cristianoc/tscert/auditing-contracts`) and confirm attribution with
+  `--contracts`.
