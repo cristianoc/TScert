@@ -34,7 +34,7 @@ import type { JsonObject } from "./calculus.mts";
 import type { DeclarationIdentity, PropertyKey, TypeDefinition, TypeTerm } from "./declaration-types.mts";
 import { emptyEffect, ordinaryEffect } from "./type-graph.mts";
 import type { CallEffect } from "./type-graph.mts";
-import { checkTrust, type BuiltinTrust } from "./builtin-trust.mts";
+import { checkTrust, type BuiltinTrust, type ContractMeta } from "./builtin-trust.mts";
 import { loadForeignContracts, loadPrimitiveContracts, type GenericTypeTemplate } from "./foreign-contracts.mts";
 import { moduleLocation } from "./url-strings.mts";
 
@@ -89,6 +89,8 @@ export type SpecEntry = {
    * signatures state the same effect, and writes no location the call did not
    * allocate. A stated signature's own effect overrides it. */
   effect?: Effect;
+  /** Source file, line, pin, and audit metadata parsed from the `.d.ts` contract. */
+  meta?: ContractMeta;
 };
 type Effect = CallEffect;
 /** A reviewed replacement signature of a library-spec entry. */

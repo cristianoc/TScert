@@ -69,6 +69,9 @@ Excluded from every key (`unkeyed`), by role:
   `-dcalculus`, `-dfacts`, `-dsubtypes`, `-deffects`, `-dwork`, `-dcontracts`)
   from run artifacts, read-only `inspect-unit` outputs, and
   `verifier --export rules catalog`;
+- `pipeline/contracts-cli.mts`: CLI orchestration and presentation for
+  `tscert contracts <scaffold|check|pin|test>` (never computes a verification
+  stage result);
 - `pipeline/run-cases.mts`, `pipeline/cases.mts`: the case runner and the
   case inventory;
 - `pipeline/run-example.mts`, `pipeline/fixture-links.mts`: running an
@@ -79,6 +82,9 @@ Excluded from every key (`unkeyed`), by role:
 - `tools/unchecked.mts`, `tools/shadow-contracts.mts`, `tools/child-output.mts`:
   the `any` audit of the node side's sources, a suite, and the child
   processes it runs its parts in;
+- `tools/contract-harness.mts`: Node runtime test harness evaluating parsed
+  contract `@requires`/`@ensures`/frame claims on concrete inputs for
+  `tests/native-contracts.mts` and `@cristianoc/tscert/contract-test`;
 - `tools/strip-types.mts`: type erasure for the examples run under Node by
   the excluded controls;
 - `tools/compiler-processes.mts`: the attempt records' measurement of the

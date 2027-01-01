@@ -230,7 +230,11 @@ export function resolutionAliasOf(lookup: (identifier: Identifier, what: string)
 }
 
 /** Recognize a library-spec type by its declarations’ origins and reviewed headings. */
-export function resolutionStatedType(libraryFile: (file: SourceFile) => boolean, nodes: readonly (Node | undefined)[]): TypeEntry | null {
+export function resolutionStatedType(
+  libraryFile: (file: SourceFile) => boolean,
+  nodes: readonly (Node | undefined)[],
+  spec?: readonly TypeEntry[],
+): TypeEntry | null {
   const parts = nodes.filter((n): n is TypeDeclaration => !!n && isTypeDeclaration(n));
   const [first] = parts;
   const name = first?.name?.text;
@@ -247,7 +251,7 @@ export function resolutionStatedType(libraryFile: (file: SourceFile) => boolean,
     headings.push({ origin: declarationOrigin(file, libraryFile),
       heading: reviewedText(file.text.slice(part.getStart(file), end)) });
   }
-  return typeEntry(name, headings);
+  return typeEntry(name, headings, spec);
 }
 
 /** Read a library type through its library spec, array contract or mapped template. */

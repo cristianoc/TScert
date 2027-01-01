@@ -8,7 +8,7 @@ import { join } from "node:path";
 import type { Stated } from "./library-globals.mts";
 import type { CallEffect, TypeDefinition, TypeTerm } from "./declaration-types.mts";
 import { typeCompanions, typeRegistry } from "./library-types.mts";
-import { checkTrust, type BuiltinTrust } from "./builtin-trust.mts";
+import { checkTrust, type BuiltinTrust, type ContractMeta } from "./builtin-trust.mts";
 import { loadModuleContracts } from "./foreign-contracts.mts";
 import { moduleLocation } from "./url-strings.mts";
 
@@ -52,6 +52,8 @@ export type ModuleEntry = {
    * as the `Hash` `createHash` returns: they join the document when the
    * entry is read. */
   definitions?: TypeDefinition[];
+  /** Source file, line, pin, and audit metadata parsed from the `.d.ts` contract. */
+  meta?: ContractMeta;
 };
 
 const loadedModules = loadModuleContracts(
@@ -80,18 +82,25 @@ const moduleOf = (specifier: string): string =>
   specifier.startsWith("node:") ? specifier.slice("node:".length) : specifier;
 
 /** The entries of an import from `specifier` of `name`: `node:fs` and `fs` name one module. */
-export function moduleEntries(specifier: string, name: string): readonly ModuleEntry[] {
+export function moduleEntries(
+  specifier: string,
+  name: string,
+  spec: readonly ModuleEntry[] = modulesSpec,
+): readonly ModuleEntry[] {
   const module = moduleOf(specifier);
-  return modulesSpec.filter(e => e.module === module && e.name === name);
+  return spec.filter(e => e.module === module && e.name === name);
 }
 
 /** Whether the default import of `specifier` is the module's object, read
  * through its members as a namespace import is (`namespace-members.mts`):
  * a Node module the library spec lists, whose `default` it reviews no entry of. */
-export function moduleObjectDefault(specifier: string): boolean {
+export function moduleObjectDefault(
+  specifier: string,
+  spec: readonly ModuleEntry[] = modulesSpec,
+): boolean {
   const module = moduleOf(specifier);
-  return modulesSpec.some(e => e.module === module) &&
-    !modulesSpec.some(e => e.module === module && e.name === "default");
+  return spec.some(e => e.module === module) &&
+    !spec.some(e => e.module === module && e.name === "default");
 }
 
 /** A named export of a Node built-in module that is another built-in module's

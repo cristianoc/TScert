@@ -31,6 +31,10 @@ import { activeFamilies, familyOfFile, familyOfGuard, guardOfExport, importedExp
 import { errorInstance, reviewedErrorMembers, globalEntry, globalOrigins, globalsSpec, importMetaName, type GlobalEntry, type Stated } from "./library-globals.mts";
 import { moduleEntries, moduleObjectDefault, moduleObjectExport, reviewedText, reviewedTexts, type ModuleEntry } from "./library-modules.mts";
 import { bufferDefinition, canvasGetters, canvasSetters, dataViewMethodNames, dataViewPropertyNames, domSetters, definitions as typeDefinitions, namedDefinitions, typeEntry, viewDefinitions, type TypeEntry } from "./library-types.mts";
+import {
+  defaultActiveContracts, provenanceForEntry, verifyPackagePin,
+  type ActiveContracts, type CheckedPackagePin,
+} from "./user-contracts.mts";
 import { literalParts, regexpShape } from "./regexp-shape.mts";
 import { dispatchIntrinsic, dispatchName, isDispatchMethod, libraryRegExpNames, libraryRegExpTerm, marks, nativeIterator, nativeIteratorDefinition,
   nativeRegExp, regexpIntrinsicName, reviewedRegExpMembers,
@@ -426,6 +430,9 @@ export interface DeclarationInput {
 export interface DeclarationPolicy {
   /** The library spec `Array.prototype` is read through; tests vary it. */
   arraySpec?: readonly SpecEntry[];
+  /** Unified library and explicitly adopted user contracts consulted by this
+   * collection (defaults to TScert's built-in library specs). */
+  contracts?: ActiveContracts;
   /** The run's tag selection of a host family, by its marker
    * (HOST-FAMILIES.md, "Residuals"), when an imported module of the run is
    * lowered: the one read of the selection, made by family; otherwise it is
@@ -958,6 +965,7 @@ interface GraphState {
   probeProgram: ProbeProgram;
   exactOptional: ExactOptional;
   services: DeclarationServices;
+  contracts: ActiveContracts;
   omittedSpans: readonly Span[];
   idOf: (file: SourceFile) => string;
   libraryFile: (file: SourceFile) => boolean;
@@ -1065,6 +1073,7 @@ function createGraphState(checker: Checker, client: SourceFile, root: string, pr
     probeProgram,
     exactOptional,
     services,
+    contracts: services.policy.contracts ?? defaultActiveContracts(),
     omittedSpans: services.rootsRequested.omitted ?? [],
     idOf,
     libraryFile,
@@ -1895,7 +1904,19 @@ function graphDefineSpec(g: GraphState, definition: TypeDefinition): void {
 }
 
 function graphStatedType(g: GraphState, nodes: readonly (Node | undefined)[]): TypeEntry | null {
-  return resolutionStatedType(g.libraryFile, nodes);
+  const entry = resolutionStatedType(g.libraryFile, nodes, g.contracts.types);
+  if (entry !== null && g.contracts.userEntries.has(entry) && entry.meta !== undefined) {
+    const firstNode = nodes.find((n): n is Node => n !== undefined);
+    const pkgPin: CheckedPackagePin | null = entry.meta.packagePin !== undefined && firstNode !== undefined
+      ? verifyPackagePin(firstNode.getSourceFile().fileName, entry.meta.packagePin, entry.meta)
+      : null;
+    const prov = provenanceForEntry(
+      g.contracts, entry, "type", { typeName: entry.name },
+      entry.parts.map(p => `[${p.origin}] ${p.heading}`), entry.meta, pkgPin,
+    );
+    if (prov !== null) g.services.observations.contractUsed?.(prov);
+  }
+  return entry;
 }
 
 function graphIsStatedType(g: GraphState, identifier: Identifier): boolean {
@@ -2513,26 +2534,68 @@ function graphValueRead(g: GraphState, reading: DeclarationReading, declared: re
   throw Error(`${what} is not an annotated constant, function or class`);
 }
 
-function graphModuleValue(g: GraphState, declared: readonly Node[], entries: readonly ModuleEntry[], what: string):
-    Omit<ValueRoot, "binding"> {
+function nodeTextsForReview(node: Node): string[] {
+  const sf = node.getSourceFile();
+  const own = node.getText(sf).trim();
+  const out = [own];
+  if (ts.isVariableDeclaration(node)) {
+    const stmt = node.parent?.parent;
+    if (stmt && ts.isVariableStatement(stmt)) {
+      const full = stmt.getText(sf).trim();
+      if (!out.includes(full)) out.push(full);
+    }
+  }
+  return out;
+}
+
+function graphModuleValue(
+    g: GraphState,
+    declared: readonly Node[],
+    entries: readonly ModuleEntry[],
+    what: string,
+    bindingInfo: { readonly specifier: string; readonly imported: string; readonly local: string; readonly isNode: boolean },
+): Omit<ValueRoot, "binding"> {
   for (const definition of entries.flatMap(e => e.definitions ?? [])) graphDefineSpec(g, definition);
   const callable = declared.filter(n => !ts.isModuleDeclaration(n));
+  const allowedOrigin = (node: Node): boolean =>
+    bindingInfo.isNode
+      ? g.idOf(node.getSourceFile()).includes("@types/node/")
+      : node.getSourceFile().isDeclarationFile;
   if (entries.length && entries.every(e => e.constant)) {
     const [entry] = entries;
     if (entries.length !== 1 || entries.some(e => e.stated.binders.length || e.stated.params.length || e.stated.rest || e.effect))
       throw Error(`${what} is reviewed as a constant with parameters or an effect`);
     let match: Node | undefined;
     if (entry && callable.length === 1) {
+      const expected = reviewedTexts(entry);
       for (const n of callable) {
-        if (ts.isPropertySignatureDeclaration(n) &&
-            g.idOf(n.getSourceFile()).includes("@types/node/") && n.getText(n.getSourceFile()) === entry.signature) {
+        if ((ts.isPropertySignatureDeclaration(n) || ts.isVariableDeclaration(n)) &&
+            allowedOrigin(n) && nodeTextsForReview(n).some(t => expected.includes(t))) {
           match = n;
           break;
         }
       }
     }
-    if (!entry || !match) throw Error(`${what} is not declared as reviewed: ${entries.map(e => e.signature).join(" ")}`);
+    if (!entry || !match) {
+      if (entry?.meta !== undefined) {
+        const found = callable.map(n => reviewedText(nodeTextsForReview(n).at(-1) ?? "")).join(" | ");
+        throw Error(
+          `${entry.meta.file}:${entry.meta.line}: module export \`${what}\` (${bindingInfo.specifier}) no longer matches @reviewed pin: ` +
+          `expected ${JSON.stringify(entry.signature)}, found ${JSON.stringify(found)}; re-audit and update the contract`,
+        );
+      }
+      throw Error(`${what} is not declared as reviewed: ${entries.map(e => e.signature).join(" ")}`);
+    }
     const source = match.getSourceFile();
+    const pkgPin: CheckedPackagePin | null = entry.meta?.packagePin !== undefined
+      ? verifyPackagePin(source.fileName, entry.meta.packagePin, entry.meta)
+      : null;
+    const prov = provenanceForEntry(
+      g.contracts, entry, "module",
+      { specifier: bindingInfo.specifier, imported: bindingInfo.imported, local: bindingInfo.local },
+      reviewedTexts(entry), entry.meta, pkgPin,
+    );
+    if (prov !== null) g.services.observations.contractUsed?.(prov);
     const span: Span = [match.getStart(source), match.end];
     return { declaration: { module: g.idOf(source), name: what, span }, construct: false, typeParams: [],
       type: { ...entry.stated.result, span } };
@@ -2544,7 +2607,7 @@ function graphModuleValue(g: GraphState, declared: readonly Node[], entries: rea
     ts.isTypeReferenceNode(variable.type) && ts.isIdentifier(variable.type.typeName) && !variable.type.typeArguments?.length
     ? variable.type.typeName : undefined;
   if (typeName && !(list && ts.isVariableDeclarationList(list) && (list.flags & ts.NodeFlags.Const) !== 0))
-    throw Error(`${what} is a variable Node's declarations do not declare \`const\``);
+    throw Error(`${what} is a variable ${bindingInfo.isNode ? "Node's" : "the module's"} declarations do not declare \`const\``);
   const callTyped = typeName ? graphTypeDeclarationsOf(g, typeName) : [];
   const [callInterface] = callTyped;
   const viaInterface = callInterface && callTyped.length === 1 && ts.isInterfaceDeclaration(callInterface)
@@ -2555,27 +2618,57 @@ function graphModuleValue(g: GraphState, declared: readonly Node[], entries: rea
     graphTypeDeclarationsOf(g, base.expression).every(d => g.libraryFile(d.getSourceFile()));
   if (viaInterface && !(viaInterface.heritageClauses ?? []).every(clause => clause.types.every(functionBase)))
     throw Error(`${what}'s declared type has a base other than Function`);
-  const overloads = viaInterface
+  const overloads: readonly Node[] = viaInterface
     ? viaInterface.members.filter(ts.isCallSignatureDeclaration)
-    : callable.filter((n): n is ts.FunctionDeclaration | ts.MethodSignatureDeclaration =>
-      (ts.isFunctionDeclaration(n) && !n.body) || ts.isMethodSignatureDeclaration(n));
+    : callable.filter(n =>
+      (ts.isFunctionDeclaration(n) && !n.body) ||
+      ts.isMethodSignatureDeclaration(n) ||
+      (!bindingInfo.isNode && ts.isVariableDeclaration(n) && n.type !== undefined && ts.isFunctionTypeNode(n.type)));
   if (viaInterface && overloads.length !== viaInterface.members.length)
     throw Error(`${what}'s declared type has members besides its call signatures`);
   if (!overloads.length || (!viaInterface && overloads.length !== callable.length) ||
-      overloads.some(o => !g.idOf(o.getSourceFile()).includes("@types/node/")))
-    throw Error(`${what} is not a function Node's declarations declare, as the audited library-modules spec states it`);
+      overloads.some(o => !allowedOrigin(o))) {
+    if (bindingInfo.isNode) {
+      throw Error(`${what} is not a function Node's declarations declare, as the audited library-modules spec states it`);
+    }
+    throw Error(`${what} (${bindingInfo.specifier}) must resolve to an external .d.ts declaration to use a foreign contract`);
+  }
   const forms: { module: string; span: Span; term: FunctionTerm }[] = [];
+  let binders: string[] | null = null;
   for (const entry of entries) {
     const texts = reviewedTexts(entry);
-    let match: ts.CallSignatureDeclaration | ts.FunctionDeclaration | ts.MethodSignatureDeclaration | undefined;
+    let match: Node | undefined;
     for (const o of overloads) {
-      if (texts.includes(o.getText(o.getSourceFile()))) { match = o; break; }
+      if (nodeTextsForReview(o).some(t => texts.includes(t))) { match = o; break; }
     }
-    if (!match) throw Error(`${what} is not declared as reviewed: ${entry.signature}`);
+    if (!match) {
+      if (entry.meta !== undefined) {
+        const found = overloads.map(o => reviewedText(nodeTextsForReview(o).at(-1) ?? "")).join(" | ");
+        throw Error(
+          `${entry.meta.file}:${entry.meta.line}: module export \`${what}\` (${bindingInfo.specifier}) no longer matches @reviewed pin: ` +
+          `expected ${JSON.stringify(entry.signature)}, found ${JSON.stringify(found)}; re-audit and update the contract`,
+        );
+      }
+      throw Error(`${what} is not declared as reviewed: ${entry.signature}`);
+    }
     const source = match.getSourceFile();
-    const mod = g.idOf(source);
+    const pkgPin: CheckedPackagePin | null = entry.meta?.packagePin !== undefined
+      ? verifyPackagePin(source.fileName, entry.meta.packagePin, entry.meta)
+      : null;
+    const prov = provenanceForEntry(
+      g.contracts, entry, "module",
+      { specifier: bindingInfo.specifier, imported: bindingInfo.imported, local: bindingInfo.local },
+      texts, entry.meta, pkgPin,
+    );
+    if (prov !== null) g.services.observations.contractUsed?.(prov);
+    const rawMod = g.idOf(source);
+    const mod = isDeclarationFilePath(rawMod) ? rawMod : (entry.meta?.file ?? rawMod);
     const span: Span = [match.getStart(source), match.end];
     const effect = entry.effect ?? ordinaryEffect;
+    if (binders === null) binders = [...entry.stated.binders];
+    else if (JSON.stringify(binders) !== JSON.stringify(entry.stated.binders)) {
+      throw Error(`${what} states overloads with different type parameters`);
+    }
     const plain: FunctionTerm = { k: "function", effect, receiver: null,
       params: entry.stated.params, rest: entry.stated.rest ?? null, result: entry.stated.result, span };
     if (!entry.promise) {
@@ -2599,8 +2692,123 @@ function graphModuleValue(g: GraphState, declared: readonly Node[], entries: rea
   if (!first) throw Error(`${what} has no reviewed overload`);
   const terms: FunctionTerm[] = [];
   for (const f of forms) terms.push(f.term);
-  return { declaration: { module: first.module, name: what, span: first.span }, construct: false, typeParams: [],
+  const typeParams: SourceTypeParameter<TypeTerm>[] = (binders ?? []).map(name => ({ name, bound: null, resolution: null }));
+  return { declaration: { module: first.module, name: what, span: first.span }, construct: false, typeParams,
     type: oneTerm(terms, first.span) };
+}
+
+function isDeclarationFilePath(path: string): boolean {
+  return path.endsWith(".d.ts") || path.endsWith(".d.mts") || path.endsWith(".d.cts");
+}
+
+/** Resolve an ambient declaration (`declare function` or `declare const`) through
+ * explicitly adopted `@origin ambient` contract entries, verifying every overload
+ * matches its `@reviewed` text verbatim and recording user-contract provenance. */
+function graphAmbientContractValue(
+    g: GraphState,
+    declared: readonly Node[],
+    entries: readonly GlobalEntry[],
+    what: string,
+): Omit<ValueRoot, "binding"> {
+  for (const definition of entries.flatMap(e => e.definitions ?? [])) graphDefineSpec(g, definition);
+  const resolveStated = (s: NonNullable<GlobalEntry["stated"]>): Stated =>
+    typeof s === "function"
+      ? s(
+          (name, args) => graphLibraryReference(g, emptyDeclarationReading, name, args),
+          (kind, args) => graphCollectionView(g, emptyDeclarationReading, kind, args),
+          element => graphCollectionIterator(g, emptyDeclarationReading, element),
+        )
+      : s;
+  const resolveForms = (f: NonNullable<GlobalEntry["forms"]>): Stated[] =>
+    typeof f === "function"
+      ? f(
+          (name, args) => graphLibraryReference(g, emptyDeclarationReading, name, args),
+          (kind, args) => graphCollectionView(g, emptyDeclarationReading, kind, args),
+          element => graphCollectionIterator(g, emptyDeclarationReading, element),
+        )
+      : f;
+
+  const matchedNodes = new Set<Node>();
+  const terms: TypeTerm[] = [];
+  let firstModule: string | null = null;
+  let firstSpan: Span | null = null;
+  let binders: string[] | null = null;
+
+  for (const entry of entries) {
+    const match = declared.find(n => nodeTextsForReview(n).includes(entry.signature));
+    if (!match) {
+      const loc = entry.meta ? `${entry.meta.file}:${entry.meta.line}` : what;
+      const found = declared.map(n => reviewedText(nodeTextsForReview(n).at(-1) ?? "")).join(" | ");
+      throw Error(
+        `${loc}: ambient declaration \`${what}\` no longer matches @reviewed pin: ` +
+        `expected ${JSON.stringify(entry.signature)}, found ${JSON.stringify(found)}; ` +
+        `re-audit the declaration and update the contract`,
+      );
+    }
+    matchedNodes.add(match);
+    const source = match.getSourceFile();
+    const rawMod = g.idOf(source);
+    const mod = isDeclarationFilePath(rawMod) ? rawMod : (entry.meta?.file ?? rawMod);
+    const span: Span = [match.getStart(source), match.end];
+    if (firstModule === null) { firstModule = mod; firstSpan = span; }
+    const prov = provenanceForEntry(
+      g.contracts, entry, "ambient", { specifier: ambientSpecifier, local: what },
+      [entry.signature], entry.meta, null,
+    );
+    if (prov !== null) g.services.observations.contractUsed?.(prov);
+
+    const entryForms: Stated[] = entry.forms !== undefined
+      ? resolveForms(entry.forms)
+      : entry.stated !== undefined ? [resolveStated(entry.stated)] : [];
+    if (entryForms.length === 0) {
+      throw Error(`${entry.meta ? `${entry.meta.file}:${entry.meta.line}` : what}: ambient contract for \`${what}\` states no signature`);
+    }
+    // `declare const x: T;` (where T is a value or function type) has empty params & no rest
+    // and its `result` holds the full TypeTerm.
+    if (ts.isVariableDeclaration(match) && entryForms.length === 1) {
+      const only = entryForms[0];
+      if (only && only.params.length === 0 && only.rest === undefined && only.binders.length === 0) {
+        terms.push({ ...only.result, span });
+        continue;
+      }
+    }
+    for (const form of entryForms) {
+      if (binders === null) binders = [...form.binders];
+      else if (JSON.stringify(binders) !== JSON.stringify(form.binders)) {
+        throw Error(`${what}: ambient contract overloads state different type parameters`);
+      }
+      const effect = form.effect ?? entry.effect ?? ordinaryEffect;
+      terms.push({
+        k: "function",
+        effect,
+        receiver: null,
+        params: form.params,
+        rest: form.rest ?? null,
+        result: form.result,
+        span,
+      });
+    }
+  }
+  const unreviewed = declared.find(n => !matchedNodes.has(n));
+  if (unreviewed !== undefined) {
+    const firstMeta = entries[0]?.meta;
+    const loc = firstMeta ? `${firstMeta.file}:${firstMeta.line}` : what;
+    throw Error(
+      `${loc}: ambient declaration \`${what}\` has an unreviewed overload: ` +
+      `${JSON.stringify(reviewedText(nodeTextsForReview(unreviewed).at(-1) ?? ""))}; ` +
+      `audit and pin every overload in the contract`,
+    );
+  }
+  if (firstModule === null || firstSpan === null || terms.length === 0) {
+    throw Error(`${what}: ambient contract matched no declaration`);
+  }
+  const typeParams: SourceTypeParameter<TypeTerm>[] = (binders ?? []).map(name => ({ name, bound: null, resolution: null }));
+  return {
+    declaration: { module: firstModule, name: what, span: firstSpan },
+    construct: false,
+    typeParams,
+    type: terms.length === 1 && terms[0] !== undefined ? terms[0] : { k: "intersection", parts: terms, span: firstSpan },
+  };
 }
 
 function graphComputedContext(g: GraphState, reading: DeclarationReading): ComputedContext {
@@ -3978,7 +4186,7 @@ function graphNamespaceFunction(g: GraphState, binding: { name: string; at: Iden
     nodes: readonly Node[]): Omit<ValueRoot, "binding"> | null {
   const { checker, client, services } = g;
   const member = binding.imported === "default" ? undefined : binding.imported.slice("default.".length);
-  const entries = moduleEntries(binding.specifier, "default");
+  const entries = moduleEntries(binding.specifier, "default", g.contracts.modules);
   const what = `the default import of ${binding.specifier}`;
   const symbol = checker.getSymbolAtLocation(binding.at);
   if (!symbol) throw Error(`TypeScript binds no ${what}`);
@@ -4007,6 +4215,17 @@ function graphNamespaceFunction(g: GraphState, binding: { name: string; at: Iden
     const entry = declaration ? entries.find(e => e.member === memberNameStr && e.signature === written) : undefined;
     if (!entry)
       throw Error(`${memberNameStr === undefined ? binding.name : `${binding.name}.${memberNameStr}`}(…) is not declared as reviewed: ${text}`);
+    if (declaration && entry.meta !== undefined) {
+      const pkgPin: CheckedPackagePin | null = entry.meta.packagePin !== undefined
+        ? verifyPackagePin(declaration.getSourceFile().fileName, entry.meta.packagePin, entry.meta)
+        : null;
+      const prov = provenanceForEntry(
+        g.contracts, entry, "module",
+        { specifier: binding.specifier, imported: binding.imported, local: binding.name },
+        reviewedTexts(entry), entry.meta, pkgPin,
+      );
+      if (prov !== null) g.services.observations.contractUsed?.(prov);
+    }
     return entry;
   };
   const lowered = (call: ts.CallExpression): boolean => {
@@ -4118,14 +4337,19 @@ function collectImportsAndRoots(g: GraphState): void {
             specifier: binding.specifier, span: binding.span }, graphValueOf(g, emptyDeclarationReading, nodes, binding.name, graphBindingGuard(g, binding), graphBoundHostEnum(g, binding, enums))));
         continue;
       }
-      const reviewed = direct ? moduleEntries(binding.specifier, binding.imported)
-        : origin !== null && exported !== null ? moduleEntries(origin, exported) : [];
+      const reviewedNode = direct ? moduleEntries(binding.specifier, binding.imported, g.contracts.modules)
+        : origin !== null && exported !== null ? moduleEntries(origin, exported, g.contracts.modules) : [];
+      const reviewedExternal = !direct && origin === null && !binding.typeOnly
+        ? moduleEntries(binding.specifier, binding.imported, g.contracts.modules)
+        : [];
+      const reviewed = reviewedNode.length > 0 ? reviewedNode : reviewedExternal;
+      const isNodeModule = direct || origin !== null;
       const module = binding.specifier.startsWith("node:") ? binding.specifier.slice("node:".length) : binding.specifier;
       if (!binding.typeOnly && (module === "assert" || (module === "assert/strict" &&
           binding.imported !== "default" && !binding.imported.startsWith("default."))))
         throw Error(`${binding.name} of ${binding.specifier} is read through the default import of node:assert/strict alone`);
       if (!binding.typeOnly && (binding.imported === "default" || binding.imported.startsWith("default.")) &&
-          moduleEntries(binding.specifier, "default").some(e => e.member !== undefined)) {
+          moduleEntries(binding.specifier, "default", g.contracts.modules).some(e => e.member !== undefined)) {
         const val = graphNamespaceFunction(g, binding, nodes);
         if (val) g.outputs.values.push(toValueRoot({ local: binding.name, imported: binding.imported,
           specifier: binding.specifier, span: binding.span }, val));
@@ -4156,7 +4380,9 @@ function collectImportsAndRoots(g: GraphState): void {
           find(client);
         }
         g.outputs.values.push(toValueRoot({ local: binding.name, imported: binding.imported,
-          specifier: binding.specifier, span: binding.span }, graphModuleValue(g, nodes, reviewed, binding.name)));
+          specifier: binding.specifier, span: binding.span }, graphModuleValue(g, nodes, reviewed, binding.name, {
+            specifier: binding.specifier, imported: binding.imported, local: binding.name, isNode: isNodeModule,
+          })));
         continue;
       }
       if (value && (direct || origin !== null)) throw unreviewed();
@@ -4227,6 +4453,14 @@ function collectImportsAndRoots(g: GraphState): void {
     const at: Span = statement ? [statement.getStart(client), statement.end] : span;
     try {
       const resolvedNodes = graphResolveDeclarations(g, identifier, identifier.text);
+      const ambientContracts = g.contracts.globals.filter(
+        e => e.origin === "ambient" && e.global === identifier.text && e.member === undefined,
+      );
+      if (ambientContracts.length > 0) {
+        g.outputs.values.push(toValueRoot({ local: identifier.text, imported: identifier.text, specifier: ambientSpecifier,
+          span: at }, graphAmbientContractValue(g, resolvedNodes, ambientContracts, identifier.text)));
+        continue;
+      }
       const valueIndex = g.outputs.values.length;
       g.outputs.values.push(toValueRoot({ local: identifier.text, imported: identifier.text, specifier: ambientSpecifier,
         span: at }, graphValueOf(g, emptyDeclarationReading, resolvedNodes, identifier.text)));
@@ -4472,13 +4706,20 @@ function collectPrototypes(g: GraphState): void {
   }
   g.work.arraysAt = rootsRequested.arrays ?? null;
   for (const [kind, { at, demand }] of primitiveDemands) {
-    const entries = demandedSpecEntries(primitiveSpec[kind], demand);
+    const entries = demandedSpecEntries(g.contracts.primitives[kind], demand);
     if (entries.length === 0) continue;
     try {
       const separators = kind === "string" && entries.some(e => e.name === "split") ? splitSeparators(client) : [];
       const definition = primitivePrototype(checker, client, ov, kind, separators, entries);
-      g.outputs.primitiveProtos.push(definition);
       const name = primitivePrototypeName(kind);
+      for (const entry of entries) {
+        const prov = provenanceForEntry(
+          g.contracts, entry, "prototype", { owner: name, member: entry.name },
+          [entry.signature], entry.meta, null,
+        );
+        if (prov !== null) g.services.observations.contractUsed?.(prov);
+      }
+      g.outputs.primitiveProtos.push(definition);
       g.outputs.values.push({ binding: { local: name, imported: name, specifier: prototypeSpecifier, span: at },
         declaration: definition.declaration, construct: false, typeParams: [],
         type: { k: "reference", reference: { name: definition.declaration.name, span: at, arguments: [],
@@ -4488,11 +4729,18 @@ function collectPrototypes(g: GraphState): void {
     }
   }
   if (functionDemand) {
-    const entries = demandedSpecEntries(functionSpec, functionDemand.demand);
+    const entries = demandedSpecEntries(g.contracts.functionProto, functionDemand.demand);
     if (entries.length > 0) {
       const at = functionDemand.at;
       try {
         const definition = functionPrototype(checker, client, ov, entries);
+        for (const entry of entries) {
+          const prov = provenanceForEntry(
+            g.contracts, entry, "prototype", { owner: functionPrototypeName, member: entry.name },
+            [entry.signature], entry.meta, null,
+          );
+          if (prov !== null) g.services.observations.contractUsed?.(prov);
+        }
         g.outputs.primitiveProtos.push(definition);
         g.outputs.values.push({ binding: { local: functionPrototypeName, imported: functionPrototypeName,
             specifier: prototypeSpecifier, span: at },
@@ -5070,7 +5318,19 @@ function collectGlobalValues(g: GraphState): void {
         clean: (n, w) => graphClean(g, n, w),
         valueScope: (node, what) => graphValueScope(g, emptyDeclarationReading, node, what),
         partners: g.cache.partners,
-        spec: globalsSpec,
+        spec: g.contracts.globals,
+        onEntry: (entry, declFile) => {
+          if (!g.contracts.userEntries.has(entry) || entry.meta === undefined) return;
+          const pkgPin: CheckedPackagePin | null = entry.meta.packagePin !== undefined
+            ? verifyPackagePin(declFile, entry.meta.packagePin, entry.meta)
+            : null;
+          const prov = provenanceForEntry(
+            g.contracts, entry, "global",
+            { specifier: globalSpecifier, local: first.text, global: entry.global, ...(entry.member === undefined ? {} : { member: entry.member }) },
+            [entry.signature], entry.meta, pkgPin,
+          );
+          if (prov !== null) g.services.observations.contractUsed?.(prov);
+        },
         test: (span, test) => operationAnswers.globalTest?.(span, test),
         intrinsic: (span, name) => {
           graphListIntrinsics(g, span, [name]);
@@ -5120,7 +5380,7 @@ function collectGlobalValues(g: GraphState): void {
   if (firstMeta) {
     const at: Span = [firstMeta.getStart(client), firstMeta.end];
     try {
-      selectImportMeta(checker, metaUses, { identityOf: idOf, libraryFile, clean: (n, w) => graphClean(g, n, w), spec: globalsSpec,
+      selectImportMeta(checker, metaUses, { identityOf: idOf, libraryFile, clean: (n, w) => graphClean(g, n, w), spec: g.contracts.globals,
         intrinsic: (span, name) => {
           graphListIntrinsics(g, span, [name]);
           operationAnswers.globalIntrinsic?.(span, name);
@@ -6535,6 +6795,14 @@ function buildCollectionContext(g: GraphState, records: Set<string>): Declaratio
       }
     },
     ownClass: (node) => graphProgramFile(g, node.getSourceFile()) && !graphAmbient(node) && node.parent === node.getSourceFile(),
+    interfaceSpecs: g.contracts.interfaces,
+    onInterfaceEntry: (iface, entry) => {
+      const prov = provenanceForEntry(
+        g.contracts, entry, "interface", { owner: iface, member: entry.name },
+        [entry.signature], entry.meta, null,
+      );
+      if (prov !== null) g.services.observations.contractUsed?.(prov);
+    },
     collecting: (node, key) => {
       if (node && key !== null && ts.isClassDeclaration(node) && graphProgramFile(g, node.getSourceFile()) && !graphAmbient(node))
         g.work.programClasses.add(key);
@@ -6567,10 +6835,11 @@ function closeAndFinalizeGraph(g: GraphState, initialApplications: WrittenApplic
     arrayAt: () => g.work.arraysAt ?? values[0]?.binding.span ?? roots[0]?.root.binding.span ?? [0, 0],
     arrayPrototype: allDefs => {
       if (policy.arraySpec) return arrayPrototype(checker, client, ov, policy.arraySpec, policy.arraySpec);
+      const activeArray = g.contracts.array;
       const demand = emptyKeyDemand();
       mergeKeyDemand(demand, g.work.arrayDemand);
       const knownSymbols = new Map<number, string>();
-      for (const entry of arraySpec) {
+      for (const entry of activeArray) {
         const m = /^\[Symbol\.(\w+)\]$/.exec(entry.name);
         if (!m?.[1]) continue;
         const id = ov.wellKnownSymbol(m[1]);
@@ -6581,7 +6850,15 @@ function closeAndFinalizeGraph(g: GraphState, initialApplications: WrittenApplic
         ...values.map(v => v.type),
         ...applications.flatMap(a => [...a.args, ...a.bounds]),
       ], knownSymbols, demand);
-      return arrayPrototype(checker, client, ov, demandedSpecEntries(arraySpec, demand), arraySpec);
+      const demanded = demandedSpecEntries(activeArray, demand);
+      for (const entry of demanded) {
+        const prov = provenanceForEntry(
+          g.contracts, entry, "prototype", { owner: "[[Array.prototype]]", member: entry.name },
+          [entry.signature], entry.meta, null,
+        );
+        if (prov !== null) g.services.observations.contractUsed?.(prov);
+      }
+      return arrayPrototype(checker, client, ov, demanded, activeArray);
     },
   });
   const { definitions } = collected;

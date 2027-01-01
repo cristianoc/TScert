@@ -43,6 +43,7 @@ import { enclosingBinders } from "./computed-types.mts";
 import { aliasMeaning, definitionKey, deferredInAst, deferredInModule, elaboratePreconditionWithRecords, recordShape, settleTerm, type NamedRecords } from "./named-record.mts";
 // declaration-graph.mts collects the declarations the source reaches: the declaration document the Fragment carries for Lean to lower.
 import { declarationSpanOf, expressionAt, type DeclarationObservations, type LibraryType, type SeenDiagnostic } from "./declaration-core.mts";
+import { loadActiveContracts, type ActiveContracts, type ContractProvenance } from "./user-contracts.mts";
 import { libraryArguments, libraryTerm } from "./declaration-elaborate.mts";
 import { collectDeclarationsFromServices, exactOptionalOf, rootedAtModule, type Answered,
   type BindingAnswers, type BindingRequests, type BlockType, type DeclarationServices,
@@ -1440,10 +1441,12 @@ export type ImportedModule = { absolute: string; location: string };
  * host family (HOST-FAMILIES.md, "Residuals"), where the checked file made
  * one. */
 export type ModuleRequest = { absolute: string; location: string; tsconfigPath: string | undefined;
-  selection: ReadonlyMap<string, readonly TagValue[]> | undefined };
+  selection: ReadonlyMap<string, readonly TagValue[]> | undefined;
+  adopted?: readonly string[];
+  contracts?: ActiveContracts };
 /** An imported module lowered, as `M`, with the program modules it imports
  * functions from; or the gate's refusal of it. */
-export type LoweredModule<M> = { module: M; imported: ImportedModule[]; refused?: never } | { refused: string };
+export type LoweredModule<M> = { module: M; imported: ImportedModule[]; provenance?: ContractProvenance[]; refused?: never } | { refused: string };
 /** The name of a module stage's read of the run's selection of the host
  * family `marker`. */
 export const selectionRead = (marker: string): string => `selection/${marker}`;
@@ -1478,6 +1481,15 @@ export function parseFile(file: string, carriesContext: boolean = false,
   });
 }
 
+function loadContractsOrGateFail(tsconfigPath: string | undefined, adopted: readonly string[]): ActiveContracts {
+  try {
+    return loadActiveContracts(tsconfigPath, adopted);
+  } catch (error) {
+    passToolFailure(error);
+    throw new Error(`gate: ${messageOf(error)}`, { cause: error });
+  }
+}
+
 /** The fragment of `file` as `parseFile` gives it, as its JSON text, each
  * imported module lowered by `lower` (the parse stage's: `module`, an
  * observed stage of its own) and spliced into the document as its text, in
@@ -1486,9 +1498,13 @@ export function parseFile(file: string, carriesContext: boolean = false,
  * in document order, as `parseFile` refuses it. */
 export function parseFragment(file: string, tsconfigPath: string | undefined, resolutionFile: string,
   seen: (diagnostic: SeenDiagnostic) => void, lower: (request: ModuleRequest) => LoweredModule<ModuleText>,
-  omitted: ReadonlySet<string> = new Set<string>(), selection?: ReadonlyMap<string, readonly TagValue[]>): string {
+  omitted: ReadonlySet<string> = new Set<string>(), selection?: ReadonlyMap<string, readonly TagValue[]>,
+  adopted: readonly string[] = [], contractUsed?: (provenance: ContractProvenance) => void,
+  activeContracts?: ActiveContracts): string {
   return failingAsTool(file, () => {
-    const { ast, modules } = parseModules(file, false, tsconfigPath, resolutionFile, seen, lower, omitted, selection);
+    const contracts = activeContracts ?? loadContractsOrGateFail(tsconfigPath, adopted);
+    const { ast, modules } = parseModules(file, false, tsconfigPath, resolutionFile, seen, lower, omitted, selection,
+      adopted, contracts, contractUsed);
     const text = JSON.stringify(ast);
     if (typeof text !== "string") throw Error("tool failure: JSON.stringify produced no text");
     requireWellFormedText(text, "gate");
@@ -1598,7 +1614,9 @@ function refusedPlace(absolute: string, tsconfigPath: string | undefined, refusa
 export function lowerModule(request: ModuleRequest): LoweredModule<ModuleAst> {
   release(null);
   let lowered: Lowered;
+  const provenance: ContractProvenance[] = [];
   try {
+    const contracts = request.contracts ?? loadContractsOrGateFail(request.tsconfigPath, request.adopted ?? []);
     const selection = request.selection;
     // Each read of the run's selection, by family, is a read of the stage's
     // named input (STAGE-STORE.md, "Shared work").
@@ -1610,9 +1628,13 @@ export function lowerModule(request: ModuleRequest): LoweredModule<ModuleAst> {
         noteInput(selectionRead(marker), JSON.stringify(tags ?? null) ?? "null");
         return tags;
       } } : {};
-    const lowering = (leftOut: ModuleLeftOut): Lowered => rootedAtModule(request.absolute, () =>
-      lowerFile(request.absolute, false, request.tsconfigPath,
-        request.absolute, undefined, request.location, familyArg, new Set<string>(), leftOut));
+    const lowering = (leftOut: ModuleLeftOut): Lowered => {
+      provenance.length = 0;
+      return rootedAtModule(request.absolute, () =>
+        lowerFile(request.absolute, false, request.tsconfigPath,
+          request.absolute, undefined, request.location, familyArg, new Set<string>(), leftOut,
+          contracts, p => provenance.push(p)));
+    };
     // A refusal located in a function declaration leaves that function
     // out, and one located in the module's top-level code leaves that code
     // out; the module is lowered again, until it lowers or a refusal is
@@ -1659,7 +1681,7 @@ export function lowerModule(request: ModuleRequest): LoweredModule<ModuleAst> {
   }
   // A module's lowering is its entry (`location` is given).
   if (!lowered.module) throw Error("tool failure: an imported module lowered without its entry");
-  return { module: lowered.module, imported: lowered.imported };
+  return { module: lowered.module, imported: lowered.imported, ...(provenance.length > 0 ? { provenance } : {}) };
 }
 
 /** `lowerModule`'s lowering with the module's entry as text. */
@@ -1668,7 +1690,11 @@ export function lowerModuleText(request: ModuleRequest): LoweredModule<ModuleTex
   if (lowered.refused !== undefined) return lowered;
   const text = JSON.stringify(lowered.module);
   if (typeof text !== "string") throw Error("tool failure: JSON.stringify produced no text");
-  return { module: { text, illFormed: wellFormedTextRefusal(text, "gate") }, imported: lowered.imported };
+  return {
+    module: { text, illFormed: wellFormedTextRefusal(text, "gate") },
+    imported: lowered.imported,
+    ...(lowered.provenance !== undefined ? { provenance: lowered.provenance } : {}),
+  };
 }
 
 /** The fragment of `file` without its modules, and each program module it
@@ -1677,7 +1703,9 @@ export function lowerModuleText(request: ModuleRequest): LoweredModule<ModuleTex
 function parseModules<M>(file: string, carriesContext: boolean, tsconfigPath: string | undefined,
   resolutionFile: string, seen: ((diagnostic: SeenDiagnostic) => void) | undefined,
   lower: (request: ModuleRequest) => LoweredModule<M>, omitted: ReadonlySet<string> = new Set<string>(),
-  givenSelection?: ReadonlyMap<string, readonly TagValue[]>):
+  givenSelection?: ReadonlyMap<string, readonly TagValue[]>,
+  adopted: readonly string[] = [], contracts?: ActiveContracts,
+  contractUsed?: (provenance: ContractProvenance) => void):
   { ast: Ast; modules: M[] } {
   // One tag selection of each host family for the run (HOST-FAMILIES.md,
   // "Residuals"): the caller's shared selection when given, otherwise the
@@ -1690,7 +1718,8 @@ function parseModules<M>(file: string, carriesContext: boolean, tsconfigPath: st
       noteInput(selectionRead(marker), JSON.stringify(tags ?? null) ?? "null");
       return tags;
     } } : { selected: s => { selection = s; } };
-  const main = lowerFile(file, carriesContext, tsconfigPath, resolutionFile, seen, null, family, omitted);
+  const main = lowerFile(file, carriesContext, tsconfigPath, resolutionFile, seen, null, family, omitted,
+    noneLeftOut, contracts, contractUsed);
   // The file's parser compiler is released before any module is lowered: a
   // module's lowering uses none of its state, and a stage nested in this one
   // holds the ledger of every compiler it uses (STAGE-STORE.md, "Shared
@@ -1702,8 +1731,15 @@ function parseModules<M>(file: string, carriesContext: boolean, tsconfigPath: st
   for (let next = work.shift(); next; next = work.shift()) {
     if (done.has(next.location)) continue;
     done.add(next.location);
-    const lowered = lower({ absolute: next.absolute, location: next.location, tsconfigPath, selection });
+    const lowered = lower({
+      absolute: next.absolute, location: next.location, tsconfigPath, selection,
+      ...(adopted.length > 0 ? { adopted } : {}),
+      ...(contracts !== undefined ? { contracts } : {}),
+    });
     if (lowered.refused !== undefined) continue;
+    if (lowered.provenance !== undefined && contractUsed !== undefined) {
+      for (const p of lowered.provenance) contractUsed(p);
+    }
     modules.push(lowered.module);
     work.push(...lowered.imported);
   }
@@ -3082,7 +3118,8 @@ function buildDeclarationEnumAnswers(gate: Gate): EnumAnswers {
 
 function buildDeclarationObservations(gate: Gate, written: WrittenPrecondition[],
     seen: ((diagnostic: SeenDiagnostic) => void) | undefined,
-    familySelected: ((selection: ReadonlyMap<string, readonly TagValue[]>) => void) | undefined): DeclarationObservations {
+    familySelected: ((selection: ReadonlyMap<string, readonly TagValue[]>) => void) | undefined,
+    contractUsed: ((provenance: ContractProvenance) => void) | undefined): DeclarationObservations {
   return {
     hostGuard: (local, entry, domain, field, tags) => {
       gate.hostGuards.set(local, { domain, field, tags, onUndefined: entry.onUndefined });
@@ -3097,6 +3134,7 @@ function buildDeclarationObservations(gate: Gate, written: WrittenPrecondition[]
     exactOptional: value => { gate.exactOptional = value; },
     ...(seen !== undefined ? { seen } : {}),
     ...(familySelected !== undefined ? { familySelected } : {}),
+    ...(contractUsed !== undefined ? { contractUsed } : {}),
   };
 }
 
@@ -3171,7 +3209,9 @@ function collectAndRegisterDeclarations(source: SourceFile, project: Project, ga
     resolutionFile: string, tsconfigPath: string | undefined,
     seen: ((diagnostic: SeenDiagnostic) => void) | undefined, location: string | null,
     family: { given?: (marker: string) => readonly TagValue[] | undefined;
-      selected?: (selection: ReadonlyMap<string, readonly TagValue[]>) => void }): Ast["declarations"] {
+      selected?: (selection: ReadonlyMap<string, readonly TagValue[]>) => void },
+    contracts?: ActiveContracts,
+    contractUsed?: (provenance: ContractProvenance) => void): Ast["declarations"] {
   let declarations: Ast["declarations"] = { roots: [], definitions: [], values: [], symbols: [], applications: [] };
   const builtinsAt: Node | undefined = bv.firstArray ?? (location !== null || partitioned.importNodes.length ? source : undefined);
   const first = firstDeclarationRoot(partitioned, bv, ops, ct, builtinsAt);
@@ -3187,7 +3227,10 @@ function collectAndRegisterDeclarations(source: SourceFile, project: Project, ga
     const written: WrittenPrecondition[] = [];
     const services: DeclarationServices = {
       input: { client: source, ...(tsconfigPath !== undefined ? { tsconfigPath } : {}) },
-      policy: family.given !== undefined ? { familySelection: family.given } : {},
+      policy: {
+        ...(family.given !== undefined ? { familySelection: family.given } : {}),
+        ...(contracts !== undefined ? { contracts } : {}),
+      },
       rootsRequested: buildDeclarationRootRequests(source, gate, ctx, partitioned, bv, members, first, builtinsAt),
       bindingsRequested: buildDeclarationBindingRequests(gate, bv, ops, ct),
       operationsRequested: buildDeclarationOperationRequests(gate, ops),
@@ -3197,7 +3240,7 @@ function collectAndRegisterDeclarations(source: SourceFile, project: Project, ga
       operationAnswers: buildDeclarationOperationAnswers(gate),
       typeAnswers: buildDeclarationTypeAnswers(source, gate, partitioned, bv),
       enumAnswers: buildDeclarationEnumAnswers(gate),
-      observations: buildDeclarationObservations(gate, written, seen, family.selected),
+      observations: buildDeclarationObservations(gate, written, seen, family.selected, contractUsed),
     };
     try {
       declarations = collectDeclarationsFromServices(resolutionFile, services);
@@ -3395,7 +3438,8 @@ function lowerFile(file: string, carriesContext: boolean,
   seen: ((diagnostic: SeenDiagnostic) => void) | undefined, location: string | null,
   family: { given?: (marker: string) => readonly TagValue[] | undefined;
     selected?: (selection: ReadonlyMap<string, readonly TagValue[]>) => void },
-  omitted: ReadonlySet<string> = new Set<string>(), moduleLeftOut: ModuleLeftOut = noneLeftOut): Lowered {
+  omitted: ReadonlySet<string> = new Set<string>(), moduleLeftOut: ModuleLeftOut = noneLeftOut,
+  contracts?: ActiveContracts, contractUsed?: (provenance: ContractProvenance) => void): Lowered {
   const absolute = resolve(file);
   const text = readText(absolute);
   // An imported module's lowering reads its project rooted at the module.
@@ -3411,7 +3455,7 @@ function lowerFile(file: string, carriesContext: boolean,
   const ops = scanOperations(source, ctx, carriesContext);
   const ct = scanClassesAndTypes(source, gate, ctx, partitioned, bv.rooted, bv.blockNames, carriesContext);
   const declarations = collectAndRegisterDeclarations(source, project, gate, ctx, partitioned, bv, ops, ct,
-    members, memberNodes, resolutionFile, tsconfigPath, seen, location, family);
+    members, memberNodes, resolutionFile, tsconfigPath, seen, location, family, contracts, contractUsed);
   return lowerDeclarationsAndInit(source, checker, gate, ctx, partitioned, members, declarations,
     file, resolve(resolutionFile), text, carriesContext, tsconfigPath, location);
 }

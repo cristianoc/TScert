@@ -36,6 +36,8 @@ try {
     include: [],
     files: [
       join(repo, "pipeline/verify-source.mts"),
+      join(repo, "pipeline/contracts-cli.mts"),
+      join(repo, "tools/contract-harness.mts"),
       join(repo, "dev/tscert-cli.mts"),
       join(repo, "tools/resolvable.d.ts"),
     ],
@@ -56,6 +58,7 @@ try {
   copyFileSync(join(repo, "LICENSE"), join(artifact, "LICENSE"));
   copyFileSync(join(repo, "README.md"), join(artifact, "README.md"));
   copyFileSync(join(repo, "docs/AGENT-GUIDE.md"), join(artifact, "AGENT-GUIDE.md"));
+  copyFileSync(join(repo, "docs/AUDITING-CONTRACTS.md"), join(artifact, "AUDITING-CONTRACTS.md"));
 
   writeFileSync(join(artifact, "package.json"), JSON.stringify({
     name: "@cristianoc/tscert",
@@ -75,7 +78,10 @@ try {
     dependencies: { typescript: manifestField("tools/package.json", "dependencies", "typescript") },
     exports: {
       "./effects": { types: "./tools/resolvable.d.ts" },
+      "./contract-helpers": { types: "./tools/contracts/helpers.d.ts" },
+      "./contract-test": "./tools/contract-harness.mjs",
       "./agent-guide": "./AGENT-GUIDE.md",
+      "./auditing-contracts": "./AUDITING-CONTRACTS.md",
     },
   }, null, 2) + "\n");
 

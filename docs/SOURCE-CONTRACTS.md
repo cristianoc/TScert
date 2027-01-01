@@ -126,6 +126,18 @@ mechanism: strictly typechecked `.d.ts` files under
   requires a live Node check exercising every bounded signature (or an explicit
   exemption where Node lacks the host API); `--contracts=ts` prints both
   `requires` and `ensures`.
+- **User-adopted foreign contracts.**
+  The same declarative `.d.ts` language, loader (`tools/foreign-contracts.mts`),
+  trust checks (`checkTrust`), `@requires`/`@ensures` elaboration, and Node test
+  harness (`tools/contract-harness.mts`) are exposed to users via
+  `tools/user-contracts.mts`, `tscert.contracts.json` / `--adopt`, and
+  `tscert contracts <scaffold|check|pin|test>`. Language-level tags
+  (`@lowering`, `@intrinsic`, `interface Intrinsics`, `@absentHook`,
+  `@symbolMark`, `@openRead`, `@openReadReceiver`, `@view`, `@hostTag`,
+  `@prototype`) stay with the verifier and are refused in user contracts;
+  user-adopted contracts are never auto-loaded from `node_modules/` and are
+  always attributed to the user's project in `--contracts`. See
+  [AUDITING-CONTRACTS.md](AUDITING-CONTRACTS.md).
 - **Built-in exceptions.**
   Only language- and calculus-internal contracts remain in code: the resolution
   intrinsics (`%Await%`, `%AsyncReturn%`, `%PromiseResolve%`, `%Stable%`), the

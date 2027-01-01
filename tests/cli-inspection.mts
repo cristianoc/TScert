@@ -212,8 +212,8 @@ function main(): void {
     assert.match(demandOut.stdout, /%String\.prototype\.charAt/);
     assert.match(demandOut.stdout, /: \[1, 2\]/);
     const demandColor = runCliProc([demandFile, "-dcalculus", "-dcontracts", "--color"], 0, env);
-    assert.match(demandColor.stdout, /\x1b\[33m-\x1b\[0m Assumed values:/);
-    assert.doesNotMatch(demandColor.stdout, /\x1b\[1;31m-\x1b\[0m \x1b\[31mAssumed values:/);
+    assert.match(demandColor.stdout, /\x1b\[33m-\x1b\[0m Assumed values \[supplied by TScert\]:/);
+    assert.doesNotMatch(demandColor.stdout, /\x1b\[1;31m-\x1b\[0m \x1b\[31mAssumed values/);
     assert.doesNotMatch(demandColor.stdout, /sym\x1b\[36m#\d+\x1b\[0m/);
 
     // 13. Refusal trace, stopped-node entry facts, and edge fact projection:

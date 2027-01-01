@@ -7,7 +7,7 @@
  * trust fields the host meets. */
 import { join } from "node:path";
 import type { ExactElementWrite, TypeDefinition, TypeTerm } from "./declaration-types.mts";
-import { checkStatedTrust, type BuiltinTrust } from "./builtin-trust.mts";
+import { checkStatedTrust, type BuiltinTrust, type ContractMeta } from "./builtin-trust.mts";
 import { collectDefinitions, loadTypeContracts } from "./foreign-contracts.mts";
 import { moduleLocation } from "./url-strings.mts";
 
@@ -26,6 +26,8 @@ export type TypeEntry = {
   /** The type arguments TypeScript must give the name, where its
    * declaration takes any, when it types a value from its context. */
   arguments?: TypeTerm[];
+  /** Source file, line, pin, and audit metadata parsed from the `.d.ts` contract. */
+  meta?: ContractMeta;
 };
 
 const at: [number, number] = [0, 0];
@@ -201,8 +203,12 @@ export function namesView(t: TypeTerm): Effects<{ values: "any"; spines: "grow" 
 /** The entry stating `name`, where every part TypeScript binds it to as a
  * type is one of the entry's, exactly as reviewed; null where no entry names
  * it or none of the parts is one it reviews. */
-export function typeEntry(name: string, parts: readonly { origin: string; heading: string }[]): TypeEntry | null {
-  const entry = typesSpec.find(e => e.name === name);
+export function typeEntry(
+  name: string,
+  parts: readonly { origin: string; heading: string }[],
+  spec: readonly TypeEntry[] = typesSpec,
+): TypeEntry | null {
+  const entry = spec.find(e => e.name === name);
   const reviewed = (p: { origin: string; heading: string }): boolean =>
     !!entry?.parts.some(r => r.origin === p.origin && r.heading === p.heading);
   if (!entry || !parts.some(reviewed)) return null;

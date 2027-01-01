@@ -13,6 +13,7 @@ import { classificationOf, readClassification, type UnsupportedClassification } 
 import { messageOf, passToolFailure } from "../tools/thrown.mts";
 import { activeFamilies } from "../tools/family-activation.mts";
 import { compilerImplementation } from "../tools/compiler-channel.mts";
+import type { ActiveContracts, CheckedFilePin, CheckedPackagePin, ContractProvenance } from "../tools/user-contracts.mts";
 import type { InProcessCall } from "./in-process-execution.mts";
 import { invokeNested } from "./stages.mts";
 
@@ -22,14 +23,16 @@ import { invokeNested } from "./stages.mts";
  * module is lowered by a stage of its own (`moduleCall`), nested in the
  * parse. */
 export function parseCall(bytes: Buffer, file: string, tsconfigPath: string | undefined, resolution: string,
-    omitted: readonly string[] = [], selection?: ReadonlyMap<string, readonly TagValue[]>): InProcessCall<Parsed> {
+    omitted: readonly string[] = [], selection?: ReadonlyMap<string, readonly TagValue[]>,
+    adopted: readonly string[] = [], activeContracts?: ActiveContracts): InProcessCall<Parsed> {
   return {
     stage: "parse",
     inputs: [{ role: "source", bytes }, { role: "file", bytes: file }, { role: "resolution", bytes: resolution },
       { role: "project", bytes: tsconfigPath ?? "" }, { role: "families", bytes: JSON.stringify(activeFamilies()) },
       { role: "omitted", bytes: JSON.stringify([...omitted].sort()) },
+      ...(adopted.length > 0 ? [{ role: "adopted", bytes: JSON.stringify([...adopted].sort()) }] : []),
       ...(selection ? [{ role: "selection", bytes: "given" }] : [])],
-    run: () => inDeclarationAttempt(() => parseStage(file, tsconfigPath, resolution, omitted, selection)),
+    run: () => inDeclarationAttempt(() => parseStage(file, tsconfigPath, resolution, omitted, selection, adopted, activeContracts)),
     codec: parsedCodec,
     observed: selection ? { compiler: compilerImplementation, inputs: (name) => {
       const marker = selectionMarker(name);
@@ -57,10 +60,12 @@ export function diagnosticsCall(file: string, tsconfigPath: string | undefined):
  * the run's tag selection of each host family and the active family
  * descriptions: an observed stage, nested in the parse that reaches it. */
 export function moduleCall(request: ModuleRequest): InProcessCall<LoweredModule<ModuleText>> {
+  const adopted = request.adopted ?? [];
   return {
     stage: "module",
     inputs: [{ role: "module", bytes: request.absolute }, { role: "location", bytes: request.location },
       { role: "project", bytes: request.tsconfigPath ?? "" }, { role: "families", bytes: JSON.stringify(activeFamilies()) },
+      ...(adopted.length > 0 ? [{ role: "adopted", bytes: JSON.stringify([...adopted].sort()) }] : []),
       // Whether the run gives a selection; its contents are read by family.
       { role: "selection", bytes: request.selection ? "given" : "" }],
     run: () => inDeclarationAttempt(() => lowerModuleText(request)),
@@ -73,27 +78,46 @@ export function moduleCall(request: ModuleRequest): InProcessCall<LoweredModule<
   };
 }
 
-/** A parse's value: its Fragment as text, or its refusal, and the TypeScript
- * errors its gate read. */
+/** A parse's value: its Fragment as text, or its refusal, the TypeScript
+ * errors its gate read, and provenance for any user-adopted contracts applied. */
 export type Parsed = {
   code: number;
   out: string;
   detail: string;
   seen: SeenDiagnostic[];
   classification?: UnsupportedClassification;
+  provenance?: ContractProvenance[];
 };
+
+function dedupProvenance(list: readonly ContractProvenance[]): ContractProvenance[] {
+  const out: ContractProvenance[] = [];
+  const seen = new Set<string>();
+  for (const item of list) {
+    const key = JSON.stringify(item);
+    if (!seen.has(key)) {
+      seen.add(key);
+      out.push(item);
+    }
+  }
+  return out;
+}
 
 /** The parser run on `file`, read in the project `tsconfigPath` (or its own)
  * with imports resolved as `resolution`'s, by a compiler opened for it and
  * released after it, each imported module lowered by its stage, the
  * `omitted` functions read at their declared signatures. */
 function parseStage(file: string, tsconfigPath: string | undefined, resolution: string,
-    omitted: readonly string[], selection?: ReadonlyMap<string, readonly TagValue[]>): Parsed {
+    omitted: readonly string[], selection?: ReadonlyMap<string, readonly TagValue[]>,
+    adopted: readonly string[] = [], activeContracts?: ActiveContracts): Parsed {
   const seen: SeenDiagnostic[] = [];
+  const provenanceRaw: ContractProvenance[] = [];
   closeParser();
   try {
-    return { code: 0, out: parseFragment(file, tsconfigPath, resolution, (d) => seen.push(d),
-      (request) => invokeNested(moduleCall(request)).value, new Set(omitted), selection), detail: "", seen };
+    const out = parseFragment(file, tsconfigPath, resolution, (d) => seen.push(d),
+      (request) => invokeNested(moduleCall(request)).value, new Set(omitted), selection,
+      adopted, (p) => provenanceRaw.push(p), activeContracts);
+    const provenance = dedupProvenance(provenanceRaw);
+    return { code: 0, out, detail: "", seen, ...(provenance.length > 0 ? { provenance } : {}) };
   } catch (error) {
     // A tool failure is no result: the stage fails, and nothing is stored.
     passToolFailure(error);
@@ -144,6 +168,82 @@ const readSeenList = (value: unknown): SeenDiagnostic[] => {
   return value.map(readSeen);
 };
 
+function readStringArray(value: unknown, what: string): string[] {
+  if (!Array.isArray(value) || value.some((v) => typeof v !== "string")) throw Error(`${what} is malformed`);
+  return value.map((v) => String(v));
+}
+
+function readPackagePin(value: unknown): CheckedPackagePin | null {
+  if (value === null) return null;
+  const name = field(value, "name"), version = field(value, "version"), status = field(value, "status");
+  if (!exactly(value, ["name", "version", "status"]) || typeof name !== "string" || typeof version !== "string" || status !== "matched")
+    throw Error("a stored contract package pin is malformed");
+  return { name, version, status };
+}
+
+function readFilePin(value: unknown): CheckedFilePin {
+  const path = field(value, "path"), sha256 = field(value, "sha256"), status = field(value, "status");
+  if (!exactly(value, ["path", "sha256", "status"]) || typeof path !== "string" || typeof sha256 !== "string" || status !== "matched")
+    throw Error("a stored contract file pin is malformed");
+  return { path, sha256, status };
+}
+
+function readProvenanceTarget(value: unknown): ContractProvenance["target"] {
+  if (typeof value !== "object" || value === null || Array.isArray(value))
+    throw Error("a stored contract provenance target is malformed");
+  const allowed = new Set(["specifier", "imported", "local", "global", "member", "owner", "typeName"]);
+  for (const k of Object.keys(value)) {
+    if (!allowed.has(k)) throw Error(`a stored contract provenance target has unknown field ${k}`);
+  }
+  const optStr = (k: string): string | undefined => {
+    const v = field(value, k);
+    if (v === undefined) return undefined;
+    if (typeof v !== "string") throw Error(`stored contract provenance target.${k} is malformed`);
+    return v;
+  };
+  const specifier = optStr("specifier"), imported = optStr("imported"), local = optStr("local");
+  const global = optStr("global"), member = optStr("member"), owner = optStr("owner"), typeName = optStr("typeName");
+  return {
+    ...(specifier === undefined ? {} : { specifier }),
+    ...(imported === undefined ? {} : { imported }),
+    ...(local === undefined ? {} : { local }),
+    ...(global === undefined ? {} : { global }),
+    ...(member === undefined ? {} : { member }),
+    ...(owner === undefined ? {} : { owner }),
+    ...(typeName === undefined ? {} : { typeName }),
+  };
+}
+
+function readProvenance(value: unknown): ContractProvenance {
+  const kind = field(value, "kind"), target = field(value, "target"), file = field(value, "file");
+  const line = field(value, "line"), spec = field(value, "spec"), reviewed = field(value, "reviewed");
+  const packagePin = field(value, "packagePin"), filePins = field(value, "filePins");
+  const tests = field(value, "tests"), overrides = field(value, "overrides");
+  const keys = ["kind", "target", "file", "line", "spec", "reviewed", "packagePin", "filePins", "tests", "overrides"];
+  if (!exactly(value, keys) ||
+      (kind !== "ambient" && kind !== "module" && kind !== "global" && kind !== "prototype" && kind !== "interface" && kind !== "type") ||
+      typeof file !== "string" || typeof line !== "number" || typeof spec !== "string" ||
+      !Array.isArray(filePins) || !(overrides === null || typeof overrides === "string"))
+    throw Error("a stored contract provenance record is malformed");
+  return {
+    kind,
+    target: readProvenanceTarget(target),
+    file,
+    line,
+    spec,
+    reviewed: readStringArray(reviewed, "stored contract provenance reviewed"),
+    packagePin: readPackagePin(packagePin),
+    filePins: filePins.map(readFilePin),
+    tests: readStringArray(tests, "stored contract provenance tests"),
+    overrides,
+  };
+}
+
+function readProvenanceList(value: unknown): ContractProvenance[] {
+  if (!Array.isArray(value)) throw Error("stored contract provenance is no list");
+  return value.map(readProvenance);
+}
+
 /** An imported module of a stored module value, field by field. */
 function readImported(value: unknown): ImportedModule {
   const absolute = field(value, "absolute"), location = field(value, "location");
@@ -159,12 +259,17 @@ export const moduleCodec: { encode: (value: LoweredModule<ModuleText>) => Buffer
     const value: unknown = JSON.parse(bytes.toString("utf8"));
     const refused = field(value, "refused");
     if (exactly(value, ["refused"]) && typeof refused === "string") return { refused };
-    const module = field(value, "module"), imported = field(value, "imported");
+    const module = field(value, "module"), imported = field(value, "imported"), provenance = field(value, "provenance");
     const text = field(module, "text"), illFormed = field(module, "illFormed");
-    if (!exactly(value, ["module", "imported"]) || !exactly(module, ["text", "illFormed"]) || typeof text !== "string" ||
+    const keys = provenance === undefined ? ["module", "imported"] : ["module", "imported", "provenance"];
+    if (!exactly(value, keys) || !exactly(module, ["text", "illFormed"]) || typeof text !== "string" ||
         !(illFormed === null || typeof illFormed === "string") || !Array.isArray(imported))
       throw Error("a stored module is malformed");
-    return { module: { text, illFormed }, imported: imported.map(readImported) };
+    return {
+      module: { text, illFormed },
+      imported: imported.map(readImported),
+      ...(provenance === undefined ? {} : { provenance: readProvenanceList(provenance) }),
+    };
   },
 };
 
@@ -174,8 +279,10 @@ export const parsedCodec: { encode: (value: Parsed) => Buffer; decode: (bytes: B
   decode: (bytes: Buffer): Parsed => {
     const value: unknown = JSON.parse(bytes.toString("utf8"));
     const code = field(value, "code"), out = field(value, "out"), detail = field(value, "detail");
-    const classification = field(value, "classification");
-    const keys = classification === undefined ? ["code", "out", "detail", "seen"] : ["code", "out", "detail", "seen", "classification"];
+    const classification = field(value, "classification"), provenance = field(value, "provenance");
+    const keys = ["code", "out", "detail", "seen",
+      ...(classification === undefined ? [] : ["classification"]),
+      ...(provenance === undefined ? [] : ["provenance"])];
     if (!exactly(value, keys) || typeof code !== "number" || typeof out !== "string" ||
         typeof detail !== "string" || (code === 0 && classification !== undefined))
       throw Error("a stored parse is malformed");
@@ -185,6 +292,7 @@ export const parsedCodec: { encode: (value: Parsed) => Buffer; decode: (bytes: B
       detail,
       seen: readSeenList(field(value, "seen")),
       ...(classification === undefined ? {} : { classification: readClassification(classification) }),
+      ...(provenance === undefined ? {} : { provenance: readProvenanceList(provenance) }),
     };
   },
 };

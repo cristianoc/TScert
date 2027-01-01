@@ -261,8 +261,11 @@ make help                                              # all targets
 - **Source & contracts:** [SOURCE-MODEL.md](docs/SOURCE-MODEL.md),
   [SOURCE-ELABORATION.md](docs/SOURCE-ELABORATION.md),
   [SOURCE-CONTRACTS.md](docs/SOURCE-CONTRACTS.md),
-  [tools/contracts/README.md](tools/contracts/README.md) (declarative `.d.ts`
-  foreign contracts and `dev/host-audit.mts` library auditing),
+  [AUDITING-CONTRACTS.md](docs/AUDITING-CONTRACTS.md) (auditing, pinning,
+  testing, and adopting user foreign contracts via `tscert contracts`),
+  [tools/contracts/README.md](tools/contracts/README.md) (TScert's own
+  declarative `.d.ts` foreign contracts and `dev/host-audit.mts` library
+  auditing),
   [SOURCE-FRAGMENT.md](docs/SOURCE-FRAGMENT.md),
   [ANNOTATIONS.md](docs/ANNOTATIONS.md), [AGENT-GUIDE.md](docs/AGENT-GUIDE.md).
 - **Benchmarks & development:** [CENSUS.md](docs/CENSUS.md),

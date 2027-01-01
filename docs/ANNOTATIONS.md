@@ -494,6 +494,29 @@ export function getConfig(): Effects<{ "@state": "any" }, Config> {
 }
 ```
 
+## Foreign contract pinning and adoption tags
+
+Declarative foreign contract files (`.d.ts` files in `tools/contracts/` or
+explicitly adopted by a user project via `tscert.contracts.json` or `--adopt`,
+see [AUDITING-CONTRACTS.md](AUDITING-CONTRACTS.md)) are read by
+`tools/foreign-contracts.mts` and support these JSDoc metadata tags in addition
+to `@requires`, `@ensures`, `@spec`, `@reviewed`, `@origin`, `@onThrow`,
+`@stores`, `@callsArgs`, and `@passesOwnAllocations`:
+
+- **`@package <name>@<version>`**: pins the enclosing npm package name and
+  exact `package.json` version for a `declare module` or declaration contract;
+  verification fails closed if the installed version differs.
+- **`@pin <relative-path> sha256:<hex>`**: pins a file's SHA-256 digest
+  relative to the contract `.d.ts` file (for example, a local JavaScript
+  implementation); verification fails closed if the file changes.
+- **`@override`**: explicitly authorizes a user-adopted contract entry to
+  replace an overlapping non-`@lowering` built-in library contract (recorded in
+  `--contracts`). Without `@override`, overlap with TScert's contracts is
+  refused.
+- **`@tests <relative-path>`**: records a Node test script run by
+  `tscert contracts test` and surfaced neutrally in `--contracts` (never run
+  during verification).
+
 ## What is inferred, and where an annotation is required
 
 TScert infers the types of locals and of functions written as arguments,
