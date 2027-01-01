@@ -32,7 +32,7 @@ import {
 import {
   elaborateRequires, ensuresTags, requiresTags, type ClauseParameter, type PathType,
 } from "./bound-annotations.mts";
-import { checkTrust, signatureEffects, throwBound, type BuiltinTrust } from "./builtin-trust.mts";
+import { checkTrust, signatureEffects, throwBound, type BuiltinTrust, type ContractMeta, type FilePin, type PackagePin } from "./builtin-trust.mts";
 import type { HostClass } from "./host-operations.mts";
 import type { PrimitiveKind, SpecEntry } from "./array-prototype.mts";
 import type { GlobalEntry, Stated } from "./library-globals.mts";
@@ -76,8 +76,9 @@ const onSpine = (c: Change): SpineChange => c === "init" || c === "scalar" ? "ke
 const knownTags = new Set([
   // Trust metadata
   "spec", "onThrow", "stores", "callsArgs", "passesOwnAllocations",
-  // Upstream pinning & declaration metadata
-  "reviewed", "origin", "from", "drop", "unbound", "binders", "bound", "typeArgs",
+  // Upstream pinning, adoption, and declaration metadata
+  "reviewed", "origin", "package", "pin", "override", "tests",
+  "from", "drop", "unbound", "binders", "bound", "typeArgs",
   "value", "constructs", "construct", "constant",
   // Nominal / stated type / host / intrinsic metadata
   "nominal", "typeModule", "symbolMark", "absentHook", "requiredBy",
@@ -92,6 +93,12 @@ const knownTags = new Set([
   "shallowCopy", "receiverGrows", "returnsReceiver", "elementWrite",
   "elements", "requiresElements", "minSpine", "resultElementsFrom",
 ]);
+
+/** Language-level tags that stay with the verifier and are refused in user-adopted contracts. */
+const languageLevelTagNames: readonly string[] = [
+  "lowering", "intrinsic", "absentHook", "requiredBy", "symbolMark",
+  "openRead", "openReadReceiver", "view", "hostTag", "prototype",
+];
 
 /** Library placeholder module names rewritten when a GlobalEntry or Intrinsic
  * resolves standard library / collection view / Promise references. */
@@ -155,6 +162,66 @@ function singleTag(doc: ParsedJsDoc, name: string, where: string): string | unde
 
 function multiTag(doc: ParsedJsDoc, name: string): readonly string[] {
   return doc.tags.get(name) ?? [];
+}
+
+/** Parse `@package <name>@<version>` (supports scoped names such as `@acme/math@1.2.3`). */
+export function parsePackagePin(raw: string, where: string): PackagePin {
+  const trimmed = raw.trim();
+  const at = trimmed.lastIndexOf("@");
+  if (at <= 0 || at === trimmed.length - 1) {
+    throw Error(`${where}: @package must be '<name>@<version>', got ${JSON.stringify(raw)}`);
+  }
+  const name = trimmed.slice(0, at).trim();
+  const version = trimmed.slice(at + 1).trim();
+  if (!name || !version || /\s/.test(name) || /\s/.test(version)) {
+    throw Error(`${where}: @package must be '<name>@<version>', got ${JSON.stringify(raw)}`);
+  }
+  return { name, version };
+}
+
+/** Parse `@pin <path> sha256:<64-lowercase-hex>`. */
+export function parseFilePin(raw: string, where: string): FilePin {
+  const match = /^(\S+)\s+sha256:([0-9a-f]{64})$/.exec(raw.trim());
+  if (match === null || !match[1] || !match[2]) {
+    throw Error(`${where}: @pin must be '<relative-path> sha256:<64-hex>', got ${JSON.stringify(raw)}`);
+  }
+  return { path: match[1], sha256: match[2] };
+}
+
+function collectLanguageTags(doc: ParsedJsDoc, outerDoc?: ParsedJsDoc): string[] {
+  const found: string[] = [];
+  for (const tag of languageLevelTagNames) {
+    if (doc.tags.has(tag) || outerDoc?.tags.has(tag)) found.push(tag);
+  }
+  return found;
+}
+
+function metaFromDoc(
+  doc: ParsedJsDoc,
+  fileName: string,
+  line: number,
+  where: string,
+  spec: string,
+  outerDoc?: ParsedJsDoc,
+): ContractMeta {
+  const pkgRaw = singleTag(doc, "package", where) ?? (outerDoc ? singleTag(outerDoc, "package", where) : undefined);
+  const packagePin = pkgRaw === undefined ? undefined : parsePackagePin(pkgRaw, where);
+  const pinRaws = [...(outerDoc ? multiTag(outerDoc, "pin") : []), ...multiTag(doc, "pin")];
+  const filePins = pinRaws.map(r => parseFilePin(r, where));
+  const tests = [...(outerDoc ? multiTag(outerDoc, "tests") : []), ...multiTag(doc, "tests")]
+    .map(t => t.trim()).filter(Boolean);
+  const override = doc.tags.has("override") || outerDoc?.tags.has("override") === true;
+  const languageTags = collectLanguageTags(doc, outerDoc);
+  return {
+    file: fileName,
+    line,
+    spec,
+    ...(packagePin === undefined ? {} : { packagePin }),
+    ...(filePins.length === 0 ? {} : { filePins }),
+    ...(tests.length === 0 ? {} : { tests }),
+    ...(override ? { override: true } : {}),
+    ...(languageTags.length === 0 ? {} : { languageTags }),
+  };
 }
 
 function hostFromDoc(doc: ParsedJsDoc, where: string): HostClass {
@@ -228,6 +295,7 @@ type ParsedCallable = {
   readonly ret: ParsedReturn;
   readonly doc: ParsedJsDoc;
   readonly rawText: string;
+  readonly line: number;
 };
 
 type EffectVarBinding = {
@@ -1008,6 +1076,8 @@ export type LoadOptions = {
   readonly definitions?: ReadonlyMap<string, TypeDefinition>;
   readonly companions?: ReadonlyMap<string, readonly string[]>;
   readonly viewsUnion?: TypeTerm;
+  /** When true, attach source provenance and pinning metadata (`meta`) to every parsed entry. */
+  readonly recordMeta?: boolean;
 };
 
 class ContractParser {
@@ -1027,6 +1097,7 @@ class ContractParser {
   private readonly externalDefinitions: ReadonlyMap<string, TypeDefinition>;
   private readonly externalCompanions: ReadonlyMap<string, readonly string[]>;
   private readonly viewsUnion: TypeTerm | undefined;
+  private readonly recordMeta: boolean;
 
   constructor(text: string, fileName: string, options?: LoadOptions) {
     this.text = text;
@@ -1036,10 +1107,20 @@ class ContractParser {
     this.externalDefinitions = options?.definitions ?? new Map<string, TypeDefinition>();
     this.externalCompanions = options?.companions ?? new Map<string, readonly string[]>();
     this.viewsUnion = options?.viewsUnion;
+    this.recordMeta = options?.recordMeta === true;
     for (const [name, def] of this.externalDefinitions) {
       this.nominalIdentities.set(name, def.declaration);
     }
     this.prescanNominalTypes();
+  }
+
+  private lineOf(pos: number): number {
+    return this.text.slice(0, pos).split("\n").length;
+  }
+
+  private buildMeta(doc: ParsedJsDoc, line: number, where: string, spec: string, outerDoc?: ParsedJsDoc): { meta: ContractMeta } | Record<string, never> {
+    if (!this.recordMeta) return {};
+    return { meta: metaFromDoc(doc, this.fileName, line, where, spec, outerDoc) };
   }
 
   private recordOpenReadTags(doc: ParsedJsDoc, fallbackKey?: string): void {
@@ -1214,7 +1295,7 @@ class ContractParser {
             globals.push(...ns.globals);
             intrinsics.push(...ns.intrinsics);
           } else if (this.current() === SyntaxKind.ModuleKeyword) {
-            modules.push(...this.parseModule());
+            modules.push(...this.parseModule(trivia));
           } else if (this.current() === SyntaxKind.FunctionKeyword) {
             globals.push(...this.parseGlobalFunction(trivia));
           } else {
@@ -1370,6 +1451,7 @@ class ContractParser {
       hostGetters: HostGetterContract[],
       hostSetters: HostSetterContract[],
   ): void {
+    const ifaceLine = this.lineOf(this.scanner.getTokenStart());
     this.expect(SyntaxKind.InterfaceKeyword, "'interface'");
     const ifaceName = this.takeName();
     const whereIface = `${this.fileName}:${ifaceName}`;
@@ -1391,7 +1473,7 @@ class ContractParser {
     const typeModule = singleTag(ifaceDoc, "typeModule", whereIface);
     if (typeModule !== undefined) {
       this.parseStatedTypeInterface(
-        ifaceName, ifaceDoc, typeModule, ifaceBinders, bases, outTypes, typeMemberTrust, hostGetters, hostSetters,
+        ifaceName, ifaceLine, ifaceDoc, typeModule, ifaceBinders, bases, outTypes, typeMemberTrust, hostGetters, hostSetters,
       );
       return;
     }
@@ -1524,6 +1606,7 @@ class ContractParser {
           ...(single.ret.resultAsExtraArgs?.length ? { resultAsExtraArgs: single.ret.resultAsExtraArgs } : {}),
           ...(boundsMap.size === 0 ? {} : { bounds: boundsMap }),
           ...(singleEffect === undefined ? {} : { effect: singleEffect }),
+          ...this.buildMeta(first.doc, first.line, where, trust.spec, ifaceDoc),
         });
         continue;
       }
@@ -1597,6 +1680,7 @@ class ContractParser {
         ...(boundsMap.size === 0 ? {} : { bounds: boundsMap }),
         ...(hoistEffect === undefined ? {} : { effect: hoistEffect }),
         stated: finalStated,
+        ...this.buildMeta(first.doc, first.line, where, trust.spec, ifaceDoc),
       });
     }
     outInterfaces.set(ifaceName, entries);
@@ -1607,6 +1691,7 @@ class ContractParser {
    * and any `get`/`set` host accessor contracts. */
   private parseStatedTypeInterface(
       ifaceName: string,
+      ifaceLine: number,
       ifaceDoc: ParsedJsDoc,
       typeModule: string,
       ifaceBinders: readonly string[],
@@ -1763,6 +1848,7 @@ class ContractParser {
         parts,
         ...(viewFormat === undefined ? {} : { view: "bytes" }),
         ...(typeArgs === undefined ? {} : { arguments: typeArgs }),
+        ...this.buildMeta(ifaceDoc, ifaceLine, whereIface, singleTag(ifaceDoc, "spec", whereIface) ?? whereIface),
       });
     }
   }
@@ -1786,14 +1872,15 @@ class ContractParser {
     let pendingGroup: { name: string; overloads: ParsedCallable[] } | null = null;
     const flushPending = (): void => {
       if (pendingGroup === null) return;
-      entries.push(...this.emitGlobalCallable(nsGlobalName, pendingGroup.name, nsOrigin, pendingGroup.overloads));
+      entries.push(...this.emitGlobalCallable(nsGlobalName, pendingGroup.name, nsOrigin, pendingGroup.overloads, nsDoc));
       pendingGroup = null;
     };
     while (this.current() !== SyntaxKind.CloseBraceToken) {
       const trivia = this.triviaBefore();
+      const memberStart = this.scanner.getTokenStart();
       if (this.current() === SyntaxKind.FunctionKeyword) {
         this.next();
-        const callable = this.parseCallable([], whereNs, trivia);
+        const callable = this.parseCallable([], whereNs, trivia, memberStart);
         if (pendingGroup !== null && pendingGroup.name === callable.name && !callable.doc.tags.has("reviewed")) {
           pendingGroup.overloads.push(callable);
         } else {
@@ -1802,6 +1889,7 @@ class ContractParser {
         }
       } else if (this.current() === SyntaxKind.ConstKeyword) {
         flushPending();
+        const line = this.lineOf(memberStart);
         this.next();
         const member = this.takeName();
         const where = `${whereNs}.${member}`;
@@ -1809,7 +1897,7 @@ class ContractParser {
         const { type } = this.parseType([], []);
         this.expect(SyntaxKind.SemicolonToken, "';' after const declaration");
         const doc = parseJsDoc(trivia, where);
-        entries.push(...this.emitGlobalConstMember(nsGlobalName, member, nsOrigin, type, doc, where));
+        entries.push(...this.emitGlobalConstMember(nsGlobalName, member, nsOrigin, type, doc, where, line, nsDoc));
       } else {
         this.fail(`unsupported statement in namespace ${nsName}`);
       }
@@ -1899,12 +1987,14 @@ class ContractParser {
   }
 
   private parseGlobalFunction(trivia: string): GlobalEntry[] {
+    const start = this.scanner.getTokenStart();
     this.expect(SyntaxKind.FunctionKeyword, "'function'");
-    const callable = this.parseCallable([], this.fileName, trivia);
+    const callable = this.parseCallable([], this.fileName, trivia, start);
     return this.emitGlobalCallable(callable.name, undefined, undefined, [callable]);
   }
 
   private parseGlobalConst(trivia: string): GlobalEntry[] {
+    const constLine = this.lineOf(this.scanner.getTokenStart());
     this.expect(SyntaxKind.ConstKeyword, "'const'");
     const rawName = this.takeName();
     const whereConst = `${this.fileName}:${rawName}`;
@@ -1917,7 +2007,7 @@ class ContractParser {
     if (this.current() !== SyntaxKind.OpenBraceToken) {
       const { type } = this.parseType([], []);
       this.expect(SyntaxKind.SemicolonToken, "';' after declare const");
-      return this.emitGlobalConstMember(globalName, undefined, constOrigin, type, constDoc, whereConst);
+      return this.emitGlobalConstMember(globalName, undefined, constOrigin, type, constDoc, whereConst, constLine);
     }
 
     // Object-type global (`declare const Object: { ... };`, `declare const Uint8Array: { new (...): ...; };`)
@@ -1992,6 +2082,7 @@ class ContractParser {
           ...(outerEffect === undefined ? {} : { effect: outerEffect }),
           ...(single !== undefined ? { stated: single } : { forms: cleanedForms }),
           ...(defs.length === 0 ? {} : { definitions: defs }),
+          ...this.buildMeta(constDoc, constLine, whereConst, trust.spec),
         });
       }
       return entries;
@@ -2002,10 +2093,10 @@ class ContractParser {
       if (first === undefined) continue;
       if (first.isProperty) {
         const where = `${whereConst}.${first.name}`;
-        entries.push(...this.emitGlobalConstMember(globalName, first.name, constOrigin, first.ret.result, first.doc, where));
+        entries.push(...this.emitGlobalConstMember(globalName, first.name, constOrigin, first.ret.result, first.doc, where, first.line, constDoc));
       } else {
         const memberName = first.isConstruct || first.isCall ? undefined : first.name;
-        entries.push(...this.emitGlobalCallable(globalName, memberName, constOrigin, group.overloads));
+        entries.push(...this.emitGlobalCallable(globalName, memberName, constOrigin, group.overloads, constDoc));
       }
     }
     return entries;
@@ -2018,12 +2109,15 @@ class ContractParser {
       type: TypeTerm,
       doc: ParsedJsDoc,
       where: string,
+      line: number,
+      outerDoc?: ParsedJsDoc,
   ): GlobalEntry[] {
     const reviewedList = multiTag(doc, "reviewed");
     if (reviewedList.length === 0) throw Error(`${where}: global constant requires @reviewed`);
     const origin = singleTag(doc, "origin", where) ?? outerOrigin;
     const host = hostFromDoc(doc, where);
-    const trust = trustFromDoc(doc, where, [undefined]);
+    const trustEffects: readonly (CallEffect | undefined)[] = type.k === "function" ? [type.effect] : [undefined];
+    const trust = trustFromDoc(doc, where, trustEffects);
     const isConstant = doc.tags.has("constant");
     const lowerings = multiTag(doc, "lowering").reduce<LoweringSpec>(
       (acc, tag) => ({ ...acc, ...parseLoweringTag(tag, where) }),
@@ -2044,6 +2138,7 @@ class ContractParser {
       ...lowerings,
       ...(omitStated ? {} : { stated: { binders: [], params: [], result: type } }),
       ...(defs.length === 0 ? {} : { definitions: defs }),
+      ...this.buildMeta(doc, line, where, trust.spec, outerDoc),
     }));
   }
 
@@ -2052,6 +2147,7 @@ class ContractParser {
       member: string | undefined,
       outerOrigin: string | undefined,
       overloads: readonly ParsedCallable[],
+      outerDoc?: ParsedJsDoc,
   ): GlobalEntry[] {
     const first = overloads[0];
     if (first === undefined) return [];
@@ -2142,6 +2238,7 @@ class ContractParser {
           ...lowerings,
           ...(entryEffect === undefined ? {} : { effect: entryEffect }),
           ...(defs.length === 0 ? {} : { definitions: defs }),
+          ...this.buildMeta(first.doc, first.line, where, trust.spec, outerDoc),
         };
       }
       const singleForm = single !== undefined ? buildStated(single) : undefined;
@@ -2181,15 +2278,18 @@ class ContractParser {
               }
             : {}),
         ...(defs.length === 0 ? {} : { definitions: defs }),
+        ...this.buildMeta(first.doc, first.line, where, trust.spec, outerDoc),
       };
     });
   }
 
-  private parseModule(): ModuleEntry[] {
+  private parseModule(modTrivia: string): ModuleEntry[] {
     this.expect(SyntaxKind.ModuleKeyword, "'module'");
     if (this.current() !== SyntaxKind.StringLiteral) this.fail("expected string module specifier");
     const rawModule = this.scanner.getTokenValue();
     this.next();
+    const whereMod = `${this.fileName}:${rawModule}`;
+    const modDoc = parseJsDoc(modTrivia, whereMod);
     const moduleName = rawModule.startsWith("node:") ? rawModule.slice(5) : rawModule;
     this.expect(SyntaxKind.OpenBraceToken, "'{'");
     const entries: ModuleEntry[] = [];
@@ -2243,6 +2343,7 @@ class ContractParser {
           ...(lowering.lowering === undefined ? {} : { lowering: lowering.lowering }),
           ...(lowering.serialized === undefined ? {} : { serialized: lowering.serialized }),
           ...(defs.length === 0 ? {} : { definitions: defs }),
+          ...this.buildMeta(callable.doc, callable.line, where, trust.spec, modDoc),
         });
       }
     };
@@ -2286,6 +2387,7 @@ class ContractParser {
         }
         this.expect(SyntaxKind.CloseBraceToken, "'}'");
       } else if (this.current() === SyntaxKind.ConstKeyword) {
+        const constLine = this.lineOf(start);
         this.next();
         const name = this.takeName();
         const where = `${this.fileName}:${rawModule}.${name}`;
@@ -2296,7 +2398,8 @@ class ContractParser {
         const reviewedList = multiTag(doc, "reviewed");
         const [signature, ...alternatives] = reviewedList;
         if (signature === undefined) throw Error(`${where}: module const requires @reviewed`);
-        const trust = trustFromDoc(doc, where, [undefined]);
+        const trustEffects: readonly (CallEffect | undefined)[] = type.k === "function" ? [type.effect] : [undefined];
+        const trust = trustFromDoc(doc, where, trustEffects);
         const defs = collectDefinitions([type], this.allDefinitions(), this.allCompanions());
         entries.push({
           trust,
@@ -2307,6 +2410,7 @@ class ContractParser {
           constant: true,
           stated: { binders: [], params: [], result: type },
           ...(defs.length === 0 ? {} : { definitions: defs }),
+          ...this.buildMeta(doc, constLine, where, trust.spec, modDoc),
         });
       } else {
         this.expect(SyntaxKind.FunctionKeyword, "'function'");
@@ -2371,6 +2475,7 @@ class ContractParser {
         },
         doc,
         rawText,
+        line: this.lineOf(start),
       };
     }
 
@@ -2452,6 +2557,7 @@ class ContractParser {
       ret: { ...ret, hasWrapper: ret.hasWrapper || hasWrapper },
       doc,
       rawText,
+      line: this.lineOf(start),
     };
   }
 

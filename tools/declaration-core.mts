@@ -265,4 +265,6 @@ export interface DeclarationObservations {
   familySelected?: (selection: ReadonlyMap<string, readonly TagValue[]>) => void;
   /** The project's `exactOptionalPropertyTypes` under `strictNullChecks`. */
   exactOptional?: (value: boolean) => void;
+  /** Told each user-adopted contract entry applied during declaration collection. */
+  contractUsed?: (provenance: import("./user-contracts.mts").ContractProvenance) => void;
 }

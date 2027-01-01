@@ -48,6 +48,8 @@ export type SelectionContext = {
   /** A host collection's native iterator at `element`, for a statement that
    * takes one (`Array.from(map.values())`). */
   iterator: (element: TypeTerm) => TypeTerm;
+  /** Told each matched global contract entry and its declaring file path. */
+  onEntry?: (entry: GlobalEntry, declFile: string) => void;
 };
 
 /** Whether a reference is written: an assignment's target or an update's
@@ -228,9 +230,16 @@ function globalFunction(checker: Checker, name: string, uses: readonly Identifie
     // The declaration matched to an entry by its exact text.
     const declared = overload.getText(overload.getSourceFile());
     const text = reviewedText(declared);
-    const entry = globalEntry(context.spec, name, undefined, signature => signature === declared,
-      declarationOrigin(overload.getSourceFile(), context.libraryFile));
-    if (!entry) throw Error(`${what} is not in the audited library-globals spec: ${text}`);
+    const declOrigin = declarationOrigin(overload.getSourceFile(), context.libraryFile);
+    const entry = globalEntry(context.spec, name, undefined, signature => signature === declared, declOrigin);
+    if (!entry) {
+      const candidate = context.spec.find(e => e.global === name && e.member === undefined && (e.origin ?? "library") === declOrigin && e.meta !== undefined);
+      if (candidate?.meta !== undefined) {
+        throw Error(`${candidate.meta.file}:${candidate.meta.line}: ${what} declaration no longer matches @reviewed pin: expected ${JSON.stringify(candidate.signature)}, found ${JSON.stringify(text)}; re-audit and update the contract`);
+      }
+      throw Error(`${what} is not in the audited library-globals spec: ${text}`);
+    }
+    context.onEntry?.(entry, overload.getSourceFile().fileName);
     for (const definition of entry.definitions ?? []) context.define(definition);
     if (overload.typeParameters?.length && !entry.stated) throw Error(`${what} is generic`);
     if (entry && (entry.test || entry.intrinsic || entry.construct || entry.value || entry.admit))
@@ -452,13 +461,18 @@ const missingGlobalEntryErrors = new WeakMap<object, boolean>();
 function reviewedGlobalForms(context: SelectionContext, name: string, member: string | undefined,
     node: Node, what: string): ReviewedGlobalForms {
   const text = node.getText(node.getSourceFile()).trim();
-  const entry = globalEntry(context.spec, name, member, signature => signature === text,
-    declarationOrigin(node.getSourceFile(), context.libraryFile));
+  const declOrigin = declarationOrigin(node.getSourceFile(), context.libraryFile);
+  const entry = globalEntry(context.spec, name, member, signature => signature === text, declOrigin);
   if (!entry) {
+    const candidate = context.spec.find(e => e.global === name && e.member === member && (e.origin ?? "library") === declOrigin && e.meta !== undefined);
+    if (candidate?.meta !== undefined) {
+      throw Error(`${candidate.meta.file}:${candidate.meta.line}: ${what} declaration no longer matches @reviewed pin: expected ${JSON.stringify(candidate.signature)}, found ${JSON.stringify(text)}; re-audit and update the contract`);
+    }
     const missing = Error(`${what} is not in the audited library-globals spec: ${text}`);
     missingGlobalEntryErrors.set(missing, true);
     throw missing;
   }
+  context.onEntry?.(entry, node.getSourceFile().fileName);
   for (const definition of entry.definitions ?? []) context.define(definition);
   const written = entry.stated;
   const listed = entry.forms;
@@ -1135,10 +1149,16 @@ export function selectGlobal(checker: Checker, uses: readonly Identifier[], cont
   const declaredText = declaration.getText(declaration.getSourceFile()).trim();
   const constructed = variables.length === 1 ? globalEntry(context.spec, name, undefined,
     signature => signature === declaredText, declarationOrigin(declaration.getSourceFile(), context.libraryFile)) : undefined;
-  if (constructed?.constructs) return selectConstructedGlobal(checker, name, declaration, constructed, uses, context);
+  if (constructed?.constructs) {
+    context.onEntry?.(constructed, declaration.getSourceFile().fileName);
+    return selectConstructedGlobal(checker, name, declaration, constructed, uses, context);
+  }
   // A constant of the standard library (`GlobalEntry.constant`): its one
   // declaration as reviewed, every reference a read of the value.
-  if (constructed?.constant) return selectConstantGlobal(name, declaration, constructed, uses, context);
+  if (constructed?.constant) {
+    context.onEntry?.(constructed, declaration.getSourceFile().fileName);
+    return selectConstantGlobal(name, declaration, constructed, uses, context);
+  }
   // The interface the variable is annotated with, a plain or qualified name.
   const annotation = declaration.type;
   const written = annotation && ts.isTypeReferenceNode(annotation)

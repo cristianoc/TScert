@@ -228,6 +228,8 @@ run_test 80 "Trusted inputs" node tests/trusted-inputs.mts
 run_test 30 "Built-in trust fields" node tests/builtin-trust.mts
 # tests/native-contracts.mts enforces live Node-test coverage for every native bound contract across all registries and tests the declarative .d.ts contract loader.
 run_test 30 "Native bound contracts" node tests/native-contracts.mts
+# tests/user-contracts.mts checks user-adopted foreign contracts, Property 10 movable contracts, explicit adoption, pins, scope exclusions, caller @requires, CLI toolkit, and stage-store invalidation.
+run_test 120 "User-audited foreign contracts" node tests/user-contracts.mts
 # tests/tool-failures.mts forces a failure of the compiler's API at each kind of catching site: each is reported as a tool failure.
 run_test 75 "Tool failures stay tool failures" node tests/tool-failures.mts
 # The keyed closures are identified and hold no policy, store or orchestration module, and the stages' code reads the file system only through tools/files.mts; the observed stages' replay controls run beside the controls.

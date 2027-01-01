@@ -11,7 +11,7 @@ import type { HostClass } from "./host-operations.mts";
 import type { TypeDefinition, TypeTerm } from "./declaration-types.mts";
 import type { Span } from "./span.mts";
 import type { CallEffect } from "./type-graph.mts";
-import { checkTrust, type BuiltinTrust } from "./builtin-trust.mts";
+import { checkTrust, type BuiltinTrust, type ContractMeta } from "./builtin-trust.mts";
 import { typeCompanions, typeRegistry, views } from "./library-types.mts";
 import { loadGlobalContracts } from "./foreign-contracts.mts";
 import { moduleLocation } from "./url-strings.mts";
@@ -92,8 +92,10 @@ export type GlobalEntry = {
   effect?: CallEffect;
   /** The entry's classification against restricted values (`host-operations.mts`). */
   host: HostClass;
-  /** Where the reviewed declaration comes from (`library` default, or `@types/node`). */
+  /** Where the reviewed declaration comes from (`library` default, or `@types/node`, or `ambient`). */
   origin?: string;
+  /** Source file, line, pin, and audit metadata parsed from the `.d.ts` contract. */
+  meta?: ContractMeta;
 };
 
 /** What `Error` constructs, what a class extending it is beside its own

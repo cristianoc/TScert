@@ -36,9 +36,18 @@ npx tscert --batch src/a.ts src/b.ts --project .
 # Show TypeScript's own diagnostics alongside a refusal
 npx tscert src/file.ts --project . --typescript-errors
 
-# Inspect every external/library contract the verdict relies on
+# Inspect every external/library contract the verdict relies on (attributed to TScert vs. user project)
 npx tscert src/file.ts --project . --contracts
 npx tscert src/file.ts --project . --contracts=ts
+
+# Explicitly adopt a user-audited foreign contract (or list it in tscert.contracts.json)
+npx tscert src/file.ts --project . --adopt contracts/format.d.ts --contracts
+
+# Audit, check, pin, and test user foreign contracts (see AUDITING-CONTRACTS.md)
+npx tscert contracts scaffold --source src/file.ts --name format --impl src/format.js --out contracts/format.d.ts
+npx tscert contracts check contracts/format.d.ts
+npx tscert contracts pin --check --project .
+npx tscert contracts test contracts/format.d.ts
 
 # Human-readable summary of verdicts, effects, ensures, dependencies, and deterministic work
 npx tscert src/file.ts --project . --explain

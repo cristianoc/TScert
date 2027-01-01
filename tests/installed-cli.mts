@@ -198,6 +198,51 @@ try {
   const effRefJson: unknown = JSON.parse(run([effRefPath, "--project", "effects-proj"], 1));
   assert.equal(fieldOf(effRefJson, "status"), "unverified");
   console.log("installed tscert: bounded AtMost and stated Effects verified and refused");
+
+  // Shipped user-contract auditing toolkit (AUDITING-CONTRACTS.md, `tscert contracts`,
+  // `@cristianoc/tscert/contract-test`, `--adopt`, `--contracts`).
+  const auditGuide = readFileSync(join(cwd, "node_modules", "@cristianoc", "tscert", "AUDITING-CONTRACTS.md"), "utf8");
+  assert.match(auditGuide, /^# Auditing Foreign Contracts for TScert/m);
+  const auditDir = join(cwd, "audit-proj");
+  const contractsDir = join(auditDir, "contracts");
+  mkdirSync(contractsDir, { recursive: true });
+  writeFileSync(join(auditDir, "tsconfig.json"), JSON.stringify({
+    compilerOptions: {
+      strict: true, target: "es2022", module: "esnext", moduleResolution: "bundler",
+      types: ["@cristianoc/tscert/effects"],
+    },
+    include: ["*.ts"],
+  }));
+  writeFileSync(join(auditDir, "format.mjs"), "export function format(x) { return String(x); }\n");
+  writeFileSync(join(auditDir, "total.ts"), [
+    "declare function format(x: number): string;",
+    "export function total(xs: number[]): number {",
+    "  let n = 0;",
+    "  for (let i = 0; i < xs.length; i++) { format(xs[i]!); n += xs[i]!; }",
+    "  return n;",
+    "}",
+    "",
+  ].join("\n"));
+  run(["contracts", "scaffold", "--source", "audit-proj/total.ts", "--name", "format",
+    "--impl", "audit-proj/format.mjs", "--out", "audit-proj/contracts/format.d.ts"], 0);
+  writeFileSync(join(contractsDir, "format.contract.test.mjs"), [
+    'import { checkContract } from "@cristianoc/tscert/contract-test";',
+    'import { format } from "../format.mjs";',
+    'checkContract(new URL("./format.d.ts", import.meta.url).pathname, { ambient: "format" }, [[0], [7]], ([x]) => format(x));',
+    "",
+  ].join("\n"));
+  const scafText = readFileSync(join(contractsDir, "format.d.ts"), "utf8")
+    .replace(/\* @spec .*/, "* @spec Pure string conversion of number.\n * @tests ./format.contract.test.mjs")
+    .replace("\ndeclare function format(x: number): string;", "\ndeclare function format(x: number): Effects<{}, string>;");
+  writeFileSync(join(contractsDir, "format.d.ts"), scafText);
+  run(["contracts", "check", "audit-proj/contracts/format.d.ts"], 0);
+  run(["contracts", "pin", "audit-proj/contracts/format.d.ts", "--check"], 0);
+  run(["contracts", "test", "audit-proj/contracts/format.d.ts"], 0);
+  const adoptedOut: unknown = JSON.parse(
+    run(["audit-proj/total.ts", "--project", "audit-proj", "--adopt", "audit-proj/contracts/format.d.ts", "--contracts"], 0),
+  );
+  assert.equal(fieldOf(adoptedOut, "status"), "verified");
+  console.log("installed tscert: user contract audit toolkit (scaffold, check, pin, test, --adopt)");
 } finally {
   rmSync(scratch, { recursive: true, force: true });
 }

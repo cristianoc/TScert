@@ -32,6 +32,30 @@ export type BuiltinTrust = {
   readonly spec: string;
 };
 
+/** A pinned implementation or declaration file digest (`@pin <path> sha256:<hex>`). */
+export type FilePin = {
+  readonly path: string;
+  readonly sha256: string;
+};
+
+/** A pinned npm package name and version (`@package <name>@<version>`). */
+export type PackagePin = {
+  readonly name: string;
+  readonly version: string;
+};
+
+/** Source provenance and pinning metadata parsed from a declarative contract entry. */
+export type ContractMeta = {
+  readonly file: string;
+  readonly line: number;
+  readonly spec: string;
+  readonly packagePin?: PackagePin;
+  readonly filePins?: readonly FilePin[];
+  readonly tests?: readonly string[];
+  readonly override?: true;
+  readonly languageTags?: readonly string[];
+};
+
 /** **A built-in within row (b)**: it stores only primitives and its
  * operands' values into existing storage, calls its function arguments
  * only during its run and passes none of its allocations to one; `onThrow`

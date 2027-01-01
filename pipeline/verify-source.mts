@@ -51,6 +51,8 @@ import {
 } from "./inspect-cli.mts";
 import { canonical, decodeContractRead, decodeVerdictLine, isStageName, type ContractRead, type VerdictLine } from "./stage-execution.mts";
 import { refusalEnd, verifier, verifierProtocol, type ProcessCall, type Protocol } from "./stage-execution.mts";
+import type { ActiveContracts, CheckedFilePin, CheckedPackagePin, ContractProvenance } from "../tools/user-contracts.mts";
+import { runContractsCli } from "./contracts-cli.mts";
 
 /** The file of a run's directory holding its stage invocations' attempts. */
 export const invocationLog = "invocations.jsonl";
@@ -113,6 +115,7 @@ export type Verdict = VerifiedVerdict | RefusedVerdict;
 type RunMetadata = {
   artifacts: string;
   contractReads?: UnitContracts[];
+  contractProvenance?: ContractProvenance[];
   inspections?: readonly unknown[];
 };
 
@@ -142,7 +145,14 @@ export type UnitContracts = { unit: string; reads: ContractRead[] };
  * initialization), or all: a selection lifts the check's overall time
  * limit, each stage keeping its own. */
 export type FamilySelectionWire = Readonly<Record<string, readonly (string | number)[]>>;
-export type UnitSelection = { omitted: string[]; select: string[] | null; selection?: FamilySelectionWire; inspect?: boolean };
+export type UnitSelection = {
+  omitted: string[];
+  select: string[] | null;
+  selection?: FamilySelectionWire;
+  inspect?: boolean;
+  adopted?: readonly string[];
+  activeContracts?: ActiveContracts;
+};
 /** A unit member's name as a selection names it. */
 export { isInitUnitId };
 export const memberName = (member: string): string => isInitUnitId(member) ? initOmission : member.replace(/@\d+$/, "");
@@ -251,7 +261,8 @@ const field = (value: unknown, key: string): unknown => fieldOf(value, key);
  * under `artifacts`: the parse, the source's bytes, the snapshot it parsed and the file its
  * imports resolve as. */
 export function parseSource(source: string, tsconfigPath: string | undefined, artifacts: string, recorder: Recorder,
-    omitted: readonly string[] = [], selection?: FamilySelectionWire):
+    omitted: readonly string[] = [], selection?: FamilySelectionWire,
+    adopted: readonly string[] = [], activeContracts?: ActiveContracts):
     { parsed: Parsed; bytes: Buffer; snapshot: string; resolution: string } {
   // Parse a snapshot, not a path whose contents may change during verification.
   const bytes = readFileSync(resolve(source));
@@ -275,7 +286,8 @@ export function parseSource(source: string, tsconfigPath: string | undefined, ar
   const resolution = tsconfigPath ? resolve(source) : snapshot;
   // The parse stage, an observed stage.
   const givenSelection = selection ? new Map<string, readonly (string | number)[]>(Object.entries(selection)) : undefined;
-  const parsed = invokeInProcess(parseCall(bytes, snapshot, tsconfigPath, resolution, omitted, givenSelection),
+  const parsed = invokeInProcess(parseCall(bytes, snapshot, tsconfigPath, resolution, omitted, givenSelection,
+    adopted, activeContracts),
     { force: false, recorder }).value;
   // The TypeScript errors the parser's gate read are kept beside its log,
   // accepted or not: they are where a refusal over one of them points.
@@ -329,7 +341,7 @@ function checkUnowned(artifacts: string, source: string, tsconfigPath?: string, 
     if (subtypeRounds !== undefined && (!Number.isSafeInteger(subtypeRounds) || subtypeRounds < 0))
       throw Error("subtype rounds must be a natural number");
     const { parsed, bytes, snapshot, resolution } = parseSource(source, tsconfigPath, artifacts, recorder, units.omitted,
-      units.selection);
+      units.selection, units.adopted ?? [], units.activeContracts);
     const refusedErrors = () =>
       typescriptErrors
         ? typeScriptErrors(recorder, resolution, tsconfigPath)
@@ -384,8 +396,11 @@ function checkUnowned(artifacts: string, source: string, tsconfigPath?: string, 
     });
     if (!("modules" in parsedData) || !Array.isArray(parsedData.modules)) throw Error("parser omitted modules");
     phase = "proposal";
-    return singlePass(recorder, artifacts, ast, snapshot, parsedData.modules.length > 0, subtypeRounds, functions, unitIds, initialization,
+    const outcome = singlePass(recorder, artifacts, ast, snapshot, parsedData.modules.length > 0, subtypeRounds, functions, unitIds, initialization,
       (detail) => refusedByTypeScript(detail, refusedErrors), units);
+    return parsed.provenance && parsed.provenance.length > 0
+      ? { ...outcome, contractProvenance: parsed.provenance }
+      : outcome;
   } catch (e) {
     return {
       status: "error",
@@ -550,17 +565,20 @@ export function readOutcome(value: unknown): Outcome {
   const { status, artifacts, phase } = value;
   const units = "units" in value ? value.units : undefined;
   const reads = "contractReads" in value ? { contractReads: readUnitContracts(value.contractReads) } : {};
+  const provenance = "contractProvenance" in value && value.contractProvenance !== undefined
+    ? { contractProvenance: readContractProvenanceList(value.contractProvenance) } : {};
   if (status === "verified" && phase === "check" && "functions" in value && Array.isArray(value.functions) &&
       value.functions.every((f: unknown) => typeof f === "string") && "initialization" in value &&
       Array.isArray(value.initialization) && value.initialization.every(isSpan))
     return { status, artifacts, phase, functions: value.functions, initialization: value.initialization,
-      ...(units === undefined ? {} : { units: readUnitResults(units) }), ...reads };
+      ...(units === undefined ? {} : { units: readUnitResults(units) }), ...reads, ...provenance };
   if ("detail" in value && typeof value.detail === "string") {
     const common = {
       artifacts,
       detail: value.detail,
       ...(units === undefined ? {} : { units: units === null ? null : readUnitResults(units) }),
       ...reads,
+      ...provenance,
     };
     if (status === "unsupported" && (phase === "source" || phase === "proposal"))
       return { status, phase, ...common, classification: readClassification(field(value, "classification")) };
@@ -570,6 +588,60 @@ export function readOutcome(value: unknown): Outcome {
       return { status, phase, ...common };
   }
   throw Error("not an outcome");
+}
+const provenanceKinds: readonly ContractProvenance["kind"][] = ["ambient", "module", "global", "prototype", "interface", "type"];
+function readContractProvenanceList(value: unknown): ContractProvenance[] {
+  if (!Array.isArray(value)) throw Error("not an outcome: contractProvenance is no list");
+  return value.map((item: unknown): ContractProvenance => {
+    const kind = provenanceKinds.find((k) => k === field(item, "kind"));
+    const targetRaw = field(item, "target");
+    const file = field(item, "file"), line = field(item, "line"), spec = field(item, "spec");
+    const reviewed = field(item, "reviewed"), packagePinRaw = field(item, "packagePin");
+    const filePinsRaw = field(item, "filePins"), tests = field(item, "tests"), overrides = field(item, "overrides");
+    const optStr = (obj: unknown, k: string): string | undefined => {
+      const v = field(obj, k);
+      if (v === undefined) return undefined;
+      if (typeof v !== "string") throw Error("not an outcome: malformed contractProvenance target");
+      return v;
+    };
+    if (!kind || !targetRaw || typeof targetRaw !== "object" || typeof file !== "string" || typeof line !== "number" ||
+        typeof spec !== "string" || !Array.isArray(reviewed) || !reviewed.every((s): s is string => typeof s === "string") ||
+        !Array.isArray(filePinsRaw) || !Array.isArray(tests) || !tests.every((s): s is string => typeof s === "string") ||
+        (overrides !== null && typeof overrides !== "string")) {
+      throw Error("not an outcome: malformed contractProvenance entry");
+    }
+    let packagePin: CheckedPackagePin | null = null;
+    if (packagePinRaw !== null) {
+      const pn = field(packagePinRaw, "name"), pv = field(packagePinRaw, "version"), ps = field(packagePinRaw, "status");
+      if (typeof pn !== "string" || typeof pv !== "string" || ps !== "matched") {
+        throw Error("not an outcome: malformed contractProvenance packagePin");
+      }
+      packagePin = { name: pn, version: pv, status: "matched" };
+    }
+    const filePins: CheckedFilePin[] = filePinsRaw.map((fp: unknown): CheckedFilePin => {
+      const path = field(fp, "path"), sha256 = field(fp, "sha256"), status = field(fp, "status");
+      if (typeof path !== "string" || typeof sha256 !== "string" || status !== "matched") {
+        throw Error("not an outcome: malformed contractProvenance filePin");
+      }
+      return { path, sha256, status: "matched" };
+    });
+    const specifier = optStr(targetRaw, "specifier"), imported = optStr(targetRaw, "imported"),
+      local = optStr(targetRaw, "local"), globalName = optStr(targetRaw, "global"),
+      member = optStr(targetRaw, "member"), owner = optStr(targetRaw, "owner"), typeName = optStr(targetRaw, "typeName");
+    return {
+      kind,
+      target: {
+        ...(specifier !== undefined ? { specifier } : {}),
+        ...(imported !== undefined ? { imported } : {}),
+        ...(local !== undefined ? { local } : {}),
+        ...(globalName !== undefined ? { global: globalName } : {}),
+        ...(member !== undefined ? { member } : {}),
+        ...(owner !== undefined ? { owner } : {}),
+        ...(typeName !== undefined ? { typeName } : {}),
+      },
+      file, line, spec, reviewed, packagePin, filePins, tests, overrides,
+    };
+  });
 }
 /** Each unit's contract reads (`UnitContracts`), read field by field. */
 function readUnitContracts(value: unknown): UnitContracts[] {
@@ -624,8 +696,16 @@ function readRequest(value: unknown): Request {
     }
     selection = decoded;
   }
+  const rawAdopted = field(given, "adopted");
+  let adopted: string[] | undefined;
+  if (rawAdopted !== undefined) {
+    const parsedAdopted = strings(rawAdopted);
+    if (!parsedAdopted) throw Error("not a request");
+    adopted = parsedAdopted;
+  }
   const units: UnitSelection = { omitted, select: select === null ? null : strings(select),
-    ...(selection !== undefined ? { selection } : {}) };
+    ...(selection !== undefined ? { selection } : {}),
+    ...(adopted !== undefined ? { adopted } : {}) };
   return { artifacts: value.artifacts, source: value.source, ...(project !== undefined ? { project } : {}),
     typescriptErrors: value.typescriptErrors, ...(subtypeRounds !== undefined ? { subtypeRounds } : {}),
     retainArtifacts: value.retainArtifacts, units, progress: field(value, "progress") === true };
@@ -827,7 +907,7 @@ export type TrustRow = { table: "Trusted tools" | "Assumed values" | "Assumed of
  * holding them), and that row. */
 export type ContractSpec = "intrinsics" | "arrayPrototype" | "primitivePrototypes" | "functionPrototype" |
   "collectionPrototypes" | "libraryGlobals" | "nodeGlobals" | "globalBinding" | "libraryModules" | "libraryTypes" |
-  "dom" | "regexp" | "hostFamily" | "ambient" | "imported";
+  "dom" | "regexp" | "hostFamily" | "userContracts" | "ambient" | "imported";
 export const contractSpecs: Readonly<Record<ContractSpec, { stated: { names: readonly string[]; in: string | null }; trust: TrustRow }>> = {
   intrinsics: { stated: { names: [], in: "tools/contracts/intrinsics.d.ts" },
     trust: { table: "Assumed values", row: "The intrinsics meet their signatures" } },
@@ -855,10 +935,27 @@ export const contractSpecs: Readonly<Record<ContractSpec, { stated: { names: rea
     trust: { table: "Assumed of the host", row: "A native regex (what a regex literal evaluates to) keeps" } },
   hostFamily: { stated: { names: [], in: "HOST-FAMILIES.md#trust-rows" },
     trust: { table: "Assumed values", row: "A host family's stable members" } },
+  userContracts: { stated: { names: ["loadActiveContracts"], in: "tools/user-contracts.mts" },
+    trust: { table: "Assumed values", row: "A user-adopted library contract holds of the outside code it describes" } },
   ambient: { stated: { names: ["AMBIENT", "collectDeclarations"], in: null },
     trust: { table: "Assumed values", row: "An ambient declaration of the checked file" } },
   imported: { stated: { names: ["IMPORT", "OVERLOADS"], in: "SOURCE-CONTRACTS.md" },
     trust: { table: "Assumed values", row: "An imported value meets its declaration" } },
+};
+/** Who supplied a contract the verdict relies on: TScert's audited library
+ * specs or the user's project (adopted contract, ambient, or imported). */
+export type ContractSupplier = "tscert" | "user";
+/** Provenance and checked pin evidence attached to an entry supplied by a
+ * user-adopted contract (`tscert.contracts.json` or `--adopt`). */
+export type UserContractAttribution = {
+  readonly file: string;
+  readonly line: number;
+  readonly spec: string;
+  readonly reviewed: readonly string[];
+  readonly packagePin: CheckedPackagePin | null;
+  readonly filePins: readonly CheckedFilePin[];
+  readonly tests: readonly string[];
+  readonly overrides: string | null;
 };
 /** The library spec owning each namespace of the declaration identities the
  * reader states (`tscert/<namespace>/…`), which no source declares. */
@@ -878,12 +975,14 @@ export type ContractOrigin = "checked file" | "project" | "standard library" | "
   "ambient";
 /** One contract a check read (`ContractRead`, recorded by the verifier where
  * it reads it): a value of the declaration document by its binding, or a
- * member by the declaration whose row states it; where it comes from, and the
- * library spec and trust row its reading rests on, or null where none states one:
- * a member of a type of TypeScript's standard library or of a package, read
- * as its declaration states, or of a type of the project's own sources. */
+ * member by the declaration whose row states it; where it comes from, who
+ * supplied it (`tscert` vs. `user`), and the library spec and trust row its
+ * reading rests on, or null where none states one: a member of a type of
+ * TypeScript's standard library or of a package, read as its declaration
+ * states, or of a type of the project's own sources. */
 export type ContractEntry = { kind: "value" | "member"; module: string; name: string; key: string | null;
-  specifier: string | null; origin: ContractOrigin; spec: ContractSpec | null; trust: TrustRow | null;
+  specifier: string | null; origin: ContractOrigin; supplier: ContractSupplier; spec: ContractSpec | null;
+  trust: TrustRow | null; userContract?: UserContractAttribution;
   /** The type the declaration document states for it, the document the
    * check read (`statedType`): one line per signature of an overloaded
    * callable, else one. */
@@ -1339,41 +1438,118 @@ function regionText(r: Region): string {
   return `${pathText(r.spine.x, r.spine.fields)} spine`;
 }
 
+function supplierForSpec(spec: ContractSpec | null): ContractSupplier {
+  if (spec === null || spec === "userContracts" || spec === "ambient" || spec === "imported") return "user";
+  return "tscert";
+}
+
+function userAttributionOf(p: ContractProvenance): UserContractAttribution {
+  return {
+    file: p.file,
+    line: p.line,
+    spec: p.spec,
+    reviewed: p.reviewed,
+    packagePin: p.packagePin,
+    filePins: p.filePins,
+    tests: p.tests,
+    overrides: p.overrides,
+  };
+}
+
+function matchValueProvenance(
+    specifier: string,
+    imported: string,
+    local: string,
+    provenance: readonly ContractProvenance[]): ContractProvenance | undefined {
+  for (const p of provenance) {
+    if (p.kind === "ambient" && specifier === "ambient" && p.target.local === local) return p;
+    if (p.kind === "module" && p.target.specifier === specifier &&
+        (p.target.imported === imported || p.target.local === local) && p.target.member === undefined) return p;
+    if (p.kind === "global" && specifier === "global" && p.target.global === local && p.target.member === undefined) return p;
+  }
+  return undefined;
+}
+
+function prototypeOwnerForModule(module: string): string | null {
+  if (module.startsWith("tscert/array-prototype/") || module.startsWith("tscert/array-conversion/")) return "Array";
+  if (module.startsWith("tscert/function-prototype/")) return "Function";
+  for (const kind of primitiveKinds) {
+    if (module.startsWith(`tscert/${kind}-prototype/`)) {
+      return kind === "string" ? "String" : kind === "number" ? "Number" : kind === "bigint" ? "BigInt" : "Boolean";
+    }
+  }
+  return null;
+}
+
+function matchMemberProvenance(
+    module: string,
+    declName: string,
+    key: string | { symbol: number },
+    provenance: readonly ContractProvenance[]): ContractProvenance | undefined {
+  const memberName = typeof key === "string" ? key : undefined;
+  const protoOwner = prototypeOwnerForModule(module);
+  for (const p of provenance) {
+    if (p.kind === "global" && p.target.global === declName && p.target.member === memberName) return p;
+    if (p.kind === "module" && p.target.member === memberName &&
+        (p.target.imported === declName || p.target.local === declName)) return p;
+    if (p.kind === "interface" && p.target.owner === declName && p.target.member === memberName) return p;
+    if (p.kind === "prototype" && p.target.member === memberName &&
+        (p.target.owner === declName || (protoOwner !== null && p.target.owner === protoOwner))) return p;
+    if (p.kind === "type" && p.target.typeName === declName) return p;
+  }
+  return undefined;
+}
+
 /** A contract placed by `contractsOf`, with the read it is of. */
 type Placed = { entry: ContractEntry; read: ContractRead };
 /** The contracts the verdict lines of a check recorded (`Outcome.contracts`),
  * each placed by its library spec: a value by its binding (`valueSpec`); a
  * member of a value's declaration, the type the value is read at, by that
  * value's, as its library spec states the value's members; any other member by
- * its declaration (`typeSpec`). Each with the type `document`, the
- * declaration document the check read, states for it (`statedType`). */
-export function contractsOf(units: readonly UnitContracts[], document: DeclarationDocument): Contracts {
-  const { placed, ownMembers } = placedContracts(units, document);
+ * its declaration (`typeSpec`). Entries supplied by a user-adopted contract
+ * (`provenance`) are attributed to `userContracts` (`supplier: "user"`). Each
+ * with the type `document`, the declaration document the check read, states
+ * for it (`statedType`). */
+export function contractsOf(
+    units: readonly UnitContracts[],
+    document: DeclarationDocument,
+    provenance: readonly ContractProvenance[] = []): Contracts {
+  const { placed, ownMembers } = placedContracts(units, document, provenance);
   return { entries: placed.map((p) => p.entry), ownMembers };
 }
-function placedContracts(units: readonly UnitContracts[], document: DeclarationDocument): { placed: Placed[]; ownMembers: number } {
+function placedContracts(
+    units: readonly UnitContracts[],
+    document: DeclarationDocument,
+    provenance: readonly ContractProvenance[] = []): { placed: Placed[]; ownMembers: number } {
   const reads = units.flatMap((u) => u.reads);
   const key = (r: ContractRead): string => JSON.stringify(r);
   const once = reads.filter((r, i) => reads.findIndex((q) => key(q) === key(r)) === i);
   const valueSpecs = new Map<string, ContractSpec>();
+  const valueProvenance = new Map<string, ContractProvenance>();
   const placed: Placed[] = [];
   for (const r of once) {
     if (!("value" in r)) continue;
     const { module, name, specifier, imported, local } = r.value;
-    const spec = valueSpec(specifier, imported, local, { module, name });
+    const matched = matchValueProvenance(specifier, imported, local, provenance);
+    const spec: ContractSpec = matched !== undefined ? "userContracts" : valueSpec(specifier, imported, local, { module, name });
     valueSpecs.set(`${module}\n${name}`, spec);
+    if (matched !== undefined) valueProvenance.set(`${module}\n${name}`, matched);
     placed.push({ read: r, entry: { kind: "value", module, name: local, key: null, specifier,
-      origin: specifier === "ambient" ? "ambient" : originOf(module), spec, trust: contractSpecs[spec].trust,
+      origin: specifier === "ambient" ? "ambient" : originOf(module), supplier: supplierForSpec(spec),
+      spec, trust: contractSpecs[spec].trust,
+      ...(matched !== undefined ? { userContract: userAttributionOf(matched) } : {}),
       type: statedType(document, r) } });
   }
   let ownMembers = 0;
   for (const r of once) {
     if (!("member" in r)) continue;
     const { declaration: { module, name }, key: member } = r.member;
-    const spec = valueSpecs.get(`${module}\n${name}`) ?? typeSpec({ module, name });
+    const matched = matchMemberProvenance(module, name, member, provenance) ?? valueProvenance.get(`${module}\n${name}`);
+    const spec = matched !== undefined ? "userContracts" : valueSpecs.get(`${module}\n${name}`) ?? typeSpec({ module, name });
     if (spec === null && originOf(module) === "checked file") { ownMembers++; continue; }
     placed.push({ read: r, entry: { kind: "member", module, name, key: keyText(document, member), specifier: null,
-      origin: originOf(module), spec, trust: spec === null ? null : contractSpecs[spec].trust,
+      origin: originOf(module), supplier: supplierForSpec(spec), spec, trust: spec === null ? null : contractSpecs[spec].trust,
+      ...(matched !== undefined ? { userContract: userAttributionOf(matched) } : {}),
       type: statedType(document, r) } });
   }
   return { placed, ownMembers };
@@ -1381,7 +1557,10 @@ function placedContracts(units: readonly UnitContracts[], document: DeclarationD
 /** Contracts in the order they are reported: by trust row, in the order of
  * `contractSpecs`, each row with where its library spec is stated; then those
  * no row states, by origin and module. */
-type ContractGroup<T> = { items: T[] } & ({ trust: TrustRow; stated: string } | { origin: ContractOrigin; module: string });
+type ContractGroup<T> = { items: T[] } & (
+  | { spec: ContractSpec; supplier: ContractSupplier; trust: TrustRow; stated: string }
+  | { origin: ContractOrigin; module: string }
+);
 function contractGroups<T>(items: readonly T[], entry: (t: T) => ContractEntry): ContractGroup<T>[] {
   const groups: ContractGroup<T>[] = [];
   for (const spec of Object.keys(contractSpecs).filter((o): o is ContractSpec => o in contractSpecs)) {
@@ -1389,7 +1568,7 @@ function contractGroups<T>(items: readonly T[], entry: (t: T) => ContractEntry):
     if (read.length === 0) continue;
     const { stated, trust } = contractSpecs[spec];
     const at = [stated.names.map((n) => `\`${n}\``).join(", "), stated.in ?? ""].filter((t) => t !== "").join(" in ");
-    groups.push({ items: read, trust, stated: at });
+    groups.push({ items: read, spec, supplier: supplierForSpec(spec), trust, stated: at });
   }
   const unstated = items.filter((t) => entry(t).trust === null);
   for (const origin of ["standard library", "package", "project", "reader", "checked file"] as const) {
@@ -1402,24 +1581,46 @@ function contractGroups<T>(items: readonly T[], entry: (t: T) => ContractEntry):
 /** The module a value is imported from, where its binding names one. */
 const importedFrom = (e: ContractEntry): string | null => e.specifier !== null && e.specifier !== "global" &&
   e.specifier !== intrinsicModule && e.specifier !== "ambient" && e.specifier !== "prototype" ? e.specifier : null;
-/** The contracts as text: by trust row, each with its library spec and the
- * values and members read through it, each with its stated type, then the
- * members no row states. */
+function supplierBanner(spec: ContractSpec, supplier: ContractSupplier): string {
+  if (spec === "userContracts") return "supplied by user project — not verified or endorsed by TScert";
+  return supplier === "tscert" ? "supplied by TScert" : "supplied by user project";
+}
+function userContractEvidenceLines(u: UserContractAttribution, indent: string): string[] {
+  const out: string[] = [`${indent}contract: ${u.file}:${u.line}`];
+  if (u.overrides !== null) out.push(`${indent}overrides: ${u.overrides}`);
+  if (u.packagePin !== null) out.push(`${indent}checked @package: ${u.packagePin.name}@${u.packagePin.version}`);
+  for (const fp of u.filePins) out.push(`${indent}checked @pin: ${fp.path} sha256:${fp.sha256}`);
+  for (const r of u.reviewed) out.push(`${indent}@reviewed: ${r}`);
+  if (u.spec.length > 0) out.push(`${indent}@spec: ${u.spec}`);
+  if (u.tests.length > 0) out.push(`${indent}@tests (not run by verification; user-recorded): ${u.tests.join(", ")}`);
+  return out;
+}
+/** The contracts as text: by trust row, each with its library spec, supplier
+ * (`TScert` vs. `user project`), and the values and members read through it,
+ * each with its stated type (and checked pins / audit evidence for user-adopted
+ * contracts), then the members no row states. */
 export function contractsText(contracts: Contracts): string {
   const shown = (e: ContractEntry): string => {
     if (e.kind === "member") return `${e.name}${e.key ?? ""}`;
     const from = importedFrom(e);
     return from === null ? e.name : `${e.name} (${from})`;
   };
-  const typed = (indent: string) => (e: ContractEntry): string[] => e.type.length === 1 ? [`${indent}${shown(e)}: ${e.type[0]}`]
-    : [`${indent}${shown(e)}:`, ...e.type.map((t) => `${indent}    ${t}`)];
+  const typed = (indent: string) => (e: ContractEntry): string[] => {
+    const base = e.type.length === 1 ? [`${indent}${shown(e)}: ${e.type[0]}`]
+      : [`${indent}${shown(e)}:`, ...e.type.map((t) => `${indent}    ${t}`)];
+    return e.userContract === undefined ? base : [...base, ...userContractEvidenceLines(e.userContract, `${indent}  `)];
+  };
   const sorted = (es: readonly ContractEntry[]): ContractEntry[] => [...es].sort((a, b) =>
     a.kind === b.kind ? shown(a).localeCompare(shown(b)) : a.kind === "value" ? -1 : 1);
   const lines = ["Contracts the verdict relies on, by trust row (docs/DESIGN.md#trust-surface):"];
   let unstated = false;
   for (const group of contractGroups(contracts.entries, (e) => e)) {
-    if ("trust" in group) lines.push(`- ${group.trust.table}: "${group.trust.row} …"`, `  stated by ${group.stated}`);
-    else {
+    if ("trust" in group) {
+      lines.push(
+        `- ${group.trust.table} [${supplierBanner(group.spec, group.supplier)}]: "${group.trust.row} …"`,
+        `  stated by ${group.stated}`,
+      );
+    } else {
       if (!unstated) lines.push("No trust row: read as their declarations state");
       unstated = true;
       lines.push(`- ${group.origin}, ${group.module}:`);
@@ -1463,15 +1664,18 @@ const identifierOf = (name: string): string => {
 };
 /** The contracts as a TypeScript declaration file, of the same records and
  * the same types as `contractsOf` (`statedTerms`): by trust row, as
- * `contractGroups` orders them, each opened by a comment naming the row and
- * where its library spec is stated; in each, a value as `declare function`, one
- * signature per overload, or `declare const` at its type, its name made an
- * identifier with the original in a comment; the members of one declaration
- * as one `interface` at that declaration's parameters, a callable member as
- * its methods, any other as a property. TScert's forms are the aliases of
- * `declarationsPreamble`. */
-export function contractsDeclarations(units: readonly UnitContracts[], document: DeclarationDocument): string {
-  const { placed, ownMembers } = placedContracts(units, document);
+ * `contractGroups` orders them, each opened by a comment naming the row, its
+ * supplier, and where its library spec is stated; in each, a value as
+ * `declare function`, one signature per overload, or `declare const` at its
+ * type, its name made an identifier with the original in a comment; the
+ * members of one declaration as one `interface` at that declaration's
+ * parameters, a callable member as its methods, any other as a property.
+ * TScert's forms are the aliases of `declarationsPreamble`. */
+export function contractsDeclarations(
+    units: readonly UnitContracts[],
+    document: DeclarationDocument,
+    provenance: readonly ContractProvenance[] = []): string {
+  const { placed, ownMembers } = placedContracts(units, document, provenance);
   const texts = new TypeTexts(document, "ts");
   /** A contract's declarations, each line written after `name` and its
    * binders as a method or a function, or as a property's type. */
@@ -1486,10 +1690,14 @@ export function contractsDeclarations(units: readonly UnitContracts[], document:
   };
   const lines = [...declarationsPreamble];
   for (const group of contractGroups(placed, (p) => p.entry)) {
-    lines.push("", ...("trust" in group ? [`// ${group.trust.table}: "${group.trust.row} …"`, `// stated by ${group.stated}`]
+    lines.push("", ...("trust" in group
+      ? [`// ${group.trust.table} [${supplierBanner(group.spec, group.supplier)}]: "${group.trust.row} …"`, `// stated by ${group.stated}`]
       : [`// No trust row: ${group.origin}, ${group.module}, read as its declarations state`]));
     const values = group.items.filter((p) => p.entry.kind === "value").sort((a, b) => a.entry.name.localeCompare(b.entry.name));
     for (const { entry, read } of values) {
+      if (entry.userContract !== undefined) {
+        lines.push(...userContractEvidenceLines(entry.userContract, "// "));
+      }
       const name = identifierOf(entry.name), from = importedFrom(entry);
       const notes = [...(name === entry.name ? [] : [entry.name]), ...(from === null ? [] : [`from ${JSON.stringify(from)}`])];
       const note = notes.length === 0 ? "" : ` // ${notes.join(", ")}`;
@@ -1508,7 +1716,10 @@ export function contractsDeclarations(units: readonly UnitContracts[], document:
         `interface ${identifierOf(declaration.name)}${parameters.length > 0 ? `<${parameters.join(", ")}>` : ""} {`);
       const own = members.filter((m) => identity(m.member.declaration) === identity(declaration))
         .map((m) => ({ ...m, key: texts.key(m.member.key) })).sort((a, b) => a.key.localeCompare(b.key));
-      for (const { key, read } of own) {
+      for (const { entry, key, read } of own) {
+        if (entry.userContract !== undefined) {
+          lines.push(...userContractEvidenceLines(entry.userContract, "  // "));
+        }
         const d = declared(read);
         if ("missing" in d) lines.push(`  // ${key}: ${d.missing}`);
         else if ("type" in d) lines.push(`  ${key}: ${d.type};`);
@@ -1588,6 +1799,10 @@ if (isEntryPoint && process.argv[2] === "--serve") {
 
 /** Run the ordinary `tscert` CLI over `rawArgs`. */
 export async function runCli(rawArgs: readonly string[]): Promise<void> {
+  if (rawArgs[0] === "contracts") {
+    await runContractsCli(rawArgs.slice(1));
+    return;
+  }
   const inspectParsed = parseInspectArgs(rawArgs);
   if (inspectParsed.error !== null) {
     process.stderr.write(`error: ${inspectParsed.error}\n`);
@@ -1615,11 +1830,23 @@ export async function runCli(rawArgs: readonly string[]): Promise<void> {
   // `--omit f,g` reads those functions at their declared signatures.
   const omitAt = all.indexOf("--omit");
   const omitted = omitAt < 0 ? [] : (all.splice(omitAt, 2)[1] ?? "").split(",").filter((n) => n !== "");
+  // `--adopt file.d.ts` (repeatable) explicitly adopts user-audited contract files.
+  const adopted: string[] = [];
+  for (let idx = all.indexOf("--adopt"); idx >= 0; idx = all.indexOf("--adopt")) {
+    const val = all.splice(idx, 2)[1];
+    if (val === undefined || val === "" || val.startsWith("--")) {
+      process.stderr.write("error: --adopt requires a contract .d.ts path\n");
+      process.exitCode = 2;
+      return;
+    }
+    adopted.push(resolve(val));
+  }
   const wantInspect = needsUnitInspection(inspectParsed);
   const units: UnitSelection = {
     omitted,
     select: inspectParsed.select,
     ...(wantInspect ? { inspect: true } : {}),
+    ...(adopted.length > 0 ? { adopted } : {}),
   };
   const typescriptErrors = all.includes("--typescript-errors");
   // `--contracts` adds the contracts the verdict relies on, as its units'
@@ -1629,8 +1856,9 @@ export async function runCli(rawArgs: readonly string[]): Promise<void> {
   // declaration file (`contractsDeclarations`).
   const contracts = inspectParsed.contractsFormat;
   const usage = "tscert [--batch] file.ts [more-files.ts ...] [--project tsconfig-or-directory]" +
-    " [--fn f,g] [--explain] [-dlowering] [-dcalculus] [-dfacts] [-dsubtypes] [-deffects] [-dwork] [-dcontracts] [-dall] [--raw-slots] [--color|--no-color] [--json] [--lang] [--rule name] [--rules [filter]]" +
-    " [--typescript-errors] [--subtype-rounds n] [--omit f,g] [--contracts[=ts]]";
+    " [--adopt contract.d.ts ...] [--fn f,g] [--explain] [-dlowering] [-dcalculus] [-dfacts] [-dsubtypes] [-deffects] [-dwork] [-dcontracts] [-dall] [--raw-slots] [--color|--no-color] [--json] [--lang] [--rule name] [--rules [filter]]" +
+    " [--typescript-errors] [--subtype-rounds n] [--omit f,g] [--contracts[=ts]]\n" +
+    "       tscert contracts <scaffold|check|pin|test> [options]";
   const batch = all.includes("--batch");
   const human = !batch && wantsHumanOutput(inspectParsed);
   const args = all.filter((a) => a !== "--batch" && a !== "--typescript-errors" && a !== "--contracts" && a !== "--contracts=ts");
@@ -1639,6 +1867,12 @@ export async function runCli(rawArgs: readonly string[]): Promise<void> {
   const project = projectAt === -1 ? undefined : args[projectAt + 1];
   if (rawArgs.length === 1 && (rawArgs[0] === "--help" || rawArgs[0] === "-h")) {
     process.stdout.write(`Usage: ${usage}\n\n` +
+      "Foreign contract adoption and auditing:\n" +
+      "  --adopt <file.d.ts>    Explicitly adopt a user-audited foreign contract (repeatable;\n" +
+      "                         or declare adopted contracts in tscert.contracts.json)\n" +
+      "  --contracts[=ts]       Report every relied-on contract, attributed to TScert vs. user project\n" +
+      "  tscert contracts <subcommand>\n" +
+      "                         scaffold | check | pin | test user-audited foreign contracts\n\n" +
       "Inspection flags (OCaml -dlambda style, progressive detail on stdout):\n" +
       "  --explain / --human    Human-readable summary of units, effects, work, and refusals\n" +
       "  --fn f,g               Focus verification and dumps on specific function(s)\n" +
@@ -1659,7 +1893,7 @@ export async function runCli(rawArgs: readonly string[]): Promise<void> {
       "Use --batch for one JSON line per input file. Options apply to every file.\n\n" +
       "A verified result applies to the checked units under the contracts used for that run.\n" +
       "Use --contracts to inspect those contracts.\n" +
-      "See AGENT-GUIDE.md in this package for CLI workflows and refactoring patterns.\n");
+      "See AGENT-GUIDE.md and AUDITING-CONTRACTS.md in this package for CLI workflows and contract auditing.\n");
   } else if (sources.length === 0 || (!batch && sources.length !== 1) ||
       (projectAt !== -1 && projectAt !== args.length - 2)) {
     process.stderr.write(`Usage: ${usage}\n`);
@@ -1682,6 +1916,7 @@ export async function runCli(rawArgs: readonly string[]): Promise<void> {
               ...(typescriptErrors ? ["--typescript-errors"] : []),
               ...(subtypeRounds === undefined ? [] : ["--subtype-rounds", String(subtypeRounds)]),
               ...(omitted.length === 0 ? [] : ["--omit", omitted.join(",")]),
+              ...adopted.flatMap((a) => ["--adopt", a]),
               ...(inspectParsed.select === null ? [] : ["--fn", inspectParsed.select.join(",")]),
               ...(contracts === null ? [] : [contracts === "ts" ? "--contracts=ts" : "--contracts"]),
             ]);
@@ -1733,10 +1968,13 @@ export async function runCli(rawArgs: readonly string[]): Promise<void> {
             if (inspectParsed.dumps.has("contracts") || contracts !== null) {
               const reads = result.contractReads;
               const document = reads === undefined ? null : readFragmentFile(join(result.artifacts, "fragment.json")).declarations;
-              const relied = reads === undefined || document === null ? null : contractsOf(reads, document);
+              const relied = reads === undefined || document === null ? null
+                : contractsOf(reads, document, result.contractProvenance);
               const report = reads === undefined || document === null || relied === null
                 ? "Contracts: no unit's check recorded its reads\n"
-                : contracts === "ts" ? contractsDeclarations(reads, document) : contractsText(relied);
+                : contracts === "ts"
+                  ? contractsDeclarations(reads, document, result.contractProvenance)
+                  : contractsText(relied);
               chunks.push(`\n── external contracts relied on ──\n${report}`);
             }
             let rendered = colorizeInspection(chunks.join(""), useColor);
@@ -1752,10 +1990,13 @@ export async function runCli(rawArgs: readonly string[]): Promise<void> {
             if (contracts !== null) {
               const reads = result.contractReads;
               const document = reads === undefined ? null : readFragmentFile(join(result.artifacts, "fragment.json")).declarations;
-              const relied = reads === undefined || document === null ? null : contractsOf(reads, document);
+              const relied = reads === undefined || document === null ? null
+                : contractsOf(reads, document, result.contractProvenance);
               const report = reads === undefined || document === null || relied === null
                 ? `${batch && contracts === "ts" ? "// " : ""}Contracts: no unit's check recorded its reads\n`
-                : contracts === "ts" ? contractsDeclarations(reads, document) : contractsText(relied);
+                : contracts === "ts"
+                  ? contractsDeclarations(reads, document, result.contractProvenance)
+                  : contractsText(relied);
               print({ ...output, contracts: relied });
               if (batch) {
                 const label = JSON.stringify(source).replace(/[\u2028\u2029]/gu, (s) => `\\u${s.charCodeAt(0).toString(16)}`);
