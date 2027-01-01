@@ -227,6 +227,8 @@ export type SpecLibrary = {
   libraryFile: (file: ts.SourceFile) => boolean;
   reviewed: ReviewedReader;
   collectionIterator: (element: TypeTerm) => TypeTerm;
+  /** Active reviewed entries for a standard library interface (defaults to built-in specs). */
+  reviewedEntries?: (name: string) => readonly SpecEntry[];
 };
 
 /** Read `body`, an interface's binders and members (`<T> { ... }`), as the
@@ -467,9 +469,13 @@ export const mergeMessage = (name: string, refusal: string): string =>
 /** The library-spec entries reviewing the members of the standard library
  * interface `name`, from every prototype's spec. An `Array` is read at
  * `ArrayProto`, whose members `ReadonlyArray` declares too. */
-function reviewedEntries(name: string): SpecEntry[] {
+export function reviewedEntriesFor(
+    name: string,
+    array: readonly SpecEntry[] = arraySpec,
+    primitives: Readonly<Record<PrimitiveKind, readonly SpecEntry[]>> = primitiveSpec,
+    interfaces: ReadonlyMap<string, readonly SpecEntry[]> = interfaceSpec): SpecEntry[] {
   const from = name === "Array" ? ["Array", "ReadonlyArray"] : [name];
-  return [arraySpec, ...Object.values(primitiveSpec), ...interfaceSpec.values()]
+  return [array, ...Object.values(primitives), ...interfaces.values()]
     .flatMap(entries => entries.filter(entry => from.includes(entry.from)));
 }
 
@@ -494,7 +500,8 @@ function reviewedEntries(name: string): SpecEntry[] {
  * the reader does not read here (a named type, a computed key, a call,
  * construct or index signature, a base outside the merge) is refused. */
 export function mergeRefusal(checker: Checker, libraryFile: (file: ts.SourceFile) => boolean,
-    parts: readonly ts.InterfaceDeclaration[], reviewed: ReviewedReader):
+    parts: readonly ts.InterfaceDeclaration[], reviewed: ReviewedReader,
+    reviewedForName: (name: string) => readonly SpecEntry[] = (n) => reviewedEntriesFor(n)):
     { refusal: string | null; admitted: ReadonlySet<string> } {
   const isLibrary = (node: Node): boolean => libraryFile(node.getSourceFile());
   const none = { refusal: null, admitted: new Set<string>() };
@@ -601,7 +608,7 @@ export function mergeRefusal(checker: Checker, libraryFile: (file: ts.SourceFile
   if (!merged.length) return none;
   // The library spec's reviewed signatures, read as one interface over the
   // library declaration's binders.
-  const entries = reviewedEntries(parts[0]?.name.text ?? "");
+  const entries = reviewedForName(parts[0]?.name.text ?? "");
   let library: ts.InterfaceDeclaration | undefined;
   for (const part of parts) if (isLibrary(part)) { library = part; break; }
   const binderList = (library?.typeParameters ?? []).map(p => p.name.text).join(", ");
@@ -644,7 +651,7 @@ function prototype(checker: Checker, at: Node, library: SpecLibrary, proto: Prot
     const [first] = parts;
     if (!first || validated.has(first)) return;
     validated.add(first);
-    const merge = mergeRefusal(checker, library.libraryFile, parts, library.reviewed);
+    const merge = mergeRefusal(checker, library.libraryFile, parts, library.reviewed, library.reviewedEntries);
     if (merge.refusal) throw Error(mergeMessage(first.name.text, merge.refusal));
     admitted.set(first.name.text, merge.admitted);
     // A merged part's bases are the merge's, which `mergeRefusal` reads.

@@ -13,12 +13,13 @@ import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import type { ContractMeta } from "../tools/builtin-trust.mts";
 import { openCompiler, releaseCompiler } from "../tools/compiler-channel.mts";
 import { findPackage } from "../tools/files.mts";
-import { parseForeignContracts } from "../tools/foreign-contracts.mts";
+import { parseForeignContracts, type ForeignContracts } from "../tools/foreign-contracts.mts";
+import { typeCompanions, typeRegistry, views } from "../tools/library-types.mts";
 import { syntax as ts } from "../tools/syntax.mts";
 import { messageOf } from "../tools/thrown.mts";
 import {
   contractsManifestName, defaultBuiltinContracts, loadSingleUserContract, mergeActiveContracts,
-  parseContractManifestFile, resolveAdoptedContracts, verifyPackagePin, type AdoptedContractSpec,
+  parseContractManifestFile, verifyPackagePin, type AdoptedContractSpec,
 } from "../tools/user-contracts.mts";
 
 const repo = resolve(import.meta.dirname, "..");
@@ -104,10 +105,7 @@ function positionalArgs(args: readonly string[], valueFlags: ReadonlySet<string>
   return out;
 }
 
-function collectAllMeta(filePath: string): ContractMeta[] {
-  const abs = resolve(filePath);
-  const text = readFileSync(abs, "utf8");
-  const parsed = parseForeignContracts(text, abs, { recordMeta: true });
+function extractMetas(parsed: ForeignContracts): ContractMeta[] {
   const metas: ContractMeta[] = [];
   for (const m of parsed.modules) if (m.meta) metas.push(m.meta);
   for (const g of parsed.globals) if (g.meta) metas.push(g.meta);
@@ -116,6 +114,19 @@ function collectAllMeta(filePath: string): ContractMeta[] {
   }
   for (const t of parsed.types) if (t.meta) metas.push(t.meta);
   return metas;
+}
+
+function collectAllMeta(filePath: string): ContractMeta[] {
+  const abs = resolve(filePath);
+  const text = readFileSync(abs, "utf8");
+  const parsed = parseForeignContracts(text, abs, {
+    definitions: typeRegistry,
+    companions: typeCompanions,
+    viewsUnion: views,
+    recordMeta: true,
+    userScope: true,
+  });
+  return extractMetas(parsed);
 }
 
 function projectDirFromOptions(projectOpt: string | undefined, manifestOpt: string | undefined): string {
@@ -150,7 +161,7 @@ function resolveTargetContracts(
   if (!existsSync(candidate)) {
     throw Error(`no contract files given and no ${contractsManifestName} found in ${projectDir}`);
   }
-  return { adopted: resolveAdoptedContracts(projectDir, []), manifestPath: candidate };
+  return { adopted: parseContractManifestFile(candidate, projectDir), manifestPath: candidate };
 }
 
 function typecheckContracts(contractFiles: readonly string[]): { ok: boolean; output: string } {
@@ -197,9 +208,10 @@ function runCheck(args: readonly string[]): void {
     return;
   }
 
-  // 1. Unified loader + Scope + @pin + manifest sha256 + overlap checks.
-  for (const spec of adopted) loadSingleUserContract(spec);
-  mergeActiveContracts(adopted, defaultBuiltinContracts());
+  // 1. Unified loader + Scope + @pin + manifest sha256 + overlap checks (parsed once per file).
+  const preloaded = new Map<string, ForeignContracts>();
+  for (const spec of adopted) preloaded.set(spec.path, loadSingleUserContract(spec));
+  mergeActiveContracts(adopted, defaultBuiltinContracts(), preloaded);
 
   // 2. Verify @package pins against installed packages when resolvable.
   let checkedPackagePins = 0;
@@ -207,7 +219,8 @@ function runCheck(args: readonly string[]): void {
   let entryCount = 0;
   const projectDir = projectDirFromOptions(projectOpt, manifestOpt);
   for (const spec of adopted) {
-    const metas = collectAllMeta(spec.path);
+    const parsed = preloaded.get(spec.path);
+    const metas = parsed ? extractMetas(parsed) : [];
     entryCount += metas.length;
     const seenPkg = new Set<string>();
     for (const meta of metas) {
@@ -553,7 +566,7 @@ function scaffoldFromPackage(
     `declare module ${JSON.stringify(pkgName)} {`,
   ];
   for (const d of decls) {
-    const bodyDecl = d.raw.replace(/^export\s+(declare\s+)?/, "export function ").replace(/^export function const\s+/, "export const ");
+    const bodyDecl = d.raw.replace(/^export\s+declare\s+/, "export ");
     lines.push(
       "  /**",
       ...auditChecklistComments().map((l) => `  ${l}`),
@@ -569,63 +582,17 @@ function scaffoldFromPackage(
   return lines.join("\n");
 }
 
-function scaffoldHostFamily(args: readonly string[]): string {
-  const pkgName = findFlagValue(args, "--host-family");
-  const fromDir = findFlagValue(args, "--from") ?? ".";
-  const entry = findFlagValue(args, "--entry") ?? ".";
-  const rootInterface = findFlagValue(args, "--root");
-  const tagSpec = findFlagValue(args, "--tag");
-  if (!pkgName || !rootInterface || !tagSpec) {
-    throw Error(
-      "usage: tscert contracts scaffold --host-family <pkg> --root <Interface> --tag <field>:<number|string>:<Enum> [--from <dir>] [--entry <subpath>] [--sync-entry <subpath>] [--marker <Name>] [--out <file.d.ts>]",
-    );
-  }
-  const [tagField, tagKind, tagEnum] = tagSpec.split(":");
-  if (!tagField || (tagKind !== "number" && tagKind !== "string") || !tagEnum) {
-    throw Error(`invalid --tag ${tagSpec}; expected <field>:<number|string>:<Enum>`);
-  }
-  const pkgRoot = findPackage(pkgName, resolve(fromDir));
-  if (pkgRoot === null) throw Error(`package ${pkgName} does not resolve from ${fromDir}`);
-  const pkgJson: unknown = JSON.parse(readFileSync(join(pkgRoot, "package.json"), "utf8"));
-  const version = isRecord(pkgJson) && typeof pkgJson["version"] === "string" ? pkgJson["version"] : "0.0.0";
-  const marker = findFlagValue(args, "--marker") ?? `${rootInterface}Host`;
-  const syncEntry = findFlagValue(args, "--sync-entry");
-  const entrySpec = entry === "." ? pkgName : `${pkgName}${entry.slice(1)}`;
-  const lines = [
-    `// Host-family overlay scaffold for ${pkgName}@${version}.`,
-    `import type * as host from ${JSON.stringify(entrySpec)};`,
-    "",
-    "/**",
-    ` * @hostPackage ${pkgName}@${version}`,
-    ` * @installation ${fromDir}`,
-    ` * @guardsEntry ${entry}`,
-    ...(syncEntry ? [` * @syncEntry ${syncEntry}`] : []),
-    ` * @marker ${marker}`,
-    ` * @tag ${tagField} ${tagKind} ${tagEnum}`,
-    ` * @familyRoot ${rootInterface} interface`,
-    " */",
-    `export type ${marker}Overlay = host.${rootInterface};`,
-    "",
-  ];
-  return lines.join("\n");
-}
-
 function runScaffold(args: readonly string[]): void {
   const sourceOpt = findFlagValue(args, "--source");
   const pkgOpt = findFlagValue(args, "--package");
-  const hostFamilyOpt = findFlagValue(args, "--host-family");
   const outOpt = findFlagValue(args, "--out");
   let generated: string;
-  if (hostFamilyOpt !== undefined) {
-    generated = scaffoldHostFamily(args);
-  } else if (sourceOpt !== undefined) {
+  if (sourceOpt !== undefined) {
     generated = scaffoldFromSource(sourceOpt, findFlagValue(args, "--name"), findFlagValue(args, "--impl"), outOpt);
   } else if (pkgOpt !== undefined) {
     generated = scaffoldFromPackage(pkgOpt, findFlagValue(args, "--from") ?? ".", findFlagValue(args, "--export"));
   } else {
-    throw Error(
-      "scaffold requires one of --source <file.ts>, --package <pkg>, or --host-family <pkg>",
-    );
+    throw Error("scaffold requires either --source <file.ts> or --package <pkg>");
   }
   if (outOpt !== undefined) {
     writeFileSync(resolve(outOpt), generated);
@@ -687,7 +654,6 @@ Subcommands:
   scaffold   Generate a starter .d.ts contract with @reviewed / @pin / @package pins
                --source <file.ts> [--name <sym>] [--impl <file.js>] [--out <file.d.ts>]
                --package <pkg> [--from <dir>] [--export <name>] [--out <file.d.ts>]
-               --host-family <pkg> --root <Interface> --tag <field>:<number|string>:<Enum> [--out <file.d.ts>]
 
   check      Validate contract files using TScert's unified loader, trust/scope rules,
              pins (@pin, @package, manifest sha256), overlap checks, and strict tsc

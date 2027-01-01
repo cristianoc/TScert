@@ -4,8 +4,8 @@
 // "Retained declaration sessions"), their values stored as text and decoded
 // field by field.
 // ../tools/fragment-parse.mts is the trusted parser and syntactic gate: without it no source becomes the Fragment Lean reads.
-import { close as closeParser, lowerModuleText, parseFragment, selectionMarker, type ImportedModule, type LoweredModule,
-  type ModuleRequest, type ModuleText } from "../tools/fragment-parse.mts";
+import { close as closeParser, lowerModuleText, lowerModuleTextWithContracts, parseFragment, selectionMarker,
+  type ImportedModule, type LoweredModule, type ModuleRequest, type ModuleText } from "../tools/fragment-parse.mts";
 import type { TagValue } from "../tools/host-families.mts";
 import { clientErrors, type SeenDiagnostic } from "../tools/declaration-graph.mts";
 import { inDeclarationAttempt } from "../tools/declaration-session.mts";
@@ -24,7 +24,7 @@ import { invokeNested } from "./stages.mts";
  * parse. */
 export function parseCall(bytes: Buffer, file: string, tsconfigPath: string | undefined, resolution: string,
     omitted: readonly string[] = [], selection?: ReadonlyMap<string, readonly TagValue[]>,
-    adopted: readonly string[] = [], activeContracts?: ActiveContracts): InProcessCall<Parsed> {
+    adopted: readonly string[] = []): InProcessCall<Parsed> {
   return {
     stage: "parse",
     inputs: [{ role: "source", bytes }, { role: "file", bytes: file }, { role: "resolution", bytes: resolution },
@@ -32,7 +32,7 @@ export function parseCall(bytes: Buffer, file: string, tsconfigPath: string | un
       { role: "omitted", bytes: JSON.stringify([...omitted].sort()) },
       ...(adopted.length > 0 ? [{ role: "adopted", bytes: JSON.stringify([...adopted].sort()) }] : []),
       ...(selection ? [{ role: "selection", bytes: "given" }] : [])],
-    run: () => inDeclarationAttempt(() => parseStage(file, tsconfigPath, resolution, omitted, selection, adopted, activeContracts)),
+    run: () => inDeclarationAttempt(() => parseStage(file, tsconfigPath, resolution, omitted, selection, adopted)),
     codec: parsedCodec,
     observed: selection ? { compiler: compilerImplementation, inputs: (name) => {
       const marker = selectionMarker(name);
@@ -108,14 +108,33 @@ function dedupProvenance(list: readonly ContractProvenance[]): ContractProvenanc
  * `omitted` functions read at their declared signatures. */
 function parseStage(file: string, tsconfigPath: string | undefined, resolution: string,
     omitted: readonly string[], selection?: ReadonlyMap<string, readonly TagValue[]>,
-    adopted: readonly string[] = [], activeContracts?: ActiveContracts): Parsed {
+    adopted: readonly string[] = []): Parsed {
+  return runParseStage(file, tsconfigPath, resolution, omitted, selection, adopted,
+    (request) => invokeNested(moduleCall(request)).value, undefined);
+}
+
+/** Direct, uncached parse run with a programmatic `ActiveContracts` override
+ * (used only by movable-contract tests; bypasses the stage store completely so
+ * no synthetic contract override is ever published or replayed). */
+export function parseStageDirect(file: string, tsconfigPath: string | undefined, resolution: string,
+    omitted: readonly string[], selection: ReadonlyMap<string, readonly TagValue[]> | undefined,
+    adopted: readonly string[], activeContracts: ActiveContracts): Parsed {
+  return inDeclarationAttempt(() =>
+    runParseStage(file, tsconfigPath, resolution, omitted, selection, adopted,
+      (request) => lowerModuleTextWithContracts(request, activeContracts), activeContracts));
+}
+
+function runParseStage(file: string, tsconfigPath: string | undefined, resolution: string,
+    omitted: readonly string[], selection: ReadonlyMap<string, readonly TagValue[]> | undefined,
+    adopted: readonly string[],
+    lower: (request: ModuleRequest) => LoweredModule<ModuleText>,
+    activeContracts: ActiveContracts | undefined): Parsed {
   const seen: SeenDiagnostic[] = [];
   const provenanceRaw: ContractProvenance[] = [];
   closeParser();
   try {
     const out = parseFragment(file, tsconfigPath, resolution, (d) => seen.push(d),
-      (request) => invokeNested(moduleCall(request)).value, new Set(omitted), selection,
-      adopted, (p) => provenanceRaw.push(p), activeContracts);
+      lower, new Set(omitted), selection, adopted, (p) => provenanceRaw.push(p), activeContracts);
     const provenance = dedupProvenance(provenanceRaw);
     return { code: 0, out, detail: "", seen, ...(provenance.length > 0 ? { provenance } : {}) };
   } catch (error) {
@@ -191,7 +210,7 @@ function readFilePin(value: unknown): CheckedFilePin {
 function readProvenanceTarget(value: unknown): ContractProvenance["target"] {
   if (typeof value !== "object" || value === null || Array.isArray(value))
     throw Error("a stored contract provenance target is malformed");
-  const allowed = new Set(["specifier", "imported", "local", "global", "member", "owner", "typeName"]);
+  const allowed = new Set(["specifier", "imported", "local", "declModule", "declName", "memberKey"]);
   for (const k of Object.keys(value)) {
     if (!allowed.has(k)) throw Error(`a stored contract provenance target has unknown field ${k}`);
   }
@@ -202,15 +221,14 @@ function readProvenanceTarget(value: unknown): ContractProvenance["target"] {
     return v;
   };
   const specifier = optStr("specifier"), imported = optStr("imported"), local = optStr("local");
-  const global = optStr("global"), member = optStr("member"), owner = optStr("owner"), typeName = optStr("typeName");
+  const declModule = optStr("declModule"), declName = optStr("declName"), memberKey = optStr("memberKey");
   return {
     ...(specifier === undefined ? {} : { specifier }),
     ...(imported === undefined ? {} : { imported }),
     ...(local === undefined ? {} : { local }),
-    ...(global === undefined ? {} : { global }),
-    ...(member === undefined ? {} : { member }),
-    ...(owner === undefined ? {} : { owner }),
-    ...(typeName === undefined ? {} : { typeName }),
+    ...(declModule === undefined ? {} : { declModule }),
+    ...(declName === undefined ? {} : { declName }),
+    ...(memberKey === undefined ? {} : { memberKey }),
   };
 }
 

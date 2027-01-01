@@ -241,23 +241,29 @@ Extend the exact same loader, declaration collector, stage boundary, CLI, and np
 
 4. Attribution and non-endorsement reporting (pipeline/verify-source.mts, docs/DESIGN.md):
    - Add `userContracts` to `ContractSpec` and a dedicated trust row in `docs/DESIGN.md#trust-surface`.
-   - Every `ContractEntry` carries `supplier: "tscert" | "user"` and optional `userContract`
-     metadata (`file`, `line`, `spec`, `reviewed`, `packagePin`, `filePins`, `tests`, `overrides`).
+   - Every `ContractEntry` carries `supplier: "tscert" | "user" | null` (`null` when `spec === null`,
+     matching `trust: null` for plain structural reads) and optional `userContract` metadata
+     (`file`, `line`, `spec`, `reviewed`, `packagePin`, `filePins`, `tests`, `overrides`).
+   - Provenance records the exact value binding `(specifier, imported, local)` or emitted
+     `DeclarationIdentity` `(declModule, declName, memberKey)` so `contractsOf` attributes
+     module exports, globals (including constructor-interface members), prototypes, interfaces,
+     stated types, and ambient declarations unambiguously with zero string heuristics.
    - `--contracts` and `--contracts=ts` clearly attribute each contract to TScert or the user's
      project, surface checked pins neutrally, list any recorded `@tests` as unverified user
      metadata, and state what TScert checked mechanically vs. what the user vouches for.
 
 5. Complete user toolkit in `@cristianoc/tscert` (pipeline/contracts-cli.mts,
    tools/contract-harness.mts, dev/pack-cli.mts, docs/AUDITING-CONTRACTS.md):
-   - `tscert contracts scaffold` — starter `.d.ts` from a `--source` ambient/import,
-     `--package` export, or `--host-family` package.
+   - `tscert contracts scaffold` — starter `.d.ts` from a `--source` ambient declaration or a
+     `--package` export. (Host-family overlays with `.audit.json` lockfiles remain a separate
+     internal tool `dev/host-audit.mts`, out of scope for the per-declaration foreign-contract CLI.)
    - `tscert contracts check` — unified loader + scope/overlap/pin checks + isolated strict
      `tsc` check (matching `tools/contracts/tsconfig.json`).
-   - `tscert contracts pin` — check or write `@pin` file SHA-256s, `@package` versions,
-     manifest `sha256` digests, and host-family `.audit.json` lockfiles.
+   - `tscert contracts pin` — check or write `@pin` file SHA-256s, `@package` versions, and
+     manifest `sha256` digests.
    - `tscert contracts test` — run recorded `@tests` or `--run <file>` under Node, backed by
-     the shared `@cristianoc/tscert/contract-test` harness (`tools/contract-harness.mts`, also
-     used by `tests/native-contracts.mts`).
+     the shared `@cristianoc/tscert/contract-test` harness (`tools/contract-harness.mts` with
+     emitted `.d.mts` declarations, also used by `tests/native-contracts.mts`).
    - `@cristianoc/tscert/contract-helpers` (`tools/contracts/helpers.d.ts`) and
      `@cristianoc/tscert/auditing-contracts` (`docs/AUDITING-CONTRACTS.md`).
 ```
@@ -280,9 +286,9 @@ Extend the exact same loader, declaration collector, stage boundary, CLI, and np
 2. User writes a Node test using `@cristianoc/tscert/contract-test` (`checkContract`), checks the contract with `tscert contracts check contracts/total.d.ts`, and runs `tscert contracts test contracts/total.d.ts`.
 3. User adopts the contract explicitly via `tscert.contracts.json` (`{ "contracts": ["./contracts/total.d.ts"] }`) or `--adopt contracts/total.d.ts`.
 4. User runs `tscert src/f.ts --project . --contracts`:
-   - `parseCall` reads `tscert.contracts.json`, `contracts/total.d.ts`, and `runtime/total.js` via `tools/files.mts`.
-   - `loadUserContracts` parses `contracts/total.d.ts` with `parseForeignContracts`, checks `@spec`, `@onThrow`, scope rules, and `@pin` SHA-256.
-   - `collectImportsAndRoots` matches `declare function total(xs: number[]): number;` verbatim against `@reviewed`, attaches `Effects<{ onThrow: true }, number>`, and records provenance `{ supplier: "user", file: "contracts/total.d.ts", line: ..., spec: ..., filePins: [...] }`.
+   - `parseCall` (and each nested `moduleCall` independently) reads `tscert.contracts.json`, `contracts/total.d.ts`, and `runtime/total.js` via `tools/files.mts`.
+   - `loadUserContracts` parses `contracts/total.d.ts` with `parseForeignContracts` (`userScope: true`), checks `@spec`, `@onThrow`, scope rules, and `@pin` SHA-256.
+   - `collectImportsAndRoots` verifies `total` is a genuine ambient `declare function`, checks that it carries no inline `@requires`/`@ensures`/`@invariant`/`@callbackRequires` tags that would be bypassed, matches `declare function total(xs: number[]): number;` verbatim against `@reviewed`, attaches `Effects<{ onThrow: true }, number>`, and records provenance `{ supplier: "user", file: "contracts/total.d.ts", line: ..., spec: ..., filePins: [...] }`.
    - Lean verifies `f`: `total(xs)` has an empty frame `{}`, so `0 < xs.length` survives the call and `xs[0]` verifies (`status: "verified"`).
    - `--contracts` attributes `total` to the user's project (`supplier: "user"`), names `contracts/total.d.ts`, reports the checked `@reviewed` and `@pin` digests, lists `@tests` neutrally, and states that TScert checked syntax, trust-tag consistency, pins, and caller preconditions while the user vouches for the behavioral audit.
 5. If `src/f.ts` later changes `declare function total(xs: number[], scale?: number): number;` or `runtime/total.js` is edited, TScert refuses at parse time with the exact contract location and stale pin, instructing the user to re-audit and run `tscert contracts pin`.
@@ -291,13 +297,13 @@ Extend the exact same loader, declaration collector, stage boundary, CLI, and np
 
 1. **What an ambient declaration is pinned to.** Every contract pins its exact declaration text via `@reviewed` (checked verbatim against TypeScript's resolved declaration node). Package-backed contracts may additionally pin `@package <name>@<version>` (checked against the declaring file's enclosing `package.json`). Ambient or local-module contracts with accessible implementation files on disk may additionally pin one or more `@pin <rel-path> sha256:<hex>` file digests (checked via `tools/files.mts`, invalidating the stage store on edit). When no implementation file exists on disk (e.g., host-injected runtime globals), `@reviewed` and `@spec` remain mandatory and `--contracts` reports plainly that only the declaration text is pinned.
 2. **Overlap with TScert's own contracts.**
-   - Language-level contracts (`@lowering`, `@intrinsic`, `Intrinsics`, `@absentHook`, `@openRead`, `@view`, `@hostTag`, `@symbolMark`) stay strictly with the verifier and are refused in user contracts, even with `@override`.
+   - Language-level contracts (`@lowering`, `@intrinsic`, `Intrinsics`, `@absentHook`, `@openRead`, `@view`, `@hostTag`, `@symbolMark`, `@nominal`, `@typeModule`, `@prototype`) stay strictly with the verifier and are refused unconditionally in user contracts (on every declaration, overload, member, property, and type alias), even with `@override`.
    - Different targets or additional overloads of an existing library symbol extend the contract set with no conflict.
    - An entry targeting the exact same symbol and `@reviewed` text as a TScert built-in library contract is refused by default (preventing silent override); adding `@override` permits explicitly replacing a non-lowering, non-intrinsic library contract, and `--contracts` attributes the active contract to the user while noting which built-in it overrides.
    - Duplicate entries across user-adopted contracts are always refused.
 3. **Sharing between projects given explicit adoption.** TScert never discovers or loads contracts from `node_modules/`. A project adopts contracts exclusively through its own `tscert.contracts.json` (beside its `tsconfig.json`) or explicit `--adopt` CLI flags. A shared contract located inside `node_modules/` (or outside the project root) may be adopted in `tscert.contracts.json` only with a pinned `"sha256": "<64-hex>"` digest of the contract file's bytes, so upgrading a dependency never silently alters a project's trust assumptions.
 4. **Evidence in the report.** `--contracts` (text, `--contracts=ts`, and JSON) separates mechanically verified facts from user-recorded metadata:
-   - Attributes every relied-on contract to `supplier: "tscert"` or `supplier: "user"`.
+   - Attributes every relied-on contract to `supplier: "tscert"` or `supplier: "user"` (and `null` for unstated structural reads where `spec === null`).
    - Reports mechanically checked pins (`@reviewed` text match, `@package` version match, `@pin` SHA-256 match) and any `@override`.
    - Reports `@spec` and optional `@tests` paths neutrally as user-recorded notes ("not run by verification; user vouches for the audit"), never as confirmation that the process was followed or that tests suffice.
 
@@ -305,12 +311,12 @@ Extend the exact same loader, declaration collector, stage boundary, CLI, and np
 
 | Concept | Existing model | How this design reuses it |
 | --- | --- | --- |
-| Contract syntax, type wrappers, JSDoc parsing | `tools/foreign-contracts.mts` (`parseForeignContracts`) | Extended in place with `@package`, `@pin`, `@override`, `@tests` and source line numbers; zero second parser. |
+| Contract syntax, type wrappers, JSDoc parsing | `tools/foreign-contracts.mts` (`parseForeignContracts`) | Extended in place with `@package`, `@pin`, `@override`, `@tests`, `userScope` enforcement, and source line numbers; zero second parser. |
 | Trust-tag validation | `tools/builtin-trust.mts` (`checkTrust`, `checkStatedTrust`) | Called identically inside `parseForeignContracts` for both built-in and user contracts. |
 | `@requires` / `@ensures` elaboration | `tools/bound-annotations.mts` (`elaborateRequires`) via `attachBounds` | Identical path; unrepresentable clauses refused identically (Property 8). |
-| Declaration pin matching & ValueRoot emission | `tools/declaration-graph.mts` (`graphModuleValue`), `tools/declaration-globals.mts` (`selectGlobal`), `tools/array-prototype.mts`, `tools/declaration-elaborate.mts`, `tools/library-types.mts` | Parameterized over `ActiveContracts` (defaulting to TScert's built-ins); ambient declarations reuse the exact same `ModuleEntry`/callable emission and verbatim `@reviewed` matching. |
-| Host-family scaffolding & lockfile verification | `dev/host-audit.mts` | Shared helper exposed via `tscert contracts scaffold --host-family` and `tscert contracts pin`; `dev/host-audit.mts` remains a thin wrapper. |
-| Runtime Node fact evaluation | `tests/native-contracts.mts` (`holds`, `afterFacts`, `checkEffects`) | Extracted into `tools/contract-harness.mts`, imported by `tests/native-contracts.mts` and exported as `@cristianoc/tscert/contract-test`. |
-| Stage-store observation & invalidation | `tools/files.mts` + `pipeline/parse-stage.mts` | All manifest, contract `.d.ts`, `@pin`, and `@package` reads pass through `tools/files.mts`; `--adopt` paths enter `parseCall`/`moduleCall` inputs. |
-| Attribution & trust surface | `pipeline/verify-source.mts` (`contractSpecs`, `contractsOf`, `contractsText`, `contractsDeclarations`) + `docs/DESIGN.md#trust-surface` | Adds one `userContracts` spec/trust row and `supplier` attribution; zero parallel reporting format. |
+| Declaration pin matching & ValueRoot emission | `tools/declaration-graph.mts` (`graphModuleValue`), `tools/declaration-globals.mts` (`selectGlobal`), `tools/array-prototype.mts`, `tools/namespace-members.mts`, `tools/declaration-elaborate.mts`, `tools/library-types.mts` | Parameterized over `ActiveContracts` (defaulting to TScert's built-ins); ambient declarations reuse the exact same callable emission and verbatim `@reviewed` matching. |
+| Host-family overlays & lockfiles | `dev/host-audit.mts` | Separate internal mechanism for tagged host-family overlays (`.audit.json` lockfiles); intentionally out of scope for the per-declaration foreign-contract CLI. |
+| Runtime Node fact evaluation | `tests/native-contracts.mts` (`holds`, `afterFacts`, `checkEffects`) | Extracted into `tools/contract-harness.mts`, imported by `tests/native-contracts.mts` and exported with `.d.mts` types as `@cristianoc/tscert/contract-test`. |
+| Stage-store observation & invalidation | `tools/files.mts` + `pipeline/parse-stage.mts` | All manifest, contract `.d.ts`, `@pin`, and `@package` reads pass through `tools/files.mts` independently inside both `parseCall` and nested `moduleCall`; `--adopt` paths enter both stages' inputs. |
+| Attribution & trust surface | `pipeline/verify-source.mts` (`contractSpecs`, `contractsOf`, `contractsText`, `contractsDeclarations`) + `docs/DESIGN.md#trust-surface` | Adds one `userContracts` spec/trust row and exact-identity `supplier` attribution; zero parallel reporting format. |
 

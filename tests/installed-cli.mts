@@ -214,6 +214,7 @@ try {
     include: ["*.ts"],
   }));
   writeFileSync(join(auditDir, "format.mjs"), "export function format(x) { return String(x); }\n");
+  writeFileSync(join(auditDir, "format.d.mts"), "export declare function format(x: number): string;\n");
   writeFileSync(join(auditDir, "total.ts"), [
     "declare function format(x: number): string;",
     "export function total(xs: number[]): number {",
@@ -225,14 +226,25 @@ try {
   ].join("\n"));
   run(["contracts", "scaffold", "--source", "audit-proj/total.ts", "--name", "format",
     "--impl", "audit-proj/format.mjs", "--out", "audit-proj/contracts/format.d.ts"], 0);
-  writeFileSync(join(contractsDir, "format.contract.test.mjs"), [
-    'import { checkContract } from "@cristianoc/tscert/contract-test";',
+  writeFileSync(join(contractsDir, "format.contract.test.mts"), [
+    'import { checkContract, type ContractTarget } from "@cristianoc/tscert/contract-test";',
     'import { format } from "../format.mjs";',
-    'checkContract(new URL("./format.d.ts", import.meta.url).pathname, { ambient: "format" }, [[0], [7]], ([x]) => format(x));',
+    'const target: ContractTarget = { ambient: "format" };',
+    'const samples: readonly (readonly [number])[] = [[0], [7]];',
+    'checkContract(new URL("./format.d.ts", import.meta.url).pathname, target, samples, (args: readonly unknown[]): string => format(Number(args[0])));',
     "",
   ].join("\n"));
+  // Prove shipped `@cristianoc/tscert/contract-test` `.d.mts` declarations compile under strict TypeScript.
+  writeFileSync(join(auditDir, "tsconfig.contract-test.json"), JSON.stringify({
+    compilerOptions: {
+      strict: true, noEmit: true, target: "es2022", module: "nodenext", moduleResolution: "nodenext",
+    },
+    files: ["contracts/format.contract.test.mts"],
+  }));
+  const tscBin = join(cwd, "node_modules", ".bin", "tsc");
+  runWith(tscBin, ["-p", "audit-proj/tsconfig.contract-test.json"], 0);
   const scafText = readFileSync(join(contractsDir, "format.d.ts"), "utf8")
-    .replace(/\* @spec .*/, "* @spec Pure string conversion of number.\n * @tests ./format.contract.test.mjs")
+    .replace(/\* @spec .*/, "* @spec Pure string conversion of number.\n * @tests ./format.contract.test.mts")
     .replace("\ndeclare function format(x: number): string;", "\ndeclare function format(x: number): Effects<{}, string>;");
   writeFileSync(join(contractsDir, "format.d.ts"), scafText);
   run(["contracts", "check", "audit-proj/contracts/format.d.ts"], 0);
@@ -242,7 +254,7 @@ try {
     run(["audit-proj/total.ts", "--project", "audit-proj", "--adopt", "audit-proj/contracts/format.d.ts", "--contracts"], 0),
   );
   assert.equal(fieldOf(adoptedOut, "status"), "verified");
-  console.log("installed tscert: user contract audit toolkit (scaffold, check, pin, test, --adopt)");
+  console.log("installed tscert: user contract audit toolkit (scaffold, check, pin, test, strict .d.mts, --adopt)");
 } finally {
   rmSync(scratch, { recursive: true, force: true });
 }

@@ -195,7 +195,7 @@ try {
     const afterContractEdit = runCli([totalTs, "--project", dir], dir, isolatedEnv);
     assert.equal(afterContractEdit.status, 1, "weakening contract must invalidate cache and refuse total");
     assert.equal(fieldOf(JSON.parse(afterContractEdit.stdout), "status"), "unverified");
-    console.log("user contracts [1/7]: total example, --contracts attribution, and stage-store invalidation");
+    console.log("user contracts [1/10]: total example, --contracts attribution, and stage-store invalidation");
   }
 
   // -------------------------------------------------------------------------
@@ -285,7 +285,7 @@ try {
     } finally {
       runBuiltin[Symbol.dispose]();
     }
-    console.log("user contracts [2/7]: Property 10 movable contract (identical Fragment & verdicts, attribution differs)");
+    console.log("user contracts [2/10]: Property 10 movable contract (identical Fragment & verdicts, attribution differs)");
   }
 
   // -------------------------------------------------------------------------
@@ -380,7 +380,7 @@ try {
     const tampered = runCli([appTs, "--project", dir], dir, isolatedEnv);
     assert.equal(tampered.status, 1, "tampered shared contract must fail manifest sha256");
     assert.match(String(fieldOf(JSON.parse(tampered.stdout), "detail")), /sha256 mismatch/);
-    console.log("user contracts [3/7]: explicit adoption, no auto-adopt from node_modules, sha256 & @package pins");
+    console.log("user contracts [3/10]: explicit adoption, no auto-adopt from node_modules, sha256 & @package pins");
   }
 
   // -------------------------------------------------------------------------
@@ -519,7 +519,7 @@ try {
       "};",
     ].join("\n"), /@lowering|cannot override/);
 
-    console.log("user contracts [4/7]: malformed, stale pins, Scope exclusions, and overlap/@override diagnostics");
+    console.log("user contracts [4/10]: malformed, stale pins, Scope exclusions, and overlap/@override diagnostics");
   }
 
   // -------------------------------------------------------------------------
@@ -563,7 +563,7 @@ try {
     const badRes = runCli([badCaller, "--project", dir, "--adopt", contractFile], dir, isolatedEnv);
     assert.equal(badRes.status, 1, "caller violating user contract @requires must be refused");
     assert.equal(fieldOf(JSON.parse(badRes.stdout), "status"), "unverified");
-    console.log("user contracts [5/7]: caller @requires checked on user-adopted contract (positive + negative)");
+    console.log("user contracts [5/10]: caller @requires checked on user-adopted contract (positive + negative)");
   }
 
   // -------------------------------------------------------------------------
@@ -649,7 +649,7 @@ try {
       "checkContract must fail when implementation mutates an array claimed pure",
     );
 
-    // scaffold --package
+    // scaffold --package (and verify scaffolded output passes `tscert contracts check`!)
     const pkgDir = join(dir, "node_modules", "toy-lib");
     mkdirSync(pkgDir, { recursive: true });
     writeFileSync(join(pkgDir, "package.json"), JSON.stringify({ name: "toy-lib", version: "2.0.0", types: "./index.d.ts" }) + "\n");
@@ -659,11 +659,492 @@ try {
     assert.match(pkgScaf.stdout, /@package toy-lib@2\.0\.0/);
     assert.match(pkgScaf.stdout, /declare module "toy-lib"/);
     assert.match(pkgScaf.stdout, /@reviewed export declare function greet\(name: string\): string;/);
+    assert.doesNotMatch(pkgScaf.stdout, /export function function\b/, "scaffold --package must not duplicate `function`");
+    const toyContractPath = join(dir, "toy-lib.d.ts");
+    const toyContractText = pkgScaf.stdout
+      .replace(/\* @spec .*/, "* @spec Pure string greeting.")
+      .replace("export function greet(name: string): string;", "export function greet(name: string): Effects<{}, string>;");
+    writeFileSync(toyContractPath, toyContractText);
+    const toyCheck = runCli(["contracts", "check", toyContractPath], dir);
+    assert.equal(toyCheck.status, 0, toyCheck.stderr || toyCheck.stdout);
 
-    console.log("user contracts [6/7]: CLI toolkit (scaffold, check, pin, test) and checkContract harness");
+    // User contract referencing built-in stated type (`Uint8Array`) works in check, pin, and checkContract
+    const bytesContract = join(dir, "read-byte.d.ts");
+    writeFileSync(bytesContract, [
+      "/**",
+      " * @origin ambient",
+      " * @spec Reads the first byte of a Uint8Array without mutating heap state.",
+      " * @reviewed declare function firstByte(buf: Uint8Array): number;",
+      " */",
+      "declare function firstByte(buf: Uint8Array): Effects<{}, number>;",
+      "",
+    ].join("\n"));
+    const bytesCheck = runCli(["contracts", "check", bytesContract], dir);
+    assert.equal(bytesCheck.status, 0, bytesCheck.stderr || bytesCheck.stdout);
+    const bytesPin = runCli(["contracts", "pin", bytesContract, "--check"], dir);
+    assert.equal(bytesPin.status, 0, bytesPin.stderr || bytesPin.stdout);
+    checkContract(bytesContract, { ambient: "firstByte" }, [[new Uint8Array([42])]], ([buf]) => (buf instanceof Uint8Array ? (buf[0] ?? 0) : 0));
+
+    // `tscert contracts check --project <dir>` and `pin --check --project <dir>` actually check `<dir>/tscert.contracts.json`
+    const projCheckDir = makeProjectDir(scratch, "cli-project-flag");
+    const brokenDts = join(projCheckDir, "broken.d.ts");
+    writeFileSync(brokenDts, [
+      "/**",
+      " * @origin ambient",
+      " * @reviewed declare function nope(x: number): number;",
+      " */",
+      "declare function nope(x: number): Effects<{}, number>;",
+      "",
+    ].join("\n"));
+    writeFileSync(join(projCheckDir, "tscert.contracts.json"), JSON.stringify({ contracts: ["broken.d.ts"] }) + "\n");
+    const projCheckFail = runCli(["contracts", "check", "--project", projCheckDir], scratch);
+    assert.equal(projCheckFail.status, 1, "contracts check --project <dir> must fail on broken contract in <dir>/tscert.contracts.json");
+    assert.match(projCheckFail.stderr, /states no spec|@spec/i);
+
+    const pinProjDir = makeProjectDir(scratch, "cli-pin-project-flag");
+    const pinTarget = join(pinProjDir, "impl.mjs");
+    writeFileSync(pinTarget, "export function id(x) { return x; }\n");
+    const pinDts = join(pinProjDir, "id.d.ts");
+    writeFileSync(pinDts, [
+      "/**",
+      " * @origin ambient",
+      " * @spec Pure identity.",
+      ` * @pin ./impl.mjs sha256:${sha256("export function id(x) { return x; }\n")}`,
+      " * @reviewed declare function id(x: number): number;",
+      " */",
+      "declare function id(x: number): Effects<{}, number>;",
+      "",
+    ].join("\n"));
+    writeFileSync(join(pinProjDir, "tscert.contracts.json"), JSON.stringify({ contracts: ["id.d.ts"] }) + "\n");
+    const projPinOk = runCli(["contracts", "pin", "--check", "--project", pinProjDir], scratch);
+    assert.equal(projPinOk.status, 0, projPinOk.stderr || projPinOk.stdout);
+    writeFileSync(pinTarget, "export function id(x) { return x + 1; }\n");
+    const projPinFail = runCli(["contracts", "pin", "--check", "--project", pinProjDir], scratch);
+    assert.equal(projPinFail.status, 1, "contracts pin --check --project <dir> must fail when pinned file drifts");
+    assert.match(projPinFail.stderr, /sha256 mismatch/);
+
+    console.log("user contracts [6/10]: CLI toolkit (scaffold, check, pin, test, --project, Uint8Array) and checkContract harness");
   }
 
-  console.log("user contracts [7/7]: all checks passed");
+  // -------------------------------------------------------------------------
+  // 7. Regression B1: imported-module (`moduleCall`) cache invalidation
+  // -------------------------------------------------------------------------
+  {
+    const dir = makeProjectDir(scratch, "module-cache");
+    const implJs = join(dir, "helper-fmt.mjs");
+    const implV1 = "export function helperFmt(x) { return String(x); }\n";
+    writeFileSync(implJs, implV1);
+    const helperTs = join(dir, "helper.ts");
+    writeFileSync(helperTs, [
+      "declare function helperFmt(x: number): string;",
+      "export function sumAfterFormat(xs: number[]): number {",
+      "  if (xs.length === 0) return 0;",
+      "  helperFmt(xs[0]!);",
+      "  return xs[0]!;",
+      "}",
+      "",
+    ].join("\n"));
+    const entryTs = join(dir, "entry.ts");
+    const writeEntry = (tag: string): void => {
+      writeFileSync(entryTs, [
+        `// entry ${tag}`,
+        'import { sumAfterFormat } from "./helper";',
+        "export function run(xs: number[]): number { return sumAfterFormat(xs); }",
+        "",
+      ].join("\n"));
+    };
+    const contractFile = join(dir, "helper-fmt.d.ts");
+    const writeValidContract = (digest: string): void => {
+      writeFileSync(contractFile, [
+        "/**",
+        " * @origin ambient",
+        " * @spec Pure decimal string conversion.",
+        ` * @pin ./helper-fmt.mjs sha256:${digest}`,
+        " * @reviewed declare function helperFmt(x: number): string;",
+        " */",
+        "declare function helperFmt(x: number): Effects<{}, string>;",
+        "",
+      ].join("\n"));
+    };
+    writeValidContract(sha256(implV1));
+    writeFileSync(join(dir, "tscert.contracts.json"), JSON.stringify({ contracts: ["helper-fmt.d.ts"] }) + "\n");
+    writeEntry("v1");
+
+    const cold = runCli([entryTs, "--project", dir], dir, isolatedEnv);
+    assert.equal(cold.status, 0, cold.stderr || cold.stdout);
+    assert.equal(fieldOf(JSON.parse(cold.stdout), "status"), "verified");
+
+    // Touch entry.ts (forcing a fresh parseCall) AND edit the @pin target used ONLY in helper.ts:
+    // moduleCall for unchanged helper.ts MUST invalidate and refuse on @pin mismatch (or leave helper out -> unverified).
+    writeEntry("v2");
+    writeFileSync(implJs, "export function helperFmt(x) { return String(x + 1); }\n");
+    const pinChanged = runCli([entryTs, "--project", dir], dir, isolatedEnv);
+    assert.equal(pinChanged.status, 1, "editing @pin target must invalidate nested moduleCall");
+    writeFileSync(implJs, implV1);
+
+    // Touch entry.ts AND weaken helper-fmt.d.ts (drop pure effect -> Effects<{ all: "any" }, string> or un-adopted):
+    writeEntry("v3");
+    writeFileSync(contractFile, [
+      "/**",
+      " * @origin ambient",
+      " * @spec Mutates arbitrary heap state.",
+      ` * @pin ./helper-fmt.mjs sha256:${sha256(implV1)}`,
+      " * @reviewed declare function helperFmt(x: number): string;",
+      " */",
+      'declare function helperFmt(x: number): Effects<{ all: "any" }, string>;',
+      "",
+    ].join("\n"));
+    const dtsChanged = runCli([entryTs, "--project", dir], dir, isolatedEnv);
+    assert.equal(dtsChanged.status, 1, "editing adopted .d.ts must invalidate nested moduleCall");
+    writeValidContract(sha256(implV1));
+
+    // Touch entry.ts AND remove adoption from tscert.contracts.json:
+    writeEntry("v4");
+    writeFileSync(join(dir, "tscert.contracts.json"), JSON.stringify({ contracts: [] }) + "\n");
+    const manifestChanged = runCli([entryTs, "--project", dir], dir, isolatedEnv);
+    assert.equal(manifestChanged.status, 1, "editing tscert.contracts.json must invalidate nested moduleCall");
+
+    console.log("user contracts [7/10]: B1 imported-module (moduleCall) cache invalidation on @pin, .d.ts, and manifest edits");
+  }
+
+  // -------------------------------------------------------------------------
+  // 8. Regression B2: user-scope enforcement bypasses & absolute @pin paths
+  // -------------------------------------------------------------------------
+  {
+    const dir = makeProjectDir(scratch, "scope-bypasses");
+    const contractsDir = join(dir, "contracts");
+    mkdirSync(contractsDir, { recursive: true });
+    const simpleTs = join(dir, "simple.ts");
+    writeFileSync(simpleTs, "declare function f(x: number): string;\nexport function g(x: number): string { return f(x); }\n");
+
+    const expectRejected = (label: string, content: string, pattern: RegExp): void => {
+      const file = join(contractsDir, `${label}.d.ts`);
+      writeFileSync(file, content);
+      const res = runCli([simpleTs, "--project", dir, "--adopt", file], dir, isolatedEnv);
+      assert.equal(res.status, 1, `${label} must be rejected`);
+      const detail = String(fieldOf(JSON.parse(res.stdout), "detail"));
+      assert.match(detail, pattern, `${label}: unexpected diagnostic: ${detail}`);
+    };
+
+    // (a) Unreviewed @typeModule / @nominal definition
+    expectRejected("bypass-type-module", [
+      "/**",
+      " * @typeModule tscert/fake",
+      " */",
+      "interface FakeNom { readonly x: number; }",
+    ].join("\n"), /@typeModule|language-level/);
+
+    expectRejected("bypass-nominal-alias", [
+      "/**",
+      " * @nominal tscert/fake",
+      " */",
+      "type FakeNom = { readonly x: number };",
+    ].join("\n"), /@nominal|language-level/);
+
+    // (b) type alias with @view
+    expectRejected("bypass-type-view", [
+      "/**",
+      " * @spec Fake view.",
+      " * @view",
+      " */",
+      "type FakeView = { readonly x: number };",
+    ].join("\n"), /@view|language-level/);
+
+    // (c) Interface property signature with @openRead / @prototype
+    expectRejected("bypass-iface-prop-openread", [
+      "interface FakeIface {",
+      "  /**",
+      "   * @spec Fake.",
+      "   * @openRead",
+      "   * @reviewed readonly x: number;",
+      "   */",
+      "  readonly x: number;",
+      "}",
+    ].join("\n"), /@openRead|language-level/);
+
+    expectRejected("bypass-iface-prop-proto", [
+      "interface FakeIface {",
+      "  /**",
+      "   * @spec Fake.",
+      "   * @prototype",
+      "   * @reviewed readonly x: number;",
+      "   */",
+      "  readonly x: number;",
+      "}",
+    ].join("\n"), /@prototype|language-level/);
+
+    // (d) Multi-overload JSDoc with @lowering on second overload
+    expectRejected("bypass-second-overload-lowering", [
+      "/**",
+      " * @origin ambient",
+      " * @spec Pure.",
+      " * @reviewed declare function f(x: number): string;",
+      " */",
+      "declare function f(x: number): Effects<{}, string>;",
+      "/**",
+      " * @origin ambient",
+      " * @spec Pure.",
+      " * @lowering test",
+      " * @reviewed declare function f(x: string): string;",
+      " */",
+      "declare function f(x: string): Effects<{}, string>;",
+    ].join("\n"), /@lowering|language-level/);
+
+    // (e) `interface X extends Y` + `@hostTag` (intersection wrapping object)
+    expectRejected("bypass-extends-hosttag", [
+      "interface Base { readonly a: number; }",
+      "/**",
+      " * @spec Fake.",
+      " * @hostTag",
+      " * @reviewed interface Sub extends Base",
+      " */",
+      "interface Sub extends Base { readonly b: number; }",
+    ].join("\n"), /@hostTag|language-level/);
+
+    // (f) Absolute path in @pin rejected
+    expectRejected("bypass-abs-pin", [
+      "/**",
+      " * @origin ambient",
+      " * @spec Pure.",
+      ` * @pin /etc/hosts sha256:${"0".repeat(64)}`,
+      " * @reviewed declare function f(x: number): string;",
+      " */",
+      "declare function f(x: number): Effects<{}, string>;",
+    ].join("\n"), /must be relative/);
+
+    console.log("user contracts [8/10]: B2 user-scope bypasses (@typeModule, @nominal, @view, prop tags, 2nd overload, extends+@hostTag, abs @pin) rejected");
+  }
+
+  // -------------------------------------------------------------------------
+  // 9. Regression B3: ambient hazards (--omit, non-.d.ts, inline @requires)
+  // -------------------------------------------------------------------------
+  {
+    const dir = makeProjectDir(scratch, "ambient-hazards");
+
+    // (a) `--omit`ted real function must NOT be intercepted by an `@origin ambient` contract
+    const omitTs = join(dir, "omitted-fn.ts");
+    writeFileSync(omitTs, [
+      "function realHelper(xs: number[]): number {",
+      "  xs.pop();",
+      "  return xs.length;",
+      "}",
+      "export function caller(xs: number[]): number {",
+      "  if (xs.length === 0) return 0;",
+      "  realHelper(xs);",
+      "  return xs[0]!;",
+      "}",
+      "",
+    ].join("\n"));
+    const omitContract = join(dir, "real-helper.d.ts");
+    writeFileSync(omitContract, [
+      "/**",
+      " * @origin ambient",
+      " * @spec Claimed pure.",
+      " * @reviewed function realHelper(xs: number[]): number { xs.pop(); return xs.length; }",
+      " */",
+      "declare function realHelper(xs: number[]): Effects<{}, number>;",
+      "",
+    ].join("\n"));
+    const omitRes = runCli([omitTs, "--project", dir, "--omit", "realHelper", "--adopt", omitContract], dir, isolatedEnv);
+    assert.equal(omitRes.status, 1, "ambient contract must NOT intercept an --omitted real function");
+    assert.equal(fieldOf(JSON.parse(omitRes.stdout), "status"), "unverified");
+
+    // (b) Non-.d.ts adopted file rejected (both --adopt and manifest)
+    const badExt = join(dir, "not-a-dts.ts");
+    writeFileSync(badExt, "export const x = 1;\n");
+    const badExtCli = runCli([omitTs, "--project", dir, "--adopt", badExt], dir, isolatedEnv);
+    assert.equal(badExtCli.status, 1, "adopting a .ts file must be refused");
+    assert.match(String(fieldOf(JSON.parse(badExtCli.stdout), "detail")), /\.d\.ts/);
+
+    writeFileSync(join(dir, "tscert.contracts.json"), JSON.stringify({ contracts: ["not-a-dts.ts"] }) + "\n");
+    const badExtManifest = runCli([omitTs, "--project", dir], dir, isolatedEnv);
+    assert.equal(badExtManifest.status, 1, "manifest adopting a .ts file must be refused");
+    assert.match(String(fieldOf(JSON.parse(badExtManifest.stdout), "detail")), /\.d\.ts/);
+    writeFileSync(join(dir, "tscert.contracts.json"), JSON.stringify({ contracts: [] }) + "\n");
+
+    // (c) Inline `@requires` on an ambient `declare function` in source must NOT be silently dropped
+    const inlineReqTs = join(dir, "inline-requires.ts");
+    writeFileSync(inlineReqTs, [
+      "/** @requires safeInteger(n) && 0 <= n */",
+      "declare function guarded(n: number): number;",
+      "export function callGuarded(n: number): number { return guarded(n); }",
+      "",
+    ].join("\n"));
+    const guardedContract = join(dir, "guarded.d.ts");
+    writeFileSync(guardedContract, [
+      "/**",
+      " * @origin ambient",
+      " * @spec Pure.",
+      " * @reviewed declare function guarded(n: number): number;",
+      " */",
+      "declare function guarded(n: number): Effects<{}, number>;",
+      "",
+    ].join("\n"));
+    const inlineReqRes = runCli([inlineReqTs, "--project", dir, "--adopt", guardedContract], dir, isolatedEnv);
+    assert.equal(inlineReqRes.status, 1, "inline @requires on ambient declare must not be silently dropped");
+    assert.match(String(fieldOf(JSON.parse(inlineReqRes.stdout), "detail")), /inline TScert JSDoc tags/);
+
+    console.log("user contracts [9/10]: B3 ambient hazards (--omit not intercepted, non-.d.ts refused, inline @requires preserved)");
+  }
+
+  // -------------------------------------------------------------------------
+  // 10. Regression B4 + polish: --contracts attribution across all target kinds
+  // -------------------------------------------------------------------------
+  {
+    const dir = makeProjectDir(scratch, "attribution", { types: ["node"] });
+    const typesDir = join(dir, "node_modules", "@types");
+    mkdirSync(typesDir, { recursive: true });
+    symlinkSync(join(repo, "tools", "node_modules", "@types", "node"), join(typesDir, "node"), "dir");
+
+    // (a) `spec === null` has `supplier === null` (not "user")
+    const projHelper = join(dir, "iface-def.ts");
+    writeFileSync(projHelper, "export interface Box { readonly value: number; }\n");
+    const nullSpecTs = join(dir, "null-spec.ts");
+    writeFileSync(nullSpecTs, [
+      'import type { Box } from "./iface-def";',
+      "export function readBox(b: Box): number { return b.value; }",
+      "",
+    ].join("\n"));
+    const nullRes = runCli([nullSpecTs, "--project", dir, "--contracts"], dir, isolatedEnv);
+    assert.equal(nullRes.status, 0, nullRes.stderr || nullRes.stdout);
+    const nullJson: unknown = JSON.parse(nullRes.stdout);
+    const nullContracts = fieldOf(fieldOf(nullJson, "contracts"), "entries");
+    assert.ok(Array.isArray(nullContracts));
+    const boxEntry = nullContracts.find((e) => fieldOf(e, "name") === "Box" && fieldOf(e, "key") === ".value");
+    assert.ok(boxEntry !== undefined, "expected Box.value contract entry");
+    assert.equal(fieldOf(boxEntry, "spec"), null);
+    assert.equal(fieldOf(boxEntry, "supplier"), null, "spec === null must have supplier === null");
+
+    const contractsDir = join(dir, "contracts");
+    mkdirSync(contractsDir, { recursive: true });
+
+    // (b) Prototype user contract (`String.prototype.trim` with `@override`) attributed to `"user"`
+    const trimOverride = join(contractsDir, "trim-override.d.ts");
+    writeFileSync(trimOverride, [
+      "export {};",
+      "interface String {",
+      "  /**",
+      "   * @override",
+      "   * @spec User-audited String.prototype.trim.",
+      "   * @reviewed trim(): string;",
+      "   */",
+      "  trim(): Effects<{}, string>;",
+      "}",
+      "",
+    ].join("\n"));
+    const useTrimTs = join(dir, "use-trim.ts");
+    writeFileSync(useTrimTs, "export function clean(s: string): string { return s.trim(); }\n");
+    const trimRes = runCli([useTrimTs, "--project", dir, "--adopt", trimOverride, "--contracts"], dir, isolatedEnv);
+    assert.equal(trimRes.status, 0, trimRes.stderr || trimRes.stdout);
+    const trimEntries = fieldOf(fieldOf(JSON.parse(trimRes.stdout), "contracts"), "entries");
+    assert.ok(Array.isArray(trimEntries));
+    const trimEntry = trimEntries.find((e) => fieldOf(e, "key") === ".trim");
+    assert.ok(trimEntry !== undefined, "expected StringProto.trim contract entry");
+    assert.equal(fieldOf(trimEntry, "supplier"), "user", "prototype user contract must be attributed to user");
+    assert.equal(fieldOf(trimEntry, "spec"), "userContracts");
+    assert.ok(typeof fieldOf(fieldOf(trimEntry, "userContract"), "overrides") === "string");
+
+    // (c) Constructor-interface global user contract (`Number.isFinite` with `@override`) attributed to `"user"`
+    const numOverride = join(contractsDir, "num-override.d.ts");
+    writeFileSync(numOverride, [
+      "declare const Number: {",
+      "  /**",
+      "   * @override",
+      "   * @spec User-audited Number.isFinite.",
+      "   * @reviewed isFinite(number: unknown): boolean;",
+      "   */",
+      "  isFinite(number: unknown): Effects<{}, boolean>;",
+      "};",
+      "",
+    ].join("\n"));
+    const useFiniteTs = join(dir, "use-finite.ts");
+    writeFileSync(useFiniteTs, "export function isFin(x: unknown): boolean { return Number.isFinite(x); }\n");
+    const numRes = runCli([useFiniteTs, "--project", dir, "--adopt", numOverride, "--contracts"], dir, isolatedEnv);
+    assert.equal(numRes.status, 0, numRes.stderr || numRes.stdout);
+    const numEntries = fieldOf(fieldOf(JSON.parse(numRes.stdout), "contracts"), "entries");
+    assert.ok(Array.isArray(numEntries));
+    const finiteEntry = numEntries.find((e) => fieldOf(e, "key") === ".isFinite");
+    assert.ok(finiteEntry !== undefined, "expected NumberConstructor.isFinite contract entry");
+    assert.equal(fieldOf(finiteEntry, "supplier"), "user", "constructor-interface global user contract must be attributed to user");
+    assert.equal(fieldOf(finiteEntry, "spec"), "userContracts");
+
+    // (d) Aliased import (`import { dirname as basename } from "node:path"`) NOT mis-attributed to user `basename` contract
+    const basenameOverride = join(contractsDir, "basename-override.d.ts");
+    writeFileSync(basenameOverride, [
+      'declare module "path" {',
+      "  /**",
+      "   * @override",
+      "   * @spec User-audited node:path basename.",
+      "   * @reviewed basename(path: string, suffix?: string): string;",
+      "   */",
+      "  export function basename(path: string, suffix?: string): Effects<{}, string>;",
+      "}",
+      "",
+    ].join("\n"));
+    const aliasedTs = join(dir, "aliased-import.ts");
+    writeFileSync(aliasedTs, [
+      'import { dirname as basename } from "node:path";',
+      "export function dir(p: string): string { return basename(p); }",
+      "",
+    ].join("\n"));
+    const aliasedRes = runCli([aliasedTs, "--project", dir, "--adopt", basenameOverride, "--contracts"], dir, isolatedEnv);
+    assert.equal(aliasedRes.status, 0, aliasedRes.stderr || aliasedRes.stdout);
+    const aliasedEntries = fieldOf(fieldOf(JSON.parse(aliasedRes.stdout), "contracts"), "entries");
+    assert.ok(Array.isArray(aliasedEntries));
+    const dirnameEntry = aliasedEntries.find((e) => fieldOf(e, "specifier") === "node:path");
+    assert.ok(dirnameEntry !== undefined, "expected node:path contract entry");
+    assert.equal(fieldOf(dirnameEntry, "supplier"), "tscert", "aliased import `dirname as basename` must not match user `basename` contract");
+    assert.equal(fieldOf(dirnameEntry, "spec"), "libraryModules");
+
+    // (e) Default-object import (`import path from "node:path"; path.basename(p)`) works with moved contract via ActiveContracts
+    const defaultObjTs = join(dir, "default-obj.ts");
+    writeFileSync(defaultObjTs, [
+      'import path from "node:path";',
+      "export function base(p: string): string { return path.basename(p); }",
+      "",
+    ].join("\n"));
+    const movedPathContract = join(contractsDir, "moved-path-default.d.ts");
+    writeFileSync(movedPathContract, [
+      'declare module "path" {',
+      "  /**",
+      "   * @spec Moved node:path basename contract.",
+      "   * @reviewed basename(path: string, suffix?: string): string;",
+      "   */",
+      "  export function basename(path: string, suffix?: string): Effects<{}, string>;",
+      "}",
+      "",
+    ].join("\n"));
+    const builtin = defaultBuiltinContracts();
+    const withoutPath: BuiltinContractSet = {
+      ...builtin,
+      modules: builtin.modules.filter((m) => m.module !== "path"),
+    };
+    const movedActive = mergeActiveContracts(
+      [{ path: movedPathContract, display: "moved-path-default.d.ts", source: "cli" }],
+      withoutPath,
+    );
+    const defaultOut = check(defaultObjTs, join(dir, "tsconfig.json"), false, undefined, true, {
+      omitted: [],
+      select: null,
+      adopted: [movedPathContract],
+      activeContracts: movedActive,
+    });
+    try {
+      assert.equal(defaultOut.status, "verified");
+      const defaultDoc = readFragmentFile(join(defaultOut.artifacts, "fragment.json")).declarations;
+      const defaultContracts = contractsOf(defaultOut.contractReads ?? [], defaultDoc, defaultOut.contractProvenance ?? []);
+      const defaultBaseEntry = defaultContracts.entries.find((e) => e.specifier === "node:path" && e.name === "path.basename");
+      assert.ok(defaultBaseEntry !== undefined, "expected path.basename contract entry");
+      assert.equal(defaultBaseEntry.supplier, "user");
+      assert.equal(defaultBaseEntry.spec, "userContracts");
+    } finally {
+      defaultOut[Symbol.dispose]();
+    }
+
+    console.log("user contracts [10/10]: B4 attribution (null supplier, prototype, constructor-interface global, aliased import, default-object import)");
+  }
+
+  console.log("user contracts: all 10 suites passed");
 } finally {
   rmSync(scratch, { recursive: true, force: true });
 }

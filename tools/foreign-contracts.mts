@@ -98,7 +98,9 @@ const knownTags = new Set([
 const languageLevelTagNames: readonly string[] = [
   "lowering", "intrinsic", "absentHook", "requiredBy", "symbolMark",
   "openRead", "openReadReceiver", "view", "hostTag", "prototype",
+  "nominal", "typeModule",
 ];
+const languageLevelTagSet: ReadonlySet<string> = new Set(languageLevelTagNames);
 
 /** Library placeholder module names rewritten when a GlobalEntry or Intrinsic
  * resolves standard library / collection view / Promise references. */
@@ -119,8 +121,10 @@ type ParsedJsDoc = {
 };
 
 /** Parse all `@tag` entries from the last JSDoc comment in `trivia`, refusing
- * any unrecognised tag so typos (`@ensure`, `@require`) fail at load time. */
-function parseJsDoc(trivia: string, where: string): ParsedJsDoc {
+ * any unrecognised tag so typos (`@ensure`, `@require`) fail at load time. When
+ * `userScope` is true, language-level tags are rejected immediately on every
+ * declaration, member, overload, and type alias. */
+function parseJsDoc(trivia: string, where: string, userScope: boolean = false): ParsedJsDoc {
   const tags = new Map<string, string[]>();
   const open = trivia.lastIndexOf("/**");
   const close = open < 0 ? -1 : trivia.indexOf("*/", open + 3);
@@ -142,6 +146,9 @@ function parseJsDoc(trivia: string, where: string): ParsedJsDoc {
         flush();
         const name = m[1] ?? "";
         if (!knownTags.has(name)) throw Error(`${where}: unknown foreign-contract tag @${name}`);
+        if (userScope && languageLevelTagSet.has(name)) {
+          throw Error(`${where}: user contract cannot use @${name} (language-level contracts stay with the verifier)`);
+        }
         currentName = name;
         currentLines = [(m[2] ?? "").trim()];
       } else if (currentName !== null) {
@@ -179,13 +186,17 @@ export function parsePackagePin(raw: string, where: string): PackagePin {
   return { name, version };
 }
 
-/** Parse `@pin <path> sha256:<64-lowercase-hex>`. */
+/** Parse `@pin <relative-path> sha256:<64-lowercase-hex>`. Rejects absolute paths. */
 export function parseFilePin(raw: string, where: string): FilePin {
   const match = /^(\S+)\s+sha256:([0-9a-f]{64})$/.exec(raw.trim());
   if (match === null || !match[1] || !match[2]) {
     throw Error(`${where}: @pin must be '<relative-path> sha256:<64-hex>', got ${JSON.stringify(raw)}`);
   }
-  return { path: match[1], sha256: match[2] };
+  const pinPath = match[1];
+  if (pinPath.startsWith("/") || pinPath.startsWith("\\") || /^[A-Za-z]:[\\/]/.test(pinPath)) {
+    throw Error(`${where}: @pin path must be relative to the contract file, got ${JSON.stringify(pinPath)}`);
+  }
+  return { path: pinPath, sha256: match[2] };
 }
 
 function collectLanguageTags(doc: ParsedJsDoc, outerDoc?: ParsedJsDoc): string[] {
@@ -1078,6 +1089,8 @@ export type LoadOptions = {
   readonly viewsUnion?: TypeTerm;
   /** When true, attach source provenance and pinning metadata (`meta`) to every parsed entry. */
   readonly recordMeta?: boolean;
+  /** When true, enforce user-contract Scope rules unconditionally on every JSDoc and construct. */
+  readonly userScope?: boolean;
 };
 
 class ContractParser {
@@ -1098,6 +1111,7 @@ class ContractParser {
   private readonly externalCompanions: ReadonlyMap<string, readonly string[]>;
   private readonly viewsUnion: TypeTerm | undefined;
   private readonly recordMeta: boolean;
+  private readonly userScope: boolean;
 
   constructor(text: string, fileName: string, options?: LoadOptions) {
     this.text = text;
@@ -1108,10 +1122,15 @@ class ContractParser {
     this.externalCompanions = options?.companions ?? new Map<string, readonly string[]>();
     this.viewsUnion = options?.viewsUnion;
     this.recordMeta = options?.recordMeta === true;
+    this.userScope = options?.userScope === true;
     for (const [name, def] of this.externalDefinitions) {
       this.nominalIdentities.set(name, def.declaration);
     }
     this.prescanNominalTypes();
+  }
+
+  private parseDoc(trivia: string, where: string): ParsedJsDoc {
+    return parseJsDoc(trivia, where, this.userScope);
   }
 
   private lineOf(pos: number): number {
@@ -1155,7 +1174,7 @@ class ContractParser {
         const isInterface = tok === SyntaxKind.InterfaceKeyword;
         tok = scan.scan();
         const name = scan.getTokenText();
-        const doc = parseJsDoc(trivia, `${this.fileName}:${name}`);
+        const doc = this.parseDoc(trivia, `${this.fileName}:${name}`);
         const mod = singleTag(doc, isInterface ? "typeModule" : "nominal", `${this.fileName}:${name}`)
           ?? (!isInterface ? singleTag(doc, "typeModule", `${this.fileName}:${name}`) : undefined);
         if (mod !== undefined) {
@@ -1273,7 +1292,7 @@ class ContractParser {
       } else if (this.current() === SyntaxKind.DeclareKeyword) {
         this.next();
         if (this.current() === SyntaxKind.ConstKeyword) {
-          const doc = parseJsDoc(trivia, `${this.fileName}:const`);
+          const doc = this.parseDoc(trivia, `${this.fileName}:const`);
           const markMod = singleTag(doc, "symbolMark", `${this.fileName}:const`);
           if (markMod !== undefined) {
             this.next();
@@ -1327,10 +1346,11 @@ class ContractParser {
   }
 
   private parseTypeAlias(trivia: string, types: TypeEntry[]): void {
+    const aliasLine = this.lineOf(this.scanner.getTokenStart());
     this.expect(SyntaxKind.TypeKeyword, "'type'");
     const name = this.takeName();
     const where = `${this.fileName}:${name}`;
-    const doc = parseJsDoc(trivia, where);
+    const doc = this.parseDoc(trivia, where);
     this.recordOpenReadTags(doc);
     const typeParams = this.parseTypeParams([]);
     const binders = typeParams
@@ -1374,6 +1394,7 @@ class ContractParser {
           definition: def,
           parts,
           ...(viewTag === undefined ? {} : { view: "bytes" }),
+          ...this.buildMeta(doc, aliasLine, where, singleTag(doc, "spec", where) ?? where),
         });
       }
       return;
@@ -1386,7 +1407,12 @@ class ContractParser {
       if (type.k !== "reference") throw Error(`${where}: reviewed type alias must name a stated type`);
       const targetDef = this.allDefinitions().get(type.reference.target.name);
       if (targetDef === undefined) throw Error(`${where}: unknown stated type ${type.reference.target.name}`);
-      types.push({ name, definition: targetDef, parts });
+      types.push({
+        name,
+        definition: targetDef,
+        parts,
+        ...this.buildMeta(doc, aliasLine, where, singleTag(doc, "spec", where) ?? where),
+      });
       return;
     }
 
@@ -1455,7 +1481,10 @@ class ContractParser {
     this.expect(SyntaxKind.InterfaceKeyword, "'interface'");
     const ifaceName = this.takeName();
     const whereIface = `${this.fileName}:${ifaceName}`;
-    const ifaceDoc = parseJsDoc(trivia, whereIface);
+    if (this.userScope && ifaceName === "Intrinsics") {
+      throw Error(`${whereIface}: user contracts cannot declare \`interface Intrinsics\` (language-level contracts stay with the verifier)`);
+    }
+    const ifaceDoc = this.parseDoc(trivia, whereIface);
     this.recordOpenReadTags(ifaceDoc);
     const ifaceParams = this.parseTypeParams([]);
     const ifaceBinders = ifaceParams.filter((p): p is Extract<ParsedTypeParam, { kind: "type" }> => p.kind === "type").map(p => p.name);
@@ -1527,7 +1556,13 @@ class ContractParser {
       // Property signature (e.g. `readonly size: number;`, `readonly [Symbol.toStringTag]: string;`)
       if (first.isProperty) {
         const trust = trustFromDoc(first.doc, where, [undefined]);
-        entries.push({ name: group.name, from, trust, signature });
+        entries.push({
+          name: group.name,
+          from,
+          trust,
+          signature,
+          ...this.buildMeta(first.doc, first.line, where, trust.spec, ifaceDoc),
+        });
         continue;
       }
 
@@ -1551,6 +1586,7 @@ class ContractParser {
         const sub = new ContractParser(pTypeText, `${where}@bound`, {
           definitions: this.allDefinitions(),
           companions: this.allCompanions(),
+          userScope: this.userScope,
         });
         for (const [k, v] of this.aliases) sub.aliases.set(k, v);
         boundsMap.set(pName, sub.parseType(ifaceBinders, []).type);
@@ -1728,7 +1764,7 @@ class ContractParser {
         this.next();
         const memberName = this.takeName();
         const whereAcc = `${whereIface}.${memberName}`;
-        const accDoc = parseJsDoc(trivia, whereAcc);
+        const accDoc = this.parseDoc(trivia, whereAcc);
         this.recordOpenReadTags(accDoc, memberName);
         const intrinsic = singleTag(accDoc, "intrinsic", whereAcc);
         if (intrinsic === undefined) throw Error(`${whereAcc}: host ${kind} accessor requires @intrinsic`);
@@ -1857,12 +1893,15 @@ class ContractParser {
     this.expect(SyntaxKind.NamespaceKeyword, "'namespace'");
     const nsName = this.takeName();
     const whereNs = `${this.fileName}:${nsName}`;
-    const nsDoc = parseJsDoc(nsTrivia, whereNs);
+    const nsDoc = this.parseDoc(nsTrivia, whereNs);
     const nsGlobalName = singleTag(nsDoc, "globalName", whereNs) ?? nsName;
     const nsOrigin = singleTag(nsDoc, "origin", whereNs);
     this.expect(SyntaxKind.OpenBraceToken, "'{'");
 
     if (nsName === "Intrinsics") {
+      if (this.userScope) {
+        throw Error(`${whereNs}: user contracts cannot declare \`declare namespace Intrinsics\` (language-level contracts stay with the verifier)`);
+      }
       const out = this.parseIntrinsicsNamespace(whereNs);
       this.expect(SyntaxKind.CloseBraceToken, "'}'");
       return { globals: [], intrinsics: out };
@@ -1896,7 +1935,7 @@ class ContractParser {
         this.expect(SyntaxKind.ColonToken, "':' in const declaration");
         const { type } = this.parseType([], []);
         this.expect(SyntaxKind.SemicolonToken, "';' after const declaration");
-        const doc = parseJsDoc(trivia, where);
+        const doc = this.parseDoc(trivia, where);
         entries.push(...this.emitGlobalConstMember(nsGlobalName, member, nsOrigin, type, doc, where, line, nsDoc));
       } else {
         this.fail(`unsupported statement in namespace ${nsName}`);
@@ -1998,7 +2037,7 @@ class ContractParser {
     this.expect(SyntaxKind.ConstKeyword, "'const'");
     const rawName = this.takeName();
     const whereConst = `${this.fileName}:${rawName}`;
-    const constDoc = parseJsDoc(trivia, whereConst);
+    const constDoc = this.parseDoc(trivia, whereConst);
     const globalName = singleTag(constDoc, "globalName", whereConst) ?? rawName;
     const constOrigin = singleTag(constDoc, "origin", whereConst);
     this.expect(SyntaxKind.ColonToken, "':' in declare const");
@@ -2289,7 +2328,7 @@ class ContractParser {
     const rawModule = this.scanner.getTokenValue();
     this.next();
     const whereMod = `${this.fileName}:${rawModule}`;
-    const modDoc = parseJsDoc(modTrivia, whereMod);
+    const modDoc = this.parseDoc(modTrivia, whereMod);
     const moduleName = rawModule.startsWith("node:") ? rawModule.slice(5) : rawModule;
     this.expect(SyntaxKind.OpenBraceToken, "'{'");
     const entries: ModuleEntry[] = [];
@@ -2394,7 +2433,7 @@ class ContractParser {
         this.expect(SyntaxKind.ColonToken, "':' in module const");
         const { type } = this.parseType([], []);
         this.expect(SyntaxKind.SemicolonToken, "';' after module const");
-        const doc = parseJsDoc(trivia, where);
+        const doc = this.parseDoc(trivia, where);
         const reviewedList = multiTag(doc, "reviewed");
         const [signature, ...alternatives] = reviewedList;
         if (signature === undefined) throw Error(`${where}: module const requires @reviewed`);
@@ -2450,7 +2489,7 @@ class ContractParser {
       const end = this.scanner.getTokenEnd();
       this.expect(SyntaxKind.SemicolonToken, "';'");
       const rawText = this.text.slice(start, end).trim();
-      const doc = parseJsDoc(trivia, `${prefix}.${name}`);
+      const doc = this.parseDoc(trivia, `${prefix}.${name}`);
       return {
         name,
         isConstruct: false,
@@ -2505,7 +2544,7 @@ class ContractParser {
       start: number,
   ): ParsedCallable {
     const where = `${prefix}.${name}`;
-    const doc = parseJsDoc(trivia, where);
+    const doc = this.parseDoc(trivia, where);
     const typeParams = this.parseTypeParams(outerBinders);
     const ownTypeBinders = typeParams.filter((p): p is Extract<ParsedTypeParam, { kind: "type" }> => p.kind === "type").map(p => p.name);
     const effectVars = typeParams.filter((p): p is Extract<ParsedTypeParam, { kind: "effect" }> => p.kind === "effect").map(p => p.name);
@@ -3010,7 +3049,7 @@ class ContractParser {
 
     while (this.current() !== SyntaxKind.CloseBraceToken) {
       const trivia = this.triviaBefore();
-      const doc = parseJsDoc(trivia, `${this.fileName}:object`);
+      const doc = this.parseDoc(trivia, `${this.fileName}:object`);
       const isReadonly = this.current() === SyntaxKind.ReadonlyKeyword;
       if (isReadonly) this.next();
 
