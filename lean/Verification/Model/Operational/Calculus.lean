@@ -82,9 +82,9 @@ def JsString.text? (s : JsString) : Option String :=
 
 theorem unitChars_charUnits (c : Char) (us : List UInt16) :
     unitChars (charUnits c ++ us) = c :: unitChars us := by
-  have hv := c.valid
+  have hv := c.isValidChar_val
   have hc : Char.ofNat c.val.toNat = c := Char.ofNat_toNat c
-  simp only [UInt32.isValidChar, Nat.isValidChar] at hv
+  simp only [UInt32.IsValidChar, Nat.IsValidChar] at hv
   unfold charUnits
   by_cases h : c.val.toNat < 0x10000
   · have hu : (c.val.toNat.toUInt16).toNat = c.val.toNat := by
@@ -893,7 +893,7 @@ theorem keySpelling_inj {s t : JsString} (h : keySpelling s = keySpelling t) : s
   have hunit : ∀ u : UInt16, (Char.ofNat (0x10000 + u.toNat)).toNat = 0x10000 + u.toNat := by
     intro u
     have hl := u.toNat_lt
-    have hval : (0x10000 + u.toNat).isValidChar := .inr ⟨by omega, by omega⟩
+    have hval : (0x10000 + u.toNat).IsValidChar := .inr ⟨by omega, by omega⟩
     rw [Char.ofNat, dite_eq_left hval]
     simp [Char.ofNatAux, Char.toNat]
     omega

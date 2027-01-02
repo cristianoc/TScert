@@ -1,21 +1,13 @@
-module
-
-meta import Lean.Util.CollectAxioms
-meta import Lean.Elab.Command
-public import Verification.Verifier.Facts.TolerantFrameBridge
-public meta import Verification.Verifier.Facts.FootprintStability
-public import Verification.Model.Denotational.Footprints.FootprintProvenance
-meta import Verification.Model.Denotational.Footprints.FootprintProvenance
-public import Verification.Model.Denotational.Footprints.ClosedFootprints
-meta import Verification.Model.Denotational.Footprints.ClosedFootprints
-public import Verification.Model.Denotational.Footprints.FootprintRebase
-meta import Verification.Model.Denotational.Footprints.FootprintRebase
-public import Verification.Model.Denotational.Framing.FootprintNatives
-meta import Verification.Model.Denotational.Framing.FootprintNatives
-public import Verification.Verifier.Facts.HeapFacts
-meta import Verification.Verifier.Facts.HeapFacts
-public import Verification.Model.Denotational.Types.PositiveNormalization
-meta import Verification.Model.Denotational.Types.PositiveNormalization
+import Lean.Util.CollectAxioms
+import Lean.Elab.Command
+import Verification.Verifier.Facts.TolerantFrameBridge
+import Verification.Verifier.Facts.FootprintStability
+import Verification.Model.Denotational.Footprints.FootprintProvenance
+import Verification.Model.Denotational.Footprints.ClosedFootprints
+import Verification.Model.Denotational.Footprints.FootprintRebase
+import Verification.Model.Denotational.Framing.FootprintNatives
+import Verification.Verifier.Facts.HeapFacts
+import Verification.Model.Denotational.Types.PositiveNormalization
 
 /-! Controls for the footprint lemmas. Each counterexample a design review
 found against an earlier statement is a theorem refuting that statement, so a

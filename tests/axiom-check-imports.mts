@@ -20,16 +20,24 @@ function modules(dir: string): string[] {
   });
 }
 
-function imports(module: string): Set<string> {
+function imports(module: string): { isModule: boolean; modules: Set<string> } {
   const text = readFileSync(join(ROOT, ...module.split(".")) + ".lean", "utf8");
-  return new Set([...text.matchAll(/^(?:(?:public|meta)\s+)*import\s+all\s+(\S+)/gm)].map((m) => m[1] ?? ""));
+  const isModule = /^\s*module\b/m.test(text);
+  const modules = new Set([...text.matchAll(/^import\s+(?:all\s+)?(\S+)/gm)].map((m) => m[1] ?? ""));
+  return { isModule, modules };
 }
 
 const library = modules(join(ROOT, "Verification")).filter((module) => module !== CHECK);
-const imported = imports(CHECK);
+const { isModule, modules: imported } = imports(CHECK);
+if (isModule) {
+  process.stderr.write(
+    `${CHECK} must not use the \`module\` header so \`collectAxioms\` loads all transitive proof bodies\n`,
+  );
+  process.exit(1);
+}
 const missing = library.filter((module) => !imported.has(module));
 if (missing.length > 0) {
-  process.stderr.write(`${CHECK} does not \`import all\` ${missing.length} module(s) of Verification:\n`);
+  process.stderr.write(`${CHECK} does not \`import\` ${missing.length} module(s) of Verification:\n`);
   for (const module of missing) process.stderr.write(`  ${module}\n`);
   process.exit(1);
 }

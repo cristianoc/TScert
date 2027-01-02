@@ -939,8 +939,8 @@ private theorem settleInferredPrepared_eq (f₀ : FilePlans) (given₀ : Option 
     simp only [settleInferredPrepared, settleInferred, SinglePass.work,
       FilePlans.inferredRunPrepared_eq hF hprep hsame hcodes]
   | n + 1, g, hF, gv, ls, d, runs, hsame, hcodes => by
-    simp only [settleInferredPrepared, settleInferred, SinglePass.work,
-      FilePlans.inferredRunPrepared_eq hF hprep hsame hcodes]
+    rw [settleInferredPrepared, settleInferred]
+    simp only [SinglePass.work, FilePlans.inferredRunPrepared_eq hF hprep hsame hcodes]
     cases hr : (g.inferredRun fuel false 1000000000 1 none counting located gv i).2.1 with
     | none => rfl
     | some w =>
