@@ -336,7 +336,7 @@ The calculus stores its own data under reserved keys: \code{"[]"} for the spine 
 
 \subsection{What Is Exact and What Is Left Out}
 
-\textbf{Primitive operations are exact.} Numbers are IEEE-754 doubles, given by their bits. Strings are sequences of Unicode characters, and their length and indices count UTF-16 code units. The one difference from JavaScript is that a string cannot hold half of a surrogate pair: reading one by its index gives the replacement character \code{U+FFFD}. The operators include JavaScript's conversions to 32-bit integers, and raise an exception where JavaScript does, for example when adding a number and a bigint.
+\textbf{Primitive operations are exact.} Numbers are IEEE-754 doubles, given by their bits. Strings are sequences of 16-bit units, as in JavaScript, so a character outside the first $2^{16}$ takes two units, and each half is itself a string. The operators include JavaScript's conversions to 32-bit integers, and raise an exception where JavaScript does, for example when adding a number and a bigint.
 
 \textbf{Library functions are not in the calculus.} A call of a built-in method, an element access of a typed array, \code{await} and \code{async} return are calls of values about which only a contract is assumed. These contracts are reviewed by hand (Section~\ref{sec:trust}).
 

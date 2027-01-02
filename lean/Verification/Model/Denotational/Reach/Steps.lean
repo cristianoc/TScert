@@ -271,7 +271,7 @@ theorem raises_path {t v : Tm} (hr : Raises t v) : ∀ c nk, path rl c nk t = [(
 
 @[simp] theorem isVal_fls : isVal .fls = true := rfl
 
-@[simp] theorem isVal_str {s : String} : isVal (.str s) = true := rfl
+@[simp] theorem isVal_str {s : JsString} : isVal (.str s) = true := rfl
 
 @[simp] theorem isVal_spread {a : Tm} : isVal (.spread a) = false := rfl
 
@@ -1040,7 +1040,7 @@ theorem makeAt_code {fs : List (PropKey × Nat)} {i : Nat} {cc : CallCode} {ns :
     (hx : x ∈ codeVals ofC (.objAt fs cc i)) : x ∈ vals ofC rl true nk (.makeAt cc ns xs) := by
   cases cc <;> simp [codeVals, vals] at hx ⊢ <;> grind
 
-theorem codeUnitAt_val (s : String) (b : UInt64) : isVal (codeUnitAt s b) = true := by
+theorem codeUnitAt_val (s : JsString) (b : UInt64) : isVal (codeUnitAt s b) = true := by
   unfold codeUnitAt; split <;> rfl
 
 theorem thrown_cover {n : Nat} {o : Bool} {x : Val} (hx : x ∈ vals ofC rl o nk (.throw (thrownError n))) :

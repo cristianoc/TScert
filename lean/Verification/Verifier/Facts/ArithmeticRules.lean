@@ -1345,33 +1345,15 @@ theorem binop_comm {op : Arith} (h : op.commutes = true) (a b : Tm) : binop op a
     | some u => rw [binop_comm_some h hba] at hab; cases hab
 
 /-- Every code unit of a string is below `2^16`. -/
-theorem utf16Units_lt (str : String) : ∀ u ∈ utf16Units str, u < 0x10000 := by
+theorem utf16Units_lt (str : JsString) : ∀ u ∈ utf16Units str, u < 0x10000 := by
   intro u hu
-  simp only [utf16Units, List.mem_flatMap] at hu
-  obtain ⟨c, -, hc⟩ := hu
-  have hv := c.valid
-  have e : c.toNat = c.val.toNat := rfl
-  have hlt : c.val.toNat < 0x110000 := by
-    rcases hv with h | h
-    · have := h; simp at this; omega
-    · have := h.2; simp at this; omega
-  split at hc
-  · simp at hc; omega
-  · simp at hc; omega
+  obtain ⟨c, _, rfl⟩ := List.mem_map.mp hu
+  have := c.toNat_lt
+  omega
 
 /-- **The string of one code unit has UTF-16 length one.** -/
-theorem unitString_length (u : Nat) (hu : u < 0x10000) : (utf16Units (unitString u)).length = 1 := by
-  unfold unitString
-  split
-  · decide
-  · simp only [utf16Units, String.toList_singleton, List.flatMap_cons, List.flatMap_nil, List.append_nil]
-    have : (Char.ofNat u).val.toNat < 0x10000 := by
-      unfold Char.ofNat
-      split
-      · simp [Char.ofNatAux]; omega
-      · decide
-    have h2 : (Char.ofNat u).toNat < 0x10000 := this
-    simp [h2]
+theorem unitString_length (u : Nat) : (utf16Units (unitString u)).length = 1 := by
+  simp [utf16Units, unitString]
 
 /-! ## Soundness of each rule -/
 
@@ -1463,7 +1445,7 @@ theorem strRead_sound : strRead.Sound := by
   have hlt : (v .right).toNat < (utf16Units s).length := by omega
   obtain ⟨w, hw⟩ : ∃ w, (utf16Units s)[(v .right).toNat]? = some w := ⟨_, List.getElem?_eq_getElem hlt⟩
   have hcu : codeUnitAt s i = .str (unitString w) := by simp [codeUnitAt, hidx, hw]
-  have hlen := unitString_length w (utf16Units_lt s w (List.mem_of_getElem? hw))
+  have hlen := unitString_length w
   refine ⟨0, 1, ⟨_, hcu, by simp [hlen, maxStringLength], by simp [hlen]⟩, ?_⟩
   intro F hF
   simp only [List.mem_cons, List.not_mem_nil, or_false] at hF
@@ -1485,7 +1467,7 @@ theorem concat_sound : concat.Sound := by
     simp only [Option.some.injEq] at hc
     subst hc
     have hlen : (utf16Units (s ++ t)).length = (utf16Units s).length + (utf16Units t).length := by
-      simp [utf16Units, String.toList_append]
+      simp [utf16Units_append]
     simp only [decide_eq_true_eq] at hover
     refine ⟨0, (utf16Units (s ++ t)).length, ⟨_, rfl, by omega, rfl⟩, ?_⟩
     intro F hF

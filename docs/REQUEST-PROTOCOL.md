@@ -171,7 +171,9 @@ units checked before it in the process do not change it
 Every document the tools exchange (the parser's fragment and declarations,
 the module interfaces and their requests, the flow, a diagnostic record) is JSON
 text in UTF-8, and every string it holds, key or value, is well-formed
-Unicode: a `\u` escape of a surrogate is one of a pair. Each reader refuses a
+Unicode: a `\u` escape of a surrogate is one of a pair. A string value of the
+calculus may hold a surrogate alone
+([strings](SEMANTICS.md#operational-language)); a document states none. Each reader refuses a
 document breaking either before it reads a value: Lean (`RequestCli.readJson`
 refuses bytes that are not UTF-8, and `RequestCli.loneSurrogate` a lone
 surrogate escape, which Lean's JSON parser would read as U+FFFD; it reads the

@@ -109,7 +109,7 @@ slots are introduced only after the operand supplying their type is checked. -/
       -- clause the program mentions.
       | .num b => do pure ([← lower (SourceTypes.use (.numLit b))],
           ProgramCertificates.Rule.numLit)
-      | .str s => do pure ([← lower (SourceTypes.use (.strLit s))],
+      | .str s => do pure ([← lower (SourceTypes.use (.strLit s.toText))],
           ProgramCertificates.Rule.strLit)
       | _ => throw "unsupported closure literal"
     pure (DirectProof.node Γ t B r)

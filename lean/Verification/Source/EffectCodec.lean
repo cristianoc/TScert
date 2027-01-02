@@ -409,13 +409,14 @@ theorem bitsOf_bitsText (b : UInt64) : bitsOf (bitsText b) = .ok b := by
 
 A literal of a specification is one of the calculus's eight primitive
 constants: `null`, `undefined`, the two Booleans, a number by its double's
-bits, a string, a bigint and a symbol by its identity. No object identity,
-spine or executable term is a literal (`Tm.isLiteral`, by every constructor
-of `Tm`). -/
+bits, a well-formed string (`JsString.text?`), a bigint and a symbol by its
+identity. No object identity, spine or executable term is a literal
+(`Tm.isLiteral`, by every constructor of `Tm`). -/
 
 /-- **Whether a term is a literal of a specification**. -/
 def _root_.Verification.Tm.isLiteral : Tm → Bool
-  | .nul | .undef | .tru | .fls | .num _ | .str _ | .bigint _ | .sym _ => true
+  | .str s => s.text?.isSome
+  | .nul | .undef | .tru | .fls | .num _ | .bigint _ | .sym _ => true
   | _ => false
 
 def litJ : Tm → Json
@@ -424,7 +425,7 @@ def litJ : Tm → Json
   | .tru => "true"
   | .fls => "false"
   | .num b => tagged "num" (obj ["bits"] [Json.str (bitsText b)])
-  | .str s => tagged "str" (obj ["value"] [Json.str s])
+  | .str s => tagged "str" (obj ["value"] [Json.str s.toText])
   | .bigint i => tagged "bigint" (obj ["value"] [Json.str (intDec i)])
   | .sym id => tagged "sym" (obj ["id"] [natJ id])
   | _ => Json.null
@@ -451,7 +452,12 @@ def litOf (j : Json) : Except String Tm := do
   | _ => throw "a literal is a primitive constant"
 
 theorem litOf_litJ {v : Tm} (h : v.isLiteral = true) : litOf (litJ v) = .ok v := by
-  cases v <;> simp_all [Tm.isLiteral, litJ, litOf, fields_obj, bitsOf_bitsText, intOfDec_intDec] <;> try rfl
+  cases v
+  case str s =>
+    obtain ⟨t, ht⟩ := Option.isSome_iff_exists.mp h
+    rw [JsString.ofString_of_text? ht]
+    simp [litJ, litOf, fields_obj, JsString.toText_ofString]
+  all_goals simp_all [Tm.isLiteral, litJ, litOf, fields_obj, bitsOf_bitsText, intOfDec_intDec] <;> try rfl
 
 
 /-! ## Constants -/

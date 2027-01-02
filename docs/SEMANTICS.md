@@ -45,7 +45,12 @@ s & \text{otherwise.}
 ```
 
 `escapeKey` is injective and disjoint from reserved spellings
-(`reservedSpelling_escapeKey`). Computed property keys convert via
+(`reservedSpelling_escapeKey`). A string value with a surrogate outside a pair
+is no text; as a key it is spelled `[!~` followed by one character for each
+code unit, so distinct strings are distinct keys (`keySpelling`,
+`keySpelling_inj`), none reserved (`reservedSpelling_keySpelling`). Below,
+$`\mathsf{esc}`$ is so extended to every string value.
+Computed property keys convert via
 `propertyKey` (JavaScript `ToPropertyKey` on primitives whose conversion runs
 no code):
 
@@ -321,9 +326,12 @@ proves `doubleOrder_denotes`.
 ```
 
 `codeUnitAt` returns the one-unit string at `indexOfBits b` below the UTF-16
-length, or `undefined` at any other number. Because Lean's `String` stores
-Unicode scalar values, an indexed lone surrogate half reads as U+FFFD
-(`unitString`).
+length, or `undefined` at any other number. A string value is its sequence of
+UTF-16 code units, any sixteen-bit values (`JsString`), so either half of a
+surrogate pair is a string of one unit (`unitString`), and the two halves
+concatenated are the pair (`utf16Units_append`). Literals, literal types and
+field names are texts, sequences of Unicode scalar values, each standing for
+its units (`JsString.ofString`, injective by `JsString.ofString_inj`).
 
 **Exceptions (`Raises`).** `Raises t v` holds when `throw v` with
 $`v \in J`$ (`isSourceVal v`) sits in evaluation position under any congruence

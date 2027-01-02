@@ -221,7 +221,7 @@ def semWithArgsWith (Ξ : Fam) (X : α → Fam) (P : α → ArgFam)
   | .symbolLit i => fun _ _ v => v = .sym i
   | .numIn bs => fun _ _ v => ∃ b ∈ bs, v = .num b
   | .int => intT
-  | .strIn ss => fun _ _ v => ∃ s ∈ ss, v = .str s
+  | .strIn ss => fun _ _ v => ∃ s : String, s ∈ ss ∧ v = .str (JsString.ofString s)
   | .symbol => symbolT
   | .refs a bs vs os ms ks st => fun n W v =>
       refsT (famsOf X a) (bs.map (famsOf X)) n W v ∧ viewsT (viewsOf X vs) n W v ∧
@@ -303,7 +303,7 @@ def strSet : List String → List (Clause α)
 
 theorem strSet_sem (Ξ : Fam) (X : α → Fam) (P : α → ArgFam) {C : α → Fam → ArgFam → Fam → Prop}
     (ss : List String) (n W v) :
-    setSem (semWithArgsWith Ξ X P C) (strSet ss) n W v ↔ ∃ s ∈ ss, v = .str s := by
+    setSem (semWithArgsWith Ξ X P C) (strSet ss) n W v ↔ ∃ s : String, s ∈ ss ∧ v = .str (JsString.ofString s) := by
   match ss with
   | [] => simp [strSet, setSem]
   | [s] => simp [strSet, setSem, semWithArgsWith]
@@ -400,7 +400,7 @@ theorem mem_mergeSets {cs : List (Clause α)} {c : Clause α} (h : c ∈ mergeSe
 under which literals and tag sets mean their elements. -/
 theorem setSem_mergeSets {F : Clause α → Fam}
     (hnum : ∀ c bs, c.numBits = some bs → ∀ n W v, F c n W v ↔ ∃ b ∈ bs, v = .num b)
-    (hstr : ∀ c ss, c.strVals = some ss → ∀ n W v, F c n W v ↔ ∃ s ∈ ss, v = .str s)
+    (hstr : ∀ c ss, c.strVals = some ss → ∀ n W v, F c n W v ↔ ∃ s : String, s ∈ ss ∧ v = .str (JsString.ofString s))
     (cs : List (Clause α)) (n W v) :
     setSem F (mergeSets cs) n W v ↔ setSem F cs n W v := by
   unfold mergeSets
@@ -425,7 +425,7 @@ theorem setSem_mergeSets {F : Clause α → Fam}
       | [] => simp [numSet, setSem]
       | [b] => simp [numSet, setSem, hnum (.numLit b) [b] rfl n W v]
       | b :: c :: bs => simp [numSet, setSem, hnum (.numIn (b :: c :: bs)) _ rfl n W v]
-    have strSetF : ∀ ss, setSem F (strSet ss) n W v ↔ ∃ s ∈ ss, v = .str s := by
+    have strSetF : ∀ ss, setSem F (strSet ss) n W v ↔ ∃ s : String, s ∈ ss ∧ v = .str (JsString.ofString s) := by
       intro ss
       match ss with
       | [] => simp [strSet, setSem]
@@ -467,7 +467,7 @@ theorem numBits_sem {Ξ : Fam} {X : α → Fam} {P : α → ArgFam} {C : α → 
 
 theorem strVals_sem {Ξ : Fam} {X : α → Fam} {P : α → ArgFam} {C : α → Fam → ArgFam → Fam → Prop}
     {c : Clause α} {ss : List String}
-    (h : c.strVals = some ss) (n W v) : semWithArgsWith Ξ X P C c n W v ↔ ∃ s ∈ ss, v = .str s := by
+    (h : c.strVals = some ss) (n W v) : semWithArgsWith Ξ X P C c n W v ↔ ∃ s : String, s ∈ ss ∧ v = .str (JsString.ofString s) := by
   cases c <;> simp [Clause.strVals] at h <;> subst h <;> simp [semWithArgsWith]
 
 /-- Intersection of clauses: preserve all constraints of the same shape. -/
@@ -939,8 +939,7 @@ theorem meet_strIn_strLit (X : α → Fam) (P : α → ArgFam) {C : α → Fam �
   · simp only [List.contains_iff_mem, hc, ite_false, semListWith, setSem, List.not_mem_nil, false_and,
       exists_false, false_iff, not_and]
     rintro ⟨b, hb, rfl⟩ he
-    cases he
-    exact hc hb
+    exact hc (JsString.ofString_inj (Tm.str.inj he) ▸ hb)
 
 theorem meet_strIn_strIn (X : α → Fam) (P : α → ArgFam) {C : α → Fam → ArgFam → Fam → Prop} (S T : List String) (n : Nat) (W : WorldT n) (v : Val) :
     semListWith Ξ X P C (meet (.strIn S) (.strIn T)) n W v ↔
@@ -950,7 +949,7 @@ theorem meet_strIn_strIn (X : α → Fam) (P : α → ArgFam) {C : α → Fam �
   · rintro ⟨b, ⟨hs, ht⟩, rfl⟩
     exact ⟨⟨b, hs, rfl⟩, ⟨b, by simpa using ht, rfl⟩⟩
   · rintro ⟨⟨b, hs, rfl⟩, ⟨c, ht, he⟩⟩
-    cases he
+    cases JsString.ofString_inj (Tm.str.inj he)
     exact ⟨b, ⟨hs, by simpa using ht⟩, rfl⟩
 
 theorem meet_int_num (X : α → Fam) (P : α → ArgFam) {C : α → Fam → ArgFam → Fam → Prop} (n : Nat) (W : WorldT n) (v : Val) :
@@ -1168,7 +1167,7 @@ theorem meet_sound (X : α → Fam) (P : α → ArgFam) {C : α → Fam → ArgF
       by_cases hab : a = b
       · subst hab; simp [singleton_sem, semWithArgsWith, interT]
       · simp [semListWith, setSem, semWithArgsWith, interT, hab]
-        intro hv; subst hv; simp [hab]
+        intro hv; subst hv; exact fun he => hab (JsString.ofString_inj (Tm.str.inj he))
     · -- list ∩ list: every contract of both, on the one spine
       simp only [singleton_sem, semWithArgsWith, List.mem_append, List.mem_cons, or_imp, forall_and,
         forall_eq, interT]

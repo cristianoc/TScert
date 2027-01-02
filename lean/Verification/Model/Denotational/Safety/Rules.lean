@@ -612,7 +612,7 @@ theorem len_rule {ls : List (Option Nat)} {Q : Fam}
 /-- **A string's length** is a number, its count of code units, where that
 is at most `maxStringLength`; the length of a longer model string throws a
 fresh error object, an outcome at every type. -/
-theorem len_str_rule {s : String} {Q : Fam}
+theorem len_str_rule {s : JsString} {Q : Fam}
     (n : Nat) (W : WorldT n) (h : Heap) (hadm : WorldAdm W) (hok : HeapOk n W h) (hΞ : ErrorsIn Ξ)
     (hq : (utf16Units s).length ≤ maxStringLength → ∀ m (U : WorldT m), Q m U (.num (bitsOfNat (utf16Units s).length))) :
     Safe Ξ Q n W h (.lenOf (.str s)) := by
@@ -628,9 +628,9 @@ theorem len_str_rule {s : String} {Q : Fam}
       exact thrown_safe _ _ _ _ ⟨thrownError h.length, .throwV rfl rfl, by simp [thrownError, Scoped], hΞ _ _ _⟩ hr'
 
 /-- **A string's index property** is a one-code-unit string or `undefined`. -/
-theorem elem_str_rule {s : String} {b : UInt64} {Q : Fam}
+theorem elem_str_rule {s : JsString} {b : UInt64} {Q : Fam}
     (n : Nat) (W : WorldT n) (h : Heap) (hadm : WorldAdm W) (hok : HeapOk n W h)
-    (hstr : ∀ m (U : WorldT m) (t : String), Q m U (.str t)) (hundef : ∀ m (U : WorldT m), Q m U .undef) :
+    (hstr : ∀ m (U : WorldT m) (t : JsString), Q m U (.str t)) (hundef : ∀ m (U : WorldT m), Q m U .undef) :
     Safe Ξ Q n W h (.elemAt (.str s) (.num b)) := by
   have href : RefsOk W (.elemAt (.str s) (.num b)) := RefsOk_of_nil rfl
   cases n with

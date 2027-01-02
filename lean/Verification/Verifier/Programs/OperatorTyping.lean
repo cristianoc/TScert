@@ -197,14 +197,14 @@ theorem strictEquals_some {v w : Tm} (hv : isVal v = true) (hw : isVal w = true)
 
 /-- `+` of a string and a printable value, in either order, concatenates
 them, a string where it is within the String type's bound (`concatString`). -/
-theorem add_string {s : String} {w : Tm} {t : String} (ht : primString w = some t) :
+theorem add_string {s : JsString} {w : Tm} {t : JsString} (ht : primString w = some t) :
     binop .add (.str s) w = concatString s t ∧ binop .add w (.str s) = concatString t s := by
   rw [binop_add_str_left, binop_add_str_right, ht]
   exact ⟨rfl, rfl⟩
 
 /-- Past the bound, `+` of a string and a printable value throws, in either
 order. -/
-theorem add_string_throws {s : String} {w : Tm} {t : String} (ht : primString w = some t) :
+theorem add_string_throws {s : JsString} {w : Tm} {t : JsString} (ht : primString w = some t) :
     (concatOver s t = true → binopThrows .add (.str s) w = true) ∧
       (concatOver t s = true → binopThrows .add w (.str s) = true) := by
   cases w <;> simp [primString] at ht <;> subst ht <;>
@@ -212,7 +212,7 @@ theorem add_string_throws {s : String} {w : Tm} {t : String} (ht : primString w 
 
 /-- `+` of a string and a printable value, in either order, answers a string
 or throws. -/
-theorem add_string_result {s : String} {w : Tm} {t : String} (ht : primString w = some t) :
+theorem add_string_result {s : JsString} {w : Tm} {t : JsString} (ht : primString w = some t) :
     ((∃ z, binop .add (.str s) w = some z ∧ ∃ u, z = .str u) ∨ binopThrows .add (.str s) w = true) ∧
       ((∃ z, binop .add w (.str s) = some z ∧ ∃ u, z = .str u) ∨ binopThrows .add w (.str s) = true) := by
   refine ⟨?_, ?_⟩

@@ -129,7 +129,7 @@ Declared by `Verification.ProgramTyping.HasTyWith.bigint`; proved by `Verificati
 ### `strLit`
 
 ```math
-\frac{A \equiv_G \mathrm{strLit}(s)}{\Gamma \vdash_G \mathrm{str}(s) \mathrel{:} A}\ (\textsf{strLit})
+\frac{A \equiv_G \mathrm{strLit}(s)}{\Gamma \vdash_G \mathrm{str}(\mathrm{ofString}(s)) \mathrel{:} A}\ (\textsf{strLit})
 ```
 
 Declared by `Verification.ProgramTyping.HasTyWith.strLit`; proved by `Verification.ProgramTyping.HasTyUsing.sound`. Certificate: `Verification.ProgramCertificates.Rule.strLit` (fields: none).

@@ -248,7 +248,7 @@ theorem literalArrayAtoms_holds [DecidableEq ι] {G : NormalGraph ι} {Γ : List
 /-- A string's length gives, where it returns, its count of UTF-16 code
 units, at most `maxStringLength`, in the heap it started in: a longer model
 string throws (`Step.lenStrThrow`). -/
-theorem len_str_run {Ξ T : Fam} {Q : Post} {str : String} :
+theorem len_str_run {Ξ T : Fam} {Q : Post} {str : JsString} :
     ∀ {n W h}, SafePost Ξ T Q n W h (.lenOf (.str str)) →
       SafePost Ξ T (fun h' u => Q h' u ∧ h' = h ∧ u = .num (bitsOfNat (utf16Units str).length) ∧
         (utf16Units str).length ≤ maxStringLength) n W h (.lenOf (.str str)) := by
@@ -401,7 +401,7 @@ theorem maskSlot_sound [DecidableEq ι] {G : NormalGraph ι} {Γ : List (Ty ι)}
           have h9 := congrArg ValueSets.ValueSet.obj hbot
           simp only [ValueSets.ValueSet.bot] at h1 h2 h3 h4 h5 h6 h7 h8 h9
           simp [ValueSets.ValueSet.mem, h1, h2, h3, h4, h5, h6, h7, h8, h9, ValueSets.Lit.mem, ValueSets.Lit.none,
-            ValueSets.Obj.mem] at hmem
+            ValueSets.Lit.memJs_these, ValueSets.Obj.mem] at hmem
     · cases hc
   · cases hc
 
@@ -587,15 +587,15 @@ theorem strLitClause_sound {G : NormalGraph ι} {c : Clause (List ι)} {n W v}
     exact ⟨s, rfl, of_decide_eq_true (List.all_eq_true.mp hc s hs)⟩
 
 theorem nonEmptyStrClause_sound {G : NormalGraph ι} {c : Clause (List ι)} {n W s}
-    (hc : nonEmptyStrClause c = true) (hv : clauseSem G c n W (.str s)) : s ≠ "" := by
+    (hc : nonEmptyStrClause c = true) (hv : clauseSem G c n W (.str s)) : s ≠ JsString.ofString "" := by
   replace hv := hv.1
   cases c <;> simp only [nonEmptyStrClause, reduceCtorEq] at hc
   case strLit t =>
-    have hst : s = t := by simpa [semWithArgsWith] using hv
-    subst hst; exact bne_iff_ne.mp hc
+    have hst : s = JsString.ofString t := by simpa [semWithArgsWith] using hv
+    subst hst; exact mt JsString.ofString_inj (bne_iff_ne.mp hc)
   case strIn ss =>
-    obtain ⟨t, ht, hst⟩ : ∃ t ∈ ss, Tm.str s = .str t := by simpa [semWithArgsWith] using hv
-    cases hst; exact bne_iff_ne.mp (List.all_eq_true.mp hc s ht)
+    obtain ⟨t, ht, hst⟩ : ∃ t : String, t ∈ ss ∧ Tm.str s = .str (JsString.ofString t) := hv
+    cases hst; exact mt JsString.ofString_inj (bne_iff_ne.mp (List.all_eq_true.mp hc t ht))
 
 /-- **A slot's type states its string's UTF-16 length**: exact at a single
 string literal, and at least `1` at a union of non-empty string literals. -/
@@ -622,12 +622,12 @@ theorem typeStrLen_sound {G : NormalGraph ι} {Γ : List (Ty ι)} {a : Nat} {r :
           rw [hx] at hcm
           simp only [List.mem_singleton] at hcm
           subst hcm
-          have hseq : s = s0 := by
+          have hseq : s = JsString.ofString s0 := by
             have := hsem.1
             rw [hs] at this
             simpa [semWithArgsWith] using this
           subst hseq
-          exact ⟨s, hs, hmax, rfl⟩
+          exact ⟨_, hs, hmax, rfl⟩
         · split at hc
           · rename_i hne
             cases hc
@@ -1935,7 +1935,7 @@ theorem linearAtoms_holds [DecidableEq ι] {G : NormalGraph ι} {Γ : List (Ty �
       obtain ⟨-, -, hu⟩ := hq
       have hu' : concatString s t = some u := by simpa (config := { decide := true }) [binop, Arith.relational] using hu
       have hlen : (utf16Units (s ++ t)).length = (utf16Units s).length + (utf16Units t).length := by
-        simp [utf16Units, String.toList_append]
+        simp [utf16Units_append]
       have hmax : (utf16Units s).length + (utf16Units t).length ≤ maxStringLength := by
         unfold concatString concatOver at hu'
         split at hu'
@@ -2175,20 +2175,20 @@ theorem linearAtoms_holds [DecidableEq ι] {G : NormalGraph ι} {Γ : List (Ty �
                 have hc0 := hc 0
                 simp only [List.mem_cons, List.not_mem_nil, or_false] at hat
                 rcases hat with rfl | rfl
-                · have hce : s = str := by
+                · have hce : JsString.ofString s = str := by
                     have h0 := hc0 rfl
                     simp only [push] at h0
-                    cases hst : (s == str) <;> cases neg <;> simp [tagHoldsIn, tagHolds, hst] at h0
+                    cases hst : (JsString.ofString s == str) <;> cases neg <;> simp [tagHoldsIn, tagHolds, hst] at h0
                     · exact beq_iff_eq.mp hst
                     · exact beq_iff_eq.mp hst
                   subst hce
                   refine ⟨fun u hu => by simp [Linear.Fact.vars] at hu; subst hu; simp [htv], ?_⟩
                   show Linear.Form.eval _ _ ≤ _
                   simp only [Linear.Form.eval, termValuation, htv, Option.getD_some]; omega
-                · have hce : s = str := by
+                · have hce : JsString.ofString s = str := by
                     have h0 := hc0 rfl
                     simp only [push] at h0
-                    cases hst : (s == str) <;> cases neg <;> simp [tagHoldsIn, tagHolds, hst] at h0
+                    cases hst : (JsString.ofString s == str) <;> cases neg <;> simp [tagHoldsIn, tagHolds, hst] at h0
                     · exact beq_iff_eq.mp hst
                     · exact beq_iff_eq.mp hst
                   subst hce
@@ -2205,7 +2205,7 @@ theorem linearAtoms_holds [DecidableEq ι] {G : NormalGraph ι} {Γ : List (Ty �
                 subst hat
                 have h0 := hc 0 rfl
                 simp only [push] at h0
-                have hne : str ≠ "" := by
+                have hne : str ≠ JsString.ofString "" := by
                   cases hst : ("" == str) <;> cases neg <;> simp [tagHoldsIn, tagHolds, hst] at h0
                   · intro heq; subst heq; simp at hst
                   · intro heq; subst heq; simp at hst

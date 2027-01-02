@@ -258,8 +258,7 @@ const step: Signature = stepOf(binder);
  * in turn, and then `null`, and none has a `return`.
  *
  * - A string's iterator yields its code points, each a string of one or two
- *   code units (the model's strings hold no lone surrogate, and the result
- *   is claimed only at `string`).
+ *   code units, a lone surrogate as itself.
  * - A `Set`'s yields its elements in insertion order, one added during the
  *   loop included; a `Map`'s a fresh `[key, value]` array per entry. Each
  *   takes the collection at its reading view (`NativeSetView<T>`,

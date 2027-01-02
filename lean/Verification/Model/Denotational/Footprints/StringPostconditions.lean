@@ -11,20 +11,13 @@ namespace Verification.StringPostconditions
 open HeapKnowledge
 
 /-- Every unit in the model's UTF-16 expansion is a 16-bit integer. -/
-theorem unit_bound {s : String} {u : Nat} (hu : u ∈ utf16Units s) : u ≤ 65535 := by
-  obtain ⟨c, _, hc⟩ := List.mem_flatMap.mp hu
-  simp only at hc
-  split at hc
-  · simp only [List.mem_cons, List.not_mem_nil, or_false] at hc
-    subst u
-    omega
-  · simp only [List.mem_cons, List.not_mem_nil, or_false] at hc
-    have hv := c.valid
-    simp only [UInt32.isValidChar, Nat.isValidChar] at hv
-    rcases hc with hc | hc <;> omega
+theorem unit_bound {s : JsString} {u : Nat} (hu : u ∈ utf16Units s) : u ≤ 65535 := by
+  obtain ⟨c, _, rfl⟩ := List.mem_map.mp hu
+  have := c.toNat_lt
+  omega
 
 /-- A bounded code-unit result is represented by an exact safe integer. -/
-theorem code_unit_safe {s : String} {u : Nat} (hu : u ∈ utf16Units s) :
+theorem code_unit_safe {s : JsString} {u : Nat} (hu : u ∈ utf16Units s) :
     SafeIntegers.SafeInt (bitsOfNat u) (u : Int) ∧ 0 ≤ (u : Int) ∧ (u : Int) ≤ 65535 := by
   have hb := unit_bound hu
   refine ⟨⟨?_, .inl ⟨?_, ?_⟩⟩, by omega, by omega⟩
@@ -33,7 +26,7 @@ theorem code_unit_safe {s : String} {u : Nat} (hu : u ∈ utf16Units s) :
   · simp
 
 /-- The UTF-16 subsequence selected by bounded slice has exactly b-a units. -/
-theorem slice_length {s : String} {a b : Nat} (hab : a ≤ b)
+theorem slice_length {s : JsString} {a b : Nat} (hab : a ≤ b)
     (hb : b ≤ (utf16Units s).length) :
     (((utf16Units s).drop a).take (b - a)).length = b - a := by
   simp only [List.length_take, List.length_drop]

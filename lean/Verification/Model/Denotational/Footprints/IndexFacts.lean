@@ -534,26 +534,21 @@ theorem strLengthOf_range {v : Val} {n : Int} (hv : strLengthOf v = some n) :
   · cases hv
 
 /-- A string has no UTF-16 code units if and only if it is the empty string `""`. -/
-theorem utf16Units_eq_nil_iff (s : String) : utf16Units s = [] ↔ s = "" := by
+theorem utf16Units_eq_nil_iff (s : JsString) : utf16Units s = [] ↔ s = JsString.ofString "" := by
   constructor
   · intro h
-    apply String.toList_inj.mp
-    cases hl : s.toList with
-    | nil => rfl
-    | cons c cs =>
-      simp only [utf16Units, hl, List.flatMap_cons] at h
-      split at h <;> simp at h
+    cases s; simp [utf16Units] at h; subst h; rfl
   · rintro rfl; rfl
 
 /-- Every non-empty string has at least one UTF-16 code unit. -/
-theorem utf16Units_length_pos {s : String} (h : s ≠ "") : 1 ≤ (utf16Units s).length := by
+theorem utf16Units_length_pos {s : JsString} (h : s ≠ JsString.ofString "") : 1 ≤ (utf16Units s).length := by
   cases hu : utf16Units s with
   | nil => exact absurd ((utf16Units_eq_nil_iff s).mp hu) h
   | cons _ _ => simp
 
 /-- Every non-empty string whose length is within `maxStringLength` has positive
 `strLengthOf`. -/
-theorem strLengthOf_pos {s : String} {n : Int} (hv : strLengthOf (.str s) = some n) (hne : s ≠ "") :
+theorem strLengthOf_pos {s : JsString} {n : Int} (hv : strLengthOf (.str s) = some n) (hne : s ≠ JsString.ofString "") :
     1 ≤ n := by
   simp only [strLengthOf] at hv
   split at hv

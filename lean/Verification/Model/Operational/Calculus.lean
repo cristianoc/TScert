@@ -42,6 +42,109 @@ inductive PropKey where
   | sym (id : Nat)
   deriving Repr, DecidableEq, Hashable
 
+/-- A JavaScript string: a sequence of UTF-16 code units, any sixteen-bit
+values, so half of a surrogate pair is a string (ECMA-262, "The String Type"). -/
+structure JsString where
+  units : List UInt16
+  deriving Repr, DecidableEq, Hashable
+
+/-- The UTF-16 code units of a character. -/
+def charUnits (c : Char) : List UInt16 :=
+  let v := c.val.toNat
+  if v < 0x10000 then [v.toUInt16]
+  else [(0xD800 + (v - 0x10000) / 0x400).toUInt16, (0xDC00 + (v - 0x10000) % 0x400).toUInt16]
+
+/-- The string of a text: a source literal, a literal type and a key are
+texts, sequences of Unicode scalar values. -/
+def JsString.ofString (s : String) : JsString := ⟨s.toList.flatMap charUnits⟩
+
+instance : Coe String JsString := ⟨JsString.ofString⟩
+instance : Append JsString := ⟨fun a b => ⟨a.units ++ b.units⟩⟩
+
+/-- The characters code units spell, a surrogate outside a pair as U+FFFD. -/
+def unitChars : List UInt16 → List Char
+  | [] => []
+  | [u] => [if 0xD800 ≤ u.toNat ∧ u.toNat < 0xE000 then '\uFFFD' else Char.ofNat u.toNat]
+  | u :: v :: us =>
+    if 0xD800 ≤ u.toNat ∧ u.toNat < 0xDC00 ∧ 0xDC00 ≤ v.toNat ∧ v.toNat < 0xE000 then
+      Char.ofNat (0x10000 + (u.toNat - 0xD800) * 0x400 + (v.toNat - 0xDC00)) :: unitChars us
+    else (if 0xD800 ≤ u.toNat ∧ u.toNat < 0xE000 then '\uFFFD' else Char.ofNat u.toNat) :: unitChars (v :: us)
+
+/-- A string's text, a surrogate outside a pair read as U+FFFD: what is shown
+of a string, and what numeric conversion reads, for which a text holding
+either is no number. -/
+def JsString.toText (s : JsString) : String := String.ofList (unitChars s.units)
+
+/-- The text a string spells, where it is well-formed: no surrogate stands
+outside a pair. -/
+def JsString.text? (s : JsString) : Option String :=
+  if JsString.ofString s.toText = s then some s.toText else none
+
+theorem unitChars_charUnits (c : Char) (us : List UInt16) :
+    unitChars (charUnits c ++ us) = c :: unitChars us := by
+  have hv := c.valid
+  have hc : Char.ofNat c.val.toNat = c := Char.ofNat_toNat c
+  simp only [UInt32.isValidChar, Nat.isValidChar] at hv
+  unfold charUnits
+  by_cases h : c.val.toNat < 0x10000
+  · have hu : (c.val.toNat.toUInt16).toNat = c.val.toNat := by
+      simp only [Nat.toUInt16, UInt16.toNat_ofNat']; omega
+    have hn : ¬(0xD800 ≤ c.val.toNat ∧ c.val.toNat < 0xE000) := by omega
+    have hn' : ¬(0xD800 ≤ c.val.toNat ∧ c.val.toNat < 0xDC00) := by omega
+    cases us with
+    | nil => simp only [h, ite_true, List.cons_append, List.nil_append, unitChars, hu, hn, ite_false, hc]
+    | cons v us =>
+      simp only [h, ite_true, List.cons_append, List.nil_append, unitChars, hu, hn, ite_false, hc]
+      rw [ite_eq_right (by omega)]
+  · have ha : ((0xD800 + (c.val.toNat - 0x10000) / 0x400).toUInt16).toNat
+        = 0xD800 + (c.val.toNat - 0x10000) / 0x400 := by
+      simp only [Nat.toUInt16, UInt16.toNat_ofNat']; omega
+    have hb : ((0xDC00 + (c.val.toNat - 0x10000) % 0x400).toUInt16).toNat
+        = 0xDC00 + (c.val.toNat - 0x10000) % 0x400 := by
+      simp only [Nat.toUInt16, UInt16.toNat_ofNat']; omega
+    simp only [h, ite_false, List.cons_append, List.nil_append, unitChars, ha, hb]
+    rw [ite_eq_left (by omega)]
+    refine congrArg (· :: unitChars us) ((congrArg Char.ofNat ?_).trans hc)
+    clear hc ha hb
+    generalize c.val.toNat = v at *
+    omega
+
+/-- A text is read back from its units. -/
+theorem JsString.toText_ofString (s : String) : (JsString.ofString s).toText = s := by
+  have h : ∀ cs : List Char, unitChars (cs.flatMap charUnits) = cs := by
+    intro cs
+    induction cs with
+    | nil => rfl
+    | cons c cs ih => rw [List.flatMap_cons, unitChars_charUnits, ih]
+  simp [JsString.toText, JsString.ofString, h]
+
+theorem JsString.ofString_inj {s t : String} (h : JsString.ofString s = JsString.ofString t) : s = t := by
+  rw [← JsString.toText_ofString s, h, JsString.toText_ofString]
+
+@[simp] theorem JsString.ofString_eq_iff {s t : String} : JsString.ofString s = JsString.ofString t ↔ s = t :=
+  ⟨JsString.ofString_inj, congrArg _⟩
+
+@[simp] theorem JsString.ofString_beq (s t : String) : (JsString.ofString s == JsString.ofString t) = (s == t) := by
+  rw [Bool.eq_iff_iff]; simp
+
+@[simp] theorem JsString.ofString_bne (s t : String) : (JsString.ofString s != JsString.ofString t) = (s != t) := by
+  simp [bne]
+
+theorem JsString.ofString_append (s t : String) :
+    JsString.ofString (s ++ t) = JsString.ofString s ++ JsString.ofString t := by
+  show JsString.mk _ = JsString.mk _
+  simp [JsString.ofString, String.toList_append]
+
+@[simp] theorem JsString.text?_ofString (s : String) : (JsString.ofString s).text? = some s := by
+  simp [JsString.text?, JsString.toText_ofString]
+
+theorem JsString.ofString_of_text? {s : JsString} {t : String} (h : s.text? = some t) :
+    s = JsString.ofString t := by
+  unfold JsString.text? at h
+  split at h
+  · next e => cases h; exact e.symm
+  · cases h
+
 /-- Field names written in the model are string keys. -/
 instance : Coe String PropKey := ⟨PropKey.str⟩
 
@@ -239,7 +342,7 @@ inductive Tm where
   | num (bits : UInt64)
   /-- A string, carried as itself: bound, passed, stored, shape-tested,
   compared, and concatenated by `+` (`binop`). -/
-  | str (value : String)
+  | str (value : JsString)
   /-- A bigint, carried as the integer it is: its identity, as a number's bits
   are. `arith` computes with it; equal integers are the same bigint. -/
   | bigint (value : Int)
@@ -575,11 +678,12 @@ def doubleIntOrder (x : UInt64) (n : Int) : Option Ordering :=
     else some (compare signed (n * 2 ^ (-shift).toNat))
 
 /-- A string as JavaScript sees it: its UTF-16 code units, in order. -/
-def utf16Units (s : String) : List Nat :=
-  s.toList.flatMap fun c =>
-    let v := c.val.toNat
-    if v < 0x10000 then [v]
-    else [0xD800 + (v - 0x10000) / 0x400, 0xDC00 + (v - 0x10000) % 0x400]
+def utf16Units (s : JsString) : List Nat := s.units.map (·.toNat)
+
+/-- Concatenation joins the units: a half of a pair ending one string meets
+the other half beginning the next. -/
+theorem utf16Units_append (s t : JsString) : utf16Units (s ++ t) = utf16Units s ++ utf16Units t :=
+  List.map_append
 
 /-- The most UTF-16 code units a JavaScript string holds, `2^53 - 1`: the
 String type's bound (ECMA-262, "The String Type"). A model string is a Lean
@@ -588,11 +692,11 @@ def maxStringLength : Nat := 2 ^ 53 - 1
 
 /-- Whether the concatenation of two strings is longer than a JavaScript string
 can be. -/
-def concatOver (s t : String) : Bool := decide (maxStringLength < (utf16Units s).length + (utf16Units t).length)
+def concatOver (s t : JsString) : Bool := decide (maxStringLength < (utf16Units s).length + (utf16Units t).length)
 
 /-- The concatenation of two strings, where it is within the String type's
 bound; past it JavaScript throws a `RangeError` (`binopThrows`). -/
-def concatString (s t : String) : Option Tm := if concatOver s t then none else some (.str (s ++ t))
+def concatString (s t : JsString) : Option Tm := if concatOver s t then none else some (.str (s ++ t))
 
 /-- Lexicographic order of code-unit sequences: a proper prefix is less. -/
 def unitsOrder : List Nat → List Nat → Ordering
@@ -693,10 +797,10 @@ def numberToString (x : UInt64) : String :=
 /-- `ToString` of a primitive other than a symbol, as JavaScript defines it:
 no user code runs. A symbol throws a `TypeError`, and an object's conversion
 calls its own methods, so neither has one here. -/
-def primString : Tm → Option String
+def primString : Tm → Option JsString
   | .str s => some s
-  | .num x => some (numberToString x)
-  | .bigint i => some (toString i)
+  | .num x => some (numberToString x : String)
+  | .bigint i => some (toString i : String)
   | .tru => some "true"
   | .fls => some "false"
   | .nul => some "null"
@@ -746,13 +850,74 @@ theorem reservedSpelling_escapeKey (s : String) : reservedSpelling (escapeKey s)
     simp only [escapedSpelling, Bool.or_eq_true, not_or, Bool.not_eq_true] at h
     exact h.1
 
+/-- How the model spells the property key a string is: a text by `escapeKey`.
+A string with a surrogate outside a pair is no text, and is spelled apart from
+every one, after `[!~`, each unit as the character 0x10000 above it
+(`keySpelling_inj`). -/
+def keySpelling (s : JsString) : String :=
+  match s.text? with
+  | some t => escapeKey t
+  | none => String.ofList ('[' :: '!' :: '~' :: s.units.map fun u => Char.ofNat (0x10000 + u.toNat))
+
+@[simp] theorem keySpelling_ofString (s : String) : keySpelling (JsString.ofString s) = escapeKey s := by
+  simp [keySpelling, JsString.text?_ofString]
+
+theorem reservedSpelling_keySpelling (s : JsString) : reservedSpelling (keySpelling s).toList = false := by
+  unfold keySpelling
+  split
+  · exact reservedSpelling_escapeKey _
+  · simp [reservedSpelling]
+
+/-- Distinct strings are distinct keys. -/
+theorem keySpelling_inj {s t : JsString} (h : keySpelling s = keySpelling t) : s = t := by
+  have hesc : ∀ a b : String, escapeKey a = escapeKey b → a = b := by
+    intro a b h
+    have h := congrArg String.toList h
+    unfold escapeKey at h
+    split at h <;> split at h
+    · simp only [String.toList_ofList, List.cons.injEq, true_and] at h; exact String.toList_inj.mp h
+    · rename_i ha hb; simp only [String.toList_ofList] at h; simp [← h, escapedSpelling] at hb
+    · rename_i ha hb; simp only [String.toList_ofList] at h; simp [h, escapedSpelling] at ha
+    · exact String.toList_inj.mp h
+  have hapart : ∀ (a : String) (cs : List Char), escapeKey a ≠ String.ofList ('[' :: '!' :: '~' :: cs) := by
+    intro a cs h
+    have h := congrArg String.toList h
+    unfold escapeKey at h
+    split at h
+    · rename_i ha
+      simp only [String.toList_ofList, List.cons.injEq, true_and] at h
+      simp [h, escapedSpelling, reservedSpelling] at ha
+    · rename_i ha
+      simp only [String.toList_ofList] at h
+      simp [h, escapedSpelling] at ha
+  have hunit : ∀ u : UInt16, (Char.ofNat (0x10000 + u.toNat)).toNat = 0x10000 + u.toNat := by
+    intro u
+    have hl := u.toNat_lt
+    have hval : (0x10000 + u.toNat).isValidChar := .inr ⟨by omega, by omega⟩
+    rw [Char.ofNat, dite_eq_left hval]
+    simp [Char.ofNatAux, Char.toNat]
+    omega
+  unfold keySpelling at h
+  split at h <;> split at h
+  · rename_i a ha _ b hb
+    rw [JsString.ofString_of_text? ha, JsString.ofString_of_text? hb, hesc _ _ h]
+  · exact absurd h (hapart _ _)
+  · exact absurd h.symm (hapart _ _)
+  · have h := congrArg String.toList h
+    simp only [String.toList_ofList, List.cons.injEq, true_and] at h
+    cases s; cases t
+    refine congrArg JsString.mk (List.map_inj_right (fun u v huv => ?_) |>.mp h)
+    have huv := congrArg Char.toNat huv
+    rw [hunit, hunit] at huv
+    exact UInt16.toNat_inj.mp (by omega)
+
 /-- `ToPropertyKey` on the primitives whose conversion runs no code and that
 a computed key reaches: a string is its own key, spelled as the model
-represents it (`escapeKey`), a symbol its identity, and a number the key its
+represents it (`keySpelling`), a symbol its identity, and a number the key its
 `ToString` spells (`numberToString`), so `o[1]` reads `o["1"]` and `o[0.5]`
 reads `o["0.5"]`. Any other value has no key here. -/
 def propertyKey : Tm → Option PropKey
-  | .str s => some (.str (escapeKey s))
+  | .str s => some (.str (keySpelling s))
   | .sym i => some (.sym i)
   | .num b => some (.str (numberToString b))
   | _ => none
@@ -882,8 +1047,8 @@ def primitiveEquals (a b : Tm) : Bool :=
   let b := numberBool b
   if isNullish a && isNullish b then true else
   match a, b with
-  | .num n, .str s | .str s, .num n => numberEqual n (stringNumber s)
-  | .bigint n, .str s | .str s, .bigint n => stringBigInt s == some n
+  | .num n, .str s | .str s, .num n => numberEqual n (stringNumber s.toText)
+  | .bigint n, .str s | .str s, .bigint n => stringBigInt s.toText == some n
   | .num n, .bigint i | .bigint i, .num n => doubleIntOrder n i == some .eq
   | _, _ => sameValue a b
 
@@ -1018,17 +1183,13 @@ index range, the property name it would spell. Any other number names an
 ordinary property this fragment does not model. -/
 def indexOfBits (b : UInt64) : Option Nat := indexOfBitsUpTo b 4294967295
 
-/-- A one-code-unit string. A model string is a sequence of Unicode scalar
-values, so half of a surrogate pair has no string of its own: it reads as
-U+FFFD, the one place the model's strings differ from JavaScript's
-(SEMANTICS.md, "Strings"). -/
-def unitString (u : Nat) : String :=
-  if 0xD800 ≤ u ∧ u ≤ 0xDFFF then "\uFFFD" else String.singleton (Char.ofNat u)
+/-- A one-code-unit string. -/
+def unitString (u : Nat) : JsString := ⟨[u.toUInt16]⟩
 
 /-- What a string's index property holds at a numeric key: the code unit at an
 array index below its length, else nothing (a JavaScript string owns no other
 numeric key, and its prototype none). -/
-def codeUnitAt (s : String) (b : UInt64) : Tm :=
+def codeUnitAt (s : JsString) (b : UInt64) : Tm :=
   match (indexOfBits b).bind fun k => (utf16Units s)[k]? with
   | some u => .str (unitString u)
   | none => .undef
@@ -1402,7 +1563,7 @@ abbrev Val := Tm
 
 /-- An operator answers only for two values, and answers a Boolean, a
 number, a bigint or a string. -/
-theorem primString_val {a : Tm} {s : String} (h : primString a = some s) : isVal a = true := by
+theorem primString_val {a : Tm} {s : JsString} (h : primString a = some s) : isVal a = true := by
   cases a <;> simp [primString] at h <;> rfl
 
 theorem relNumeric_val {a x : Tm} (h : relNumeric a = some x) : isVal a = true := by
@@ -1425,7 +1586,7 @@ theorem relationalValue_result {op : Arith} {a b v : Tm} (h : relationalValue op
     obtain ⟨y, hy, h⟩ := Option.bind_eq_some_iff.mp h
     exact ⟨relNumeric_val hx, relNumeric_val hy, numericRelation_bool h⟩
 
-theorem concatString_eq {s t : String} {v : Tm} (h : concatString s t = some v) : v = .str (s ++ t) := by
+theorem concatString_eq {s t : JsString} {v : Tm} (h : concatString s t = some v) : v = .str (s ++ t) := by
   unfold concatString at h
   split at h
   · cases h
@@ -1494,11 +1655,11 @@ theorem concatOverflows_values {a b : Tm} (h : concatOverflows a b = true) :
 
 /-- `+` of a string and another operand concatenates it with what `ToString`
 gives of the other. -/
-theorem binop_add_str_left (s : String) (b : Tm) :
+theorem binop_add_str_left (s : JsString) (b : Tm) :
     binop .add (.str s) b = (primString b).bind (concatString s) := by
   cases b <;> rfl
 
-theorem binop_add_str_right (a : Tm) (t : String) :
+theorem binop_add_str_right (a : Tm) (t : JsString) :
     binop .add a (.str t) = (primString a).bind (concatString · t) := by
   cases a <;> rfl
 
@@ -1577,7 +1738,7 @@ def tagHolds : Tag → Val → Bool
   | .isNum, .num _ => true
   | .numEq bits, .num value => numberEqual value bits
   | .isStr, .str _ => true
-  | .strEq s, .str t => s == t
+  | .strEq s, .str t => JsString.ofString s == t
   | .boolEq b, .tru => b
   | .boolEq b, .fls => !b
   | .bigintEq i, .bigint j => i == j
@@ -1589,7 +1750,7 @@ def tagHolds : Tag → Val → Bool
   | .isFun, .objAt _ (.graph ..) _ => true
   | .truthy, .tru => true
   | .truthy, .num b => numberTruthy b
-  | .truthy, .str s => s != ""
+  | .truthy, .str s => s != JsString.ofString ""
   | .truthy, .bigint i => i != 0
   | .truthy, .sym _ => true
   | .truthy, .objAt _ _ _ => true
@@ -1782,7 +1943,7 @@ def spineData (h : List Tm) (fs : List (PropKey × Nat)) : List (PropKey × Tm) 
 /-- A string's own enumerable properties: each code unit, a one-unit string,
 under its index's decimal spelling (`unitString`, as `elemAt` reads it); its
 `length` is not enumerable. -/
-def stringData (s : String) : List (PropKey × Tm) :=
+def stringData (s : JsString) : List (PropKey × Tm) :=
   (utf16Units s).zipIdx.map fun p => (.str (toString p.2), .str (unitString p.1))
 
 /-- A host object or a typed array, whose own properties no step copies: a
@@ -2205,16 +2366,16 @@ inductive Step : Heap → Tm → Heap → Tm → Prop where
   | lenV {ls : List (Option Nat)} {h : Heap} : Step h (.lenOf (.arr ls)) h (.num (bitsOfNat ls.length))
   /-- A string's length is its count of UTF-16 code units, at most
   `maxStringLength`. -/
-  | lenStr {s : String} {h : Heap} : (utf16Units s).length ≤ maxStringLength →
+  | lenStr {s : JsString} {h : Heap} : (utf16Units s).length ≤ maxStringLength →
       Step h (.lenOf (.str s)) h (.num (bitsOfNat (utf16Units s).length))
   /-- A model string longer than any JavaScript string throws where its
   length is read: no JavaScript run holds one, so the read has no
   JavaScript answer to give. -/
-  | lenStrThrow {s : String} {h : Heap} : maxStringLength < (utf16Units s).length →
+  | lenStrThrow {s : JsString} {h : Heap} : maxStringLength < (utf16Units s).length →
       Step h (.lenOf (.str s)) (h ++ [.nul]) (.throw (thrownError h.length))
   /-- A string's own index property: the code unit at an index below its
   length, `undefined` at any other number. -/
-  | elemStr {s : String} {b : UInt64} {h : Heap} :
+  | elemStr {s : JsString} {b : UInt64} {h : Heap} :
       Step h (.elemAt (.str s) (.num b)) h (codeUnitAt s b)
   /-- A throw's operand is evaluated first. -/
   | throwC : Step h a h' a' → Step h (.throw a) h' (.throw a')

@@ -17,8 +17,8 @@ writable at the initializer's type. A key-adding write at a key known only at
 run time is the copy of the object with this allocation over it (`merge`).
 
 The key is never one the model keeps for itself (`Unreserved`, `keyed_key`): a string
-is spelled by `escapeKey`, which moves every such spelling
-(`reservedSpelling_escapeKey`), a number's `ToString` begins with a digit, a
+is spelled by `keySpelling`, which spells no such key
+(`reservedSpelling_keySpelling`), a number's `ToString` begins with a digit, a
 minus sign, `NaN` or `Infinity` (`numberToString_shape`), and a symbol is no
 string. So the object holds no prototype and is no array, by construction.
 -/
@@ -122,7 +122,7 @@ theorem keyed_key {G : NormalGraph ι} {C : List ι → Fam → ArgFam → Fam �
   split at hk
   · cases hk
     simp only [semWithArgsWith] at hv; subst hv
-    exact ⟨_, rfl, unreserved_str (reservedSpelling_escapeKey _), .inl rfl⟩
+    exact ⟨_, congrArg (some ∘ PropKey.str) (keySpelling_ofString _), unreserved_str (reservedSpelling_escapeKey _), .inl rfl⟩
   · cases hk
     simp only [semWithArgsWith] at hv; subst hv
     exact ⟨_, rfl, unreserved_str (numberToString_unreserved _), .inl rfl⟩
@@ -137,7 +137,7 @@ theorem keyed_key {G : NormalGraph ι} {C : List ι → Fam → ArgFam → Fam �
     · obtain ⟨b, rfl⟩ := hh
       exact ⟨_, rfl, unreserved_str (numberToString_unreserved b), .inr ⟨.numeric, rfl, numeric_admits_number b⟩⟩
     · obtain ⟨s, rfl⟩ := hh
-      exact ⟨_, rfl, unreserved_str (reservedSpelling_escapeKey s), .inr ⟨.strings, rfl, trivial⟩⟩
+      exact ⟨_, rfl, unreserved_str (reservedSpelling_keySpelling s), .inr ⟨.strings, rfl, trivial⟩⟩
     · obtain ⟨i, rfl⟩ := hh
       exact ⟨_, rfl, unreserved_sym i, .inr ⟨.symbols, rfl, trivial⟩⟩
 

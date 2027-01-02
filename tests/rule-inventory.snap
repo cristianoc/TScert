@@ -10,7 +10,7 @@ HasTyWith
   num : A ≡_G number → Γ ⊢_G num(b) : A
   bigintLit : A ≡_G bigintLit(i) → Γ ⊢_G bigint(i) : A
   bigint : A ≡_G bigint → Γ ⊢_G bigint(i) : A
-  strLit : A ≡_G strLit(s) → Γ ⊢_G str(s) : A
+  strLit : A ≡_G strLit(s) → Γ ⊢_G str(ofString(s)) : A
   str : A ≡_G string → Γ ⊢_G str(s) : A
   funGraph : F ≡_G arrs(L, S) → KindOffers_G(kind, L, S) → CodeOffers_G(arity, E, K, start, caps.map(fst), rest, L, S, As) → ∀ c ∈ caps, c.2 < Γ.length → ∀ c ∈ caps, Γ ⊢_G var(c.2) : c.1 → Γ ⊢_G fn(graph(arity, start, caps.map(fun c => var(c.2)))) : F
   funGraphSelf : F ≡_G arrs(L, S) → KindOffers_G(kind, L, S) → CodeOffers_G(arity, E, K, start, caps.map(fst) ++ [F], false, L, S, []) → ∀ c ∈ caps, c.2 < Γ.length → ∀ c ∈ caps, Γ ⊢_G var(c.2) : c.1 → Γ ⊢_G fn(graph(arity, start, caps.map(fun c => var(c.2)))) : F
