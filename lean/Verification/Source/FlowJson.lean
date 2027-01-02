@@ -164,6 +164,8 @@ private def operationJson : SourceExecution.Operation → Json
   | .updateSaved original reference previous rhs => Json.mkObj [("kind",toJson "updateSaved"),
       ("source",toJson original.span),("reference",referenceJson reference),
       ("previous",savedJson previous),("rhs",rhs.map savedJson |>.getD .null)]
+  | .arraySource source array => Json.mkObj [("kind",toJson "arraySource"),
+      ("source",toJson source),("array",savedJson array)]
   | .positionRead source array index => Json.mkObj [("kind",toJson "positionRead"),
       ("source",toJson source),("array",savedJson array),("index",toJson index)]
   | .arrayRest source array start slice => Json.mkObj [("kind",toJson "arrayRest"),

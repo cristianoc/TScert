@@ -1140,6 +1140,8 @@ function formatOperation(op: ExecutionOperation, idx: SourceIndex): string {
         : `write ${op.reference.receiver.name}${op.reference.key ? `[${op.reference.key.name}]` : ".?"} := ${op.value.name}`;
     case "updateSaved":
       return `update ${op.previous.name}${op.rhs ? ` with ${op.rhs.name}` : ""} «${idx.snippet(op.source, 44)}»`;
+    case "arraySource":
+      return `arraySource ${op.array.name}`;
     case "positionRead":
       return `posRead ${op.array.name}[${op.index}]`;
     case "arrayRest":
