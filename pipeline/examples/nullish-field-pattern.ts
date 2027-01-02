@@ -1,4 +1,4 @@
-export function invalid(x: {
+export function nested(x: {
   before?: null;
   child: { b: number } | null;
 }): number {
