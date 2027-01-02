@@ -157,17 +157,18 @@ nothing of, and is not fresh. -/
     let some T := Γ[i]? | throw "internal binding plan: invalid parameter input"
     save value.source value T (.var i) next
   | .readField source receiver field value next =>
-    let (i,T) ← LoweringExecution.executionSaved scope Γ receiver
+    let (_,T) ← LoweringExecution.executionSaved scope Γ receiver
     let G := SourceTypes.graph (← table)
     if let .error reason := noMethodRead G T field then
       throw (locatedRefusal (← table) source .bindingAnnotation reason)
-    -- The proposed read type is checked at this read, with the live heap
-    -- observations. Subsequent pattern operations receive its saved value.
+    -- A pattern's property is the member access on the saved value, lowered as
+    -- one (`compileAtom`), its type the claim at the property.
     let R ← claimAt fc source
-    -- `length` through a view tests the object (`lenView`), as a member
-    -- access does.
-    let read := if field == lengthKey && lengthViewed G T then lengthRead i else .readAt field (.var i)
-    save source value R read next
+    let bound : ScopeBinding Tree := { source := ⟨value.name,some value.source⟩, fixed := some R }
+    let next ← withExecutionType value.name R
+      (executeBindingPlan recursive fc original wanted (bound::scope) (R::Γ) next k)
+    LoweringAtoms.compileAtom recursive fc scope Γ
+      (.read source field (.var receiver.source receiver.name)) next
   | .readPosition source array index value next =>
     let (i,T) ← LoweringExecution.executionSaved scope Γ array
     let R ← tryCatch (positionRead (SourceTypes.graph (← table)) T index) fun reason => do

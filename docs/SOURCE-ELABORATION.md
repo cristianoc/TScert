@@ -2438,7 +2438,12 @@ own elements over it:
      {\Gamma\vdash\{f_1{:}p_1,\ldots,f_n{:}p_n\}\Leftarrow(t{:}A)\dashv\Delta_1,\ldots,\Delta_n}
 ```
 
-where $`R_i`$ is the type the ordinary read rules give $`f_i`$ of $`A`$ (`readCell`:
+where $`\mathsf{read}_{f_i}`$ is the member access of $`f_i`$ and is lowered as
+one (`compileAtom`): an array's `length` is its spine's, a string's its count of
+code units (`pattern-length`), and a nullish value throws before the read
+(`nullish-field-pattern`, [members of nullish
+values](EXPRESSION-TYPING.md#members-of-primitives-and-nullish-values)).
+$`R_i`$ is the type the ordinary read rules give $`f_i`$ of $`A`$ (`readCell`:
 an invariant field at its contract, a view at its bound, an optional field at
 its type or $`\mathsf{Undef}`$, an inherited member at the prototype's, a union
 alternative by alternative); a method is refused, since read off its object
