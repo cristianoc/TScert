@@ -261,7 +261,7 @@ theorem rowOf_eq_of_heads (a b : EquationStore.State) (t : Tree)
     simp only [RowReadsHead, BaseReadsHead, forall_eq] at h
     simp only [EquationStore.rowOf, EquationStore.baseRow, h]
   case meet parts =>
-    unfold EquationStore.rowOf
+    simp only [EquationStore.rowOf]
     congr 1
     apply List.map_congr_left
     intro t ht

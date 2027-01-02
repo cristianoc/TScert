@@ -1420,7 +1420,7 @@ declared bounds. -/
     | .readAt f (.var i), [], some s => s.field = f ∧ s.result = j.type ∧ j.context[i]? = some s.receiver
     | _, _, _ => False
 
-instance [DecidableEq ι] (G : NormalGraph ι) (images : PositiveCertificates.InstanceImageCheck G)
+@[no_expose] instance [DecidableEq ι] (G : NormalGraph ι) (images : PositiveCertificates.InstanceImageCheck G)
     (j : Sequent ι) (r : Rule ι) (ps)
     (codes : CodeEntry ι → Bool)
     (subtype : Ty ι → Ty ι → PositiveCertificates.SubtypeChoices ι → Bool)

@@ -2016,7 +2016,7 @@ theorem stepChecked_cbCall_ordinary {G : NormalGraph ι} {images : InstanceImage
     intro img' j0 k0 sums0
     unfold PromiseCalls.requiresCall
     cases hrt : PromiseCalls.requiresTree G img' k0 codes sums0 d1 with
-    | false => simp
+    | false => simp [hrt]
     | true =>
       exfalso
       have hcontra := requiresTree_selectedEffect_hasReq (ownedArr := []) d1 hrt CallEffects.Effect.ordinary hsel
