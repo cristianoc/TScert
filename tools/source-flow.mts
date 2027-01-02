@@ -114,6 +114,7 @@ export type ExecutionOperation =
       previous: SavedValue;
       rhs: SavedValue | null;
     }
+  | { kind: "arraySource"; source: Span; array: SavedValue }
   | { kind: "positionRead"; source: Span; array: SavedValue; index: number }
   | {
       kind: "arrayRest";
@@ -442,6 +443,10 @@ function operationOf(value: JsonRead): ExecutionOperation {
       const rawRhs = op.rhs;
       const rhs = rawRhs === null ? null : saved(rawRhs);
       return { kind: "updateSaved", source, reference, previous, rhs };
+    }
+    case "arraySource": {
+      exact(op, ["kind", "source", "array"]);
+      return { kind: "arraySource", source, array: saved(op.array) };
     }
     case "positionRead": {
       exact(op, ["kind", "source", "array", "index"]);

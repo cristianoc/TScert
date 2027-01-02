@@ -158,6 +158,15 @@ held in a slot. -/
     | _ => none
   | .field .. => none
 
+/-- The cell of a local reference to an early binding, with what it holds,
+the marker included. -/
+@[nospecialize] private def earlyCell (scope : List (ScopeBinding Tree)) :
+    SourceExecution.Reference → Option (Nat × Ty Tree)
+  | .local name _ => match resolve scope name with
+    | some (i, .early stored ..) => some (i, stored)
+    | _ => none
+  | .field .. => none
+
 /-- The slot an operation rebinds: a write of a local held in a slot. -/
 @[nospecialize] private def rebound (scope : List (ScopeBinding Tree)) :
     SourceExecution.Operation → Option Nat
@@ -212,6 +221,14 @@ held in a slot. -/
       throw (locatedRefusal (← table) source .bindingAnnotation reason)
   | .arrayRest source _ _ _ => claimAt fc source
   | .emptyObject _ => groupType [] []
+  | .arraySource source array =>
+    let A := (← executionSaved scope Γ array).2
+    let B ← boundOf A
+    let G := SourceTypes.graph (← table)
+    -- A source of no value has no iterator to take.
+    if arraysOnly G B || (PositiveRules.expand G B).isEmpty then return A
+    throw (locatedRefusal (← table) source .bindingAnnotation
+      "an array assignment pattern requires an array contract: the pattern reads an array's elements, and any other iterable is stepped and closed by code of its own")
   | .outcome _ truth => pure [if truth then Labels.tru else Labels.fls]
   | .addField original base key value final =>
     let .str key := key | throw "internal execution plan: object literal field is not a string"
@@ -645,8 +662,7 @@ written to the cell at its contract, and the right side's value. -/
     if let some (i, _) := localSlot scope reference then
       return ← emitAt source (.var i) (.bind next) Γ A (scope := scope)
     -- An early binding's read is its checked access: a throw where the
-    -- cell holds the marker. A write through the reference follows the
-    -- read, so it meets an initialized cell.
+    -- cell holds the marker.
     if let some name := earlyLocal scope reference then
       return ← LoweringAtoms.compileAtom recursive fc scope Γ (.var source name) next
     -- A nullish receiver throws before its member is read.
@@ -672,10 +688,12 @@ written to the cell at its contract, and the right side's value. -/
     | .field object fld contract =>
       let write ← emitAt source (.writeAt fld object (.var i)) (.effect result) Γ [Labels.nul]
         "storage-contract" (scope := scope)
-      -- An early binding's cell also holds the marker: the value is checked
-      -- at the binding's contract before it is written.
-      if (earlyLocal scope reference).isSome then
-        return ← emitAt source (.var i) (.effect write) Γ contract "storage-contract" (scope := scope)
+      -- An early binding's write is its checked access, a throw where the
+      -- cell holds the marker, then the value, checked at the binding's
+      -- contract, written.
+      if let some (j, stored) := earlyCell scope reference then
+        let checked ← emitAt source (.var i) (.effect write) Γ contract "storage-contract" (scope := scope)
+        return ← LoweringAtoms.initializedCell source scope Γ j stored checked
       return write
     | .arrayLength object _ =>
       emitAt source (.writeAt SourceTypes.spineField object (.truncSpine (.readAt SourceTypes.spineField object) (.var i)))
@@ -730,6 +748,9 @@ written to the cell at its contract, and the right side's value. -/
       let object ← emitAt source (arrayTerm proto) (.bind ⟨next.label, some mapping⟩)
         (S::Γ) A "pattern-rest" (scope := temporary)
       emitAt source spine (.bind object) Γ S "pattern-rest" (scope := scope)
+  | .arraySource _ array =>
+    let (i, _) ← executionSaved scope Γ array
+    emitAt source (.var i) (.bind next) Γ A "pattern-read" (scope := scope)
   | .emptyObject _ => emitAt source (.makeAt .absent [] []) (.bind next) Γ A (scope := scope)
   | .outcome _ truth => emitAt source (if truth then .tru else .fls) (.bind next) Γ A (scope := scope)
   | .addField original base key value _ =>
@@ -917,7 +938,8 @@ private partial def executionEntryRead (name : String) (immutable : Bool := fals
     | _ =>
       let (found, more) := exprEntryRead name immutable prepared
       if found.isSome then (found, false) else (none, immutable && more)
-  | .atom _ (.methodRead ..) | .atom _ (.referenceRead ..) | .atom _ (.positionRead ..) => (none, immutable)
+  | .atom _ (.methodRead ..) | .atom _ (.referenceRead ..) | .atom _ (.positionRead ..)
+  | .atom _ (.arraySource ..) => (none, immutable)
   | .atom _ (.evaluate (.call _ (.var _ callee) ..) prepared _) =>
       let (found, more) := exprEntryRead name immutable prepared
       if found.isSome then (found, false) else (none, immutable && more && callee.startsWith "%")
@@ -1487,7 +1509,7 @@ the one the graph checker computes for the dispatch. -/
       return ← compileExecutionOperation recursive fc scope Γ source operation stop
     let previous ← executionOrigins
     let preservesReads := match operation with
-      | .evaluate _ _ .none | .methodRead .. | .referenceRead .. | .positionRead .. => true
+      | .evaluate _ _ .none | .methodRead .. | .referenceRead .. | .positionRead .. | .arraySource .. => true
       | _ => false
     let retained := if preservesReads then previous else
       previous.filter fun (_, origin) => match origin with | .var .. => true | _ => false

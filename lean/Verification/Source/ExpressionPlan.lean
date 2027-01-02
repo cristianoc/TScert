@@ -45,6 +45,9 @@ inductive Operation where
   | referenceRead (source : Span) (reference : Reference)
   | referenceWrite (source : Span) (reference : Reference) (value : Saved)
   | updateSaved (original : Expr) (reference : Reference) (previous : Saved) (rhs : Option Saved)
+  /-- An array assignment pattern takes the iterator of its source, an array,
+  before any target's reference is evaluated. -/
+  | arraySource (source : Span) (array : Saved)
   | positionRead (source : Span) (array : Saved) (index : Nat)
   | arrayRest (source : Span) (array : Saved) (start : Nat) (slice : Bool)
   | emptyObject (source : Span)
@@ -331,7 +334,9 @@ private partial def expression (root : Span) (e : Expr) : Builder Plan := do
     | .objectAssign _ target sources => operand root target "receiver" fun target => do
         objectSources root e sources target
     | .arrayAssign _ targets rest rhs => operand root rhs "receiver" fun array => do
-        arrayAssignments root e array targets rest
+        let discard ← saved root rhs.span "discard"
+        pure (.sequence e.span discard (.atom rhs.span (.arraySource rhs.span array))
+          (← arrayAssignments root e array targets rest))
 
 /-- `a && b` and `a || b`: right-associates same-operator chains (`(a && b) && c`
     has the same evaluation order and value as `a && (b && c)` in JavaScript,

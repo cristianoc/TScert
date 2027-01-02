@@ -805,6 +805,26 @@ Preserves exact left-to-right evaluation order while bounding live slots to
           (List.replicate i segS ++ ctx) nxt) assembled
   go tree true scope Γ next
 
+/-- The checked access a write of an early binding makes first
+(SOURCE-ELABORATION.md, "Lexical bindings before initialization"): the cell at
+slot `i`, which holds `stored`, is read and tested for the marker's key;
+owned, the throw, and otherwise `next`, which takes the context of this
+access. -/
+@[nospecialize] def initializedCell (source : Span) (scope : List (ScopeBinding Tree)) (Γ : List (Ty Tree))
+    (i : Nat) (stored : Ty Tree) (next : Target) : Compiler Target := do
+  let G := SourceTypes.graph (← table)
+  let some (t, _) := resolve scope throwUninitializedName
+    | throw s!"internal lowering error: an early binding's access without {throwUninitializedName}"
+  let tested := held ⟨"",some source⟩
+  let found := BranchRefinement.tagSlice G stored (.hasKey uninitializedKey) true
+  let raise ← emitAt source (Tm.call (.var (t+2)) []) .ret (found :: stored :: Γ) []
+    "uninitialized-binding" (scope := tested :: tested :: scope)
+  -- Past the contents and the slot the dispatch binds.
+  let initialized : Target := ⟨next.label, some ((next.mapping.getD (List.range Γ.length)).map (·+2))⟩
+  let dispatch ← emitAt source (.var 0) (.tagBind (.hasKey uninitializedKey) raise initialized)
+    (stored :: Γ) stored "tag-dispatch" (scope := tested :: scope)
+  emitAt source (.readAt valueField (.var i)) (.bind dispatch) Γ stored (scope := scope)
+
 /-- Each expression leaves its result in slot zero and preserves the original
 slots after it. Anonymous temporary slots cannot be named by source identifiers.
 Mappings discard only the temporaries introduced by this expression. -/
@@ -864,27 +884,16 @@ Mappings discard only the temporaries introduced by this expression. -/
       -- JavaScript's binding write makes (a throw where it is uninitialized),
       -- then the value, checked at the contract, written; the value is the
       -- assignment's.
-      let G := SourceTypes.graph (← table)
-      let some (t, _) := resolve scope throwUninitializedName
-        | throw s!"internal lowering error: an early binding's access without {throwUninitializedName}"
       let C ← exprType fc rhs
       let contract ← initializedContract stored
       let effects := held ⟨"",some rhs.span⟩ :: scope
-      let tested := held ⟨"",some e.span⟩
       let drop := ⟨next.label, some ((next.mapping.getD (List.range (Γ.length+1))).map
         (fun j => if j == 0 then 0 else j+1))⟩
       let result ← emitAt e.span (.var 0) (.bind drop) (C::Γ) A (scope := effects)
       let write ← emitAt e.span (.writeAt valueField (.var (i+1)) (.var 0)) (.effect result) (C::Γ) [Labels.nul]
         "binding-storage" (scope := effects)
       let checked ← emitAt e.span (.var 0) (.effect write) (C::Γ) contract "storage-contract" (scope := effects)
-      let found := BranchRefinement.tagSlice G stored (.hasKey uninitializedKey) true
-      let raise ← emitAt e.span (Tm.call (.var (t+3)) []) .ret (found :: stored :: C :: Γ) []
-        "uninitialized-binding" (scope := tested :: tested :: effects)
-      let toChecked : Target := ⟨checked.label, some ((List.range (Γ.length+1)).map (·+2))⟩
-      let dispatch ← emitAt e.span (.var 0) (.tagBind (.hasKey uninitializedKey) raise toChecked)
-        (stored :: C :: Γ) stored "tag-dispatch" (scope := tested :: effects)
-      let read ← emitAt e.span (.readAt valueField (.var (i+1))) (.bind dispatch) (C::Γ) stored
-        (scope := effects)
+      let read ← initializedCell e.span effects (C::Γ) (i+1) stored checked
       return ← compileAtom recursive fc scope Γ rhs read
     let some (i, .cell ..) := resolve scope name
       | throw s!"assignment to '{name}', which is not a mutable local"

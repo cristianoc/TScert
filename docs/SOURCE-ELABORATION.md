@@ -2620,11 +2620,18 @@ enumerable keys less the ones the pattern names, onto a fresh object.
 
 A statement `const p = e` holds $`e`$ in an anonymous slot for its one entry,
 binds $`p`$ over it, and drops the slot before the next entry, which states
-$`\Delta`$. An array assignment `[t_1, …, ...t_r] = e` holds $`e`$ likewise;
-each target $`t_i`$, in turn, is a mutable local or a field, `o.f` or `o[k]`,
+$`\Delta`$. An array assignment `[t_1, …, ...t_r] = e` holds $`e`$ likewise,
+and takes the iterator of its value, which must be an array, before any
+target runs: a target that throws leaves an iterator JavaScript closes by
+calling its `return`, which an array's iterator has none of and another
+iterable's may be code of the program
+(`invalid-array-assign-iterator-close`, run under Node). Then each target
+$`t_i`$, in turn, is a mutable local or a field, `o.f` or `o[k]`,
 whose reference is evaluated first, the receiver and then the key, into
 slots; then its position is read and defaulted, and the value written to the
-reference, a local at its storage contract and a field at the field's
+reference, a local at its storage contract, past its checked access where it
+is an [early binding](#lexical-bindings-before-initialization)
+(`array-assign-early-binding`), and a field at the field's
 writable contract, as an assignment to it writes ([ECMA-262](REFERENCES.md#ecma-262)'s
 `IteratorDestructuringAssignmentEvaluation`):
 
@@ -3030,8 +3037,9 @@ $`U`$ (`tagSlice`), so at $`T`$:
 Only checked accesses read the cell, so the marker never reaches a value
 position: a return, an argument, a spread, a copy or a serialization. The
 operators keep ECMAScript's order: `x = e` evaluates `e`, then checks, then
-writes; `x += e`, an update and a logical assignment begin with a checked
-read and write their value, checked at $`T`$, to the cell that read found
+writes, and an array assignment pattern's target `x` checks and writes alike
+once its position is read and defaulted; `x += e`, an update and a logical
+assignment begin with a checked read and write their value, checked at $`T`$, to the cell that read found
 initialized; `typeof x` is a checked read followed by the test. An early binding keeps whether its declaration is a `const`:
 a write of a `const` outside its declaration, an assignment, an update or a
 logical assignment's writing arm, throws a `TypeError` in JavaScript, which
