@@ -117,6 +117,22 @@ empirical evaluation on over 58 kLOC of TypeScript (TScert's own `tools/` front
 end and all 12 library modules of Pretext).
 **Referenced from** [README.md](../README.md).
 
+### The JavaScript semantics paper
+
+Cristiano Calcagno. *The Semantics of JavaScript in TScert: An Untyped
+Operational Calculus, Step-Indexed Denotational Types, and Relational Tolerant
+Framing in Lean 4.* December 2026. Source:
+[`papers/js-semantics/paper.tex`](../papers/js-semantics/paper.tex)
+([PDF](../papers/js-semantics/js-semantics.pdf)).
+
+Documents the 87-module formal semantics isolated in
+`lean/Verification/Model/`—separating the 9-module untyped operational calculus
+(`Model/Operational/`) from the 78-module step-indexed realizability and
+relational denotational model (`Model/Denotational/`)—grounded in the 13-module
+operational TCB and strictly isolated below `Verifier/` and `Source/`.
+**Referenced from** [README.md](../README.md),
+[SEMANTICS.md](SEMANTICS.md#operational-tcb-and-lean-module-index).
+
 ### The Tolerant frames note
 
 *Tolerant frames: a modal account of fact preservation without ownership.*

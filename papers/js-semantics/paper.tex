@@ -1,0 +1,1246 @@
+\pdfoutput=1
+\documentclass[10pt,a4paper]{article}
+\usepackage[margin=2.55cm]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{amsmath,amssymb,amsthm}
+\IfFileExists{newtxtext.sty}{\usepackage{newtxtext,newtxmath}}{\usepackage{txfonts}}
+\usepackage[scaled=.95]{helvet}
+\usepackage{mathpartir,microtype,booktabs,tabularx,listings,xcolor,titlesec,enumitem,needspace,placeins}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,fit,backgrounds,shapes.multipart}
+\usepackage[most]{tcolorbox}
+
+% Shared TScert visual palette (matching papers/tscert/main.tex).
+\definecolor{accent}{HTML}{1F5F8B}
+\definecolor{chgc}{HTML}{0B7A68}
+\definecolor{regc}{HTML}{B45309}
+\definecolor{asrc}{HTML}{6D3FC4}
+\definecolor{rulec}{HTML}{8A1C4A}
+\definecolor{codec}{HTML}{24292F}
+\definecolor{ckc}{HTML}{0550AE}
+\definecolor{csc}{HTML}{116329}
+\definecolor{cnc}{HTML}{953800}
+\definecolor{ccmc}{HTML}{6E7781}
+\definecolor{leanc}{HTML}{2F6F5E}
+\definecolor{conjc}{HTML}{9A6700}
+\definecolor{defbg}{HTML}{EEF6F1}
+\definecolor{exbg}{HTML}{F6F4EE}
+\definecolor{warnbg}{HTML}{FDF6EC}
+
+\usepackage[colorlinks,linkcolor=accent,citecolor=accent,urlcolor=accent]{hyperref}
+
+\titleformat*{\section}{\Large\bfseries\sffamily\color{accent}}
+\titleformat*{\subsection}{\large\bfseries\sffamily\color{accent}}
+\titleformat*{\paragraph}{\bfseries\sffamily\color{accent}}
+\setlist[description]{font=\normalfont\sffamily\bfseries\color{accent}}
+
+\lstset{
+  basicstyle=\footnotesize\ttfamily,
+  columns=fullflexible,
+  keepspaces=true,
+  breaklines=true,
+  showstringspaces=false,
+  upquote=true,
+  xleftmargin=2em,
+  numbers=left,
+  numberstyle=\tiny\color{ccmc},
+  numbersep=7pt,
+  frame=l,
+  rulecolor=\color{accent},
+  framesep=6pt,
+  backgroundcolor=\color{exbg},
+  keywordstyle=\color{ckc}\bfseries,
+  commentstyle=\color{ccmc},
+  stringstyle=\color{csc}
+}
+\lstdefinelanguage{TypeScript}{
+  morekeywords={type,interface,export,import,from,function,const,let,for,while,if,else,
+    throw,try,catch,finally,new,return,readonly,number,string,void,boolean,unknown,any,
+    extends,true,false,null,undefined,async,await,class,private,static,
+    Effects,AtMost,Join,SafeInt,Dense,Fresh,Footprint,
+    Int32Array,Uint16Array,Uint8Array,Float64Array,Map,WeakMap,Set,Promise,Error,RangeError},
+  sensitive=true,
+  morecomment=[l]{//},
+  morecomment=[s]{/*}{*/},
+  morestring=[b]",
+  morestring=[b]'
+}
+
+\theoremstyle{definition}
+\newtheorem{definition}{Definition}
+\newtheorem{example}[definition]{Example}
+\newtheorem{theorem}{Theorem}
+\newtheorem{proposition}[theorem]{Proposition}
+\theoremstyle{remark}
+\newtheorem{remark}[theorem]{Remark}
+
+\newcommand{\paperbox}[3]{%
+  \tcolorboxenvironment{#1}{
+    enhanced,breakable,
+    colback=#2,colframe=#2,boxrule=0pt,frame hidden,sharp corners,
+    borderline west={2.5pt}{0pt}{#3},
+    left=9pt,right=7pt,top=5pt,bottom=5pt,
+    before skip=9pt,after skip=9pt
+  }%
+}
+\paperbox{definition}{defbg}{accent}
+\paperbox{theorem}{defbg}{leanc}
+\paperbox{proposition}{defbg}{accent}
+\paperbox{example}{exbg}{accent}
+\paperbox{remark}{warnbg}{conjc}
+
+% Semantic macros matching the TScert palette.
+\newcommand{\ruleName}[1]{\textcolor{rulec}{\textsc{#1}}}
+\newcommand{\chg}[1]{\textcolor{chgc}{\mathsf{#1}}}
+\newcommand{\reg}[1]{\textcolor{regc}{\mathsf{#1}}}
+\newcommand{\asr}[1]{\textcolor{asrc}{\mathsf{#1}}}
+\newcommand{\status}[1]{\textcolor{leanc}{\textsf{\small[#1]}}}
+\newcommand{\statuso}[1]{\textcolor{accent}{\textsf{\small[#1]}}}
+\newcommand{\statusc}[1]{\textcolor{conjc}{\textsf{\small[#1]}}}
+\newcommand{\keep}{\chg{keep}}
+\newcommand{\init}{\chg{init}}
+\newcommand{\scalar}{\chg{scalar}}
+\newcommand{\extend}{\chg{extend}}
+\newcommand{\grow}{\chg{grow}}
+\newcommand{\any}{\chg{any}}
+\newcommand{\val}{\reg{values}}
+\newcommand{\st}{\reg{spines}}
+\newcommand{\vw}{\reg{views}}
+\newcommand{\fld}{\reg{fields}}
+\newcommand{\sep}{\mathrel{\textcolor{asrc}{\#}}}
+\newcommand{\len}[1]{|#1|}
+\newcommand{\sem}[1]{\llbracket#1\rrbracket}
+\newcommand{\kF}{\mathsf{field}}
+\newcommand{\kC}{\mathsf{cell}}
+\newcommand{\kE}{\mathsf{elem}}
+\newcommand{\kAS}{\mathsf{arraySpine}}
+\newcommand{\kVS}{\mathsf{viewSpine}}
+\newcommand{\kI}{\mathsf{identity}}
+\newcommand{\later}{\triangleright}
+\newcommand{\wext}{\sqsubseteq}
+
+\ExplSyntaxOn
+\NewDocumentCommand{\code}{m}{%
+  \textcolor{codec}{\texttt{%
+    \tl_set:Nn \l_tmpa_tl { #1 }
+    \tl_replace_all:Nnn \l_tmpa_tl { -- } { -{-} }
+    \tl_replace_all:Nnn \l_tmpa_tl { << } { <{}< }
+    \tl_replace_all:Nnn \l_tmpa_tl { >> } { >{}> }
+    \tl_replace_all:Nnn \l_tmpa_tl { / } { /\allowbreak }
+    \regex_replace_once:nnN { \c{allowbreak}\Z } {} \l_tmpa_tl
+    \tl_use:N \l_tmpa_tl
+  }}%
+}
+\NewDocumentCommand{\lean}{m}{%
+  \textcolor{leanc}{\texttt{\small
+    \tl_set:Nn \l_tmpa_tl { #1 }
+    \tl_replace_all:Nnn \l_tmpa_tl { . } { .\allowbreak }
+    \tl_replace_all:Nnn \l_tmpa_tl { \_ } { \_\allowbreak }
+    \tl_replace_all:Nnn \l_tmpa_tl { / } { /\allowbreak }
+    \regex_replace_once:nnN { \c{allowbreak}\Z } {} \l_tmpa_tl
+    \tl_use:N \l_tmpa_tl
+  }}%
+}
+\ExplSyntaxOff
+
+\frenchspacing
+\emergencystretch=3em
+
+\title{\sffamily\bfseries\color{accent}The Semantics of JavaScript in TScert\\[4pt]
+  \large\normalfont\color{black}An Untyped Operational Calculus, Step-Indexed Denotational Types,\\and Relational Tolerant Framing}
+\author{Cristiano Calcagno\\[2pt]
+  \small\texttt{https://github.com/cristianoc/TScert}}
+\date{January 2027}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}\noindent
+TypeScript's type checker accepts programs that go wrong: a value of type \code{number} may turn out to be \code{undefined}, and a method call may find no method. TScert is a verifier that accepts a program only when this cannot happen, up to a short list of trusted assumptions. This paper gives the semantics behind that guarantee, mechanized in Lean~4.
+
+The semantics has two layers. The first is an untyped small-step calculus that runs JavaScript: objects with identity, prototypes, arrays with holes, typed arrays that share a buffer, exceptions, and exact number and string operations. The second says what types and effects mean in terms of those runs. A type denotes a set of values, relative to a description of the heap and to a number of remaining steps, and a well-typed term is one whose run never gets stuck.
+
+JavaScript makes four things hard, and the paper treats each in turn. Any two references may be aliases, so the description of the heap fixes what kind of thing each location stores, which rules out many aliases at once. Objects are mutable, so some laws of set-theoretic subtyping fail. Generic types may be recursive in ways no finite unfolding captures, and promises unwrap themselves. Finally, facts such as $i < \code{xs.length}$ must survive writes through possible aliases; we introduce \emph{tolerant framing}, which keeps a fact when every write that may touch it is gentle enough, without requiring ownership. Every theorem is proved in Lean without \code{sorry} or added axioms.
+\end{abstract}
+
+% ============================================================================
+\section{Introduction}
+\label{sec:intro}
+% ============================================================================
+
+\subsection{The Problem}
+
+The following function adds up an array while recording its progress in another:
+\begin{lstlisting}[language=TypeScript]
+function sumAndLog(xs: number[], log: number[], stats: { count: number }): number {
+  const n = xs.length;
+  let sum = 0;
+  for (let i = 0; i < n; i++) {
+    log.push(i);
+    stats.count = i;
+    sum += xs[i];
+  }
+  return sum;
+}
+\end{lstlisting}
+Is \code{xs[i]} always a number? The loop checks \code{i} against the length that \code{xs} had at the start, and two writes happen before each read. Nothing prevents a caller from passing the same array twice, as in \code{sumAndLog(a, a, s)}. The function is safe even then, because \code{push} only makes an array longer. If we replace \code{log.push(i)} by \code{log.pop()}, the same call reads past the end of the array, and \code{xs[i]} is \code{undefined} at type \code{number}. TypeScript, in strict mode, accepts both versions.
+
+To accept the first version and refuse the second, a verifier must answer three questions. What does the program do when it runs? What does it mean for a value to have type \code{number[]} in a heap that changes? Which facts survive which writes, when any two references may be aliases? This paper answers them for \textbf{TScert}~\cite{calcagno2026tscert}, a verifier for TypeScript.
+
+\subsection{The Approach}
+
+One way to prove a type system sound is to type every intermediate state of a run and show that each step preserves the typing~\cite{wright1994syntactic}. For JavaScript this is heavy: unions, intersections, overloads, prototypes and mutable object graphs would all have to be carried through every rule. We follow instead the semantic approach of foundational proof-carrying code~\cite{appel2001indexed,ahmed2004semantics}. It has two layers.
+\begin{itemize}[leftmargin=1.5em,itemsep=2pt]
+  \item The \textbf{operational semantics} is an untyped machine that runs terms on a heap. It knows nothing about types.
+  \item The \textbf{denotational semantics} gives types and effects a meaning in terms of that machine. A type denotes a set of values; an effect denotes a relation between the heap before and the heap after. A typing rule is then a theorem about these meanings, proved once, and no derivation is carried through a run.
+\end{itemize}
+
+The machine is smaller than JavaScript. Formalizations that follow ECMA-262 closely~\cite{bodin2014jscert,park2020jiset} include features such as proxies, getters and \code{eval}, under which almost no property of an object is stable; systems that keep them resort to run-time checks~\cite{rastogi2015safe,richards2015concrete}. TScert refuses programs that use them.
+
+\subsection{Overview}
+
+\begin{itemize}[leftmargin=1.5em,itemsep=2pt]
+  \item Section~\ref{sec:calculus} defines the machine: what the heap stores, how terms step, and how exceptions and control flow work.
+  \item Section~\ref{sec:worlds} introduces \emph{worlds}, which describe what each heap location may hold, and uses them to define what it means for a term to be safe.
+  \item Section~\ref{sec:positive} gives the meaning of TypeScript's types: records, arrays, functions, methods, unions and intersections. It shows two laws of subtyping that fail because objects are mutable.
+  \item Section~\ref{sec:equations} treats generic types: recursive definitions, promises, and the reuse of a module's types in another module.
+  \item Section~\ref{sec:framing} answers the third question above with tolerant framing, and extends it to calls, private state and callbacks.
+  \item Section~\ref{sec:soundness} explains how the verifier uses the semantics, states the final theorem, and lists what is trusted.
+\end{itemize}
+
+The statements marked \status{Proved} are theorems in Lean~4~\cite{moura2021lean4}; the mark names them. They live in \code{lean/Verification/}: the two layers of the semantics in \code{Model/Operational/} and \code{Model/Denotational/}, and the verifier built on them in \code{Verifier/} and \code{Source/}. The companion paper~\cite{calcagno2026tscert} describes the verifier itself and its evaluation.
+
+% ============================================================================
+\section{The Calculus}
+\label{sec:calculus}
+% ============================================================================
+
+This section defines the machine. We start from what a heap looks like, since most of JavaScript's particularities show there, and then give the terms and their steps.
+
+\subsection{Values and Heaps}
+\label{sec:heaps}
+
+A \emph{heap} is a finite list of values. A \emph{location} $\ell \in \mathbb{N}$ is a position in the list, $h[\ell]$ is the value stored there, and allocation appends at the end. Nothing is ever removed.
+
+A \emph{value} is a primitive (\code{null}, \code{undefined}, a boolean, a number, a string, a bigint or a symbol), an object, or an array's internal storage, called a \emph{spine}:
+\[
+  v \;::=\; \mathit{primitive} \;\mid\; \mathsf{objAt}(\mathit{fs}, c, \mathit{oid}) \;\mid\; \mathsf{arr}(\vec{o}) \;\mid\; \mathsf{viewSpine}(\mathit{fmt}, \mathit{buf}, \vec{\ell})
+\]
+\begin{itemize}[leftmargin=1.5em,itemsep=2pt]
+  \item In an \textbf{object}, $\mathit{fs}$ maps property keys to locations, so that two references to one object share its fields. The component $c$ says whether and how the object can be called; it is $\mathsf{absent}$ for a plain object. The location $\mathit{oid}$ is the object's identity. It is fresh at each allocation, which makes \code{\{\} === \{\}} false even though neither object has a field.
+  \item In an \textbf{array spine} $\mathsf{arr}(\vec{o})$, each $o_i$ is either $\mathsf{some}\;\ell$, where the element is stored, or $\mathsf{none}$, a \emph{hole}. An array is an object whose reserved key \code{"[]"} leads to its spine.
+  \item A \textbf{view spine} is the storage of a typed array: a number format, the buffer it belongs to, and the locations of its elements. Two views of one buffer list some of the same locations.
+\end{itemize}
+
+\needspace{14\baselineskip}
+\begin{example}[A heap]
+\label{ex:heap}
+After \code{const p = \{ n: 1 \}; const xs = [10, , 30];} the heap may be, leaving out the links to built-in prototypes,
+\begin{center}
+\small
+\begin{tabular}{@{}lllllll@{}}
+\toprule
+location & 0 & 1 & 2 & 3 & 4 & 5 \\
+\midrule
+content & $1$ & $\mathsf{null}$ & $10$ & $30$ & $\mathsf{arr}([\mathsf{some}\;2, \mathsf{none}, \mathsf{some}\;3])$ & $\mathsf{null}$ \\
+role & field \code{n} of \code{p} & identity of \code{p} & element & element & spine of \code{xs} & identity of \code{xs} \\
+\bottomrule
+\end{tabular}
+\end{center}
+with $\code{p} = \mathsf{objAt}([\code{n} \mapsto 0], \mathsf{absent}, 1)$ and $\code{xs} = \mathsf{objAt}([\code{"[]"} \mapsto 4], \mathsf{absent}, 5)$. Writing \code{xs[0] = 7} changes location $2$. Calling \code{xs.push(7)} allocates a location for the new element and changes location $4$, the spine.
+\end{example}
+
+Spines stay inside the heap: a program variable holds primitives and objects, never a spine. We call those the \emph{source values}.
+
+\subsection{Terms and Steps}
+
+Table~\ref{tab:terms} lists the terms. There is no function abstraction and no \code{try}: functions are objects that carry a control-flow graph, explained in Section~\ref{sec:cfg}.
+
+\begin{table}[t]
+\centering\small
+\begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash}p{6.1cm} >{\raggedright\arraybackslash}X@{}}
+\toprule
+\textbf{Terms} & \textbf{Meaning} \\
+\midrule
+$\mathsf{var}(i)$, $\mathsf{letE}(t_1, t_2)$ & Variables (de Bruijn indices) and local bindings. \\
+$\mathsf{makeAt}(c, \vec{f}, \vec{t})$, $\mathsf{makeKey}(t_k, t_v)$ & Allocate an object with the keys $\vec{f}$, or with one computed key. \\
+$\mathsf{merge}(\vec{f}, t_1, t_2)$ & Copy into a new object the own properties of $t_1$ and, over them, those of $t_2$ except the keys $\vec{f}$ (object spread and rest). \\
+$\mathsf{readAt}(f, t)$, $\mathsf{indexAt}(t, t_k)$, $\mathsf{writeAt}(f, t, t')$ & Read a property by name or by computed key; write a property. \\
+$\mathsf{arrLit}(\vec{t})$, $\mathsf{elemAt}(t, t_i)$, $\mathsf{setElem}(t, t_i, t')$ & Build a spine; read and write its elements. \\
+$\mathsf{lenOf}(t)$, $\mathsf{truncSpine}(t, t_n)$, $\mathsf{spread}(t)$ & A spine's length, truncation and expansion into arguments. \\
+$\mathsf{invoke}(t_f, t_r, \vec{t})$, $\mathsf{construct}(t_f, \vec{t})$ & Call $t_f$ with receiver $t_r$ (the value of \code{this}); call with \code{new}. \\
+$\mathsf{arith}(\oplus, t_1, t_2)$, $\mathsf{test}(k, t)$, $\mathsf{ite}(t, t_1, t_2)$ & Operators, tests such as \code{typeof} and \code{in}, conditionals. \\
+$\mathsf{throw}(t)$ & Raise an exception. \\
+$\mathsf{goto}(\dots)$, $\mathsf{frame}(\dots)$ & A running control-flow graph. \\
+\bottomrule
+\end{tabularx}
+\caption{The terms of the calculus (\lean{Tm}), besides values.}
+\label{tab:terms}
+\end{table}
+
+Two relations run a term. $\langle h, t \rangle \longrightarrow \langle h', t' \rangle$ is one step (\lean{Step}), from left to right, with arguments evaluated before a call. $t \Uparrow v$ says that $t$ raises the exception $v$ at this point (\lean{Raises}). Figure~\ref{fig:step-rules} shows four representative rules.
+\begin{itemize}[leftmargin=1.5em,itemsep=1pt]
+  \item \ruleName{MakeFields} allocates an object: one location for each field, then one for its identity.
+  \item \ruleName{ReadProto} reads a property that the object does not own by continuing with its prototype.
+  \item \ruleName{SetGrow} writes an array element at an index where nothing is stored. The value gets a new location, and a gap before the index is filled with holes.
+  \item \ruleName{FrameHandle} catches an exception, as Section~\ref{sec:cfg} explains.
+\end{itemize}
+
+\begin{figure}[ht]
+\centering
+\begin{mathpar}
+\inferrule*[right=\ruleName{MakeFields}]
+  {\forall v \in \vec{v}.\; \mathsf{isVal}(v) \quad |\vec{f}| = |\vec{v}| \quad \ell_0 = |h| \quad \mathit{oid} = \ell_0 + |\vec{v}|}
+  {\langle h,\; \mathsf{makeAt}(c, \vec{f}, \vec{v}) \rangle \longrightarrow \langle h \mathbin{+\!\!+} \vec{v} \mathbin{+\!\!+} [\mathsf{nul}],\; \mathsf{objAt}(\mathsf{slots}\;\ell_0\;\vec{f}, c, \mathit{oid}) \rangle}
+
+\inferrule*[right=\ruleName{ReadProto}]
+  {f \notin \mathit{fs} \quad \mathit{fs}[\code{"[[proto]]"}] = \ell_p \quad h[\ell_p]? = \mathsf{some}\;p}
+  {\langle h,\; \mathsf{readAt}(f, \mathsf{objAt}(\mathit{fs}, c, \mathit{oid})) \rangle \longrightarrow \langle h,\; \mathsf{readAt}(f, p) \rangle}
+
+\inferrule*[right=\ruleName{SetGrow}]
+  {\mathsf{isVal}(v) \quad \mathsf{indexOfBits}(b) = \mathsf{some}\;k \quad \mathsf{elemLoc}\;\vec{o}\;b = \mathsf{none}}
+  {\langle h,\; \mathsf{setElem}(\mathsf{arr}\;\vec{o}, \mathsf{num}(b), v) \rangle \longrightarrow \langle h \mathbin{+\!\!+} [v],\; \mathsf{arr}(\mathsf{placeAt}\;\vec{o}\;k\;|h|) \rangle}
+
+\inferrule*[right=\ruleName{FrameHandle}]
+  {t \Uparrow v \quad h_{\mathrm{ex}} = \mathsf{some}\;\langle l', m \rangle \quad (\vec{v}', d') = \mathsf{envMap}\;m\;(v :: \vec{v})\;v_{\mathrm{dflt}}}
+  {\langle h,\; \mathsf{frame}(\vec{e}, \vec{\kappa}, t, \vec{v}, v_{\mathrm{dflt}}, \kappa, h_{\mathrm{ex}}, \gamma) \rangle \longrightarrow \langle h,\; \mathsf{goto}(\vec{e}, \vec{\kappa}, l', \vec{v}', d', \gamma) \rangle}
+\end{mathpar}
+\caption{Four rules of \lean{Step}. In \ruleName{MakeFields}, $\mathsf{slots}\;\ell_0\;\vec{f}$ pairs the keys $\vec{f}$ with consecutive locations from $\ell_0$. In \ruleName{SetGrow}, $\mathsf{indexOfBits}$ converts a number to an array index, $\mathsf{elemLoc}$ finds the location stored at it, and $\mathsf{placeAt}$ puts a new one there. In \ruleName{FrameHandle}, $\mathsf{envMap}$ computes the local slots of the handler.}
+\label{fig:step-rules}
+\end{figure}
+
+\needspace{11\baselineskip}
+\begin{example}[Reading through a prototype]
+Let $p = \mathsf{objAt}([\code{k} \mapsto 0], \mathsf{absent}, 1)$ in the heap $[42, \mathsf{null}]$. By \ruleName{MakeFields}, allocating an object whose prototype is $p$ gives the heap $[42, \mathsf{null}, p, \mathsf{null}]$ and the object $o = \mathsf{objAt}([\code{"[[proto]]"} \mapsto 2], \mathsf{absent}, 3)$. Since $o$ has no key \code{k}, reading it follows the prototype by \ruleName{ReadProto}:
+\[
+  \mathsf{readAt}(\code{k}, o) \;\longrightarrow\; \mathsf{readAt}(\code{k}, p) \;\longrightarrow\; 42.
+\]
+If neither the key nor a prototype is present, the read gives \code{undefined}.
+\end{example}
+
+\subsection{Functions and Control Flow}
+\label{sec:cfg}
+
+The verifier checks a function's control-flow graph, so the machine runs that same graph. A function is an object whose component $c$ is
+\[
+  \mathsf{graph}(\mathit{arity}, \vec{e}, \vec{\kappa}, \mathit{start}, \vec{\mathit{caps}}, \mathit{inv}, \mathit{rest}, \gamma).
+\]
+Block $l$ of the graph evaluates the expression $e_l$ and then follows the continuation $\kappa_l$, which returns, stores the result in a local slot, or branches. The captured variables are $\vec{\mathit{caps}}$, $\mathit{inv}$ says whether the function is called plainly or with \code{new}, and $\mathit{rest}$ whether it has a rest parameter. The tag $\gamma$ names the module that defined the function. The machine never reads $\gamma$; Section~\ref{sec:confinement} uses it in proofs. Two other forms of $c$ describe functions made by \code{bind} and typed arrays.
+
+Calling a function enters $\mathsf{goto}$ at the block $\mathit{start}$, with the arguments and captured values in the local slots. This unfolds to a $\mathsf{frame}$, inside which the block's expression runs by the ordinary steps. A frame may name a handler, a block to enter on an exception. If its expression raises $v$, the rule \ruleName{FrameHandle} jumps to the handler with $v$ in a local slot, which is how \code{catch} works; without a handler the frame steps to $\mathsf{throw}(v)$, which raises $v$ in the caller.
+
+\subsection{Property Keys}
+
+The calculus stores its own data under reserved keys: \code{"[]"} for the spine of an array, and keys in double brackets such as \code{"[[proto]]"}. A program can compute any string and use it as a key, so \code{obj["[]"] = 0} must not overwrite a spine. The function \lean{escapeKey} therefore changes every user string that is reserved, or that starts with the escape prefix itself, by adding the prefix \code{"[!"}. No escaped key is reserved \status{Proved: \lean{reservedSpelling\_escapeKey}}. Computed keys that are numbers are first converted to strings exactly as ECMA-262 prescribes.
+
+\subsection{What Is Exact and What Is Left Out}
+
+\textbf{Primitive operations are exact.} Numbers are IEEE-754 doubles, given by their bits. Strings are sequences of Unicode characters, and their length and indices count UTF-16 code units. The one difference from JavaScript is that a string cannot hold half of a surrogate pair: reading one by its index gives the replacement character \code{U+FFFD}. The operators include JavaScript's conversions to 32-bit integers, and raise an exception where JavaScript does, for example when adding a number and a bigint.
+
+\textbf{Library functions are not in the calculus.} A call of a built-in method, an element access of a typed array, \code{await} and \code{async} return are calls of values about which only a contract is assumed. These contracts are reviewed by hand (Section~\ref{sec:trust}).
+
+\textbf{Some features are refused.} Deleting properties, adding a property to an object that other references may reach, getters and setters, proxies, \code{new.target}, rest parameters of constructors, and arithmetic on objects are rejected before the program reaches the calculus. Adding a property to an object that only known variables hold is translated to making an extended copy and storing it in those variables.
+
+\subsection{Properties of the Calculus}
+
+\begin{theorem}[Basic Properties]
+\label{thm:calc-meta}
+\begin{enumerate}[leftmargin=1.5em,itemsep=1pt]
+  \item \textbf{Outcomes exclude each other.} A value neither steps nor raises. A term that raises does not step, and what it raises is a source value \status{Proved: \lean{value\_no\_step}, \lean{raises\_not\_val}, \lean{raises\_no\_step}, \lean{raises\_sourceVal}}.
+  \item \textbf{Running is deterministic.} A term raises at most one exception and has at most one next step \status{Proved: \lean{Raises\_det}, \lean{Step\_det}}.
+  \item \textbf{Safe integers behave as integers.} On integers of absolute value at most $2^{53}-1$, the operations on bits agree with mathematical conversion and order \status{Proved: \lean{safeIntOfBits\_sound}, \lean{SafeIntegers.doubleOrder\_safe}, \lean{doubleOrder\_denotes}}.
+  \item \textbf{Module tags do not affect runs.} Changing the tags $\gamma$ of running code gives a run with the same steps and the same safety properties \status{Proved: \lean{SameRun.step}, \lean{Safe.sameRun}}.
+  \item \textbf{References cannot be forged.} A step changes only locations reachable from the term, and every reference it writes into the heap was already reachable from the term or is fresh \status{Proved: \lean{Reach.step\_reach}, \lean{Reach.step\_writes}, \lean{Reach.step\_noForge}}.
+\end{enumerate}
+\end{theorem}
+
+Determinism lets us speak of \emph{the} run of a term. The last property is the basis for private state in Section~\ref{sec:confinement}: code that is never given a reference to a location cannot change it.
+
+% ============================================================================
+\section{Worlds and Safety}
+\label{sec:worlds}
+% ============================================================================
+
+What does it mean that \code{p} has type \code{\{ n: number \}}? It is not enough that the field holds a number in the current heap, since an alias of \code{p} may write to it later. The type is a promise about all later heaps: the field holds a number now, and no one will ever store anything else there. This section makes such promises precise, in a \emph{world}, and uses them to define safety.
+
+\subsection{What a World Records}
+\label{sec:worlds-dual}
+
+A world describes each location of the heap by two things.
+\begin{itemize}[leftmargin=1.5em,itemsep=2pt]
+  \item Its \textbf{role} says what the location is: an object field, a captured variable, an array element, a spine or an identity. It is fixed when the location is allocated.
+  \item Its \textbf{contract} says which values the location may hold, now and later.
+\end{itemize}
+For the heap of Example~\ref{ex:heap}, with \code{p} of type \code{\{ n: number \}} and \code{xs} of type \code{(number | undefined)[]}, location $0$ has the role $\mathsf{field}(\code{n})$ and the contract ``a number''. Location $4$ has the role $\mathsf{arraySpine}$ and the contract ``a spine whose elements are stored in locations with the contract \code{number | undefined}''.
+
+\paragraph{Roles.}
+The roles are
+\[
+  \mathsf{field}(f) \;\mid\; \mathsf{cell}(f) \;\mid\; \mathsf{elem} \;\mid\; \mathsf{arraySpine} \;\mid\; \mathsf{viewSpine}(\mathit{fmt}, N, \mathit{buf}) \;\mid\; \mathsf{identity}
+\]
+where $\mathsf{cell}$ is the role of the storage of a captured variable, $f$ is a property key (for a captured variable, one fixed key), and a view spine fixes its format, length $N$ and buffer. Each role also carries an \emph{owner}, which is either a module, for that module's private state, or nothing (Section~\ref{sec:confinement}). Forgetting the parameters leaves six \emph{kinds}: $\kF$, $\kC$, $\kE$, $\kAS$, $\kVS$ and $\kI$.
+
+Roles settle many questions of aliasing at once. The location of \code{p.n} has the role $\mathsf{field}(\code{n})$, and the spine of \code{xs} has the role $\mathsf{arraySpine}$. A location has one role, so a write to \code{p.n} cannot change the length of \code{xs}, whatever \code{p} and \code{xs} are.
+
+\paragraph{Contracts and step counts.}
+The contract of a spine mentions the contracts of other locations. A contract is therefore a predicate on a world and a value, while a world is made of contracts, and no set solves this equation directly. The standard solution~\cite{ahmed2004semantics} counts steps. A world at \emph{budget} $k$ describes the heap well enough for $k$ more steps, and its contracts refer only to worlds at smaller budgets:
+\[
+  \mathsf{WorldT}(k) \;\triangleq\; \mathsf{List}\big(\mathsf{Role} \times \mathsf{Ctr}(k)\big),
+  \qquad
+  \mathsf{Ctr}(k) \;\triangleq\; \forall j < k.\; \mathsf{WorldT}(j) \to \mathsf{Val} \to \mathsf{Prop}.
+\]
+Dereferencing a location takes a step, so looking at a contract one level down loses nothing. Write $\mathsf{trunc}_j(W)$ for the world $W$ cut down to budget $j$. A world grows as the program allocates: $W \wext W'$ says that $W'$ adds locations at the end of $W$ and keeps the existing ones unchanged.
+
+\subsection{When a Heap Meets a World}
+
+\begin{definition}[Heap Satisfaction]
+\label{def:worlds}
+A heap $h$ meets a world $W$ at budget $n$ when two conditions hold (\lean{HeapOk}):
+\[
+  \mathsf{HeapOk}(n, W, h) \;\triangleq\; \mathsf{HeapMeets}(n, W, h) \;\land\; \mathsf{Shaped}(W, h).
+\]
+\begin{itemize}[leftmargin=1.5em,itemsep=2pt]
+  \item $\mathsf{HeapMeets}$, \emph{the contracts hold}: $h$ and $W$ have the same length, and for every location $\ell$ with contract $\varphi$ and every $j < n$, the content $h[\ell]$ satisfies $\varphi$ at $j$ and $\mathsf{trunc}_j(W)$.
+  \item $\mathsf{Shaped}$, \emph{the roles hold}: the content of each location has the form its role requires, and every reference in it leads to a location of the right role. A key \code{"[]"} leads to an array spine, any other key $f$ to a $\mathsf{field}(f)$ or $\mathsf{cell}(f)$, a spine lists only $\mathsf{elem}$ locations, and an object's identity is an $\mathsf{identity}$ location.
+\end{itemize}
+We write $\mathsf{RefsOk}(W, t)$ when every reference in a term $t$ leads to a location of the right role.
+\end{definition}
+
+The first condition is the usual one and speaks only about smaller budgets, so at budget $0$ it says almost nothing. The second has no budget. This separation is what makes the aliasing argument above unconditional:
+
+\begin{proposition}[Roles Exclude Aliases at Every Budget]
+\label{prop:kinds-excl}
+Let $\mathsf{HeapOk}(n, W, h)$, for any $n$ including $0$ \status{Proved: \lean{HeapOk.kinds}, \lean{Kinds.counterheap\_excluded}, \lean{Kinds.dangling\_excluded}, \lean{Kinds.Capability.binding\_not\_field}, \lean{Shaped.category}, \lean{WExt\_roleAt}}.
+\begin{enumerate}[leftmargin=1.5em,itemsep=1pt]
+  \item No object field shares its location with an array element, and no spine lists a location outside the heap.
+  \item No captured variable shares its location with an object field.
+  \item In every later heap that meets an extension of $W$, a location that holds an array spine still holds an array spine, a view spine still a view spine, and any other value still a value that is no spine.
+\end{enumerate}
+\end{proposition}
+
+\subsection{Types as Sets of Values}
+\label{sec:families}
+
+A type denotes a set of values that depends on the budget and the world:
+\[
+  \sem{T} \in \mathsf{Fam} \;\triangleq\; \forall k.\; \mathsf{WorldT}(k) \to \mathsf{Val} \to \mathsf{Prop}.
+\]
+For example, $\sem{\code{\{ n: number \}}}$ holds of an object at $k$ and $W$ when its key \code{n} leads to a location whose contract in $W$ is ``a number'' at every budget below $k$. Such a set must be stable under what happens during a run: a member stays a member when the budget decreases and when the world grows. We call it \emph{admissible} then (\lean{Adm}).
+
+\paragraph{Recursive types.}
+A recursive type satisfies an equation $T = F(T)$. One usually takes a least fixed point, which requires $F$ to be monotone. That fails here: in \code{type T = (x: T) => number} the type occurs to the left of an arrow. But a function is called in a step, so whether a value belongs to $T$ at budget $n$ depends only on $T$ at budgets below $n$. An operator with this property is \emph{contractive}, and it has a fixed point without being monotone~\cite{nakano2000modality,birkedal2012first,banach1922}. We start from the family that contains everything, apply $F$ repeatedly, and observe that the value at budget $n$ no longer changes after $n+1$ rounds:
+\[
+  \mathsf{approx}(0) \triangleq \top, \qquad \mathsf{approx}(k{+}1) \triangleq F(\mathsf{approx}(k)), \qquad \mathsf{denote}(n) \triangleq \mathsf{approx}(n{+}1)(n).
+\]
+The result satisfies $\mathsf{denote} = F(\mathsf{denote})$, and it is admissible whenever $F$ preserves admissibility \status{Proved: \lean{approx\_stable}, \lean{denote\_unfold}, \lean{denote\_adm\_inv}}. The construction applies equally to a family of mutually recursive types (\lean{Tower.denote}).
+
+\subsection{Safety}
+\label{sec:safety}
+
+A term is safe at type $T$ if its run never gets stuck, and if it ends, it ends in a value of $T$ or in an allowed exception.
+
+\begin{definition}[Safety]
+\label{def:safe}
+Let $T$ be the family of results and $\Xi$ the family of allowed exceptions. At budget $0$, $\mathsf{Safe}\;\Xi\;T\;0\;W\;h\;t$ holds when $\mathsf{RefsOk}(W, t)$. At budget $n+1$ it holds when $\mathsf{RefsOk}(W, t)$ and one of the following is true:
+\begin{enumerate}[leftmargin=1.5em,itemsep=1pt]
+  \item $t$ is a value and $T\;(n{+}1)\;W\;t$;
+  \item $t$ raises some closed $v$ and $\Xi\;(n{+}1)\;W\;v$;
+  \item $t$ takes a step $\langle h, t \rangle \longrightarrow \langle h', t' \rangle$, and there is an admissible world $W'$ with
+  \[
+    \mathsf{trunc}_n(W) \wext W', \qquad \mathsf{HeapOk}(n, W', h'), \qquad \mathsf{Safe}\;\Xi\;T\;n\;W'\;h'\;t'.
+  \]
+\end{enumerate}
+\end{definition}
+
+In the third case the world $W'$ describes the newly allocated locations; the old ones keep their roles and contracts, so the step has kept every promise made so far. A term that is safe at every budget never reaches a state in which it is neither a value nor raising nor able to step. Running forever is allowed, and so is throwing.
+
+The verifier proves more than safety, and the same definition carries the additional claims. A postcondition on results or on exceptions strengthens the first two cases (\lean{SafePost}, \lean{SafePostExc}). A third variant adds a claim about every state of the run, and promises safety only as long as each step meets a given condition (\lean{SafeUnder}); when every step meets it, the run is safe in the sense of Definition~\ref{def:safe} \status{Proved: \lean{SafeUnder.erase}}. Control-flow graphs have a safety predicate of their own (\lean{SafeGraph}), and if a graph is safe, so is the $\mathsf{goto}$ that runs it \status{Proved: \lean{GraphCode.safe\_of\_sim}}.
+
+\subsection{Typed Arrays That Share a Buffer}
+\label{sec:views}
+
+Typed arrays need one more idea. After
+\begin{lstlisting}[language=TypeScript]
+const a = new Uint8Array(4);
+const b = a.subarray(1, 3);
+b[0] = 300;
+\end{lstlisting}
+the element \code{b[0]} is the element \code{a[1]}, and it holds $44$, since storing in a \code{Uint8Array} keeps the value modulo $256$. If \code{a} and \code{b} each came with an invariant of its own, a write through \code{b} would have to find \code{a} and restore its invariant.
+
+The world avoids this by giving all views of one format the same contract. Every element of a \code{Uint8Array} has the contract ``an integer from $0$ to $255$'', and similarly for the other formats. The contract of a view spine is determined by its role $\mathsf{viewSpine}(\mathit{fmt}, N, \mathit{buf})$: the spine has format $\mathit{fmt}$, lists $N$ locations with the element contract of $\mathit{fmt}$, and none of them lies before the start $\mathit{buf}$ of the buffer. A world in which every view spine has this contract is a \lean{ViewWorld}, and we require it of every admissible world. Two consequences follow.
+\begin{itemize}[leftmargin=1.5em,itemsep=2pt]
+  \item A write needs only a local check. The conversion applied by the write always produces a value of the format \status{Proved: \lean{ViewFormat.conv\_stored}}, so the contract that \code{a} relies on still holds, and every element read gives a number in range \status{Proved: \lean{HeapOk.view\_cell\_stored}}.
+  \item A new buffer shares nothing with old ones, since its locations all come after everything allocated before.
+\end{itemize}
+The model covers views of the same format on one buffer, as \code{subarray} creates them. It does not reinterpret the bytes of one format as another.
+
+% ============================================================================
+\section{Types}
+\label{sec:positive}
+% ============================================================================
+
+We now give the meaning of TypeScript's types. Most of the work lies in saying what a type promises about locations that can be written. We take records, arrays, functions and methods in turn, and then combine types by union, intersection and inclusion.
+
+\subsection{How Types Are Represented}
+
+Every type is a finite union of \emph{clauses}, each describing one form of value: a number, a record with certain fields, a function with certain signatures, and so on (Table~\ref{tab:clauses}). There is no negation: TypeScript's types do not need it, and its usual role of reducing inclusion to emptiness~\cite{frisch2008semantic} does not carry over to mutable objects (Section~\ref{sec:meets}).
+
+A type may refer to itself, so types are the nodes of a graph. A graph $G$ assigns to each \emph{label} a row. Usually the row is a union of clauses, and the types inside those clauses are again labels. For example,
+\begin{lstlisting}[language=TypeScript]
+type Tree = { value: number; children: Tree[] } | null;
+\end{lstlisting}
+becomes a label with two clauses, \code{null} and a record, where the field \code{children} refers to an array label, which refers back to \code{Tree}. A row can also be a type parameter, a generic signature, an intersection that involves type parameters, or the prototype of a built-in such as \code{Array.prototype}.
+
+A type $A$ is a list of labels and denotes their union. We write $\sem{A}_{G,\eta}$ for this family, where $\eta$ gives the meaning of the type parameters, and omit $\eta$ when it is clear. It is defined by the fixed point of Section~\ref{sec:families}. This is justified because a type refers to another only through a heap location or a call, and following either takes a step \status{Proved: \lean{qLayer\_congrWithArgs}, \lean{qDenoteWithArgs\_adm}}.
+
+\begin{table}[t]
+\centering\small
+\begin{tabularx}{\linewidth}{@{}l >{\raggedright\arraybackslash}p{4.3cm} >{\raggedright\arraybackslash}X@{}}
+\toprule
+\textbf{Clauses} & \textbf{Name in Lean} & \textbf{Values} \\
+\midrule
+Everything & \code{top}, \code{source} & All values; all values except spines (\code{unknown}). \\
+Primitives & \code{nul}, \code{undef}, \code{bool}, \code{num}, \code{int}, \code{str}, \code{bigint}, \code{symbol} & The primitives of that form; \code{int} is the safe integers. \\
+Literals & \code{boolLit}, \code{numLit}, \code{strLit}, \code{bigintLit}, \code{symbolLit}, \code{numIn}, \code{strIn} & One primitive, or a finite set of them. \\
+Records & \code{refs} & Objects with given writable, readonly and optional fields and inherited methods, possibly with a bound on their own keys (Sections~\ref{sec:fields} and~\ref{sec:methods}). \\
+Dictionaries & \code{dict} & Objects without a prototype whose properties with keys of some sort (strings, numbers, symbols) all have a given type. \\
+Array spines & \code{list} & Spines with given element types (Section~\ref{sec:arrays}). \\
+Callables & \code{arrs}, \code{callable}, \code{ctors} & Functions, objects that can be called, and constructors (Section~\ref{sec:functions}). \\
+Typed arrays & \code{view} & Typed arrays of a given format (Section~\ref{sec:views}). \\
+Argument lists & \code{pack} & No value; denotes lists of arguments, for rest parameters. \\
+\bottomrule
+\end{tabularx}
+\caption{The 25 clauses (\lean{PositiveNormalization.Clause}).}
+\label{tab:clauses}
+\end{table}
+
+\subsection{Fields: Writable and Readonly}
+\label{sec:fields}
+
+TypeScript lets an array or record be used at a wider type, even when it can be written:
+\begin{lstlisting}[language=TypeScript]
+const a: number[] = [1];
+const b: (number | string)[] = a;  // accepted by TypeScript, refused by TScert
+b.push("x");
+a[1].toFixed();                    // a[1] is "x": toFixed is not a function
+\end{lstlisting}
+The assignment would be fine if \code{b} could only be read. The distinction appears directly in the contracts. Let $\varphi$ be the contract of the location that holds a field, at budget $k$.
+\begin{itemize}[leftmargin=1.5em,itemsep=2pt]
+  \item A \textbf{writable} field of type $T$ requires $\varphi$ and $T$ to agree: $\varphi\;j\;U\;u \iff T\;j\;U\;u$, for all $j < k$, all worlds $U$ and all values $u$. Reading gives a $T$ because $\varphi$ implies $T$. Writing a $T$ is allowed because $T$ implies $\varphi$.
+  \item A \textbf{readonly} field of type $T$ requires only that $\varphi$ implies $T$. Someone else may hold a writable reference at a narrower type.
+\end{itemize}
+Writable fields are therefore invariant and readonly fields covariant, and \code{number[]} is included in \code{readonly (number | string)[]} but not in \code{(number | string)[]}. A writable field also requires that no other key of the object leads to the same location.
+
+An \textbf{optional} field must satisfy the same condition when the key is present. When it is absent, the object must have no prototype, since otherwise a read could find an inherited property of another type.
+
+\subsection{Arrays: Holes}
+\label{sec:arrays}
+
+An array can have holes, as in \code{[10, , 30]}. Reading a hole looks up the prototype, finds nothing and gives \code{undefined}. Whether holes are harmful depends on the element type and on what the program does: reading one is fine at type \code{(number | undefined)[]} and wrong at \code{number[]}, while writing to one is always fine. TScert therefore separates two properties of an array type: whether it can be written, and which holes it permits.
+\begin{center}
+\small
+\begin{tabular}{@{}lll@{}}
+\toprule
+Presence & Condition on the spine & Written \\
+\midrule
+\textsf{dense} & no holes & \code{Dense<T[]>} \\
+\textsf{readable} & holes only if $T$ contains \code{undefined} & \code{T[]}, \code{readonly T[]} \\
+\textsf{sparse} & none & \code{Sparse<T[]>}, in library contracts \\
+\bottomrule
+\end{tabular}
+\end{center}
+So at type \code{number[]}, every index below the length holds a number. In \code{sumAndLog}, only the bound $i < \code{xs.length}$ remains to be shown.
+
+\paragraph{An array is also an object.}
+An array may be used at type \code{unknown} or passed as a record, and code that receives it there must not damage it, for example by giving it an own property \code{"0"} that disagrees with the spine, or one that hides \code{push}. Every record, dictionary and \code{unknown} clause therefore includes a condition on arrays (\lean{arrayInvariant}): an object that has a spine also has the array prototype, has no own property that hides one of the prototype's, and has numeric properties only as the spine allows.
+
+\subsection{Functions}
+\label{sec:functions}
+
+A function type promises that every later call is safe. ``Later'' matters, because the heap will have changed by then.
+
+\begin{definition}[Function Contracts]
+\label{def:functions}
+A value $v$ belongs to the function type with arguments $A$ and result $R$, at budget $k$ and world $W$, when the following holds for every $j < k$, every admissible world $U$ with $\mathsf{trunc}_j(W) \wext U$, and every heap $h$ with $\mathsf{HeapOk}(j, U, h)$: if the arguments $\vec{a}$ belong to $A$ at $j$ and $U$, and all references in $v$ and $\vec{a}$ are valid in $U$, then calling $v$ with $\vec{a}$ gives a term $t$ with $\mathsf{Safe}\;\Xi\;R\;j\;U\;h\;t$.
+\end{definition}
+
+The receiver is treated as one more argument. Overloads are conjunctions of such contracts. Section~\ref{sec:framing} adds to the contract a precondition and a statement of what the call may change. In Lean the contract is called \lean{PromiseWith}, which is unrelated to JavaScript's \code{Promise}.
+
+\subsection{Methods and Prototypes}
+\label{sec:methods}
+
+\begin{lstlisting}[language=TypeScript]
+class Counter { n: number = 0; inc(): void { this.n = this.n + 1; } }
+const c = new Counter();
+c.inc();
+\end{lstlisting}
+The function \code{inc} is stored once, in \code{Counter.prototype}, but the call passes \code{c} as \code{this}. So what should the type of \code{c} say about \code{inc}? A contract that accepts any \code{this} is too strong, since \code{inc} needs a receiver with a field \code{n}. A contract about \code{Counter.prototype} concerns the wrong object. What is needed is that \code{inc} is safe when called \emph{on \code{c}}.
+
+\begin{definition}[Methods]
+\label{def:methods}
+An object $v$ has the method $f$ with contract $M$ when following prototypes from $v$ leads, after some number $d$ of steps, to an object that owns $f$, and the contract of that location implies, in every later world, $M$ restricted to the receiver $v$. Formally, let $\mathsf{on}(v)$ be the family of functions that satisfy $M$ when \code{this} is $v$. Then $v$ has the method when $\mathsf{along}(f, \mathsf{on}(v), d)$ holds of $v$ for some $d$, where
+\begin{itemize}[leftmargin=1.5em,itemsep=1pt]
+  \item $\mathsf{along}(f, A, 0)$ holds of an object that owns $f$ at a location whose contract implies $A$ in every extending world;
+  \item $\mathsf{along}(f, A, d{+}1)$ holds of an object that does not own $f$ and whose prototype satisfies $\mathsf{along}(f, A, d)$.
+\end{itemize}
+\end{definition}
+
+The object $v$ inside $A = \mathsf{on}(v)$ stays fixed while the search moves along the prototypes. This is Abadi and Cardelli's self-application~\cite{abadi1996theory}: the method receives the object it was selected from. Since the receiver is a fixed value, no special type for \code{this} is needed. An explicit annotation \code{this: T} in TypeScript adds $T$ as a further condition on the receiver. Lean calls these definitions \lean{onHost}, \lean{along} and \lean{methodT}.
+
+\subsection{Intersections, and Two Laws That Fail}
+\label{sec:meets}
+
+Intersections come from \code{A \& B} in programs and from narrowing: after \code{typeof x === "string"}, the type of \code{x} is intersected with \code{string}. The result is computed clause by clause, and nothing is lost:
+
+\begin{theorem}[Intersection of Clauses]
+\label{thm:meet}
+For all clauses $a$ and $b$, the list of clauses $\mathsf{meet}(a, b)$ denotes exactly their intersection, at every budget and world \status{Proved: \lean{meet\_sound}}:
+\[
+  \sem{\mathsf{meet}(a, b)}_G \;=\; \sem{a}_G \cap \sem{b}_G.
+\]
+\end{theorem}
+
+For immutable values, set-theoretic subtyping~\cite{frisch2008semantic} has further laws about unions and intersections. Two of them fail here, for reasons that show in ordinary programs.
+
+\begin{example}[Two Laws That Fail for Mutable Objects]
+\label{ex:stateful-failures}
+\begin{enumerate}[leftmargin=1.5em,itemsep=3pt]
+  \item \textbf{A writable field does not distribute over a union:}
+  \[
+    \code{\{ x: boolean \}} \;\not\subseteq\; \code{\{ x: true \}} \cup \code{\{ x: false \}}.
+  \]
+  An object of type \code{\{ x: boolean \}} holds \code{true} or \code{false} at each moment, but it belongs to neither type on the right, because an alias may write the other value later. In terms of contracts, the contract of \code{x} agrees with \code{boolean}, and so with neither \code{true} nor \code{false}.
+  \item \textbf{Function results do not intersect:}
+  \[
+    (A \to B) \cap (A \to C) \;\not\subseteq\; A \to (B \cap C).
+  \]
+  The function \code{() => (\{ x: 0 \})} belongs to \code{() => \{ x: number \}}, since its caller may treat the new object as holding any number. It also belongs to \code{() => \{ x: 0 | 1 \}}. But no object belongs to both result types at once: the first allows writing $42$, and the second promises that only $0$ or $1$ is read. Each call allocates a new location, and the two types choose different contracts for it.
+\end{enumerate}
+\end{example}
+
+The second law holds when the results do not depend on such a choice. The condition, $\mathsf{CrossCompat}(B, C, D)$, says that whenever two worlds $W$ and $W'$ both describe the same heap, every value that is in $B$ at $W$ and in $C$ at $W'$ is in $D$ at $W$. Under it, a function in both $A \to B$ and $A \to C$ is in $A \to D$ \status{Proved: \lean{PromiseWith.combine}}. Primitive results satisfy it with $D = B \cap C$.
+
+\subsection{Checking Inclusion}
+\label{sec:subtyping}
+
+Inclusion between types is inclusion between their meanings:
+\[
+  A \subseteq B \quad\text{means}\quad \forall k, W, v.\;\; \sem{A}\;k\;W\;v \implies \sem{B}\;k\;W\;v.
+\]
+The model defines it, and the verifier decides enough of it by rules that are proved sound. Three points deserve mention.
+\begin{itemize}[leftmargin=1.5em,itemsep=2pt]
+  \item \textbf{Recursive types.} To show that a list of numbers is a list of numbers or strings, one unfolds both types and meets the same question again. It may then be assumed, because unfolding takes a step and the assumption is needed only at smaller budgets~\cite{amadio1993subtyping,brandt1998coinductive} \status{Proved: \lean{PositiveRules.family\_sound}}.
+  \item \textbf{Overloads.} A call may need several signatures together: a function that accepts numbers by one and strings by another accepts \code{number | string}. The rules split the argument type and combine the results under the condition of Section~\ref{sec:meets} \status{Proved: \lean{CallArrow.sound}, \lean{checkArrowWith\_sound}}.
+  \item \textbf{Large unions.} The types of a syntax tree are unions of dozens of records, and comparing all pairs of clauses is slow. The search for a proof therefore skips clauses that cannot match, such as a record whose literal tag differs. Skipping cannot make an inclusion hold, because a separate checker verifies the proof that the search returns \status{Proved: \lean{checkUsing\_sound}}. A proof that makes no assumptions about type variables stays valid when it is restricted to the clauses that can match \status{Proved: \lean{SelectionPreservation.valid\_selected}}, and when the restricted search finds no proof, the search is repeated with all clauses.
+\end{itemize}
+
+% ============================================================================
+\section{Generic Types}
+\label{sec:equations}
+% ============================================================================
+
+This section adds type parameters. Recursive generic types need a representation that does not unfold them completely (Section~\ref{sec:graphs}). Promises need types that describe how JavaScript unwraps them (Section~\ref{sec:promises}). Finally, a generic function verified in one module must be usable in another (Section~\ref{sec:storemaps}).
+
+\subsection{Recursive Generic Types}
+\label{sec:graphs}
+
+In a generic interface, a type may refer to itself at a \emph{different} argument:
+\begin{lstlisting}[language=TypeScript]
+interface Box<T> {
+  readonly inner: Box<readonly T[]>;
+  map<U>(f: (x: T) => U): Box<U>;
+}
+\end{lstlisting}
+Unfolding \code{Box<number>} gives \code{Box<readonly number[]>}, then \code{Box<readonly (readonly number[])[]>}, and so on. No finite graph contains all of these, so the graph of Section~\ref{sec:positive} cannot be built in advance.
+
+\paragraph{Types as expressions.}
+The solution is to build it on demand. We keep one \emph{equation} per generic type, with its parameters left open, and use type expressions as the labels of the graph. The label $\mathsf{app}(\code{Box}, [\code{number}])$ stands for \code{Box<number>}. Its row is the equation of \code{Box} with \code{number} put for \code{T}:
+\[
+  \code{inner} \mapsto \mathsf{app}(\code{Box}, [\mathsf{app}(\code{ReadonlyArray}, [\code{number}])]), \qquad
+  \code{map} \mapsto \mathsf{app}(\code{map}, [\code{number}]).
+\]
+Computing one row creates new labels without computing their rows. The graph is infinite, but it is given by finitely many equations, and a check visits only the labels it needs. Since the body of every equation is made of clauses or is a generic signature, and never just a parameter, the fixed point of Section~\ref{sec:families} applies without change.
+
+\paragraph{Bound type variables.}
+The method \code{map} binds its own variable \code{U}. Putting a type for \code{T} must not capture it, which happens if that type mentions another variable also called \code{U}. Usually one renames bound variables. Here the name of a bound variable contains the whole type it belongs to: the variable of \code{map} in \code{Box<A>} is $\mathsf{bound}(\code{map}, [A], 0)$. This expression is larger than $A$, so it cannot occur inside $A$, and capture is impossible \status{Proved: \lean{Scope.bound\_fresh}}.
+
+\begin{theorem}[Meaning of Generic Types]
+\label{thm:equations}
+Let $G$ be the graph of a well-formed system of equations.
+\begin{enumerate}[leftmargin=1.5em,itemsep=1pt]
+  \item \textbf{Only free variables matter.} If $\eta$ and $\theta$ agree on the free variables of a label $l$, then $\sem{l}_{G,\eta} = \sem{l}_{G,\theta}$ \status{Proved: \lean{Equations.agree\_free}}.
+  \item \textbf{Only the meaning of arguments matters.} If the arguments $\vec{a}$ under $\eta$ have the same meanings as $\vec{b}$ under $\theta$, then $\sem{\mathsf{app}(c, \vec{a})}_{G,\eta} = \sem{\mathsf{app}(c, \vec{b})}_{G,\theta}$ for every type constructor $c$ \status{Proved: \lean{Equations.application\_congr}}.
+  \item \textbf{Substitution is evaluation.} Replacing the parameters of a type by arguments gives the same meaning as evaluating the type with its parameters bound to the meanings of those arguments \status{Proved: \lean{Label.substitute\_meaning}}.
+\end{enumerate}
+\end{theorem}
+
+\paragraph{Variance.}
+Is \code{Box<number>} included in \code{Box<number | string>}? Unfolding leads to the same question about \code{Box<readonly number[]>} and \code{Box<readonly (number | string)[]>}, then about larger types, and never repeats, so the argument for recursive types in Section~\ref{sec:subtyping} does not end. It is better to prove a general statement once:
+\[
+  \text{if } X \subseteq Y \text{ then } \code{Box<X>} \subseteq \code{Box<Y>}.
+\]
+This says that \code{Box} is \emph{covariant}. Given the statement, the question reduces to $\code{number} \subseteq \code{number | string}$. Its proof unfolds \code{Box} only once, and uses the statement itself for \code{inner}.
+
+The verifier guesses one such statement for each generic type, covering all its parameters, from the positions where they occur, and then checks it with the rules of Section~\ref{sec:subtyping}. Types that refer to each other are treated together. If a check fails, all parameters of that type are taken to be invariant, which requires $X$ and $Y$ to be equal, and the check is repeated. Only statements that pass are used \status{Proved: \lean{Variances.sound}}. Inclusion between recursive generic types is undecidable in general~\cite{solomon1978type,friedman1976inclusion}, so some true inclusions are not found.
+
+\subsection{Promises: Awaiting Once, Resolving Fully}
+\label{sec:promises}
+
+An \code{async} function that returns a promise does not produce a promise of a promise: JavaScript unwraps the returned value first. TypeScript's types do not record this, and the following generic identity, which TypeScript accepts, crashes:
+\begin{lstlisting}[language=TypeScript]
+async function id<T>(x: T): Promise<T> { return x; }
+const p: Promise<Promise<number>> = id(Promise.resolve(1));
+p.then(v => v.then(n => n + 1));   // v is 1, not a promise: v.then is not a function
+\end{lstlisting}
+Here \code{T} is \code{Promise<number>}, so \code{id} claims to return a \code{Promise<Promise<number>>}, but the promise it returns delivers a number. An ordinary generic type cannot describe \code{return x}, because the result depends on what \code{T} turns out to be. This section gives the types that can.
+
+\paragraph{Two ways to unwrap.}
+Two operations unwrap promises, and they unwrap by different amounts:
+\begin{itemize}[leftmargin=1.5em,itemsep=1pt]
+  \item \code{await e}, on a native promise, waits for it and reads its value \emph{once}. At type \code{Promise<A>} the result has type \code{A}, even when \code{A} is itself a promise type.
+  \item \code{return e}, in an \code{async} function, resolves a new promise with \code{e}. It unwraps \emph{fully}: it keeps going until it reaches a value that is not a promise.
+\end{itemize}
+
+\paragraph{Values that only look safe.}
+Unwrapping is not limited to native promises. JavaScript treats any object with a callable \code{then} property, a \emph{thenable}, as a promise, and calls that \code{then}. A record type does not reveal whether its values are thenables:
+\begin{lstlisting}[language=TypeScript]
+async function rec(x: { n: number }): Promise<{ n: number }> { return x; }
+const sneaky = { n: 1, then(ok: (v: string) => void) { ok("boom"); } };
+rec(sneaky);                       // fulfills with "boom", not with an { n: number }
+\end{lstlisting}
+The object \code{sneaky} is a legitimate \code{\{ n: number \}}, since extra properties are allowed. To know where unwrapping stops, we therefore need types whose values are \emph{never} thenable. Let $\mathsf{Prim}$ be the union of TypeScript's seven primitive types, and define
+\[
+  \mathsf{Stable} \;\triangleq\; \mathsf{Prim} \;\mid\; \{\,\code{readonly then?}: \mathsf{Prim}\,\} \;\mid\; \code{readonly unknown[]}.
+\]
+Primitives are not objects. A record qualifies when its type says that \code{then} is absent or holds a primitive, which is not callable. Arrays have no \code{then}. The type \code{\{ n: number \}} is not included in $\mathsf{Stable}$, because it says nothing about \code{then}; \code{\{ n: number; readonly then?: undefined \}} is.
+
+\paragraph{Two relations.}
+We describe the two operations by two relations between types. $\mathsf{Observes}(A, O)$ says that awaiting an $A$ gives an $O$, and $\mathsf{Resolves}(A, R)$ says that fully unwrapping an $A$ gives an $R$.
+
+\begin{definition}[Observation and Resolution]
+\label{def:promises}
+Let $\mathsf{Prom} : \mathsf{Fam} \to \mathsf{Fam}$ be the meaning of the native \code{Promise} constructor, and let $A$, $B$ range over types of JavaScript values. $\mathsf{Observes}$ and $\mathsf{Resolves}$ are the least relations closed under
+\begin{mathpar}
+  \inferrule{A \subseteq \mathsf{Stable}}{\mathsf{Observes}(A, A)}
+  \and
+  \inferrule{ }{\mathsf{Observes}(\mathsf{Prom}\,A,\; A)}
+  \and
+  \inferrule{\mathsf{Observes}(A, O) \\ \mathsf{Observes}(B, O')}{\mathsf{Observes}(A \cup B,\; O \cup O')}
+  \\
+  \inferrule{A \subseteq \mathsf{Stable}}{\mathsf{Resolves}(A, A)}
+  \and
+  \inferrule{\mathsf{Resolves}(A, R)}{\mathsf{Resolves}(\mathsf{Prom}\,A,\; R)}
+  \and
+  \inferrule{\mathsf{Resolves}(A, R) \\ \mathsf{Resolves}(B, R')}{\mathsf{Resolves}(A \cup B,\; R \cup R')}
+\end{mathpar}
+\end{definition}
+
+The relations differ only in the middle rule: observation stops after one promise, while resolution continues into its payload and succeeds only if it reaches $\mathsf{Stable}$. For example:
+\begin{center}
+\begin{tabular}{@{}lll@{}}
+\toprule
+$A$ & $O$ with $\mathsf{Observes}(A, O)$ & $R$ with $\mathsf{Resolves}(A, R)$ \\
+\midrule
+\code{number} & \code{number} & \code{number} \\
+\code{Promise<number>} & \code{number} & \code{number} \\
+\code{Promise<Promise<number>>} & \code{Promise<number>} & \code{number} \\
+\code{Promise<\{ n: number \}>} & \code{\{ n: number \}} & none \\
+\code{\{ n: number \}} & none & none \\
+\bottomrule
+\end{tabular}
+\end{center}
+The fourth row separates the operations most sharply. Awaiting an existing promise of a record only reads the record it delivers; returning that promise from an \code{async} function would resolve the record again, and might call its \code{then}. The typing rules follow the relations directly:
+\begin{mathpar}
+  \inferrule{e : A \\ \mathsf{Observes}(A, O)}{\code{await}\;e : O}
+  \and
+  \inferrule{e : A \\ \mathsf{Resolves}(A, R)}{\code{return}\;e \;:\; \mathsf{Prom}\,R \quad \text{(in an \code{async} function)}}
+\end{mathpar}
+
+\paragraph{Generic functions.}
+A generic function can await or return a \code{T} only if every permitted \code{T} has an observation or a resolution. The programmer states which one is needed with a marker on the type parameter:
+\begin{lstlisting}[language=TypeScript]
+async function log<T extends Awaitable>(x: T): Promise<void> { await x; }
+async function settle<T extends Resolvable>(x: T): Promise<Awaited<T>> { return await x; }
+\end{lstlisting}
+\code{Awaitable} equips \code{T} with a type $O_T$ such that $\mathsf{Observes}(T, O_T)$. \code{Resolvable} equips it with $O_T$ and a further type $R_T \subseteq \mathsf{Stable}$ such that
+\[
+  \mathsf{Observes}(T, O_T), \qquad \mathsf{Resolves}(T, R_T), \qquad \mathsf{Resolves}(O_T, R_T).
+\]
+TypeScript's built-in \code{Awaited<T>}, the fully unwrapped form of \code{T}, denotes $R_T$. Writing it in a signature already implies \code{Resolvable}.
+
+In \code{settle}, \code{await x} has type $O_T$, and returning that value gives a promise of $R_T$ by the third condition. The two types must be kept apart: for \code{T = Promise<Promise<number>>}, $O_T$ is \code{Promise<number>} while $R_T$ is \code{number}, so the awaited value may be returned but may not be used as an \code{Awaited<T>}. By the table, \code{log} accepts a \code{Promise<\{ n: number \}>} and \code{settle} rejects it. The identity \code{id} is rejected: its \code{T} has no resolution.
+
+\paragraph{What is trusted and what is proved.}
+That JavaScript's \code{await} and \code{async} return behave as the two relations say, and that values of $\mathsf{Stable}$ are never thenable, are assumptions about the host, reviewed against ECMA-262. What Lean proves is that the relations are well behaved. The main property is that unwrapping leaves a stable type unchanged:
+
+\begin{proposition}[Exactness on Stable Types]
+\label{prop:promise-exact}
+If $A \subseteq \mathsf{Stable}$, then $\mathsf{Observes}(A, O)$ implies $O = A$, and $\mathsf{Resolves}(A, R)$ implies $R = A$ \status{Proved: \lean{Observes.exact}, \lean{Resolves.exact}}.
+\end{proposition}
+
+So in a function with \code{T extends number}, the types \code{T}, $O_T$ and $R_T$ coincide, and \code{Awaited<T>} may be used as \code{T}. The proof is by induction on the derivation. The stable rule is immediate and the union rule follows from its two parts. The promise rule is the interesting case: it would replace $\mathsf{Prom}\,A$ by something else, so it must be impossible for $\mathsf{Prom}\,A$ to be included in $\mathsf{Stable}$.
+
+\paragraph{Promises are not stable.}
+To show $\mathsf{Prom}\,A \not\subseteq \mathsf{Stable}$ for every $A$, it is enough to find one value that belongs to the left side and not to the right. The difficulty is that $A$ is arbitrary, so we cannot construct a promise that delivers an $A$. The model offers a shortcut. Membership of an object in a type with only readonly fields and inherited methods constrains what its heap cells \emph{may} contain, through their contracts (Section~\ref{sec:worlds}). If a cell's contract admits no value at all, every such constraint holds vacuously.
+
+The native contract has exactly this form. Simplified, and omitting \code{catch} and \code{finally}, it is
+\begin{lstlisting}[language=TypeScript]
+type Promise<T> = {
+  readonly "[[proto]]": { readonly [Symbol.toStringTag]: string; readonly then: unknown };
+  then<U>(onFulfilled?: (v: T) => U | Promise<U>): Promise<U>;   // inherited, never own
+}
+\end{lstlisting}
+together with a bound on own keys that excludes \code{then}. The witness is an object whose only own key is \code{"[[proto]]"}, in a one-cell world at budget $1$ whose single contract is $\mathsf{False}$:
+\begin{itemize}[leftmargin=1.5em,itemsep=1pt]
+  \item \textbf{It belongs to $\mathsf{Prom}\,A$.} The required key is present, and every condition on the prototype or on an inherited method concerns the contents of the empty cell.
+  \item \textbf{It is outside $\mathsf{Stable}$.} It is not a primitive. It has no array spine \code{"[]"}, so it is not an array. It has no own \code{then}, and a record with an absent optional key must have no prototype, since otherwise the key could be inherited (Section~\ref{sec:positive}); the witness has one.
+\end{itemize}
+No heap satisfies this world, so the witness never arises in an execution. It does not have to: inclusion between types ranges over all worlds and values, and one counterexample refutes it.
+
+\needspace{11\baselineskip}
+\begin{theorem}[Native Promises Are Not Stable]
+\label{thm:promise-sep}
+Let $G$ be a type graph in which the checker \lean{NativePromiseSeparation.check} accepts the row $\mathit{root}$ as the \code{Promise} contract and $\mathit{stable}$ as the stable type. Then for all parameter environments $\eta$ and $\theta$,
+\[
+  \sem{[\mathit{root}]}_{G,\eta} \;\not\subseteq\; \sem{\mathit{stable}}_{G,\theta}
+\]
+\status{Proved: \lean{NativePromiseSeparation.Shape.separate}}. Hence $\mathsf{Prom}\,A \not\subseteq \mathsf{Stable}$ for every type $A$ \status{Proved: \lean{ResolutionContext.nativeSeparate}}.
+\end{theorem}
+
+The checker reads the two contracts from the graph $G$ and tests the structural facts used above. A declaration of \code{Promise} with its own \code{then} field, or a stable type widened to \code{unknown}, fails the test.
+
+
+\subsection{Using a Type in Another Module}
+\label{sec:storemaps}
+
+Modules are verified separately, each with its own type graph. Suppose module \code{A} exports \code{function norm(p: Point): number}, verified with a graph $G$, and module \code{B}, with a graph $H$, calls it. The type \code{Point} has one label in $G$ and another in $H$. Also, \code{A} may use two labels for types that \code{B} represents by one. To use the result about \code{norm} without checking it again, \code{B} needs to know that the exported types mean the same in both graphs.
+
+A map $\phi$ from the labels of $G$ to those of $H$ shows this when it preserves rows: the row of $\phi(l)$ in $H$ must be the row of $l$ in $G$ with $\phi$ applied to every label in it, up to the order of fields. We call such a $\phi$ a \emph{graph homomorphism} (\lean{StoreMap}). It may send two labels to one, except for type parameters and bound variables: two different parameters must stay different, since they can stand for different types. The map need not cover all of $G$, only a set $D$ of labels that contains every label its rows mention.
+
+\begin{theorem}[Homomorphisms Preserve Meaning]
+\label{thm:storemap}
+Let $\phi$ be a homomorphism from $G$ to $H$ on $D$, and let both graphs give the prototypes of built-ins the same meaning, one that satisfies what each graph declares about them. Then, for every type $A$ with labels in $D$,
+\[
+  \sem{\phi(A)}_H \;=\; \sem{A}_G
+\]
+\status{Proved: \lean{StoreMap.denote\_eq}, \lean{StoreMap.meaning\_eq}}.
+\end{theorem}
+
+The map is found by a search that is not trusted, and then checked \status{Proved: \lean{checkMap\_sound}}.
+
+% ============================================================================
+\section{Tolerant Framing}
+\label{sec:framing}
+% ============================================================================
+
+The types of Section~\ref{sec:positive} say what holds of a location forever. Many useful facts do not hold forever: $i < \code{xs.length}$ is true after a test and may become false after a write. This section describes how such \emph{facts} survive writes and calls.
+
+\subsection{The Idea}
+\label{sec:framing-idea}
+
+Return to the loop of the introduction:
+\begin{lstlisting}[language=TypeScript]
+  const n = xs.length;
+  for (let i = 0; i < n; i++) {
+    log.push(i);       // write 1
+    stats.count = i;   // write 2
+    sum += xs[i];      // needs i < xs.length
+  }
+\end{lstlisting}
+Before the loop, $n \le \code{xs.length}$ holds. If it still holds at the read, then $i < n$ gives the bound. The question is whether it survives the two writes.
+
+The usual answer is to show that a write and a fact concern different locations. Separation logic~\cite{ohearn2001local,calcagno2007local,santos2018javert} does so by ownership, and dynamic frames~\cite{kassios2006dynamic} and regional logic~\cite{banerjee2008regional} by comparing sets of locations. This works for write 2, since the location of \code{stats.count} is a field and that of the spine of \code{xs} is not (Proposition~\ref{prop:kinds-excl}). It fails for write 1, because \code{log} may be \code{xs}.
+
+Write 1 is harmless for another reason: \code{push} makes an array longer, and $n \le \code{xs.length}$ remains true when \code{xs} gets longer. So we ask two questions of a fact and a write:
+\begin{enumerate}[leftmargin=1.5em,itemsep=1pt]
+  \item Do they concern different locations?
+  \item If perhaps not, is the change made by the write one that the fact \emph{tolerates}?
+\end{enumerate}
+A yes to either is enough. We call this \textbf{tolerant framing}. If \code{push} is replaced by \code{pop}, the answer to both questions is no, and the fact is dropped.
+
+\subsection{Changes}
+
+To compare what a write does with what a fact tolerates, we order changes from the gentlest to the most violent:
+\[
+  \keep \;\sqsubseteq\; \init \;\sqsubseteq\; \scalar \;\sqsubseteq\; \extend \;\sqsubseteq\; \grow \;\sqsubseteq\; \any.
+\]
+Each is a relation between the content of a location before and after (Table~\ref{tab:changes}), and each includes the ones before it. All are reflexive and transitive, so a sequence of changes of one kind is again of that kind \status{Proved: \lean{Change.Holds.refl}, \lean{Change.Holds.trans}, \lean{Change.Holds.mono}}.
+
+\begin{table}[t]
+\centering\small
+\begin{tabularx}{\linewidth}{@{}l >{\raggedright\arraybackslash}X l >{\raggedright\arraybackslash}p{4.1cm}@{}}
+\toprule
+\textbf{Change} & \textbf{What may happen to the content} & \textbf{Example} & \textbf{A fact that survives} \\
+\midrule
+$\keep$ & Nothing. & & Every fact. \\
+$\init$ & \code{null} or \code{undefined} is replaced by a value. & \code{o.x ??= v} & \code{o.x} is not \code{null} or \code{undefined}. \\
+$\scalar$ & A primitive is replaced by a value. & \code{s.count++} & \code{o.f} is this particular object. \\
+$\extend$ & As $\scalar$; or new elements are added at the end of an array. & \code{xs.push(v)} & The element at $i$ is stored in this location. \\
+$\grow$ & As $\extend$; or holes are filled, or elements are moved to new locations, and the length does not decrease. & \code{xs[i] = v}, at a hole & $n \le \code{xs.length}$; the first $n$ elements are present. \\
+$\any$ & Anything the role of the location permits. & \code{xs.pop()} & Facts that do not depend on the content. \\
+\bottomrule
+\end{tabularx}
+\caption{The six changes (\lean{Footprints.Change}). In rows $\init$ and $\scalar$ the new value is not a spine.}
+\label{tab:changes}
+\end{table}
+
+For a typed array, whose length is fixed, $\grow$ keeps the format, the buffer and the length. In every change that adds elements, their locations are new or already belonged to the array, and the length stays within JavaScript's limit of $2^{32}-1$.
+
+\subsection{Effects: What a Command May Change}
+\label{sec:write-effects}
+
+A \emph{region} names a set of locations, starting from the variables of a function: the field \code{count} of \code{stats}, all fields of an object, the elements of an array, the spine of an array reached by a path such as \code{p.items}, the spines of the arrays inside an array, all views of a buffer, all locations of some kinds, or the whole heap. Lean defines twelve forms (\lean{Footprints.Region}). Which locations a region $r$ contains depends on the values $\rho$ of the variables and on the heap $h$; we write $\sem{r}_{\rho,h}$ for this set. For a location $\ell$ and a change $\delta$, we write $h \xrightarrow{\;\ell\,:\,\delta\;} h'$ when the content of $\ell$ goes from $h[\ell]$ to $h'[\ell]$ by a change $\delta$.
+
+An effect lists the regions that a command may change, and how much.
+
+\begin{definition}[Effect]
+\label{def:effect}
+An \emph{effect} $\Phi$ is a finite list of pairs $(r, \delta)$ of a region and a change. A command that takes the heap $h$ to $h'$ \emph{has effect} $\Phi$ when every location $\ell$ of $h$ is either unchanged or covered by a pair in $\Phi$:
+\[
+  \mathsf{Post}(\Phi, \rho, h, h') \;\triangleq\; \forall \ell < |h|.\quad h'[\ell] = h[\ell] \;\;\lor\;\; \exists (r, \delta) \in \Phi.\; \ell \in \sem{r}_{\rho,h} \land h \xrightarrow{\;\ell\,:\,\delta\;} h'.
+\]
+\end{definition}
+
+Writing $\reg{spine}(x)$ for the spine of the array $x$, the writes of our example have these effects:
+\begin{center}
+\small
+\begin{tabular}{@{}ll@{}}
+\toprule
+Command & Effect \\
+\midrule
+\code{log.push(i)} & $\{(\reg{spine}(\code{log}), \extend)\}$ \\
+\code{log.pop()} & $\{(\reg{spine}(\code{log}), \any)\}$ \\
+\code{stats.count = i} & $\{(\code{stats.count}, \any)\}$ \\
+\bottomrule
+\end{tabular}
+\end{center}
+The first line says that \code{push} may extend the spine of \code{log} and leaves everything else in the old heap as it was. New locations, such as the one for the added element, need no mention.
+
+\subsection{Supports: What a Fact Tolerates}
+\label{sec:supports}
+
+A \emph{fact} $P(\rho, h)$ is a statement about the variables and the heap. Facts are of four sorts: what a location contains, that two references are different objects or have different spines or buffers, that the first elements of an array are present, and linear inequalities between integers and lengths. A fact may be used any number of times, and it claims no ownership of the locations it mentions.
+
+Take the fact $n \le \code{xs.length}$. It depends on one location, the spine of \code{xs}, and it stays true as long as that spine does not get shorter. Whatever happens elsewhere in the heap is irrelevant. This is what a support records.
+
+\begin{definition}[Support]
+\label{def:support}
+A list $S$ of pairs $(r, \delta)$ is a \emph{support} of a fact $P$ when $P$ stays true in every transition that changes each listed region by at most the listed change:
+\[
+\begin{aligned}
+  \mathsf{Supports}(P, S) \;\triangleq\;\; & \forall \rho, h, h'.\quad P(\rho, h) \;\land\; \big(\forall (r, \delta) \in S.\; \forall \ell \in \sem{r}_{\rho,h}.\; h \xrightarrow{\;\ell\,:\,\delta\;} h'\big) \\
+  & \implies\; P(\rho, h').
+\end{aligned}
+\]
+\end{definition}
+
+For example:
+\begin{center}
+\small
+\begin{tabular}{@{}ll@{}}
+\toprule
+Fact & Support \\
+\midrule
+$n \le \code{xs.length}$ & $\{(\reg{spine}(\code{xs}), \grow)\}$ \\
+$\code{xs.length} = \code{ys.length}$ & $\{(\reg{spine}(\code{xs}), \keep),\; (\reg{spine}(\code{ys}), \keep)\}$ \\
+\bottomrule
+\end{tabular}
+\end{center}
+The equality tolerates no change of either spine, since a \code{push} on one of the arrays can make it false. A fact has more than one support: $\{(\reg{spine}(\code{xs}), \keep)\}$ is also a support of $n \le \code{xs.length}$, but a less useful one, because it gives up the fact at every \code{push} that may concern \code{xs}.
+
+Effects and supports have the same form and opposite readings. A location that an effect does not mention stays unchanged. A location that a support does not mention may change in any way.
+
+\subsection{The Frame Check}
+
+To decide whether a fact survives a command, compare every pair of the support with every pair of the effect:
+\[
+  \mathsf{respects}(S, \Phi) \;\triangleq\; \forall (r, \delta) \in S.\; \forall (r', \delta') \in \Phi.\quad \delta' \sqsubseteq \delta \;\;\lor\;\; r \text{ and } r' \text{ are disjoint}.
+\]
+The two alternatives are the two questions of Section~\ref{sec:framing-idea}. Regions are known to be disjoint when their locations have different kinds, when they are fields with different names, or when a known fact says that they belong to different objects. The kinds of a region are read off its form \status{Proved: \lean{Region.bound\_sound}}.
+
+\begin{theorem}[Tolerant Frame]
+\label{thm:tolerant-frame}
+Let $P$ be a fact with support $S$, and let a command with effect $\Phi$ take the heap $h$ to $h'$. Then
+\[
+  \mathsf{Supports}(P, S) \;\land\; \mathsf{respects}(S, \Phi) \;\land\; \mathsf{Post}(\Phi, \rho, h, h') \;\land\; P(\rho, h) \;\implies\; P(\rho, h')
+\]
+\status{Proved: \lean{Footprints.respect\_sound}, \lean{Footprints.frame\_step}, \lean{TolerantFrames.tolerant\_frame}}.
+\end{theorem}
+
+The Lean statement also allows a fact to depend on the size of the heap when the function was entered, and on a condition on the transition, for example that readonly fields keep their values.
+
+In the loop, the fact $n \le \code{xs.length}$ survives write 1 because $\extend \sqsubseteq \grow$, and write 2 because a field is not a spine. No assumption about aliases is used. With \code{pop} in place of \code{push}, the check asks for $\any \sqsubseteq \grow$ or for \code{log} and \code{xs} to be different arrays. Neither is known, so the fact is lost and the read is refused. The fact $\code{xs.length} = \code{ys.length}$ survives write 2 but not write 1.
+
+\paragraph{Loops.}
+A loop repeats its effect, and its own writes may change what a region such as the spine of \code{p.items} refers to. Before an effect is repeated, its regions are therefore widened to ones that do not depend on the heap, which distinguish only array spines, view spines and all other locations \status{Proved: \lean{Footprint.close\_sound}}. Regions that go through a field marked \code{@stable}, which is never reassigned, can be kept.
+
+\paragraph{Exceptions.}
+A function may write to the heap and then throw. Its effect therefore has two parts, one for normal return and one for exceptions (\lean{Exits}). If an annotation states only the first, nothing is assumed about the second: in the \code{catch} block, facts that depend on the heap are lost, and facts that do not are kept \status{Proved: \lean{action\_throw\_top}}.
+
+\subsection{Effects of Recursive Functions}
+\label{sec:effects}
+
+A function that visits a tree writes to nodes at any depth:
+\begin{lstlisting}[language=TypeScript]
+type Node = { mark: boolean; left: Node | null; right: Node | null };
+function clear(n: Node | null): void {
+  if (n === null) return;
+  n.mark = false; clear(n.left); clear(n.right);
+}
+\end{lstlisting}
+No finite list of paths names these locations. The effect of \code{clear} therefore uses a region that does not start from \code{n}: all locations that hold no spine, which change by at most $\scalar$. The verifier infers this effect, and it is enough for a caller to keep its facts about the lengths of arrays.
+
+When the declared type of a parameter is not recursive, an effect can be more precise. An effect in the model (\lean{EffectSpec}) may use the region $\mathsf{reach}(x, \mathit{acc})$, which contains every location reached from $x$ along the finitely many paths in $\mathit{acc}$, taken from the declared type. Two more regions contain all object fields and captured variables, and the private state of a module (Section~\ref{sec:confinement}). An effect also states a default change for all locations it does not mention: $\keep$ for an effect, $\any$ for a support.
+
+The set of reached locations stays the same as long as the locations along these paths are not written \status{Proved: \lean{reachMem\_stable}}. Whether one effect includes another is decided by a check \status{Proved: \lean{EffectSpec.covers\_sound}}.
+
+\subsection{Locations a Call Cannot Reach}
+\label{sec:unreachable}
+
+Some locations cannot be changed by a call at all, whatever the called function does:
+\begin{lstlisting}[language=TypeScript]
+function collect(f: () => void): number {
+  const buf = [1, 2, 3];
+  f();
+  return buf[2];
+}
+\end{lstlisting}
+The array \code{buf} is new, and \code{f} has no reference to it. By Theorem~\ref{thm:calc-meta}(5), running code reaches only what it was given and what it allocates. So \code{buf} still has three elements after the call, even if nothing is known about the effect of \code{f}.
+
+\begin{proposition}[Confinement]
+\label{prop:confinement}
+Let $\mathit{Priv}$ be a set of locations of $h$ such that no location outside $\mathit{Priv}$ contains a reference into it, and let $t$ contain no reference into $\mathit{Priv}$. Then every run $\langle h, t \rangle \longrightarrow^* \langle h', t' \rangle$ leaves the locations in $\mathit{Priv}$ unchanged, and the two conditions hold again of $h'$ and $t'$ \status{Proved: \lean{steps\_confined\_unreachable}}.
+\end{proposition}
+
+\subsection{Private State of a Module}
+\label{sec:confinement}
+
+A module can keep state of its own. This one hands out numbers, and reuses those that were given back:
+\begin{lstlisting}[language=TypeScript]
+const free: number[] = [];   // not exported
+let last: number = 0;        // not exported
+
+export function release(id: number): Effects<{ "@state": "any" }, void> {
+  free.push(id);
+}
+export function acquire(): Effects<{ "@state": "any" }, number> {
+  const id = free.pop();
+  if (id !== undefined) return id;
+  last = last + 1;
+  return last;
+}
+\end{lstlisting}
+The following function calls \code{acquire} in a loop over an array:
+\needspace{9\baselineskip}
+\begin{lstlisting}[language=TypeScript]
+function weigh(xs: number[]): number {
+  const n = xs.length;
+  let sum = 0;
+  for (let i = 0; i < n; i++) {
+    const id = acquire();    // may shorten free
+    sum += id * xs[i];       // needs i < xs.length
+  }
+  return sum;
+}
+\end{lstlisting}
+Since \code{acquire} calls \code{pop}, this resembles the unsafe version of our first example: if \code{xs} were the array \code{free}, the read would go past the end. But \code{xs} cannot be \code{free}, because the module never gives out a reference to it. Three things turn this into a proof.
+
+\paragraph{Ownership in the world.}
+The locations of \code{last} and of the spine and elements of \code{free} are \emph{private}: their roles name the module as owner (Section~\ref{sec:worlds-dual}). All locations without an owner are \emph{public}. The owner is part of the role, so a private location stays private.
+
+\paragraph{The region \texttt{@state}.}
+This region contains the private locations of the module. The effect of \code{acquire} says that it may change them in any way and changes nothing else. A caller learns that the module has state, without learning what it consists of. A gentler change can be stated, as for any region; it can matter only to the module's own functions, since callers outside hold no facts about private locations.
+
+\paragraph{No leaks.}
+The checker makes sure that no public location ever contains a reference to a private one, and that the module's functions return no such reference. An array that comes from outside, such as \code{xs}, is then public, and its spine is not in \code{@state}:
+
+\begin{proposition}[Private Writes Preserve Public Data]
+\label{prop:modules}
+Let $h$ be a heap in which no public location contains a reference to a private one, and let a command change only private locations of one module. Then every region that starts from a variable holding a public value, other than the set of all views of a buffer, is unchanged \status{Proved: \lean{ModuleOwnership.confined\_rule}}.
+\end{proposition}
+
+In \code{weigh}, the spine of \code{xs} is such a region. The call of \code{acquire} leaves it unchanged, the fact $n \le \code{xs.length}$ survives, and the function is verified.
+
+\paragraph{What a leak does.}
+Suppose the module also exported
+\begin{lstlisting}[language=TypeScript]
+export function freeList(): number[] { return free; }
+\end{lstlisting}
+Then \code{weigh(freeList())} is a legal call. With three numbers in \code{free}, the loop runs three times while \code{acquire} shortens the array, and the second read already gives \code{undefined}. TScert no longer treats \code{free} as private. It refuses the effects stated for \code{release} and \code{acquire}, which now change a public array, and it refuses \code{weigh}.
+
+\subsection{Functions That Take Callbacks}
+\label{sec:callbacks}
+
+The effect of a function that calls a callback depends on the callback. The annotation names it by a variable:
+\begin{lstlisting}[language=TypeScript]
+function forEachIndex<E extends AtMost<{ "xs[*]": "keep"; else: "any" }>>(
+  xs: number[],
+  onItem: (i: number) => Effects<E, void>,
+): void {
+  for (let i = 0; i < xs.length; i++) onItem(i);
+}
+\end{lstlisting}
+Here \code{E} is the effect of \code{onItem}. The bound \code{AtMost} says that it must leave the spine of \code{xs} unchanged and may do anything else. The body is checked once, for every effect within the bound. A call gives the effect of its actual callback for \code{E}. If the callback changes a single field, the caller keeps its facts about all other locations.
+
+\paragraph{Meaning.}
+The contract of such a function (\lean{PolyPromiseWith}) extends Definition~\ref{def:functions}. It quantifies over all relations $I$ between heaps that describe what a callback may do, with two conditions: $I$ stays within the bound, and $I$ respects Proposition~\ref{prop:confinement}, so that it changes no location to which the callback has no reference. During the call, the function's own writes alternate with steps of $I$, and the contract bounds the whole sequence. At a call, \code{E} is replaced by the actual effect, which Theorem~\ref{thm:scoped} justifies.
+
+\paragraph{A callback that relies on its caller.}
+The following function passes a callback that reads \code{xs[i]}, and states that the callback changes only \code{acc.sum}:
+\begin{lstlisting}[language=TypeScript]
+function total(xs: number[]): number {
+  const acc = { sum: 0 };
+  forEachIndex<{ "acc.sum": "any" }>(xs, (i) => { acc.sum += xs[i]; });
+  return acc.sum;
+}
+\end{lstlisting}
+Together with \code{forEachIndex} as written above, this program is correct. Yet TScert refuses \code{total}, and rightly so, because a caller is checked against the type of \code{forEachIndex} and not against its body. The type says only that \code{onItem} receives a \code{number}. The following version has the same type and a wrong bound:
+\begin{lstlisting}[language=TypeScript]
+  for (let i = 0; i <= xs.length; i++) onItem(i);   // wrong: <= for <
+\end{lstlisting}
+With it, the last call reads past the end of \code{xs}, and \code{total([1, 2, 3])} is \code{NaN}. Nothing in the type tells the two versions apart.
+
+\paragraph{The annotation that repairs it.}
+What is missing is a promise about the numbers that \code{onItem} receives. An annotation on \code{forEachIndex} states it:
+\needspace{4\baselineskip}
+\begin{lstlisting}[language=TypeScript]
+/** @callbackRequires onItem: (i) => safeInteger(i) && 0 <= i && i < xs.length */
+\end{lstlisting}
+It divides the work between the two functions. The body of \code{forEachIndex} must establish the condition at each call of \code{onItem}, and the callback in \code{total} may assume it. The outcomes are:
+\begin{center}
+\small
+\begin{tabular}{@{}llll@{}}
+\toprule
+Loop in \code{forEachIndex} & Annotation & \code{forEachIndex} & \code{total} \\
+\midrule
+\code{i < xs.length} & no & verified & refused \\
+\code{i <= xs.length} & no & verified & refused \\
+\code{i < xs.length} & yes & verified & verified \\
+\code{i <= xs.length} & yes & refused & refused \\
+\bottomrule
+\end{tabular}
+\end{center}
+Without the annotation, both versions of \code{forEachIndex} are verified: each is safe for every callback that accepts all numbers. With it, the correct program is verified, and in the wrong one the refusal includes the function that contains the mistake.
+
+\paragraph{Meaning of the annotation.}
+The callback in \code{total} is not safe for every number, so it does not belong to the type \code{(i: number) => void} in the sense of Definition~\ref{def:functions}. The contract of the annotated \code{forEachIndex} therefore asks for less. It accepts as \code{onItem} any callable object (\lean{ScopedArg}), and requires separately that calling it is safe when the condition holds, in any heap that can arise during the call.
+
+Each side has its check. In a function that takes a callback, the checker accepts a call of the callback only if the stated condition holds there \status{Proved: \lean{callbackPreCheckOk\_sound}}. In a caller, it accepts the callback only if the facts that the callback's code relies on follow from the condition and from facts that survive until the callback runs \status{Proved: \lean{checkScopedFactsAtCall\_sound}}. A function may not store, return or throw a callback it receives in this way, since outside the call nothing is known about it.
+
+\begin{theorem}[Calls with Callbacks Are Safe]
+\label{thm:scoped}
+Let $g$ be a function that satisfies its contract, where the contract may contain effect variables and conditions on callbacks. If the checker accepts a call of $g$, then the call is safe: it never gets stuck, a result has the type given to the call, and on normal return the heap has changed only as allowed by the effect of $g$ with the effects of the actual callbacks put for its variables \status{Proved: \lean{TolerantFrames.checkCallInst\_sound}}.
+\end{theorem}
+
+\paragraph{A function that loops forever.}
+One difficulty arises in proving that a function such as \code{forEachIndex} satisfies its contract. Its body does other things with \code{onItem} besides calling it, such as testing whether it is \code{undefined} or passing it on, and the typing rules for these steps expect a value of a function type. The proof uses a function that loops forever. By Definition~\ref{def:safe}, running forever is safe, so this function satisfies every function contract \status{Proved: \lean{loopFnAt\_promiseWith}}. For every step other than a call, the proof replaces the callback by it. The looping function occurs only in the proof: the program that runs is unchanged, and calls in the body are checked against the contract of the real callback.
+
+% ============================================================================
+\section{From the Semantics to the Verifier}
+\label{sec:soundness}
+% ============================================================================
+
+This section explains how the verifier uses the semantics, what its answer means, and what has to be trusted.
+
+\subsection{How a Function Is Checked}
+
+\paragraph{Rules are theorems.}
+The verifier has typing rules for expressions, and each is proved sound for the safety of Section~\ref{sec:safety} \status{Proved: \lean{HasTyUsing.sound}}. Where a proof has to be searched for, such as in choosing an overload or proving an inclusion, the search is not trusted: it returns a certificate that a proved checker validates \status{Proved: \lean{checkTreeUsing\_sound}}.
+
+\paragraph{One pass over the control-flow graph.}
+The checker visits the blocks of a function in order, and carries along the types of the local slots and the known facts. At each step it applies the frame check of Section~\ref{sec:framing} to decide which facts to keep \status{Proved: \lean{Checker.sound}}. At the head of a loop it needs facts that hold in every iteration. An untrusted analysis proposes them, and the checker verifies that they hold on entry and after each iteration \status{Proved: \lean{Recandidated.memberSafe}}. Linear inequalities are derived with certificates as well \status{Proved: \lean{Linear.check\_sound}}. Facts about numeric and string operations come from a table of rules. Some are proved from the calculus \status{Proved: \lean{ArithmeticRules.rules\_sound}}, and those about library functions such as \code{Math.floor} are assumed.
+
+\paragraph{Generic functions.}
+The body of a generic function such as \code{function id<T>(x: T): T} is checked once, with \code{T} left abstract. The checker never looks at a meaning of \code{T}, so its result holds for every admissible meaning \status{Proved: \lean{stepChecked\_reassign}, \lean{edgeEvidenceChecked\_reassign}}. This is a statement about each meaning separately; it does not relate two meanings as Reynolds's parametricity does~\cite{reynolds1983types}.
+
+\paragraph{Recursion and modules.}
+Functions that call each other are checked together, each assuming the contracts of the others. This is sound by induction on the number of steps, since a call takes a step \status{Proved: \lean{PassUnit.link}}. Groups of functions are then combined along the calls between them, and a module's top-level code is checked in the order in which it runs \status{Proved: \lean{sccDag\_units\_safe}, \lean{initPartition\_sequence\_safe}}.
+
+\subsection{The Final Theorem}
+
+The verifier's unit of work is a group of mutually recursive functions, often a single function.
+
+\needspace{9\baselineskip}
+\begin{theorem}[Soundness of the Verifier]
+\label{thm:headline}
+Let $f$ be the compiled form of a module and $i$ one of its groups. If the command-line verifier reports group $i$ as verified, then every function in it is safe \status{Proved: \lean{PassUnit.unitAccepted\_sound}}:
+\[
+  \mathsf{UnitAccepted}(f, i) \;\implies\; \forall j \in \mathsf{group}(f, i).\; \mathsf{MemberSafe}(f, j).
+\]
+\end{theorem}
+
+The premise $\mathsf{UnitAccepted}$ is the exact condition under which the program prints its answer. The conclusion says that when the function is called with arguments of its declared types that meet its preconditions:
+\begin{enumerate}[leftmargin=1.5em,itemsep=1pt]
+  \item its run is safe (Definition~\ref{def:safe}), and a result or an exception satisfies the stated postconditions;
+  \item it changes the heap only as its effect says, including the effects of its callbacks;
+  \item every stated assertion holds when the run reaches it;
+  \item private state of the module stays private.
+\end{enumerate}
+A result for one module carries over to the modules that import it by Theorem~\ref{thm:storemap} \status{Proved: \lean{crossModule\_safe}}.
+
+\subsection{What Is Trusted}
+\label{sec:trust}
+
+The theorem is about the calculus. That it describes the program as it runs depends on the following, which are not proved.
+\begin{itemize}[leftmargin=1.5em,itemsep=2pt]
+  \item \textbf{The translation.} The front end that parses TypeScript and translates it to control-flow graphs defines the meaning of a source program.
+  \item \textbf{The calculus.} Its steps must agree with what JavaScript engines do.
+  \item \textbf{Contracts of library functions.} Each states types, effects and conditions for a built-in or external function, and is reviewed by hand.
+  \item \textbf{Lean.} The proofs rely on Lean's kernel and its three standard axioms. They contain no \code{sorry} and add no axioms, which the build checks (\lean{AxiomCheck}).
+\end{itemize}
+
+% ============================================================================
+\section{Related Work}
+\label{sec:related}
+% ============================================================================
+
+Table~\ref{tab:related} compares the closest systems.
+
+\begin{table}[t]
+\centering\footnotesize
+\begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash}p{3.5cm} >{\raggedright\arraybackslash}p{2.5cm} >{\raggedright\arraybackslash}p{3.0cm} >{\raggedright\arraybackslash}X@{}}
+\toprule
+\textbf{Work} & \textbf{Language} & \textbf{Soundness} & \textbf{How facts survive writes} \\
+\midrule
+JSCert~\cite{bodin2014jscert}, JISET~\cite{park2020jiset} & ECMA-262 & Semantics only & --- \\
+$\lambda_{\mathrm{JS}}$~\cite{guha2010essence}, S5~\cite{politz2012tested} & Core calculus & Semantics only, tested & --- \\
+Safe TypeScript~\cite{rastogi2015safe}, Concrete Types~\cite{richards2015concrete} & TypeScript & Static types and run-time checks & --- \\
+DJS~\cite{chugh2012dependent}, Refined TypeScript~\cite{vekris2016refinement} & JavaScript, TypeScript & Refinement types with an SMT solver & Alias types; immutability \\
+JaVerT~\cite{santos2018javert} & JavaScript (ES5) & Separation logic & Ownership \\
+RustBelt~\cite{jung2018rustbelt} on Iris~\cite{jung2018iris} & Rust & Semantic, step-indexed & Ownership and invariants \\
+Dynamic frames~\cite{kassios2006dynamic}, regional logic~\cite{banerjee2008regional}, Dafny~\cite{leino2010dafny} & Object-oriented & Program logic & Disjoint sets of locations \\
+Monotonic state~\cite{pilkiewicz2011monotonic,ahman2018recalling} & ML, F$^\star$ & Types and program logic & An order fixed for each reference \\
+\textbf{TScert} & TypeScript & Semantic, step-indexed & Disjoint regions, or a tolerated change \\
+\bottomrule
+\end{tabularx}
+\caption{Related systems.}
+\label{tab:related}
+\end{table}
+
+\paragraph{Semantics of JavaScript.}
+JSCert~\cite{bodin2014jscert} mechanizes ECMAScript~5 in Coq and proves an interpreter correct against it. JISET~\cite{park2020jiset} extracts a semantics from the text of ECMA-262~\cite{ecma262}. $\lambda_{\mathrm{JS}}$~\cite{guha2010essence} and S5~\cite{politz2012tested} translate JavaScript to a small calculus and test the translation. We follow the latter in using a small calculus, and choose its constructs to match what a static verifier needs: control-flow graphs, array spines with holes, and object identity.
+
+\paragraph{Sound type systems for TypeScript.}
+Bierman et al.~\cite{bierman2014understanding} formalize TypeScript, including the places where it is deliberately unsound. Safe TypeScript~\cite{rastogi2015safe} and Concrete Types~\cite{richards2015concrete} regain soundness with checks at run time, and Static TypeScript~\cite{ball2019static} by restricting the language. Dependent JavaScript~\cite{chugh2012dependent} and refinement types for TypeScript~\cite{vekris2016refinement} prove richer properties with an SMT solver. TScert inserts no run-time checks, and its checks are proved in Lean.
+
+\paragraph{Step-indexed models.}
+The model descends from the indexed model of Appel and McAllester~\cite{appel2001indexed} and its extension to mutable state by Ahmed and others~\cite{ahmed2004semantics,ahmed2009state,dreyer2010ladr}. Recursion guarded by a step goes back to Nakano~\cite{nakano2000modality} and was developed by Birkedal et al.~\cite{birkedal2012first}. Iris~\cite{jung2018iris} and RustBelt~\cite{jung2018rustbelt} show how far semantic soundness carries; RustBelt builds on Rust's ownership, which JavaScript lacks. What we add to worlds is the separation of roles, which hold at every budget, from contracts, which hold at smaller ones.
+
+\paragraph{Subtyping.}
+Semantic subtyping~\cite{frisch2008semantic} interprets types as sets of immutable values. With mutable objects two of its laws fail (Example~\ref{ex:stateful-failures}), and we state a condition under which the second is regained. Inclusion of recursive types by coinduction is due to Amadio and Cardelli~\cite{amadio1993subtyping} and Brandt and Henglein~\cite{brandt1998coinductive}. With parameters, inclusion becomes undecidable~\cite{solomon1978type,friedman1976inclusion}, as do other forms of bounded and variant generics~\cite{pierce1994bounded,kennedy2007decidability}; our rules are sound and incomplete. The treatment of methods follows the self-application of Abadi and Cardelli~\cite{abadi1996theory}.
+
+\paragraph{Framing and effects.}
+Separation logic~\cite{ohearn2001local,calcagno2007local,birkedal2005higher} and alias types~\cite{smith2000alias} control aliasing by ownership or by tracking single locations. Dynamic frames~\cite{kassios2006dynamic}, regional logic~\cite{banerjee2008regional} and Dafny~\cite{leino2010dafny} compare the locations read with those written. Closest to tolerant framing is work on monotonic state~\cite{pilkiewicz2011monotonic,ahman2018recalling}, where a reference carries an order that all its updates respect, and facts stable under that order persist. There the order is fixed for each reference, and every write must respect it. In tolerant framing each fact states which changes it tolerates, and a write that exceeds them loses only that fact. Effect variables come from polymorphic effect systems~\cite{lucassen1988polymorphic,talpin1992polymorphic}.
+
+% ============================================================================
+\section{Conclusion}
+\label{sec:conclusion}
+% ============================================================================
+
+We have given a semantics for a large part of TypeScript, in which a type is a promise about all later heaps and a verified function never gets stuck. Three choices made it workable for programs with unrestricted aliasing. The role of a location is fixed at allocation and known at every budget, so many aliases are excluded without any proof about the program. Types keep writable and readonly fields, and arrays with and without holes, apart, which shows exactly where familiar laws of subtyping fail. And facts survive writes either because the locations differ or because the change is one they tolerate, so ordinary loops over possibly aliased arrays can be verified without ownership. All of it is proved in Lean, down to the condition under which the verifier prints its answer.
+
+\bibliographystyle{plain}
+\bibliography{refs}
+
+\end{document}
