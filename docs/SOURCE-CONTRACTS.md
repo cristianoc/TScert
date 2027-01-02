@@ -4255,10 +4255,9 @@ which is its own ToIntegerOrInfinity: a number, a safe integer
 $`0\le r\le\mathtt{0x10FFFF}`$ with
 $`r\le\mathtt{0xFFFF}+2^{20}(\mathrm{strLength}(s)-i-1)`$, since a code point past
 `0xFFFF` takes positions $`i`$ and $`i+1`$ ([code points](EXPRESSION-TYPING.md#code-points)).
-The model's string is a sequence of scalar values, its UTF-16 code units the
-JavaScript string's but where a lone surrogate reads as U+FFFD
-([strings](SEMANTICS.md#operational-language)); the contract states only
-the length, which both share, and bounds on the result, which hold of both.
+The model's string is the JavaScript string, its sequence of UTF-16 code units
+([strings](SEMANTICS.md#operational-language)); the contract states its
+length and bounds on the result.
 
 #### String method postconditions
 
@@ -4279,9 +4278,8 @@ algorithms. Each postcondition concerns normal return; allocation failure may th
   $`0\le a\le b\le\mathrm{strLength}(s)`$ returns a string of length $`b-a`$.
   These arguments are unchanged by conversion and clamping. `slice_length`
   proves the length of the selected UTF-16 subsequence. A boundary through a
-  surrogate pair produces a lone surrogate in JavaScript; the model's
-  replacement character occupies the same single code unit. The host
-  correspondence asserts this length, not scalar-value equality.
+  surrogate pair produces a lone surrogate, a single code unit. The host
+  correspondence asserts this length.
 - `indexOf` and `lastIndexOf` at a string needle and an optional numeric
   position return a safe integer $`-1\le r\le\mathrm{strLength}(s)`$.
   At a needle with positive length, a second signature gives the strict

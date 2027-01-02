@@ -1431,7 +1431,7 @@ came from a different context. No execution budget is inspected. -/
       -- from, exactly as a Boolean claimed at `boolean` has none.
       return tryLitOrFam (.numLit b) .numLit .num .num (G.literal (.num b))
     | .str s =>
-      return tryLitOrFam (.strLit s) .strLit .str .str (G.literal (.str s))
+      return tryLitOrFam (.strLit s.toText) .strLit .str .str (G.literal (.str s.toText))
     | .bigint i =>
       return tryLitOrFam (.bigintLit i) .bigintLit .bigint .bigint none
     -- Graph code: its captures at their slots' types, the code the unit's
@@ -1774,7 +1774,7 @@ came from a different context. No execution budget is inspected. -/
           ((G.literal (.num n)).bind fun l => if representsClause G [l] (.numLit n) then some [l] else none).toList ++
             (pool.find? (representsClause G · .num)).toList
         | .str s =>
-          ((G.literal (.str s)).bind fun l => if representsClause G [l] (.strLit s) then some [l] else none).toList ++
+          ((G.literal (.str s.toText)).bind fun l => if representsClause G [l] (.strLit s.toText) then some [l] else none).toList ++
             (pool.find? (representsClause G · .str)).toList
         | .nul => (pool.find? (representsClause G · .nul)).toList
         | .undef => (pool.find? (representsClause G · .undef)).toList

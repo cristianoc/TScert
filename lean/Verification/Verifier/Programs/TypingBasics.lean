@@ -1590,7 +1590,8 @@ theorem tagClause_sound {S : α → Fam} {P : α → ArgFam} {C} {c tag q n W v}
   case numEq.numLit value =>
     change v = .num value at hv; subst v; simpa only [tagClause, tagHolds, Option.some.injEq] using hq
   case strEq.strLit t =>
-    change v = .str t at hv; subst v; simpa only [tagClause, tagHolds, Option.some.injEq] using hq
+    change v = .str (JsString.ofString t) at hv; subst v
+    simpa only [tagClause, tagHolds, JsString.ofString_beq, JsString.ofString_bne, Option.some.injEq] using hq
   case boolEq.boolLit b c =>
     change v = (if c then .tru else .fls) at hv; subst v
     simp only [tagClause, Option.some.injEq] at hq; subst q; cases b <;> cases c <;> rfl
@@ -1601,7 +1602,8 @@ theorem tagClause_sound {S : α → Fam} {P : α → ArgFam} {C} {c tag q n W v}
   case truthy.numLit value =>
     change v = .num value at hv; subst v; simpa only [tagClause, tagHolds, Option.some.injEq] using hq
   case truthy.strLit t =>
-    change v = .str t at hv; subst v; simpa only [tagClause, tagHolds, Option.some.injEq] using hq
+    change v = .str (JsString.ofString t) at hv; subst v
+    simpa only [tagClause, tagHolds, JsString.ofString_beq, JsString.ofString_bne, Option.some.injEq] using hq
   case truthy.bigintLit i =>
     change v = .bigint i at hv; subst v; simpa only [tagClause, tagHolds, Option.some.injEq] using hq
   case numEq.numIn bits S =>
@@ -1609,13 +1611,13 @@ theorem tagClause_sound {S : α → Fam} {P : α → ArgFam} {C} {c tag q n W v}
     exact uniform_mem hq (List.mem_map.mpr ⟨b, hb, rfl⟩)
   case strEq.strIn s S =>
     obtain ⟨t, ht, rfl⟩ := hv
-    exact uniform_mem hq (List.mem_map.mpr ⟨t, ht, rfl⟩)
+    exact uniform_mem hq (List.mem_map.mpr ⟨t, ht, (JsString.ofString_beq ..).symm⟩)
   case truthy.numIn S =>
     obtain ⟨b, hb, rfl⟩ := hv
     exact uniform_mem hq (List.mem_map.mpr ⟨b, hb, rfl⟩)
   case truthy.strIn S =>
     obtain ⟨t, ht, rfl⟩ := hv
-    exact uniform_mem hq (List.mem_map.mpr ⟨t, ht, rfl⟩)
+    exact uniform_mem hq (List.mem_map.mpr ⟨t, ht, (JsString.ofString_bne ..).symm⟩)
   case isArray.refs => exact arrayAnswer_sound (by simpa only [tagClause] using hq) hv
   case isArray.dict => exact arrayAnswer_sound (by simpa only [tagClause] using hq) hv
   case hasKey.refs k _ _ _ _ _ _ =>

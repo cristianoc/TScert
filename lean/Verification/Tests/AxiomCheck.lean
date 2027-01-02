@@ -402,6 +402,7 @@ import all Verification.Tests.LinkControls
 import all Verification.Tests.SelectionControls
 import all Verification.Tests.SeparationControls
 import all Verification.Tests.StableKeyControls
+import all Verification.Tests.StringControls
 import all Verification.Tests.WireTextControls
 import all Verification.Model.Denotational.Types.CallableConjunctions
 import all Verification.Source.CellUnion

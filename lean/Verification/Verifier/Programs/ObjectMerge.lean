@@ -778,7 +778,7 @@ typing each the class may admit. -/
 
 omit [DecidableEq ι] in
 theorem strIn_sound {G : NormalGraph ι} {T : List ι} (h : strIn G T = true) (n : Nat) (W : WorldT n)
-    (u : String) : meaning G T n W (.str u) := by
+    (u : JsString) : meaning G T n W (.str u) := by
   obtain ⟨c, hc, hs⟩ := List.any_eq_true.mp h
   cases c <;> simp at hs
   exact expand_sem_mpr ⟨.str, expand_sub hc, ⟨u, rfl⟩, builtinInvariant_of_withoutInvariant rfl _ _ _⟩
@@ -1477,7 +1477,7 @@ theorem sides_prim {G : NormalGraph ι} {sub : List ι → List ι → Bool}
 
 /-- What a string's copy gives under a key: a code unit, a string, at an
 index key. -/
-theorem stringData_lookup {s : String} {d : List PropKey} {k : PropKey} {v : Tm}
+theorem stringData_lookup {s : JsString} {d : List PropKey} {k : PropKey} {v : Tm}
     (hv : ((firstKeys (stringData s)).filter fun e => !d.contains e.1).lookup k = some v) :
     indexKey k = true ∧ d.contains k = false ∧ ∃ u, v = .str u := by
   have hm := List.mem_filter.mp (mem_of_lookup hv)
@@ -1492,7 +1492,7 @@ theorem sides_str {G : NormalGraph ι} {sub : List ι → List ι → Bool}
     {d : List PropKey} {oa : Obj ι} {p : Nat} {W : WorldT (p + 1)}
     {fa : List (PropKey × Nat)} (hfa : ObjFacts G oa (p + 1) W fa)
     {h : Heap} (hok : HeapOk (p + 1) W h) {pa : List (PropKey × Tm)}
-    (hp : ownAll h (.objAt fa .absent oid) = some pa) (s : String) :
+    (hp : ownAll h (.objAt fa .absent oid) = some pa) (s : JsString) :
     Sides sub G d oa .str p W pa ((firstKeys (stringData s)).filter fun e => !d.contains e.1) where
   neverA _ hn := acc_never hfa hp hn
   sureA _ _ hs := acc_sure hsub hfa hok hp hs

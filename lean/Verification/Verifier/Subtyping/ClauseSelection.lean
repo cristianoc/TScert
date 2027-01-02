@@ -35,11 +35,11 @@ def admitsVal (c : Clause α) (v : Val) : Bool :=
   | .top, _ | .source, _ => true
   | .str, .str _ | .num, .num _ | .bigint, .bigint _ | .symbol, .sym _ => true
   | .bool, .tru | .bool, .fls => true
-  | .strLit t, .str s => t == s
+  | .strLit t, .str s => JsString.ofString t == s
   | .numLit a, .num b => a == b
   | .numIn S, .num b => S.contains b
   | .int, .num b => (SafeIntegers.safeIntOfBits b).isSome
-  | .strIn S, .str s => S.contains s
+  | .strIn S, .str s => s.text?.any S.contains
   | .boolLit true, .tru | .boolLit false, .fls => true
   | .bigintLit i, .bigint j => i == j
   | .symbolLit i, .sym j => i == j
@@ -110,6 +110,8 @@ theorem admitsVal_sem {Ξ : Fam} {X : α → Fam} {P : α → ArgFam} {C : α �
     | (subst h; exact ⟨rfl, rfl⟩)
     | exact ⟨⟨_, rfl⟩, rfl⟩
     | exact ⟨⟨_, h, rfl⟩, rfl⟩
+    | (obtain ⟨t, ht, hm⟩ := (Option.any_eq_true ..).mp h
+       exact ⟨⟨t, by simpa using hm, congrArg Tm.str (JsString.ofString_of_text? ht)⟩, rfl⟩)
     | exact ⟨⟨_, rfl, Option.isSome_iff_ne_none.mp h⟩, rfl⟩
     | exact ⟨.inl rfl, rfl⟩
     | exact ⟨.inr rfl, rfl⟩

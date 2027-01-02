@@ -9,6 +9,11 @@ public section
 namespace Verification.ReplayKey
 open Lean
 
+instance : Codec JsString where
+  put s := put (s.units.map (·.toNat))
+  get j := (get j : Option (List Nat)).map fun ns => ⟨ns.map (·.toUInt16)⟩
+  read_put s := by simp [Function.comp_def]
+
 variable {α β γ ι ε : Type} [Codec α] [Codec β] [Codec γ] [Codec ι] [Codec ε]
 
 replay_codec PropKey for PropKey

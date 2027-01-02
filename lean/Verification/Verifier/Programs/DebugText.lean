@@ -81,7 +81,7 @@ partial def termWith (varFmt : Nat → String) (depth : Nat := 6) (env : List St
       | none => varFmt (i - env.length)
     | .nul => "null" | .undef => "undefined" | .tru => "true" | .fls => "false"
     | .num bits => numBits bits
-    | .str v => v.quote
+    | .str v => v.toText.quote
     | .bigint v => s!"{v}n"
     | .sym id => s!"sym({id})"
     | .invoke f r as => s!"{go f}.call({go r}{if as.isEmpty then "" else ", " ++ args as})"

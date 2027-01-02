@@ -3000,7 +3000,7 @@ block entry, owning the key $`\kappa_u`$ (`[[uninitialized]]`), and the only
 objects that own it. This is a representation invariant, an obligation of
 the lowering: every string key a JavaScript object has is represented
 under $`\mathsf{esc}`$, whose image misses the model's reserved spellings
-(`reservedSpelling_escapeKey`, [keys](SEMANTICS.md)); the model's own
+(`reservedSpelling_keySpelling`, [keys](SEMANTICS.md)); the model's own
 reserved keys (`[[proto]]`, `[]`, `[[code]]`, `[[host]]`, a class's
 prototype key) are other spellings; and no allocation but the marker's,
 source, native or host, adds $`\kappa_u`$, so no source-visible value or

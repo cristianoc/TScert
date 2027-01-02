@@ -5779,7 +5779,8 @@ theorem onlyTag_mem {V : ValueSets.ValueSet} {t : GuardTag} {v : Val} (ho : only
   | null | undef | tru | fls =>
     simp only [onlyTag, Bool.or_eq_true, beq_iff_eq] at ho
     rcases ho with rfl | rfl <;>
-      cases v <;> simp_all [ValueSets.ValueSet.mem, ValueSets.Obj.mem, ValueSets.Lit.mem, ValueSets.Lit.none, GuardTag.holds]
+      cases v <;> simp_all [ValueSets.ValueSet.mem, ValueSets.Obj.mem, ValueSets.Lit.mem, ValueSets.Lit.none,
+        ValueSets.Lit.memJs_these, GuardTag.holds]
   | notNull | notUndef | notTru | notFls =>
     simp only [onlyTag, Bool.not_eq_true'] at ho
     cases v <;> simp_all [ValueSets.ValueSet.mem, GuardTag.holds]
@@ -9414,11 +9415,11 @@ theorem strEqIndices_holds {ls : HeapLinks.Links} {as : List IndexAtom} {slot : 
         obtain ⟨hxa, hdef⟩ := List.mem_filter.mp hxm
         obtain ⟨str, _, hslot, _, htv⟩ := strOf x hxa hdef
         rw [hslot] at ho
-        have htag : (s == str) = true := by
+        have htag : (JsString.ofString s == str) = true := by
           rcases ho with ho | ho
           · simpa [tagHolds] using ho
           · simp [protoFree] at ho
-        have hseq : str = s := (beq_iff_eq.mp htag).symm
+        have hseq : str = JsString.ofString s := (beq_iff_eq.mp htag).symm
         subst hseq
         simp only [List.mem_cons, List.not_mem_nil, or_false] at ha
         rcases ha with rfl | rfl
@@ -9440,9 +9441,9 @@ theorem strEqIndices_holds {ls : HeapLinks.Links} {as : List IndexAtom} {slot : 
         obtain ⟨hxa, hdef⟩ := List.mem_filter.mp hxm
         obtain ⟨str, _, hslot, _, htv⟩ := strOf x hxa hdef
         rw [hslot] at ho
-        have hne : str ≠ "" := by
+        have hne : str ≠ JsString.ofString "" := by
           rcases ho with ho | ho
-          · simp [tagHolds] at ho; exact ho
+          · simp [tagHolds] at ho; exact fun e => ho e.symm
           · simp [protoFree] at ho
         have hpos := utf16Units_length_pos hne
         refine ⟨fun t ht => by simp [Linear.Fact.vars] at ht; subst ht; simp [htv], ?_⟩
@@ -9454,7 +9455,7 @@ theorem strEqIndices_holds {ls : HeapLinks.Links} {as : List IndexAtom} {slot : 
     obtain ⟨hxa, hdef⟩ := List.mem_filter.mp hxm
     obtain ⟨str, _, hslot, _, htv⟩ := strOf x hxa hdef
     rw [hslot] at ho
-    have htag : (str != "") = q := by
+    have htag : (str != JsString.ofString "") = q := by
       rcases ho with ho | ho
       · simpa [tagHolds] using ho
       · simp [protoFree] at ho
@@ -9462,15 +9463,15 @@ theorem strEqIndices_holds {ls : HeapLinks.Links} {as : List IndexAtom} {slot : 
     | true =>
       simp only [ite_true, List.mem_singleton] at ha
       subst ha
-      have hne : str ≠ "" := bne_iff_ne.mp htag
+      have hne : str ≠ JsString.ofString "" := bne_iff_ne.mp htag
       have hpos := utf16Units_length_pos hne
       refine ⟨fun t ht => by simp [Linear.Fact.vars] at ht; subst ht; simp [htv], ?_⟩
       show Linear.Form.eval _ _ ≤ _
       simp only [Linear.Form.eval, termValuation, htv, Option.getD_some]; omega
     | false =>
       simp only [Bool.false_eq_true, ite_false, List.mem_cons, List.not_mem_nil, or_false] at ha
-      have hseq : str = "" := by
-        cases h : str == "" <;> simp_all [bne]
+      have hseq : str = JsString.ofString "" := by
+        cases h : str == JsString.ofString "" <;> simp_all [bne]
       subst hseq
       have h0 : (utf16Units "").length = 0 := rfl
       rcases ha with rfl | rfl

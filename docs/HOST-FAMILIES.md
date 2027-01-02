@@ -685,7 +685,7 @@ transparent entry may.
 The host classification is the reserved key `[[host]]` (`hostKey`) of an
 object's field map, beside the model's `[[proto]]`, `[]` and `[[code]]`. No
 source key spells it, since the model spells a JavaScript string key apart
-from its own keys (`escapeKey`), so neither a written key, a computed one
+from its own keys (`keySpelling`), so neither a written key, a computed one
 nor `in` reaches it; no certified allocation makes one, since the literal
 rules exclude the key (`HasTyWith.alloc`, `allocDict`), a merge copies no
 model key (`copiedKey`, `mergeParts_host`) and a computed key is never one

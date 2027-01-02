@@ -898,7 +898,7 @@ theorem binop_refs {op : Arith} {a b v : Tm} (h : binop op a b = some v) : refs 
   obtain ⟨-, -, hv⟩ := binop_result h
   rcases hv with rfl | rfl | ⟨_, rfl⟩ | ⟨_, rfl⟩ | ⟨_, rfl⟩ <;> rfl
 
-theorem codeUnitAt_refs (s : String) (b : UInt64) : refs (codeUnitAt s b) = [] := by
+theorem codeUnitAt_refs (s : JsString) (b : UInt64) : refs (codeUnitAt s b) = [] := by
   unfold codeUnitAt; split <;> rfl
 
 theorem WorldAdm_append {k : Nat} {W : WorldT k} {r : Role} {c : Ctr k}

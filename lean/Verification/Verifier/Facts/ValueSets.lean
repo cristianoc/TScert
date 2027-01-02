@@ -84,6 +84,41 @@ theorem mem_meet (l m : Lit α) (x : α) : (meet l m).mem x = (l.mem x && m.mem 
   cases l <;> cases m <;> simp [meet, mem, Bool.and_comm] <;>
     (rename_i a b; cases decide (x ∈ a) <;> cases decide (x ∈ b) <;> rfl)
 
+/-- Whether a literal set of Lean strings holds a JavaScript string. -/
+def memJs (l : Lit String) (s : JsString) : Bool :=
+  match s.text?, l with
+  | some t, l => l.mem t
+  | .none, these _ => false
+  | .none, allBut _ => true
+
+@[simp] theorem memJs_ofString (l : Lit String) (s : String) : l.memJs (JsString.ofString s) = l.mem s := by
+  simp [memJs, JsString.text?_ofString]
+@[simp] theorem memJs_none (x : JsString) : (none : Lit String).memJs x = false := by unfold memJs none; cases x.text? <;> simp [mem]
+@[simp] theorem memJs_all (x : JsString) : (all : Lit String).memJs x = true := by unfold memJs all; cases x.text? <;> simp [mem]
+theorem memJs_join (l m : Lit String) (x : JsString) : (join l m).memJs x = (l.memJs x || m.memJs x) := by
+  unfold memJs; cases x.text? with
+  | some t => exact mem_join l m t
+  | none => cases l <;> cases m <;> rfl
+theorem memJs_meet (l m : Lit String) (x : JsString) : (meet l m).memJs x = (l.memJs x && m.memJs x) := by
+  unfold memJs; cases x.text? with
+  | some t => exact mem_meet l m t
+  | none => cases l <;> cases m <;> rfl
+
+theorem memJs_these (xs : List String) (x : JsString) : (these xs).memJs x = true ↔ ∃ s ∈ xs, x = JsString.ofString s := by
+  unfold memJs; cases h : x.text? with
+  | some t =>
+    have e := JsString.ofString_of_text? h
+    simp only [mem, List.contains_iff_mem]
+    exact ⟨fun hm => ⟨t, hm, e⟩, fun ⟨s, hs, hx⟩ => JsString.ofString_inj (e.symm.trans hx) ▸ hs⟩
+  | none =>
+    simp only [Bool.false_eq_true, false_iff]
+    rintro ⟨s, _, rfl⟩
+    rw [JsString.text?_ofString] at h; cases h
+theorem memJs_allBut (xs : List String) (x : JsString) : (allBut xs).memJs x = true ↔ ∀ s ∈ xs, x ≠ JsString.ofString s := by
+  have h : (allBut xs).memJs x = !(these xs).memJs x := by unfold memJs; cases x.text? <;> rfl
+  rw [h, Bool.not_eq_true', ← Bool.not_eq_true, memJs_these]
+  exact ⟨fun hn s hs hx => hn ⟨s, hs, hx⟩, fun ha ⟨s, hs, hx⟩ => ha s hs hx⟩
+
 theorem le_sound {l m : Lit α} {x : α} (h : le l m = true) (hx : l.mem x = true) : m.mem x = true := by
   cases l with
   | these a =>
@@ -99,6 +134,12 @@ theorem le_sound {l m : Lit α} {x : α} (h : le l m = true) (hx : l.mem x = tru
       · rfl
       · have := h x (List.contains_iff_mem.mp hb)
         simp_all
+
+theorem leJs_sound {l m : Lit String} {x : JsString} (h : le l m = true) (hx : l.memJs x = true) : m.memJs x = true := by
+  unfold memJs at hx ⊢
+  cases hh : x.text? with
+  | some t => rw [hh] at hx; exact le_sound h hx
+  | none => rw [hh] at hx; cases l <;> cases m <;> simp_all [le]
 
 end Lit
 
@@ -425,7 +466,7 @@ def mem (V : ValueSet) : Tm → Bool
   | .tru => V.tru
   | .fls => V.fls
   | .num b => V.num.mem b
-  | .str s => V.str.mem s
+  | .str s => V.str.memJs s
   | .bigint i => V.big.mem i
   | .sym _ => V.sym
   | .arr _ | .viewSpine .. => V.arr
@@ -518,7 +559,7 @@ theorem mem_join_left {a b : ValueSet} {v : Tm} (h : a.mem v = true) : (join a b
     simp only [mem, join, Obj.mem_join, Bool.and_eq_true, Bool.or_eq_true] at h ⊢
     have hao : a.obj.isSome = true := by cases ha : a.obj <;> simp_all [Obj.mem]
     exact ⟨.inl h.1, OwnKeys.mem_join_left hao h.2⟩
-  | _ => simp_all [join, mem, Lit.mem_join]
+  | _ => simp_all [join, mem, Lit.mem_join, Lit.memJs_join]
 
 theorem mem_join_right {a b : ValueSet} {v : Tm} (h : b.mem v = true) : (join a b).mem v = true := by
   cases v with
@@ -526,18 +567,18 @@ theorem mem_join_right {a b : ValueSet} {v : Tm} (h : b.mem v = true) : (join a 
     simp only [mem, join, Obj.mem_join, Bool.and_eq_true, Bool.or_eq_true] at h ⊢
     have hbo : b.obj.isSome = true := by cases hb : b.obj <;> simp_all [Obj.mem]
     exact ⟨.inr h.1, OwnKeys.mem_join_right hbo h.2⟩
-  | _ => simp_all [join, mem, Lit.mem_join]
+  | _ => simp_all [join, mem, Lit.mem_join, Lit.memJs_join]
 
 theorem mem_join_of_none {a b : ValueSet} (ha : a.ownKeys = none) (hb : b.ownKeys = none) (v : Tm) :
     (join a b).mem v = (a.mem v || b.mem v) := by
-  cases v <;> simp [join, mem, ha, hb, Lit.mem_join, Obj.mem_join]
+  cases v <;> simp [join, mem, ha, hb, Lit.mem_join, Lit.memJs_join, Obj.mem_join]
 
 theorem mem_meet (a b : ValueSet) (v : Tm) : (meet a b).mem v = (a.mem v && b.mem v) := by
   cases v with
   | objAt fs c oid =>
     simp only [meet, mem, Obj.mem_meet]
     cases ha : a.obj <;> cases hb : b.obj <;> simp [Obj.mem, OwnKeys.mem_meet_some, Bool.and_assoc, Bool.and_left_comm]
-  | _ => simp [meet, mem, Lit.mem_meet]
+  | _ => simp [meet, mem, Lit.mem_meet, Lit.memJs_meet]
 
 theorem le_sound {a b : ValueSet} {v : Tm} (h : le a b = true) (hv : a.mem v = true) : b.mem v = true := by
   simp only [le, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true'] at h
@@ -551,7 +592,7 @@ theorem le_sound {a b : ValueSet} {v : Tm} (h : le a b = true) (hv : a.mem v = t
   | arr => simp only [mem] at hv ⊢; rcases har with h | h <;> simp_all
   | viewSpine => simp only [mem] at hv ⊢; rcases har with h | h <;> simp_all
   | num => exact Lit.le_sound hnum hv
-  | str => exact Lit.le_sound hstr hv
+  | str => exact Lit.leJs_sound hstr hv
   | bigint => exact Lit.le_sound hbig hv
   | objAt fs c oid =>
     simp only [mem, Bool.and_eq_true] at hv ⊢
@@ -560,10 +601,10 @@ theorem le_sound {a b : ValueSet} {v : Tm} (h : le a b = true) (hv : a.mem v = t
   | _ => simp [mem] at hv
 
 /-- A string admitted by a value set that excludes `""` is non-empty. -/
-theorem str_ne_empty_of_not_mem {V : ValueSet} {s : String}
-    (hn : V.str.mem "" = false) (hm : V.mem (.str s) = true) : s ≠ "" := by
+theorem str_ne_empty_of_not_mem {V : ValueSet} {s : JsString}
+    (hn : V.str.mem "" = false) (hm : V.mem (.str s) = true) : s ≠ JsString.ofString "" := by
   rintro rfl
-  simp only [mem] at hm
+  simp only [mem, Lit.memJs_ofString] at hm
   rw [hn] at hm
   cases hm
 
@@ -574,8 +615,8 @@ def singleStr (V : ValueSet) : Option String :=
   | .these [s] => some s
   | _ => none
 
-theorem singleStr_eq {V : ValueSet} {s t : String}
-    (hs : V.singleStr = some t) (hm : V.mem (.str s) = true) : s = t := by
+theorem singleStr_eq {V : ValueSet} {s : JsString} {t : String}
+    (hs : V.singleStr = some t) (hm : V.mem (.str s) = true) : s = JsString.ofString t := by
   unfold singleStr at hs
   cases hstr : V.str with
   | these xs =>
@@ -586,7 +627,7 @@ theorem singleStr_eq {V : ValueSet} {s t : String}
       cases tl with
       | nil =>
         cases hs
-        simpa [mem, hstr, Lit.mem] using hm
+        simpa [mem, hstr, Lit.memJs_these] using hm
       | cons _ _ => cases hs
   | allBut _ => rw [hstr] at hs; cases hs
 
@@ -626,12 +667,12 @@ def tagStr (t : Tag) (q : Bool) : Lit String :=
   | .truthy => if q then .allBut [""] else .these [""]
   | t => if tagHolds t (.str "") == q then .all else .none
 
-theorem tagStr_mem {t : Tag} {q : Bool} {s : String} (h : tagHolds t (.str s) = q) :
-    (tagStr t q).mem s = true := by
+theorem tagStr_mem {t : Tag} {q : Bool} {s : JsString} (h : tagHolds t (.str s) = q) :
+    (tagStr t q).memJs s = true := by
   cases t
-  case strEq x => subst h; simp only [tagStr]; by_cases e : x = s <;> simp [Lit.mem, tagHolds, e, Ne.symm]
-  case truthy => subst h; simp only [tagStr]; by_cases e : s = "" <;> simp [Lit.mem, tagHolds, e]
-  all_goals (subst h; simp [tagStr, tagHolds, Lit.mem, Lit.all])
+  case strEq x => subst h; simp only [tagStr]; (by_cases e : JsString.ofString x = s; (· simp [Lit.memJs_these, tagHolds, e]); (· simp [Lit.memJs_allBut, tagHolds, e]; exact fun h => e h.symm))
+  case truthy => subst h; simp only [tagStr]; by_cases e : s = JsString.ofString "" <;> simp [Lit.memJs_allBut, tagHolds, e, Lit.mem]
+  all_goals (subst h; simp [tagStr, tagHolds, Lit.memJs_allBut, Lit.all])
 
 def tagBig (t : Tag) (q : Bool) : Lit Int :=
   match t with
@@ -719,7 +760,7 @@ theorem holds_ofAtom {a : Atom} {v : Tm} (ht : a.isTag = false) (h : (ofAtom a).
   cases a
   case tag => simp [Atom.isTag] at ht
   all_goals cases v <;> simp_all [ofAtom, ValueSet.mem, ValueSet.top, isVal, Obj.mem, Atom.holds,
-    Lit.mem, Lit.none, Lit.all]
+    Lit.mem, Lit.memJs_these, Lit.none, Lit.all]
 
 /-- A union whose literal lists are appended without removing repeats:
 linear, where the union removing them is quadratic. -/
@@ -736,9 +777,15 @@ def ValueSet.append (a b : ValueSet) : ValueSet :=
     a.num.append b.num, a.str.append b.str, a.big.append b.big, a.obj.join b.obj,
     OwnKeys.join a.obj b.obj a.ownKeys b.ownKeys⟩
 
+theorem Lit.memJs_append (l m : Lit String) (x : JsString) :
+    (l.append m).memJs x = (l.memJs x || m.memJs x) := by
+  unfold Lit.memJs; cases x.text? with
+  | some t => exact Lit.mem_append l m t
+  | none => cases l <;> cases m <;> rfl
+
 theorem ValueSet.mem_append_of_none {a b : ValueSet} (ha : a.ownKeys = none) (hb : b.ownKeys = none) (v : Tm) :
     (a.append b).mem v = (a.mem v || b.mem v) := by
-  cases v <;> simp [ValueSet.append, ValueSet.mem, ha, hb, Lit.mem_append, Obj.mem_join]
+  cases v <;> simp [ValueSet.append, ValueSet.mem, ha, hb, Lit.mem_append, Lit.memJs_append, Obj.mem_join]
 
 theorem ofAtom_ownKeys (a : Atom) : (ofAtom a).ownKeys = none := by
   cases a <;> rfl
@@ -907,7 +954,8 @@ theorem ValueSet.atomsView_holds {V : ValueSet} {v : Tm} (h : V.mem v = true) :
     cases hs : V.str with
     | these ss =>
       rw [hs] at h
-      exact ⟨.strLit s, by simp [atomsView, hs]; exact Or.inr (by simpa [Lit.mem_these] using h), rfl⟩
+      obtain ⟨t, ht, rfl⟩ := (Lit.memJs_these ss _).mp h
+      exact ⟨.strLit t, by simp [atomsView, hs]; exact Or.inr ht, rfl⟩
     | allBut _ => exact ⟨.str, by simp [atomsView, hs], s, rfl⟩
   all_goals first
     | contradiction
@@ -953,10 +1001,12 @@ theorem numAnswers_sound {t q l b} (h : numAnswers t q l = true) (hb : l.mem b =
     simp only [numAnswers, Bool.and_eq_true, beq_iff_eq] at h
     rw [← h.2]; cases t <;> simp_all [tagHolds, numConst]
 
-theorem strAnswers_sound {t q l x} (h : strAnswers t q l = true) (hx : l.mem x = true) :
+theorem strAnswers_sound {t q l} {x : JsString} (h : strAnswers t q l = true) (hx : l.memJs x = true) :
     tagHolds t (.str x) = q := by
   cases l with
-  | these ss => simpa using List.all_eq_true.mp h x (by simpa [Lit.mem_these] using hx)
+  | these ss =>
+    obtain ⟨s, hs, rfl⟩ := (Lit.memJs_these ss x).mp hx
+    simpa using List.all_eq_true.mp h s hs
   | allBut _ =>
     simp only [strAnswers, Bool.and_eq_true, beq_iff_eq] at h
     rw [← h.2]; cases t <;> simp_all [tagHolds, strConst]

@@ -914,7 +914,7 @@ declared bounds. -/
     | _, _ => False
   | .strLit =>
     match j.term, ps with
-    | .str s, [] => Represents G j.type (.strLit s)
+    | .str s, [] => match s.text? with | some t => Represents G j.type (.strLit t) | none => False
     | _, _ => False
   | .str =>
     match j.term, ps with
@@ -2234,7 +2234,7 @@ theorem local_sound [DecidableEq ι] {G : NormalGraph ι}
   · exact .flsLit hl
   · exact .numLit hl
   · exact .num hl
-  · exact .strLit hl
+  · exact (by split at hl; (next t e => rw [JsString.ofString_of_text? e]; exact .strLit hl); exact hl.elim)
   · exact .str hl
   · exact .bigintLit hl
   · exact .bigint hl

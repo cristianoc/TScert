@@ -561,13 +561,13 @@ equation store with unnecessary singleton rows. -/
         pure ([← lower (SourceTypes.use .num)], ProgramCertificates.Rule.num)
       else pure ([← lower (SourceTypes.use (.numLit b))], ProgramCertificates.Rule.numLit)
     | .str s =>
-      if let some l := findLabel fun c => match c with | .strLit s' => s' == s | _ => false then
+      if let some l := findLabel fun c => match c with | .strLit s' => JsString.ofString s' == s | _ => false then
         pure ([l], ProgramCertificates.Rule.strLit)
       else if let some l := findLabel fun c => match c with | .str => true | _ => false then
         pure ([l], ProgramCertificates.Rule.str)
       else if (PositiveRules.expand G A).any fun c => match c with | .str => true | _ => false then
         pure ([← lower (SourceTypes.use .str)], ProgramCertificates.Rule.str)
-      else pure ([← lower (SourceTypes.use (.strLit s))], ProgramCertificates.Rule.strLit)
+      else pure ([← lower (SourceTypes.use (.strLit s.toText))], ProgramCertificates.Rule.strLit)
     | .bigint n =>
       if let some l := findLabel fun c => match c with | .bigintLit n' => n' == n | _ => false then
         pure ([l], ProgramCertificates.Rule.bigintLit)
