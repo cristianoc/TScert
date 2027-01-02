@@ -220,7 +220,7 @@ function edgeFactsText(facts: EdgeFacts, from: string, binding: (slot: number) =
     : [`that ${named(r.slot)} holds the input the promise is about`];
   if (lacking.length === 0) return undefined;
   const established = factsText(facts.established, named, [], variable);
-  const known = factsText(facts.known, named, established, variable);
+  const known = factsText(facts.known, named, established, variable).sort();
   return [`The edge from ${from} does not establish ${conjunction(lacking)}, which the next point requires.`,
     ...(established.length ? [`It establishes ${established.join(", ")}.`] : []),
     known.length ? `Known on the edge over the same slots${established.length ? ", beside those" : ""}: ${known.join(", ")}.`
@@ -238,7 +238,7 @@ function postconditionText(post: ReturnFacts, binding: (slot: number) => string,
       lacking.push(f.fact === null ? "a fact over an input whose entry value no slot holds" : indexFact(f.fact, named) ?? "true");
   }
   if (lacking.length === 0) return undefined;
-  const known = factsText(post.known, named);
+  const known = factsText(post.known, named).sort();
   return `This return does not establish ${conjunction(lacking)} of the postcondition. ` +
     (known.length ? `Known at the return: ${known.join(", ")}.` : "No fact is known at the return over those slots.");
 }
