@@ -683,7 +683,8 @@ below `Verification/Verifier/` and `Verification/Source/` (enforced by
 Executable checkers, subtyping rules/certificates, linear/knowledge solvers,
 single-pass proofs, and JSON/source lowering live above `Model/` in
 `Verification/Verifier/` (`Subtyping/`, `Facts/`, `Programs/`) and
-`Verification/Source/`.
+`Verification/Source/`. A self-contained formal presentation of `Model/` and
+its novel mechanisms is in [the JavaScript semantics paper](REFERENCES.md#the-javascript-semantics-paper).
 
 ## Model limits
 

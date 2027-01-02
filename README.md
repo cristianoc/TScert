@@ -128,9 +128,16 @@ Exact statement and complete TCB:
   [REFERENCES.md](docs/REFERENCES.md#the-tscert-paper)) — architecture,
   mechanized soundness in Lean 4, trust boundaries, and evaluation on over 58 kLOC
   of TypeScript.
+- **Semantics paper:** [*The Semantics of JavaScript in TScert*](papers/js-semantics/js-semantics.pdf)
+  ([LaTeX](papers/js-semantics/paper.tex),
+  [REFERENCES.md](docs/REFERENCES.md#the-javascript-semantics-paper)) — formal
+  account of the 87-module semantic model (`lean/Verification/Model/`:
+  untyped operational calculus + step-indexed realizability types and relational
+  tolerant framing), strictly isolated below `Verifier/` and `Source/` by
+  [`tests/layer-boundaries.mts`](tests/layer-boundaries.mts).
 - **Core calculus & operational TCB:** [docs/SEMANTICS.md](docs/SEMANTICS.md)
   (full `Tm`/`CallCode`/`Step`/`Raises` grammar, kinded `WorldT`, `HeapOk`,
-  `Safe`/`SafeGraph`, `Promise`/`PromiseWith`, and exact TCB module list).
+  `Safe`/`SafeGraph`, `Promise`/`PromiseWith`, and exact 13-module TCB list).
 - **Headline soundness theorem:**
   [`PassUnitRun.lean`](lean/Verification/Source/Claims/PassUnitRun.lean)
   (`unitAccepted_sound`, `UnitAccepted.unit`, `unitVerdict_sound`,

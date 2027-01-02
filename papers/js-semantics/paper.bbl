@@ -1,0 +1,274 @@
+\begin{thebibliography}{10}
+
+\bibitem{abadi1996theory}
+Mart{\'\i}n Abadi and Luca Cardelli.
+\newblock {\em A Theory of Objects}.
+\newblock Springer, 1996.
+
+\bibitem{ahman2018recalling}
+Danel Ahman, C{\'e}dric Fournet, C{\u{a}}t{\u{a}}lin Hri{\c{t}}cu, Kenji
+  Maillard, Aseem Rastogi, and Nikhil Swamy.
+\newblock Recalling a witness: Foundations and applications of monotonic state.
+\newblock {\em Proceedings of the ACM on Programming Languages},
+  2(POPL):65:1--65:30, 2018.
+
+\bibitem{ahmed2009state}
+Amal Ahmed, Derek Dreyer, and Andreas Rossberg.
+\newblock State-dependent representation independence.
+\newblock In {\em Proceedings of the 36th Annual ACM SIGPLAN-SIGACT Symposium
+  on Principles of Programming Languages (POPL)}, pages 340--353, 2009.
+
+\bibitem{ahmed2004semantics}
+Amal~J. Ahmed.
+\newblock {\em Semantics of Types for Mutable State}.
+\newblock PhD thesis, Princeton University, 2004.
+
+\bibitem{amadio1993subtyping}
+Roberto~M. Amadio and Luca Cardelli.
+\newblock Subtyping recursive types.
+\newblock {\em ACM Transactions on Programming Languages and Systems},
+  15(4):575--631, 1993.
+
+\bibitem{appel2001indexed}
+Andrew~W. Appel and David McAllester.
+\newblock An indexed model of recursive types for foundational proof-carrying
+  code.
+\newblock {\em ACM Transactions on Programming Languages and Systems},
+  23(5):657--683, 2001.
+
+\bibitem{ball2019static}
+Thomas Ball, Peli de~Halleux, and Micha{\l} Moskal.
+\newblock Static {TypeScript}: An implementation of a static compiler for the
+  {TypeScript} language.
+\newblock In {\em Proceedings of the 16th ACM SIGPLAN International Symposium
+  on Managed Programming Languages and Runtimes (MPLR)}, pages 105--116, 2019.
+
+\bibitem{banach1922}
+Stefan Banach.
+\newblock Sur les op{\'e}rations dans les ensembles abstraits et leur
+  application aux {\'e}quations int{\'e}grales.
+\newblock {\em Fundamenta Mathematicae}, 3:133--181, 1922.
+
+\bibitem{banerjee2008regional}
+Anindya Banerjee, David~A. Naumann, and Stan Rosenberg.
+\newblock Regional logic for local reasoning about global invariants.
+\newblock In {\em ECOOP 2008 --- Object-Oriented Programming}, volume 5142 of
+  {\em LNCS}, pages 387--411. Springer, 2008.
+
+\bibitem{bierman2014understanding}
+Gavin Bierman, Mart{\'\i}n Abadi, and Mads Torgersen.
+\newblock Understanding {TypeScript}.
+\newblock In {\em ECOOP 2014 --- Object-Oriented Programming}, volume 8586 of
+  {\em LNCS}, pages 257--281. Springer, 2014.
+
+\bibitem{birkedal2012first}
+Lars Birkedal, Rasmus~Ejlers M{\o}gelberg, Jan Schwinghammer, and Kristian
+  St{\o}vring.
+\newblock First steps in synthetic guarded domain theory: Step-indexing in the
+  topos of trees.
+\newblock {\em Logical Methods in Computer Science}, 8(4:1), 2012.
+
+\bibitem{birkedal2005higher}
+Lars Birkedal, Noah Torp-Smith, and Hongseok Yang.
+\newblock Semantics of separation-logic typing and higher-order frame rules.
+\newblock In {\em Proceedings of the 20th Annual IEEE Symposium on Logic in
+  Computer Science (LICS)}, pages 260--269, 2005.
+
+\bibitem{bodin2014jscert}
+Martin Bodin, Arthur Chargu{\'e}raud, Daniele Filaretti, Philippa Gardner,
+  Sergio Maffeis, Daiva Naud{\v{z}}i{\=u}nien{\.e}, Alan Schmitt, and Gareth
+  Smith.
+\newblock A trusted mechanised {JavaScript} specification.
+\newblock In {\em Proceedings of the 41st ACM SIGPLAN-SIGACT Symposium on
+  Principles of Programming Languages (POPL)}, pages 87--100, 2014.
+
+\bibitem{brandt1998coinductive}
+Michael Brandt and Fritz Henglein.
+\newblock Coinductive axiomatization of recursive type equality and subtyping.
+\newblock {\em Fundamenta Informaticae}, 33(4):309--338, 1998.
+
+\bibitem{calcagno2026tscert}
+Cristiano Calcagno.
+\newblock {TScert}: Foundational type-safety verification for strict
+  {TypeScript}.
+\newblock arXiv:2612.39996 [cs.PL], \url{https://arxiv.org/abs/2612.39996},
+  2026.
+
+\bibitem{calcagno2007local}
+Cristiano Calcagno, Peter~W. O'Hearn, and Hongseok Yang.
+\newblock Local action and abstract separation logic.
+\newblock In {\em Proceedings of the 22nd Annual IEEE Symposium on Logic in
+  Computer Science (LICS)}, pages 366--378, 2007.
+
+\bibitem{chugh2012dependent}
+Ravi Chugh, David Herman, and Ranjit Jhala.
+\newblock Dependent types for {JavaScript}.
+\newblock In {\em Proceedings of the ACM International Conference on Object
+  Oriented Programming Systems Languages and Applications (OOPSLA)}, pages
+  587--606, 2012.
+
+\bibitem{moura2021lean4}
+Leonardo de~Moura and Sebastian Ullrich.
+\newblock The {Lean 4} theorem prover and programming language.
+\newblock In {\em Automated Deduction -- CADE 28}, volume 12699 of {\em LNCS},
+  pages 625--635. Springer, 2021.
+
+\bibitem{dreyer2010ladr}
+Derek Dreyer, Georg Neis, and Lars Birkedal.
+\newblock The impact of higher-order state and control effects on local
+  relational reasoning.
+\newblock In {\em Proceedings of the 15th ACM SIGPLAN International Conference
+  on Functional Programming (ICFP)}, pages 143--156, 2010.
+
+\bibitem{ecma262}
+{Ecma International}.
+\newblock {ECMAScript} language specification ({ECMA-262}).
+\newblock \url{https://tc39.es/ecma262/}, 2026.
+
+\bibitem{friedman1976inclusion}
+Emily~P. Friedman.
+\newblock The inclusion problem for simple languages.
+\newblock {\em Theoretical Computer Science}, 1(4):297--316, 1976.
+
+\bibitem{frisch2008semantic}
+Alain Frisch, Giuseppe Castagna, and V{\'e}ronique Benzaken.
+\newblock Semantic subtyping: Dealing set-theoretically with function, union,
+  intersection, and negation types.
+\newblock {\em Journal of the ACM}, 55(4):19:1--19:64, 2008.
+
+\bibitem{guha2010essence}
+Arjun Guha, Claudiu Saftoiu, and Shriram Krishnamurthi.
+\newblock The essence of {JavaScript}.
+\newblock In {\em ECOOP 2010 --- Object-Oriented Programming}, volume 6183 of
+  {\em LNCS}, pages 126--150. Springer, 2010.
+
+\bibitem{jung2018rustbelt}
+Ralf Jung, Jacques-Henri Jourdan, Robbert Krebbers, and Derek Dreyer.
+\newblock {RustBelt}: Securing the foundations of the {Rust} programming
+  language.
+\newblock {\em Proceedings of the ACM on Programming Languages},
+  2(POPL):66:1--66:34, 2018.
+
+\bibitem{jung2018iris}
+Ralf Jung, Robbert Krebbers, Jacques-Henri Jourdan, Ale{\v{s}} Bizjak, Lars
+  Birkedal, and Derek Dreyer.
+\newblock Iris from the ground up: A modular foundation for higher-order
+  concurrent separation logic.
+\newblock {\em Journal of Functional Programming}, 28:e20, 2018.
+
+\bibitem{kassios2006dynamic}
+Ioannis~T. Kassios.
+\newblock Dynamic frames: Support for framing, dependencies and sharing without
+  restrictions.
+\newblock In {\em FM 2006: Formal Methods}, volume 4085 of {\em LNCS}, pages
+  268--283. Springer, 2006.
+
+\bibitem{kennedy2007decidability}
+Andrew~J. Kennedy and Benjamin~C. Pierce.
+\newblock On decidability of nominal subtyping with variance.
+\newblock In {\em International Workshop on Foundations and Developments of
+  Object-Oriented Languages (FOOL/WOOD)}, 2007.
+
+\bibitem{leino2010dafny}
+K.~Rustan~M. Leino.
+\newblock Dafny: An automatic program verifier for functional correctness.
+\newblock In {\em Logic for Programming, Artificial Intelligence, and Reasoning
+  (LPAR-16)}, volume 6355 of {\em LNCS}, pages 348--370. Springer, 2010.
+
+\bibitem{lucassen1988polymorphic}
+John~M. Lucassen and David~K. Gifford.
+\newblock Polymorphic effect systems.
+\newblock In {\em Proceedings of the 15th ACM SIGPLAN-SIGACT Symposium on
+  Principles of Programming Languages (POPL)}, pages 47--57, 1988.
+
+\bibitem{nakano2000modality}
+Hiroshi Nakano.
+\newblock A modality for recursion.
+\newblock In {\em Proceedings of the 15th Annual IEEE Symposium on Logic in
+  Computer Science (LICS)}, pages 255--266, 2000.
+
+\bibitem{ohearn2001local}
+Peter~W. O'Hearn, John~C. Reynolds, and Hongseok Yang.
+\newblock Local reasoning about programs that alter data structures.
+\newblock In {\em Computer Science Logic (CSL 2001)}, volume 2142 of {\em
+  LNCS}, pages 1--19. Springer, 2001.
+
+\bibitem{park2020jiset}
+Jihyeok Park, Jihee Park, Seungmin An, and Sukyoung Ryu.
+\newblock {JISET}: {JavaScript} {IR}-based semantics extraction toolchain.
+\newblock In {\em Proceedings of the 35th IEEE/ACM International Conference on
+  Automated Software Engineering (ASE)}, pages 647--658, 2020.
+
+\bibitem{pierce1994bounded}
+Benjamin~C. Pierce.
+\newblock Bounded quantification is undecidable.
+\newblock {\em Information and Computation}, 112(1):131--165, 1994.
+
+\bibitem{pilkiewicz2011monotonic}
+Alexandre Pilkiewicz and Fran{\c{c}}ois Pottier.
+\newblock The essence of monotonic state.
+\newblock In {\em Proceedings of the 7th ACM SIGPLAN Workshop on Types in
+  Language Design and Implementation (TLDI)}, pages 73--86, 2011.
+
+\bibitem{politz2012tested}
+Joe~Gibbs Politz, Matthew~J. Carroll, Benjamin~S. Lerner, Justin Pombrio, and
+  Shriram Krishnamurthi.
+\newblock A tested semantics for getters, setters, and eval in {JavaScript}.
+\newblock In {\em Proceedings of the 8th Symposium on Dynamic Languages (DLS)},
+  pages 1--16, 2012.
+
+\bibitem{rastogi2015safe}
+Aseem Rastogi, Nikhil Swamy, C{\'e}dric Fournet, Gavin Bierman, and Panagiotis
+  Vekris.
+\newblock Safe \& efficient gradual typing for {TypeScript}.
+\newblock In {\em Proceedings of the 42nd Annual ACM SIGPLAN-SIGACT Symposium
+  on Principles of Programming Languages (POPL)}, pages 167--180, 2015.
+
+\bibitem{reynolds1983types}
+John~C. Reynolds.
+\newblock Types, abstraction and parametric polymorphism.
+\newblock In {\em Information Processing 83, Proceedings of the IFIP 9th World
+  Computer Congress}, pages 513--523. North-Holland, 1983.
+
+\bibitem{richards2015concrete}
+Gregor Richards, Francesco~Zappa Nardelli, and Jan Vitek.
+\newblock Concrete types for {TypeScript}.
+\newblock In {\em 29th European Conference on Object-Oriented Programming
+  (ECOOP)}, volume~37 of {\em LIPIcs}, pages 76--100, 2015.
+
+\bibitem{santos2018javert}
+Jos{\'e}~Fragoso Santos, Petar Maksimovi{\'c}, Daiva
+  Naud{\v{z}}i{\=u}nien{\.e}, Thomas Wood, and Philippa Gardner.
+\newblock {JaVerT}: {JavaScript} verification toolchain.
+\newblock {\em Proceedings of the ACM on Programming Languages},
+  2(POPL):50:1--50:33, 2018.
+
+\bibitem{smith2000alias}
+Frederick Smith, David Walker, and Greg Morrisett.
+\newblock Alias types.
+\newblock In {\em Programming Languages and Systems (ESOP 2000)}, volume 1782
+  of {\em LNCS}, pages 366--381. Springer, 2000.
+
+\bibitem{solomon1978type}
+Marvin~H. Solomon.
+\newblock Type definitions with parameters.
+\newblock In {\em Proceedings of the 5th ACM SIGACT-SIGPLAN Symposium on
+  Principles of Programming Languages (POPL)}, pages 31--38, 1978.
+
+\bibitem{talpin1992polymorphic}
+Jean-Pierre Talpin and Pierre Jouvelot.
+\newblock Polymorphic type, region and effect inference.
+\newblock {\em Journal of Functional Programming}, 2(3):245--271, 1992.
+
+\bibitem{vekris2016refinement}
+Panagiotis Vekris, Benjamin Cosman, and Ranjit Jhala.
+\newblock Refinement types for {TypeScript}.
+\newblock In {\em Proceedings of the 37th ACM SIGPLAN Conference on Programming
+  Language Design and Implementation (PLDI)}, pages 310--325, 2016.
+
+\bibitem{wright1994syntactic}
+Andrew~K. Wright and Matthias Felleisen.
+\newblock A syntactic approach to type soundness.
+\newblock {\em Information and Computation}, 115(1):38--94, 1994.
+
+\end{thebibliography}
